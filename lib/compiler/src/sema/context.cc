@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -16,6 +15,7 @@
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <incbin.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/assert.hh>
 #include <stdx/hash.hh>
@@ -29,9 +29,9 @@
 #include "compiler/gir/const_value.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/type.hh"
-#include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/token_type.hh"
+#include "stdx/utility.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::sema {
@@ -234,9 +234,10 @@ auto inject_c_longdouble(context& ctx, const codegen::target_facts& facts) -> vo
     ctx.c_types.insert_or_assign(syntax::token_type::C_LONGDOUBLE_NAME, &type);
 }
 
-constexpr std::string_view BUILTIN_MODULE_SOURCE{
-#include "builtin.gh.inc"
-};
+INCBIN(builtin_mod, "compiler/builtin.gh");
+const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_builtin_mod_data),
+                                             g_builtin_mod_size};
+
 // A feature name that can't be a bare identifier is written as a raw one: `@"64bit"`
 [[nodiscard]] auto feature_identifier(std::string_view name) -> std::string {
     const bool int_like{name.size() > 1 && (name.front() == 'i' || name.front() == 'u') &&
