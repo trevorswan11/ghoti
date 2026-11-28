@@ -1,7 +1,5 @@
 #include "driver/cmd/build/test.hh"
 
-#include <fmt/base.h>
-#include <fmt/ostream.h>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
@@ -20,14 +18,6 @@ auto test_cmd::execute() -> stdx::result<void, clap::error> {
     build::compilation compilation{opts_, error_stream_};
     auto [module, gir_mod]{TRY(compilation.analyze(true))};
     auto& analyzer{compilation.get_analyzer()};
-
-    // A hand-written `test_runner` override must match the forced entry signature.
-    if (auto val_res{opts_.sema_uir ? stdx::result<void, sema::diagnostic>{}
-                                    : analyzer.validate_test_entry(*module)};
-        !val_res) {
-        fmt::println(error_stream_, "{}", val_res.error());
-        return stdx::err{clap::error::COMPILATION_FAILED};
-    }
 
     TRY(opts_.emit_debug_artifacts(
         analyzer, gir_mod, error_stream_, sema::build_artifact::TEST_EXECUTABLE));
