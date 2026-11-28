@@ -1,13 +1,24 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <stdx/utility.hh>
 
+#include "compiler/module/memory_loader.hh"
+#include "compiler/sema/context.hh"
+#include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -51,6 +62,39 @@ TEST_CASE("@[target_features] takes only the target's CPU features") {
                                                       "aarch64-unknown-linux-gnu")};
     CHECK(neon.message_contains("has no field named 'avx2'"));
     CHECK(neon.messages.size() == 1);
+}
+
+namespace {
+
+using sema::error;
+
+// The `@[testing]` errors a test build of `source` reports
+[[nodiscard]] auto testing_errors(std::string_view source) -> std::vector<error> {
+    const helpers::analysis_run run{source, {.testing = true}};
+    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
+    return run.codes();
+}
+
+} // namespace
+
+TEST_CASE("A `@[testing]` function is called directly, by a test or another one") {
+    constexpr std::string_view HELPER{"@[testing] const helper = fn(): void { @expect(true); };\n"};
+    const auto                 errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(test { helper(); })").empty());
+    CHECK(errors(R"(
+        @[testing] const outer = fn(): void { helper(); };
+        test { outer(); }
+    )")
+              .empty());
+    CHECK(errors(R"(
+        const plain = fn(): void { helper(); };
+        test { plain(); }
+    )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(test { let f = helper; f(); })") ==
+          std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(test { let c = fn(): void { helper(); }; c(); })") ==
+          std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
 } // namespace ghoti::tests

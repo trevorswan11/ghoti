@@ -756,6 +756,23 @@ namespace {
     return std::ranges::any_of(found.errors, [&](const auto& d) { return d.get_error() == code; });
 }
 
+constexpr std::string_view REJECTING_CTOR{R"(
+        const Log2Int = fn(comptime T: type): type {
+            return match comptime (@typeInfo(T)) {
+                .comptime_int => comptime_int,
+                .int => |info| blk: {
+                    const bits: u16 = @typeInfo(T).int.bits;
+                    const log2_bits = if (bits <= 1) 1 else 16 - @clz(bits - 1);
+                    break :blk @Int(.{ .bits = log2_bits, .signedness = .unsigned });
+                },
+                _ => @compileError("Log2Int requires an integer argument type, got " ++ @typeName(T)),
+            };
+        };)"};
+
+[[nodiscard]] auto with_rejecting_ctor(std::string_view body) -> std::string {
+    return std::string{REJECTING_CTOR} + std::string{body};
+}
+
 } // namespace
 
 TEST_CASE("distinct instances of one type constructor are distinct types") {
@@ -982,26 +999,6 @@ TEST_CASE("a folded call types an untyped literal argument as the runtime call d
 
 // A generic's own signature is resolved once with its `comptime T` unbound. A ctor that rejects
 // that stand-in must wait for each instantiation instead of failing the declaration
-namespace {
-
-constexpr std::string_view REJECTING_CTOR{R"(
-        const Log2Int = fn(comptime T: type): type {
-            return match comptime (@typeInfo(T)) {
-                .comptime_int => comptime_int,
-                .int => |info| blk: {
-                    const bits: u16 = @typeInfo(T).int.bits;
-                    const log2_bits = if (bits <= 1) 1 else 16 - @clz(bits - 1);
-                    break :blk @Int(.{ .bits = log2_bits, .signedness = .unsigned });
-                },
-                _ => @compileError("Log2Int requires an integer argument type, got " ++ @typeName(T)),
-            };
-        };)"};
-
-[[nodiscard]] auto with_rejecting_ctor(std::string_view body) -> std::string {
-    return std::string{REJECTING_CTOR} + std::string{body};
-}
-
-} // namespace
 
 TEST_CASE("a return type may instantiate a ctor that rejects an unbound `comptime T`") {
     CHECK(helpers::compile_and_run(with_rejecting_ctor(R"(

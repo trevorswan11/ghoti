@@ -1,9 +1,20 @@
+#include <algorithm>
+#include <string>
 #include <string_view>
+#include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/utility.hh>
 
+#include "compiler/module/memory_loader.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::tests {
 
@@ -113,6 +124,27 @@ TEST_CASE("a spliced pack expansion's effective arity is checked against the cal
         const use = fn(): void { f(1, 2, 3); };
     )",
                           sema::error::ARITY_MISMATCH));
+}
+
+TEST_CASE("An untyped literal in a pack takes its own default type, not the call's") {
+    DISCARD(helpers::analyze_accepted(R"(
+        const second = fn(args...): type { return @TypeOf(args[1]); };
+        const count = fn(args...): u32 { return args[0] + @intCast(u32, args[1]); };
+        comptime { @assert(second(@as(u32, 1), 3) == i32); }
+        pub const main = fn(): u32 {
+            let x: u32 = 1;
+            return count(x, 3);
+        };
+    )"));
+
+    const auto run{helpers::analyze_rejected(R"(
+        const pick = fn(args...): u32 { return args[1]; };
+        pub const main = fn(): u32 {
+            let x: u32 = 1;
+            return pick(x, 3);
+        };
+    )")};
+    CHECK(run.codes() == std::vector{sema::error::RETURN_TYPE_MISMATCH});
 }
 
 } // namespace ghoti::tests

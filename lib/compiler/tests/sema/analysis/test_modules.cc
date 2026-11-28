@@ -19,20 +19,20 @@ namespace {
 
 using file = std::pair<std::string, std::string>;
 
-// Both pipelines' outcome for a program of in-memory files, the first being the root
-[[nodiscard]] auto built_files(std::initializer_list<file> files) -> helpers::uir_check {
+// Whether a program of in-memory files builds, the first being the root
+[[nodiscard]] auto built_files(std::initializer_list<file> files) -> helpers::build_check {
     mod::memory_loader loader;
     for (const auto& [path, text] : files) { loader.add(path, text); }
     return helpers::check_program(loader, files.begin()->first);
 }
 
-// UIR Sema's raw GIR for a program of in-memory files
-[[nodiscard]] auto uir_files_gir(std::initializer_list<file> files) -> std::string {
+// The raw GIR of a program of in-memory files
+[[nodiscard]] auto files_gir(std::initializer_list<file> files) -> std::string {
     mod::memory_loader loader;
     for (const auto& [path, text] : files) { loader.add(path, text); }
-    const auto  run{helpers::run_uir_sema_files(loader, files.begin()->first)};
+    const auto  run{helpers::analyze_files(loader, files.begin()->first)};
     const auto& out{*run->out};
-    if (out.stopped_at) { FAIL("UIR Sema stopped at " << out.stopped_at->what); }
+    if (out.stopped_at) { FAIL("Sema stopped at " << out.stopped_at->what); }
     REQUIRE(out.succeeded());
     std::ostringstream text;
     gir::dumper{text}.dump(*out.gir);
@@ -41,7 +41,7 @@ using file = std::pair<std::string, std::string>;
 
 } // namespace
 
-TEST_CASE("An import's declarations are reached through its module", "[uir]") {
+TEST_CASE("An import's declarations are reached through its module") {
     const auto outcome{built_files({
         {"main.gh", R"(
             import "lib.gh" as lib;
@@ -61,7 +61,7 @@ TEST_CASE("An import's declarations are reached through its module", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A name declared with storage in two scopes is qualified by each", "[uir]") {
+TEST_CASE("A name declared with storage in two scopes is qualified by each") {
     const std::initializer_list<file> files{
         {"main.gh", R"(
             import "lib.gh" as lib;
@@ -81,7 +81,7 @@ TEST_CASE("A name declared with storage in two scopes is qualified by each", "[u
     CHECK(outcome.built);
 
     // Two scopes, two qualified symbols each, while the type aliases claim none
-    const auto       gir{uir_files_gir(files)};
+    const auto       gir{files_gir(files)};
     const std::regex helper{R"(fn m\d+\.helper\()"};
     const std::regex constant{R"(const m\d+\.K: i32)"};
     const auto       count{[&](const std::regex& re) {
@@ -92,7 +92,7 @@ TEST_CASE("A name declared with storage in two scopes is qualified by each", "[u
     CHECK(gir.contains("fn main()"));
 }
 
-TEST_CASE("Same-named generics of two modules number their instances apart", "[uir]") {
+TEST_CASE("Same-named generics of two modules number their instances apart") {
     const std::initializer_list<file> files{
         {"main.gh", R"(
             import "lib.gh" as lib;
@@ -104,12 +104,12 @@ TEST_CASE("Same-named generics of two modules number their instances apart", "[u
     const auto outcome{built_files(files)};
     INFO(outcome.detail);
     CHECK(outcome.built);
-    const auto gir{uir_files_gir(files)};
+    const auto gir{files_gir(files)};
     CHECK(gir.contains("fn id__i32("));
     CHECK(gir.contains("fn id_v2__i32("));
 }
 
-TEST_CASE("Each impl's inherited default methods are qualified by the impl", "[uir]") {
+TEST_CASE("Each impl's inherited default methods are qualified by the impl") {
     const auto outcome{built_files({
         {"main.gh", R"(
             import "a.gh" as a;
@@ -140,14 +140,14 @@ TEST_CASE("Each impl's inherited default methods are qualified by the impl", "[u
     CHECK(outcome.built);
 }
 
-TEST_CASE("A private declaration of another module is reported where it is used", "[uir]") {
+TEST_CASE("A private declaration of another module is reported where it is used") {
     mod::memory_loader loader;
     loader.add("main.gh", R"(
         import "lib.gh" as lib;
         pub const main = fn(): i32 { return lib.hidden; };
     )");
     loader.add("lib.gh", "const hidden: i32 = 1;");
-    const auto run{helpers::run_uir_sema_files(loader, "main.gh")};
+    const auto run{helpers::analyze_files(loader, "main.gh")};
     REQUIRE_FALSE(run->out->stopped_at);
     REQUIRE(run->out->diagnostics.size() == 1);
     for (const auto& d : run->out->diagnostics) {

@@ -12,8 +12,8 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto built_source(std::string_view text, const helpers::pipeline_settings& settings)
-    -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text, const helpers::analysis_settings& settings)
+    -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     auto outcome{helpers::check_program(loader, "main.gh", settings)};
@@ -21,13 +21,13 @@ namespace {
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
-constexpr helpers::pipeline_settings EXECUTABLE{.entry = true};
-constexpr helpers::pipeline_settings TESTS{.testing = true, .entry = true};
+constexpr helpers::analysis_settings EXECUTABLE{.entry = true};
+constexpr helpers::analysis_settings TESTS{.testing = true, .entry = true};
 
 // Each OS's entry path, whatever the host
-[[nodiscard]] auto on_each_os(helpers::pipeline_settings settings) -> helpers::pipeline_settings {
+[[nodiscard]] auto on_each_os(helpers::analysis_settings settings) -> helpers::analysis_settings {
     settings.target_opts.triple_str = GENERATE(std::string{"x86_64-unknown-linux-gnu"},
                                                std::string{"x86_64-pc-windows-msvc"},
                                                std::string{"aarch64-apple-darwin"});
@@ -36,7 +36,7 @@ constexpr helpers::pipeline_settings TESTS{.testing = true, .entry = true};
 
 } // namespace
 
-TEST_CASE("An executable's entry code calls `main`, whatever it returns", "[uir]") {
+TEST_CASE("An executable's entry code calls `main`, whatever it returns") {
     const auto source{GENERATE(std::string_view{"pub const main = fn(): i32 { return 3; };"},
                                std::string_view{"pub const main = fn(): void {};"},
                                std::string_view{R"(
@@ -51,7 +51,7 @@ TEST_CASE("An executable's entry code calls `main`, whatever it returns", "[uir]
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A function exported as `main` is the entry point", "[uir]") {
+TEST_CASE("A function exported as `main` is the entry point") {
     const auto outcome{built_source(R"(
         const start_here = fn(): i32 { return 7; };
         @export(start_here, .{ .name = "main" });
@@ -61,7 +61,7 @@ TEST_CASE("A function exported as `main` is the entry point", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A test executable's entry code runs the tests through the runner", "[uir]") {
+TEST_CASE("A test executable's entry code runs the tests through the runner") {
     const auto source{GENERATE(std::string_view{R"(
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         test "adds" { @expect(add(1, 2) == 3); }

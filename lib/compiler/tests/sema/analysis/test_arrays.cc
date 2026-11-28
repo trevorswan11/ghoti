@@ -1,18 +1,28 @@
+#include <algorithm>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
+#include "compiler/module/memory_loader.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::tests {
 
@@ -147,6 +157,37 @@ TEST_CASE("Copying into a slice range is checked statically") {
                              sema::error::TYPE_MISMATCH,
                              at(1)});
     }
+}
+
+namespace {
+
+using sema::error;
+
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
+    mod::memory_loader loader;
+    loader.add("main.gh", std::string{text});
+    return helpers::check_program(loader, "main.gh");
+}
+
+auto check_match(std::string_view text) -> void {
+    const auto outcome{built_source(text)};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
+}
+
+} // namespace
+
+TEST_CASE("An array a slice initializer names is sliced where it lives") {
+    check_match(R"(
+        let mut three: [3]i32 = .{ 1, 2, 3 };
+        let mut five: [5]mut i32 = .{ 10, 20, 30, 40, 50 };
+        pub const main = fn(): i32 {
+            let view: []i32 = three;
+            let writable: []mut i32 = five;
+            writable[0] = 7;
+            return view[1] + five[0];
+        };
+    )");
 }
 
 } // namespace ghoti::tests

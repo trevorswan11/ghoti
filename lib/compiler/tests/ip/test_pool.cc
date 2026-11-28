@@ -137,15 +137,15 @@ TEST_CASE("A type as a value is the type's own entry") {
 }
 
 TEST_CASE("A struct value is held in field order, with unset fields left out") {
-    const helpers::uir_run run{helpers::uir_accepted(R"(
+    const helpers::analysis_run run{helpers::analyze_accepted(R"(
         const Point = struct {
             x: i32,
             y: i32,
             z: bool,
         };
     )")};
-    auto&                  point{run.type("Point")};
-    auto&                  pool{run.pool()};
+    auto&                       point{run.type("Point")};
+    auto&                       pool{run.pool()};
 
     gir::const_struct fields;
     fields.fields.emplace("z", gir::const_value{true});

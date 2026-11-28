@@ -29,7 +29,7 @@ namespace ghoti::tests::helpers {
 
 namespace {
 
-auto configure(sema::context& ctx, const pipeline_settings& settings) -> void {
+auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
     ctx.testing           = settings.testing;
     ctx.build_mode        = settings.build_mode;
     ctx.entry_point       = settings.entry && !settings.testing;
@@ -46,7 +46,7 @@ auto configure(sema::context& ctx, const pipeline_settings& settings) -> void {
 }
 
 [[nodiscard]] auto cfg_of(const sema::context&     ctx,
-                          const pipeline_settings& settings,
+                          const analysis_settings& settings,
                           mod::module_manager&     modules) -> sema::cfg_context {
     return {.target_opts    = ctx.target_opts,
             .facts          = codegen::target_facts::resolve(settings.target_opts.triple_str),
@@ -58,21 +58,21 @@ auto configure(sema::context& ctx, const pipeline_settings& settings) -> void {
 
 } // namespace
 
-auto run_uir_sema(std::string_view source, const pipeline_settings& settings)
-    -> stdx::box<uir_sema_run> {
+auto analyze_source(std::string_view source, const analysis_settings& settings)
+    -> stdx::box<analyzed_program> {
     constexpr std::string_view ROOT{"test.gh"};
     auto                       loader{stdx::make_box<mod::memory_loader>()};
     loader->add(ROOT, std::string{source});
-    auto run{run_uir_sema_files(*loader, ROOT, settings)};
+    auto run{analyze_files(*loader, ROOT, settings)};
     run->loader = std::move(loader);
     return run;
 }
 
-auto run_uir_sema_files(mod::source_loader&          loader,
-                        const std::filesystem::path& root_path,
-                        const pipeline_settings&     settings,
-                        library_list                 libraries) -> stdx::box<uir_sema_run> {
-    auto run{stdx::make_box<uir_sema_run>()};
+auto analyze_files(mod::source_loader&          loader,
+                   const std::filesystem::path& root_path,
+                   const analysis_settings&     settings,
+                   library_list                 libraries) -> stdx::box<analyzed_program> {
+    auto run{stdx::make_box<analyzed_program>()};
     run->modules = make_manager(loader, libraries);
     run->ctx     = stdx::make_box<sema::context>(*run->modules, std::cerr, false);
     run->backend = stdx::make_box<codegen::backend>(*run->ctx);
@@ -98,34 +98,34 @@ auto run_uir_sema_files(mod::source_loader&          loader,
 
 auto check_program(mod::source_loader&          loader,
                    const std::filesystem::path& root,
-                   const pipeline_settings&     settings,
-                   library_list                 libraries) -> uir_check {
-    const auto  run{run_uir_sema_files(loader, root, settings, libraries)};
+                   const analysis_settings&     settings,
+                   library_list                 libraries) -> build_check {
+    const auto  run{analyze_files(loader, root, settings, libraries)};
     const auto& out{*run->out};
     if (out.stopped_at) { return {.detail = fmt::format("stopped at {}", out.stopped_at->what)}; }
     if (!out.succeeded()) { return {.detail = fmt::format("{}", out.diagnostics)}; }
     return {.built = true};
 }
 
-auto check_source(std::string_view source, const pipeline_settings& settings) -> uir_check {
+auto check_source(std::string_view source, const analysis_settings& settings) -> build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{source});
     return check_program(loader, "main.gh", settings);
 }
 
-auto uir_diagnostics(mod::source_loader&          loader,
-                     const std::filesystem::path& root_path,
-                     const pipeline_settings&     settings,
-                     library_list                 libraries) -> program_diagnostics {
+auto diagnostics_of(mod::source_loader&          loader,
+                    const std::filesystem::path& root_path,
+                    const analysis_settings&     settings,
+                    library_list                 libraries) -> program_diagnostics {
     auto modules{make_manager(loader, libraries)};
-    auto out{uir_diagnostics(*modules, root_path, settings)};
+    auto out{diagnostics_of(*modules, root_path, settings)};
     out.modules.emplace(std::move(modules));
     return out;
 }
 
-auto uir_diagnostics(mod::module_manager&         modules,
-                     const std::filesystem::path& root_path,
-                     const pipeline_settings&     settings) -> program_diagnostics {
+auto diagnostics_of(mod::module_manager&         modules,
+                    const std::filesystem::path& root_path,
+                    const analysis_settings&     settings) -> program_diagnostics {
     const auto root{modules.try_get_file_module(root_path)};
     REQUIRE(root);
     REQUIRE_FALSE((*root)->is_errored());
@@ -144,17 +144,17 @@ auto uir_diagnostics(mod::module_manager&         modules,
 
     auto analyzed{sema::analyze(
         ctx, {.root = root->get(), .modules = lowered}, {.check_all = settings.check_all})};
-    if (analyzed.stopped_at) { FAIL("UIR Sema stopped at " << analyzed.stopped_at->what); }
+    if (analyzed.stopped_at) { FAIL("Sema stopped at " << analyzed.stopped_at->what); }
     out.errors   = std::move(analyzed.diagnostics);
     out.warnings = std::move(analyzed.warnings);
     return out;
 }
 
-auto uir_gir(std::string_view source) -> std::string {
-    const auto  run{run_uir_sema(source)};
+auto analyzed_gir(std::string_view source) -> std::string {
+    const auto  run{analyze_source(source)};
     const auto& out{*run->out};
-    if (out.stopped_at) { FAIL("UIR Sema stopped at " << out.stopped_at->what); }
-    if (!out.succeeded()) { FAIL("UIR Sema reported:\n" << fmt::format("{}", out.diagnostics)); }
+    if (out.stopped_at) { FAIL("Sema stopped at " << out.stopped_at->what); }
+    if (!out.succeeded()) { FAIL("Sema reported:\n" << fmt::format("{}", out.diagnostics)); }
     std::ostringstream text;
     gir::dumper        dumper{text};
     dumper.set_show_flags(true);

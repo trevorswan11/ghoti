@@ -318,7 +318,7 @@ TEST_CASE("an inline aggregate type in value position has no runtime value") {
         };
     )") == 7);
     // A compile-time choice between two types is a type like any other
-    DISCARD(helpers::uir_accepted(R"(
+    DISCARD(helpers::analyze_accepted(R"(
         const f = fn(): void { _ = if (true) struct {} else struct {}; };
     )"));
 }
@@ -506,7 +506,7 @@ TEST_CASE("a repeated self-reference reports once instead of crashing") {
         "const f = fn(rest...): void {}; const use = fn(): void { let g = f(g, g); };",
         sema::error::ILLEGAL_FIELD_ORDER_DEPENDENCY));
     // `table` names `inc`, whose body only takes `table`'s address, so neither waits on the other
-    DISCARD(helpers::uir_accepted(R"(
+    DISCARD(helpers::analyze_accepted(R"(
         const VTable = struct { step: fn(n: i32): i32 };
         const Widget = struct {
             const table = VTable{ .step = inc };

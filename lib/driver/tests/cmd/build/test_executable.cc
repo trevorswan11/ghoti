@@ -58,7 +58,7 @@ TEST_CASE("build_exe command execution") {
         CHECK(std::filesystem::file_size(exe_file) > 0);
     }
 
-    SECTION("UIR Sema builds an executable through the entry code") {
+    SECTION("An executable is built through the entry code") {
         codegen::llvm_scope scope;
         tempfile            src_file{"test_exe_uir.gh"};
         tempfile            exe_file{"test_exe_uir_out"};

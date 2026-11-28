@@ -20,18 +20,18 @@
 namespace ghoti::tests::helpers {
 
 // A fresh module manager with the root and its mock imports loaded, ready to lower
-struct uir_test_context {
+struct astgen_test_context {
     stdx::box<mod::memory_loader> loader;
     mod::module_manager           manager;
     sema::cfg_context             cfg;
     mod::module_t&                root;
 
-    uir_test_context(const std::vector<mock_file>& imports,
-                     const std::filesystem::path&  root_path,
-                     std::string_view              input,
-                     bool                          testing = false);
-    ~uir_test_context() = default;
-    MAKE_PINNED(uir_test_context);
+    astgen_test_context(const std::vector<mock_file>& imports,
+                        const std::filesystem::path&  root_path,
+                        std::string_view              input,
+                        bool                          testing = false);
+    ~astgen_test_context() = default;
+    MAKE_PINNED(astgen_test_context);
 
     [[nodiscard]] auto lower(const mod::module_t& mod) -> sema::astgen::lowered;
 };

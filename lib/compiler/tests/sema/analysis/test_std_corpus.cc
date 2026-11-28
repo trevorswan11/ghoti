@@ -17,7 +17,7 @@ namespace {
 
 // The shipped std, diffed with `std` registered as the driver registers it
 [[nodiscard]] auto diff_std(const std::filesystem::path&      root,
-                            const helpers::pipeline_settings& settings) -> helpers::uir_check {
+                            const helpers::analysis_settings& settings) -> helpers::build_check {
     mod::file_loader                                    loader;
     const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
     auto outcome{helpers::check_program(loader, root, settings, {&std_lib, 1})};
@@ -25,18 +25,18 @@ namespace {
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
 } // namespace
 
-TEST_CASE("std's tests analyze alike in both pipelines, with the entry code", "[uir]") {
+TEST_CASE("std's tests analyze with the entry code") {
     // TODO: std's SIMD tests need runtime vectors, which phase 8e analyzes
     const auto outcome{diff_std(UNWRAP(mod::find_stdlib()), {.testing = true, .entry = true})};
     INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
-TEST_CASE("std analyzes alike in both pipelines as a library", "[uir]") {
+TEST_CASE("std analyzes as a library") {
     const auto outcome{diff_std(UNWRAP(mod::find_stdlib()), {})};
     INFO(outcome.detail);
     CHECK(builds(outcome));

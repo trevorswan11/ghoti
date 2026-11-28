@@ -30,6 +30,19 @@ auto check_lowering(std::string_view input, std::vector<sema::diagnostic> expect
 
 auto check_lowers(std::string_view input) -> void { check_lowering(input, {}); }
 
+[[nodiscard]] auto expected_diag(usize col) -> sema::diagnostic {
+    return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
+            sema::error::SHADOWING_DECLARATION,
+            std::pair{0UZ, col}};
+}
+
+// The first error code analyzing `src` reports, if any
+[[nodiscard]] auto first_collect_error(std::string_view src) -> stdx::option<sema::error> {
+    const auto found{helpers::analysis_diagnostics(src)};
+    if (found.errors.empty()) { return stdx::none; }
+    return found.errors[0].get_error();
+}
+
 } // namespace
 
 TEST_CASE("A local may not take a name a later module declaration takes") {
@@ -119,7 +132,6 @@ TEST_CASE("A local used before its declaration is an error") {
 }
 
 TEST_CASE("A local const function calling a later one is used before its declaration") {
-    // The old pipeline crashes on this
     check_lowering("pub const main = fn(): i32 {\n"
                    "    const f = fn(): i32 { return g(); };\n"
                    "    const g = fn(): i32 { return 3; };\n"
@@ -196,16 +208,6 @@ TEST_CASE("A `?` in a defer body is rejected without copying the defer into itse
                      std::pair{0UZ, 41UZ}}});
 }
 
-namespace {
-
-[[nodiscard]] auto expected_diag(usize col) -> sema::diagnostic {
-    return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
-            sema::error::SHADOWING_DECLARATION,
-            std::pair{0UZ, col}};
-}
-
-} // namespace
-
 TEST_CASE("If expression inner shadowing") {
     helpers::expect_diagnostics("const a = if (b) { let mut a: i32 = undefined; }; const b = true;",
                                 expected_diag(27));
@@ -235,17 +237,6 @@ TEST_CASE("Match dispatch shadowing") {
                          sema::error::SHADOWING_DECLARATION,
                          std::pair{0UZ, 41UZ}});
 }
-
-namespace {
-
-// The first error code analyzing `src` reports, if any
-[[nodiscard]] auto first_collect_error(std::string_view src) -> stdx::option<sema::error> {
-    const auto found{helpers::analysis_diagnostics(src)};
-    if (found.errors.empty()) { return stdx::none; }
-    return found.errors[0].get_error();
-}
-
-} // namespace
 
 TEST_CASE("Control-flow constructs are rejected as bare top-level statements") {
     CHECK(first_collect_error("if (true) { let a = 1; };") ==

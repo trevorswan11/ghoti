@@ -26,11 +26,11 @@
 
 namespace ghoti::tests::helpers {
 
-// A UIR Sema run of one program, read back by declaration name
-class uir_run {
+// A Sema run of one program, read back by declaration name
+class analysis_run {
   public:
-    explicit uir_run(std::string_view source, const pipeline_settings& settings = {})
-        : run_{run_uir_sema(source, settings)} {}
+    explicit analysis_run(std::string_view source, const analysis_settings& settings = {})
+        : run_{analyze_source(source, settings)} {}
 
     [[nodiscard]] auto out() const -> const sema::outcome& { return *run_->out; }
 
@@ -106,21 +106,21 @@ class uir_run {
     }
 
   private:
-    stdx::box<uir_sema_run> run_;
+    stdx::box<analyzed_program> run_;
 };
 
-[[nodiscard]] inline auto uir_accepted(std::string_view source) -> uir_run {
-    uir_run run{source};
-    if (run.out().stopped_at) { FAIL("UIR Sema stopped at " << run.out().stopped_at->what); }
+[[nodiscard]] inline auto analyze_accepted(std::string_view source) -> analysis_run {
+    analysis_run run{source};
+    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     if (!run.out().succeeded()) {
-        FAIL("UIR Sema reported:\n" << fmt::format("{}", run.out().diagnostics));
+        FAIL("Sema reported:\n" << fmt::format("{}", run.out().diagnostics));
     }
     return run;
 }
 
-[[nodiscard]] inline auto uir_rejected(std::string_view source) -> uir_run {
-    uir_run run{source};
-    if (run.out().stopped_at) { FAIL("UIR Sema stopped at " << run.out().stopped_at->what); }
+[[nodiscard]] inline auto analyze_rejected(std::string_view source) -> analysis_run {
+    analysis_run run{source};
+    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     REQUIRE_FALSE(run.out().diagnostics.empty());
     return run;
 }

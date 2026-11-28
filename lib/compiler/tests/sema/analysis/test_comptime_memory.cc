@@ -17,18 +17,18 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
 } // namespace
 
-TEST_CASE("`@TypeOf` of a `let mut` global asks only its type", "[uir]") {
+TEST_CASE("`@TypeOf` of a `let mut` global asks only its type") {
     const auto outcome{built_source(R"(
         let mut a: i16 = undefined;
         let mut b: i64 = undefined;
@@ -39,7 +39,7 @@ TEST_CASE("`@TypeOf` of a `let mut` global asks only its type", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A runtime body writes and reads the fields and elements of comptime memory", "[uir]") {
+TEST_CASE("A runtime body writes and reads the fields and elements of comptime memory") {
     const auto outcome{built_source(R"(
         const P = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
@@ -55,7 +55,7 @@ TEST_CASE("A runtime body writes and reads the fields and elements of comptime m
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A compile-time reference or pointer writes the memory it names", "[uir]") {
+TEST_CASE("A compile-time reference or pointer writes the memory it names") {
     const auto outcome{built_source(R"(
         const S = struct { x: i32, arr: [3]mut i32 };
         const bump = fn(p: &mut i32): void { p += 5; };
@@ -84,7 +84,7 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names", "[ui
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto run{helpers::uir_accepted(R"(
+    const auto run{helpers::analyze_accepted(R"(
         const bump = fn(p: &mut i32): void { p += 5; };
         const t = fn(): i32 {
             let mut x: i32 = 4;
@@ -98,7 +98,7 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names", "[ui
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 14"));
 }
 
-TEST_CASE("A match capture of a compile-time aggregate is read at runtime", "[uir]") {
+TEST_CASE("A match capture of a compile-time aggregate is read at runtime") {
     const auto outcome{built_source(R"(
         const Color = enum { red, green, blue };
         pub const main = fn(): i32 {
@@ -113,7 +113,7 @@ TEST_CASE("A match capture of a compile-time aggregate is read at runtime", "[ui
 }
 
 // #446: a `^fn` field of a constant struct holds the function like an erased `fn` field
-TEST_CASE("A function in a constant struct's `^fn` field is called through it", "[uir]") {
+TEST_CASE("A function in a constant struct's `^fn` field is called through it") {
     constexpr std::string_view source{R"(
         const dbl = fn(x: i32): i32 { return x * 2; };
         const Hook = struct { f: ^fn(x: i32): i32 };
@@ -124,7 +124,7 @@ TEST_CASE("A function in a constant struct's `^fn` field is called through it", 
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto  run{helpers::uir_accepted(source)};
+    const auto  run{helpers::analyze_accepted(source)};
     const auto& globals{run.out().gir->get_globals()};
     const auto  global{
         std::ranges::find_if(globals, [](const auto g) { return g->name == "HOOK"; })};
@@ -139,7 +139,7 @@ TEST_CASE("A function in a constant struct's `^fn` field is called through it", 
     CHECK(f.as<std::string>() == "dbl");
 }
 
-TEST_CASE("A method on comptime memory runs at compile time and writes it", "[uir]") {
+TEST_CASE("A method on comptime memory runs at compile time and writes it") {
     const auto outcome{built_source(R"(
         const Counter = struct {
             n: i32,
@@ -160,7 +160,7 @@ TEST_CASE("A method on comptime memory runs at compile time and writes it", "[ui
     CHECK(builds(outcome));
 }
 
-TEST_CASE("An `if comptime` reads a compile-time-only value's elements", "[uir]") {
+TEST_CASE("An `if comptime` reads a compile-time-only value's elements") {
     const auto outcome{built_source(R"(
         const U = union(enum) { some: i32, none: void };
         const eql = fn(a: []u8, b: []u8): bool {
@@ -179,8 +179,8 @@ TEST_CASE("An `if comptime` reads a compile-time-only value's elements", "[uir]"
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A parameterized impl names its target's ctor through an alias", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A parameterized impl names its target's ctor through an alias") {
+    const auto run{helpers::analyze_accepted(R"(
         const Named = interface { const name = fn(&self): i32; };
         const Box = fn(comptime T: type): type { return struct { v: T }; };
         const Alias = Box;
@@ -194,7 +194,7 @@ TEST_CASE("A parameterized impl names its target's ctor through an alias", "[uir
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 1"));
 }
 
-TEST_CASE("A compile-time slice or element pointer writes the array it views", "[uir]") {
+TEST_CASE("A compile-time slice or element pointer writes the array it views") {
     const auto outcome{built_source(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
         const get = fn(s: []mut? i32, i: usize): &mut? i32 { return &mut? s[i]; };
@@ -220,7 +220,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views", "
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto run{helpers::uir_accepted(R"(
+    const auto run{helpers::analyze_accepted(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
         const t = fn(): i32 { let a = [_]mut i32{1, 2, 3}; fill(a); return a[0]; };
         const folded = t();
@@ -229,7 +229,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views", "
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 40"));
 }
 
-TEST_CASE("Comptime memory holds union fields and vector lanes", "[uir]") {
+TEST_CASE("Comptime memory holds union fields and vector lanes") {
     const auto outcome{built_source(R"(
         const U = union(enum) { i: i32, f: f64 };
         const W = struct { u: U, xs: [3]i32 };
@@ -257,7 +257,7 @@ TEST_CASE("Comptime memory holds union fields and vector lanes", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A compile-time dereference reads a known slice or undefined pointer", "[uir]") {
+TEST_CASE("A compile-time dereference reads a known slice or undefined pointer") {
     const auto outcome{built_source(R"(
         const p: ^i32 = undefined;
         const val_p = *p;
@@ -275,8 +275,8 @@ TEST_CASE("A compile-time dereference reads a known slice or undefined pointer",
     CHECK(builds(outcome));
 }
 
-TEST_CASE("Range copies and memory builtins write compile-time memory", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Range copies and memory builtins write compile-time memory") {
+    const auto run{helpers::analyze_accepted(R"(
         const build = fn(): [4]u8 {
             let mut buf: [4]mut u8 = .{ 0, 0, 0, 0 };
             buf[1..3] = [2]u8{ 5, 6 };
@@ -300,7 +300,7 @@ TEST_CASE("Range copies and memory builtins write compile-time memory", "[uir]")
     CHECK(run.int_value("filled_digits") == 712);
 }
 
-TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced range", "[uir]") {
+TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced range") {
     const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let mut a: [4]mut u8 = .{ 1, 2, 3, 4 };
@@ -314,8 +314,8 @@ TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced rang
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A global reads a module-level `comptime let mut` as what it holds", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A global reads a module-level `comptime let mut` as what it holds") {
+    const auto run{helpers::analyze_accepted(R"(
         comptime let mut counter: i32 = 3;
         const seen = counter;
     )")};

@@ -45,8 +45,7 @@ TEST_CASE("run command execution") {
         CHECK(UNWRAP_ERR(cmd.execute()) == static_cast<clap::error>(7));
     }
 
-    SECTION(
-        "UIR Sema's program runs its `dyn` calls, fields through references, slices and casts") {
+    SECTION("A program runs its `dyn` calls, fields through references, slices and casts") {
         codegen::llvm_scope scope;
         tempfile            src_file{"run_driver_uir.gh"};
         {

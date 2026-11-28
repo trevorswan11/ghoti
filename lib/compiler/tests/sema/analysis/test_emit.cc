@@ -17,7 +17,7 @@
 
 namespace ghoti::tests {
 
-TEST_CASE("GIR array indexing bounds checking") {
+TEST_CASE("Array indexing bounds checking") {
     auto ctx{helpers::checked_program(R"(
         const get_elem = fn(arr: [5]i32, i: usize): i32 {
             return arr[i];
@@ -50,7 +50,7 @@ TEST_CASE("GIR array indexing bounds checking") {
     CHECK(saw_panic_handler);
 }
 
-TEST_CASE("GIR @panic lowers to an overridable panic_handler call") {
+TEST_CASE("@panic lowers to an overridable panic_handler call") {
     auto ctx{helpers::checked_program(R"(
         const boom = fn(): void {
             @panic("kaboom");
@@ -75,7 +75,7 @@ TEST_CASE("GIR @panic lowers to an overridable panic_handler call") {
     CHECK(dump_text.contains("unreachable"));
 }
 
-TEST_CASE("GIR a reached `unreachable` routes through panic_handler") {
+TEST_CASE("A reached `unreachable` routes through panic_handler") {
     auto ctx{helpers::checked_program(R"(
         const pick = fn(b: bool): i32 {
             if (b) { return 1; }
@@ -94,7 +94,7 @@ TEST_CASE("GIR a reached `unreachable` routes through panic_handler") {
     CHECK(dump_text.contains("call @panic_handler"));
 }
 
-TEST_CASE("GIR array literal stack allocation and initialization") {
+TEST_CASE("Array literal stack allocation and initialization") {
     auto ctx{helpers::checked_program(R"(
         const test_array_lit = fn(): i32 {
             let mut a: [3]i32 = [3]i32{ 10, 20, 30 };
@@ -111,7 +111,7 @@ TEST_CASE("GIR array literal stack allocation and initialization") {
     CHECK(dump_text.contains("get_element_ptr"));
 }
 
-TEST_CASE("GIR extern decls default to the \"c\" ABI target") {
+TEST_CASE("Extern decls default to the \"c\" ABI target") {
     auto ctx{helpers::checked_program(R"(
         extern const puts: fn(s: ^u8): i32;
     )")};
@@ -123,7 +123,7 @@ TEST_CASE("GIR extern decls default to the \"c\" ABI target") {
     CHECK(gir_mod.get_required_libraries().empty());
 }
 
-TEST_CASE("GIR extern decls record an explicit ABI target") {
+TEST_CASE("Extern decls record an explicit ABI target") {
     auto ctx{helpers::checked_program(R"(
         extern("kernel32") const GetLastError: fn(): void;
     )")};
@@ -138,7 +138,7 @@ TEST_CASE("GIR extern decls record an explicit ABI target") {
     CHECK(libraries[0] == "kernel32");
 }
 
-TEST_CASE("GIR required libraries are deduplicated") {
+TEST_CASE("Required libraries are deduplicated") {
     auto ctx{helpers::checked_program(R"(
         extern("kernel32") const GetLastError: fn(): void;
         extern("kernel32") const GetCurrentProcessId: fn(): void;
@@ -151,7 +151,7 @@ TEST_CASE("GIR required libraries are deduplicated") {
     CHECK(libraries[0] == "kernel32");
 }
 
-TEST_CASE("GIR builtins cast operations") {
+TEST_CASE("Builtins cast operations") {
     auto ctx{helpers::checked_program(R"(
         const test_casts = fn(x: i32, ptr: ^i32): usize {
             let w = @as(i64, x);
@@ -168,7 +168,7 @@ TEST_CASE("GIR builtins cast operations") {
     CHECK(dump_text.contains("int_from_ptr"));
 }
 
-TEST_CASE("GIR emit_gir integration in pipeline") {
+TEST_CASE("Emit_gir integration in pipeline") {
     auto ctx{helpers::checked_program(R"(
         const compute = fn(a: i32, b: i32): i32 {
             return a * b + 1;
@@ -186,7 +186,7 @@ TEST_CASE("GIR emit_gir integration in pipeline") {
     CHECK(dump_text.contains("ret i32"));
 }
 
-TEST_CASE("GIR linkage and visibility attributes") {
+TEST_CASE("Linkage and visibility attributes") {
     auto ctx{helpers::checked_program(R"(
         export const exp_fn = fn(): void {};
         pub const pub_fn = fn(): void {};
@@ -218,7 +218,7 @@ TEST_CASE("GIR linkage and visibility attributes") {
     }
 }
 
-TEST_CASE("GIR slice indexing and fat pointer operations") {
+TEST_CASE("Slice indexing and fat pointer operations") {
     auto ctx{helpers::checked_program(R"(
         const slice_ops = fn(s: []i32, i: usize): i32 {
             return s[i];
@@ -238,7 +238,7 @@ TEST_CASE("GIR slice indexing and fat pointer operations") {
     CHECK(dump_text.contains("load"));
 }
 
-TEST_CASE("GIR indirect call formatting") {
+TEST_CASE("Indirect call formatting") {
     auto ctx{helpers::checked_program(R"(
         const target = fn(x: i32): i32 {
             return x + 1;
@@ -269,7 +269,7 @@ auto find_call_instruction(const gir::segment& seg) -> stdx::option<const gir::i
 
 } // namespace
 
-TEST_CASE("Emitter linear function with binary arithmetic") {
+TEST_CASE("Linear function with binary arithmetic") {
     auto ctx{helpers::checked_program(R"(
         const add = fn(a: i32, b: i32): i32 {
             return a + b;
@@ -313,7 +313,7 @@ TEST_CASE("Emitter linear function with binary arithmetic") {
     CHECK(dump_text.contains("ret i32 %0"));
 }
 
-TEST_CASE("Emitter local variable alloca, store, load, and compound assignment") {
+TEST_CASE("Local variable alloca, store, load, and compound assignment") {
     auto ctx{helpers::checked_program(R"(
         const compute = fn(x: i32): i32 {
             let mut acc: i32 = x;
@@ -345,7 +345,7 @@ TEST_CASE("Emitter local variable alloca, store, load, and compound assignment")
     CHECK(entry.get_instructions()[6]->kind == gir::instruction_kind::RET); // ret %3
 }
 
-TEST_CASE("Emitter test blocks") {
+TEST_CASE("Test blocks") {
     auto ctx{helpers::checked_program(R"(
         test "simple addition test" {
             let mut res: i32 = 2 + 3;
@@ -419,7 +419,7 @@ TEST_CASE("Deferred array underlying a reference parameter resolves to a concret
     CHECK_FALSE(ref_data.underlying.is_constant());
 }
 
-TEST_CASE("GIR match literal patterns and value yield") {
+TEST_CASE("Match literal patterns and value yield") {
     auto ctx{helpers::checked_program(R"(
         const test_match = fn(x: i32): i32 {
             return match (x) {
@@ -442,7 +442,7 @@ TEST_CASE("GIR match literal patterns and value yield") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR match enum patterns") {
+TEST_CASE("Match enum patterns") {
     auto ctx{helpers::checked_program(R"(
         const Color = enum {
             RED,
@@ -468,7 +468,7 @@ TEST_CASE("GIR match enum patterns") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR match arm capture") {
+TEST_CASE("Match arm capture") {
     auto ctx{helpers::checked_program(R"(
         const UnionVal = union(enum) {
             int_val: i32,
@@ -490,7 +490,7 @@ TEST_CASE("GIR match arm capture") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR struct initialization and field access") {
+TEST_CASE("Struct initialization and field access") {
     auto ctx{helpers::checked_program(R"(
         const Point = struct {
             x: i32,
@@ -517,7 +517,7 @@ TEST_CASE("GIR struct initialization and field access") {
     CHECK(dump_text.contains("add i32"));
 }
 
-TEST_CASE("GIR struct field assignment and compound assignment") {
+TEST_CASE("Struct field assignment and compound assignment") {
     auto ctx{helpers::checked_program(R"(
         const Point = struct {
             x: i32,
@@ -541,7 +541,7 @@ TEST_CASE("GIR struct field assignment and compound assignment") {
     CHECK(dump_text.contains("add i32"));
 }
 
-TEST_CASE("GIR array index expression and assignment") {
+TEST_CASE("Array index expression and assignment") {
     auto ctx{helpers::checked_program(R"(
         const test_array = fn(arr: [4]i32, i: usize): i32 {
             return arr[i];
@@ -558,7 +558,7 @@ TEST_CASE("GIR array index expression and assignment") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR address_of and dereference") {
+TEST_CASE("Address_of and dereference") {
     auto ctx{helpers::checked_program(R"(
         const test_ptr = fn(x: i32): i32 {
             let mut a: i32 = x;
@@ -578,7 +578,7 @@ TEST_CASE("GIR address_of and dereference") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR defer at block exit with LIFO execution") {
+TEST_CASE("Defer at block exit with LIFO execution") {
     auto ctx{helpers::checked_program(R"(
         const test_defer = fn(): i32 {
             let mut a: i32 = 0;
@@ -604,7 +604,7 @@ TEST_CASE("GIR defer at block exit with LIFO execution") {
     CHECK(plus_pos < mul_pos);
 }
 
-TEST_CASE("GIR defer at early return triggers unwinding") {
+TEST_CASE("Defer at early return triggers unwinding") {
     auto ctx{helpers::checked_program(R"(
         const test_defer_return = fn(x: i32): i32 {
             let mut a: i32 = 0;
@@ -624,7 +624,7 @@ TEST_CASE("GIR defer at early return triggers unwinding") {
     CHECK(dump_text.contains("store 100"));
 }
 
-TEST_CASE("GIR defer at loop break and continue unwinding") {
+TEST_CASE("Defer at loop break and continue unwinding") {
     auto ctx{helpers::checked_program(R"(
         const test_defer_loop = fn(): i32 {
             let mut sum: i32 = 0;
@@ -654,7 +654,7 @@ TEST_CASE("GIR defer at loop break and continue unwinding") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR match on boolean patterns") {
+TEST_CASE("Match on boolean patterns") {
     auto ctx{helpers::checked_program(R"(
         const test_match_bool = fn(flag: bool): i32 {
             return match (flag) {
@@ -673,7 +673,7 @@ TEST_CASE("GIR match on boolean patterns") {
     CHECK(dump_text.contains("ret"));
 }
 
-TEST_CASE("GIR structs with nested struct field access") {
+TEST_CASE("Structs with nested struct field access") {
     auto ctx{helpers::checked_program(R"(
         const Inner = struct {
             val: i32,

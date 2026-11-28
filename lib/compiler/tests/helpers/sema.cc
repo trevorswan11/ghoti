@@ -73,9 +73,9 @@ auto analysis_diagnostics(std::string_view               source,
         if (mock.name) { libraries.emplace_back(std::string{*mock.name}, mock.path); }
     }
 
-    pipeline_settings settings{.testing = testing};
+    analysis_settings settings{.testing = testing};
     if (target_triple) { settings.target_opts.triple_str = std::string{*target_triple}; }
-    auto out{uir_diagnostics(loader, ROOT, settings, libraries)};
+    auto out{diagnostics_of(loader, ROOT, settings, libraries)};
     out.loader.emplace(std::move(owned));
     return out;
 }

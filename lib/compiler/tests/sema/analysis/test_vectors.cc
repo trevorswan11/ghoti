@@ -16,7 +16,7 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
@@ -24,7 +24,7 @@ using sema::error;
 
 } // namespace
 
-TEST_CASE("A runtime vector operator splats a known scalar", "[uir]") {
+TEST_CASE("A runtime vector operator splats a known scalar") {
     const auto outcome{built_source(R"(
         pub const scale = fn(v: @Vector(4, i32)): @Vector(4, i32) { return v * 2 + 1; };
         pub const pick = fn(c: @Vector(4, bool), v: @Vector(4, f32)): @Vector(4, f32) {
@@ -35,7 +35,7 @@ TEST_CASE("A runtime vector operator splats a known scalar", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A known vector binding is built where it is bound and folds where it is used", "[uir]") {
+TEST_CASE("A known vector binding is built where it is bound and folds where it is used") {
     const auto outcome{built_source(R"(
         const first = fn(v: auto): i32 { return v[0]; };
         pub const f = fn(): i32 {
@@ -49,7 +49,7 @@ TEST_CASE("A known vector binding is built where it is bound and folds where it 
     CHECK(outcome.built);
 }
 
-TEST_CASE("A vector's lanes are written through the whole vector", "[uir]") {
+TEST_CASE("A vector's lanes are written through the whole vector") {
     const auto outcome{built_source(R"(
         pub const f = fn(i: usize): i32 {
             let mut a: @Vector(4, i32) = .{ 1, 2, 3, 4 };
@@ -63,8 +63,8 @@ TEST_CASE("A vector's lanes are written through the whole vector", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A vector lane has no address", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A vector lane has no address") {
+    const auto run{helpers::analyze_rejected(R"(
         pub const f = fn(): i32 {
             let mut a: @Vector(4, i32) = .{ 1, 2, 3, 4 };
             let p = ^a[1];
@@ -74,7 +74,7 @@ TEST_CASE("A vector lane has no address", "[uir]") {
     CHECK(run.codes() == std::vector{error::ILLEGAL_VECTOR_LANE_ADDRESS});
 }
 
-TEST_CASE("Unary operators, `and` and `or` apply lane by lane", "[uir]") {
+TEST_CASE("Unary operators, `and` and `or` apply lane by lane") {
     const auto outcome{built_source(R"(
         pub const f = fn(a: @Vector(4, i32), b: @Vector(4, u8)): @Vector(4, bool) {
             const n = -a;
@@ -87,8 +87,8 @@ TEST_CASE("Unary operators, `and` and `or` apply lane by lane", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("Bitwise operators on known bool lanes fold as bitwise operators", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Bitwise operators on known bool lanes fold as bitwise operators") {
+    const auto run{helpers::analyze_accepted(R"(
         const a: @Vector(2, bool) = .{ true, false };
         const t: @Vector(2, bool) = .{ true, true };
         const u: @Vector(2, bool) = .{ false, true };
@@ -100,7 +100,7 @@ TEST_CASE("Bitwise operators on known bool lanes fold as bitwise operators", "[u
     CHECK(run.int_value("ok") == 1);
 }
 
-TEST_CASE("Numeric casts convert a vector lane by lane", "[uir]") {
+TEST_CASE("Numeric casts convert a vector lane by lane") {
     const auto outcome{built_source(R"(
         pub const f = fn(v: @Vector(4, i32), x: @Vector(4, f32)): @Vector(4, u8) {
             const t: @Vector(4, u8) = @truncate(v);
@@ -114,8 +114,8 @@ TEST_CASE("Numeric casts convert a vector lane by lane", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A vector cast needs as many lanes of a kind it converts", "[uir]") {
-    const auto lanes{helpers::uir_rejected(R"(
+TEST_CASE("A vector cast needs as many lanes of a kind it converts") {
+    const auto lanes{helpers::analyze_rejected(R"(
         pub const f = fn(v: @Vector(4, i32)): @Vector(2, u8) { return @truncate(v); };
     )")};
     CHECK(lanes.codes() == std::vector{error::TYPE_MISMATCH});
@@ -123,14 +123,14 @@ TEST_CASE("A vector cast needs as many lanes of a kind it converts", "[uir]") {
           "'@truncate' converts a vector to a vector of as many lanes; found '@Vector(4, i32)' to "
           "'@Vector(2, u8)'");
 
-    const auto kind{helpers::uir_rejected(R"(
+    const auto kind{helpers::analyze_rejected(R"(
         pub const f = fn(v: @Vector(4, f32)): @Vector(4, u8) { return @intCast(v); };
     )")};
     CHECK(kind.codes() == std::vector{error::TYPE_MISMATCH});
     CHECK(kind.messages().front() == "'@intCast' can't convert 'f32' lanes to 'u8' lanes");
 }
 
-TEST_CASE("`@shuffle` picks lanes of either operand by a known mask", "[uir]") {
+TEST_CASE("`@shuffle` picks lanes of either operand by a known mask") {
     const auto outcome{built_source(R"(
         pub const f = fn(a: @Vector(2, i32), b: @Vector(4, i32)): @Vector(4, i32) {
             return @shuffle(a, b, .{ 1, -4, -1, 0 });
@@ -143,8 +143,8 @@ TEST_CASE("`@shuffle` picks lanes of either operand by a known mask", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@shuffle` rejects a mask entry past its operand", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("`@shuffle` rejects a mask entry past its operand") {
+    const auto run{helpers::analyze_rejected(R"(
         pub const f = fn(a: @Vector(2, i32)): @Vector(2, i32) {
             return @shuffle(a, a, .{ 0, 5 });
         };

@@ -15,18 +15,28 @@ namespace ghoti::tests {
 
 namespace {
 
-constexpr helpers::pipeline_settings LAZY_EXECUTABLE{.entry = true, .check_all = false};
-constexpr helpers::pipeline_settings LAZY_TESTS{.testing = true, .entry = true, .check_all = false};
-constexpr helpers::pipeline_settings CHECK_ALL_EXECUTABLE{.entry = true};
+constexpr helpers::analysis_settings LAZY_EXECUTABLE{.entry = true, .check_all = false};
+constexpr helpers::analysis_settings LAZY_TESTS{.testing = true, .entry = true, .check_all = false};
+constexpr helpers::analysis_settings CHECK_ALL_EXECUTABLE{.entry = true};
 
-[[nodiscard]] auto has_function(const helpers::uir_sema_run& run, std::string_view name) -> bool {
+[[nodiscard]] auto has_function(const helpers::analyzed_program& run, std::string_view name)
+    -> bool {
     return std::ranges::any_of(run.out->gir->get_functions(),
                                [&](const auto& fn) { return fn->get_name() == name; });
 }
 
+constexpr std::string_view WIN_MODULE{R"(
+    extern("kernel32") const GetLastError: fn(): u32;
+    pub const last_error = fn(): u32 { return GetLastError(); };
+)"};
+
+[[nodiscard]] auto emit(helpers::sema_test_context& ctx) -> gir::module_t& {
+    return helpers::program_gir(ctx);
+}
+
 } // namespace
 
-TEST_CASE("A lazy build skips the errors of declarations nothing reaches", "[uir]") {
+TEST_CASE("A lazy build skips the errors of declarations nothing reaches") {
     const auto source{GENERATE(std::string_view{R"(
         const unused = fn(): i32 { return true; };
         pub const main = fn(): i32 { return 0; };
@@ -51,16 +61,16 @@ TEST_CASE("A lazy build skips the errors of declarations nothing reaches", "[uir
     )"})};
     INFO(source);
 
-    const auto lazy{helpers::run_uir_sema(source, LAZY_EXECUTABLE)};
+    const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
     REQUIRE_FALSE(lazy->out->stopped_at);
     CHECK(lazy->out->succeeded());
 
-    const auto eager{helpers::run_uir_sema(source, CHECK_ALL_EXECUTABLE)};
+    const auto eager{helpers::analyze_source(source, CHECK_ALL_EXECUTABLE)};
     REQUIRE_FALSE(eager->out->stopped_at);
     CHECK_FALSE(eager->out->succeeded());
 }
 
-TEST_CASE("A lazy build reports the errors of what its roots reach", "[uir]") {
+TEST_CASE("A lazy build reports the errors of what its roots reach") {
     const auto source{GENERATE(std::string_view{R"(
         const helper = fn(): i32 { return true; };
         const middle = fn(): i32 { return helper(); };
@@ -80,55 +90,42 @@ TEST_CASE("A lazy build reports the errors of what its roots reach", "[uir]") {
         pub const main = fn(): i32 { return 0; };
     )"})};
     INFO(source);
-    const auto lazy{helpers::run_uir_sema(source, LAZY_EXECUTABLE)};
+    const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
     REQUIRE_FALSE(lazy->out->stopped_at);
     CHECK_FALSE(lazy->out->succeeded());
 }
 
-TEST_CASE("A lazy build emits only the functions its roots reach", "[uir]") {
-    const auto run{helpers::run_uir_sema(R"(
+TEST_CASE("A lazy build emits only the functions its roots reach") {
+    const auto run{helpers::analyze_source(R"(
         const used = fn(): i32 { return 1; };
         const unused = fn(): i32 { return 2; };
         pub const main = fn(): i32 { return used(); };
     )",
-                                         LAZY_EXECUTABLE)};
+                                           LAZY_EXECUTABLE)};
     REQUIRE(run->out->succeeded());
     CHECK(has_function(*run, "used"));
     CHECK_FALSE(has_function(*run, "unused"));
 }
 
-TEST_CASE("A lazy test build roots its tests", "[uir]") {
-    const auto passing{helpers::run_uir_sema(R"(
+TEST_CASE("A lazy test build roots its tests") {
+    const auto passing{helpers::analyze_source(R"(
         const unused = fn(): i32 { return true; };
         const twice = fn(x: i32): i32 { return x * 2; };
         test "twice" { @expect(twice(2) == 4); }
     )",
-                                             LAZY_TESTS)};
+                                               LAZY_TESTS)};
     REQUIRE_FALSE(passing->out->stopped_at);
     CHECK(passing->out->succeeded());
     CHECK(has_function(*passing, "twice"));
 
-    const auto failing{helpers::run_uir_sema(R"(
+    const auto failing{helpers::analyze_source(R"(
         const broken = fn(): i32 { return true; };
         test "broken" { @expect(broken() == 1); }
     )",
-                                             LAZY_TESTS)};
+                                               LAZY_TESTS)};
     REQUIRE_FALSE(failing->out->stopped_at);
     CHECK_FALSE(failing->out->succeeded());
 }
-
-namespace {
-
-constexpr std::string_view WIN_MODULE{R"(
-    extern("kernel32") const GetLastError: fn(): u32;
-    pub const last_error = fn(): u32 { return GetLastError(); };
-)"};
-
-[[nodiscard]] auto emit(helpers::sema_test_context& ctx) -> gir::module_t& {
-    return helpers::program_gir(ctx);
-}
-
-} // namespace
 
 TEST_CASE("Unreferenced imported extern contributes no library") {
     auto ctx{helpers::checked_program(

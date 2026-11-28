@@ -23,8 +23,8 @@ namespace ghoti::tests {
 
 using sema::error;
 
-TEST_CASE("Each binding of a generic function is one instance", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Each binding of a generic function is one instance") {
+    const auto run{helpers::analyze_accepted(R"(
         const id = fn(x: auto): auto { return x; };
         const shifted = fn(comptime by: i32, x: i32): i32 { return x + by; };
         pub const main = fn(): i32 {
@@ -40,8 +40,8 @@ TEST_CASE("Each binding of a generic function is one instance", "[uir]") {
     CHECK(gir.find("fn id__i32(") == gir.rfind("fn id__i32("));
 }
 
-TEST_CASE("A type constructor's instances are one type per argument list", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A type constructor's instances are one type per argument list") {
+    const auto run{helpers::analyze_accepted(R"(
         const Box = fn(comptime T: type): type {
             return struct {
                 v: T,
@@ -67,7 +67,7 @@ TEST_CASE("A type constructor's instances are one type per argument list", "[uir
     CHECK(gir.find("fn Box__u8.get(") == gir.rfind("fn Box__u8.get("));
 }
 
-TEST_CASE("Q13: a parameterized impl's unusable body compiles until the method is used", "[uir]") {
+TEST_CASE("Q13: a parameterized impl's unusable body compiles until the method is used") {
     constexpr std::string_view IMPL{R"(
         const Box = fn(comptime T: type): type { return struct { v: T }; };
         impl(T: type) Box(T) {
@@ -76,7 +76,7 @@ TEST_CASE("Q13: a parameterized impl's unusable body compiles until the method i
     )"};
 
     // `bool + 1` has no meaning, but nothing asks for `Box(bool).bumped`
-    const auto unused{helpers::uir_accepted(std::string{IMPL} + R"(
+    const auto unused{helpers::analyze_accepted(std::string{IMPL} + R"(
         pub const main = fn(): i32 {
             let b: Box(bool) = .{ .v = true };
             let n: Box(i32) = .{ .v = 41 };
@@ -85,7 +85,7 @@ TEST_CASE("Q13: a parameterized impl's unusable body compiles until the method i
     )")};
     CHECK_FALSE(unused.gir().contains("Box__bool.bumped"));
 
-    const auto used{helpers::uir_rejected(std::string{IMPL} + R"(
+    const auto used{helpers::analyze_rejected(std::string{IMPL} + R"(
         pub const main = fn(): i32 {
             let b: Box(bool) = .{ .v = true };
             _ = b.bumped();
@@ -95,8 +95,8 @@ TEST_CASE("Q13: a parameterized impl's unusable body compiles until the method i
     CHECK(used.codes() == std::vector{error::OPERATOR_TYPE_MISMATCH});
 }
 
-TEST_CASE("An interface default method is instantiated for its implementing type", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("An interface default method is instantiated for its implementing type") {
+    const auto run{helpers::analyze_accepted(R"(
         const Adder = interface {
             pub const step = fn(&self): i32;
             pub const twice = fn(&self): i32 { return self.step() + self.step(); };
@@ -113,8 +113,8 @@ TEST_CASE("An interface default method is instantiated for its implementing type
     CHECK(gir.contains("call @step(param.0)"));
 }
 
-TEST_CASE("An argument that doesn't implement an `impl` bound is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("An argument that doesn't implement an `impl` bound is reported") {
+    const auto run{helpers::analyze_rejected(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Sq = struct { s: i32 };
         const measure = fn(x: &impl Shape): i32 { return x.area(); };
@@ -128,8 +128,8 @@ TEST_CASE("An argument that doesn't implement an `impl` bound is reported", "[ui
           std::vector<std::string>{"`Sq` does not implement `Shape` required by parameter `x`"});
 }
 
-TEST_CASE("A `&dyn I` coercion builds one vtable per implementing type", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A `&dyn I` coercion builds one vtable per implementing type") {
+    const auto run{helpers::analyze_accepted(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Sq = struct { s: i32 };
         impl Shape for Sq { pub const area = fn(&self): i32 { return self.s * self.s; }; }
@@ -145,8 +145,8 @@ TEST_CASE("A `&dyn I` coercion builds one vtable per implementing type", "[uir]"
     CHECK_FALSE(gir.contains("__vtable.1"));
 }
 
-TEST_CASE("A `mut?` method's result takes the mutability of its object", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A `mut?` method's result takes the mutability of its object") {
+    const auto run{helpers::analyze_rejected(R"(
         const S = struct {
             v: i32,
             pub const at = fn(&mut? self): &mut? i32 { return &mut? self.v; };
@@ -241,7 +241,7 @@ TEST_CASE("Illegal auto usage in structural types") {
     }
 }
 
-TEST_CASE("GIR single monomorphized instantiation") {
+TEST_CASE("Single monomorphized instantiation") {
     auto ctx{helpers::checked_program(R"(
         const identity = fn(x: auto): auto {
             return x;
@@ -273,7 +273,7 @@ TEST_CASE("GIR single monomorphized instantiation") {
     CHECK(has_test_fn);
 }
 
-TEST_CASE("GIR comptime parameter monomorphizes per value") {
+TEST_CASE("Comptime parameter monomorphizes per value") {
     auto ctx{helpers::checked_program(R"(
         const shifted = fn(comptime by: i32, x: i32): i32 {
             return x + by;
@@ -298,7 +298,7 @@ TEST_CASE("GIR comptime parameter monomorphizes per value") {
     CHECK(shifted_variants.size() == 2);
 }
 
-TEST_CASE("GIR comptime parameter sizes a type per instantiation") {
+TEST_CASE("Comptime parameter sizes a type per instantiation") {
     auto ctx{helpers::checked_program(R"(
         const room = fn(comptime n: usize): usize { return @sizeOf([n]i32); };
 
@@ -318,7 +318,7 @@ TEST_CASE("GIR comptime parameter sizes a type per instantiation") {
     REQUIRE(rets.size() == 2);
 }
 
-TEST_CASE("GIR comptime struct value dedups regardless of field order") {
+TEST_CASE("Comptime struct value dedups regardless of field order") {
     auto ctx{helpers::checked_program(R"(
         const P = struct { x: i32, y: i32 };
         const dot = fn(comptime p: P): i32 { return p.x + p.y; };
@@ -337,7 +337,7 @@ TEST_CASE("GIR comptime struct value dedups regardless of field order") {
     CHECK(dot_variants.size() == 2);
 }
 
-TEST_CASE("GIR multiple instantiations with diverse types") {
+TEST_CASE("Multiple instantiations with diverse types") {
     auto ctx{helpers::checked_program(R"(
         const add = fn(a: auto, b: auto): auto {
             return a + b;

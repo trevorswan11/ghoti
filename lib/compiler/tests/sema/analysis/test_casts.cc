@@ -14,8 +14,8 @@ namespace ghoti::tests {
 
 using sema::error;
 
-TEST_CASE("Cast builtins fold at compile time", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Cast builtins fold at compile time") {
+    const auto run{helpers::analyze_accepted(R"(
         const E = enum : u8 { a = 1, b = 4 };
         const a: u8 = @intCast(300 - 100);
         const b = @truncate(u8, @as(u16, 0x1234));
@@ -38,8 +38,8 @@ TEST_CASE("Cast builtins fold at compile time", "[uir]") {
     CHECK(run.gir().contains("const k: bool = true"));
 }
 
-TEST_CASE("A one-argument cast takes the type it is used as", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A one-argument cast takes the type it is used as") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const narrow = fn(x: i32): u8 {
             let a: u8 = @intCast(x);
             return a;
@@ -52,8 +52,8 @@ TEST_CASE("A one-argument cast takes the type it is used as", "[uir]") {
     CHECK(gir.contains("integer value out of range for target type"));
 }
 
-TEST_CASE("A one-argument cast with nothing to take a type from is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A one-argument cast with nothing to take a type from is reported") {
+    const auto run{helpers::analyze_rejected(R"(
         pub const f = fn(x: i32): void {
             let a = @intCast(x);
         };
@@ -63,15 +63,15 @@ TEST_CASE("A one-argument cast with nothing to take a type from is reported", "[
           "cannot infer the target type of '@intCast' here; write '@intCast(T, x)'");
 }
 
-TEST_CASE("A known integer out of a cast's range is reported", "[uir]") {
-    const auto run{helpers::uir_rejected("const a = @intCast(u8, 300);")};
+TEST_CASE("A known integer out of a cast's range is reported") {
+    const auto run{helpers::analyze_rejected("const a = @intCast(u8, 300);")};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
     CHECK(run.messages().front() ==
           "Integer value 300 is out of range for target type 'u8' in @intCast");
 }
 
-TEST_CASE("A runtime cast of a known operand keeps the old emitter's shape", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A runtime cast of a known operand folds only a float or backing conversion") {
+    const auto run{helpers::analyze_accepted(R"(
         const half = fn(x: f64): f64 { return x / 2.0; };
         pub const f = fn(): i32 {
             return @intCast(i32, @sizeOf(u64)) + @intFromFloat(i32, half(9.0));
@@ -88,8 +88,8 @@ TEST_CASE("A runtime cast of a known operand keeps the old emitter's shape", "[u
     CHECK_FALSE(gir.contains("widen_cast.checked i32"));
 }
 
-TEST_CASE("A range used as a value is the array of the values it takes", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A range used as a value is the array of the values it takes") {
+    const auto run{helpers::analyze_accepted(R"(
         const down: [3]usize = 3..0;
         const typed: [4]u8 = 2..6;
         pub const first: i32 = down[0];
@@ -101,8 +101,8 @@ TEST_CASE("A range used as a value is the array of the values it takes", "[uir]"
     CHECK(run.int_value("last") == 5);
 }
 
-TEST_CASE("A range a for iterates is known whatever its other iterables lower to", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A range a for iterates is known whatever its other iterables lower to") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const f = fn(): i32 {
             let arr: [3]i32 = .{ 1, 1, 1 };
             let mut sum: i32 = 0;
@@ -116,8 +116,8 @@ TEST_CASE("A range a for iterates is known whatever its other iterables lower to
     CHECK(run.gir().contains("fn f"));
 }
 
-TEST_CASE("An integer cast to an enum checks it lands on a variant", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("An integer cast to an enum checks it lands on a variant") {
+    const auto run{helpers::analyze_accepted(R"(
         const E = enum : u8 { a = 1, b = 4 };
         pub const f = fn(x: u8): E { return @fromBackingInt(E, x); };
     )")};
@@ -126,8 +126,8 @@ TEST_CASE("An integer cast to an enum checks it lands on a variant", "[uir]") {
     CHECK(gir.contains("invalid enum value"));
 }
 
-TEST_CASE("`@ptrFromInt` of a negative number folds to its pointer-width bits", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("`@ptrFromInt` of a negative number folds to its pointer-width bits") {
+    const auto run{helpers::analyze_accepted(R"(
         const all_ones: ^mut opaque = @ptrFromInt(^mut opaque, -1);
         const address = @intFromPtr(all_ones);
     )")};
@@ -1036,7 +1036,7 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
     }
 }
 
-TEST_CASE("GIR guards an integer -> exhaustive-enum cast with a panic") {
+TEST_CASE("Guards an integer -> exhaustive-enum cast with a panic") {
     auto ctx{helpers::checked_program(R"(
         const Color = enum { red, green, blue };
         const pick = fn(n: i32): Color { return @fromBackingInt(Color, n); };
@@ -1047,7 +1047,7 @@ TEST_CASE("GIR guards an integer -> exhaustive-enum cast with a panic") {
     CHECK(dump_text.contains("panic_handler"));
 }
 
-TEST_CASE("GIR does not guard a cast to a non-exhaustive enum") {
+TEST_CASE("Does not guard a cast to a non-exhaustive enum") {
     auto ctx{helpers::checked_program(R"(
         const Color = enum { red, green, blue, _ };
         const pick = fn(n: i32): Color { return @fromBackingInt(Color, n); };
@@ -1057,7 +1057,7 @@ TEST_CASE("GIR does not guard a cast to a non-exhaustive enum") {
     CHECK_FALSE(dump_text.contains("panic_handler"));
 }
 
-TEST_CASE("GIR omits the guard when the value is a known-good constant") {
+TEST_CASE("Omits the guard when the value is a known-good constant") {
     auto ctx{helpers::checked_program(R"(
         const Color = enum { red, green, blue };
         const pick = fn(): Color { return @fromBackingInt(Color, 1); };
