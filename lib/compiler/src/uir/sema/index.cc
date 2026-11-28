@@ -38,6 +38,10 @@ namespace {
     if (const auto dot{m.ast.get_as_opt<ast::dot_expr>(*node)}) {
         return ast::node_id{dot->member};
     }
+    if (const auto import{m.ast.get_as_opt<ast::import_stmt>(*node)}) {
+        return import->get_name(m.ast).transform(
+            [](const auto& named) { return ast::node_id{named.first}; });
+    }
     if (m.ast.get_as_opt<ast::identifier_expr>(*node)) { return *node; }
     return stdx::none;
 }
@@ -53,16 +57,27 @@ auto analyzer::note_type(inst_id inst, const operand& value) -> void {
 }
 
 auto analyzer::note_type_at(const source& src, const operand& value) -> void {
-    // Nothing hovers over a module, a generic, or a value still waiting for its type
-    if (value.is<module_ref>() || value.is<generic_ref>() || value.is<anon_init>() ||
-        value.is<cast_ref>() || value.is<implicit_call>() || value.is<slice_literal>() ||
-        value.is<pack_ref>()) {
-        return;
-    }
-
     auto&      m{*u_.source};
     const auto name{named_identifier(m, src, false)};
     if (!name) { return; }
+
+    // A module hovers as the module it names
+    if (const auto imported{value.as_opt<module_ref>()}) {
+        DISCARD(m.set_sema_type_if(*name, comp_.ctx().get_module(*imported->target->source)));
+        return;
+    }
+
+    // Nothing hovers over a generic, or a value still waiting for its type
+    if (value.is<generic_ref>() || value.is<anon_init>() || value.is<cast_ref>() ||
+        value.is<implicit_call>() || value.is<slice_literal>() || value.is<pack_ref>()) {
+        return;
+    }
+
+    // A member access is found under the cursor, `.len` too though it declares nothing
+    if (const auto node{src.as_opt<ast::node_id>()};
+        comp_.indexing() && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
+        m.add_identifier_position(*name);
+    }
 
     // A generic body's first instance stands for the others
     DISCARD(m.set_sema_type_if(*name, type_of(value)));

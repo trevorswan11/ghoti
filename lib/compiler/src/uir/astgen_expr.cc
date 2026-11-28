@@ -226,9 +226,15 @@ auto astgen::primitive_named(std::string_view name, token_type_t type, source sr
 auto astgen::note_name(source use, const binding& b) -> void {
     if (b.kind == binding_kind::DECL) {
         const auto node{out_.decl_at(*b.decl).node};
-        const auto stmt{node ? ast_.get_as_opt<ast::decl_stmt>(*node) : stdx::none};
-        if (!stmt) { return; }
-        names_.emplace_back(name_use{.use = use, .name = ast::node_id{stmt->name}, .decl = node});
+        if (!node) { return; }
+        if (const auto stmt{ast_.get_as_opt<ast::decl_stmt>(*node)}) {
+            names_.emplace_back(
+                name_use{.use = use, .name = ast::node_id{stmt->name}, .decl = node});
+        } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(*node)}) {
+            if (const auto named{import->get_name(ast_)}) {
+                names_.emplace_back(name_use{.use = use, .name = ast::node_id{named->first}});
+            }
+        }
         return;
     }
 
@@ -1031,8 +1037,11 @@ auto astgen::lower_node(ast::node_id id, const ast::match_expr& node) -> ref {
                                .u32_field(static_cast<u32>(named.capture.modifier.get_raw())),
                            id)};
                 if (!checks_destructuring) {
-                    DISCARD(declare(
-                        named.name, named.at, {.kind = binding_kind::VALUE, .value = bound}));
+                    DISCARD(declare(named.name,
+                                    named.at,
+                                    {.kind      = binding_kind::VALUE,
+                                     .value     = bound,
+                                     .name_node = ast::node_id{named.capture.payload}}));
                 }
             }
             if (arm.capture) {

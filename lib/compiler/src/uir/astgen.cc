@@ -156,6 +156,7 @@ auto astgen::declare_module_item(ast::stmt_handle item, std::vector<pending_decl
         const auto  index{add_import_decl(id, import, stdx::none)};
         out_.root_namespace_mut().decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
+            note_declared(ast::node_id{named->first}, stdx::none, stdx::none);
             declare_member(named->second,
                            import_location(id, import),
                            {.kind = binding_kind::DECL, .decl = index});
@@ -724,6 +725,12 @@ auto index_names(lowered_module& item) -> void {
             }
         });
     }
+
+    // Lowering and Sema can each find the same identifier, which the LSP lists once
+    auto& positions{m.identifier_positions};
+    std::ranges::sort(positions, {}, &ast::node_id::get_index);
+    const auto repeated{std::ranges::unique(positions, {}, &ast::node_id::get_index)};
+    positions.erase(repeated.begin(), repeated.end());
 }
 
 auto lower_reachable(mod::module_t& root, const astgen_context& cx) -> std::vector<lowered_module> {
