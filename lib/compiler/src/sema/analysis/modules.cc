@@ -6,7 +6,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/sema/analysis/internal.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/uir.hh"
 

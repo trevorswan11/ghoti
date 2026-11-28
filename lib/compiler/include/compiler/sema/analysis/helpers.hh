@@ -1,0 +1,77 @@
+#pragma once
+
+#include "compiler/sema/analysis/instance.hh"
+
+namespace ghoti::sema::analysis {
+
+// `@compileError`'s message, read from its string literal argument
+[[nodiscard]] auto compile_error_message(const module_t& m, gsl::span<const ref> args)
+    -> std::string;
+
+// The spelling of an operator tag in diagnostics, `+` for `add`
+[[nodiscard]] auto operator_spelling(tag t) noexcept -> std::string_view;
+// Why `fn_type` can't cross a C boundary on a target with no C ABI model, when it can't
+[[nodiscard]] auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
+    -> stdx::option<std::string>;
+
+// `value` as a `type` constant, at the narrowest integer width that holds it
+[[nodiscard]] auto intern_int(ip::pool& pool, const big_int& value, sema::type& type) -> ip::index;
+// An integer of any width as the nearest `format` float, rounded once
+[[nodiscard]] auto float_of_int(const big_int& value, float_format format) -> f128;
+// Whether a type is `mut?` itself or views a `mut?` place
+[[nodiscard]] auto holds_poly(const sema::type& type) -> bool;
+// The low `bits` of an integer's two's complement pattern, read as signed or unsigned
+[[nodiscard]] auto wrap_int(const big_int& value, u64 bits, bool is_signed) -> big_int;
+
+// What an array or slice holds
+[[nodiscard]] auto element_type_of(sema::type& t) -> stdx::option<sema::type&>;
+
+// Whether `d`'s value is the function literal `func` itself
+[[nodiscard]] auto declares_literal(const module_t& m, const decl& d, inst_id func) -> bool;
+// Whether an attribute list holds `@[discardable]` with no condition or a `true` one
+[[nodiscard]] auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool;
+
+// An element as a container of `constant` mutability holds it. A pointer, reference or slice keeps
+// its own mutability, which is its pointee's
+[[nodiscard]] auto element_view(sema::context& ctx, sema::type& elem, bool constant) -> sema::type&;
+
+// Whether an array of references `from` is the array of pointers `to` with no conversion
+[[nodiscard]] auto decays_to(const sema::type& from, const sema::type& to) -> bool;
+
+// Whether a value of `type` holds a `type` somewhere, which only exists at compile time
+[[nodiscard]] auto holds_types(const sema::type& type) -> bool;
+
+// The `param` instructions of a function's parameter body, which also holds what its `impl`
+// bounds name
+[[nodiscard]] auto params_of(const module_t& m, gsl::span<const inst_id> body)
+    -> std::vector<inst_id>;
+
+// Whether a binding's value lives on past one use, so its spill is reused
+[[nodiscard]] constexpr auto is_binding(tag t) noexcept -> bool {
+    return t == tag::param || t == tag::let_value || t == tag::bind;
+}
+// An integer constant's value, none for any other kind of constant
+[[nodiscard]] auto int_of(const ip::value& v) -> stdx::option<big_int>;
+
+// The name a call's errors give its callee, an instance's as the source writes it
+[[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;
+// The position a call writes the argument for parameter slot `slot` at, from 1
+[[nodiscard]] auto written_position(const instance& fn, usize slot) -> usize;
+
+// What a function literal's signature says about its `self` and how many parameters it takes
+struct self_shape {
+    bool                         has_self{false};
+    ast::type_modifier::modifier how{ast::type_modifier::modifier::VALUE};
+    usize                        count{0};
+};
+[[nodiscard]] auto shape_of_signature(const module_t& m, inst_id func) -> self_shape;
+
+// An interface's associated type (`types`) or constant, with whether it has a default
+struct associated_item {
+    std::string_view name;
+    bool             defaulted;
+};
+[[nodiscard]] auto associated_items(const module_t& m, inst_id iface, bool types)
+    -> std::vector<associated_item>;
+
+} // namespace ghoti::sema::analysis

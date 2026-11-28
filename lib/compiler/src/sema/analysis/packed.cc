@@ -9,7 +9,9 @@
 
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
-#include "compiler/sema/analysis/internal.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"

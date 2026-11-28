@@ -1,0 +1,223 @@
+#pragma once
+
+#include "compiler/sema/analysis/comptime.hh"
+
+namespace ghoti::sema::analysis {
+
+enum class decl_status : u8 {
+    UNRESOLVED,
+    IN_PROGRESS,
+    RESOLVED,
+    FAILED,
+};
+
+struct decl_state {
+    decl_status           status{decl_status::UNRESOLVED};
+    stdx::option<operand> value{};
+    // Whether its value was given a GIR global
+    bool has_storage{false};
+};
+
+// How an instance binds one of its template's parameters
+struct param_binding {
+    // The comptime value it is bound to, none for a runtime parameter
+    stdx::option<ip::index> value;
+    // Whether it has a GIR parameter, which a type parameter keeps though its value is known
+    bool has_slot;
+    // A pack's GIR parameters, one per value it holds
+    stdx::option<usize> pack_size{};
+};
+
+// A closure's environment, and the field each capture slot reads
+struct closure_env {
+    gsl::not_null<sema::type*>     type;
+    std::vector<stdx::option<u32>> fields;
+    // A captured pack's slot and its length, its elements the fields from the slot's on
+    std::vector<std::pair<u32, u32>> pack_slots{};
+    // A `move fn` owns its copies
+    bool moves{false};
+    // The environment parameter's name, and the capture slot naming the function itself
+    std::string_view  self_name{"self"};
+    stdx::option<u32> self_slot{};
+    // A local generic's binding type, a function type holding this environment
+    stdx::option<sema::type&> value_type{};
+    // The number a generic value's type is spelled with in a monomorph's symbol
+    u32 id{0};
+};
+
+// A function's signature, and the GIR function its body is analyzed into
+struct instance {
+    gsl::not_null<const unit*> owner;
+    decl_id                    decl;
+    inst_id                    func;
+    std::string                symbol;
+    gsl::not_null<sema::type*> type;
+    // The GIR parameters' types
+    std::vector<gsl::not_null<sema::type*>> params;
+    gsl::not_null<sema::type*>              return_type;
+    gir::linkage                            linkage{gir::linkage::INTERNAL};
+    bool                                    weak{false};
+    bool                                    queued{false};
+    // Returns `type`, so every call runs at compile time and there is no runtime body
+    bool comptime_only{false};
+    // One per UIR parameter of a generic's instance, empty for a non-generic function
+    std::vector<param_binding> bindings{};
+    // The return type is `auto` until the body's first `return` fixes it
+    bool        infers_return{false};
+    bool        analyzed{false};
+    std::string source_name{};
+    // The values the body's `capture`s read
+    std::vector<ip::index> captures{};
+    // The type a member function's `self` has, before its modifier
+    stdx::option<sema::type&> self_type{};
+    // The `self` parameter's modifier, for a method
+    stdx::option<ast::type_modifier::modifier> self_modifier{};
+    // The type whose namespace declares the function
+    stdx::option<nominal&> scope{};
+    // Its folded attributes, once known
+    stdx::option<sema::resolved_attributes> attributes{};
+    // A closure's body takes its environment first
+    stdx::option<closure_env&> env{};
+    // A compile-time closure's borrowed places by capture slot, and the frame that made them
+    std::vector<stdx::option<operand>> comptime_env{};
+    stdx::option<u32>                  env_frame{};
+    // The capture slot of a local function's own name
+    stdx::option<u32> self_capture{};
+    // Packs captured only for their length, by slot, as `undefined` values of their types
+    std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
+    // A `test` block's body, which may call `@[testing]` functions
+    bool is_test{false};
+};
+
+// One `@[...]` entry with the operands of its arguments
+struct attribute_item {
+    ast::attribute_kind kind;
+    std::vector<ref>    args;
+    source              src;
+    inst_id             inst;
+};
+
+// One field of a reflection struct being built
+struct info_field {
+    std::string_view name;
+    ip::index        value;
+};
+
+// What an attribute list annotates
+struct attribute_site {
+    ast::attribute_target     target;
+    bool                      returns_void{false};
+    stdx::option<const decl&> declared_by{};
+};
+
+// A function declaration with comptime, `auto` or `type` parameters
+struct generic_fn {
+    gsl::not_null<const unit*> owner;
+    decl_id                    decl;
+    inst_id                    func;
+    std::string                name;
+    bool                       weak{false};
+    std::vector<ip::index>     captures{};
+    stdx::option<sema::type&>  self_type{};
+    stdx::option<nominal&>     scope{};
+    // The ctor instance declaring it, which its instances' symbols end with
+    stdx::option<sema::type&> enclosing{};
+    // A local generic's captures, which every instance takes first
+    stdx::option<closure_env&> env{};
+    // What its instances' symbols end with, for a local generic of a generic's instance
+    std::string suffix{};
+    // A compile-time closure's borrowed places, which its instances share
+    std::vector<stdx::option<operand>> comptime_env{};
+    stdx::option<u32>                  env_frame{};
+    // The type its value has, holding its environment when it captures, and its number there
+    stdx::option<sema::type&> value_type{};
+    u32                       value_id{0};
+    // The attributes no parameter decides, once `@typeInfo` asks
+    stdx::option<sema::resolved_attributes> attributes{};
+};
+
+// What a function declared inside a type sees of it
+struct member_context {
+    std::vector<ip::index>    captures{};
+    stdx::option<sema::type&> self_type{};
+    // The prefix a ctor instance's members are named under: `Box__u8`
+    std::string_view       symbol_prefix{};
+    stdx::option<nominal&> scope{};
+    // The whole symbol, for a function no declaration names: an interface's default method
+    std::string_view symbol{};
+};
+
+// A capture a compile-time function value folds in
+struct named_capture {
+    std::string_view name;
+    ip::index        value;
+};
+
+// A function literal a runtime body declares
+struct local_decl {
+    inst_id                                             inst;
+    inst_id                                             func;
+    member_context                                      member;
+    std::string_view                                    name{};
+    std::vector<sema::types::closure_capture>           env_captures{};
+    std::vector<stdx::option<u32>>                      fields{};
+    std::vector<std::pair<u32, u32>>                    pack_slots{};
+    stdx::option<u32>                                   self_slot{};
+    std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
+    // A capturing generic's type as written, for its environment
+    stdx::option<sema::type&> signature{};
+};
+
+// A function literal a runtime body declares, by its instruction, enclosing function and captures
+struct local_fn {
+    u32                    unit_index;
+    inst_id                inst;
+    const instance*        enclosing;
+    std::vector<ip::index> captures;
+    operand                fn;
+};
+
+// A generic function and every parameter's interned binding: a value, or a runtime type
+struct instance_key {
+    gsl::not_null<const generic_fn*> fn;
+    std::vector<ip::index>           args;
+
+    [[nodiscard]] auto operator==(const instance_key&) const noexcept -> bool = default;
+};
+
+struct instance_key_hash {
+    using is_avalanching = void;
+    [[nodiscard]] auto operator()(const instance_key& key) const noexcept -> u64;
+};
+
+// An argument of a generic call, with the instruction that computed it when it has one
+struct call_arg {
+    operand           value;
+    stdx::option<ref> written{};
+};
+
+// An `impl` bound on one of a function's parameters
+struct impl_bound {
+    u32              param;
+    std::vector<ref> interfaces;
+};
+
+// A generic call's arguments bound to its template's parameters
+struct generic_binding {
+    instance_key                               key;
+    std::vector<param_binding>                 bindings{};
+    std::vector<gsl::not_null<sema::type*>>    slots{};
+    std::vector<std::string>                   mangled_params{};
+    std::vector<std::string>                   comptime_suffixes{};
+    stdx::option<sema::type&>                  return_type{};
+    bool                                       infers_return{false};
+    stdx::option<ast::type_modifier::modifier> self_modifier{};
+};
+
+// The quotas every compile-time loop and call is bounded by
+struct eval_limits {
+    usize recursion;
+    usize unroll;
+};
+
+} // namespace ghoti::sema::analysis
