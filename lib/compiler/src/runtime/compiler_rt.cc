@@ -95,11 +95,11 @@ struct archive_memo {
     return label.starts_with('.') || label.starts_with('L') || label.starts_with('$');
 }
 
-// compiler_rt's GIR from UIR Sema, none when it reported errors into `diagnostics`
-[[nodiscard]] auto uir_module(sema::context&               ctx,
-                              mod::module_manager&         manager,
-                              const std::filesystem::path& root,
-                              std::ostream& diagnostics) -> stdx::option<gir::module_t> {
+// compiler_rt's GIR, none when Sema reported errors into `diagnostics`
+[[nodiscard]] auto analyze_builtins(sema::context&               ctx,
+                                    mod::module_manager&         manager,
+                                    const std::filesystem::path& root,
+                                    std::ostream& diagnostics) -> stdx::option<gir::module_t> {
     const auto module{manager.try_get_file_module(root)};
     if (!module || (*module)->is_errored()) {
         manager.print_all_diagnostics(diagnostics);
@@ -188,7 +188,7 @@ struct archive_memo {
     codegen::backend backend{ctx};
     backend.set_library_keeps_handlers(false);
 
-    auto gir_mod{uir_module(ctx, manager, root, diagnostics)};
+    auto gir_mod{analyze_builtins(ctx, manager, root, diagnostics)};
     if (!gir_mod) { return stdx::err{build_failed(triple, diagnostics.str())}; }
 
     const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};

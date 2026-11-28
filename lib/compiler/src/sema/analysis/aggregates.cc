@@ -604,7 +604,9 @@ auto analyzer::enum_constant(sema::type& enum_type, std::string_view name, const
     const auto  n{comp_.nominal_of(enum_type)};
     for (usize i{0}; i < en.variant_names.size(); ++i) {
         if (en.variant_names[i] != name) { continue; }
-        if (!n) { return comp_.unsupported(u_, src, "a variant of an enum UIR didn't declare"); }
+        if (!n) {
+            return comp_.unsupported(u_, src, "a variant of an enum this analysis didn't declare");
+        }
         return comp_.constants().intern(n->enum_values[i], enum_type);
     }
 

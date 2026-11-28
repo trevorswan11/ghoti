@@ -238,7 +238,9 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
 auto analyzer::field_defaults(sema::type& type, const source& src)
     -> result<std::vector<default_source>> {
     const auto n{comp_.nominal_of(type)};
-    if (!n) { return comp_.unsupported(u_, src, "an initializer of a type UIR didn't declare"); }
+    if (!n) {
+        return comp_.unsupported(u_, src, "an initializer of a type this analysis didn't declare");
+    }
 
     // A built type's defaults are the values its descriptor gave
     if (n->synthesized) {

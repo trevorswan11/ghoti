@@ -1060,7 +1060,7 @@ auto analyzer::unary_of(inst_id inst, tag t, const operand& operand_value) -> re
     auto& pool{comp_.constants()};
     if (vector_read(type)) { return vector_unary(t, operand_value, src); }
 
-    // A lane read from a known vector folds, as the old emitter's evaluator sees through it
+    // A lane read from a known vector folds, since the vector's value is still known once built
     if (operand_value.is<gir::value>()) {
         if (const auto built{built_value(operand_value)}) {
             if (const auto folded{fold_unary(t, operand{*built}, type)}) { return *folded; }
@@ -1258,7 +1258,7 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
         const auto rhs{TRY(as_bool(*out.yielded))};
         if (is_comptime() || !gir_fn_ || comptime_value(rhs)) { return rhs; }
 
-        // A runtime body still keeps the result in its slot, as the old emitter does
+        // A runtime body keeps the result in its slot, where both paths meet at one load
         const auto slot{bool_slot(inst, is_and)};
         builder_.emit_store(slot, TRY(as_runtime(rhs, src)));
         return gir::value{builder_.emit_load(slot, bool_type), bool_type};

@@ -33,7 +33,7 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
-// The declaration flags this phase gives a meaning to
+// The declaration flags Sema gives a meaning to
 constexpr auto HANDLED_FLAGS{decl_flags::PUBLIC | decl_flags::CONSTANT | decl_flags::LET |
                              decl_flags::MUT | decl_flags::COMPTIME | decl_flags::WEAK |
                              decl_flags::SYNTHESIZED | decl_flags::QUIET_DEPRECATION};
@@ -355,7 +355,10 @@ auto compilation::declared_names(const unit& user, const source& use)
         if (!implemented) { continue; }
         if (const auto iface{*implemented}) {
             const auto n{nominal_of(*iface)};
-            if (!n) { return unsupported(user, use, "an impl of an interface UIR didn't declare"); }
+            if (!n) {
+                return unsupported(
+                    user, use, "an impl of an interface this analysis didn't declare");
+            }
             for (const auto& method : interface_methods(*n)) {
                 names.candidates[std::string{method.name}].emplace_back(
                     name_candidate{.unit = u.index, .decl = entry->decl, .certain = true});

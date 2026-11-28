@@ -38,8 +38,8 @@ class analysis_session {
     MAKE_DEDUCING_GETTER(ctx);
 
   private:
-    // UIR Sema's analysis, recording names and types into each module's LSP tables
-    auto analyze_uir(mod::module_t& root) -> void;
+    // Sema's analysis, recording names and types into each module's LSP tables
+    auto run_sema(mod::module_t& root) -> void;
 
   private:
     mod::module_manager manager_;

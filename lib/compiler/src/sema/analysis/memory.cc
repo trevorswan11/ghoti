@@ -766,7 +766,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     if (sema::is_vector(type_of(value))) {
         TRY(require_runtime(src));
 
-        // A known vector is built where it is bound, as the old emitter does
+        // A known vector is built where it is bound
         const auto known{comptime_value(value)};
         if (known && !alignment &&
             !comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
@@ -783,7 +783,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
             return false;
         }
 
-        // Only `&mut x` of a scalar `let mut` folds to an address the old emitter stores
+        // Only `&mut x` of a scalar `let mut` folds to an address that is stored
         auto       ref_rec{record(*init_inst)};
         const auto target{as_inst(*ref_rec.ref_field())};
         const auto bits{ref_rec.u32_field()};

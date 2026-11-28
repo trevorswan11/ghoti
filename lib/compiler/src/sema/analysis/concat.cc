@@ -89,7 +89,7 @@ auto analyzer::analyze_concat(inst_id inst) -> result<operand> {
     // Reading both before interning, which may move what the pool holds
     const auto lhs_text{pool.value_at(*lhs_known).data.as_opt<std::string>()};
     const auto rhs_text{pool.value_at(*rhs_known).data.as_opt<std::string>()};
-    // The old evaluator joins strings into an array of bytes, not a string
+    // Strings join into an array of bytes, not a string
     const auto items_of{[&](ip::index known, const stdx::option<std::string>& text)
                             -> stdx::option<std::vector<stdx::option<ip::index>>> {
         if (text) {

@@ -393,8 +393,8 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     default: return comp_.unsupported(u_, src, fmt::format("the `{}` builtin", name));
     }
 
-    // A known operand folds at compile time, while a runtime body folds only the conversions the
-    // old emitter evaluated whole, keeping the rest as casts of a constant
+    // A known operand folds at compile time, while a runtime body folds only the conversions
+    // `folds_whole` names, keeping the rest as casts of a constant
     const auto known{comptime_value(value)};
     if (known && (is_comptime() || folds_whole(which, from, target))) {
         return fold_cast(which, *known, from, target, src, operand_src);
@@ -514,7 +514,7 @@ auto analyzer::vector_cast(builtin_t      which,
                 "'{}' can't convert '{}' lanes to '{}' lanes", name, display(lane), display(to)));
     }
 
-    // Lanes fold one at a time, a runtime body folding only what the old emitter evaluated whole
+    // Lanes fold one at a time, a runtime body folding only the conversions `folds_whole` names
     const auto known{comptime_value(value)};
     const auto built{built_value(value)};
     const auto fold_lanes{[&](ip::index whole) -> result<operand> {
@@ -883,7 +883,7 @@ auto analyzer::fold_cast(builtin_t         which,
                    t.get_kind() == sema::type_kind::VECTOR;
         }};
 
-        // The old evaluator leaves a vector's bits to runtime, which its mirrored folds keep
+        // A speculated fold leaves reinterpreting a vector's bits to runtime
         if (comp_.speculating() && (sema::is_vector(from) || sema::is_vector(target))) {
             return comp_.needs_runtime(u_, src);
         }
