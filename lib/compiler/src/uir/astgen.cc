@@ -167,7 +167,16 @@ auto astgen::declare_module_item(ast::stmt_handle item, std::vector<pending_decl
         const auto& test{ast_.get_as<ast::test_stmt>(id)};
         decl_info   d{.kind = decl_kind::TEST, .node = id};
         if (test.description) {
-            d.name = out_.intern(ast_.get_as<ast::string_expr>(*test.description).value);
+            const auto name{ast_.get_as<ast::string_expr>(*test.description).value};
+            d.name = out_.intern(name);
+            const auto [seen, fresh]{test_names_.try_emplace(name, location_of(id))};
+            if (!fresh) {
+                report(location_of(*test.description),
+                       sema::error::DUPLICATE_TEST_NAME,
+                       "Duplicate test block named '{}'; previous declaration here: {}",
+                       name,
+                       seen->second);
+            }
         }
         DISCARD(add_root_decl(d, id, pending));
         break;

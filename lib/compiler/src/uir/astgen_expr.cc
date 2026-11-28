@@ -502,9 +502,14 @@ auto astgen::lower_node(ast::node_id id, const ast::assignment_expr& node) -> re
     const auto deref{ast_.get_as_opt<ast::dereference_expr>(node.lhs)};
     const auto range_lhs{deref ? deref->rhs : node.lhs};
     if (const auto index{ast_.get_as_opt<ast::index_expr>(range_lhs)};
-        index && index->index.is<ast::range_expr>() &&
-        !syntax::token_type::get_compound_base_op(op)) {
-        const auto view{add_un(tag::mem_view, expr(range_lhs), 1, id)};
+        index && index->index.is<ast::range_expr>()) {
+        if (syntax::token_type::get_compound_base_op(op)) {
+            report(location_of(id),
+                   sema::error::TYPE_MISMATCH,
+                   "A slice range can only be the target of a plain `=` copy");
+            return to_ref(well_known::void_value);
+        }
+        const auto view{add_un(tag::mem_view, expr(range_lhs), MEM_VIEW_RANGE, id)};
         DISCARD(add_bin(tag::store, view, expr(node.rhs), id));
         return to_ref(well_known::void_value);
     }
@@ -634,8 +639,9 @@ auto astgen::builtin_call(source                src,
             const source at{
                 node.arguments[i].visit([](ast::expr_handle e) { return source{e}; },
                                         [](ast::explicit_type_id t) { return source{t}; })};
-            const u32 is_dest{i == 0 ? 1U : 0U};
-            viewed.emplace_back(buffer ? add_un(tag::mem_view, arg, is_dest, at) : arg);
+            // A destination records which builtin writes it, for what a failure names
+            const u32 role{i == 0 ? MEM_VIEW_BUILTIN + static_cast<u32>(builtin) : MEM_VIEW_SOURCE};
+            viewed.emplace_back(buffer ? add_un(tag::mem_view, arg, role, at) : arg);
         }
 
         return add_pl(
@@ -977,7 +983,17 @@ auto astgen::lower_node(ast::node_id id, const ast::match_expr& node) -> ref {
         const auto target{place(node.matcher, aliases ? use::MUTATE : use::PLACE)};
         return target.is_place ? add_un(tag::load, target.value, 0, id) : target.value;
     }()};
-    u32        bits{0};
+    // What a compile-time match captures is a value, with no place to alias
+    if (node.is_comptime) {
+        for (const auto& arm : node.arms) {
+            if (arm.capture && (arm.capture->modifier.is_ref() || arm.capture->modifier.is_ptr())) {
+                report(location_of(arm.capture->payload),
+                       sema::error::ILLEGAL_MATCH_PATTERN,
+                       "'match comptime' captures cannot use a reference or pointer modifier");
+            }
+        }
+    }
+    u32 bits{0};
     if (node.is_comptime) { bits |= flags::MATCH_COMPTIME; }
     if (node.is_binding) { bits |= flags::MATCH_BINDING; }
 
@@ -1250,6 +1266,8 @@ auto astgen::lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref {
         report(location_of(id),
                sema::error::DEFER_BODY_JUMP,
                "cannot use '?' operator inside a 'defer' body");
+        // Its failure path would copy the defer it sits in again, without end
+        return operand;
     }
 
     std::vector<inst_id> failure;

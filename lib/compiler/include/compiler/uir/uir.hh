@@ -298,6 +298,11 @@ enum : u32 {
 
 } // namespace flags
 
+// What a `mem_view`'s `aux` says its buffer is for. A memory builtin's destination adds the builtin
+inline constexpr u32 MEM_VIEW_SOURCE{0};
+inline constexpr u32 MEM_VIEW_RANGE{1};
+inline constexpr u32 MEM_VIEW_BUILTIN{2};
+
 enum class unwrap_kind : u32 {
     PROPAGATE,
     ASSERT,
