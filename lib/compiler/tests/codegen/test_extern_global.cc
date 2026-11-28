@@ -4,7 +4,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 
-#include "compiler/sema/analyzer.hh"
+#include "compiler/codegen/backend.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"

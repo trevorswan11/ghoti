@@ -36,6 +36,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_lowering.hh"
@@ -45,7 +46,6 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/runtime/compiler_rt.hh"
-#include "compiler/sema/analyzer.hh"
 #include "ghoti/config.h"
 #include "helpers/sema.hh"
 #include "helpers/uir_sema.hh"
@@ -71,7 +71,7 @@ namespace {
                                    bool                        for_tests,
                                    stdx::option<std::string>   triple = stdx::none)
     -> stdx::result<gsl::not_null<uir_sema_run*>, codegen::diagnostic> {
-    const auto& ctx{test_ctx.analyzer.get_ctx()};
+    const auto& ctx{test_ctx.sema_ctx};
     auto        target_opts{ctx.target_opts};
     if (triple) { target_opts.triple_str = std::move(triple); }
 
@@ -128,7 +128,7 @@ auto emit_llvm_ir(helpers::sema_test_context&       test_ctx,
                   const codegen::optimizer_options& options)
     -> stdx::result<stdx::box<llvm::Module>, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false))};
-    return run.analyzer->emit_llvm_ir(*run.out->gir, context, options);
+    return run.backend->emit_llvm_ir(*run.out->gir, context, options);
 }
 
 auto emit_llvm_ir_executable(helpers::sema_test_context&       test_ctx,
@@ -142,7 +142,7 @@ auto emit_llvm_ir_executable(helpers::sema_test_context&       test_ctx,
             ? stdx::option<std::string>{options.target_machine->getTargetTriple().str()}
             : stdx::none};
     auto& run{*TRY(analyze_program(test_ctx, true, false, triple))};
-    return run.analyzer->emit_llvm_ir_executable(*run.out->gir, context, options, user_main_name);
+    return run.backend->emit_llvm_ir_executable(*run.out->gir, context, options, user_main_name);
 }
 
 auto emit_library_text(helpers::sema_test_context&       test_ctx,
@@ -151,11 +151,11 @@ auto emit_library_text(helpers::sema_test_context&       test_ctx,
                        bool                              assembly,
                        bool keep_handlers) -> stdx::result<std::string, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
-    run.analyzer->set_library_keeps_handlers(keep_handlers);
+    run.backend->set_library_keeps_handlers(keep_handlers);
     auto&          gir{*run.out->gir};
-    constexpr auto library{sema::build_artifact::LIBRARY};
-    return assembly ? run.analyzer->emit_asm_text(gir, target_opts, opt_options, library)
-                    : run.analyzer->emit_llvm_ir_text(gir, target_opts, opt_options, library);
+    constexpr auto library{codegen::build_artifact::LIBRARY};
+    return assembly ? run.backend->emit_asm_text(gir, target_opts, opt_options, library)
+                    : run.backend->emit_llvm_ir_text(gir, target_opts, opt_options, library);
 }
 
 auto emit_object(helpers::sema_test_context&       test_ctx,
@@ -165,7 +165,7 @@ auto emit_object(helpers::sema_test_context&       test_ctx,
                  const codegen::optimizer_options& opt_options)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
-    return run.analyzer->emit_object(*run.out->gir, context, target_opts, opt_options, output_path);
+    return run.backend->emit_object(*run.out->gir, context, target_opts, opt_options, output_path);
 }
 
 auto default_linker_options() -> codegen::extra_linker_options {
@@ -182,7 +182,7 @@ auto emit_executable(helpers::sema_test_context&          test_ctx,
                      const codegen::extra_linker_options& linker_opts)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, true, false, target_opts.triple_str))};
-    return run.analyzer->emit_executable(
+    return run.backend->emit_executable(
         *run.out->gir, context, target_opts, opt_options, output_path, linker_opts);
 }
 
@@ -194,7 +194,7 @@ auto emit_test_executable(helpers::sema_test_context&          test_ctx,
                           const codegen::extra_linker_options& linker_opts)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, true, true, target_opts.triple_str))};
-    return run.analyzer->emit_test_executable(
+    return run.backend->emit_test_executable(
         *run.out->gir, context, target_opts, opt_options, output_path, linker_opts);
 }
 
@@ -205,7 +205,7 @@ auto emit_static_lib(helpers::sema_test_context&       test_ctx,
                      const codegen::optimizer_options& opt_options)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
-    return run.analyzer->emit_static_library(
+    return run.backend->emit_static_library(
         *run.out->gir, context, target_opts, opt_options, output_path);
 }
 
@@ -216,7 +216,7 @@ auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
                       const codegen::optimizer_options& opt_options)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
-    return run.analyzer->emit_dynamic_library(
+    return run.backend->emit_dynamic_library(
         *run.out->gir, context, target_opts, opt_options, output_path, default_linker_options());
 }
 

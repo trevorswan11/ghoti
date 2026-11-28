@@ -11,11 +11,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/analyzer.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {

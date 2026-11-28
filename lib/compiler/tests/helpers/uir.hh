@@ -12,9 +12,9 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/uir/astgen.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {
@@ -33,12 +33,12 @@ struct uir_test_context {
     ~uir_test_context() = default;
     MAKE_PINNED(uir_test_context);
 
-    [[nodiscard]] auto lower(const mod::module_t& mod) -> uir::lowered;
+    [[nodiscard]] auto lower(const mod::module_t& mod) -> sema::astgen::lowered;
 };
 
 [[nodiscard]] auto lower_uir(std::string_view              input,
                              const std::vector<mock_file>& imports = {},
-                             bool                          testing = false) -> uir::lowered;
+                             bool testing = false) -> sema::astgen::lowered;
 
 // Checks that AstGen lowers `input` with no errors, whatever Sema would make of it
 auto expect_lowers(std::string_view              input,

@@ -12,9 +12,9 @@
 #include <llvm/Support/Casting.h>
 #include <llvm/Target/TargetMachine.h>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"

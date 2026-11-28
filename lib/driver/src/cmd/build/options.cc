@@ -21,6 +21,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
@@ -28,13 +29,12 @@
 #include "compiler/gir/module.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/dumper.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
+#include "compiler/sema/uir/dumper.hh"
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
 #include "support/path_utils.hh"
@@ -228,10 +228,11 @@ auto options::make_output_path_absolute() -> void {
 
 compilation::compilation(options& opts, std::ostream& error_stream)
     : opts_{opts}, error_stream_{error_stream}, manager_{loader_},
-      analyzer_{manager_, error_stream_, true, opts_.target_opts, opts_.runtime_safety} {
-    analyzer_.set_deprecation_policy(opts_.deprecated_policy);
+      ctx_{manager_, error_stream_, true, opts_.target_opts} {
+    ctx_.runtime_safety    = opts_.runtime_safety;
+    ctx_.deprecated_policy = opts_.deprecated_policy;
+    ctx_.build_mode        = opts_.mode;
     manager_.set_error_limit(opts_.error_limit);
-    analyzer_.set_optimize_mode(opts_.mode);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first
     opts_.make_output_path_absolute();
 }
@@ -245,7 +246,7 @@ auto compilation::analyze(bool for_test_executable) -> stdx::result<analyzed_mod
 }
 
 auto compilation::run_astgen(bool for_test_executable)
-    -> stdx::result<std::vector<uir::lowered_module>, clap::error> {
+    -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error> {
     auto root{manager_.try_get_file_module(opts_.input_path)};
     if (!root) {
         return clap::fatal_error(error_stream_,
@@ -257,12 +258,12 @@ auto compilation::run_astgen(bool for_test_executable)
         return stdx::err{clap::error::COMPILATION_FAILED};
     }
 
-    auto cfg{sema::cfg_context::from(analyzer_.get_ctx())};
+    auto cfg{sema::cfg_context::from(ctx_)};
     cfg.testing = cfg.testing || for_test_executable;
-    auto lowered{uir::lower_reachable(**root, {.cfg = cfg, .modules = manager_})};
+    auto lowered{sema::astgen::lower_reachable(**root, {.cfg = cfg, .modules = manager_})};
 
-    if (for_test_executable || analyzer_.is_entry_point()) {
-        if (auto attached{uir::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
+    if (for_test_executable || ctx_.entry_point) {
+        if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
             !attached) {
             return clap::fatal_error(
                 error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
@@ -274,7 +275,7 @@ auto compilation::run_astgen(bool for_test_executable)
         for (const auto& item : lowered) {
             text += fmt::format("module {}\n{}\n",
                                 path_utils::display(item.source->path),
-                                uir::dump(item.result.uir));
+                                sema::uir::dump(item.result.uir));
         }
         std::ofstream out{*opts_.emit_uir_path, std::ios::binary | std::ios::trunc};
         fmt::print(out, "{}", text);
@@ -303,13 +304,13 @@ auto compilation::run_astgen(bool for_test_executable)
     return lowered;
 }
 
-auto compilation::analyze_uir(gsl::span<const uir::lowered_module> lowered,
-                              bool                                 for_test_executable)
+auto compilation::analyze_uir(gsl::span<const sema::astgen::lowered_module> lowered,
+                              bool                                          for_test_executable)
     -> stdx::result<analyzed_module, clap::error> {
-    auto& ctx{analyzer_.get_ctx()};
+    auto& ctx{ctx_};
     ctx.testing = ctx.testing || for_test_executable;
     auto root{*manager_.try_get_file_module(opts_.input_path)};
-    auto out{uir::sema::analyze(
+    auto out{sema::analyze(
         ctx, {.root = root.get(), .modules = lowered}, {.check_all = opts_.check_all})};
 
     // Each warning is its own module's, printed before any error
@@ -526,10 +527,10 @@ auto setup_flags(CLI::App* subcmd, raw_options& opts, stdx::option<std::string_v
         ->type_name("FILE");
 }
 
-auto options::emit_debug_artifacts(sema::analyzer&      analyzer,
-                                   gir::module_t&       gir_mod,
-                                   std::ostream&        error_stream,
-                                   sema::build_artifact artifact) const
+auto options::emit_debug_artifacts(codegen::backend&       backend,
+                                   gir::module_t&          gir_mod,
+                                   std::ostream&           error_stream,
+                                   codegen::build_artifact artifact) const
     -> stdx::result<void, clap::error> {
     const auto write_file{[&](const std::filesystem::path& path,
                               std::string_view             contents,
@@ -554,7 +555,7 @@ auto options::emit_debug_artifacts(sema::analyzer&      analyzer,
     if (emit_gir_path) { TRY(write_file(*emit_gir_path, gir_mod.to_string(), "GIR")); }
 
     if (emit_llvm_ir_path) {
-        auto ir{analyzer.emit_llvm_ir_text(gir_mod, target_opts, opt_opts, artifact)};
+        auto ir{backend.emit_llvm_ir_text(gir_mod, target_opts, opt_opts, artifact)};
         if (!ir) {
             return clap::fatal_error(error_stream,
                                      ir.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
@@ -564,7 +565,7 @@ auto options::emit_debug_artifacts(sema::analyzer&      analyzer,
     }
 
     if (emit_asm_path) {
-        auto asm_text{analyzer.emit_asm_text(gir_mod, target_opts, opt_opts, artifact)};
+        auto asm_text{backend.emit_asm_text(gir_mod, target_opts, opt_opts, artifact)};
         if (!asm_text) {
             return clap::fatal_error(error_stream,
                                      asm_text.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),

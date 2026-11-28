@@ -16,7 +16,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
 #include "helpers/uir_run.hh"
 #include "helpers/uir_sema.hh"
 #include "support/int128.hh"

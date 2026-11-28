@@ -14,24 +14,24 @@ auto build_lib::execute() -> stdx::result<void, clap::error> {
 
     build::compilation compilation{opts_, error_stream_};
     auto [module, gir_mod]{TRY(compilation.analyze())};
-    auto& analyzer{compilation.get_analyzer()};
+    auto& backend{compilation.get_backend()};
 
     TRY(opts_.emit_debug_artifacts(
-        analyzer, gir_mod, error_stream_, sema::build_artifact::LIBRARY));
+        backend, gir_mod, error_stream_, codegen::build_artifact::LIBRARY));
 
     stdx::result<void, codegen::diagnostic> emit_res;
     if (opts_.dynamic) {
-        emit_res = analyzer.emit_dynamic_library(gir_mod,
-                                                 opts_.target_opts,
-                                                 opts_.opt_opts,
-                                                 opts_.output_path,
-                                                 compilation.linker_options());
-    } else {
-        emit_res = analyzer.emit_static_library(gir_mod,
+        emit_res = backend.emit_dynamic_library(gir_mod,
                                                 opts_.target_opts,
                                                 opts_.opt_opts,
                                                 opts_.output_path,
-                                                {.objects = opts_.extra_objects});
+                                                compilation.linker_options());
+    } else {
+        emit_res = backend.emit_static_library(gir_mod,
+                                               opts_.target_opts,
+                                               opts_.opt_opts,
+                                               opts_.output_path,
+                                               {.objects = opts_.extra_objects});
     }
 
     if (!emit_res) { return build::report_codegen_error(error_stream_, emit_res.error()); }

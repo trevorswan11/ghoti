@@ -7,20 +7,20 @@
 #include <fmt/ranges.h>
 
 #include "compiler/sema/error.hh"
-#include "compiler/uir/dumper.hh"
+#include "compiler/sema/uir/dumper.hh"
 #include "helpers/uir.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto decl_names(const uir::lowered& lowered) -> std::vector<std::string> {
+[[nodiscard]] auto decl_names(const sema::astgen::lowered& lowered) -> std::vector<std::string> {
     std::vector<std::string> names;
     for (const auto& d : lowered.uir.decls()) { names.emplace_back(lowered.uir.string(d.name)); }
     return names;
 }
 
-[[nodiscard]] auto has_code(const uir::lowered& lowered, sema::error code) -> bool {
+[[nodiscard]] auto has_code(const sema::astgen::lowered& lowered, sema::error code) -> bool {
     return std::ranges::any_of(lowered.diagnostics,
                                [code](const auto& d) { return d.get_error() == code; });
 }
@@ -51,7 +51,7 @@ const f = fn(): i32 {
 };
 )")};
     CHECK(lowered.diagnostics.empty());
-    const auto text{uir::dump(lowered.uir)};
+    const auto text{sema::uir::dump(lowered.uir)};
     CHECK(text.contains("name=\"b\""));
     CHECK_FALSE(text.contains("name=\"a\""));
     CHECK(text.contains("decl#2 VALUE j"));
@@ -74,7 +74,7 @@ TEST_CASE("@cfgValue lowers to its selected expression") {
     const auto lowered{helpers::lower_uir("const wide = @cfgValue(ptr_bits == 64);\n"
                                           "const width = @cfgValue(ptr_bits == 1 => 1, _ => 64);")};
     CHECK(lowered.diagnostics.empty());
-    const auto text{uir::dump(lowered.uir)};
+    const auto text{sema::uir::dump(lowered.uir)};
     CHECK(text.contains("yield @bool_true"));
     CHECK(text.contains("int_value 64"));
     CHECK_FALSE(text.contains("int_value 1\n"));

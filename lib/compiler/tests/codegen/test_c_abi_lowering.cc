@@ -24,10 +24,10 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/c_abi.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"

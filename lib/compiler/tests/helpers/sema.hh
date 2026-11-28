@@ -28,7 +28,7 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/error.hh"
@@ -53,7 +53,7 @@ auto check_astgen_against(std::string_view                  input,
 struct sema_test_context {
     stdx::box<mod::memory_loader> loader;
     mod::module_manager           manager;
-    sema::analyzer                analyzer;
+    sema::context                 sema_ctx;
     mod::module_t&                root_mod;
     // What a fresh manager needs to load the same program again, for UIR Sema
     std::filesystem::path                                      root_path;
@@ -72,13 +72,13 @@ struct sema_test_context {
     template <sema::types::mutability_modifiers Mutability = sema::types::mut::CONSTANT,
               typename... Markers>
     [[nodiscard]] auto get_type(sema::type_kind kind, Markers&&... markers) -> auto& {
-        return *analyzer.get_pool()[{kind, Mutability, std::forward<Markers>(markers)...}];
+        return *sema_ctx.pool[{kind, Mutability, std::forward<Markers>(markers)...}];
     }
 
     // The pooled `iN` / `uN` integer type
     template <sema::types::mutability_modifiers Mutability = sema::types::mut::CONSTANT>
     [[nodiscard]] auto get_int_type(u16 bits, bool is_signed) -> auto& {
-        return *analyzer.get_pool()[{sema::type_kind::INT, Mutability, bits, is_signed}];
+        return *sema_ctx.pool[{sema::type_kind::INT, Mutability, bits, is_signed}];
     }
 };
 

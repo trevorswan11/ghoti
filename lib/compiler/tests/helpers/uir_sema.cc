@@ -19,25 +19,23 @@
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/source_loader.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/sema/sema.hh"
-#include "compiler/uir/uir.hh"
+#include "compiler/sema/sema.hh"
+#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::tests::helpers {
 
 namespace {
 
-auto configure(sema::analyzer& analyzer, const pipeline_settings& settings) -> void {
-    analyzer.set_testing(settings.testing);
-    analyzer.set_optimize_mode(settings.build_mode);
-    analyzer.set_entry_point(settings.entry && !settings.testing);
-    analyzer.set_deprecation_policy(settings.deprecated_policy);
-    auto& ctx{analyzer.get_ctx()};
-    ctx.target_opts    = settings.target_opts;
-    ctx.runtime_safety = settings.runtime_safety;
+auto configure(sema::context& ctx, const pipeline_settings& settings) -> void {
+    ctx.testing           = settings.testing;
+    ctx.build_mode        = settings.build_mode;
+    ctx.entry_point       = settings.entry && !settings.testing;
+    ctx.deprecated_policy = settings.deprecated_policy;
+    ctx.target_opts       = settings.target_opts;
+    ctx.runtime_safety    = settings.runtime_safety;
 }
 
 [[nodiscard]] auto make_manager(mod::source_loader& loader, library_list libraries)
@@ -75,25 +73,25 @@ auto run_uir_sema_files(mod::source_loader&          loader,
                         const pipeline_settings&     settings,
                         library_list                 libraries) -> stdx::box<uir_sema_run> {
     auto run{stdx::make_box<uir_sema_run>()};
-    run->modules  = make_manager(loader, libraries);
-    run->analyzer = stdx::make_box<sema::analyzer>(*run->modules, std::cerr, false);
+    run->modules = make_manager(loader, libraries);
+    run->ctx     = stdx::make_box<sema::context>(*run->modules, std::cerr, false);
+    run->backend = stdx::make_box<codegen::backend>(*run->ctx);
     const auto root{run->modules->try_get_file_module(root_path)};
     REQUIRE(root);
     REQUIRE_FALSE((*root)->is_errored());
-    configure(*run->analyzer, settings);
-    auto&      ctx{run->analyzer->get_ctx()};
+    configure(*run->ctx, settings);
+    auto&      ctx{*run->ctx};
     const auto cfg{cfg_of(ctx, settings, *run->modules)};
-    run->lowered = uir::lower_reachable(**root, {.cfg = cfg, .modules = *run->modules});
+    run->lowered = sema::astgen::lower_reachable(**root, {.cfg = cfg, .modules = *run->modules});
     if (settings.entry) {
-        REQUIRE(uir::lower_start({.cfg = cfg, .modules = *run->modules}, run->lowered));
+        REQUIRE(sema::astgen::lower_start({.cfg = cfg, .modules = *run->modules}, run->lowered));
     }
     for (const auto& item : run->lowered) { REQUIRE(item.result.diagnostics.empty()); }
-    run->out.emplace(
-        uir::sema::analyze(ctx,
-                           {.root = root->get(), .modules = run->lowered},
-                           {.check_all = settings.check_all, .index = settings.index}));
+    run->out.emplace(sema::analyze(ctx,
+                                   {.root = root->get(), .modules = run->lowered},
+                                   {.check_all = settings.check_all, .index = settings.index}));
     if (settings.index) {
-        for (auto& item : run->lowered) { uir::index_names(item); }
+        for (auto& item : run->lowered) { sema::astgen::index_names(item); }
     }
     return run;
 }
@@ -132,20 +130,19 @@ auto uir_diagnostics(mod::module_manager&         modules,
     REQUIRE(root);
     REQUIRE_FALSE((*root)->is_errored());
 
-    sema::analyzer analyzer{modules, std::cerr, false};
-    configure(analyzer, settings);
-    auto&      ctx{analyzer.get_ctx()};
+    sema::context ctx{modules, std::cerr, false};
+    configure(ctx, settings);
     const auto cfg{cfg_of(ctx, settings, modules)};
 
     // AstGen's errors stop the build before Sema, as they do in the driver
     program_diagnostics out;
-    auto                lowered{uir::lower_reachable(**root, {.cfg = cfg, .modules = modules})};
+    auto lowered{sema::astgen::lower_reachable(**root, {.cfg = cfg, .modules = modules})};
     for (auto& item : lowered) {
         for (auto& d : item.result.diagnostics) { out.errors.emplace_back(std::move(d)); }
     }
     if (!out.errors.empty()) { return out; }
 
-    auto analyzed{uir::sema::analyze(
+    auto analyzed{sema::analyze(
         ctx, {.root = root->get(), .modules = lowered}, {.check_all = settings.check_all})};
     if (analyzed.stopped_at) { FAIL("UIR Sema stopped at " << analyzed.stopped_at->what); }
     out.errors   = std::move(analyzed.diagnostics);

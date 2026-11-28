@@ -14,10 +14,10 @@
 #include "compiler/ast/dumper.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/dumper.hh"
+#include "compiler/sema/context.hh"
+#include "compiler/sema/uir/dumper.hh"
 #include "driver/clap/error.hh"
 
 namespace ghoti::cmd {
@@ -52,11 +52,12 @@ auto shell::execute() -> stdx::result<void, clap::error> {
         ast::dumper dumper{(*stdin_mod)->ast, std::cout};
         dumper.dump();
 
-        sema::analyzer analyzer{manager, error_stream_, true};
-        const auto     cfg{sema::cfg_context::from(analyzer.get_ctx())};
-        const auto     lowered{uir::lower_module(**stdin_mod, {.cfg = cfg, .modules = manager})};
+        sema::context ctx{manager, error_stream_, true};
+        const auto    cfg{sema::cfg_context::from(ctx)};
+        const auto    lowered{
+            sema::astgen::lower_module(**stdin_mod, {.cfg = cfg, .modules = manager})};
         for (const auto& d : lowered.diagnostics) { fmt::println(error_stream_, "{}", d); }
-        fmt::print("{}", uir::dump(lowered.uir));
+        fmt::print("{}", sema::uir::dump(lowered.uir));
     }
 
     return {};

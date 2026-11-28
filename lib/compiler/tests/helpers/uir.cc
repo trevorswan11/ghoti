@@ -17,12 +17,12 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/uir/dumper.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/dumper.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "helpers/uir_sema.hh"
@@ -62,12 +62,12 @@ uir_test_context::uir_test_context(const std::vector<mock_file>& imports,
           return *UNWRAP(manager.try_get_file_module(root_path));
       }()} {}
 
-auto uir_test_context::lower(const mod::module_t& mod) -> uir::lowered {
-    return uir::lower_module(mod, {.cfg = cfg, .modules = manager});
+auto uir_test_context::lower(const mod::module_t& mod) -> sema::astgen::lowered {
+    return sema::astgen::lower_module(mod, {.cfg = cfg, .modules = manager});
 }
 
 auto lower_uir(std::string_view input, const std::vector<mock_file>& imports, bool testing)
-    -> uir::lowered {
+    -> sema::astgen::lowered {
     uir_test_context ctx{imports, TEST_FILENAME, input, testing};
     check_errors<syntax::diagnostics>(ctx.root);
     return ctx.lower(ctx.root);
@@ -86,7 +86,7 @@ auto dump_uir(std::string_view input, const std::vector<mock_file>& imports) -> 
     auto lowered{lower_uir(input, imports)};
     if (!lowered.diagnostics.empty()) { fmt::println("{}", lowered.diagnostics); }
     CHECK(lowered.diagnostics.empty());
-    return uir::dump(lowered.uir);
+    return sema::uir::dump(lowered.uir);
 }
 
 auto check_astgen_against(std::string_view                  input,

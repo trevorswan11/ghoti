@@ -13,6 +13,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
@@ -20,9 +21,8 @@
 #include "compiler/gir/module.hh"
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/uir/astgen.hh"
 #include "driver/clap/error.hh"
 
 namespace CLI { class App; } // namespace CLI
@@ -92,10 +92,10 @@ struct options {
 
     // Writes the GIR / LLVM IR / assembly dumps requested via
     // --emit-gir / --emit-llvm-ir / --emit-asm, if any.
-    [[nodiscard]] auto emit_debug_artifacts(sema::analyzer&      analyzer,
-                                            gir::module_t&       gir_mod,
-                                            std::ostream&        error_stream,
-                                            sema::build_artifact artifact) const
+    [[nodiscard]] auto emit_debug_artifacts(codegen::backend&       backend,
+                                            gir::module_t&          gir_mod,
+                                            std::ostream&           error_stream,
+                                            codegen::build_artifact artifact) const
         -> stdx::result<void, clap::error>;
 
     // Points `output_path` at a fresh absolute temp executable path tagged with `tag`
@@ -106,7 +106,7 @@ struct options {
 
 using analyzed_module = std::pair<gsl::not_null<mod::module_t*>, gir::module_t>;
 
-// Owns the loader, module manager, and analyzer every compiling subcommand drives.
+// Owns the loader, module manager, analysis context and backend every compiling subcommand drives
 class compilation {
   public:
     compilation(options& opts, std::ostream& error_stream);
@@ -115,16 +115,17 @@ class compilation {
     [[nodiscard]] auto analyze(bool for_test_executable = false)
         -> stdx::result<analyzed_module, clap::error>;
 
-    [[nodiscard]] auto get_analyzer() noexcept -> sema::analyzer& { return analyzer_; }
+    [[nodiscard]] auto get_ctx() noexcept -> sema::context& { return ctx_; }
+    [[nodiscard]] auto get_backend() noexcept -> codegen::backend& { return backend_; }
 
     // The command line's objects, search paths, and libraries, plus the target's compiler builtins
     [[nodiscard]] auto linker_options() const -> codegen::extra_linker_options;
 
   private:
     [[nodiscard]] auto run_astgen(bool for_test_executable)
-        -> stdx::result<std::vector<uir::lowered_module>, clap::error>;
-    [[nodiscard]] auto analyze_uir(gsl::span<const uir::lowered_module> lowered,
-                                   bool                                 for_test_executable)
+        -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error>;
+    [[nodiscard]] auto analyze_uir(gsl::span<const sema::astgen::lowered_module> lowered,
+                                   bool for_test_executable)
         -> stdx::result<analyzed_module, clap::error>;
     [[nodiscard]] auto validate_input_path() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto ensure_output_directory() -> stdx::result<void, clap::error>;
@@ -135,7 +136,8 @@ class compilation {
     std::ostream&       error_stream_;
     mod::file_loader    loader_;
     mod::module_manager manager_;
-    sema::analyzer      analyzer_;
+    sema::context       ctx_;
+    codegen::backend    backend_{ctx_};
 };
 
 [[nodiscard]] auto report_codegen_error(std::ostream& error_stream, const codegen::diagnostic& diag)

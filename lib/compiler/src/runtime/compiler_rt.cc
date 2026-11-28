@@ -25,6 +25,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/opt_level.hh"
@@ -34,11 +35,10 @@
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
 #include "support/env.hh"
 #include "support/tempfile.hh"
 
@@ -96,7 +96,7 @@ struct archive_memo {
 }
 
 // compiler_rt's GIR from UIR Sema, none when it reported errors into `diagnostics`
-[[nodiscard]] auto uir_module(sema::analyzer&              analyzer,
+[[nodiscard]] auto uir_module(sema::context&               ctx,
                               mod::module_manager&         manager,
                               const std::filesystem::path& root,
                               std::ostream& diagnostics) -> stdx::option<gir::module_t> {
@@ -106,8 +106,8 @@ struct archive_memo {
         return stdx::none;
     }
 
-    const auto cfg{sema::cfg_context::from(analyzer.get_ctx())};
-    auto       lowered{uir::lower_reachable(**module, {.cfg = cfg, .modules = manager})};
+    const auto cfg{sema::cfg_context::from(ctx)};
+    auto       lowered{sema::astgen::lower_reachable(**module, {.cfg = cfg, .modules = manager})};
 
     // Each diagnostic is printed with its own module's, naming the file it is in
     const auto write{[&](sema::diagnostics list) {
@@ -139,8 +139,7 @@ struct archive_memo {
     }
 
     // Only what the archive exports is analyzed
-    auto out{uir::sema::analyze(
-        analyzer.get_ctx(), {.root = module->get(), .modules = lowered}, {.check_all = false})};
+    auto out{sema::analyze(ctx, {.root = module->get(), .modules = lowered}, {.check_all = false})};
     if (out.stopped_at) {
         const auto& at{*out.stopped_at};
         const auto  where{at.where.transform([](const source_location& l) {
@@ -183,16 +182,18 @@ struct archive_memo {
     // Builtins are always optimized and never panic, whatever the program being linked asks for
     auto rt_target{target_opts};
     rt_target.level = codegen::opt_level::O2;
-    sema::analyzer analyzer{manager, diagnostics, false, rt_target, false};
-    analyzer.set_optimize_mode(sema::optimize_mode::RELEASE_FAST);
-    analyzer.set_library_keeps_handlers(false);
+    sema::context ctx{manager, diagnostics, false, rt_target};
+    ctx.runtime_safety = false;
+    ctx.build_mode     = sema::optimize_mode::RELEASE_FAST;
+    codegen::backend backend{ctx};
+    backend.set_library_keeps_handlers(false);
 
-    auto gir_mod{uir_module(analyzer, manager, root, diagnostics)};
+    auto gir_mod{uir_module(ctx, manager, root, diagnostics)};
     if (!gir_mod) { return stdx::err{build_failed(triple, diagnostics.str())}; }
 
     const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
-    const auto                       asm_text{
-        TRY(analyzer.emit_asm_text(*gir_mod, rt_target, opt_opts, sema::build_artifact::LIBRARY))};
+    const auto                       asm_text{TRY(
+        backend.emit_asm_text(*gir_mod, rt_target, opt_opts, codegen::build_artifact::LIBRARY))};
     if (const auto self_calls{find_self_calling_libcalls(asm_text, rt_target)};
         !self_calls.empty()) {
         std::string details;
@@ -207,7 +208,7 @@ struct archive_memo {
                 "the compiler builtins for '{}' call themselves:\n{}", triple.str(), details),
             codegen::error::COMPILER_RT_BUILD_FAILED}};
     }
-    return analyzer.emit_static_library(*gir_mod, rt_target, opt_opts, archive);
+    return backend.emit_static_library(*gir_mod, rt_target, opt_opts, archive);
 }
 
 } // namespace

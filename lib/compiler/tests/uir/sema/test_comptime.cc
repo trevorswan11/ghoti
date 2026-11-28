@@ -18,7 +18,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
 #include "helpers/uir_sema.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
@@ -36,7 +36,7 @@ class comptime_run {
     explicit comptime_run(std::string_view source, const helpers::pipeline_settings& settings = {})
         : run_{helpers::run_uir_sema(source, settings)} {}
 
-    [[nodiscard]] auto out() const -> const uir::sema::outcome& { return *run_->out; }
+    [[nodiscard]] auto out() const -> const sema::outcome& { return *run_->out; }
 
     [[nodiscard]] auto codes() const -> std::vector<error> {
         std::vector<error> found;
@@ -71,18 +71,16 @@ class comptime_run {
     [[nodiscard]] auto type_name(std::string_view name) const -> std::string {
         const auto index{root_index(name)};
         REQUIRE(pool().is_type(index));
-        return run_->analyzer->get_ctx().type_display_name(pool().type_at(index));
+        return run_->ctx->type_display_name(pool().type_at(index));
     }
 
     // The type of a declaration's comptime value, by name
     [[nodiscard]] auto value_type_name(std::string_view name) const -> std::string {
-        return run_->analyzer->get_ctx().type_display_name(*value(name).type);
+        return run_->ctx->type_display_name(*value(name).type);
     }
 
     // The function the program exports as `main`, or `main` itself
-    [[nodiscard]] auto main_name() const -> std::string_view {
-        return run_->analyzer->get_ctx().user_main_name;
-    }
+    [[nodiscard]] auto main_name() const -> std::string_view { return run_->ctx->user_main_name; }
 
     [[nodiscard]] auto has_value(std::string_view name) const -> bool {
         return out().root_values.contains(std::string{name});
@@ -96,7 +94,7 @@ class comptime_run {
     }
 
   private:
-    [[nodiscard]] auto pool() const -> ip::pool& { return run_->analyzer->get_ctx().pool.intern(); }
+    [[nodiscard]] auto pool() const -> ip::pool& { return run_->ctx->pool.intern(); }
 
     [[nodiscard]] auto root_index(std::string_view name) const -> ip::index {
         const auto found{out().root_values.find(std::string{name})};

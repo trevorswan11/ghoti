@@ -18,7 +18,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
 #include "helpers/uir_sema.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
@@ -32,7 +32,7 @@ class uir_run {
     explicit uir_run(std::string_view source, const pipeline_settings& settings = {})
         : run_{run_uir_sema(source, settings)} {}
 
-    [[nodiscard]] auto out() const -> const uir::sema::outcome& { return *run_->out; }
+    [[nodiscard]] auto out() const -> const sema::outcome& { return *run_->out; }
 
     [[nodiscard]] auto messages() const -> std::vector<std::string> {
         std::vector<std::string> found;
@@ -79,7 +79,7 @@ class uir_run {
     [[nodiscard]] auto type_name(std::string_view name) const -> std::string {
         const auto index{root_index(name)};
         REQUIRE(pool().is_type(index));
-        return run_->analyzer->get_ctx().type_display_name(pool().type_at(index));
+        return run_->ctx->type_display_name(pool().type_at(index));
     }
 
     // The type a root declaration names
@@ -96,7 +96,7 @@ class uir_run {
         return text.str();
     }
 
-    [[nodiscard]] auto pool() const -> ip::pool& { return run_->analyzer->get_ctx().pool.intern(); }
+    [[nodiscard]] auto pool() const -> ip::pool& { return run_->ctx->pool.intern(); }
 
   private:
     [[nodiscard]] auto root_index(std::string_view name) const -> ip::index {

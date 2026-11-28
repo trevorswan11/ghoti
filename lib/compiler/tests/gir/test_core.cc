@@ -174,14 +174,11 @@ TEST_CASE("GIR module container and arena allocation") {
     using namespace gir;
 
     auto          ctx{helpers::checked_program("const a: i32 = 42;")};
-    gir::module_t gir_mod{
-        ctx->root_mod, ctx->analyzer.get_arena(), ctx->analyzer.get_pool().intern()};
+    gir::module_t gir_mod{ctx->root_mod, ctx->sema_ctx.arena, ctx->sema_ctx.pool.intern()};
 
     auto& i32_type{
-        *ctx->analyzer
-             .get_pool()[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& fn_type{
-        *ctx->analyzer.get_pool()[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
+        *ctx->sema_ctx.pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
+    auto& fn_type{*ctx->sema_ctx.pool[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
 
     // Add global
     gir_mod.add_global(

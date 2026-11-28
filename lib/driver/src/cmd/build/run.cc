@@ -15,15 +15,15 @@ auto run_cmd::execute() -> stdx::result<void, clap::error> {
     opts_.use_temp_executable_output("ghoti_run");
 
     build::compilation compilation{opts_, error_stream_};
-    compilation.get_analyzer().set_entry_point(true);
+    compilation.get_ctx().entry_point = true;
     auto [module, gir_mod]{TRY(compilation.analyze())};
-    auto& analyzer{compilation.get_analyzer()};
+    auto& backend{compilation.get_backend()};
 
-    auto emit_res{analyzer.emit_executable(gir_mod,
-                                           opts_.target_opts,
-                                           opts_.opt_opts,
-                                           opts_.output_path,
-                                           compilation.linker_options())};
+    auto emit_res{backend.emit_executable(gir_mod,
+                                          opts_.target_opts,
+                                          opts_.opt_opts,
+                                          opts_.output_path,
+                                          compilation.linker_options())};
     if (!emit_res) { return build::report_codegen_error(error_stream_, emit_res.error()); }
     return build::run_built_executable(opts_, error_stream_, true);
 }

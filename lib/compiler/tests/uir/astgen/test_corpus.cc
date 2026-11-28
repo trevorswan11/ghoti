@@ -11,9 +11,9 @@
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/uir/astgen.hh"
 #include "support/path_utils.hh"
 #include "support/test.hh"
 
@@ -36,7 +36,7 @@ class corpus_context {
 
     // Lowers `root` and everything it reaches, requiring every module to lower cleanly
     auto check_lowers(mod::module_t& root) -> void {
-        const auto lowered{uir::lower_reachable(root, {.cfg = cfg_, .modules = manager_})};
+        const auto lowered{sema::astgen::lower_reachable(root, {.cfg = cfg_, .modules = manager_})};
         CHECK_FALSE(lowered.empty());
         for (const auto& item : lowered) {
             if (item.result.diagnostics.empty()) { continue; }

@@ -1,0 +1,564 @@
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/gir/instruction.hh"
+#include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
+#include "compiler/sema/analysis/internal.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "support/string_utils.hh"
+
+namespace ghoti::sema::analysis {
+
+namespace {
+
+// One `.name = value` entry of a struct initializer
+struct named_value {
+    std::string_view name;
+    ref              value;
+};
+
+[[nodiscard]] auto named_values(record_reader& rec) -> std::vector<named_value> {
+    std::vector<named_value> out;
+    const auto               count{rec.count()};
+    for (u32 i{0}; i < count; ++i) {
+        const auto name{rec.str_field()};
+        out.emplace_back<named_value>({.name = name, .value = *rec.ref_field()});
+    }
+
+    return out;
+}
+
+} // namespace
+
+auto analyzer::analyze_init_struct(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  type_ref{rec.ref_field()};
+    if (!type_ref) { return anon_init{inst}; }
+    return init_as(inst, *TRY(resolve_type(*type_ref, src)), src);
+}
+
+auto analyzer::analyze_init_array(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  type_ref{rec.ref_field()};
+    if (!type_ref) { return anon_init{inst}; }
+    return init_as(inst, *TRY(resolve_type(*type_ref, src)), src);
+}
+
+auto analyzer::analyze_array_lit(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  len_ref{rec.ref_field()};
+    auto&       elem{*TRY(resolve_type(*rec.ref_field(), src))};
+    const auto  bits{rec.u32_field()};
+    const auto  items{rec.refs_field()};
+    if ((bits & flags::POLY) != 0) { return comp_.unsupported(u_, src, "a `mut?` type"); }
+    const usize len{len_ref ? TRY(array_length(*len_ref, src)) : items.size()};
+    const auto  mut{(bits & flags::MUT) != 0 ? sema::types::mut::MUTABLE
+                                             : sema::types::mut::CONSTANT};
+    auto&       type{comp_.ctx().get_array(mut, (bits & flags::SENTINEL) != 0, len, elem)};
+    return init_as(inst, type, src);
+}
+
+auto analyzer::init_as(inst_id inst, sema::type& type, const source& src) -> result<operand> {
+    TRY(comp_.require_fields(u_, src, type));
+    switch (type.get_kind()) {
+    case sema::type_kind::STRUCT:
+        if (mod().tag_of(inst) != tag::init_struct) { break; }
+        return init_struct(inst, type, src);
+    case sema::type_kind::UNION:
+        if (mod().tag_of(inst) != tag::init_struct) { break; }
+        return init_union(inst, type, src);
+    case sema::type_kind::ARRAY: return init_array(inst, type, src);
+    default:                     break;
+    }
+
+    // An enum has no members to set, and other types have no initializer list at all
+    if (type.get_kind() == sema::type_kind::ENUM) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            "Enums cannot be initialized with an initializer expression as they "
+                            "lack member variables");
+    }
+    if (sema::is_value_type(type.get_kind()) && type.get_kind() != sema::type_kind::VECTOR) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("Only struct and union types may be used in initializer "
+                                        "expressions; found '{}'",
+                                        comp_.ctx().type_display_name(type)));
+    }
+    return comp_.unsupported(
+        u_, src, fmt::format("an initializer of a `{}`", comp_.ctx().type_display_name(type)));
+}
+
+auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) -> result<operand> {
+    auto rec{record(inst)};
+    rec.skip_ref();
+    const auto  entries{named_values(rec)};
+    const auto& st{type.get_data().as<sema::types::struct_t>()};
+
+    // Every field is named once, exists, and is given or has a default
+    ankerl::unordered_dense::set<std::string_view> seen;
+    std::vector<std::string_view>                  duplicates;
+    std::vector<std::string_view>                  unknown;
+    std::vector<usize>                             indices;
+    for (const auto& entry : entries) {
+        if (!seen.insert(entry.name).second) { duplicates.emplace_back(entry.name); }
+        const auto found{std::ranges::find(st.field_names, entry.name)};
+        if (found == st.field_names.end()) {
+            unknown.emplace_back(entry.name);
+        } else {
+            indices.emplace_back(static_cast<usize>(found - st.field_names.begin()));
+            warn_deprecated_field(type, indices.back(), src);
+        }
+    }
+
+    if (!duplicates.empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::DUPLICATE_FIELD,
+                            fmt::format("Struct initializer contains duplicate field{}: {}",
+                                        string_utils::plural_suffix(duplicates.size()),
+                                        fmt::join(duplicates, ", ")));
+    }
+
+    const auto                    defaults{TRY(field_defaults(type, src))};
+    std::vector<std::string_view> missing;
+    for (usize i{0}; i < st.field_names.size(); ++i) {
+        if (!seen.contains(st.field_names[i]) && !defaults[i].present()) {
+            missing.emplace_back(st.field_names[i]);
+        }
+    }
+
+    if (!missing.empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::MISSING_FIELD,
+                            fmt::format("Struct initializer missing required field{}: {}",
+                                        string_utils::plural_suffix(missing.size()),
+                                        fmt::join(missing, ", ")));
+    }
+
+    if (!unknown.empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::UNKNOWN_FIELD,
+                            fmt::format("Struct initializer contains unknown field{}: {}",
+                                        string_utils::plural_suffix(unknown.size()),
+                                        fmt::join(unknown, ", ")));
+    }
+
+    const auto field_value{[&](usize index, ref value_ref) -> result<operand> {
+        const auto value{TRY(resolve_value(value_ref, src))};
+        return coerce_to(value, st.type_at(index), src, {.what = use_site::kind::STORE});
+    }};
+
+    if (is_comptime()) {
+        std::vector<stdx::option<ip::index>> elements(st.fields.size());
+        for (usize i{0}; i < entries.size(); ++i) {
+            const auto value{TRY(field_value(indices[i], entries[i].value))};
+            elements[indices[i]] = TRY(require_comptime(value, src));
+        }
+
+        for (usize i{0}; i < st.fields.size(); ++i) {
+            if (elements[i] || !defaults[i].present()) { continue; }
+            const auto value{TRY(field_default(type, i, defaults[i], src))};
+            elements[i] = TRY(require_comptime(value, src));
+        }
+
+        return comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type);
+    }
+
+    const auto slot{builder_.emit_alloca(type)};
+
+    // A bit-packed struct starts as a zeroed backing integer that each field's bits are merged into
+    if (st.is_bit_packed()) {
+        const place whole{.address = gir::value{slot, type}, .pointee = &type, .is_mutable = true};
+        zero_backing(whole, sema::packed_backing_bits(st, comp_.ptr_bits()).value_or(1));
+        for (usize i{0}; i < entries.size(); ++i) {
+            const auto given{TRY(field_value(indices[i], entries[i].value))};
+            packed_store(packed_place(whole, indices[i], st.type_at(indices[i])),
+                         TRY(as_runtime(given, src)));
+        }
+
+        for (usize i{0}; i < st.fields.size(); ++i) {
+            if (seen.contains(st.field_names[i]) || !defaults[i].present()) { continue; }
+            const auto given{TRY(field_default(type, i, defaults[i], src))};
+            packed_store(packed_place(whole, i, st.type_at(i)), TRY(as_runtime(given, src)));
+        }
+
+        return load(place{.address = whole.address, .pointee = &type, .is_mutable = false});
+    }
+
+    for (usize i{0}; i < entries.size(); ++i) {
+        auto& field_type{st.type_at(indices[i])};
+
+        // A `type` field holds no runtime value
+        if (field_type.get_kind() == sema::type_kind::TYPE) { continue; }
+        const auto at{builder_.emit_get_element_ptr(
+            gir::value{slot, type}, {usize_constant(indices[i])}, field_type)};
+        const auto coerced{TRY(field_value(indices[i], entries[i].value))};
+        const auto value{TRY(as_runtime(coerced, src))};
+        builder_.emit_store(gir::value{at, field_type}, value).is_initializer = true;
+    }
+
+    for (usize i{0}; i < st.fields.size(); ++i) {
+        if (seen.contains(st.field_names[i]) || !defaults[i].present()) { continue; }
+        auto&      field_type{st.type_at(i)};
+        const auto at{
+            builder_.emit_get_element_ptr(gir::value{slot, type}, {usize_constant(i)}, field_type)};
+        const auto coerced{TRY(field_default(type, i, defaults[i], src))};
+        const auto value{TRY(as_runtime(coerced, src))};
+        builder_.emit_store(gir::value{at, field_type}, value).is_initializer = true;
+    }
+
+    return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+}
+
+auto analyzer::field_defaults(sema::type& type, const source& src)
+    -> result<std::vector<default_source>> {
+    const auto n{comp_.nominal_of(type)};
+    if (!n) { return comp_.unsupported(u_, src, "an initializer of a type UIR didn't declare"); }
+
+    // A built type's defaults are the values its descriptor gave
+    if (n->synthesized) {
+        const auto                  st{type.get_data().as_opt<sema::types::struct_t>()};
+        std::vector<default_source> out(st ? st->fields.size() : 0);
+        for (usize i{0}; i < out.size() && i < n->synthetic_defaults.size(); ++i) {
+            out[i].known = n->synthetic_defaults[i];
+        }
+        return out;
+    }
+
+    const auto&   m{*n->owner->uir};
+    record_reader rec{m, m.data_of(n->inst).pl.extra};
+    rec.skip_u32();
+    const auto captures{rec.count()};
+    for (u32 i{0}; i < captures; ++i) { rec.skip_ref().skip_u32().skip_str(); }
+
+    std::vector<default_source> defaults;
+    const auto                  count{rec.count()};
+    for (u32 i{0}; i < count; ++i) {
+        rec.skip_str().skip_u32().skip_body();
+        defaults.emplace_back(default_source{.body = rec.body_field()});
+        rec.skip_body();
+    }
+
+    return defaults;
+}
+
+auto analyzer::field_default(sema::type&           type,
+                             usize                 index,
+                             const default_source& from,
+                             const source&         src) -> result<operand> {
+    const auto  n{comp_.nominal_of(type)};
+    const auto& st{type.get_data().as<sema::types::struct_t>()};
+    if (from.known) {
+        return coerce_to(*from.known, st.type_at(index), src, {.what = use_site::kind::STORE});
+    }
+
+    const auto body{from.body};
+
+    // A default declared in another module is evaluated there, at compile time
+    if (n->owner->index != u_.index) {
+        analyzer   owner{comp_, *n->owner};
+        const auto out{TRY(owner.analyze_body(body))};
+        if (!out.yielded || owner.jump_) {
+            return comp_.unsupported(u_, src, "a field default that leaves");
+        }
+
+        const auto typed{TRY(owner.coerce_to(
+            *out.yielded, st.type_at(index), src, {.what = use_site::kind::STORE}))};
+        const auto known{owner.comptime_value(typed)};
+        if (!known) {
+            return comp_.unsupported(u_, src, "a runtime field default declared in another module");
+        }
+
+        return operand{*known};
+    }
+
+    const auto out{TRY(analyze_body(body))};
+    if (!out.yielded || jump_) { return comp_.unsupported(u_, src, "a field default that leaves"); }
+    return coerce_to(*out.yielded, st.type_at(index), src, {.what = use_site::kind::STORE});
+}
+
+auto analyzer::init_union(inst_id inst, sema::type& type, const source& src) -> result<operand> {
+    auto rec{record(inst)};
+    rec.skip_ref();
+    const auto entries{named_values(rec)};
+    if (entries.size() != 1) {
+        return comp_.report(
+            u_, src, sema::error::TYPE_MISMATCH, "A union initializer must set exactly one field");
+    }
+
+    const auto index{TRY(field_index(type, entries.front().name, src))};
+    const auto given{TRY(resolve_value(entries.front().value, src))};
+    return union_of(type, index, given, src);
+}
+
+auto analyzer::union_of(sema::type& type, usize index, const operand& given, const source& src)
+    -> result<operand> {
+    const auto& ut{type.get_data().as<sema::types::union_t>()};
+    auto&       field_type{ut.type_at(index)};
+    const auto  value{TRY(coerce_to(given, field_type, src, {.what = use_site::kind::STORE}))};
+    if (is_comptime()) {
+        const auto payload{TRY(require_comptime(value, src))};
+        return comp_.constants().intern(
+            ip::union_value{.active_field = std::string{ut.field_names[index]},
+                            .payload      = {payload}},
+            type);
+    }
+
+    const auto slot{builder_.emit_alloca(type)};
+    if (ut.is_bit_packed()) {
+        const place whole{.address = gir::value{slot, type}, .pointee = &type, .is_mutable = true};
+        zero_backing(whole, sema::packed_union_backing_bits(ut, comp_.ptr_bits()).value_or(1));
+        packed_store(packed_place(whole, index, field_type), TRY(as_runtime(value, src)));
+        return load(place{.address = whole.address, .pointee = &type, .is_mutable = false});
+    }
+
+    if (ut.is_untagged) {
+        builder_.emit_store(gir::value{slot, field_type}, TRY(as_runtime(value, src)));
+        return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+    }
+
+    auto&      i32_type{comp_.ctx().get_int(32, true)};
+    const auto tag_at{builder_.emit_get_element_ptr(
+        gir::value{slot, type}, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
+    builder_
+        .emit_store(gir::value{tag_at, i32_type},
+                    constant(comp_.constants().intern(static_cast<i64>(index), i32_type), i32_type))
+        .is_initializer = true;
+    const auto payload_at{builder_.emit_get_element_ptr(
+        gir::value{slot, type}, {usize_constant(UNION_PAYLOAD_FIELD)}, field_type)};
+    builder_.emit_store(gir::value{payload_at, field_type}, TRY(as_runtime(value, src)))
+        .is_initializer = true;
+    return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+}
+
+auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> result<operand> {
+    auto rec{record(inst)};
+
+    // `T{ a, b }` and `.{ a, b }` list their values, `[N]T{ a, b }` its items
+    const auto values{[&] -> stdx::option<gsl::span<const ref>> {
+        switch (mod().tag_of(inst)) {
+        case tag::init_array: rec.skip_ref(); return rec.refs_field();
+        case tag::array_lit:  rec.skip_ref().skip_ref().skip_u32(); return rec.refs_field();
+        default:              return stdx::none;
+        }
+    }()};
+    if (!values) { return comp_.unsupported(u_, src, "an array initialized by field names"); }
+    const auto& arr{type.get_data().as<sema::types::array>()};
+    auto&       elem{arr.underlying};
+    if (values->size() != arr.len) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("Expected {} array element{}, found {}",
+                                        arr.len,
+                                        string_utils::plural_suffix(arr.len),
+                                        values->size()));
+    }
+
+    if (is_comptime()) {
+        std::vector<stdx::option<ip::index>> elements;
+        for (const auto value_ref : *values) {
+            const auto given{TRY(resolve_value(value_ref, src))};
+            const auto value{TRY(coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
+            elements.emplace_back(TRY(require_comptime(value, src)));
+        }
+
+        return comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type);
+    }
+
+    const auto                           slot{builder_.emit_alloca(type)};
+    std::vector<stdx::option<ip::index>> known;
+    for (u64 i{0}; const auto value_ref : *values) {
+        // A `[N]type` holds no runtime value
+        if (elem.get_kind() != sema::type_kind::TYPE) {
+            const auto at{
+                builder_.emit_get_element_ptr(gir::value{slot, type}, {usize_constant(i)}, elem)};
+            const auto given{TRY(resolve_value(value_ref, src))};
+            const auto value{TRY(coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
+            known.emplace_back(comptime_value(value));
+            builder_.emit_store(gir::value{at, elem}, TRY(as_runtime(value, src))).is_initializer =
+                true;
+        }
+
+        ++i;
+    }
+
+    if (arr.null_terminated) {
+        const auto at{
+            builder_.emit_get_element_ptr(gir::value{slot, type}, {usize_constant(arr.len)}, elem)};
+        builder_
+            .emit_store(gir::value{at, elem},
+                        constant(comp_.constants().intern(ip::zero_value{}, elem), elem))
+            .is_initializer = true;
+    }
+
+    // Known elements leave a value vector folds may still read
+    const gir::value loaded{builder_.emit_load(gir::value{slot, type}, type), type};
+    if (known.size() == arr.len &&
+        std::ranges::all_of(known, [](auto k) { return k.has_value(); })) {
+        remember_built(loaded,
+                       comp_.constants().intern(ip::aggregate_value{std::move(known)}, type));
+    }
+
+    return loaded;
+}
+
+auto analyzer::materialize(ip::index index, const source& src) -> result<gir::value> {
+    auto& pool{comp_.constants()};
+
+    // A copy, since materializing interns constants, which may move the pool's entries
+    const ip::value value{pool.value_at(index)};
+    auto&           type{*value.type};
+    if (const auto agg{value.data.as_opt<ip::aggregate_value>()};
+        agg && type.get_kind() == sema::type_kind::SLICE) {
+        return materialize_slice(*agg, type, src);
+    }
+
+    // A known vector is built lane by lane
+    if (const auto vec{sema::vector_of(type)}) {
+        TRY(require_runtime(src));
+        const auto agg{value.data.as_opt<ip::aggregate_value>()};
+        if (!agg) { return comp_.unsupported(u_, src, "a known vector of this form"); }
+        const std::vector<stdx::option<ip::index>> lanes{agg->elements};
+        gir::value built{constant(comp_.constants().intern(ip::undefined_value{}, type), type)};
+        for (usize i{0}; i < lanes.size(); ++i) {
+            const auto lane{lanes[i].value_or(
+                comp_.constants().intern(ip::undefined_value{}, vec->underlying))};
+            built = gir::value{
+                builder_.emit_vector_op(gir::instruction_kind::INSERT_LANE,
+                                        {built, usize_constant(i), TRY(as_runtime(lane, src))},
+                                        type),
+                type};
+        }
+        return built;
+    }
+
+    if (is_bit_packed(type)) { return materialize_packed(value, type, src); }
+    if (const auto agg{value.data.as_opt<ip::aggregate_value>()}) {
+        const auto slot{builder_.emit_alloca(type)};
+        for (usize i{0}; i < agg->elements.size(); ++i) {
+            const auto element{agg->elements[i]};
+            if (!element) { continue; }
+            auto&      elem_type{[&] -> sema::type& {
+                if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+                    return st->type_at(i);
+                }
+
+                return type.get_data().as<sema::types::array>().underlying;
+            }()};
+            const auto at{builder_.emit_get_element_ptr(
+                gir::value{slot, type}, {usize_constant(i)}, elem_type)};
+            builder_.emit_store(gir::value{at, elem_type}, TRY(as_runtime(*element, src)))
+                .is_initializer = true;
+        }
+
+        if (const auto arr{type.get_data().as_opt<sema::types::array>()};
+            arr && arr->null_terminated) {
+            auto&      elem{arr->underlying};
+            const auto at{builder_.emit_get_element_ptr(
+                gir::value{slot, type}, {usize_constant(arr->len)}, elem)};
+            builder_
+                .emit_store(gir::value{at, elem},
+                            constant(pool.intern(ip::zero_value{}, elem), elem))
+                .is_initializer = true;
+        }
+
+        return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+    }
+
+    if (const auto un{value.data.as_opt<ip::union_value>()}) {
+        const auto& ut{type.get_data().as<sema::types::union_t>()};
+        const auto  slot{builder_.emit_alloca(type)};
+        if (ut.is_untagged) {
+            if (!un->payload.empty()) {
+                const auto payload{TRY(as_runtime(un->payload.front(), src))};
+                builder_.emit_store(gir::value{slot, type}, payload).is_initializer = true;
+            }
+        } else {
+            const auto field{static_cast<usize>(
+                std::ranges::find(ut.field_names, un->active_field) - ut.field_names.begin())};
+            auto&      i32_type{comp_.ctx().get_int(32, true)};
+            const auto tag_at{builder_.emit_get_element_ptr(
+                gir::value{slot, type}, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
+            builder_
+                .emit_store(gir::value{tag_at, i32_type},
+                            constant(pool.intern(static_cast<i64>(field), i32_type), i32_type))
+                .is_initializer = true;
+            if (!un->payload.empty()) {
+                auto&      field_type{ut.type_at(field)};
+                const auto payload_at{builder_.emit_get_element_ptr(
+                    gir::value{slot, type}, {usize_constant(UNION_PAYLOAD_FIELD)}, field_type)};
+                builder_
+                    .emit_store(gir::value{payload_at, field_type},
+                                TRY(as_runtime(un->payload.front(), src)))
+                    .is_initializer = true;
+            }
+        }
+
+        return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+    }
+
+    return constant(index, type);
+}
+
+auto analyzer::materialize_slice(const ip::aggregate_value& agg,
+                                 sema::type&                type,
+                                 const source&              src) -> result<gir::value> {
+    // Known bytes are read from one string constant
+    const auto& slice{type.get_data().as<sema::types::slice>()};
+    auto&       elem{slice.underlying};
+    if (const auto text{known_bytes(agg, elem)}) { return string_as_slice(*text, type); }
+
+    // Other compile-time slices are backed by a stack array of their elements
+    auto&      backing{comp_.ctx().get_array(elem.is_constant() ? sema::types::mut::CONSTANT
+                                                                : sema::types::mut::MUTABLE,
+                                             slice.null_terminated,
+                                             agg.elements.size(),
+                                             elem)};
+    const auto slot{builder_.emit_alloca(backing)};
+    for (usize i{0}; i < agg.elements.size(); ++i) {
+        const auto at{
+            builder_.emit_get_element_ptr(gir::value{slot, backing}, {usize_constant(i)}, elem)};
+        const auto element{
+            agg.elements[i].value_or(comp_.constants().intern(ip::undefined_value{}, elem))};
+        builder_.emit_store(gir::value{at, elem}, TRY(as_runtime(element, src))).is_initializer =
+            true;
+    }
+
+    if (slice.null_terminated) {
+        const auto at{builder_.emit_get_element_ptr(
+            gir::value{slot, backing}, {usize_constant(agg.elements.size())}, elem)};
+        builder_
+            .emit_store(gir::value{at, elem},
+                        constant(comp_.constants().intern(ip::zero_value{}, elem), elem))
+            .is_initializer = true;
+    }
+
+    const auto decayed{TRY(slice_of_array(gir::value{slot, backing}, backing))};
+    return gir::value{decayed.data, type};
+}
+
+} // namespace ghoti::sema::analysis

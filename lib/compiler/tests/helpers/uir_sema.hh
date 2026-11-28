@@ -11,14 +11,14 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/source_loader.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
 
 namespace ghoti::tests::helpers {
 
@@ -41,11 +41,12 @@ using library_list = gsl::span<const std::pair<std::string, std::filesystem::pat
 
 // UIR Sema's outcome for one program, with everything it points into kept alive
 struct uir_sema_run {
-    stdx::box<mod::memory_loader>    loader;
-    stdx::box<mod::module_manager>   modules;
-    stdx::box<sema::analyzer>        analyzer;
-    std::vector<uir::lowered_module> lowered;
-    stdx::option<uir::sema::outcome> out;
+    stdx::box<mod::memory_loader>             loader;
+    stdx::box<mod::module_manager>            modules;
+    stdx::box<sema::context>                  ctx;
+    stdx::box<codegen::backend>               backend;
+    std::vector<sema::astgen::lowered_module> lowered;
+    stdx::option<sema::outcome>               out;
 };
 
 // Lowers and analyzes `source`
