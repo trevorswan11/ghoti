@@ -307,11 +307,10 @@ auto compilation::run_astgen(bool for_test_executable)
 auto compilation::analyze_uir(gsl::span<const sema::astgen::lowered_module> lowered,
                               bool                                          for_test_executable)
     -> stdx::result<analyzed_module, clap::error> {
-    auto& ctx{ctx_};
-    ctx.testing = ctx.testing || for_test_executable;
+    ctx_.testing = ctx_.testing || for_test_executable;
     auto root{*manager_.try_get_file_module(opts_.input_path)};
     auto out{sema::analyze(
-        ctx, {.root = root.get(), .modules = lowered}, {.check_all = opts_.check_all})};
+        ctx_, {.root = root.get(), .modules = lowered}, {.check_all = opts_.check_all})};
 
     // Each warning is its own module's, printed before any error
     for (auto& w : out.warnings) {

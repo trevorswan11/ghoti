@@ -56,8 +56,7 @@ auto analysis_session::analyze(const std::filesystem::path& entry_path)
 
 auto analysis_session::analyze_uir(mod::module_t& root) -> void {
     PROFILE_FUNCTION();
-    auto&      ctx{ctx_};
-    const auto cfg{sema::cfg_context::from(ctx)};
+    const auto cfg{sema::cfg_context::from(ctx_)};
     auto       lowered{
         sema::astgen::lower_reachable(root, {.cfg = cfg, .modules = manager_, .lenient = true})};
 
@@ -73,7 +72,7 @@ auto analysis_session::analyze_uir(mod::module_t& root) -> void {
     })};
 
     auto       out{sema::analyze(
-        ctx, {.root = &root, .modules = lowered}, {.check_all = true, .index = true})};
+        ctx_, {.root = &root, .modules = lowered}, {.check_all = true, .index = true})};
     const auto owner_of{[&](const auto& d) -> mod::module_t& {
         return d.origin()
             .and_then([&](const mod::module_t& m) { return manager_.find_file_module(m.path); })
