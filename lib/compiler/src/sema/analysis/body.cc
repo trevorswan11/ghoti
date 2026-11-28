@@ -33,7 +33,7 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
-// The type a well-known type operand denotes, none for one this phase doesn't handle
+// The type a well-known type operand denotes, none for one Sema doesn't implement yet
 [[nodiscard]] auto well_known_type(sema::context& ctx, well_known w) -> stdx::option<sema::type&> {
     const auto c_type{[&](std::string_view name) -> stdx::option<sema::type&> {
         const auto found{ctx.c_types.find(name)};

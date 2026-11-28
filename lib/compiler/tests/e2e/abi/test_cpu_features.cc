@@ -26,7 +26,8 @@ TEST_CASE("@cfg selects by the target CPU's features") {
         }
     )"};
     const auto                 declares{[&](std::string_view triple, std::string_view name) {
-        const helpers::uir_run run{source, {.target_opts = {.triple_str = std::string{triple}}}};
+        const helpers::analysis_run run{source,
+                                        {.target_opts = {.triple_str = std::string{triple}}}};
         return run.out().root_values.contains(std::string{name});
     }};
 
@@ -49,15 +50,15 @@ TEST_CASE("@cfg rejects a CPU feature no architecture has") {
 }
 
 TEST_CASE("@cfgValue reads a CPU feature") {
-    const helpers::uir_run run{R"(
+    const helpers::analysis_run run{R"(
         pub const neon: i32 = if (@cfgValue(cpu.has(.neon))) 1 else 0;
     )",
-                               {.target_opts = {.triple_str = "aarch64-unknown-linux-gnu"}}};
+                                    {.target_opts = {.triple_str = "aarch64-unknown-linux-gnu"}}};
     CHECK(run.int_value("neon") == 1);
 }
 
 TEST_CASE("Each synthesized CPU feature carries LLVM's description as its doc") {
-    const auto             run{helpers::run_uir_sema(
+    const auto             run{helpers::analyze_source(
         "pub const x = 1;", {.target_opts = {.triple_str = "x86_64-unknown-linux-gnu"}})};
     const std::string_view source{run->modules->builtin_module().source};
     CHECK(source.contains("/// Enable SSE2 instructions (LLVM: `sse2`)"));

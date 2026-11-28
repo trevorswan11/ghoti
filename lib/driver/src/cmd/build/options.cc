@@ -242,7 +242,7 @@ auto compilation::analyze(bool for_test_executable) -> stdx::result<analyzed_mod
     TRY(ensure_output_directory());
     TRY(setup_module_manager());
     const auto lowered{TRY(run_astgen(for_test_executable))};
-    return analyze_uir(lowered, for_test_executable);
+    return run_sema(lowered, for_test_executable);
 }
 
 auto compilation::run_astgen(bool for_test_executable)
@@ -304,9 +304,8 @@ auto compilation::run_astgen(bool for_test_executable)
     return lowered;
 }
 
-auto compilation::analyze_uir(gsl::span<const sema::astgen::lowered_module> lowered,
-                              bool                                          for_test_executable)
-    -> stdx::result<analyzed_module, clap::error> {
+auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered,
+                           bool for_test_executable) -> stdx::result<analyzed_module, clap::error> {
     ctx_.testing = ctx_.testing || for_test_executable;
     auto root{*manager_.try_get_file_module(opts_.input_path)};
     auto out{sema::analyze(

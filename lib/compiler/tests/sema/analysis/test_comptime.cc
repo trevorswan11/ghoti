@@ -35,11 +35,11 @@ namespace {
 
 using sema::error;
 
-// A UIR Sema run and what its root module's declarations evaluated to
+// A Sema run and what its root module's declarations evaluated to
 class comptime_run {
   public:
-    explicit comptime_run(std::string_view source, const helpers::pipeline_settings& settings = {})
-        : run_{helpers::run_uir_sema(source, settings)} {}
+    explicit comptime_run(std::string_view source, const helpers::analysis_settings& settings = {})
+        : run_{helpers::analyze_source(source, settings)} {}
 
     [[nodiscard]] auto out() const -> const sema::outcome& { return *run_->out; }
 
@@ -112,41 +112,41 @@ class comptime_run {
     }
 
   private:
-    stdx::box<helpers::uir_sema_run> run_;
+    stdx::box<helpers::analyzed_program> run_;
 };
 
-// Analyzes a program UIR Sema accepts, failing on any diagnostic or stop
+// Analyzes a program Sema accepts, failing on any diagnostic or stop
 [[nodiscard]] auto accepted(std::string_view                  source,
-                            const helpers::pipeline_settings& settings = {}) -> comptime_run {
+                            const helpers::analysis_settings& settings = {}) -> comptime_run {
     comptime_run run{source, settings};
-    if (run.out().stopped_at) { FAIL("UIR Sema stopped at " << run.out().stopped_at->what); }
+    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     if (!run.out().succeeded()) {
-        FAIL("UIR Sema reported:\n" << fmt::format("{}", run.out().diagnostics));
+        FAIL("Sema reported:\n" << fmt::format("{}", run.out().diagnostics));
     }
     return run;
 }
 
-// Analyzes a program UIR Sema reports errors in, failing if it stopped instead
+// Analyzes a program Sema reports errors in, failing if it stopped instead
 [[nodiscard]] auto rejected(std::string_view                  source,
-                            const helpers::pipeline_settings& settings = {}) -> comptime_run {
+                            const helpers::analysis_settings& settings = {}) -> comptime_run {
     comptime_run run{source, settings};
-    if (run.out().stopped_at) { FAIL("UIR Sema stopped at " << run.out().stopped_at->what); }
+    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     REQUIRE_FALSE(run.out().diagnostics.empty());
     return run;
 }
 
-constexpr helpers::pipeline_settings UNSAFE{.runtime_safety = false};
+constexpr helpers::analysis_settings UNSAFE{.runtime_safety = false};
 
 } // namespace
 
-TEST_CASE("Primitive literal constant eval", "[uir]") {
+TEST_CASE("Primitive literal constant eval") {
     const auto run{accepted("const a: i32 = 42; const b: bool = true; const c: f64 = 3.14;")};
     CHECK(run.int_value("a") == 42);
     CHECK(run.bool_value("b"));
     CHECK(run.float_value("c") == 3.14);
 }
 
-TEST_CASE("Integer arithmetic and bitwise folding constant eval", "[uir]") {
+TEST_CASE("Integer arithmetic and bitwise folding constant eval") {
     const auto run{accepted(R"(
         const add = 2 + 3;
         const sub = 10 - 4;
@@ -180,7 +180,7 @@ TEST_CASE("Integer arithmetic and bitwise folding constant eval", "[uir]") {
     }
 }
 
-TEST_CASE("Boolean logic and comparisons constant eval", "[uir]") {
+TEST_CASE("Boolean logic and comparisons constant eval") {
     const auto run{accepted(R"(
         const t_and = true and false;
         const t_or = true or false;
@@ -204,7 +204,7 @@ TEST_CASE("Boolean logic and comparisons constant eval", "[uir]") {
     }
 }
 
-TEST_CASE("Compile-time builtins constant eval", "[uir]") {
+TEST_CASE("Compile-time builtins constant eval") {
     SECTION("Sizes and alignments of scalars") {
         const auto run{accepted(R"(
             const sz_u8 = @sizeOf(u8);
@@ -229,14 +229,14 @@ TEST_CASE("Compile-time builtins constant eval", "[uir]") {
     }
 }
 
-TEST_CASE("sizeOf/alignOf of pointer-width types follow the target's pointer width", "[uir]") {
+TEST_CASE("sizeOf/alignOf of pointer-width types follow the target's pointer width") {
     constexpr std::string_view SOURCE{"const sz_usize = @sizeOf(usize); const al_usize = "
                                       "@alignOf(usize);"};
     const auto                 host{accepted(SOURCE)};
     CHECK(host.int_value("sz_usize") == sizeof(void*));
     CHECK(host.int_value("al_usize") == sizeof(void*));
 
-    helpers::pipeline_settings i686{};
+    helpers::analysis_settings i686{};
     i686.target_opts.triple_str = "i686-unknown-linux-gnu";
     const auto narrow{accepted(SOURCE, i686)};
     CHECK(narrow.int_value("sz_usize") == 4);
@@ -246,35 +246,35 @@ TEST_CASE("sizeOf/alignOf of pointer-width types follow the target's pointer wid
     CHECK(pointer.int_value("sz_ptr") == sizeof(void*));
 }
 
-TEST_CASE("Target builtins constant eval", "[uir]") {
+TEST_CASE("Target builtins constant eval") {
     CHECK(accepted("const os_name = @targetOs();").has_value("os_name"));
     CHECK(accepted("const ptr_bits = @targetPtrBits();").int_value("ptr_bits") == 64);
 }
 
-TEST_CASE("Target enum comparison folds against a bare member", "[uir]") {
+TEST_CASE("Target enum comparison folds against a bare member") {
     const auto run{accepted("const here = @targetOs(); const eq = @targetOs() == here;")};
     CHECK(run.bool_value("eq"));
 }
 
-TEST_CASE("MulAdd and TagName constant eval", "[uir]") {
+TEST_CASE("MulAdd and TagName constant eval") {
     CHECK(accepted("const v_mul_add = @mulAdd(i32, 2, 3, 4);").int_value("v_mul_add") == 10);
     const auto run{accepted("const Color = enum { RED, GREEN, BLUE };\n"
                             "const tag = @tagName(Color.GREEN);\nconst len = tag.len;")};
     CHECK(run.int_value("len") == 5);
 }
 
-TEST_CASE("Const symbol reference propagation constant eval", "[uir]") {
+TEST_CASE("Const symbol reference propagation constant eval") {
     const auto run{accepted("const N = 4;\nconst M = N * 2;\nconst K = M + N;")};
     CHECK(run.int_value("M") == 8);
     CHECK(run.int_value("K") == 12);
 }
 
-TEST_CASE("Array dimension resolution constant eval", "[uir]") {
+TEST_CASE("Array dimension resolution constant eval") {
     const auto run{accepted("const N = 4; const a: [N * 2]u8 = [8]u8{1, 2, 3, 4, 5, 6, 7, 8};")};
     CHECK(run.value_type_name("a") == "[8]u8");
 }
 
-TEST_CASE("Const eval function evaluation", "[uir]") {
+TEST_CASE("Const eval function evaluation") {
     const auto run{accepted(R"(
         const add = fn(a: i32, b: i32): i32 {
             let sum = a + b;
@@ -294,7 +294,7 @@ TEST_CASE("Const eval function evaluation", "[uir]") {
     CHECK(run.int_value("res_max") == 100);
 }
 
-TEST_CASE("Const eval variable mutation and loops", "[uir]") {
+TEST_CASE("Const eval variable mutation and loops") {
     const auto run{accepted(R"(
         const loop_sum = fn(n: i32): i32 {
             let mut i = 1;
@@ -325,7 +325,7 @@ TEST_CASE("Const eval variable mutation and loops", "[uir]") {
     CHECK(run.int_value("collatz_6") == 8);
 }
 
-TEST_CASE("Const eval for loops over ranges and arrays", "[uir]") {
+TEST_CASE("Const eval for loops over ranges and arrays") {
     const auto run{accepted(R"(
         const range_sum = fn(n: i32): i32 {
             let mut sum = 0;
@@ -348,7 +348,7 @@ TEST_CASE("Const eval for loops over ranges and arrays", "[uir]") {
     CHECK(run.int_value("a_sum") == 60);
 }
 
-TEST_CASE("Array constant eval indexing", "[uir]") {
+TEST_CASE("Array constant eval indexing") {
     const auto run{accepted(R"(
         const arr = [_]i32{10, 20, 30, 40};
         const elem0 = arr[0];
@@ -358,7 +358,7 @@ TEST_CASE("Array constant eval indexing", "[uir]") {
     CHECK(run.int_value("elem2") == 30);
 }
 
-TEST_CASE("Struct member constant eval access", "[uir]") {
+TEST_CASE("Struct member constant eval access") {
     const auto run{accepted(R"(
         const Point = struct { x: i32, y: i32 };
         const pt = Point{ .x = 15, .y = 25 };
@@ -369,7 +369,7 @@ TEST_CASE("Struct member constant eval access", "[uir]") {
     CHECK(run.int_value("py") == 25);
 }
 
-TEST_CASE("Union constant eval active and inactive member access", "[uir]") {
+TEST_CASE("Union constant eval active and inactive member access") {
     const auto run{rejected(R"(
         const Payload = union(enum) { int_val: i32, float_val: f64 };
         const u = Payload{ .int_val = 42 };
@@ -381,7 +381,7 @@ TEST_CASE("Union constant eval active and inactive member access", "[uir]") {
     CHECK_FALSE(run.has_value("inactive_val"));
 }
 
-TEST_CASE("Match constant eval expression evaluation", "[uir]") {
+TEST_CASE("Match constant eval expression evaluation") {
     const auto run{accepted(R"(
         const classify = fn(x: i32): i32 {
             return match (x) {
@@ -411,7 +411,7 @@ TEST_CASE("Match constant eval expression evaluation", "[uir]") {
     CHECK(run.int_value("code_blue") == 30);
 }
 
-TEST_CASE("Resolve deferred call returning type", "[uir]") {
+TEST_CASE("Resolve deferred call returning type") {
     const auto run{accepted(R"(
         const choose_type = fn(is_64: bool): type {
             if (is_64) {
@@ -429,13 +429,13 @@ TEST_CASE("Resolve deferred call returning type", "[uir]") {
     CHECK_FALSE(run.gir().contains("fn choose_type"));
 }
 
-TEST_CASE("Division by zero failure handling in constant eval", "[uir]") {
+TEST_CASE("Division by zero failure handling in constant eval") {
     const auto run{rejected("const bad = 10 / 0;")};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
     CHECK_FALSE(run.has_value("bad"));
 }
 
-TEST_CASE("Builtin const eval @This", "[uir]") {
+TEST_CASE("Builtin const eval @This") {
     const auto run{accepted(R"(
         const Node = struct {
             val: i32,
@@ -450,12 +450,12 @@ TEST_CASE("Builtin const eval @This", "[uir]") {
     CHECK(run.int_value("al") == 4);
 }
 
-TEST_CASE("Volatile variables refuse constant folding in const eval", "[uir]") {
+TEST_CASE("Volatile variables refuse constant folding in const eval") {
     const auto run{rejected("const v: volatile i32 = 42; const read_v = v;")};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
 }
 
-TEST_CASE("Const eval string concatenation and comparison folding", "[uir]") {
+TEST_CASE("Const eval string concatenation and comparison folding") {
     const auto run{accepted(R"(
         const greeting = "Hello, " + "world!";
         const is_same = "ghoti" == "ghoti";
@@ -471,7 +471,7 @@ TEST_CASE("Const eval string concatenation and comparison folding", "[uir]") {
     }
 }
 
-TEST_CASE("Const eval @setEvalRecursionLimit in function scope", "[uir]") {
+TEST_CASE("Const eval @setEvalRecursionLimit in function scope") {
     const auto run{accepted(R"(
         const count_loop = fn(n: i32): i32 {
             @setEvalRecursionLimit(10);
@@ -484,14 +484,14 @@ TEST_CASE("Const eval @setEvalRecursionLimit in function scope", "[uir]") {
     CHECK(run.int_value("res") == 5);
 }
 
-TEST_CASE("Const eval folds @export to void and the resolver names the entry point", "[uir]") {
+TEST_CASE("Const eval folds @export to void and the resolver names the entry point") {
     const auto run{accepted(
         R"(const custom_entry = fn(): void {}; const setup = @export(custom_entry, .{ .name = "main" });)")};
     CHECK(run.main_name() == "custom_entry");
     CHECK(run.value_type_name("setup") == "void");
 }
 
-TEST_CASE("Const eval folds method call on struct instance", "[uir]") {
+TEST_CASE("Const eval folds method call on struct instance") {
     const auto run{accepted(R"(
         const Point = struct { x: i32, pub const sum = fn(self): i32 { return self.x; }; };
         const p = Point{ .x = 4 };
@@ -500,7 +500,7 @@ TEST_CASE("Const eval folds method call on struct instance", "[uir]") {
     CHECK(run.int_value("s") == 4);
 }
 
-TEST_CASE("Const eval folds impl method call", "[uir]") {
+TEST_CASE("Const eval folds impl method call") {
     const auto run{accepted(R"(
         const Rect = struct { w: i32, h: i32 };
         impl Rect { pub const area = fn(self): i32 { return self.w * self.h; }; }
@@ -510,7 +510,7 @@ TEST_CASE("Const eval folds impl method call", "[uir]") {
     CHECK(run.int_value("a") == 42);
 }
 
-TEST_CASE("unlabeled comptime block in statement position executes at compile time", "[uir]") {
+TEST_CASE("unlabeled comptime block in statement position executes at compile time") {
     const auto run{accepted(R"(
         pub const main = fn(): i32 {
             comptime {
@@ -526,14 +526,14 @@ TEST_CASE("unlabeled comptime block in statement position executes at compile ti
     CHECK_FALSE(gir.contains("add i32"));
 }
 
-TEST_CASE("Const eval rejects reached unreachable code", "[uir]") {
+TEST_CASE("Const eval rejects reached unreachable code") {
     // Safety is off since a runtime `unreachable` with safety checks arrives in phase 8
     const auto run{
         rejected("const bad = fn(): i32 { unreachable; };\nconst call_bad = bad();", UNSAFE)};
     CHECK(run.codes() == std::vector{error::UNREACHABLE_CODE_REACHED});
 }
 
-TEST_CASE("Const eval unreachable in conditional branches", "[uir]") {
+TEST_CASE("Const eval unreachable in conditional branches") {
     constexpr std::string_view PICK{R"(
         const pick = fn(x: i32): i32 {
             if (x == 0) {
@@ -555,7 +555,7 @@ TEST_CASE("Const eval unreachable in conditional branches", "[uir]") {
     }
 }
 
-TEST_CASE("Const eval unreachable in match expression", "[uir]") {
+TEST_CASE("Const eval unreachable in match expression") {
     SECTION("Unreached catch-all arm does not error") {
         const auto run{accepted(R"(
             const dispatch = fn(tag: i32): i32 {
@@ -586,7 +586,7 @@ TEST_CASE("Const eval unreachable in match expression", "[uir]") {
     }
 }
 
-TEST_CASE("`unroll for` iterating over `[]u8` parameter", "[uir]") {
+TEST_CASE("`unroll for` iterating over `[]u8` parameter") {
     const auto run{accepted(R"(
         const parse_usize = fn(comptime digits: []u8): usize {
             comptime let mut n: usize = 0;
@@ -598,7 +598,7 @@ TEST_CASE("`unroll for` iterating over `[]u8` parameter", "[uir]") {
     CHECK(run.int_value("parsed") == 42);
 }
 
-TEST_CASE("`loop` infinite loop expression in `const_eval`", "[uir]") {
+TEST_CASE("`loop` infinite loop expression in `const_eval`") {
     const auto run{rejected(R"(
         const find_val = fn(): i32 {
             comptime let mut i = 0;
@@ -615,7 +615,7 @@ TEST_CASE("`loop` infinite loop expression in `const_eval`", "[uir]") {
     CHECK(run.codes() == std::vector{error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE});
 }
 
-TEST_CASE("`defer` in `const_eval`", "[uir]") {
+TEST_CASE("`defer` in `const_eval`") {
     const auto run{accepted(R"(
         const test_defer = fn(): i32 {
             comptime let mut x = 1;
@@ -631,7 +631,7 @@ TEST_CASE("`defer` in `const_eval`", "[uir]") {
     CHECK(run.gir().contains("ret i32 12"));
 }
 
-TEST_CASE("multiple `defer` statements in `const_eval` execute in LIFO order", "[uir]") {
+TEST_CASE("multiple `defer` statements in `const_eval` execute in LIFO order") {
     const auto run{accepted(R"(
         const test_order = fn(): i32 {
             comptime let mut x = 0;
@@ -667,7 +667,7 @@ constexpr std::string_view RESULT_WITH_IMPLS{R"(
     const R = Result(i32, i32);
 )"};
 
-TEST_CASE("`errdefer` in `const_eval`", "[uir]") {
+TEST_CASE("`errdefer` in `const_eval`") {
     const auto run{accepted(fmt::format("{}{}", RESULT_WITH_IMPLS, R"(
         const fail = fn(): R { return R{ .err = 42 }; };
         const test_err = fn(log: &mut i32): R {
@@ -685,7 +685,7 @@ TEST_CASE("`errdefer` in `const_eval`", "[uir]") {
     CHECK(run.int_value("final_log") == 42);
 }
 
-TEST_CASE("`errdefer` capture by const ref and const ptr in `const_eval`", "[uir]") {
+TEST_CASE("`errdefer` capture by const ref and const ptr in `const_eval`") {
     const auto run{accepted(fmt::format("{}{}", RESULT_WITH_IMPLS, R"(
         const fail = fn(): R { return R{ .err = 77 }; };
         const test_ref = fn(log: &mut i32): R {
@@ -715,7 +715,7 @@ TEST_CASE("`errdefer` capture by const ref and const ptr in `const_eval`", "[uir
     CHECK(run.int_value("final_ptr") == 77);
 }
 
-TEST_CASE("A comptime store under a runtime condition is rejected", "[uir]") {
+TEST_CASE("A comptime store under a runtime condition is rejected") {
     const auto run{rejected(R"(
         const f = fn(flag: bool): usize {
             comptime let mut n: usize = 0;
@@ -728,19 +728,19 @@ TEST_CASE("A comptime store under a runtime condition is rejected", "[uir]") {
           "`comptime let mut` assignment depends on a runtime condition");
 }
 
-TEST_CASE("A comptime store outside runtime control flow folds into the runtime body", "[uir]") {
+TEST_CASE("A comptime store outside runtime control flow folds into the runtime body") {
     const auto run{accepted("const f = fn(): i32 { comptime let mut n = 1; n += 2; n *= 3; return "
                             "n; };")};
     CHECK(run.gir().contains("ret i32 9"));
 }
 
-TEST_CASE("A comptime store of a runtime value is rejected", "[uir]") {
+TEST_CASE("A comptime store of a runtime value is rejected") {
     const auto run{
         rejected("const f = fn(x: i32): i32 { comptime let mut n: i32 = 0; n = x; return n; };")};
     CHECK(run.codes() == std::vector{error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE});
 }
 
-TEST_CASE("A pure comptime call is memoized", "[uir]") {
+TEST_CASE("A pure comptime call is memoized") {
     const auto run{accepted(R"(
         const fib = fn(n: u64): u64 {
             if (n < 2) { return n; }
@@ -751,7 +751,7 @@ TEST_CASE("A pure comptime call is memoized", "[uir]") {
     CHECK(run.int_value("f") == 102'334'155);
 }
 
-TEST_CASE("Comptime recursion is bounded by the recursion limit", "[uir]") {
+TEST_CASE("Comptime recursion is bounded by the recursion limit") {
     SECTION("The default limit") {
         const auto run{
             rejected("const r = fn(n: i32): i32 { return r(n + 1); };\nconst x = r(0);")};
@@ -774,7 +774,7 @@ TEST_CASE("Comptime recursion is bounded by the recursion limit", "[uir]") {
     }
 }
 
-TEST_CASE("Comptime loops are bounded by the unroll limit", "[uir]") {
+TEST_CASE("Comptime loops are bounded by the unroll limit") {
     constexpr std::string_view LOOP{
         "let mut i = 0; while (i < 300) { i += 1; } return i; };\nconst x = s();"};
 
@@ -790,7 +790,7 @@ TEST_CASE("Comptime loops are bounded by the unroll limit", "[uir]") {
     }
 }
 
-TEST_CASE("An error inside a comptime call names the call stack in notes", "[uir]") {
+TEST_CASE("An error inside a comptime call names the call stack in notes") {
     const auto run{rejected(R"(
         const inner = fn(x: i32): i32 { return x / 0; };
         const outer = fn(x: i32): i32 { return inner(x); };
@@ -803,7 +803,7 @@ TEST_CASE("An error inside a comptime call names the call stack in notes", "[uir
     CHECK(notes[1].text == "in the compile-time call to 'outer'");
 }
 
-TEST_CASE("A declaration that is only `@compileError` fires where it is used", "[uir]") {
+TEST_CASE("A declaration that is only `@compileError` fires where it is used") {
     SECTION("Unused, it reports nothing") {
         const auto run{
             accepted(R"(const X = @compileError("nope"); const f = fn(): i32 { return 1; };)")};
@@ -817,26 +817,26 @@ TEST_CASE("A declaration that is only `@compileError` fires where it is used", "
     }
 }
 
-TEST_CASE("Reaching `@compileError` in an analyzed body reports it", "[uir]") {
+TEST_CASE("Reaching `@compileError` in an analyzed body reports it") {
     const auto run{rejected(R"(const f = fn(): i32 { @compileError("in body"); return 1; };)")};
     CHECK(run.codes() == std::vector{error::COMPILE_ERROR_REACHED});
 }
 
-TEST_CASE("A comptime block can't read a runtime value", "[uir]") {
+TEST_CASE("A comptime block can't read a runtime value") {
     const auto run{rejected(
         "const f = fn(x: i32): i32 { let mut y = x; comptime { let a = y; _ = a; } return y; };")};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
     CHECK(run.out().diagnostics[0].get_message() == "unable to evaluate at compile time");
 }
 
-TEST_CASE("A labeled comptime block yields its break value", "[uir]") {
+TEST_CASE("A labeled comptime block yields its break value") {
     const auto run{accepted(
         "const f = fn(): i32 { const v = comptime blk: { let a = 40; break :blk a + 2; }; return "
         "v; };")};
     CHECK(run.gir().contains("ret i32 42"));
 }
 
-TEST_CASE("An immutable `let` is comptime-known on demand", "[uir]") {
+TEST_CASE("An immutable `let` is comptime-known on demand") {
     SECTION("A comptime read runs its initializer at compile time") {
         const auto run{accepted(R"(
             const sq = fn(x: i32): i32 { return x * x; };
@@ -865,7 +865,7 @@ TEST_CASE("An immutable `let` is comptime-known on demand", "[uir]") {
     }
 }
 
-TEST_CASE("A call returning `type` runs at compile time from runtime code", "[uir]") {
+TEST_CASE("A call returning `type` runs at compile time from runtime code") {
     const auto run{accepted(R"(
         const pick = fn(wide: bool): type { if (wide) { return i64; } return i32; };
         const f = fn(): i64 { let x: pick(true) = 5; return x; };

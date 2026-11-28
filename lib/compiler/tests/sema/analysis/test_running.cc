@@ -20,8 +20,8 @@ constexpr std::string_view TWIN{R"(
 
 } // namespace
 
-TEST_CASE("A global holding a function as a callable is built with its trampoline", "[uir]") {
-    CHECK(helpers::uir_compile_and_run(R"(
+TEST_CASE("A global holding a function as a callable is built with its trampoline") {
+    CHECK(helpers::compile_and_run(R"(
         const inc = fn(a: i32): i32 { return a + 1; };
         const dbl = fn(a: i32): i32 { return a * 2; };
         const Fixed: ^fn(a: i32): i32 = ^inc;
@@ -37,9 +37,9 @@ TEST_CASE("A global holding a function as a callable is built with its trampolin
     )") == (2 + 3) + (4 + 5) + 10 + 12);
 }
 
-TEST_CASE("A top-level type first reached in a compile-time call isn't that call's", "[uir]") {
+TEST_CASE("A top-level type first reached in a compile-time call isn't that call's") {
     // Both types' methods were once named for `pick`, and the runtime calls met in one symbol
-    CHECK(helpers::uir_compile_and_run(R"(
+    CHECK(helpers::compile_and_run(R"(
         const S = struct {
             pub const get = fn(&self): i32 { return 1; };
         };
@@ -60,7 +60,7 @@ TEST_CASE("A top-level type first reached in a compile-time call isn't that call
     )") == 12 + 3);
 
     // One function passed to a compile-time call twice stays one function
-    DISCARD(helpers::uir_accepted(R"(
+    DISCARD(helpers::analyze_accepted(R"(
         const Order = enum : i32 { lt = -1, eq = 0, gt = 1 };
         const symbol = fn(comptime func: auto, comptime name: [:0]u8): void {
             @export(func, .{ .name = name, .linkage = .weak, .visibility = .hidden });
@@ -73,22 +73,22 @@ TEST_CASE("A top-level type first reached in a compile-time call isn't that call
     )"));
 }
 
-TEST_CASE("A known array's or string's `.ptr` reads its elements", "[uir]") {
-    CHECK(helpers::uir_compile_and_run(R"(
+TEST_CASE("A known array's or string's `.ptr` reads its elements") {
+    CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [3]u8{ 1, 2, 3 };
             let p = a.ptr;
             return @intCast(i32, p[1]);
         };
     )") == 2);
-    CHECK(helpers::uir_compile_and_run(R"(
+    CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let msg = "hi";
             let p = msg.ptr;
             return @intCast(i32, p[1]);
         };
     )") == 'i');
-    CHECK(helpers::uir_compile_and_run(R"(
+    CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let msg: []u8 = "hi";
             let p = msg.ptr;
@@ -97,8 +97,8 @@ TEST_CASE("A known array's or string's `.ptr` reads its elements", "[uir]") {
     )") == 'h');
 }
 
-TEST_CASE("A `match` arm's @branchHint weights the test leading to it", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A `match` arm's @branchHint weights the test leading to it") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const classify = fn(x: i32): i32 {
             let mut out: i32 = 20;
             match (x) {
@@ -125,8 +125,8 @@ TEST_CASE("A `match` arm's @branchHint weights the test leading to it", "[uir]")
     CHECK(weighted);
 }
 
-TEST_CASE("A string spelling a function's symbol is still a string", "[uir]") {
-    DISCARD(helpers::uir_accepted(R"(
+TEST_CASE("A string spelling a function's symbol is still a string") {
+    DISCARD(helpers::analyze_accepted(R"(
         const symbol = fn(comptime func: auto, comptime name: [:0]u8): void {
             @export(func, .{ .name = name, .linkage = .weak, .visibility = .hidden });
         };
@@ -135,10 +135,10 @@ TEST_CASE("A string spelling a function's symbol is still a string", "[uir]") {
     )"));
 }
 
-TEST_CASE("Compile-time copies of functions from two modules keep apart", "[uir]") {
+TEST_CASE("Compile-time copies of functions from two modules keep apart") {
     std::string twin_b{TWIN};
     twin_b.replace(twin_b.find("return 1;"), 9, "return 2;");
-    CHECK(helpers::uir_compile_and_run(
+    CHECK(helpers::compile_and_run(
               R"(
                   import "a.gh" as a;
                   import "b.gh" as b;
@@ -148,8 +148,8 @@ TEST_CASE("Compile-time copies of functions from two modules keep apart", "[uir]
                helpers::mock_file{.path = "b.gh", .source = twin_b}}) == 12);
 }
 
-TEST_CASE("A dereferenced pointer's fields and elements are addressed in its pointee", "[uir]") {
-    CHECK(helpers::uir_compile_and_run(R"(
+TEST_CASE("A dereferenced pointer's fields and elements are addressed in its pointee") {
+    CHECK(helpers::compile_and_run(R"(
         const Point = struct { x: i32, y: i32 };
         const TABLE: [3]i32 = .{ 1, 2, 3 };
         const bump_y = fn(pt: ^mut Point): void { (*pt).y = (*pt).y + 10; };
@@ -162,8 +162,8 @@ TEST_CASE("A dereferenced pointer's fields and elements are addressed in its poi
     )") == 15);
 }
 
-TEST_CASE("A UIR-built program links builtins UIR Sema built", "[uir]") {
-    CHECK(helpers::uir_compile_and_run(R"(
+TEST_CASE("A program links the builtins Sema built") {
+    CHECK(helpers::compile_and_run(R"(
         const wide = fn(a: u128, b: u128): u128 { return a / b; };
         pub const main = fn(): i32 {
             let x: u128 = 1;

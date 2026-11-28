@@ -65,25 +65,25 @@ auto ir_text(llvm::Module& mod) -> std::string { return codegen::llvm_lowering::
 
 namespace {
 
-// The context's program, analyzed by UIR Sema as the driver builds it
+// The context's program, analyzed as the driver builds it
 [[nodiscard]] auto analyze_program(helpers::sema_test_context& test_ctx,
                                    bool                        entry,
                                    bool                        for_tests,
                                    stdx::option<std::string>   triple = stdx::none)
-    -> stdx::result<gsl::not_null<uir_sema_run*>, codegen::diagnostic> {
+    -> stdx::result<gsl::not_null<analyzed_program*>, codegen::diagnostic> {
     const auto& ctx{test_ctx.sema_ctx};
     auto        target_opts{ctx.target_opts};
     if (triple) { target_opts.triple_str = std::move(triple); }
 
-    test_ctx.program.emplace(run_uir_sema_files(*test_ctx.loader,
-                                                test_ctx.root_path,
-                                                {.target_opts       = target_opts,
-                                                 .runtime_safety    = ctx.runtime_safety,
-                                                 .testing           = for_tests,
-                                                 .build_mode        = ctx.build_mode,
-                                                 .entry             = entry,
-                                                 .deprecated_policy = ctx.deprecated_policy},
-                                                test_ctx.libraries));
+    test_ctx.program.emplace(analyze_files(*test_ctx.loader,
+                                           test_ctx.root_path,
+                                           {.target_opts       = target_opts,
+                                            .runtime_safety    = ctx.runtime_safety,
+                                            .testing           = for_tests,
+                                            .build_mode        = ctx.build_mode,
+                                            .entry             = entry,
+                                            .deprecated_policy = ctx.deprecated_policy},
+                                           test_ctx.libraries));
     auto& run{**test_ctx.program};
     if (run.out->stopped_at) {
         return codegen::make_codegen_err(
@@ -272,10 +272,6 @@ auto compile_and_run(std::string_view                     source,
     const tempfile exe{std::in_place, temp_exe_path("compile_and_run")};
     const auto     built{build_program(source, imports, false, linker_opts, exe.path)};
     return portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()})));
-}
-
-auto uir_compile_and_run(std::string_view source, const std::vector<mock_file>& imports) -> u32 {
-    return compile_and_run(source, imports);
 }
 
 auto missing_builtins(std::string_view source, const codegen::target_options& target_opts)

@@ -42,10 +42,10 @@ namespace {
 
 } // namespace
 
-uir_test_context::uir_test_context(const std::vector<mock_file>& imports,
-                                   const std::filesystem::path&  root_path,
-                                   std::string_view              input,
-                                   bool                          testing)
+astgen_test_context::astgen_test_context(const std::vector<mock_file>& imports,
+                                         const std::filesystem::path&  root_path,
+                                         std::string_view              input,
+                                         bool                          testing)
     : loader{stdx::make_box<mod::memory_loader>()}, manager{*loader},
       cfg{.target_opts    = {},
           .facts          = codegen::target_facts::resolve(stdx::none),
@@ -62,13 +62,13 @@ uir_test_context::uir_test_context(const std::vector<mock_file>& imports,
           return *UNWRAP(manager.try_get_file_module(root_path));
       }()} {}
 
-auto uir_test_context::lower(const mod::module_t& mod) -> sema::astgen::lowered {
+auto astgen_test_context::lower(const mod::module_t& mod) -> sema::astgen::lowered {
     return sema::astgen::lower_module(mod, {.cfg = cfg, .modules = manager});
 }
 
 auto lower_uir(std::string_view input, const std::vector<mock_file>& imports, bool testing)
     -> sema::astgen::lowered {
-    uir_test_context ctx{imports, TEST_FILENAME, input, testing};
+    astgen_test_context ctx{imports, TEST_FILENAME, input, testing};
     check_errors<syntax::diagnostics>(ctx.root);
     return ctx.lower(ctx.root);
 }

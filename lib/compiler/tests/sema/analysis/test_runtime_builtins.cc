@@ -16,7 +16,7 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
@@ -24,7 +24,7 @@ using sema::error;
 
 } // namespace
 
-TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences", "[uir]") {
+TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences") {
     const auto outcome{built_source(R"(
         pub const f = fn(): i32 {
             let mut x: i32 = 0;
@@ -43,8 +43,8 @@ TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences", "[ui
     CHECK(outcome.built);
 }
 
-TEST_CASE("An atomic's memory orders are checked", "[uir]") {
-    const auto load{helpers::uir_rejected(R"(
+TEST_CASE("An atomic's memory orders are checked") {
+    const auto load{helpers::analyze_rejected(R"(
         pub const f = fn(): i32 {
             let mut x: i32 = 0;
             return @atomicLoad(i32, ^mut x, builtin.MemoryOrder.release);
@@ -55,7 +55,7 @@ TEST_CASE("An atomic's memory orders are checked", "[uir]") {
           "'@atomicLoad' cannot use memory order 'release'; loads accept relaxed, acquire, or "
           "seq_cst");
 
-    const auto stronger{helpers::uir_rejected(R"(
+    const auto stronger{helpers::analyze_rejected(R"(
         pub const f = fn(): bool {
             let mut x: i32 = 0;
             let mut out: i32 = 0;
@@ -69,7 +69,7 @@ TEST_CASE("An atomic's memory orders are checked", "[uir]") {
           "order 'relaxed'");
 }
 
-TEST_CASE("Overflow builtins write the wrapped result and return whether it overflowed", "[uir]") {
+TEST_CASE("Overflow builtins write the wrapped result and return whether it overflowed") {
     const auto outcome{built_source(R"(
         pub const f = fn(a: u8, b: u8, s: u3): bool {
             let mut sum: u8 = 0;
@@ -87,7 +87,7 @@ TEST_CASE("Overflow builtins write the wrapped result and return whether it over
     CHECK(outcome.built);
 }
 
-TEST_CASE("A `@branchHint(.cold)` body makes its function cold", "[uir]") {
+TEST_CASE("A `@branchHint(.cold)` body makes its function cold") {
     const auto outcome{built_source(R"(
         pub const rare = fn(x: i32): i32 {
             @branchHint(.cold);
@@ -108,8 +108,8 @@ TEST_CASE("A `@branchHint(.cold)` body makes its function cold", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A `@branchHint` that doesn't lead its body is rejected", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A `@branchHint` that doesn't lead its body is rejected") {
+    const auto run{helpers::analyze_rejected(R"(
         pub const f = fn(x: i32): i32 {
             let y = x + 1;
             @branchHint(.cold);
@@ -122,7 +122,7 @@ TEST_CASE("A `@branchHint` that doesn't lead its body is rejected", "[uir]") {
           "function body");
 }
 
-TEST_CASE("`@setRuntimeSafety` scopes runtime checks to its body", "[uir]") {
+TEST_CASE("`@setRuntimeSafety` scopes runtime checks to its body") {
     const auto outcome{built_source(R"(
         pub const f = fn(a: i32, b: i32): i32 {
             let checked = a + b;
@@ -137,8 +137,8 @@ TEST_CASE("`@setRuntimeSafety` scopes runtime checks to its body", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("Target queries fold to the target's facts", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Target queries fold to the target's facts") {
+    const auto run{helpers::analyze_accepted(R"(
         const bits = @targetPtrBits();
         const triple = @targetTriple();
         pub const little: i32 = if (@targetEndian() == .little) 1 else 0;
@@ -152,7 +152,7 @@ TEST_CASE("Target queries fold to the target's facts", "[uir]") {
     CHECK(run.int_value("mode") == 1);
 }
 
-TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types", "[uir]") {
+TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types") {
     const auto outcome{built_source(R"(
         const P = @Pointer(.{ .child = i32, .is_mut = true, .is_volatile = false });
         const S = @Slice(.{ .child = u8, .sentinel = false, .is_mut = false, .is_volatile = false });
@@ -172,7 +172,7 @@ TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types", 
     CHECK(outcome.built);
 }
 
-TEST_CASE("Field queries read a struct's fields by name", "[uir]") {
+TEST_CASE("Field queries read a struct's fields by name") {
     const auto outcome{built_source(R"(
         const S = struct { a: i32, b: u8 = 7 };
         pub const has = fn(): bool { return @hasField(S, "a") and !@hasField(S, "c"); };
@@ -184,7 +184,7 @@ TEST_CASE("Field queries read a struct's fields by name", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A pack's slice is a pack of the elements its bounds select", "[uir]") {
+TEST_CASE("A pack's slice is a pack of the elements its bounds select") {
     const auto outcome{built_source(R"(
         const digits = fn(rest...): i32 {
             let mut t: i32 = 0;
@@ -198,8 +198,8 @@ TEST_CASE("A pack's slice is a pack of the elements its bounds select", "[uir]")
     CHECK(outcome.built);
 }
 
-TEST_CASE("A pack slice's bounds are checked against the pack", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A pack slice's bounds are checked against the pack") {
+    const auto run{helpers::analyze_rejected(R"(
         const count = fn(rest...): i32 { return 0; };
         const forward = fn(rest...): i32 { return count(rest[1..5]...); };
         pub const f = fn(): i32 { return forward(1, 2, 3); };
@@ -208,7 +208,7 @@ TEST_CASE("A pack slice's bounds are checked against the pack", "[uir]") {
     CHECK(run.messages().front() == "pack slice 1..5 out of range for 'rest' (len 3)");
 }
 
-TEST_CASE("Assigning a `let mut` reference writes its referent", "[uir]") {
+TEST_CASE("Assigning a `let mut` reference writes its referent") {
     const auto outcome{built_source(R"(
         pub const f = fn(): i32 {
             let mut w: i32 = 3;
@@ -222,8 +222,7 @@ TEST_CASE("Assigning a `let mut` reference writes its referent", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A chain of `or`s starting with a name stores each default before its left side",
-          "[uir]") {
+TEST_CASE("A chain of `or`s starting with a name stores each default before its left side") {
     const auto outcome{built_source(R"(
         pub const f = fn(a: bool, b: bool, n: i32): bool {
             return a or !b or n != 0;
@@ -233,7 +232,7 @@ TEST_CASE("A chain of `or`s starting with a name stores each default before its 
     CHECK(outcome.built);
 }
 
-TEST_CASE("A `dyn` binds an interface's associated types by name", "[uir]") {
+TEST_CASE("A `dyn` binds an interface's associated types by name") {
     const auto outcome{built_source(R"(
         const Src = interface { Item: type; pub const first = fn(&self): Item; };
         const Box = struct { v: i32 };
@@ -251,7 +250,7 @@ TEST_CASE("A `dyn` binds an interface's associated types by name", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A range value takes the element type it is used as", "[uir]") {
+TEST_CASE("A range value takes the element type it is used as") {
     const auto outcome{built_source(R"(
         const sum = fn(xs: []u8): u32 { let mut s: u32 = 0; for (xs) |x| { s += x; } return s; };
         pub const f = fn(): u32 {
@@ -264,7 +263,7 @@ TEST_CASE("A range value takes the element type it is used as", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A pointer is sliced with its bounds' order checked", "[uir]") {
+TEST_CASE("A pointer is sliced with its bounds' order checked") {
     const auto outcome{built_source(R"(
         pub const f = fn(p: ^mut u8, q: ^u8, n: usize): void {
             @memcpy(p[0..n], q[1..n]);
@@ -275,7 +274,7 @@ TEST_CASE("A pointer is sliced with its bounds' order checked", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("An inferred cast meeting an untyped value takes the type it is used as", "[uir]") {
+TEST_CASE("An inferred cast meeting an untyped value takes the type it is used as") {
     const auto outcome{built_source(R"(
         pub const f = fn(x: u32, pad: u3, s: bool): u8 {
             let low: u8 = @truncate(x) & 0x0f;
@@ -288,7 +287,7 @@ TEST_CASE("An inferred cast meeting an untyped value takes the type it is used a
     CHECK(outcome.built);
 }
 
-TEST_CASE("A by-value method reads a `let mut` receiver where it lives", "[uir]") {
+TEST_CASE("A by-value method reads a `let mut` receiver where it lives") {
     const auto outcome{built_source(R"(
         const S = struct {
             pub exp: u16,
@@ -305,7 +304,7 @@ TEST_CASE("A by-value method reads a `let mut` receiver where it lives", "[uir]"
     CHECK(outcome.built);
 }
 
-TEST_CASE("A sentinel slice passes where a plain slice is wanted", "[uir]") {
+TEST_CASE("A sentinel slice passes where a plain slice is wanted") {
     const auto outcome{built_source(R"(
         const E = enum { aa, bbb };
         const take = fn(s: []u8): usize { return s.len; };
@@ -318,7 +317,7 @@ TEST_CASE("A sentinel slice passes where a plain slice is wanted", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("Closures in two modules are told apart in instance names", "[uir]") {
+TEST_CASE("Closures in two modules are told apart in instance names") {
     mod::memory_loader loader;
     loader.add("a.gh", R"(
         const rt = fn(comptime T: type): type { return @typeInfo(T).function.return_type; };
@@ -344,7 +343,7 @@ TEST_CASE("Closures in two modules are told apart in instance names", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A generic function's type is its open signature", "[uir]") {
+TEST_CASE("A generic function's type is its open signature") {
     const auto outcome{built_source(R"(
         const rt = fn(comptime T: type): type { return T; };
         const id = fn(x: auto): @TypeOf(x) { return x; };
@@ -356,7 +355,7 @@ TEST_CASE("A generic function's type is its open signature", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("`void`, `undefined` and wide untyped values pass as runtime arguments", "[uir]") {
+TEST_CASE("`void`, `undefined` and wide untyped values pass as runtime arguments") {
     const auto outcome{built_source(R"(
         const take = fn(val: auto): void { _ = val; };
         const count = fn(base: u32, args...): u32 { return base + @intCast(args.len); };
@@ -372,7 +371,7 @@ TEST_CASE("`void`, `undefined` and wide untyped values pass as runtime arguments
     CHECK(outcome.built);
 }
 
-TEST_CASE("Known string arms meet as a sentinel slice", "[uir]") {
+TEST_CASE("Known string arms meet as a sentinel slice") {
     const auto outcome{built_source(R"(
         const take = fn(s: []u8): usize { return s.len; };
         pub const f = fn(b: bool): usize { return take(if (b) "true" else "false"); };
@@ -382,7 +381,7 @@ TEST_CASE("Known string arms meet as a sentinel slice", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A type declared in a runtime body is one type per set of captures", "[uir]") {
+TEST_CASE("A type declared in a runtime body is one type per set of captures") {
     const auto outcome{built_source(R"(
         const wrap = fn(comptime T: type, x: T): usize {
             const W = struct { v: T, n: u8 };
@@ -399,8 +398,8 @@ TEST_CASE("A type declared in a runtime body is one type per set of captures", "
     CHECK(outcome.built);
 }
 
-TEST_CASE("Comparing an integer with an untyped number past its type folds", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Comparing an integer with an untyped number past its type folds") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const lt = fn(v: u32): bool { return v < 100000000000000000; };
         pub const ne = fn(v: i8): bool { return -300 != v; };
     )")};
@@ -409,10 +408,10 @@ TEST_CASE("Comparing an integer with an untyped number past its type folds", "[u
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
-TEST_CASE("Untyped integers wrap, saturate, shift, count bits and divide exactly", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Untyped integers wrap, saturate, shift, count bits and divide exactly") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const wrap = 200 +% 100;
         pub const sat = 200 *| 3;
         pub const shifted = 1 <<% 70;
@@ -431,11 +430,11 @@ TEST_CASE("Untyped integers wrap, saturate, shift, count bits and divide exactly
     CHECK(run.int_text("modulo") == "1");
     CHECK(run.int_text("exact") == "-3");
 
-    const auto inexact{helpers::uir_rejected("pub const x = @divExact(7, 2);")};
+    const auto inexact{helpers::analyze_rejected("pub const x = @divExact(7, 2);")};
     CHECK(inexact.codes().front() == error::COMPTIME_EVALUATION_FAILED);
 }
 
-TEST_CASE("An untyped value shifted by a runtime amount takes the type it is used as", "[uir]") {
+TEST_CASE("An untyped value shifted by a runtime amount takes the type it is used as") {
     const auto outcome{built_source(R"(
         pub const f = fn(n: u6): u64 {
             let d: u64 = 1 << n;
@@ -447,8 +446,8 @@ TEST_CASE("An untyped value shifted by a runtime amount takes the type it is use
     CHECK(builds(outcome));
 }
 
-TEST_CASE("Integers wider than 128 bits fold exactly", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("Integers wider than 128 bits fold exactly") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const big = 0x1FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF;
         pub const sum: u256 = (1 << 200) + 5;
         pub const low: u8 = @truncate(u8, sum);
@@ -468,12 +467,12 @@ TEST_CASE("Integers wider than 128 bits fold exactly", "[uir]") {
     CHECK(run.int_text("ones") == "8");
     CHECK(run.int_text("as_float") == "5183643171103440896");
 
-    const auto overflow{helpers::uir_rejected("pub const x = @as(i256, 1 << 254) * 4;")};
+    const auto overflow{helpers::analyze_rejected("pub const x = @as(i256, 1 << 254) * 4;")};
     CHECK(overflow.codes().front() == error::COMPTIME_EVALUATION_FAILED);
 }
 
-TEST_CASE("An untyped float literal rounds once into the float it becomes", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("An untyped float literal rounds once into the float it becomes") {
+    const auto run{helpers::analyze_accepted(R"(
         pub const above: u32 = @bitCast(u32, @as(f32, 1.0000000596046447753906250000000000000001));
         pub const tie: u32 = @bitCast(u32, @as(f32, 1.0000000596046447753906250000000000000000));
     )")};
@@ -481,7 +480,7 @@ TEST_CASE("An untyped float literal rounds once into the float it becomes", "[ui
     CHECK(run.int_text("tie") == "1065353216");
 }
 
-TEST_CASE("Enum literals bind to untyped globals and comptime parameters", "[uir]") {
+TEST_CASE("Enum literals bind to untyped globals and comptime parameters") {
     const auto outcome{built_source(R"(
         const pick = fn(comptime k: auto): i32 {
             return match comptime (k) { .fast => 1, .small => 2, _ => 3 };
@@ -494,7 +493,7 @@ TEST_CASE("Enum literals bind to untyped globals and comptime parameters", "[uir
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto run{helpers::uir_accepted(R"(
+    const auto run{helpers::analyze_accepted(R"(
         const Opt = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
         const nothing = .none;
         pub const f = fn(): bool { let o: Opt(i32) = nothing; return o == .none; };
@@ -502,7 +501,7 @@ TEST_CASE("Enum literals bind to untyped globals and comptime parameters", "[uir
     CHECK(run.gir().contains("store void"));
 }
 
-TEST_CASE("An inferred return of an untyped comptime parameter takes its default type", "[uir]") {
+TEST_CASE("An inferred return of an untyped comptime parameter takes its default type") {
     const auto outcome{built_source(R"(
         const echo = fn(v: auto): auto { return v; };
         const clamp = fn(val: auto, low: auto, high: auto): auto {

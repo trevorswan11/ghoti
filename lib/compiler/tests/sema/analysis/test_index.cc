@@ -18,9 +18,9 @@ namespace ghoti::tests {
 
 namespace {
 
-// UIR Sema's run of `files` with the LSP index on
-[[nodiscard]] auto indexed(mod::memory_loader& loader) -> stdx::box<helpers::uir_sema_run> {
-    auto run{helpers::run_uir_sema_files(loader, "main.gh", {.index = true})};
+// Sema's run of `files` with the LSP index on
+[[nodiscard]] auto indexed(mod::memory_loader& loader) -> stdx::box<helpers::analyzed_program> {
+    auto run{helpers::analyze_files(loader, "main.gh", {.index = true})};
     REQUIRE(run->out->succeeded());
     return run;
 }
@@ -55,7 +55,7 @@ namespace {
 
 } // namespace
 
-TEST_CASE("The LSP index types declared names and their uses", "[uir]") {
+TEST_CASE("The LSP index types declared names and their uses") {
     mod::memory_loader loader;
     loader.add("main.gh", R"(
         let mut small: i8 = 1;
@@ -75,7 +75,7 @@ TEST_CASE("The LSP index types declared names and their uses", "[uir]") {
     CHECK(type_name(m, identifier(m, "small", 1)) == "i8");
 }
 
-TEST_CASE("The LSP index resolves fields and module members to their declarations", "[uir]") {
+TEST_CASE("The LSP index resolves fields and module members to their declarations") {
     mod::memory_loader loader;
     loader.add("main.gh", R"(
         import "lib.gh" as lib;

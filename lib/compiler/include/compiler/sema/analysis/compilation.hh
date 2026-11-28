@@ -240,7 +240,7 @@ class compilation {
         -> result<operand>;
     // What a function declared in `n`'s namespace sees of it
     [[nodiscard]] auto member_context_of(nominal& n) -> member_context;
-    // A method's `self` type for its modifier, none for a modifier this phase doesn't handle
+    // A method's `self` type for its modifier, none for a modifier Sema doesn't implement yet
     [[nodiscard]] auto self_param_type(const member_context&        member,
                                        ast::type_modifier::modifier how)
         -> stdx::option<sema::type&>;
@@ -268,7 +268,7 @@ class compilation {
                               std::string                          message,
                               const stdx::option<diagnostic_note>& note = stdx::none)
         -> stdx::err<stop>;
-    // Records the first construct this phase doesn't analyze and returns the unsupported stop
+    // Records the first construct Sema doesn't implement yet and returns the unsupported stop
     [[nodiscard]] auto unsupported(const unit& u, const source& src, std::string what)
         -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }

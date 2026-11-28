@@ -15,15 +15,15 @@ namespace ghoti::tests::helpers {
 
 auto program_gir(helpers::sema_test_context& ctx) -> gir::module_t& {
     const auto& sema_ctx{ctx.sema_ctx};
-    ctx.program.emplace(run_uir_sema_files(*ctx.loader,
-                                           ctx.root_path,
-                                           {.target_opts    = sema_ctx.target_opts,
-                                            .runtime_safety = sema_ctx.runtime_safety,
-                                            .testing        = true,
-                                            .build_mode     = sema_ctx.build_mode},
-                                           ctx.libraries));
+    ctx.program.emplace(analyze_files(*ctx.loader,
+                                      ctx.root_path,
+                                      {.target_opts    = sema_ctx.target_opts,
+                                       .runtime_safety = sema_ctx.runtime_safety,
+                                       .testing        = true,
+                                       .build_mode     = sema_ctx.build_mode},
+                                      ctx.libraries));
     auto& out{*(*ctx.program)->out};
-    if (out.stopped_at) { FAIL("UIR Sema stopped at " << out.stopped_at->what); }
+    if (out.stopped_at) { FAIL("Sema stopped at " << out.stopped_at->what); }
     REQUIRE(out.succeeded());
     return *out.gir;
 }

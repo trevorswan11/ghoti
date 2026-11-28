@@ -18,7 +18,7 @@ using helpers::mock_file;
 
 namespace {
 
-// The GIR UIR Sema builds for the program rooted at `main.gh`, with `imports`
+// The GIR Sema builds for the program rooted at `main.gh`, with `imports`
 [[nodiscard]] auto gir_of(std::string_view source, const std::vector<mock_file>& imports = {})
     -> std::string {
     mod::memory_loader loader;
@@ -28,7 +28,7 @@ namespace {
         loader.add(mock.path, std::string{mock.source});
         if (mock.name) { libraries.emplace_back(std::string{*mock.name}, mock.path); }
     }
-    const auto run{helpers::run_uir_sema_files(loader, "main.gh", {}, libraries)};
+    const auto run{helpers::analyze_files(loader, "main.gh", {}, libraries)};
     REQUIRE_FALSE(run->out->stopped_at);
     REQUIRE(run->out->succeeded());
     return run->out->gir->to_string();

@@ -14,9 +14,9 @@ namespace ghoti::tests {
 
 namespace {
 
-// The codes of what UIR Sema reported, none when it accepted the program or stopped early
+// The codes of what Sema reported, none when it accepted the program or stopped early
 [[nodiscard]] auto reported_codes(std::string_view source) -> std::vector<sema::error> {
-    const auto  run{helpers::run_uir_sema(source)};
+    const auto  run{helpers::analyze_source(source)};
     const auto& out{*run->out};
     REQUIRE_FALSE(out.stopped_at);
     std::vector<sema::error> codes;
@@ -25,7 +25,7 @@ namespace {
 }
 
 [[nodiscard]] auto raw_gir(std::string_view source) -> std::string {
-    const auto  run{helpers::run_uir_sema(source)};
+    const auto  run{helpers::analyze_source(source)};
     const auto& out{*run->out};
     REQUIRE(out.succeeded());
     std::ostringstream text;
@@ -66,7 +66,8 @@ TEST_CASE("A `const` local must be known at compile time") {
 }
 
 TEST_CASE("Untyped branch values take the type of their first use") {
-    const auto gir{helpers::uir_gir("const f = fn(c: bool): i64 { return if (c) 1 else 2; };")};
+    const auto gir{
+        helpers::analyzed_gir("const f = fn(c: bool): i64 { return if (c) 1 else 2; };")};
     CHECK(contains(gir, "alloca i64"));
     CHECK(contains(gir, "store 1, %0"));
     CHECK(contains(gir, "store 2, %0"));
@@ -74,7 +75,7 @@ TEST_CASE("Untyped branch values take the type of their first use") {
 
 TEST_CASE("Comptime integers fold, typed runtime arithmetic is checked unless it wraps") {
     const auto gir{
-        helpers::uir_gir("const f = fn(a: i32, b: i32): i32 { return (a + b) +% (2 * 3); };")};
+        helpers::analyzed_gir("const f = fn(a: i32, b: i32): i32 { return (a + b) +% (2 * 3); };")};
     CHECK(contains(gir, "add.checked i32 param.0, param.1"));
     CHECK(contains(gir, "add i32 %0, 6"));
 }
@@ -86,7 +87,7 @@ TEST_CASE("Operands without a common type are reported") {
 
 TEST_CASE("A construct this phase doesn't analyze stops the analysis") {
     const auto run{
-        helpers::run_uir_sema("pub const f = fn(): usize { return @embed(\"a\", \"b\").len; };")};
+        helpers::analyze_source("pub const f = fn(): usize { return @embed(\"a\", \"b\").len; };")};
     REQUIRE(run->out->stopped_at);
     CHECK_FALSE(run->out->succeeded());
 }

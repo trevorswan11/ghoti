@@ -1070,7 +1070,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `ghoti analyze <file>` checks a program through semantic analysis without generating code, and writes the `--emit-gir` / `--emit-uir` dumps if asked
     - `--test` analyzes the file as the root of a test build, without running the tests
     - Takes the analysis options `build-*` does (`-m`, `--target`, `--mode`, `--deprecated`, `--error-limit`), but no output, linking, or LLVM flags
-- Programs are analyzed by the new semantic analysis (UIR Sema) by default, and `--sema=legacy` picks the old one until it is removed
+- Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
 - **Breaking:** builds are lazy. `build-exe`, `build-obj`, `build-lib`, `run`, and `test` analyze only what `main`, `@export`, `panic_handler`, the entry code, and the tests reach
     - An error in a declaration nothing uses no longer fails the build; `--check-all` analyzes every declaration, as `ghoti analyze` and the LSP always do
     - A `pub` function no root reaches isn't compiled into an object or library; `@export` it to keep its symbol

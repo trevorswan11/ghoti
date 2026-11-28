@@ -55,11 +55,11 @@ struct sema_test_context {
     mod::module_manager           manager;
     sema::context                 sema_ctx;
     mod::module_t&                root_mod;
-    // What a fresh manager needs to load the same program again, for UIR Sema
+    // What a fresh manager needs to load the same program again, for Sema
     std::filesystem::path                                      root_path;
     std::vector<std::pair<std::string, std::filesystem::path>> libraries;
-    // The UIR Sema analysis the emit helpers built the program from, which its GIR points into
-    stdx::option<stdx::box<uir_sema_run>> program;
+    // The Sema analysis the emit helpers built the program from, which its GIR points into
+    stdx::option<stdx::box<analyzed_program>> program;
 
     // The root is automatically added to the internal loader and can be immediately analyzed
     explicit sema_test_context(const std::vector<mock_file>&  imports,
@@ -84,25 +84,25 @@ struct sema_test_context {
 
 using ctx_idx_pair = std::pair<stdx::box<sema_test_context>, usize>;
 
-// A parsed program the emit helpers build through UIR Sema, without analyzing it yet
+// A parsed program the emit helpers build through Sema, without analyzing it yet
 [[nodiscard]] auto program(std::string_view               input,
                            const std::vector<mock_file>&  imports       = {},
                            stdx::option<std::string_view> target_triple = stdx::none)
     -> stdx::box<sema_test_context>;
 
-// Checks that UIR Sema accepts all of `input`, analyzed as a test build when `testing`
+// Checks that Sema accepts all of `input`, analyzed as a test build when `testing`
 auto expect_accepted(std::string_view               input,
                      const std::vector<mock_file>&  imports       = {},
                      stdx::option<std::string_view> target_triple = stdx::none,
                      bool                           testing       = true) -> void;
 
-// `program`, after checking that UIR Sema accepts all of it
+// `program`, after checking that Sema accepts all of it
 [[nodiscard]] auto checked_program(std::string_view               input,
                                    const std::vector<mock_file>&  imports       = {},
                                    stdx::option<std::string_view> target_triple = stdx::none,
                                    bool testing = true) -> stdx::box<sema_test_context>;
 
-// Checks that UIR Sema reports exactly `expected`, matched by code and message in any order
+// Checks that Sema reports exactly `expected`, matched by code and message in any order
 auto expect_diagnostics_in(std::string_view                  source,
                            const std::vector<mock_file>&     imports,
                            gsl::span<const sema::diagnostic> expected,

@@ -50,11 +50,11 @@ auto analysis_session::analyze(const std::filesystem::path& entry_path)
     const auto root{TRY(manager_.try_get_file_module(entry_path))};
     // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
     if (root->is_errored()) { root->state = mod::module_state::PARSED; }
-    analyze_uir(*root);
+    run_sema(*root);
     return root;
 }
 
-auto analysis_session::analyze_uir(mod::module_t& root) -> void {
+auto analysis_session::run_sema(mod::module_t& root) -> void {
     PROFILE_FUNCTION();
     const auto cfg{sema::cfg_context::from(ctx_)};
     auto       lowered{

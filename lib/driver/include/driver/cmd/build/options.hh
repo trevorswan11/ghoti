@@ -124,8 +124,8 @@ class compilation {
   private:
     [[nodiscard]] auto run_astgen(bool for_test_executable)
         -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error>;
-    [[nodiscard]] auto analyze_uir(gsl::span<const sema::astgen::lowered_module> lowered,
-                                   bool for_test_executable)
+    [[nodiscard]] auto run_sema(gsl::span<const sema::astgen::lowered_module> lowered,
+                                bool                                          for_test_executable)
         -> stdx::result<analyzed_module, clap::error>;
     [[nodiscard]] auto validate_input_path() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto ensure_output_directory() -> stdx::result<void, clap::error>;

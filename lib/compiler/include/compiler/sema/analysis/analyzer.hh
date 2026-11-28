@@ -210,7 +210,7 @@ class analyzer {
         sema::types::mut::mutability_modifiers mut;
     };
 
-    // One `match` arm as UIR lists it
+    // One `match` arm as its UIR lists it
     struct match_arm {
         gsl::span<const ref> patterns;
         // Holds the `bind` of each name the patterns capture, then the arm's own capture
@@ -1417,7 +1417,7 @@ class analyzer {
     struct mem_view {
         gir::value data;
         gir::value count;
-        // The destination's size in bytes, which the old emitter computes before the source
+        // The destination's size in bytes, computed before the source is read
         stdx::option<gir::value> bytes;
         // The element type, which an untyped `.{...}` source takes
         stdx::option<sema::type&> elem{};
@@ -1621,7 +1621,7 @@ class analyzer {
     [[nodiscard]] auto
     apply_cast(inst_id inst, syntax::builtin_t which, sema::type& target, ref operand_ref)
         -> result<operand>;
-    // Whether a runtime body folds the cast of a known operand, which the old emitter evaluated
+    // Whether a runtime body folds the cast of a known operand instead of emitting it
     [[nodiscard]] static auto folds_whole(syntax::builtin_t which,
                                           const sema::type& from,
                                           const sema::type& target) noexcept -> bool;

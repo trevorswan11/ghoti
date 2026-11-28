@@ -16,7 +16,7 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     auto outcome{helpers::check_program(loader, "main.gh")};
@@ -24,16 +24,16 @@ namespace {
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
-[[nodiscard]] auto only(const helpers::uir_run& run, sema::error code) -> bool {
+[[nodiscard]] auto only(const helpers::analysis_run& run, sema::error code) -> bool {
     const auto codes{run.codes()};
     return !codes.empty() && std::ranges::all_of(codes, [&](sema::error c) { return c == code; });
 }
 
 } // namespace
 
-TEST_CASE("Nested patterns and guards lower as the old pipeline's", "[uir]") {
+TEST_CASE("Nested patterns and guards build") {
     const auto body{GENERATE(
         std::string_view{"return match (p) { .{ .x = |x|, .y = |y| } if x == y => 1, "
                          ".{ .x = 0 } => 2, .{ .x = |x| } if x > 5 => 3, _ => 4 };"},
@@ -58,7 +58,7 @@ TEST_CASE("Nested patterns and guards lower as the old pipeline's", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A destructuring checks its pattern and binds its names", "[uir]") {
+TEST_CASE("A destructuring checks its pattern and binds its names") {
     SECTION("an irrefutable one") {
         const auto outcome{built_source(R"(
             const P = struct { pub x: i32, pub y: i32 };
@@ -69,7 +69,7 @@ TEST_CASE("A destructuring checks its pattern and binds its names", "[uir]") {
     }
 
     SECTION("a refutable one needs an `else`") {
-        const auto run{helpers::uir_rejected(R"(
+        const auto run{helpers::analyze_rejected(R"(
             const U = union(enum) { a: i32, b: void };
             pub const f = fn(u: U): i32 { let .a(|v|) = u; return v; };
         )")};
@@ -77,7 +77,7 @@ TEST_CASE("A destructuring checks its pattern and binds its names", "[uir]") {
     }
 
     SECTION("an `else` that carries on") {
-        const auto run{helpers::uir_rejected(R"(
+        const auto run{helpers::analyze_rejected(R"(
             const U = union(enum) { a: i32, b: void };
             pub const f = fn(u: U): i32 { let .a(|v|) = u else {}; return v; };
         )")};
@@ -85,7 +85,7 @@ TEST_CASE("A destructuring checks its pattern and binds its names", "[uir]") {
     }
 }
 
-TEST_CASE("A match on a type picks its arm in a runtime body", "[uir]") {
+TEST_CASE("A match on a type picks its arm in a runtime body") {
     SECTION("the arm it picks") {
         const auto outcome{built_source(R"(
             const T = i64;
@@ -100,13 +100,13 @@ TEST_CASE("A match on a type picks its arm in a runtime body", "[uir]") {
                                  std::string_view{"5 => 1, _ => 0"},
                                  std::string_view{"i32 => |x| 1, _ => 0"})};
         INFO(body);
-        const auto run{helpers::uir_rejected(fmt::format(
+        const auto run{helpers::analyze_rejected(fmt::format(
             "const T = i32; pub const f = fn(): i32 {{ return match (T) {{ {} }}; }};", body))};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
     }
 }
 
-TEST_CASE("A union tagged by an enum converts to that enum", "[uir]") {
+TEST_CASE("A union tagged by an enum converts to that enum") {
     const auto outcome{built_source(R"(
         const K = enum : u8 { a = 3, b = 7, c = 9 };
         const U = union(K) { c: bool, a: i32, b: u8 };
@@ -115,12 +115,13 @@ TEST_CASE("A union tagged by an enum converts to that enum", "[uir]") {
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto run{helpers::uir_rejected("const K = enum { a, b }; const U = union(K) { a: i32 }; "
-                                         "pub const f = fn(u: U): void { _ = u; };")};
+    const auto run{
+        helpers::analyze_rejected("const K = enum { a, b }; const U = union(K) { a: i32 }; "
+                                  "pub const f = fn(u: U): void { _ = u; };")};
     CHECK(only(run, sema::error::ILLEGAL_UNION_TAG));
 }
 
-TEST_CASE("A `for` capture by reference aliases the element it reaches", "[uir]") {
+TEST_CASE("A `for` capture by reference aliases the element it reaches") {
     const auto body{GENERATE(std::string_view{"for (arr) |&mut e| { e *= 2; }"},
                              std::string_view{"for (arr) |^mut e| { *e += 1; }"},
                              std::string_view{"for (s, 0..) |&mut e, i| { if (i > 0) { e = 7; } }"},
@@ -139,7 +140,7 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches", "[uir]"
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A capture by reference writes compile-time memory", "[uir]") {
+TEST_CASE("A capture by reference writes compile-time memory") {
     const auto body{GENERATE(
         std::string_view{"let a = [_]mut i32{1, 2, 3}; for (a) |&mut e| { e *= 2; } "
                          "return a[0] + a[2];"},
@@ -163,31 +164,32 @@ TEST_CASE("A capture by reference writes compile-time memory", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A `for` capture by reference needs storage it may alias", "[uir]") {
+TEST_CASE("A `for` capture by reference needs storage it may alias") {
     SECTION("a temporary") {
         const auto iterable{GENERATE(std::string_view{"0..3"}, std::string_view{"[_]i32{1, 2}"})};
         INFO(iterable);
-        const auto run{helpers::uir_rejected(
+        const auto run{helpers::analyze_rejected(
             fmt::format("pub const f = fn(): void {{ for ({}) |&e| {{ _ = e; }} }};", iterable))};
         CHECK(only(run, sema::error::ILLEGAL_RVALUE_CAPTURE));
     }
 
     SECTION("an immutable array") {
-        const auto run{helpers::uir_rejected("pub const f = fn(): void { let arr = [_]i32{1, 2}; "
-                                             "for (arr) |^mut e| { _ = e; } };")};
+        const auto run{
+            helpers::analyze_rejected("pub const f = fn(): void { let arr = [_]i32{1, 2}; "
+                                      "for (arr) |^mut e| { _ = e; } };")};
         CHECK(only(run, sema::error::ASSIGNMENT_TO_CONST));
     }
 
     SECTION("a `mut?` capture of a plain slice") {
-        const auto run{helpers::uir_rejected(
+        const auto run{helpers::analyze_rejected(
             "pub const f = fn(s: []i32): void { for (s) |&mut? e| { _ = e; } };")};
         CHECK(only(run, sema::error::ILLEGAL_POLY_MUTABILITY));
     }
 
     SECTION("a match capture of an immutable element") {
         const auto run{
-            helpers::uir_rejected("pub const f = fn(): void { let mut arr = [3]i32{1, 2, 3}; "
-                                  "match (arr[1]) { 2 => |&mut v| { v = 3; }, _ => {} } };")};
+            helpers::analyze_rejected("pub const f = fn(): void { let mut arr = [3]i32{1, 2, 3}; "
+                                      "match (arr[1]) { 2 => |&mut v| { v = 3; }, _ => {} } };")};
         CHECK(only(run, sema::error::ASSIGNMENT_TO_CONST));
     }
 }

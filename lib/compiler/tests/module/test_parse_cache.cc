@@ -41,7 +41,7 @@ auto analyze_with(mod::parse_cache& cache) -> stdx::box<helpers::sema_test_conte
     auto ctx{stdx::make_box<helpers::sema_test_context>(
         std::vector<helpers::mock_file>{{"dep.gh", DEP}}, "root.gh", ROOT, std::cerr)};
     ctx->manager.set_parse_cache(cache);
-    const auto found{helpers::uir_diagnostics(ctx->manager, "root.gh", {.testing = true})};
+    const auto found{helpers::diagnostics_of(ctx->manager, "root.gh", {.testing = true})};
     CHECK(found.errors.empty());
     CHECK_FALSE(ctx->manager.any_errored());
     return ctx;

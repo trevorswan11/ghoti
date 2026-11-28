@@ -16,8 +16,8 @@ namespace {
 
 using sema::error;
 
-// Both pipelines' outcome for a one-file program
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+// Whether a one-file program builds
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
@@ -25,7 +25,7 @@ using sema::error;
 
 } // namespace
 
-TEST_CASE("Function attributes reach the GIR function", "[uir]") {
+TEST_CASE("Function attributes reach the GIR function") {
     const auto outcome{built_source(R"(
         @[inline(.never), align(32)]
         const slow = fn(x: i32): i32 { return x + 1; };
@@ -39,7 +39,7 @@ TEST_CASE("Function attributes reach the GIR function", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A global's alignment and an over-aligned field match the old layout", "[uir]") {
+TEST_CASE("A global's alignment and an over-aligned field are laid out as declared") {
     const auto outcome{built_source(R"(
         const S = struct { a: u8, @[align(16)] b: u8 };
         @[align(64)]
@@ -54,8 +54,8 @@ TEST_CASE("A global's alignment and an over-aligned field match the old layout",
     CHECK(outcome.built);
 }
 
-TEST_CASE("A misplaced attribute is reported as the old pipeline reports it", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A misplaced attribute is reported") {
+    const auto run{helpers::analyze_rejected(R"(
         @[naked, inline(.always)]
         const f = fn(): void {};
         pub const g = fn(): void { f(); };
@@ -64,8 +64,8 @@ TEST_CASE("A misplaced attribute is reported as the old pipeline reports it", "[
     CHECK(run.messages().front() == "A 'naked' function cannot be 'inline(.always)'");
 }
 
-TEST_CASE("A module-level comptime block runs", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A module-level comptime block runs") {
+    const auto run{helpers::analyze_rejected(R"(
         const N = 3;
         comptime { @assert(N == 4, "N must be 4"); }
     )")};
@@ -73,8 +73,8 @@ TEST_CASE("A module-level comptime block runs", "[uir]") {
     CHECK(run.messages().front() == "@assert failed at compile time: N must be 4");
 }
 
-TEST_CASE("A compile-time slice reads like the array it views", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A compile-time slice reads like the array it views") {
+    const auto run{helpers::analyze_accepted(R"(
         const items: [3]u8 = .{ 4, 5, 6 };
         const view: []u8 = items;
         const len = view.len;
@@ -86,7 +86,7 @@ TEST_CASE("A compile-time slice reads like the array it views", "[uir]") {
     CHECK(run.int_value("letter") == 'c');
 }
 
-TEST_CASE("A compile-time slice used at runtime is backed by a stack array", "[uir]") {
+TEST_CASE("A compile-time slice used at runtime is backed by a stack array") {
     const auto outcome{built_source(R"(
         const items: [3]u8 = .{ 4, 5, 6 };
         const view: []u8 = items;
@@ -96,7 +96,7 @@ TEST_CASE("A compile-time slice used at runtime is backed by a stack array", "[u
     CHECK(outcome.built);
 }
 
-TEST_CASE("@TypeOf names its operand's type without running it", "[uir]") {
+TEST_CASE("@TypeOf names its operand's type without running it") {
     const auto outcome{built_source(R"(
         let mut calls: i32 = 0;
         const bump = fn(): i64 { calls += 1; return 2; };
@@ -112,13 +112,13 @@ TEST_CASE("@TypeOf names its operand's type without running it", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("@TypeOf of operands with no peer type is reported", "[uir]") {
-    const auto run{helpers::uir_rejected("const T = @TypeOf(@as(i32, 1), true);")};
+TEST_CASE("@TypeOf of operands with no peer type is reported") {
+    const auto run{helpers::analyze_rejected("const T = @TypeOf(@as(i32, 1), true);")};
     CHECK(run.codes() == std::vector{error::NO_PEER_TYPE});
     CHECK(run.messages().front().starts_with("'@TypeOf': "));
 }
 
-TEST_CASE("@typeName, @tagName and @bitSizeOf fold at compile time", "[uir]") {
+TEST_CASE("@typeName, @tagName and @bitSizeOf fold at compile time") {
     const auto outcome{built_source(R"(
         const Color = enum { red, green };
         const Shape = union(enum) { dot: void, line: u32 };
@@ -134,8 +134,8 @@ TEST_CASE("@typeName, @tagName and @bitSizeOf fold at compile time", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("@typeInfo describes aggregates, enums and scalars", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("@typeInfo describes aggregates, enums and scalars") {
+    const auto run{helpers::analyze_accepted(R"(
         const S = struct { pub a: u8, b: i32 = 7 };
         const E = enum : u8 { x = 2, y };
         const U = union(enum) { p: u8, q: bool };
@@ -156,8 +156,8 @@ TEST_CASE("@typeInfo describes aggregates, enums and scalars", "[uir]") {
     CHECK(run.gir().contains("const is_unsigned: bool = true"));
 }
 
-TEST_CASE("@typeInfo of a function reflects its declaration's attributes", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("@typeInfo of a function reflects its declaration's attributes") {
+    const auto run{helpers::analyze_accepted(R"(
         @[inline(.never), align(16)]
         const f = fn(x: i32): bool { return x > 0; };
         const never = @typeInfo(f).function.inline_mode == .never;
@@ -169,7 +169,7 @@ TEST_CASE("@typeInfo of a function reflects its declaration's attributes", "[uir
     CHECK(run.int_value("params") == 1);
 }
 
-TEST_CASE("A pack parameter is a parameter per value, unrolled over", "[uir]") {
+TEST_CASE("A pack parameter is a parameter per value, unrolled over") {
     const auto outcome{built_source(R"(
         const sum = fn(first: i32, rest...): i32 {
             let mut total: i32 = first;
@@ -184,7 +184,7 @@ TEST_CASE("A pack parameter is a parameter per value, unrolled over", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("An `unroll for` repeats its body per element at runtime", "[uir]") {
+TEST_CASE("An `unroll for` repeats its body per element at runtime") {
     const auto outcome{built_source(R"(
         const table: [3]i32 = .{ 5, 6, 7 };
         pub const main = fn(): i32 {
@@ -198,8 +198,8 @@ TEST_CASE("An `unroll for` repeats its body per element at runtime", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A comptime_int built from reflected bits folds exactly", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A comptime_int built from reflected bits folds exactly") {
+    const auto run{helpers::analyze_accepted(R"(
         const max_unsigned = fn(comptime T: type): comptime_int {
             const info = @typeInfo(T).int;
             return (1 << info.bits) - 1;
@@ -209,7 +209,7 @@ TEST_CASE("A comptime_int built from reflected bits folds exactly", "[uir]") {
     CHECK(run.gir().contains("const max64: bool = true"));
 }
 
-TEST_CASE("A runtime `@assert` and `@verify` call their handlers", "[uir]") {
+TEST_CASE("A runtime `@assert` and `@verify` call their handlers") {
     const auto outcome{built_source(R"(
         pub const f = fn(x: i32): i32 {
             @assert(x > 0, "x must be positive");
@@ -222,7 +222,7 @@ TEST_CASE("A runtime `@assert` and `@verify` call their handlers", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@Int` and `@Float` build the types their descriptors name", "[uir]") {
+TEST_CASE("`@Int` and `@Float` build the types their descriptors name") {
     const auto outcome{built_source(R"(
         const U12 = @Int(.{ .bits = 12, .signedness = .unsigned });
         const I7 = @Int(.{ .bits = 7, .signedness = .signed });
@@ -235,8 +235,8 @@ TEST_CASE("`@Int` and `@Float` build the types their descriptors name", "[uir]")
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@Int` with a width it has no type for is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("`@Int` with a width it has no type for is reported") {
+    const auto run{helpers::analyze_rejected(R"(
         const T = @Int(.{ .bits = 0, .signedness = .signed });
         pub const f = fn(x: T): T { return x; };
     )")};
@@ -244,7 +244,7 @@ TEST_CASE("`@Int` with a width it has no type for is reported", "[uir]") {
     CHECK(run.messages().front() == "'@Int' has no signed 0-bit integer type; widths are 1..65535");
 }
 
-TEST_CASE("The target builtins name the prelude's enums", "[uir]") {
+TEST_CASE("The target builtins name the prelude's enums") {
     const auto outcome{built_source(R"(
         pub const on_64 = fn(): bool {
             return @targetArch() == .x86_64 or @targetArch() == .aarch64;
@@ -256,7 +256,7 @@ TEST_CASE("The target builtins name the prelude's enums", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("Math builtins fold known operands and call the builtin otherwise", "[uir]") {
+TEST_CASE("Math builtins fold known operands and call the builtin otherwise") {
     const auto outcome{built_source(R"(
         pub const counts = fn(x: u32): u32 { return @clz(x) + @ctz(x) + @popCount(x); };
         pub const extremes = fn(a: i32, b: i32): i32 { return @max(a, b) - @min(a, 3) + @abs(a); };
@@ -270,7 +270,7 @@ TEST_CASE("Math builtins fold known operands and call the builtin otherwise", "[
     CHECK(outcome.built);
 }
 
-TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler", "[uir]") {
+TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler") {
     const auto outcome{built_source(R"(
         const greet = fn(comptime who: []u8): []u8 { return "hello " ++ who ++ "!"; };
         const nums = [2]i32{ 1, 2 } ++ [1]i32{ 3 };
@@ -285,7 +285,7 @@ TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler", "[ui
     CHECK(outcome.built);
 }
 
-TEST_CASE("`unroll while` copies its body per iteration under compile-time control", "[uir]") {
+TEST_CASE("`unroll while` copies its body per iteration under compile-time control") {
     const auto outcome{built_source(R"(
         pub const count = fn(x: i32): i32 {
             comptime let mut i: usize = 0;

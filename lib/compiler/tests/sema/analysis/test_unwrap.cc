@@ -19,7 +19,7 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
@@ -78,9 +78,42 @@ constexpr std::string_view TYPES{R"(
     return std::string{TYPES} + std::string{body};
 }
 
+constexpr std::string_view RESULT_PRELUDE = R"(
+const Result = fn(comptime T: type, comptime E: type): type { return union(enum) { ok: T, err: E }; };
+impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
+    const Output = T;
+    const Residual = E;
+    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
+        return match (self) {
+            .ok => |&mut? v| .{ .@"continue" = v },
+            .err => |e| .{ .@"break" = e },
+        };
+    };
+}
+impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
+    const From = E;
+    pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
+}
+const Option = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
+impl(T: type) builtin.Unwrappable for Option(T) {
+    const Output = T;
+    const Residual = void;
+    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
+        return match (self) {
+            .some => |&mut? v| .{ .@"continue" = v },
+            .none => .{ .@"break" = {} },
+        };
+    };
+}
+impl(T: type) builtin.Rewrappable for Option(T) {
+    const From = void;
+    pub const from_residual = fn(_: void): @This() { return .{ .none = {} }; };
+}
+)";
+
 } // namespace
 
-TEST_CASE("A match through a reference captures by reference", "[uir]") {
+TEST_CASE("A match through a reference captures by reference") {
     const auto outcome{built_source(R"(
         const U = union(enum) { a: i32, b: void };
         pub const bump = fn(u: &mut U): void {
@@ -100,8 +133,8 @@ TEST_CASE("A match through a reference captures by reference", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A mutable capture of an immutable value is rejected", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("A mutable capture of an immutable value is rejected") {
+    const auto run{helpers::analyze_rejected(R"(
         const U = union(enum) { a: i32, b: void };
         pub const f = fn(u: &U): void {
             match (u) {
@@ -114,7 +147,7 @@ TEST_CASE("A mutable capture of an immutable value is rejected", "[uir]") {
     CHECK(run.messages().front() == "Cannot capture an immutable value by mutable reference");
 }
 
-TEST_CASE("`?` and `!` lower to branch, a tag test and the residual path", "[uir]") {
+TEST_CASE("`?` and `!` lower to branch, a tag test and the residual path") {
     const auto outcome{built_source(with_types(R"(
         pub const plus_one = fn(o: Opt): Opt {
             let v = o?;
@@ -131,7 +164,7 @@ TEST_CASE("`?` and `!` lower to branch, a tag test and the residual path", "[uir
     CHECK(outcome.built);
 }
 
-TEST_CASE("`?` runs the defers above it before returning", "[uir]") {
+TEST_CASE("`?` runs the defers above it before returning") {
     const auto outcome{built_source(with_types(R"(
         pub let mut count: i32 = 0;
         pub const f = fn(r: Res): Res {
@@ -144,7 +177,7 @@ TEST_CASE("`?` runs the defers above it before returning", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("An unwrapping `if` captures the payload and the residual", "[uir]") {
+TEST_CASE("An unwrapping `if` captures the payload and the residual") {
     const auto outcome{built_source(with_types(R"(
         pub const value_or = fn(o: Opt, fallback: i32): i32 {
             if (o) |v| { return v; }
@@ -161,7 +194,7 @@ TEST_CASE("An unwrapping `if` captures the payload and the residual", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("An unwrapping `while` runs branch on every iteration", "[uir]") {
+TEST_CASE("An unwrapping `while` runs branch on every iteration") {
     const auto outcome{built_source(with_types(R"(
         const Counter = struct { left: i32 };
         const next = fn(c: &mut Counter): Res {
@@ -184,7 +217,7 @@ TEST_CASE("An unwrapping `while` runs branch on every iteration", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A reference a method returns is read before the other operand", "[uir]") {
+TEST_CASE("A reference a method returns is read before the other operand") {
     const auto outcome{built_source(R"(
         const P = struct { a: i32, pub const get = fn(&self): &i32 { return &self.a; }; };
         const g = fn(): i32 { return 3; };
@@ -194,8 +227,8 @@ TEST_CASE("A reference a method returns is read before the other operand", "[uir
     CHECK(outcome.built);
 }
 
-TEST_CASE("An `else` capture of a residual that carries nothing is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(with_types(R"(
+TEST_CASE("An `else` capture of a residual that carries nothing is reported") {
+    const auto run{helpers::analyze_rejected(with_types(R"(
         pub const f = fn(o: Opt): i32 {
             return if (o) |v| v else |e| 0;
         };
@@ -205,8 +238,8 @@ TEST_CASE("An `else` capture of a residual that carries nothing is reported", "[
           "'Opt' carries nothing when it doesn't unwrap, so its `else` has no value to capture");
 }
 
-TEST_CASE("`?` on a type that isn't unwrappable is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("`?` on a type that isn't unwrappable is reported") {
+    const auto run{helpers::analyze_rejected(R"(
         const U = union(enum) { a: i32, b: void };
         pub const f = fn(u: U): i32 { return u!; };
     )")};
@@ -216,8 +249,8 @@ TEST_CASE("`?` on a type that isn't unwrappable is reported", "[uir]") {
           "not implement it; add 'impl builtin.Unwrappable for U'");
 }
 
-TEST_CASE("`?` in a function whose return type can't take the residual is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(with_types(R"(
+TEST_CASE("`?` in a function whose return type can't take the residual is reported") {
+    const auto run{helpers::analyze_rejected(with_types(R"(
         pub const f = fn(o: Opt): i32 {
             let v = o?;
             return v;
@@ -229,7 +262,7 @@ TEST_CASE("`?` in a function whose return type can't take the residual is report
           "'builtin.Rewrappable'");
 }
 
-TEST_CASE("A `dyn` of an interface with a defaulted associated type", "[uir]") {
+TEST_CASE("A `dyn` of an interface with a defaulted associated type") {
     const auto outcome{built_source(R"(
         const Sink = interface {
             Error: type = u8;
@@ -250,11 +283,11 @@ TEST_CASE("A `dyn` of an interface with a defaulted associated type", "[uir]") {
         };
     )")};
     INFO(outcome.detail);
-    // The old GIR types the default method's `e: Error` as `type`, a recorded legacy bug
+    // The default method's `e: Error` keeps its error type
     CHECK(outcome.built);
 }
 
-TEST_CASE("A `dyn` names its associated types' defaults", "[uir]") {
+TEST_CASE("A `dyn` names its associated types' defaults") {
     const auto outcome{built_source(R"(
         const Sink = interface {
             Error: type = u8;
@@ -278,7 +311,7 @@ TEST_CASE("A `dyn` names its associated types' defaults", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A match on a call's aggregate result takes it apart in a copy", "[uir]") {
+TEST_CASE("A match on a call's aggregate result takes it apart in a copy") {
     const auto outcome{built_source(with_types(R"(
         const make = fn(x: i32): Res { if (x < 0) { return .{ .err = 1 }; } return .{ .ok = x }; };
         pub const code = fn(x: i32): i32 {
@@ -292,8 +325,8 @@ TEST_CASE("A match on a call's aggregate result takes it apart in a copy", "[uir
     CHECK(outcome.built);
 }
 
-TEST_CASE("Unwrapping `if`, `while`, `?` and errdefer run at compile time", "[uir]") {
-    const auto run{helpers::uir_accepted(with_types(R"(
+TEST_CASE("Unwrapping `if`, `while`, `?` and errdefer run at compile time") {
+    const auto run{helpers::analyze_accepted(with_types(R"(
         const pick = fn(o: Opt): i32 { if (o) |v| { return v; } else { return -1; } };
         const code = fn(r: Res): i32 { return if (r) |v| v else |e| @as(i32, e) + 100; };
         const Counter = struct { left: i32 };
@@ -350,51 +383,14 @@ TEST_CASE("Unwrapping `if`, `while`, `?` and errdefer run at compile time", "[ui
     CHECK(run.int_value("passed") == 1);
 }
 
-TEST_CASE("A `!` that fails at compile time is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(with_types(R"(
+TEST_CASE("A `!` that fails at compile time is reported") {
+    const auto run{helpers::analyze_rejected(with_types(R"(
         const get = fn(o: Opt): i32 { return o!; };
         const unwrapped = get(.{ .none = {} });
     )"))};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
     CHECK(run.messages().front() == "'!' unwrapped an empty optional");
 }
-
-namespace {
-
-constexpr std::string_view RESULT_PRELUDE = R"(
-const Result = fn(comptime T: type, comptime E: type): type { return union(enum) { ok: T, err: E }; };
-impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
-    const Output = T;
-    const Residual = E;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
-        return match (self) {
-            .ok => |&mut? v| .{ .@"continue" = v },
-            .err => |e| .{ .@"break" = e },
-        };
-    };
-}
-impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-    const From = E;
-    pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
-}
-const Option = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
-impl(T: type) builtin.Unwrappable for Option(T) {
-    const Output = T;
-    const Residual = void;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
-        return match (self) {
-            .some => |&mut? v| .{ .@"continue" = v },
-            .none => .{ .@"break" = {} },
-        };
-    };
-}
-impl(T: type) builtin.Rewrappable for Option(T) {
-    const From = void;
-    pub const from_residual = fn(_: void): @This() { return .{ .none = {} }; };
-}
-)";
-
-} // namespace
 
 TEST_CASE("`?` type-checks the lowered Result propagation") {
     SECTION("Matching error payloads pass the type check") {
@@ -609,7 +605,7 @@ const g = fn(m: BigRes): SmallRes {
     }
 }
 
-TEST_CASE("GIR `?` branches on the discriminant and emits a divergent return") {
+TEST_CASE("`?` branches on the discriminant and emits a divergent return") {
     // `inner(x)` depends on a parameter, so the `?` cannot be constant-folded away.
     auto ctx{helpers::checked_program(std::string{RESULT_PRELUDE} + R"(
         const R = Result(i32, i32);
@@ -627,7 +623,7 @@ TEST_CASE("GIR `?` branches on the discriminant and emits a divergent return") {
     CHECK(dump_text.find("ret") != dump_text.rfind("ret"));
 }
 
-TEST_CASE("GIR `!` guards the discriminant with a panic_handler call") {
+TEST_CASE("`!` guards the discriminant with a panic_handler call") {
     auto ctx{helpers::checked_program(std::string{RESULT_PRELUDE} + R"(
         const O = Option(i32);
         const grab = fn(o: O): i32 { return o!; };
@@ -638,7 +634,7 @@ TEST_CASE("GIR `!` guards the discriminant with a panic_handler call") {
     CHECK(dump_text.find("panic_handler") != std::string::npos);
 }
 
-TEST_CASE("GIR reading a tagged-union field is discriminant-guarded") {
+TEST_CASE("Reading a tagged-union field is discriminant-guarded") {
     auto ctx{helpers::checked_program(R"(
         const U = union(enum) { a: i32, b: i32 };
         const read_a = fn(u: U): i32 { return u.a; };

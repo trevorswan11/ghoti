@@ -1081,7 +1081,7 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
     const bool aggregate{!pool.is_type(value) &&
                          (pool.value_at(value).data.is<ip::aggregate_value>() ||
                           pool.value_at(value).data.is<ip::union_value>())};
-    // A runtime body builds a compile-time string on entry, where the old pipeline does
+    // A runtime body builds a compile-time string argument once, on entry
     const auto known{pool.is_type(value) ? stdx::none
                                          : stdx::option<const ip::value&>{pool.value_at(value)}};
     if (gir_fn_ && known && known->data.is<std::string>() && known->type &&

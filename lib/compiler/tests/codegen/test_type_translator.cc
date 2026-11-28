@@ -136,7 +136,7 @@ TEST_CASE("Type translate struct and enum types from parsed programs") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    const helpers::uir_run run{helpers::uir_accepted(R"(
+    const helpers::analysis_run run{helpers::analyze_accepted(R"(
         const Color = enum {
             RED,
             GREEN,
@@ -169,7 +169,7 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    const helpers::uir_run run{helpers::uir_accepted(R"(
+    const helpers::analysis_run run{helpers::analyze_accepted(R"(
         const Small = union(enum) {
             none: void,
             byte: u8,
@@ -227,7 +227,7 @@ TEST_CASE("Type translate untagged extern union types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    const helpers::uir_run run{helpers::uir_accepted(R"(
+    const helpers::analysis_run run{helpers::analyze_accepted(R"(
         const RawUnion = extern union {
             i: i32,
             f: f64,
@@ -249,7 +249,7 @@ TEST_CASE("Untagged union payload size follows the module's target data layout")
     mod.setDataLayout("e-p:32:32"); // 32-bit pointers, unlike this host build
     codegen::type_translator translator{context, mod};
 
-    const helpers::uir_run run{helpers::uir_accepted(R"(
+    const helpers::analysis_run run{helpers::analyze_accepted(R"(
         const RawUnion = extern union {
             p: ^i32,
         };
@@ -287,7 +287,7 @@ TEST_CASE("Type translate packed struct types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    const helpers::uir_run run{helpers::uir_accepted(R"(
+    const helpers::analysis_run run{helpers::analyze_accepted(R"(
         const PackedHeader = packed struct {
             flag: u8,
             val: u32,

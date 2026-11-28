@@ -582,7 +582,7 @@ TEST_CASE("@[discardable(<comptime bool>)] gates the discard behavior on the con
     }
 }
 
-TEST_CASE("GIR if statement and if-else branching") {
+TEST_CASE("If statement and if-else branching") {
     auto ctx{helpers::checked_program(R"(
         const test_if = fn(x: i32): i32 {
             let mut res: i32 = 0;
@@ -632,7 +632,7 @@ TEST_CASE("GIR if statement and if-else branching") {
     CHECK(term3.kind == gir::instruction_kind::RET);
 }
 
-TEST_CASE("GIR if expression yielding value") {
+TEST_CASE("If expression yielding value") {
     auto ctx{helpers::checked_program(R"(
         const choose = fn(c: bool, a: i32, b: i32): i32 {
             return if (c) a else b;
@@ -651,7 +651,7 @@ TEST_CASE("GIR if expression yielding value") {
     CHECK(dump_text.contains("ret i32"));
 }
 
-TEST_CASE("GIR comptime if branching") {
+TEST_CASE("Comptime if branching") {
     auto ctx{helpers::checked_program(R"(
         const test_comptime_if = fn(): i32 {
             if comptime (true) {
@@ -674,7 +674,7 @@ TEST_CASE("GIR comptime if branching") {
     CHECK(seg.get_instructions().back()->kind == gir::instruction_kind::RET);
 }
 
-TEST_CASE("GIR comptime if error handling") {
+TEST_CASE("Comptime if error handling") {
     SECTION("Non-constant condition fails with COMPTIME_EVALUATION_FAILED") {
         const auto  found{helpers::analysis_diagnostics(R"(
             let test_dyn_comptime_if = fn(param: bool): i32 {
@@ -705,7 +705,7 @@ TEST_CASE("GIR comptime if error handling") {
     }
 }
 
-TEST_CASE("GIR while loop with condition, body, and break") {
+TEST_CASE("While loop with condition, body, and break") {
     auto ctx{helpers::checked_program(R"(
         const count_up = fn(max: i32): i32 {
             let mut i: i32 = 0;
@@ -731,7 +731,7 @@ TEST_CASE("GIR while loop with condition, body, and break") {
     CHECK(dump_text.contains("ret i32"));
 }
 
-TEST_CASE("GIR while loop with continuation and else non_break") {
+TEST_CASE("While loop with continuation and else non_break") {
     auto ctx{helpers::checked_program(R"(
         const while_full = fn(limit: i32): i32 {
             let mut count: i32 = 0;
@@ -755,7 +755,7 @@ TEST_CASE("GIR while loop with continuation and else non_break") {
     CHECK(dump_text.contains("cond_goto"));
 }
 
-TEST_CASE("GIR do-while loop") {
+TEST_CASE("Do-while loop") {
     auto ctx{helpers::checked_program(R"(
         const test_do_while = fn(): i32 {
             let mut x: i32 = 0;
@@ -778,7 +778,7 @@ TEST_CASE("GIR do-while loop") {
     CHECK(dump_text.contains("cond_goto"));
 }
 
-TEST_CASE("GIR infinite loop with break and continue") {
+TEST_CASE("Infinite loop with break and continue") {
     auto ctx{helpers::checked_program(R"(
         const test_infinite = fn(): i32 {
             let mut count: i32 = 0;

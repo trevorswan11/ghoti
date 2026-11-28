@@ -17,7 +17,7 @@ template <typename Dumpable> [[nodiscard]] auto dump_gir(const Dumpable& dumpabl
     return ss.str();
 }
 
-// The GIR UIR Sema builds for all of `ctx`'s program, analyzed as a test build
+// The GIR Sema builds for all of `ctx`'s program, analyzed as a test build
 [[nodiscard]] auto program_gir(helpers::sema_test_context& ctx) -> gir::module_t&;
 
 // The dump of the function named `name` in `program_gir(ctx)`

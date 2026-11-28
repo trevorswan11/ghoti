@@ -20,8 +20,8 @@ struct rejected {
 
 } // namespace
 
-TEST_CASE("UIR Sema accepts the call modifiers a call can honor", "[uir]") {
-    const auto run{helpers::run_uir_sema(R"(
+TEST_CASE("The call modifiers a call can honor are accepted") {
+    const auto run{helpers::analyze_source(R"(
         pub const add = fn(a: i32, b: i32): i32 { return a + b; };
         pub const no_tail = fn(): i32 { return @call(.never_tail, add, 1, 2); };
         pub const no_inline = fn(): i32 { return @call(.never_inline, add, 1, 2); };
@@ -32,7 +32,7 @@ TEST_CASE("UIR Sema accepts the call modifiers a call can honor", "[uir]") {
     CHECK(run->out->succeeded());
 }
 
-TEST_CASE("UIR Sema rejects a call modifier its call can't honor", "[uir]") {
+TEST_CASE("A call modifier its call can't honor is rejected") {
     const auto [source, message]{
         GENERATE(rejected{.source  = R"(
             const f = @[inline(.never)] fn(x: i32): i32 { return x; };
@@ -65,7 +65,7 @@ TEST_CASE("UIR Sema rejects a call modifier its call can't honor", "[uir]") {
                           .message = "needs the same parameters, result, and calling convention"})};
     INFO(source);
 
-    const auto run{helpers::run_uir_sema(source)};
+    const auto run{helpers::analyze_source(source)};
     REQUIRE_FALSE(run->out->stopped_at);
     REQUIRE_FALSE(run->out->succeeded());
     REQUIRE(run->out->diagnostics.size() == 1);

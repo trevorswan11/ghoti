@@ -355,7 +355,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (!to_slice.null_terminated &&
             sema::is_same_unqualified(from_slice->underlying, to_slice.underlying) &&
             (target.is_constant() || !from.is_constant())) {
-            // The value keeps its sentinel type, as the old emitter passes it
+            // A sentinel slice is laid out like the plain one, so its value passes through as is
             TRY(require_runtime(src));
             return operand{TRY(as_runtime(op, src))};
         }
@@ -924,7 +924,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
     if (const auto global{typed.as_opt<global_const>()}) {
         TRY(require_runtime(src));
 
-        // A vector constant reads as its value, which the old emitter builds in place
+        // A vector constant is built in place rather than loaded from its global
         if (sema::is_vector(*global->type)) { return materialize(global->value, src); }
         return load(global_place(global->symbol, *global->type, false));
     }

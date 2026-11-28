@@ -92,7 +92,7 @@ auto analyzer::runtime_lanes(const operand& given, const operand& widened, const
         return as_runtime(widened, src);
     }
 
-    // A known scalar is splat at runtime as the old emitter does
+    // A known scalar is splat at runtime
     const auto lane{TRY(
         coerce_to(read, sema::vector_of(shape)->underlying, src, {.what = use_site::kind::STORE}))};
     const auto value{TRY(as_runtime(lane, src))};

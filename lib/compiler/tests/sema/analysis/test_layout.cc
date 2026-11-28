@@ -16,7 +16,7 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     auto outcome{helpers::check_program(loader, "main.gh")};
@@ -24,16 +24,16 @@ namespace {
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
-[[nodiscard]] auto only(const helpers::uir_run& run, sema::error code) -> bool {
+[[nodiscard]] auto only(const helpers::analysis_run& run, sema::error code) -> bool {
     const auto codes{run.codes()};
     return !codes.empty() && std::ranges::all_of(codes, [&](sema::error c) { return c == code; });
 }
 
 } // namespace
 
-TEST_CASE("Bit-packed fields read, write and initialize as the old pipeline's bits", "[uir]") {
+TEST_CASE("Bit-packed fields read, write and initialize their bits") {
     const auto body{GENERATE(
         std::string_view{"let mut p: Pair = .{ .a = n, .b = 5 }; p.b = 9; p.a += 1; "
                          "return @as(i32, p.a) + @as(i32, p.b);"},
@@ -57,9 +57,8 @@ TEST_CASE("Bit-packed fields read, write and initialize as the old pipeline's bi
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A bit-packed field written through a pointer keeps its neighbours", "[uir]") {
-    // The old pipeline rejects the store, so only UIR Sema's GIR is checked
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A bit-packed field written through a pointer keeps its neighbours") {
+    const auto run{helpers::analyze_accepted(R"(
         const Pair = packed struct { a: u3, b: u5 };
         pub const f = fn(p: ^mut Pair): void { p.b = 3; };
     )")};
@@ -69,30 +68,30 @@ TEST_CASE("A bit-packed field written through a pointer keeps its neighbours", "
     CHECK(gir.contains("or u8"));
 }
 
-TEST_CASE("A packed aggregate rejects what it can't lay out as bits", "[uir]") {
+TEST_CASE("A packed aggregate rejects what it can't lay out as bits") {
     SECTION("an ineligible field") {
-        const auto run{
-            helpers::uir_rejected("const S = struct { x: i32 }; const P = packed struct { s: S }; "
-                                  "pub const f = fn(p: P): void { _ = p; };")};
+        const auto run{helpers::analyze_rejected(
+            "const S = struct { x: i32 }; const P = packed struct { s: S }; "
+            "pub const f = fn(p: P): void { _ = p; };")};
         CHECK(only(run, sema::error::ILLEGAL_PACKED_FIELD));
     }
 
     SECTION("an aligned field") {
-        const auto run{helpers::uir_rejected("const P = packed struct { @[align(4)] x: u8 }; "
-                                             "pub const f = fn(p: P): void { _ = p; };")};
+        const auto run{helpers::analyze_rejected("const P = packed struct { @[align(4)] x: u8 }; "
+                                                 "pub const f = fn(p: P): void { _ = p; };")};
         CHECK(only(run, sema::error::ILLEGAL_PACKED_FIELD));
     }
 
     SECTION("a backing integer past 128 bits") {
-        const auto run{helpers::uir_rejected("const P = packed struct { a: u100, b: u100 }; "
-                                             "pub const f = fn(p: P): void { _ = p; };")};
+        const auto run{helpers::analyze_rejected("const P = packed struct { a: u100, b: u100 }; "
+                                                 "pub const f = fn(p: P): void { _ = p; };")};
         CHECK(only(run, sema::error::ILLEGAL_PACKED_FIELD));
     }
 
     SECTION("a field's address") {
         const auto op{GENERATE(std::string_view{"^p.a"}, std::string_view{"&p.a"})};
         INFO(op);
-        const auto run{helpers::uir_rejected(
+        const auto run{helpers::analyze_rejected(
             fmt::format("const P = packed struct {{ a: u8 }}; pub const f = fn(): void {{ "
                         "let mut p: P = .{{ .a = 1 }}; _ = {}; }};",
                         op))};
@@ -100,7 +99,7 @@ TEST_CASE("A packed aggregate rejects what it can't lay out as bits", "[uir]") {
     }
 }
 
-TEST_CASE("`@cfg`-gated fields and C types resolve as the old pipeline's", "[uir]") {
+TEST_CASE("`@cfg`-gated fields and C types resolve") {
     const auto program{GENERATE(std::string_view{R"(
             const S = struct {
                 a: i32,
@@ -128,7 +127,7 @@ TEST_CASE("`@cfg`-gated fields and C types resolve as the old pipeline's", "[uir
     CHECK(builds(outcome));
 }
 
-TEST_CASE("Volatile memory is read and written as the old pipeline's", "[uir]") {
+TEST_CASE("Volatile memory is read and written") {
     const auto outcome{built_source(R"(
         const R = struct { a: i32, b: i32 };
         let mut g: volatile i32 = 10;

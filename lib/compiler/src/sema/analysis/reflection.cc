@@ -215,7 +215,10 @@ auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::inde
     TRY(comp_.require_fields(u_, src, type));
     const auto& en{type.get_data().as<sema::types::enum_t>()};
     const auto  n{comp_.nominal_of(type)};
-    if (!n) { return comp_.unsupported(u_, src, "the `@typeInfo` of an enum UIR didn't declare"); }
+    if (!n) {
+        return comp_.unsupported(
+            u_, src, "the `@typeInfo` of an enum this analysis didn't declare");
+    }
 
     std::vector<ip::index> fields;
     for (usize i{0}; i < en.variant_names.size(); ++i) {

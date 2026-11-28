@@ -58,8 +58,8 @@ struct found {
 
 } // namespace
 
-TEST_CASE("The GIR verifier accepts what UIR Sema builds") {
-    const auto run{helpers::run_uir_sema(PROGRAM)};
+TEST_CASE("The GIR verifier accepts what Sema builds") {
+    const auto run{helpers::analyze_source(PROGRAM)};
     REQUIRE(run->out->succeeded());
     const auto found{gir::verify(*run->out->gir)};
     INFO(gir::format_violations(found));
@@ -67,7 +67,7 @@ TEST_CASE("The GIR verifier accepts what UIR Sema builds") {
 }
 
 TEST_CASE("The GIR verifier reports broken control flow") {
-    auto run{helpers::run_uir_sema(PROGRAM)};
+    auto run{helpers::analyze_source(PROGRAM)};
     REQUIRE(run->out->succeeded());
     auto& mod{*run->out->gir};
 
@@ -100,7 +100,7 @@ TEST_CASE("The GIR verifier reports broken control flow") {
 }
 
 TEST_CASE("The GIR verifier reports locals used without a dominating definition") {
-    auto run{helpers::run_uir_sema(PROGRAM)};
+    auto run{helpers::analyze_source(PROGRAM)};
     REQUIRE(run->out->succeeded());
     auto& mod{*run->out->gir};
     auto& add{function_named(mod, "add")};
@@ -141,7 +141,7 @@ TEST_CASE("The GIR verifier reports locals used without a dominating definition"
 }
 
 TEST_CASE("The GIR verifier reports malformed instructions") {
-    auto run{helpers::run_uir_sema(PROGRAM)};
+    auto run{helpers::analyze_source(PROGRAM)};
     REQUIRE(run->out->succeeded());
     auto& mod{*run->out->gir};
 

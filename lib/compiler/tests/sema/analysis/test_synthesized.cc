@@ -18,7 +18,7 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
@@ -26,7 +26,7 @@ using sema::error;
 
 } // namespace
 
-TEST_CASE("`A || B` merges two enums, the left keeping its values", "[uir]") {
+TEST_CASE("`A || B` merges two enums, the left keeping its values") {
     const auto outcome{built_source(R"(
         const Io = enum { closed, broken };
         const Own = enum { denied, broken, full };
@@ -45,7 +45,7 @@ TEST_CASE("`A || B` merges two enums, the left keeping its values", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A source enum widens into its merge, moved tags rewritten", "[uir]") {
+TEST_CASE("A source enum widens into its merge, moved tags rewritten") {
     const auto outcome{built_source(R"(
         const Io = enum { closed, broken };
         const Own = enum { denied, broken, full };
@@ -58,8 +58,8 @@ TEST_CASE("A source enum widens into its merge, moved tags rewritten", "[uir]") 
     CHECK(outcome.built);
 }
 
-TEST_CASE("`||` on something that isn't an enum is reported", "[uir]") {
-    const auto run{helpers::uir_rejected(R"(
+TEST_CASE("`||` on something that isn't an enum is reported") {
+    const auto run{helpers::analyze_rejected(R"(
         const E = enum { a };
         const Bad = E || bool;
         pub const f = fn(x: Bad): void {};
@@ -69,7 +69,7 @@ TEST_CASE("`||` on something that isn't an enum is reported", "[uir]") {
           "'||' merges two enum types, but found 'bool'; use 'or' for a logical or");
 }
 
-TEST_CASE("`@Enum` builds an enum from its descriptor", "[uir]") {
+TEST_CASE("`@Enum` builds an enum from its descriptor") {
     const auto outcome{built_source(R"(
         const Color = @Enum(.{
             .tag_type = u8,
@@ -88,7 +88,7 @@ TEST_CASE("`@Enum` builds an enum from its descriptor", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@Struct` and `@Union` build types from their descriptors", "[uir]") {
+TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
     const auto outcome{built_source(R"(
         const Pair = @Struct(.{
             .fields = [2]builtin.StructFieldInfo{
@@ -119,7 +119,7 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors", "[uir]") 
     CHECK(outcome.built);
 }
 
-TEST_CASE("A global's initializer takes another global's address", "[uir]") {
+TEST_CASE("A global's initializer takes another global's address") {
     const auto outcome{built_source(R"(
         const Box = struct { v: ^mut i32 };
         let mut count: i32 = 3;
@@ -130,7 +130,7 @@ TEST_CASE("A global's initializer takes another global's address", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A global's initializer holds a `dyn` of another global", "[uir]") {
+TEST_CASE("A global's initializer holds a `dyn` of another global") {
     const auto outcome{built_source(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Sq = struct { side: i32 };
@@ -146,7 +146,7 @@ TEST_CASE("A global's initializer holds a `dyn` of another global", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("An extern function is declared for the linker and called by name", "[uir]") {
+TEST_CASE("An extern function is declared for the linker and called by name") {
     const auto outcome{built_source(R"(
         extern const ext_take: fn(): bool;
         extern const ext_add: fn(a: i32, b: i32): i32;
@@ -159,7 +159,7 @@ TEST_CASE("An extern function is declared for the linker and called by name", "[
     CHECK(outcome.built);
 }
 
-TEST_CASE("A pointer built from an integer at compile time is that address", "[uir]") {
+TEST_CASE("A pointer built from an integer at compile time is that address") {
     const auto outcome{built_source(R"(
         const Handle = ^opaque;
         pub const BAD: Handle = @ptrFromInt(Handle, @bitCast(usize, -1z));
@@ -171,7 +171,7 @@ TEST_CASE("A pointer built from an integer at compile time is that address", "[u
     CHECK(outcome.built);
 }
 
-TEST_CASE("An extern function from a library keeps its link name and convention", "[uir]") {
+TEST_CASE("An extern function from a library keeps its link name and convention") {
     const auto outcome{built_source(R"(
         extern("kernel32") const GetLastError: extern fn() callconv(.winapi): u32;
         extern("kernel32", "CloseHandle") const close: extern fn(h: ^opaque) callconv(.winapi): i32;
@@ -182,7 +182,7 @@ TEST_CASE("An extern function from a library keeps its link name and convention"
     CHECK(outcome.built);
 }
 
-TEST_CASE("`.name(args)` calls the member of the type it is used as", "[uir]") {
+TEST_CASE("`.name(args)` calls the member of the type it is used as") {
     const auto outcome{built_source(R"(
         const R = union(enum) {
             ok: i32,
@@ -199,7 +199,7 @@ TEST_CASE("`.name(args)` calls the member of the type it is used as", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("`!p` tests a pointer against null", "[uir]") {
+TEST_CASE("`!p` tests a pointer against null") {
     const auto outcome{built_source(R"(
         pub const isnull = fn(h: ^opaque): bool { return !h; };
         pub const some = fn(h: ^opaque): i32 { return if (!h) 1 else 2; };
@@ -208,7 +208,7 @@ TEST_CASE("`!p` tests a pointer against null", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("Memory builtins take each buffer apart where it is evaluated", "[uir]") {
+TEST_CASE("Memory builtins take each buffer apart where it is evaluated") {
     const auto outcome{built_source(R"(
         pub const copy = fn(dst: []mut u8, src: []u8, n: usize): void {
             @memcpy(dst[0..n], src[0..n]);
@@ -224,7 +224,7 @@ TEST_CASE("Memory builtins take each buffer apart where it is evaluated", "[uir]
     CHECK(outcome.built);
 }
 
-TEST_CASE("A global constant holding another global's address", "[uir]") {
+TEST_CASE("A global constant holding another global's address") {
     const auto outcome{built_source(R"(
         let mut p: i32 = 1;
         pub const q: ^i32 = ^p;
@@ -234,7 +234,7 @@ TEST_CASE("A global constant holding another global's address", "[uir]") {
     CHECK(outcome.built);
 }
 
-TEST_CASE("A typed local `const` takes a `.name(args)` call's value", "[uir]") {
+TEST_CASE("A typed local `const` takes a `.name(args)` call's value") {
     const auto outcome{built_source(R"(
         const P = struct {
             x: i32,
@@ -246,11 +246,11 @@ TEST_CASE("A typed local `const` takes a `.name(args)` call's value", "[uir]") {
         };
     )")};
     INFO(outcome.detail);
-    // The old emitter makes the call at runtime, which UIR folds
+    // The call folds at compile time
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types", "[uir]") {
+TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
     const auto outcome{built_source(R"(
         const Bits = @Struct(.{
             .fields = [2]builtin.StructFieldInfo{
@@ -279,11 +279,11 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types", "[uir]") 
     CHECK(outcome.built);
 }
 
-TEST_CASE("`@Union` checks the enum its tag comes from", "[uir]") {
+TEST_CASE("`@Union` checks the enum its tag comes from") {
     const auto field{GENERATE(std::string_view{".{ .name = \"c\", .@\"type\" = u8 }"},
                               std::string_view{".{ .name = \"a\", .@\"type\" = u8 }"})};
     INFO(field);
-    const auto run{helpers::uir_rejected(fmt::format(R"(
+    const auto run{helpers::analyze_rejected(fmt::format(R"(
         const K = enum {{ a, b }};
         const U = @Union(.{{
             .fields = [1]builtin.UnionFieldInfo{{ {} }},
@@ -294,7 +294,7 @@ TEST_CASE("`@Union` checks the enum its tag comes from", "[uir]") {
         }});
         pub const f = fn(u: U): void {{ _ = u; }};
     )",
-                                                     field))};
+                                                         field))};
     CHECK(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
 }
 

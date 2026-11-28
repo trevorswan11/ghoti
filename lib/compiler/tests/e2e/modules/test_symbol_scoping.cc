@@ -23,6 +23,48 @@ constexpr std::string_view K2{R"(
     pub const tag  = fn(): i32  { return 7; };
 )"};
 
+constexpr std::string_view SHAPE_A{R"(
+    pub const Shape = struct {
+        k: i32,
+        pub const make = fn(v: i32): @This() { return .{ .k = v }; };
+        pub const area = fn(^self): i32 { return self.k + 1; };
+    };
+)"};
+
+constexpr std::string_view SHAPE_B{R"(
+    pub const Shape = struct {
+        k: i32,
+        pub const make = fn(v: i32): @This() { return .{ .k = v }; };
+        pub const area = fn(^self): i32 { return self.k * 5; };
+    };
+)"};
+
+constexpr std::string_view EXPORTER{R"(
+    export("ghoti_exported_answer") const answer = fn(): i32 { return 42; };
+    extern("ghoti_fake_libc", "answer") const raw_answer: fn(): i32;
+    pub const relay = fn(): i32 { return answer(); };
+)"};
+
+constexpr std::string_view CASES_A{R"(
+    pub const cases = [_][4]u32{
+        [_]u32{ 1, 2, 3, 4 },
+        [_]u32{ 5, 6, 7, 8 },
+    };
+    pub const Point = struct { pub x: i32, pub y: i32 };
+    pub const origin: Point = .{ .x = 1, .y = 2 };
+    pub const limit: i32 = 3;
+)"};
+
+constexpr std::string_view CASES_B{R"(
+    pub const cases = [_][3]u32{
+        [_]u32{ 10, 20, 30 },
+        [_]u32{ 40, 50, 60 },
+    };
+    pub const Point = struct { pub x: i32, pub y: i32 };
+    pub const origin: Point = .{ .x = 30, .y = 40 };
+    pub const limit: i32 = 9;
+)"};
+
 } // namespace
 
 TEST_CASE("Same-named `pub const fn` in two modules stay distinct") {
@@ -123,26 +165,6 @@ TEST_CASE("Two structs in one module with a same-named `^self` method") {
     )") == 31);
 }
 
-namespace {
-
-constexpr std::string_view SHAPE_A{R"(
-    pub const Shape = struct {
-        k: i32,
-        pub const make = fn(v: i32): @This() { return .{ .k = v }; };
-        pub const area = fn(^self): i32 { return self.k + 1; };
-    };
-)"};
-
-constexpr std::string_view SHAPE_B{R"(
-    pub const Shape = struct {
-        k: i32,
-        pub const make = fn(v: i32): @This() { return .{ .k = v }; };
-        pub const area = fn(^self): i32 { return self.k * 5; };
-    };
-)"};
-
-} // namespace
-
 TEST_CASE("Same-named method on same-named struct in two modules") {
     const auto exit_code{helpers::compile_and_run(
         R"(
@@ -180,16 +202,6 @@ TEST_CASE("A module function and a struct method sharing a name do not cross-tal
     )") == 125);
 }
 
-namespace {
-
-constexpr std::string_view EXPORTER{R"(
-    export("ghoti_exported_answer") const answer = fn(): i32 { return 42; };
-    extern("ghoti_fake_libc", "answer") const raw_answer: fn(): i32;
-    pub const relay = fn(): i32 { return answer(); };
-)"};
-
-} // namespace
-
 TEST_CASE("An `export`ed name still resolves alongside a colliding internal one") {
     const auto exit_code{helpers::compile_and_run(
         R"(
@@ -204,30 +216,6 @@ TEST_CASE("An `export`ed name still resolves alongside a colliding internal one"
         {helpers::mock_file{"exp.gh", EXPORTER, "exp"}})};
     CHECK(exit_code == 112);
 }
-
-namespace {
-
-constexpr std::string_view CASES_A{R"(
-    pub const cases = [_][4]u32{
-        [_]u32{ 1, 2, 3, 4 },
-        [_]u32{ 5, 6, 7, 8 },
-    };
-    pub const Point = struct { pub x: i32, pub y: i32 };
-    pub const origin: Point = .{ .x = 1, .y = 2 };
-    pub const limit: i32 = 3;
-)"};
-
-constexpr std::string_view CASES_B{R"(
-    pub const cases = [_][3]u32{
-        [_]u32{ 10, 20, 30 },
-        [_]u32{ 40, 50, 60 },
-    };
-    pub const Point = struct { pub x: i32, pub y: i32 };
-    pub const origin: Point = .{ .x = 30, .y = 40 };
-    pub const limit: i32 = 9;
-)"};
-
-} // namespace
 
 TEST_CASE("Same-named `const` aggregates in two modules keep their own storage") {
     const auto exit_code{helpers::compile_and_run(

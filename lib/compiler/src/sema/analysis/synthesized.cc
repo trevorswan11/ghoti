@@ -174,7 +174,7 @@ auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
     const auto lhs_n{comp_.nominal_of(lhs)};
     const auto rhs_n{comp_.nominal_of(rhs)};
     if (!lhs_n || !rhs_n) {
-        return comp_.unsupported(u_, src, "a merge of an enum UIR didn't declare");
+        return comp_.unsupported(u_, src, "a merge of an enum this analysis didn't declare");
     }
 
     // The left enum keeps its values, so widening from it changes no bits
@@ -253,7 +253,7 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
     const auto from_n{comp_.nominal_of(from)};
     const auto to_n{comp_.nominal_of(target)};
     if (!from_n || !to_n) {
-        return comp_.unsupported(u_, src, "a widening of an enum UIR didn't declare");
+        return comp_.unsupported(u_, src, "a widening of an enum this analysis didn't declare");
     }
 
     // Each tag whose value moved, from its old value to its new one

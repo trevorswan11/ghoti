@@ -31,18 +31,18 @@ namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
     return helpers::check_program(loader, "main.gh");
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
 
 } // namespace
 
-TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it directly", "[uir]") {
+TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it directly") {
     const auto outcome{built_source(R"(
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         const inc = fn(x: i32): i32 { return x + 1; };
@@ -58,7 +58,7 @@ TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it dir
     CHECK(outcome.built);
 }
 
-TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`", "[uir]") {
+TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`") {
     const auto outcome{built_source(R"(
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         pub const main = fn(): i32 {
@@ -78,7 +78,7 @@ TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`", "[uir
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A local function captures only `const`s and is called by its own name", "[uir]") {
+TEST_CASE("A local function captures only `const`s and is called by its own name") {
     const auto outcome{built_source(R"(
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         pub const main = fn(): i32 {
@@ -94,8 +94,7 @@ TEST_CASE("A local function captures only `const`s and is called by its own name
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A capturing generic local function takes its environment and recurses by name",
-          "[uir]") {
+TEST_CASE("A capturing generic local function takes its environment and recurses by name") {
     const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let off: i32 = 1;
@@ -111,7 +110,7 @@ TEST_CASE("A capturing generic local function takes its environment and recurses
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A local generic of each generic instance is its own", "[uir]") {
+TEST_CASE("A local generic of each generic instance is its own") {
     const auto outcome{built_source(R"(
         const outer = fn(comptime T: type, base: T): T {
             let f = fn(x: auto): T { return base + @as(T, @intCast(x)); };
@@ -125,7 +124,7 @@ TEST_CASE("A local generic of each generic instance is its own", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("`@fnCtx()` is the closure itself and `.thunk` its body", "[uir]") {
+TEST_CASE("`@fnCtx()` is the closure itself and `.thunk` its body") {
     const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let mut calls: i32 = 0;
@@ -144,7 +143,7 @@ TEST_CASE("`@fnCtx()` is the closure itself and `.thunk` its body", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself", "[uir]") {
+TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself") {
     const auto outcome{built_source(R"(
         const apply = fn(func: ^fn(x: i32): i32, val: i32): i32 { return func(val); };
         const double_it = fn(x: i32): i32 { return x * 2; };
@@ -162,8 +161,7 @@ TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A function passed to a `comptime` parameter is a copy of it the instance calls",
-          "[uir]") {
+TEST_CASE("A function passed to a `comptime` parameter is a copy of it the instance calls") {
     const auto outcome{built_source(R"(
         const inc = fn(x: i32): i32 { return x + 1; };
         const apply = fn(comptime f: fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
@@ -176,7 +174,7 @@ TEST_CASE("A function passed to a `comptime` parameter is a copy of it the insta
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A generic function is a value of its own type", "[uir]") {
+TEST_CASE("A generic function is a value of its own type") {
     const auto outcome{built_source(R"(
         const apply = fn(g: auto, v: i32): i32 { return g(v); };
         const twice = fn(x: auto): @TypeOf(x) { return x * 2; };
@@ -187,8 +185,8 @@ TEST_CASE("A generic function is a value of its own type", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A closure at compile time writes the memory it borrows", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A closure at compile time writes the memory it borrows") {
+    const auto run{helpers::analyze_accepted(R"(
         const sum_with = fn(n: i32, bias: i32): i32 {
             let mut s: i32 = 0;
             let add = fn(x: i32): void { s += x + bias; };
@@ -201,7 +199,7 @@ TEST_CASE("A closure at compile time writes the memory it borrows", "[uir]") {
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 6"));
 }
 
-TEST_CASE("`@call` modifiers mark the call or run it at compile time", "[uir]") {
+TEST_CASE("`@call` modifiers mark the call or run it at compile time") {
     const auto outcome{built_source(R"(
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         const square = fn(x: i32): i32 { return x * x; };
@@ -220,7 +218,7 @@ TEST_CASE("`@call` modifiers mark the call or run it at compile time", "[uir]") 
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A returned failure runs the errdefers in scope with its residual", "[uir]") {
+TEST_CASE("A returned failure runs the errdefers in scope with its residual") {
     const auto outcome{built_source(R"(
         const Result = fn(comptime T: type, comptime E: type): type {
             return union(enum) { ok: T, err: E };
@@ -257,7 +255,7 @@ TEST_CASE("A returned failure runs the errdefers in scope with its residual", "[
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A function in a constant struct is called through its field", "[uir]") {
+TEST_CASE("A function in a constant struct is called through its field") {
     const auto outcome{built_source(R"(
         const inc = fn(x: i32): i32 { return x + 1; };
         const Config = struct { poly: fn(x: i32): i32, scale: i32 };
@@ -268,7 +266,7 @@ TEST_CASE("A function in a constant struct is called through its field", "[uir]"
     CHECK(builds(outcome));
 
     // The global holds the function itself, which codegen pairs with its trampoline
-    const auto  run{helpers::uir_accepted(R"(
+    const auto  run{helpers::analyze_accepted(R"(
         const inc = fn(x: i32): i32 { return x + 1; };
         const Config = struct { poly: fn(x: i32): i32, scale: i32 };
         const C = Config{ .poly = inc, .scale = 2 };
@@ -287,7 +285,7 @@ TEST_CASE("A function in a constant struct is called through its field", "[uir]"
     CHECK(poly.as<std::string>() == "inc");
 }
 
-TEST_CASE("A call leaving defaulted arguments off goes to the declaration's wrapper", "[uir]") {
+TEST_CASE("A call leaving defaulted arguments off goes to the declaration's wrapper") {
     const auto outcome{built_source(R"(
         const add = fn(a: i32, b: i32 = 2, c: i32 = a + 1): i32 { return a + b + c; };
         const pick = fn(comptime T: type, x: T, y: T = 7): T { return if (x > y) x; else y; };
@@ -297,7 +295,7 @@ TEST_CASE("A call leaving defaulted arguments off goes to the declaration's wrap
     CHECK(outcome.built);
 }
 
-TEST_CASE("A method's defaults reach calls through a value and through its type", "[uir]") {
+TEST_CASE("A method's defaults reach calls through a value and through its type") {
     const auto outcome{built_source(R"(
         const Counter = struct {
             value: i32,
@@ -315,7 +313,7 @@ TEST_CASE("A method's defaults reach calls through a value and through its type"
     CHECK(outcome.built);
 }
 
-TEST_CASE("`^r` of a reference is the address the reference holds", "[uir]") {
+TEST_CASE("`^r` of a reference is the address the reference holds") {
     const auto outcome{built_source(R"(
         const Holder = struct { r: &i32 };
         pub const main = fn(): i32 {
@@ -334,7 +332,7 @@ TEST_CASE("`^r` of a reference is the address the reference holds", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("Generics, closures and references to them become erased `fn`s", "[uir]") {
+TEST_CASE("Generics, closures and references to them become erased `fn`s") {
     const auto outcome{built_source(R"(
         const Op = struct { f: fn(n: i32): i32 };
         const apply = fn(g: fn(n: i32): i32, v: i32): i32 { return g(v); };
@@ -357,7 +355,7 @@ TEST_CASE("Generics, closures and references to them become erased `fn`s", "[uir
     CHECK(builds(outcome));
 }
 
-TEST_CASE("`.name` as a function names the member of the type it returns", "[uir]") {
+TEST_CASE("`.name` as a function names the member of the type it returns") {
     const auto outcome{built_source(R"(
         const T = struct {
             x: i32,
@@ -372,7 +370,7 @@ TEST_CASE("`.name` as a function names the member of the type it returns", "[uir
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds", "[uir]") {
+TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds") {
     const auto outcome{built_source(R"(
         const inc = fn(n: i32): i32 { return n + 1; };
         pub const main = fn(): i32 {
@@ -388,7 +386,7 @@ TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds", "[uir]") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A C-variadic function reads its extra arguments through `va_list` storage", "[uir]") {
+TEST_CASE("A C-variadic function reads its extra arguments through `va_list` storage") {
     const auto outcome{built_source(R"(
         const sum = fn(n: i32, ...): i32 {
             let mut storage: [4]mut usize = undefined;
@@ -405,7 +403,7 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto outside{helpers::uir_rejected(R"(
+    const auto outside{helpers::analyze_rejected(R"(
         pub const f = fn(n: i32): i32 {
             let mut storage: [4]mut usize = undefined;
             @cVaStart(@ptrCast(^mut opaque, ^mut storage));
@@ -416,7 +414,7 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
                Catch::Matchers::ContainsSubstring("can only be used inside a C-variadic"));
 }
 
-TEST_CASE("A function literal a top-level statement discards is still checked", "[uir]") {
+TEST_CASE("A function literal a top-level statement discards is still checked") {
     const auto outcome{built_source(R"(
         const ap = fn(g: auto, v: i32): i32 { return g(v); };
         _ = fn(): i32 {
@@ -428,12 +426,12 @@ TEST_CASE("A function literal a top-level statement discards is still checked", 
     INFO(outcome.detail);
     CHECK(builds(outcome));
 
-    const auto bad{helpers::uir_rejected("_ = fn(): i32 { return true; };")};
+    const auto bad{helpers::analyze_rejected("_ = fn(): i32 { return true; };")};
     CHECK_FALSE(bad.out().diagnostics.empty());
 }
 
-TEST_CASE("A `move fn` run at compile time keeps a copy it writes", "[uir]") {
-    const auto run{helpers::uir_accepted(R"(
+TEST_CASE("A `move fn` run at compile time keeps a copy it writes") {
+    const auto run{helpers::analyze_accepted(R"(
         const run = fn(): i32 {
             let mut c: i32 = 0;
             let bump = move fn(x: i32): i32 { c += x; return c; };
@@ -445,7 +443,7 @@ TEST_CASE("A `move fn` run at compile time keeps a copy it writes", "[uir]") {
     CHECK(run.int_value("moved") == 30);
 }
 
-TEST_CASE("Local functions and interface methods take their defaults", "[uir]") {
+TEST_CASE("Local functions and interface methods take their defaults") {
     const auto outcome{built_source(R"(
         const Shape = interface {
             pub const scaled = fn(&self, by: i32 = 2, extra: i32 = 0): i32;
@@ -466,7 +464,7 @@ TEST_CASE("Local functions and interface methods take their defaults", "[uir]") 
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A closure copies the pack it captures, or only its length", "[uir]") {
+TEST_CASE("A closure copies the pack it captures, or only its length") {
     const auto outcome{built_source(R"(
         const outer = fn(rest...): i32 {
             let len = fn(): i32 { return @intCast(rest.len); };
@@ -479,7 +477,7 @@ TEST_CASE("A closure copies the pack it captures, or only its length", "[uir]") 
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A parameter's type may ask an earlier parameter's type", "[uir]") {
+TEST_CASE("A parameter's type may ask an earlier parameter's type") {
     const auto outcome{built_source(R"(
         const a = fn(b: i32, c: ^@TypeOf(b)): i32 { return b + *c; };
         pub const main = fn(): i32 { let x: i32 = 1; return a(2, ^x); };
