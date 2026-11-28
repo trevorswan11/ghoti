@@ -31,6 +31,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
@@ -45,7 +46,6 @@
 #include "support/float128.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"
-#include "compiler/sema/analysis/result.hh"
 
 namespace ghoti::sema::analysis {
 

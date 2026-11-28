@@ -1,0 +1,358 @@
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <gsl/pointers>
+#include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "compiler/ast/statement.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
+#include "helpers/astgen.hh"
+#include "helpers/common.hh"
+#include "helpers/sema.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+using helpers::mock_file;
+using sema::error;
+
+auto check_lowering(std::string_view input, std::vector<sema::diagnostic> expected) -> void {
+    helpers::check_astgen_against(input, {}, expected);
+}
+
+auto check_lowers(std::string_view input) -> void { check_lowering(input, {}); }
+
+} // namespace
+
+TEST_CASE("A local may not take a name a later module declaration takes") {
+    check_lowering("const f = fn(): i32 { let later = 2; return later; };\nconst later = 5;",
+                   {{"Attempt to shadow identifier 'later'; previous declaration here: 2:7",
+                     error::SHADOWING_DECLARATION,
+                     std::pair{0UZ, 26UZ}}});
+}
+
+TEST_CASE("An inner local may reuse a name its enclosing block declares further on") {
+    check_lowers("const f = fn(): i32 { { let x = 1; _ = x; } let x = 2; return x; };");
+}
+
+TEST_CASE("A loop capture may reuse a name its function declares further on") {
+    check_lowers(
+        "const f = fn(n: usize): usize { for (0..n) |i| { _ = i; } let mut i = n; return i; };");
+}
+
+TEST_CASE("An errdefer copied onto a later exit doesn't shadow what that exit declares") {
+    check_lowers(R"(
+        const f = fn(x: auto): @TypeOf(x) {
+            errdefer |e| { _ = e; }
+            if (x) |v| { _ = v; } else |e| { _ = e; return x; }
+            return x;
+        };
+    )");
+}
+
+TEST_CASE("An errdefer capture still may not shadow an earlier name") {
+    check_lowering(
+        "const f = fn(x: auto): @TypeOf(x) { let e = 1; _ = e; errdefer |e| {} return x; };",
+        {{"Attempt to shadow identifier 'e'; previous declaration here: 1:41",
+          error::SHADOWING_DECLARATION,
+          std::pair{0UZ, 64UZ}}});
+}
+
+TEST_CASE("An inner local may not take a name its enclosing block already declares") {
+    check_lowering("const f = fn(): i32 { let x = 2; { let x = 1; _ = x; } return x; };",
+                   {{"Attempt to shadow identifier 'x'; previous declaration here: 1:27",
+                     error::SHADOWING_DECLARATION,
+                     std::pair{0UZ, 39UZ}}});
+}
+
+TEST_CASE("A member declared after a local of the same name is still shadowed") {
+    check_lowering(
+        "const S = struct { pub const f = fn(): i32 { let k = 1; return k; }; pub const k = 3; };",
+        {{"Attempt to shadow identifier 'k'; previous declaration here: 1:80",
+          error::SHADOWING_DECLARATION,
+          std::pair{0UZ, 49UZ}}});
+}
+
+TEST_CASE("A shadowing local still binds, so its uses report nothing more") {
+    check_lowering("const x = 1;\nconst f = fn(): i32 { let x = 2; return x + x; };",
+                   {{"Attempt to shadow identifier 'x'; previous declaration here: 1:7",
+                     error::SHADOWING_DECLARATION,
+                     std::pair{1UZ, 26UZ}}});
+}
+
+TEST_CASE("The prelude's module name can't be shadowed") {
+    check_lowering("const f = fn(): void { let builtin = 1; _ = builtin; };",
+                   {{"Attempt to shadow identifier 'builtin', which the prelude declares",
+                     error::SHADOWING_DECLARATION,
+                     std::pair{0UZ, 27UZ}}});
+}
+
+TEST_CASE("Members may reuse an outer name but not their own type's") {
+    check_lowers("const k = 1;\nconst S = struct { pub const k = 2; };");
+    check_lowering("const S = struct { pub const S = 2; };",
+                   {{"Attempt to shadow identifier 'S'; previous declaration here: 1:7",
+                     error::SHADOWING_DECLARATION,
+                     std::pair{0UZ, 29UZ}}});
+}
+
+TEST_CASE("A bodyless signature's parameter names bind nothing a body reads") {
+    const std::vector<mock_file> imports{{.path = "spec.gh", .source = "pub const v = 1;"}};
+    helpers::check_astgen_against("import \"spec.gh\" as spec;\nconst I = interface { const f = "
+                                  "fn(&self, spec: u8): void; };",
+                                  imports,
+                                  std::vector<sema::diagnostic>{});
+}
+
+TEST_CASE("A local used before its declaration is an error") {
+    check_lowering("const f = fn(): i32 { let a = b; let b = 1; return a; };",
+                   {{"'b' is used before its declaration",
+                     error::ILLEGAL_FIELD_ORDER_DEPENDENCY,
+                     std::pair{0UZ, 30UZ}}});
+}
+
+TEST_CASE("A local const function calling a later one is used before its declaration") {
+    // The old pipeline crashes on this
+    check_lowering("pub const main = fn(): i32 {\n"
+                   "    const f = fn(): i32 { return g(); };\n"
+                   "    const g = fn(): i32 { return 3; };\n"
+                   "    return f();\n"
+                   "};",
+                   {{"'g' is used before its declaration",
+                     error::ILLEGAL_FIELD_ORDER_DEPENDENCY,
+                     std::pair{1UZ, 33UZ}}});
+}
+
+TEST_CASE("Module scope is order independent") {
+    check_lowers("const a = b + 1;\nconst b = 2;\nconst f = fn(): i32 { return g(); };\n"
+                 "const g = fn(): i32 { return a; };");
+}
+
+TEST_CASE("An undeclared name is reported where it is used") {
+    check_lowering("const f = fn(): i32 { return missing; };",
+                   {{"Use of undeclared identifier 'missing'",
+                     error::UNDECLARED_IDENTIFIER,
+                     std::pair{0UZ, 29UZ}}});
+}
+
+TEST_CASE("A field named bare inside a method is reached through an instance") {
+    check_lowering("const P = struct { x: i32, pub const get = fn(self): i32 { return x; }; };",
+                   {{"'x' is a field; access it through an instance, e.g. `self.x`",
+                     error::UNDECLARED_IDENTIFIER,
+                     std::pair{0UZ, 66UZ}}});
+}
+
+TEST_CASE("A missing import is a load error at its path") {
+    check_lowering("import \"nowhere.gh\" as nowhere;",
+                   {{"Could not find path 'nowhere.gh' in virtual file system",
+                     error::MODULE_LOAD_ERROR,
+                     std::pair{0UZ, 7UZ}}});
+}
+
+TEST_CASE("An import inside a test is visible only there") {
+    const std::vector<mock_file> imports{{.path = "lib.gh", .source = "pub const v = 1;"}};
+    helpers::check_astgen_against(
+        "test { import \"lib.gh\" as lib; _ = lib.v; }\nconst f = fn(): i32 { return lib.v; };",
+        imports,
+        std::vector<sema::diagnostic>{{"Use of undeclared identifier 'lib'",
+                                       error::UNDECLARED_IDENTIFIER,
+                                       std::pair{1UZ, 29UZ}}});
+}
+
+TEST_CASE("A labeled jump needs a label that encloses it") {
+    check_lowering("const f = fn(): void { loop { break :nowhere; } };",
+                   {{"Labeled break statements must be used with a known label",
+                     error::ILLEGAL_CONTROL_FLOW,
+                     std::pair{0UZ, 37UZ}}});
+    check_lowering("const f = fn(): void { blk: { continue :blk; } };",
+                   {{"Labeled continue statements must be used with a known label",
+                     error::ILLEGAL_CONTROL_FLOW,
+                     std::pair{0UZ, 40UZ}}});
+}
+
+TEST_CASE("A jump may not leave a defer body") {
+    check_lowering("const f = fn(): void { loop { defer { break; } } };",
+                   {{"cannot 'break' from inside a 'defer' body",
+                     error::DEFER_BODY_JUMP,
+                     std::pair{0UZ, 38UZ}}});
+    check_lowering("const f = fn(): i32 { defer { return 1; } return 0; };",
+                   {{"cannot 'return' from inside a 'defer' body",
+                     error::DEFER_BODY_JUMP,
+                     std::pair{0UZ, 30UZ}}});
+    check_lowers("const f = fn(): void { defer { loop { break; } } };");
+}
+
+TEST_CASE("A `?` in a defer body is rejected without copying the defer into itself") {
+    check_lowering("const f = fn(x: i32): void { defer { _ = x?; } };",
+                   {{"cannot use '?' operator inside a 'defer' body",
+                     error::DEFER_BODY_JUMP,
+                     std::pair{0UZ, 41UZ}}});
+}
+
+namespace {
+
+[[nodiscard]] auto expected_diag(usize col) -> sema::diagnostic {
+    return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
+            sema::error::SHADOWING_DECLARATION,
+            std::pair{0UZ, col}};
+}
+
+} // namespace
+
+TEST_CASE("If expression inner shadowing") {
+    helpers::expect_diagnostics("const a = if (b) { let mut a: i32 = undefined; }; const b = true;",
+                                expected_diag(27));
+    helpers::expect_diagnostics(
+        "const a = if (b) { let mut c: i32 = undefined; } else { let mut a: i32 = undefined; }; "
+        "const b = true;",
+        expected_diag(64));
+}
+
+TEST_CASE("Match shadowing assignee") {
+    helpers::expect_diagnostics("const a = match (c) { b => |a| b, }; const b = 1; const c = 2;",
+                                expected_diag(28));
+    helpers::expect_diagnostics(
+        "const a = match (c) { b => { let mut a: i32 = undefined; } }; const b = 1; const c = 2;",
+        expected_diag(37));
+    helpers::expect_diagnostics(
+        "const a = match (b) { c => d, _ => { let mut a: i32 = undefined; } }; const b = 1; "
+        "const c = 2; const d = 3;",
+        expected_diag(45));
+}
+
+TEST_CASE("Match dispatch shadowing") {
+    helpers::expect_diagnostics(
+        "const a = match (e) { b => |c| { let mut c: i32 = undefined; } }; const b = 1; const e = "
+        "2;",
+        sema::diagnostic{"Attempt to shadow identifier 'c'; previous declaration here: 1:29",
+                         sema::error::SHADOWING_DECLARATION,
+                         std::pair{0UZ, 41UZ}});
+}
+
+namespace {
+
+// The first error code analyzing `src` reports, if any
+[[nodiscard]] auto first_collect_error(std::string_view src) -> stdx::option<sema::error> {
+    const auto found{helpers::analysis_diagnostics(src)};
+    if (found.errors.empty()) { return stdx::none; }
+    return found.errors[0].get_error();
+}
+
+} // namespace
+
+TEST_CASE("Control-flow constructs are rejected as bare top-level statements") {
+    CHECK(first_collect_error("if (true) { let a = 1; };") ==
+          sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+    CHECK(first_collect_error("if comptime (true) { let a = 1; } else { let b = 2; };") ==
+          sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+    CHECK(first_collect_error("match (1) { _ => 0 };") == sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+    CHECK(first_collect_error("while (true) { };") == sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+    CHECK(first_collect_error("for (0..3) |_| { };") == sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+    CHECK(first_collect_error("loop { };") == sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+    CHECK(first_collect_error("blk: { break :blk 1; };") ==
+          sema::error::ILLEGAL_TOP_LEVEL_STATEMENT);
+}
+
+TEST_CASE("Binding control flow with a top-level `const` is still allowed") {
+    CHECK_FALSE(first_collect_error("const a = if (true) 1 else 2;"));
+    CHECK_FALSE(first_collect_error("const a = if comptime (true) 1 else 2;"));
+    CHECK_FALSE(first_collect_error("const a = match (1) { 1 => 10, _ => 20 };"));
+    CHECK_FALSE(first_collect_error("const a = blk: { break :blk 7; };"));
+    CHECK_FALSE(
+        first_collect_error("const go = fn(): void {}; @export(go, .{ .name = \"main\" });"));
+}
+
+TEST_CASE("Comptime function declaration") {
+    helpers::expect_lowers("pub const work = fn(): i32 { return 1; };");
+}
+
+TEST_CASE("Defer statements respect identifier collection rules") {
+    helpers::expect_diagnostics(
+        "pub const main = fn(args: [][:0]u8): i32 { defer { let mut main: i32 = undefined; } };",
+        sema::diagnostic{"Attempt to shadow identifier 'main'; previous declaration here: 1:11",
+                         sema::error::SHADOWING_DECLARATION,
+                         std::pair{0UZ, 59UZ}});
+}
+
+TEST_CASE("Function basic param redeclaration") {
+    helpers::expect_diagnostics(
+        "const f = fn(f: bool): void {};",
+        sema::diagnostic{"Attempt to shadow identifier 'f'; previous declaration here: 1:7",
+                         sema::error::SHADOWING_DECLARATION,
+                         std::pair{0UZ, 13UZ}});
+}
+
+TEST_CASE("Module-scope-only modifiers are rejected on a function-local declaration") {
+    helpers::expect_diagnostics(
+        "const f = fn(): void { pub let x = 5; };",
+        sema::diagnostic{"Modifier 'pub' cannot be used on a declaration local to a function",
+                         sema::error::ILLEGAL_LOCAL_DECL_MODIFIER,
+                         std::pair{0UZ, 23UZ}});
+
+    helpers::expect_diagnostics(
+        "const f = fn(): void { weak extern let g: i32; };",
+        sema::diagnostic{
+            "Modifiers 'extern', 'weak' cannot be used on a declaration local to a function",
+            sema::error::ILLEGAL_LOCAL_DECL_MODIFIER,
+            std::pair{0UZ, 23UZ}});
+}
+
+TEST_CASE("Aggregate static members keep their visibility modifier inside a type constructor") {
+    helpers::expect_lowers(R"(
+        const Make = fn(): type {
+            return struct {
+                item: i32,
+                pub const of = fn(v: i32): @This() { return .{ .item = v }; };
+            };
+        };
+)");
+}
+
+TEST_CASE("Function self param redeclaration") {
+    helpers::expect_diagnostics(
+        "const f = fn(f): void {};",
+        sema::diagnostic{"Attempt to shadow identifier 'f'; previous declaration here: 1:7",
+                         sema::error::SHADOWING_DECLARATION,
+                         std::pair{0UZ, 13UZ}});
+}
+
+TEST_CASE("Function local param redeclaration") {
+    helpers::expect_diagnostics(
+        "const f = fn(a, a: bool): void {};",
+        sema::diagnostic{"Redeclaration of symbol 'a'; previous declaration here: 1:14",
+                         sema::error::IDENTIFIER_REDECLARATION,
+                         std::pair{0UZ, 16UZ}});
+}
+
+TEST_CASE("Function block shadowing") {
+    helpers::expect_diagnostics(
+        "const f = fn(): void { let mut f = 3; };",
+        sema::diagnostic{"Attempt to shadow identifier 'f'; previous declaration here: 1:7",
+                         sema::error::SHADOWING_DECLARATION,
+                         std::pair{0UZ, 31UZ}});
+}
+
+TEST_CASE("Shadowing member/field declarations") {
+    const auto expected_diag = [](usize col) -> sema::diagnostic {
+        return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
+                sema::error::SHADOWING_DECLARATION,
+                std::pair{0UZ, col}};
+    };
+
+    helpers::expect_diagnostics("const a = struct { let mut a = 2; };", expected_diag(27));
+    helpers::expect_diagnostics("const a = struct { a: i32, let mut b = 2; };", expected_diag(19));
+    helpers::expect_diagnostics("const a = enum {a};", expected_diag(16));
+    helpers::expect_diagnostics("const a = enum {b const a = 2; };", expected_diag(24));
+    helpers::expect_diagnostics("const a = union(enum) { a: i32 };", expected_diag(24));
+    helpers::expect_diagnostics("const a = union(enum) { b: i32 const a = 2; };",
+                                expected_diag(37));
+}
+
+} // namespace ghoti::tests

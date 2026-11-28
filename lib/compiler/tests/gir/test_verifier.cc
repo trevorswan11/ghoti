@@ -12,7 +12,7 @@
 #include "compiler/gir/segment.hh"
 #include "compiler/gir/verifier.hh"
 
-#include "helpers/uir_sema.hh"
+#include "helpers/analysis.hh"
 
 namespace ghoti::tests {
 

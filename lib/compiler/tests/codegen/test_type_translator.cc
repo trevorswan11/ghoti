@@ -12,7 +12,7 @@
 
 #include "compiler/codegen/type_translator.hh"
 #include "compiler/sema/type.hh"
-#include "helpers/uir_run.hh"
+#include "helpers/analysis_run.hh"
 
 namespace ghoti::tests {
 

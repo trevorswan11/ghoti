@@ -32,8 +32,8 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/error.hh"
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
-#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests::helpers {
 
