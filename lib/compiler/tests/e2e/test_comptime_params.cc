@@ -224,7 +224,7 @@ TEST_CASE("comptime parameter: @compileError fires only for the offending instan
 }
 
 TEST_CASE("comptime parameter: a `type` parameter must be written `comptime`") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         "const zero = fn(t: type): t { return 0; };",
         sema::diagnostic{"A parameter of type 'type' must be written 'comptime t: type'",
                          sema::error::TYPE_PARAM_NOT_COMPTIME,

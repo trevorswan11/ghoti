@@ -10,6 +10,10 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <gsl/span>
+#include <magic_enum/magic_enum.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -29,16 +33,6 @@
 #include "helpers/common.hh"
 
 namespace ghoti::tests::helpers {
-
-auto test_common_decl_collection(const sema::symbol_table_registry& registry,
-                                 const mod::module_t&               module,
-                                 usize                              idx,
-                                 std::string_view                   name) -> void {
-    const auto& symbol{UNWRAP(registry.get_from_opt(idx, name))};
-    const auto& node{UNWRAP(symbol.get_data().as_opt<sema::symbols::node_t>())};
-    CHECK_FALSE(symbol.is_public(module));
-    CHECK(node.is<ast::decl_stmt>());
-}
 
 sema_test_context::sema_test_context(const std::vector<mock_file>&  imports,
                                      const std::filesystem::path&   root_path,
@@ -66,128 +60,13 @@ sema_test_context::sema_test_context(const std::vector<mock_file>&  imports,
     }
 }
 
-sema_test_context::~sema_test_context() {
-#ifdef GHOTI_TEST_SEMA_UIR
-    check_lowers_through_astgen(*this);
-#endif
-}
-
-auto sema_test_context::verify_registry_resolved() -> void {
-    for (usize i{0}; const auto& table : analyzer.get_registry()) {
-        for (const auto& [name, proxy] : table) {
-            CHECK(proxy.symbol.get_status() == sema::symbol_status::RESOLVED);
-            if (proxy.symbol.get_status() != sema::symbol_status::RESOLVED) {
-                FAIL(name << " was not resolved in table idx " << i);
-            }
-        }
-        i++;
-    }
-}
-
-auto sema_test_context::test_common_decl_collection(usize idx, std::string_view name) -> void {
-    const auto& registry{analyzer.get_registry()};
-    helpers::test_common_decl_collection(registry, root_mod, idx, name);
-}
-
-auto sema_test_context::check_poisoned(const sema::symbol& sym) -> void {
-    CHECK(sym.get_kind_opt() == sema::symbol_kind::POISONED);
-    CHECK(sym.get_status() == sema::symbol_status::RESOLVED);
-}
-
-auto sema_test_context::check_poisoned(const sema::type& type) -> void {
-    CHECK(type.is_poison());
-    CHECK(type == get_type(sema::type_kind::POISON));
-    CHECK(type.get_data().as_opt<sema::types::poison>());
-}
-
-auto sema_test_context::check_poisoned(const sema::symbol& sym, const sema::type& type) -> void {
-    check_poisoned(sym);
-    check_poisoned(type);
-}
-
-auto sema_test_context::get_string_literal_size(ast::expr_handle             handle,
-                                                stdx::option<mod::module_t&> enclosing_mod)
-    -> usize {
-    const auto& module{enclosing_mod.value_or(root_mod)};
-    const auto& str_expr{UNWRAP(module.ast.get_as_opt<ast::string_expr>(handle))};
-    return str_expr.value.size();
-}
-
-auto collect(std::string_view input, const std::vector<mock_file>& imports, bool testing)
-    -> ctx_idx_pair {
-    auto ctx{stdx::make_box<sema_test_context>(imports, TEST_FILENAME, input)};
-    check_errors<syntax::diagnostics>(ctx->root_mod);
-    ctx->analyzer.set_testing(testing);
-    ctx->analyzer.collect_symbols(ctx->root_mod);
-    usize idx{UNWRAP(ctx->root_mod.root_table_idx)};
-    return {std::move(ctx), idx};
-}
-
-auto collect_and_check(std::string_view input, const std::vector<mock_file>& imports)
-    -> ctx_idx_pair {
-    auto [ctx, idx]{collect(input, imports)};
-    check_errors<sema::diagnostics>(ctx->root_mod);
-    return {std::move(ctx), idx};
-}
-
-auto resolve(std::string_view input, const std::vector<mock_file>& imports, bool testing)
-    -> ctx_idx_pair {
-    auto [ctx, idx]{collect(input, imports, testing)};
-    ctx->analyzer.resolve_types(ctx->root_mod);
-    return {std::move(ctx), idx};
-}
-
-auto resolve_and_check(std::string_view input, const std::vector<mock_file>& imports)
-    -> ctx_idx_pair {
-    auto [ctx, idx]{resolve(input, imports)};
-    check_errors<sema::diagnostics>(ctx->root_mod);
-    ctx->verify_registry_resolved();
-
-    return {std::move(ctx), idx};
-}
-
-auto resolve_for_target(std::string_view input, std::string_view target_triple) -> ctx_idx_pair {
-    auto ctx{stdx::make_box<sema_test_context>(
-        std::vector<mock_file>{}, TEST_FILENAME, input, std::cerr, target_triple)};
-    check_errors<syntax::diagnostics>(ctx->root_mod);
-    ctx->analyzer.collect_symbols(ctx->root_mod);
-    ctx->analyzer.resolve_types(ctx->root_mod);
-    const usize idx{UNWRAP(ctx->root_mod.root_table_idx)};
-    return {std::move(ctx), idx};
-}
-
-auto type_check_for_target(std::string_view input, std::string_view target_triple) -> ctx_idx_pair {
-    auto [ctx, idx]{resolve_for_target(input, target_triple)};
-    if (!ctx->root_mod.is_poisoned()) {
-        auto gir_mod{ctx->analyzer.emit_gir(ctx->root_mod)};
-        if (!ctx->root_mod.is_poisoned()) { ctx->analyzer.check_types(gir_mod, ctx->root_mod); }
-    }
-    return {std::move(ctx), idx};
-}
-
-auto type_check(std::string_view input, const std::vector<mock_file>& imports, bool testing)
-    -> ctx_idx_pair {
-    auto [ctx, idx]{resolve(input, imports, testing)};
-    if (!ctx->root_mod.is_poisoned()) {
-        auto gir_mod{ctx->analyzer.emit_gir(ctx->root_mod)};
-        if (!ctx->root_mod.is_poisoned()) { ctx->analyzer.check_types(gir_mod, ctx->root_mod); }
-    }
-    return {std::move(ctx), idx};
-}
-
-auto type_check_and_verify(std::string_view              input,
-                           const std::vector<mock_file>& imports,
-                           bool                          testing) -> ctx_idx_pair {
-    auto [ctx, idx]{type_check(input, imports, testing)};
-    check_errors<sema::diagnostics>(ctx->root_mod);
-    return {std::move(ctx), idx};
-}
-
 auto analysis_diagnostics(std::string_view               source,
                           const std::vector<mock_file>&  imports,
-                          stdx::option<std::string_view> target_triple) -> program_diagnostics {
+                          stdx::option<std::string_view> target_triple,
+                          bool                           testing) -> program_diagnostics {
     constexpr std::string_view ROOT{TEST_FILENAME};
-    mod::memory_loader         loader;
+    auto                       owned{stdx::make_box<mod::memory_loader>()};
+    auto&                      loader{*owned};
     loader.add(ROOT, std::string{source});
     std::vector<std::pair<std::string, std::filesystem::path>> libraries;
     for (const auto& mock : imports) {
@@ -195,9 +74,71 @@ auto analysis_diagnostics(std::string_view               source,
         if (mock.name) { libraries.emplace_back(std::string{*mock.name}, mock.path); }
     }
 
-    pipeline_settings settings{.testing = true};
+    pipeline_settings settings{.testing = testing};
     if (target_triple) { settings.target_opts.triple_str = std::string{*target_triple}; }
-    return uir_diagnostics(loader, ROOT, settings, libraries);
+    auto out{uir_diagnostics(loader, ROOT, settings, libraries)};
+    out.loader.emplace(std::move(owned));
+    return out;
+}
+
+auto program(std::string_view               input,
+             const std::vector<mock_file>&  imports,
+             stdx::option<std::string_view> target_triple) -> stdx::box<sema_test_context> {
+    auto ctx{
+        stdx::make_box<sema_test_context>(imports, TEST_FILENAME, input, std::cerr, target_triple)};
+    check_errors<syntax::diagnostics>(ctx->root_mod);
+    return ctx;
+}
+
+auto expect_accepted(std::string_view               input,
+                     const std::vector<mock_file>&  imports,
+                     stdx::option<std::string_view> target_triple,
+                     bool                           testing) -> void {
+    const auto found{analysis_diagnostics(input, imports, target_triple, testing)};
+    if (!found.errors.empty()) {
+        fmt::println("accepted source {}\nrejected with {}", input, found.errors);
+    }
+    CHECK(found.errors.empty());
+}
+
+auto checked_program(std::string_view               input,
+                     const std::vector<mock_file>&  imports,
+                     stdx::option<std::string_view> target_triple,
+                     bool                           testing) -> stdx::box<sema_test_context> {
+    auto ctx{program(input, imports, target_triple)};
+    expect_accepted(input, imports, target_triple, testing);
+    return ctx;
+}
+
+auto expect_diagnostics_in(std::string_view                  source,
+                           const std::vector<mock_file>&     imports,
+                           gsl::span<const sema::diagnostic> expected,
+                           stdx::option<std::string_view>    target_triple) -> void {
+    const auto found{analysis_diagnostics(source, imports, target_triple)};
+    const auto same{[](const sema::diagnostic& a, const sema::diagnostic& b) {
+        return a.get_error() == b.get_error() && a.get_message() == b.get_message();
+    }};
+    const bool all_found{std::ranges::all_of(expected, [&](const sema::diagnostic& want) {
+        return std::ranges::any_of(found.errors, [&](const auto& got) { return same(got, want); });
+    })};
+    if (!all_found || found.errors.size() != expected.size()) {
+        const auto codes{[](gsl::span<const sema::diagnostic> diags) {
+            std::vector<std::string> named;
+            for (const auto& d : diags) {
+                named.emplace_back(fmt::format(
+                    "{}|{}", magic_enum::enum_name(d.get_error()), d.get_message().value_or("")));
+            }
+            return named;
+        }};
+        fmt::println("source {}\nexpected {}\nfound {}\nexpected codes {}\nfound codes {}",
+                     source,
+                     expected,
+                     found.errors,
+                     fmt::join(codes(expected), "\x1f"),
+                     fmt::join(codes(found.errors), "\x1f"));
+    }
+    CHECK(all_found);
+    CHECK(found.errors.size() == expected.size());
 }
 
 auto expect_compile_error(std::string_view source) -> ctx_idx_pair {
@@ -209,90 +150,11 @@ auto expect_compile_error(std::string_view source) -> ctx_idx_pair {
     return {std::move(ctx), 0};
 }
 
-auto find_nested_fn(const mod::module_t&      module,
-                    const ast::function_expr& outer,
-                    std::string_view          name) -> ast::node_id {
-    const auto& block{module.ast.get_as<ast::block_stmt>(UNWRAP(outer.body))};
-    for (const auto& stmt : block) {
-        if (const auto decl{module.ast.get_as_opt<ast::decl_stmt>(stmt)}) {
-            const auto& ident{module.ast.get_as<ast::identifier_expr>(decl->name)};
-            if (ident.name == name && decl->value) { return *decl->value; }
-        }
-    }
-    FAIL("Could not find nested function named '" << name << "'");
-}
-
 auto run_cfg(std::string_view input, const std::vector<mock_file>& imports) -> cfg_outcome {
-    auto [ctx, idx]{helpers::collect(input, imports)};
-
     cfg_outcome out;
-    if (const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()}) {
-        for (const auto& diag : *diags) {
-            out.codes.emplace_back(diag.get_error());
-            out.messages.emplace_back(diag.get_message().value_or(""));
-        }
-    }
-    return out;
-}
-
-auto selected(std::string_view input, std::string_view name) -> bool {
-    auto [ctx, idx]{helpers::collect(input)};
-
-    const auto& ast{ctx->root_mod.ast};
-    // An unexpanded `@cfg` group means selection never ran
-    if (std::ranges::any_of(ast, [&](ast::node_id root) { return root.is<ast::cfg_stmt>(); })) {
-        return false;
-    }
-    return ast.find_top_level_decl(name).has_value();
-}
-
-namespace {
-
-// The value of the top-level `name = ...` when it is a `Data` literal
-template <typename Data>
-auto top_level_value(const ast::AST& ast, std::string_view name) -> stdx::option<const Data&> {
-    const auto decl{ast.find_top_level_decl(name)};
-    if (!decl || !decl->value) { return stdx::none; }
-    return ast.get_as_opt<Data>(*decl->value);
-}
-
-template <typename Range, typename Proj>
-auto names_of(const ast::AST& ast, const Range& items, Proj proj) -> std::vector<std::string> {
-    std::vector<std::string> out;
-    for (const auto& item : items) {
-        out.emplace_back(ast.get_as<ast::identifier_expr>(proj(item)).name);
-    }
-    return out;
-}
-
-} // namespace
-
-auto struct_fields(std::string_view input, std::string_view name) -> std::vector<std::string> {
-    auto [ctx, idx]{helpers::collect(input)};
-    const auto& ast{ctx->root_mod.ast};
-    const auto  se{top_level_value<ast::struct_expr>(ast, name)};
-    if (!se) { return {}; }
-    return names_of(ast, se->fields, [](const auto& field) { return field.name; });
-}
-
-auto enum_variants(std::string_view input, std::string_view name) -> std::vector<std::string> {
-    auto [ctx, idx]{helpers::collect(input)};
-    const auto& ast{ctx->root_mod.ast};
-    const auto  ee{top_level_value<ast::enum_expr>(ast, name)};
-    if (!ee) { return {}; }
-    return names_of(ast, ee->enumerations, [](const auto& variant) { return variant.name; });
-}
-
-auto struct_members(std::string_view input, std::string_view name) -> std::vector<std::string> {
-    auto [ctx, idx]{helpers::collect(input)};
-    const auto& ast{ctx->root_mod.ast};
-    const auto  se{top_level_value<ast::struct_expr>(ast, name)};
-    if (!se) { return {}; }
-    std::vector<std::string> out;
-    for (const auto& member : se->members) {
-        if (const auto md{ast.get_as_opt<ast::decl_stmt>(*member)}) {
-            out.emplace_back(ast.get_as<ast::identifier_expr>(md->name).name);
-        }
+    for (const auto& diag : analysis_diagnostics(input, imports).errors) {
+        out.codes.emplace_back(diag.get_error());
+        out.messages.emplace_back(diag.get_message().value_or(""));
     }
     return out;
 }

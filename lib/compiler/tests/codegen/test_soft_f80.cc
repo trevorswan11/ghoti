@@ -12,6 +12,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
+#include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/float128.hh"
@@ -78,16 +79,10 @@ export let mut third: f80 = 1.0 / 3.0;
 [[nodiscard]] auto
 emit_for(std::string_view source, std::string_view triple, codegen::opt_level level, bool assembly)
     -> std::string {
-    auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    auto gir_mod{ctx->analyzer.emit_gir(ctx->root_mod, false)};
-    REQUIRE_FALSE(ctx->root_mod.is_poisoned());
+    auto                             ctx{helpers::program(source, {}, triple)};
     const codegen::target_options    target_opts{.triple_str = std::string{triple}, .level = level};
     const codegen::optimizer_options opt_opts{.level = level};
-    return UNWRAP(assembly ? ctx->analyzer.emit_asm_text(
-                                 gir_mod, target_opts, opt_opts, sema::build_artifact::LIBRARY)
-                           : ctx->analyzer.emit_llvm_ir_text(
-                                 gir_mod, target_opts, opt_opts, sema::build_artifact::LIBRARY));
+    return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, assembly));
 }
 
 } // namespace
@@ -96,8 +91,7 @@ TEST_CASE("f80 is accepted on every target") {
     for (const std::string_view triple :
          {"aarch64-unknown-linux-gnu", "riscv64-unknown-linux-gnu", "wasm32-unknown-unknown"}) {
         INFO(triple);
-        auto [ctx, idx]{helpers::type_check_for_target(operations, triple)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+        helpers::expect_accepted(operations, {}, triple);
     }
 }
 
@@ -249,7 +243,7 @@ TEST_CASE("f80 math off x86 names compiler_rt's routines") {
 }
 
 TEST_CASE("f80 folds at compile time on targets without x87") {
-    auto [ctx, idx]{helpers::type_check_for_target(R"(
+    helpers::expect_accepted(R"(
         const twice = fn(comptime x: f80): f80 { return x + x; };
         comptime {
             const third: f80 = 1.0 / 3.0;
@@ -263,20 +257,19 @@ TEST_CASE("f80 folds at compile time on targets without x87") {
             @assert(@sizeOf(f80) == 16 and @alignOf(f80) == 16);
         }
     )",
-                                                   "aarch64-unknown-linux-gnu")};
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+                             {},
+                             "aarch64-unknown-linux-gnu");
 }
 
 TEST_CASE("f80 has no C ABI off x86") {
-    auto [ctx, idx]{helpers::resolve_for_target("extern const takes_f80: fn(x: f80): void;",
-                                                "aarch64-unknown-linux-gnu")};
-    helpers::check_errors_against<sema::diagnostics>(
-        ctx->root_mod,
+    const std::vector<sema::diagnostic> expected{
         sema::diagnostic{"'fn(f80): void' has no C ABI representation; extern signatures "
                          "accept 8/16/32/64-bit integers, usize/isize, bool, f32, f64, and f80 "
                          "on x86",
                          sema::error::ILLEGAL_REFERENCE_FIELD,
-                         std::pair{0UZ, 24UZ}});
+                         std::pair{0UZ, 24UZ}}};
+    helpers::expect_diagnostics_in(
+        "extern const takes_f80: fn(x: f80): void;", {}, expected, "aarch64-unknown-linux-gnu");
 }
 
 } // namespace ghoti::tests

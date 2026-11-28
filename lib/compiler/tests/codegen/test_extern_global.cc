@@ -14,7 +14,7 @@ namespace ghoti::tests {
 TEST_CASE("Valueless extern global lowers as a declaration") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         extern let mut errno_val: i32;
         pub const main = fn(args: [][:0]u8): void {};
     )")};
@@ -31,7 +31,7 @@ TEST_CASE("Valueless extern global lowers as a declaration") {
 TEST_CASE("Same extern global from root and imported module does not collide") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(
+    auto ctx{helpers::checked_program(
         R"(
             import "libc.gh" as libc;
             extern let mut errno_val: i32;
@@ -50,7 +50,7 @@ TEST_CASE("Same extern global from root and imported module does not collide") {
 TEST_CASE("Global with an initializer stays a definition") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const answer: i32 = 42;
         pub const main = fn(args: [][:0]u8): void {};
     )")};

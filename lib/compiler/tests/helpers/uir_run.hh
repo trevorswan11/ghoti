@@ -82,6 +82,13 @@ class uir_run {
         return run_->analyzer->get_ctx().type_display_name(pool().type_at(index));
     }
 
+    // The type a root declaration names
+    [[nodiscard]] auto type(std::string_view name) const -> sema::type& {
+        const auto index{root_index(name)};
+        REQUIRE(pool().is_type(index));
+        return pool().type_at(index);
+    }
+
     [[nodiscard]] auto gir() const -> std::string {
         REQUIRE(out().succeeded());
         std::ostringstream text;

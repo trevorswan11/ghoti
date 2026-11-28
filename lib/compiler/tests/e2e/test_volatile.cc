@@ -194,7 +194,7 @@ TEST_CASE("volatile qualifies a value, never a pointer, reference, slice, or arr
 
 TEST_CASE("Every access to a volatile array or slice element is volatile") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         let mut ga: [4]mut volatile i32 = .{1, 2, 3, 4};
         let mut gs: []mut volatile i32 = undefined;
         export const f = fn(i: usize): i32 {
@@ -203,8 +203,8 @@ TEST_CASE("Every access to a volatile array or slice element is volatile") {
             return ga[i] + gs[i];
         };
     )")};
-    auto       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
-    const auto ir{helpers::ir_text(*llvm_mod)};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto        ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("store volatile i32 5"));
     CHECK(ir.contains("store volatile i32 6"));
     CHECK_FALSE(ir.contains("store i32 5"));

@@ -76,7 +76,7 @@ TEST_CASE("objects reference only compiler_rt, even after the optimizer forms me
             INFO(triple << (level == codegen::opt_level::O0 ? " -O0" : " -O2"));
             codegen::llvm_scope scope;
             llvm::LLVMContext   context;
-            auto [ctx, idx]{helpers::resolve_and_check(source)};
+            auto                ctx{helpers::checked_program(source)};
 
             tempfile                obj_file{"test_freestanding.o"};
             codegen::target_options target_opts{.triple_str = std::string{triple}, .level = level};

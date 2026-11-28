@@ -109,4 +109,19 @@ TEST_CASE("A statement led by a block-like expression ends at its closing brace"
     )") == 14);
 }
 
+TEST_CASE("A pointer binding indexed in separate loops is read where each loop runs") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut words: [2]mut u32 = undefined;
+            let bytes = @ptrCast(^mut u8, words.ptr);
+            for (0..2) |_| {
+                for (0..8) |k| { bytes[k] = @truncate(u8, k); }
+            }
+            let mut sum: i32 = 0;
+            for (0..8) |k| { sum += @as(i32, bytes[k]); }
+            return sum;
+        };
+    )") == 28);
+}
+
 } // namespace ghoti::tests

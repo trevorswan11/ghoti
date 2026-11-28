@@ -347,7 +347,7 @@ TEST_CASE("`testing` is true only in a test build") {
         test "uses a test-only helper" { @expect(only_in_tests() == 40); }
         test "broken" { let x: i32 = true; }
     )"};
-    helpers::type_check_and_verify(program, {}, false);
+    helpers::expect_accepted(program, {}, stdx::none, false);
     helpers::expect_compile_error(program);
 }
 

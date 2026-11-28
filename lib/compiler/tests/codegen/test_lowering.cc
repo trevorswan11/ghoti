@@ -18,7 +18,7 @@ namespace ghoti::tests {
 TEST_CASE("Arithmetic, Loops and Multi-Function Calls") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const add = fn(a: i64, b: i64): i64 {
             return a + b;
         };
@@ -49,7 +49,7 @@ TEST_CASE("Arithmetic, Loops and Multi-Function Calls") {
 TEST_CASE("Struct Operations and Nested Aggregates") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Vector2 = struct {
             x: f64,
             y: f64,
@@ -76,7 +76,7 @@ TEST_CASE("Struct Operations and Nested Aggregates") {
 TEST_CASE("Array Manipulation, Mutation & Pointers") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const swap = fn(a: ^mut i32, b: ^mut i32): void {
             let tmp: i32 = *a;
             *a = *b;

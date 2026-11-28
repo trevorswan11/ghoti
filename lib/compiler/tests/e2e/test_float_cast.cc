@@ -88,7 +88,7 @@ TEST_CASE("@floatCast sema validation") {
     }
 
     SECTION("The target must be a float type") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(f: f64): void {
                 let a = @floatCast(i32, f);
@@ -100,7 +100,7 @@ TEST_CASE("@floatCast sema validation") {
     }
 
     SECTION("A concrete integer operand points at @floatFromInt") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(n: i32): void {
                 let a = @floatCast(f64, n);
@@ -113,7 +113,7 @@ TEST_CASE("@floatCast sema validation") {
     }
 
     SECTION("A non-numeric operand is rejected") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(b: bool): void {
                 let a = @floatCast(f64, b);
@@ -127,7 +127,7 @@ TEST_CASE("@floatCast sema validation") {
 
 TEST_CASE("@as no longer narrows a float") {
     SECTION("Narrowing a concrete float is rejected in favor of @floatCast") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(f: f64): void {
                 let a = @as(f32, f);
@@ -139,7 +139,7 @@ TEST_CASE("@as no longer narrows a float") {
     }
 
     SECTION("Widening and literal coercion still use @as") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const test_fn = fn(f: f32): void {
                 let a = @as(f64, f);
                 let b = @as(f32, 0.1);

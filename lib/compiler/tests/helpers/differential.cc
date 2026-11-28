@@ -358,13 +358,13 @@ struct run_result {
             return {.missing_builtins = std::move(missing)};
         }
     }
-    auto              ctx_idx{helpers::type_check_and_verify(source)};
+    auto              ctx{helpers::checked_program(source)};
     llvm::LLVMContext context;
     const auto extension{codegen::get_default_output_extension(codegen::output_type::EXECUTABLE)};
     const tempfile exe{
         std::in_place,
         fmt::format("{}{}", tempfile::make_temp_path("diff_run").string(), extension)};
-    const auto emitted{helpers::emit_executable(*ctx_idx.first, context, exe.path)};
+    const auto emitted{helpers::emit_executable(*ctx, context, exe.path)};
     if (!emitted) {
         // Only a link that fails for want of compiler_rt routines is expected
         const auto message{emitted.error().get_message().value_or("")};
@@ -414,11 +414,11 @@ auto classify_all(const std::vector<expr_template>&              templates,
         }
 
         dump_program(source);
-        auto [ctx, idx]{opts.triple.empty() ? helpers::type_check(source)
-                                            : helpers::type_check_for_target(source, opts.triple)};
-        const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
-        if (!diags) { break; }
-        bool reported{false};
+        const auto found{helpers::analysis_diagnostics(
+            source, {}, opts.triple.empty() ? stdx::option<std::string_view>{} : opts.triple)};
+        if (found.errors.empty()) { break; }
+        const auto* diags{&found.errors};
+        bool        reported{false};
         for (const auto& diag : *diags) {
             const auto snap{diag.snapshot()};
             if (snap.level != diagnostic_level::ERROR || !snap.location()) { continue; }
@@ -650,13 +650,13 @@ auto check_errors(const std::vector<expr_template>& templates,
                           dispatch);
 
     dump_program(source);
-    auto              ctx_idx{helpers::type_check_and_verify(source)};
+    auto              ctx{helpers::checked_program(source)};
     llvm::LLVMContext context;
     const auto extension{codegen::get_default_output_extension(codegen::output_type::EXECUTABLE)};
     const tempfile exe{
         std::in_place,
         fmt::format("{}{}", tempfile::make_temp_path("differential").string(), extension)};
-    const auto emitted{helpers::emit_executable(*ctx_idx.first, context, exe.path)};
+    const auto emitted{helpers::emit_executable(*ctx, context, exe.path)};
     if (!emitted) { fmt::println("{}", emitted.error()); }
     REQUIRE(emitted);
 

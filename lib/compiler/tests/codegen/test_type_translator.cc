@@ -11,9 +11,8 @@
 #include <stdx/arena.hh>
 
 #include "compiler/codegen/type_translator.hh"
-#include "compiler/sema/symbol.hh"
 #include "compiler/sema/type.hh"
-#include "helpers/sema.hh"
+#include "helpers/uir_run.hh"
 
 namespace ghoti::tests {
 
@@ -137,7 +136,7 @@ TEST_CASE("Type translate struct and enum types from parsed programs") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    const helpers::uir_run run{helpers::uir_accepted(R"(
         const Color = enum {
             RED,
             GREEN,
@@ -151,13 +150,11 @@ TEST_CASE("Type translate struct and enum types from parsed programs") {
         };
     )")};
 
-    const auto [color_sym, color_data, color_type]{
-        ctx->get_type_sym_info<sema::symbols::node_t>("Color", idx)};
+    auto& color_type{run.type("Color")};
     auto* color_llvm{translator.translate(color_type)};
     CHECK(color_llvm == llvm::Type::getInt32Ty(context));
 
-    const auto [point_sym, point_data, point_type]{
-        ctx->get_type_sym_info<sema::symbols::node_t>("Point", idx)};
+    auto& point_type{run.type("Point")};
     auto* point_llvm{translator.translate(point_type)};
     REQUIRE(point_llvm->isStructTy());
     auto* point_struct{llvm::cast<llvm::StructType>(point_llvm)};
@@ -172,7 +169,7 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    const helpers::uir_run run{helpers::uir_accepted(R"(
         const Small = union(enum) {
             none: void,
             byte: u8,
@@ -193,7 +190,7 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
     // The payload slot sits at its most aligned member's alignment, which the union then takes
     const auto& dl{mod.getDataLayout()};
     const auto  layout_of{[&](std::string_view name) {
-        const auto [sym, data, type]{ctx->get_type_sym_info<sema::symbols::node_t>(name, idx)};
+        auto& type{run.type(name)};
         auto* llvm_ty{translator.translate(type)};
         REQUIRE(llvm_ty->isStructTy());
         auto* st{llvm::cast<llvm::StructType>(llvm_ty)};
@@ -230,15 +227,14 @@ TEST_CASE("Type translate untagged extern union types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    const helpers::uir_run run{helpers::uir_accepted(R"(
         const RawUnion = extern union {
             i: i32,
             f: f64,
         };
     )")};
 
-    const auto [union_sym, union_data, union_type]{
-        ctx->get_type_sym_info<sema::symbols::node_t>("RawUnion", idx)};
+    auto& union_type{run.type("RawUnion")};
     auto* union_llvm{translator.translate(union_type)};
     // Stored as its most aligned member like clang does
     REQUIRE(union_llvm->isStructTy());
@@ -253,14 +249,13 @@ TEST_CASE("Untagged union payload size follows the module's target data layout")
     mod.setDataLayout("e-p:32:32"); // 32-bit pointers, unlike this host build
     codegen::type_translator translator{context, mod};
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    const helpers::uir_run run{helpers::uir_accepted(R"(
         const RawUnion = extern union {
             p: ^i32,
         };
     )")};
 
-    const auto [union_sym, union_data, union_type]{
-        ctx->get_type_sym_info<sema::symbols::node_t>("RawUnion", idx)};
+    auto& union_type{run.type("RawUnion")};
     auto* union_llvm{translator.translate(union_type)};
     REQUIRE(union_llvm->isStructTy());
     CHECK(mod.getDataLayout().getTypeAllocSize(union_llvm) == 4);
@@ -292,15 +287,14 @@ TEST_CASE("Type translate packed struct types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    const helpers::uir_run run{helpers::uir_accepted(R"(
         const PackedHeader = packed struct {
             flag: u8,
             val: u32,
         };
     )")};
 
-    const auto [packed_sym, packed_data, packed_type]{
-        ctx->get_type_sym_info<sema::symbols::node_t>("PackedHeader", idx)};
+    auto& packed_type{run.type("PackedHeader")};
     auto* packed_llvm{translator.translate(packed_type)};
     REQUIRE(packed_llvm->isIntegerTy());
     CHECK(llvm::cast<llvm::IntegerType>(packed_llvm)->getBitWidth() == 40);

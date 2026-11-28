@@ -67,7 +67,7 @@ TEST_CASE("an untyped math result is computed in the type it lands in") {
 }
 
 TEST_CASE("a math builtin keeps its operand's float type") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         pub const f = fn(a: f32, b: f64, c: f16, d: f128): void {
             let x: f32 = @sin(a);
             let y: f64 = @log(b);
@@ -79,15 +79,15 @@ TEST_CASE("a math builtin keeps its operand's float type") {
 }
 
 TEST_CASE("math builtins reject integers, types, and results past the range") {
-    helpers::test_checker_fail(R"(
+    helpers::expect_diagnostics(R"(
         pub const f = fn(n: i32): void {
             let x = @sqrt(n);
         };
     )",
-                               sema::diagnostic{"'@sqrt' operand must be a float; found 'i32'; "
-                                                "convert it with `@floatFromInt`",
-                                                sema::error::TYPE_MISMATCH,
-                                                std::pair{2UZ, 26UZ}});
+                                sema::diagnostic{"'@sqrt' operand must be a float; found 'i32'; "
+                                                 "convert it with `@floatFromInt`",
+                                                 sema::error::TYPE_MISMATCH,
+                                                 std::pair{2UZ, 26UZ}});
     helpers::expect_compile_error("pub const main = fn(): i32 { let x = @sin(f32); return 0; };");
     helpers::expect_compile_error("pub const main = fn(): i32 { let b = @exp(true); return 0; };");
 
@@ -107,7 +107,7 @@ TEST_CASE("math builtins reject integers, types, and results past the range") {
 
 TEST_CASE("runtime math calls the target's routines, never LLVM's foldable intrinsics") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         pub const g = fn(q: f128): f128 { return @exp(q); };
         pub const f = fn(a: f32, b: f64, h: f16): f64 {
             let s = @sin(a);
@@ -116,8 +116,8 @@ TEST_CASE("runtime math calls the target's routines, never LLVM's foldable intri
             return @floatCast(f64, s) + r + @floatCast(f64, l);
         };
     )")};
-    auto       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
-    const auto ir{helpers::ir_text(*llvm_mod)};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto        ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("@sinf("));
     CHECK(ir.contains("llvm.sqrt.f64"));
     CHECK(ir.contains("@log10f("));  // f16 goes through the f32 routine

@@ -12,6 +12,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
+#include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -25,17 +26,10 @@ namespace {
                             codegen::opt_level level,
                             bool               assembly,
                             bool               keep_handlers = true) -> std::string {
-    auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
-    ctx->analyzer.set_library_keeps_handlers(keep_handlers);
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    auto gir_mod{ctx->analyzer.emit_gir(ctx->root_mod, false)};
-    REQUIRE_FALSE(ctx->root_mod.is_poisoned());
+    auto                             ctx{helpers::program(source, {}, triple)};
     const codegen::target_options    target_opts{.triple_str = std::string{triple}, .level = level};
     const codegen::optimizer_options opt_opts{.level = level};
-    return UNWRAP(assembly ? ctx->analyzer.emit_asm_text(
-                                 gir_mod, target_opts, opt_opts, sema::build_artifact::LIBRARY)
-                           : ctx->analyzer.emit_llvm_ir_text(
-                                 gir_mod, target_opts, opt_opts, sema::build_artifact::LIBRARY));
+    return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, assembly, keep_handlers));
 }
 
 constexpr std::string_view exact_math{R"(

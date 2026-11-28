@@ -1,18 +1,42 @@
-#include <iostream>
+#include <filesystem>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
+#include "compiler/module/memory_loader.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "helpers/uir_diff.hh"
 
 namespace ghoti::tests {
 
 using helpers::mock_file;
 
-TEST_CASE("Plain functions produce byte-identical GIR across multiple emit passes") {
+namespace {
+
+// The GIR UIR Sema builds for the program rooted at `main.gh`, with `imports`
+[[nodiscard]] auto gir_of(std::string_view source, const std::vector<mock_file>& imports = {})
+    -> std::string {
+    mod::memory_loader loader;
+    loader.add("main.gh", std::string{source});
+    std::vector<std::pair<std::string, std::filesystem::path>> libraries;
+    for (const auto& mock : imports) {
+        loader.add(mock.path, std::string{mock.source});
+        if (mock.name) { libraries.emplace_back(std::string{*mock.name}, mock.path); }
+    }
+    const auto run{helpers::run_uir_sema_files(loader, "main.gh", {}, libraries)};
+    REQUIRE_FALSE(run->out->stopped_at);
+    REQUIRE(run->out->succeeded());
+    return run->out->gir->to_string();
+}
+
+} // namespace
+
+TEST_CASE("Plain functions produce byte-identical GIR across separate analyses") {
     constexpr std::string_view SOURCE{R"(
         const compute = fn(x: i32, y: i32): i32 {
             let mut sum: i32 = 0;
@@ -33,12 +57,11 @@ TEST_CASE("Plain functions produce byte-identical GIR across multiple emit passe
         };
     )"};
 
-    auto ctx{helpers::analyze("main.gh", std::cerr, SOURCE)};
-    auto gir1{ctx->analyzer.emit_gir(ctx->root_mod)};
-    auto gir2{ctx->analyzer.emit_gir(ctx->root_mod)};
+    const auto gir1{gir_of(SOURCE)};
+    const auto gir2{gir_of(SOURCE)};
 
-    CHECK(!gir1.to_string().empty());
-    CHECK(gir1.to_string() == gir2.to_string());
+    CHECK(!gir1.empty());
+    CHECK(gir1 == gir2);
 
     const auto exit_code{helpers::compile_and_run(SOURCE)};
     CHECK(exit_code == 32);
@@ -63,12 +86,11 @@ TEST_CASE("Generic functions with multiple instantiations produce identical GIR"
         };
     )"};
 
-    auto ctx{helpers::analyze("main.gh", std::cerr, SOURCE)};
-    auto gir1{ctx->analyzer.emit_gir(ctx->root_mod)};
-    auto gir2{ctx->analyzer.emit_gir(ctx->root_mod)};
+    const auto gir1{gir_of(SOURCE)};
+    const auto gir2{gir_of(SOURCE)};
 
-    CHECK(!gir1.to_string().empty());
-    CHECK(gir1.to_string() == gir2.to_string());
+    CHECK(!gir1.empty());
+    CHECK(gir1 == gir2);
 
     const auto exit_code{helpers::compile_and_run(SOURCE)};
     CHECK(exit_code == 0);
@@ -121,18 +143,11 @@ TEST_CASE("Multiple modules sharing an interface impl produce identical GIR") {
         mock_file{"mod_b.gh", MOD_B, "mod_b"},
     };
 
-    auto ctx{helpers::analyze("main.gh",
-                              std::cerr,
-                              MAIN_SRC,
-                              mock_file{"iface.gh", IFACE_MOD, "iface"},
-                              mock_file{"mod_a.gh", MOD_A, "mod_a"},
-                              mock_file{"mod_b.gh", MOD_B, "mod_b"})};
+    const auto gir1{gir_of(MAIN_SRC, mocks)};
+    const auto gir2{gir_of(MAIN_SRC, mocks)};
 
-    auto gir1{ctx->analyzer.emit_gir(ctx->root_mod)};
-    auto gir2{ctx->analyzer.emit_gir(ctx->root_mod)};
-
-    CHECK(!gir1.to_string().empty());
-    CHECK(gir1.to_string() == gir2.to_string());
+    CHECK(!gir1.empty());
+    CHECK(gir1 == gir2);
 
     const auto exit_code{helpers::compile_and_run(MAIN_SRC, mocks)};
     CHECK(exit_code == 0);
@@ -161,12 +176,11 @@ TEST_CASE("`fn(...): type` constructors with const members produce identical GIR
         };
     )"};
 
-    auto ctx{helpers::analyze("main.gh", std::cerr, SOURCE)};
-    auto gir1{ctx->analyzer.emit_gir(ctx->root_mod)};
-    auto gir2{ctx->analyzer.emit_gir(ctx->root_mod)};
+    const auto gir1{gir_of(SOURCE)};
+    const auto gir2{gir_of(SOURCE)};
 
-    CHECK(!gir1.to_string().empty());
-    CHECK(gir1.to_string() == gir2.to_string());
+    CHECK(!gir1.empty());
+    CHECK(gir1 == gir2);
 
     const auto exit_code{helpers::compile_and_run(SOURCE)};
     CHECK(exit_code == 0);

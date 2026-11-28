@@ -46,7 +46,7 @@ namespace {
 TEST_CASE("@branchHint weights the branch it opens") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const likely_then = fn(c: bool): i32 {
             if (c) {
                 @branchHint(.likely);
@@ -108,7 +108,7 @@ TEST_CASE("@branchHint weights the branch it opens") {
 TEST_CASE("@branchHint(.cold) opening a function body marks it cold") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const slow = fn(): i32 {
             @branchHint(.cold);
             return 3;

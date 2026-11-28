@@ -17,8 +17,8 @@ namespace {
 
 [[nodiscard]] auto lowered(std::string_view source) -> std::string {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(source)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    auto              ctx{helpers::checked_program(source)};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
     return helpers::ir_text(*llvm_mod);
 }

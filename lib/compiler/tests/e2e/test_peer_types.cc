@@ -52,8 +52,8 @@ struct named_type {
 } // namespace
 
 TEST_CASE("@TypeOf of two numbers is the type the lattice says both widen into") {
-    auto             ctx_idx{helpers::type_check("")};
-    auto&            ctx{*ctx_idx.first};
+    auto             program{helpers::program("")};
+    auto&            ctx{*program};
     const std::array types{
         named_type{"i8", ctx.get_int_type(8, true)},
         named_type{"u8", ctx.get_int_type(8, false)},

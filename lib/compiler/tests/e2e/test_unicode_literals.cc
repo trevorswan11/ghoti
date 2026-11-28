@@ -134,13 +134,14 @@ TEST_CASE("a non-ASCII export links under its UTF-8 name on every object format"
                                           "wasm32-unknown-unknown"}) {
         INFO(triple);
         llvm::LLVMContext context;
-        auto [ctx, idx]{helpers::type_check_for_target(R"(
+        auto              ctx{helpers::program(R"(
             pub const @"😀" = fn(): i32 { return 1; };
             const @"内部" = fn(): i32 { return 2; };
             pub const both = fn(): i32 { return @"😀"() + @"内部"(); };
         )",
-                                                       triple)};
-        auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+                                               {},
+                                               triple)};
+        auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
         CHECK(llvm_mod->getFunction("\xF0\x9F\x98\x80") != nullptr);
     }
     CHECK(helpers::compile_and_run(R"(

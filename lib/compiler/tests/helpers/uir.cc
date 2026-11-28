@@ -73,6 +73,15 @@ auto lower_uir(std::string_view input, const std::vector<mock_file>& imports, bo
     return ctx.lower(ctx.root);
 }
 
+auto expect_lowers(std::string_view input, const std::vector<mock_file>& imports, bool testing)
+    -> void {
+    const auto lowered{lower_uir(input, imports, testing)};
+    if (!lowered.diagnostics.empty()) {
+        fmt::println("lowered source {}\nreported {}", input, lowered.diagnostics);
+    }
+    CHECK(lowered.diagnostics.empty());
+}
+
 auto dump_uir(std::string_view input, const std::vector<mock_file>& imports) -> std::string {
     auto lowered{lower_uir(input, imports)};
     if (!lowered.diagnostics.empty()) { fmt::println("{}", lowered.diagnostics); }
@@ -92,39 +101,6 @@ auto check_astgen_against(std::string_view                  input,
         fmt::println("expected:\n{}", fmt::join(wanted, "\n"));
     }
     CHECK(actual == wanted);
-}
-
-auto check_lowers_through_astgen(sema_test_context& ctx) -> void {
-    using mod::module_state;
-    const auto state{ctx.root_mod.state};
-    const bool accepted{
-        (state == module_state::TYPE_RESOLVED || state == module_state::TYPE_CHECKED) &&
-        !ctx.manager.any_errored()};
-    if (!accepted) { return; }
-
-    const auto& sema_ctx{ctx.analyzer.get_ctx()};
-    const auto  diff{diff_pipelines(*ctx.loader,
-                                    ctx.root_path,
-                                    ctx.libraries,
-                                    {.target_opts    = sema_ctx.target_opts,
-                                     .runtime_safety = sema_ctx.runtime_safety,
-                                     .testing        = sema_ctx.testing,
-                                     .build_mode     = sema_ctx.build_mode})};
-    report_uir_diff(diff);
-    switch (diff.status) {
-    case uir_diff_status::ASTGEN_FAILED:
-        FAIL_CHECK(fmt::format("the old pipeline accepted the program but AstGen reported:\n{}",
-                               diff.detail));
-        break;
-    case uir_diff_status::REJECTED:
-        FAIL_CHECK(
-            fmt::format("UIR Sema rejected a program the old pipeline accepted:\n{}", diff.detail));
-        break;
-    case uir_diff_status::GIR_DIFF:
-        FAIL_CHECK(fmt::format("UIR Sema's GIR differs from the old pipeline's\n{}", diff.detail));
-        break;
-    default: break;
-    }
 }
 
 } // namespace ghoti::tests::helpers

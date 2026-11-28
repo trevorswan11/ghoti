@@ -53,49 +53,49 @@ TEST_CASE("signed compile-time overflow is an error") {
     };
 
     SECTION("addition") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const a: i32 = 2147483647;
     const b = a + 1;
 };
 )",
-                                   overflow("i32", {3, 14}));
+                                    overflow("i32", {3, 14}));
     }
     SECTION("multiplication past 64 bits") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const a: i64 = 9223372036854775807;
     const b = a * 2;
 };
 )",
-                                   overflow("i64", {3, 14}));
+                                    overflow("i64", {3, 14}));
     }
     SECTION("i128 itself") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const a: i128 = 170141183460469231731687303715884105727;
     const b = a + 1;
 };
 )",
-                                   overflow("i128", {3, 14}));
+                                    overflow("i128", {3, 14}));
     }
     SECTION("the minimum divided by negative one") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const a: i8 = -128;
     const b = a / -1;
 };
 )",
-                                   overflow("i8", {3, 14}));
+                                    overflow("i8", {3, 14}));
     }
     SECTION("negating the minimum") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     const m: i32 = -2147483648;
     const n = -m;
 };
 )",
-                                   overflow("i32", {3, 14}));
+                                    overflow("i32", {3, 14}));
     }
 }
 

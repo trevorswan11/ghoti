@@ -784,7 +784,7 @@ TEST_CASE("Folding a generic call uses that instance's typing, not the last one 
 }
 
 TEST_CASE("An error folding another module's function points into that module") {
-    auto [ctx, idx]{helpers::type_check(
+    const auto  analyzed{helpers::analysis_diagnostics(
         R"(
         import "narrow.gh" as narrow;
         pub const main = fn(): i32 {
@@ -797,8 +797,8 @@ TEST_CASE("An error folding another module's function points into that module") 
     return @intCast(u8, n);
 };)",
                             "narrow"}})};
-    const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
-    REQUIRE(diags);
+    const auto* diags{&analyzed.errors};
+    REQUIRE_FALSE(diags->empty());
     bool found{false};
     for (const auto& d : *diags) {
         if (!d.get_message() || !d.get_message()->contains("out of range")) { continue; }

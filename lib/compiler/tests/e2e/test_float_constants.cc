@@ -183,14 +183,14 @@ TEST_CASE("nested untyped constant arithmetic meets a typed float") {
 }
 
 TEST_CASE("@mulAdd rejects an operand that isn't T") {
-    helpers::test_checker_fail(R"(
+    helpers::expect_diagnostics(R"(
 const f = fn(): void {
     let x = @mulAdd(f64, @as(f128, 1.0), 2.0, 3.0);
 };
 )",
-                               sema::diagnostic{"'@mulAdd' operands must be 'f64'; found 'f128'",
-                                                sema::error::OPERATOR_TYPE_MISMATCH,
-                                                std::pair{2UZ, 28UZ}});
+                                sema::diagnostic{"'@mulAdd' operands must be 'f64'; found 'f128'",
+                                                 sema::error::OPERATOR_TYPE_MISMATCH,
+                                                 std::pair{2UZ, 28UZ}});
 }
 
 TEST_CASE("builtin operands that round to infinity in their float type are rejected") {
@@ -199,34 +199,39 @@ TEST_CASE("builtin operands that round to infinity in their float type are rejec
                                 sema::error::LITERAL_OUT_OF_RANGE,
                                 at};
     };
+    // An integer literal past the float type is reported as a literal, with no value to print
+    const auto integer_out_of_range = [](std::pair<usize, usize> at) {
+        return sema::diagnostic{
+            "literal is out of range for type 'f16'", sema::error::LITERAL_OUT_OF_RANGE, at};
+    };
     SECTION("a float operand of @mulAdd") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     let x = @mulAdd(f16, 1.0, 70000.0, 1.0);
 };
 )",
-                                   out_of_range("70000", {2, 30}));
+                                    out_of_range("70000", {2, 30}));
     }
     SECTION("an integer operand of @mulAdd") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     let x = @mulAdd(f16, 1.0, 164929199106, 1.0);
 };
 )",
-                                   out_of_range("164929199106", {2, 30}));
+                                    integer_out_of_range({2, 30}));
     }
     SECTION("an integer operand of @as") {
-        helpers::test_checker_fail(R"(
+        helpers::expect_diagnostics(R"(
 const f = fn(): void {
     let x = @as(f16, 70000);
 };
 )",
-                                   out_of_range("70000", {2, 21}));
+                                    integer_out_of_range({2, 21}));
     }
 }
 
 TEST_CASE("a nonzero literal that rounds to zero in its type is rejected") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
 const f = fn(): void {
     let tiny: f32 = 1e-50;

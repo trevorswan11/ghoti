@@ -54,7 +54,7 @@ TEST_CASE("A declaration has exactly one binding form") {
 }
 
 TEST_CASE("`comptime` only introduces `let mut`") {
-    helpers::resolve_and_check("comptime let mut a = 2;");
+    helpers::expect_accepted("comptime let mut a = 2;");
     helpers::test_parser_fail("comptime let a = 2;",
                               syntax::diagnostic{"A 'comptime let' is spelled 'const'",
                                                  syntax::error::ILLEGAL_DECL_MODIFIERS,
