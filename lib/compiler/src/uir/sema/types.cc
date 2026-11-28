@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <string_view>
@@ -153,7 +154,7 @@ auto analyzer::analyze_float_lit(inst_id inst) -> result<operand> {
         }
     }
 
-    auto&      type{[&] -> gs::type& {
+    auto& type{[&] -> gs::type& {
         switch (width) {
         case 16:  return builtin(gs::type_kind::F16);
         case 32:  return builtin(gs::type_kind::F32);
@@ -163,6 +164,16 @@ auto analyzer::analyze_float_lit(inst_id inst) -> result<operand> {
         default:  return builtin(gs::type_kind::COMPTIME_FLOAT);
         }
     }()};
+    // A suffixed literal past its type's range has no value in it
+    if (const auto format{gs::float_format_of(type)};
+        width != 0 && format && (bits.is_infinite() || bits.round_to(*format).is_infinite())) {
+        return comp_.report(u_,
+                            src_of(inst),
+                            gs::error::LITERAL_OUT_OF_RANGE,
+                            fmt::format("literal is out of range for type '{}'",
+                                        comp_.ctx().type_display_name(type)));
+    }
+
     const auto index{gir::value::constant(comp_.constants(), bits, type).constant_index()};
     if (lit) {
         comp_.note_literal_digits(
@@ -291,16 +302,10 @@ auto analyzer::analyze_fn_type(inst_id inst) -> result<operand> {
     const auto& ret_src{as_inst(ret) ? src_of(*as_inst(ret)) : src};
     auto&       return_type{*TRY(resolve_type(ret, ret_src))};
     TRY(check(return_type, ret_src, "return type"));
-    if (is_extern) {
-        const auto triple{codegen::resolve_target_triple(ctx.target_opts.triple_str)};
-        if (!codegen::has_c_abi_model(triple, codegen::to_llvm_callconv(conv, triple))) {
-            return comp_.unsupported(
-                u_, src, "an `extern fn` type on a target without a C ABI model");
-        }
-    }
-
-    return interned_type(ctx.get_function(
-        param_types, return_type, (bits & flags::VARIADIC) != 0, conv, !is_extern));
+    auto& fn_type{ctx.get_function(
+        param_types, return_type, (bits & flags::VARIADIC) != 0, conv, !is_extern)};
+    if (is_extern) { TRY(check_c_abi_model(fn_type, src)); }
+    return interned_type(fn_type);
 }
 
 auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
@@ -382,6 +387,11 @@ namespace {
         [](const auto&) -> stdx::option<const gs::type&> { return stdx::none; });
 }
 
+// The numbers an `extern` boundary can carry
+constexpr std::string_view EXTERN_SCALARS{
+    "extern signatures accept 8/16/32/64-bit integers, usize/isize, bool, f32, f64, and f80 on "
+    "x86"};
+
 // What an `extern` aggregate field's type holds that has no C ABI
 struct abi_holdings {
     bool dyn{false};
@@ -406,7 +416,86 @@ auto scan_holdings(const gs::type& t, abi_holdings& found) -> void {
                        [](const auto&) {});
 }
 
+// A number C has no matching type for, here or inside what the type points at. Off x86, `f80`
+// is software, and C has no 80-bit type to match
+auto holds_nonabi_scalar(const gs::type& t, bool native_f80) -> bool {
+    if (const auto i{gs::as_integer(t)}; i && t.get_kind() == gs::type_kind::INT) {
+        if (i->bits != 8 && i->bits != 16 && i->bits != 32 && i->bits != 64) { return true; }
+    }
+    if (t.get_kind() == gs::type_kind::F80 && !native_f80) { return true; }
+    if (t.get_kind() == gs::type_kind::F16 || t.get_kind() == gs::type_kind::F128) { return true; }
+
+    const auto inner{
+        [native_f80](const gs::type& u) { return holds_nonabi_scalar(u, native_f80); }};
+    return t.get_data().visit([&](const gs::types::reference& r) { return inner(r.underlying); },
+                              [&](const gs::types::pointer& p) { return inner(p.underlying); },
+                              [&](const gs::types::slice& s) { return inner(s.underlying); },
+                              [&](const gs::types::array& a) { return inner(a.underlying); },
+                              [&](const gs::types::function& fn) {
+                                  return std::ranges::any_of(
+                                             fn.params,
+                                             [&](const auto param) { return inner(*param); }) ||
+                                         inner(fn.return_type);
+                              },
+                              [](const auto&) { return false; });
+}
+
+// What C passes in a way only a modeled ABI lowers: an aggregate, view or erased callable
+auto passes_aggregate_by_value(const gs::type& t) -> bool {
+    if (gs::is_generic_type(t)) { return false; }
+    return t.get_data().visit(
+        [](const gs::types::struct_t& s) { return !s.is_bit_packed() && !s.fields.empty(); },
+        [](const gs::types::union_t& u) { return !u.is_bit_packed() && !u.fields.empty(); },
+        [](const gs::types::array& arr) { return arr.len > 0 || arr.null_terminated; },
+        [](const gs::types::slice&) { return true; },
+        [](const gs::types::closure_t&) { return true; },
+        [](const gs::types::function& fn) { return fn.erased; },
+        [](const auto&) { return false; });
+}
+
 } // namespace
+
+auto unmodeled_c_abi(const gs::context& ctx, const gs::type& fn_type) -> stdx::option<std::string> {
+    const auto fn{fn_type.get_data().as_opt<gs::types::function>()};
+    if (!fn) { return stdx::none; }
+    const auto triple{codegen::resolve_target_triple(ctx.target_opts.triple_str)};
+    if (codegen::has_c_abi_model(triple, codegen::to_llvm_callconv(fn->conv, triple))) {
+        return stdx::none;
+    }
+
+    stdx::option<const gs::type&> offender;
+    if (passes_aggregate_by_value(fn->return_type)) { offender = fn->return_type; }
+    for (const auto param : fn->params) {
+        if (!offender && passes_aggregate_by_value(*param)) { offender = *param; }
+    }
+    if (!offender) { return stdx::none; }
+    return fmt::format("'{}' passes '{}' by value, but ghoti doesn't know how C passes aggregates "
+                       "on '{}' yet; pass a pointer to it instead",
+                       ctx.type_display_name(fn_type),
+                       ctx.type_display_name(*offender),
+                       triple.str());
+}
+
+auto analyzer::check_c_abi_model(const gs::type& fn_type, const source& src) -> result<void> {
+    const auto problem{unmodeled_c_abi(comp_.ctx(), fn_type)};
+    if (!problem) { return {}; }
+    return comp_.report(u_, src, gs::error::UNSUPPORTED_TARGET, *problem);
+}
+
+auto analyzer::native_f80() const -> bool {
+    const auto arch{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str).arch};
+    return arch == "x86_64" || arch == "x86";
+}
+
+auto analyzer::check_extern_scalars(const gs::type& type, const source& src) -> result<void> {
+    if (!holds_nonabi_scalar(type, native_f80())) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        gs::error::ILLEGAL_REFERENCE_FIELD,
+                        fmt::format("'{}' has no C ABI representation; {}",
+                                    comp_.ctx().type_display_name(type),
+                                    EXTERN_SCALARS));
+}
 
 auto analyzer::check_extern_field(const gs::type&  type,
                                   std::string_view kind,
@@ -437,8 +526,28 @@ auto analyzer::check_extern_field(const gs::type&  type,
                                   kind,
                                   name));
     }
+    if (holds_nonabi_scalar(type, native_f80())) {
+        return refuse(fmt::format("extern {} field '{}' has type '{}', which has no C ABI "
+                                  "representation; {}",
+                                  kind,
+                                  name,
+                                  comp_.ctx().type_display_name(type),
+                                  EXTERN_SCALARS));
+    }
 
     return check_extern_type(type, src);
+}
+
+auto analyzer::reject_type_holding(const gs::type& type, const source& src) -> result<void> {
+    // A `type` itself has its own message where it is bound
+    if (type.get_kind() == gs::type_kind::TYPE || !gs::holds_type_values(type)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        gs::error::MUTABLE_TYPE_BINDING,
+                        fmt::format("a value of type '{}' holds 'type's and only exists at compile "
+                                    "time, so it cannot be stored in a 'let' or 'let mut' "
+                                    "binding; use 'const' instead",
+                                    comp_.ctx().type_display_name(type)));
 }
 
 auto analyzer::check_storable(const gs::type& type, const source& src) -> result<void> {

@@ -233,8 +233,15 @@ auto analyzer::pattern_node(inst_id pat, gs::type& type, bool place_is_const, bo
 
         // `.name` against a tagged union names one of its fields
         if (const auto ut{type.get_data().as_opt<gs::types::union_t>()}) {
-            if (ut->is_untagged || body.empty() ||
+            if (!ut->is_untagged && !body.empty() &&
                 mod().tag_of(body.front()) != tag::implicit_access) {
+                return comp_.report(
+                    u_,
+                    src,
+                    gs::error::ILLEGAL_MATCH_PATTERN,
+                    "Match arm may only name a variant of the union in this context");
+            }
+            if (ut->is_untagged || body.empty()) {
                 return comp_.unsupported(u_, src, "this union pattern");
             }
 
@@ -330,7 +337,11 @@ auto analyzer::pattern_node(inst_id pat, gs::type& type, bool place_is_const, bo
     }
     case tag::pat_range: {
         if (!gs::is_integer(type.get_kind())) {
-            return comp_.unsupported(u_, src, "a range pattern of this type");
+            return comp_.report(
+                u_,
+                src,
+                gs::error::ILLEGAL_MATCH_PATTERN,
+                "Range patterns are only valid when matching on an integer or byte value");
         }
 
         auto       rec{record(pat)};
@@ -397,6 +408,17 @@ auto analyzer::known_pattern(gsl::span<const inst_id> body, gs::type& type, cons
     if (!typed) {
         if (typed.error() == stop::UNSUPPORTED) { return stdx::err{stop::UNSUPPORTED}; }
         comp_.abandon(attempt, false);
+
+        // `.name` names a variant the enum doesn't have
+        if (const auto literal{known.as_opt<enum_literal>()};
+            literal && type.get_kind() == gs::type_kind::ENUM) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::UNDECLARED_IDENTIFIER,
+                                fmt::format("Type '{}' has no field named '{}'",
+                                            comp_.ctx().type_display_name(type),
+                                            literal_name(*literal)));
+        }
         return comp_.report(u_,
                             src,
                             gs::error::ILLEGAL_MATCH_PATTERN,
@@ -809,12 +831,25 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
     auto  scrutinee{TRY([&] -> result<operand> {
         if (!comptime_match || is_comptime()) { return resolve_value(operand_ref, src); }
         const auto scope{comptime_scope()};
-        return at_comptime_boundary(reevaluate(operand_ref, src), src);
+        auto       evaluated{reevaluate(operand_ref, src)};
+        if (!evaluated && evaluated.error() == stop::RUNTIME) {
+            return comp_.report_runtime_need(
+                u_,
+                stdx::none,
+                gs::error::COMPTIME_EVALUATION_FAILED,
+                "'match comptime' requires a compile-time-known scrutinee");
+        }
+        return at_comptime_boundary(std::move(evaluated), src);
     }())};
     auto& scrutinee_type{type_of(scrutinee)};
     if (scrutinee_type.is_poison()) { return stdx::err{stop::POISON}; }
     if (scrutinee_type.get_kind() == gs::type_kind::POINTER) {
-        return comp_.unsupported(u_, src, "a match through a pointer");
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            fmt::format("Can only match on enums, unions, structs, arrays, slices, "
+                                        "and certain primitive types; found '{}'",
+                                        comp_.ctx().type_display_name(scrutinee_type)));
     }
 
     // A reference is matched on what it refers to, a compile-time one by the value it holds

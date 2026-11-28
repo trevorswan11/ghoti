@@ -91,6 +91,11 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
             u_, src, gs::error::MUTABLE_TYPE_BINDING, std::string{messages::MUTABLE_TYPE_BINDING});
     }
     if (type) { TRY(check_storable(*type, src)); }
+    if (type) { TRY(reject_type_holding(*type, src)); }
+    if (type && type->get_kind() == gs::type_kind::OPAQUE) {
+        return comp_.report(
+            u_, src, gs::error::ILLEGAL_OPAQUE_TYPE, "Cannot allocate variable of opaque type");
+    }
     if (type && gs::is_comptime_numeric(type->get_kind())) {
         return comp_.report(
             u_,
@@ -557,9 +562,8 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
         return comp_.report(
             u_, src, gs::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE, std::string{ASSIGN_NOT_FOLDABLE});
     }
-    if ((!arr && !vec) || !small) {
-        return comp_.unsupported(u_, src, "an element of comptime memory");
-    }
+    if (!arr && !vec) { return stdx::err{unsliceable(container, src).error()}; }
+    if (!small) { return comp_.unsupported(u_, src, "an element of comptime memory"); }
 
     // A vector's lanes are its elements
     const u64 len{arr ? arr->len : vec->len};
@@ -693,14 +697,21 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         init = TRY(concrete(init, src));
     }
 
-    if (!type_ref && init.is<enum_literal>()) {
+    // A branch whose every arm is an enum literal is one too
+    const bool literal_arms{[&] {
+        const auto m{init.as_opt<merge_ref>()};
+        return m && !merges_[m->index].arrivals.empty() &&
+               std::ranges::all_of(merges_[m->index].arrivals,
+                                   [](const incoming& a) { return a.value.is<enum_literal>(); });
+    }()};
+    if (!type_ref && (init.is<enum_literal>() || literal_arms)) {
         return comp_.report(
             u_,
             src,
             gs::error::MUTABLE_TYPE_BINDING,
             "an enum literal only exists at compile time, so it cannot be stored in "
             "a 'let' or 'let mut' binding; give the binding an enum type (`let x: "
-            "E = .a`) or use 'const'");
+            "E = .name;`) or use 'const' instead");
     }
 
     if (!type_ref && (init.is<anon_init>() || init.is<enum_literal>())) {
@@ -916,6 +927,85 @@ namespace {
 
 } // namespace
 
+auto analyzer::read_only_target(ref lhs, const operand& target) -> std::string {
+    // Through a pointer or reference, the memory is read-only rather than the binding
+    const auto inst{as_inst(lhs)};
+    const auto t{inst ? stdx::option<tag>{mod().tag_of(*inst)} : stdx::none};
+    if (t == tag::deref) {
+        const auto& viewed{type_of(operand{target})};
+        return viewed.get_kind() == gs::type_kind::REFERENCE
+                   ? "Cannot assign to constant memory through reference"
+                   : "Cannot assign to constant memory through pointer";
+    }
+    if (t == tag::elem_ptr) {
+        return "Cannot assign to an element of a non-mutable array or slice";
+    }
+    if (type_of(target).get_kind() == gs::type_kind::REFERENCE) {
+        return "Cannot assign to constant memory through reference";
+    }
+
+    return std::string{ASSIGN_CONSTANT};
+}
+
+auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from, const source& src)
+    -> result<void> {
+    const auto known_len{[&](stdx::option<inst_id> i) -> stdx::option<u64> {
+        const auto found{i ? known_slice_lengths_.find(*i) : known_slice_lengths_.end()};
+        if (found == known_slice_lengths_.end()) { return stdx::none; }
+        return found->second;
+    }};
+    const auto unknown{[&](std::string_view direction) {
+        return comp_.report(
+            u_,
+            src,
+            gs::error::UNKNOWN_SLICE_LENGTH,
+            fmt::format("Cannot copy {} a slice whose length is not known at compile "
+                        "time; slice it with constant bounds first (e.g. "
+                        "`s[i..][0..n]`)",
+                        direction));
+    }};
+
+    const auto dest_len{known_len(as_inst(mod().data_of(view).un.operand))};
+    if (!dest_len) { return unknown("into"); }
+    const auto dest_elem{mem_views_.at(view).elem};
+
+    // An untyped `.{...}` takes the range's element type
+    stdx::option<u64>             from_len;
+    stdx::option<const gs::type&> from_elem;
+    if (const auto init{from.as_opt<anon_init>()};
+        init && mod().tag_of(init->inst) == tag::init_array) {
+        auto items{record(init->inst)};
+        items.skip_ref();
+        from_len = items.refs_field().size();
+    } else if (const auto arr{type_of(from).get_data().as_opt<gs::types::array>()}) {
+        from_len  = arr->len;
+        from_elem = arr->underlying;
+    } else if (const auto slice{type_of(from).get_data().as_opt<gs::types::slice>()}) {
+        from_len  = known_len(as_inst(from_ref));
+        from_elem = slice->underlying;
+    }
+
+    auto& ctx{comp_.ctx()};
+    if (from_elem && dest_elem && !gs::is_same_unqualified(*from_elem, *dest_elem)) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            fmt::format("Cannot copy '{}' elements into a slice of '{}'",
+                                        ctx.type_display_name(*from_elem),
+                                        ctx.type_display_name(*dest_elem)));
+    }
+    if (!from_len) { return unknown("from"); }
+    if (*from_len != *dest_len) {
+        return comp_.report(
+            u_,
+            src,
+            gs::error::SLICE_LENGTH_MISMATCH,
+            fmt::format("Cannot copy {} elements into a slice of length {}", *from_len, *dest_len));
+    }
+
+    return {};
+}
+
 auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
@@ -945,6 +1035,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
 
         const auto dest{found->second};
         const auto given{TRY(resolve_value(d.bin.rhs, src))};
+        TRY(check_range_copy(*lhs, d.bin.rhs, given, src));
         const auto read_from{[&] -> result<gir::value> {
             // An untyped `.{...}` is an array of the range's elements, spilled to be read from
             const auto init{given.as_opt<anon_init>()};
@@ -1043,7 +1134,8 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
             }
         }
 
-        return comp_.report(u_, src, gs::error::ASSIGNMENT_TO_CONST, std::string{ASSIGN_CONSTANT});
+        return comp_.report(
+            u_, src, gs::error::ASSIGNMENT_TO_CONST, read_only_target(d.bin.lhs, target));
     }
 
     if (!destination.address.type) {

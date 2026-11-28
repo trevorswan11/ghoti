@@ -375,6 +375,12 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, gs::type& target, ref o
                                             ? " (did you mean `^` instead of `&`?)"
                                             : ""));
         }
+        if (which == builtin_t::PTR_CAST && from.is_constant() && !target.is_constant()) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::ILLEGAL_CONST_CAST,
+                                "Cannot cast away const from pointer without @constCast");
+        }
         break;
     case builtin_t::PTR_FROM_INT:
         if (target.get_kind() != gs::type_kind::POINTER) {
@@ -945,6 +951,15 @@ auto analyzer::fold_cast(builtin_t       which,
     case builtin_t::FLOAT_FROM_INT: {
         if (!exact) { return comp_.unsupported(u_, src, "a `@floatFromInt` of this value"); }
         const auto as_float{float_of_int(*exact, format_of(target))};
+        // A typed integer past the range is an infinity, as the conversion gives at runtime
+        if (as_float.is_infinite() && from.get_kind() == gs::type_kind::COMPTIME_INT) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::LITERAL_OUT_OF_RANGE,
+                                fmt::format("float value {} is out of range for type '{}'",
+                                            exact->to_string(),
+                                            comp_.ctx().type_display_name(target)));
+        }
         return gir::value::constant(pool, as_float, target).constant_index();
     }
     case builtin_t::FLOAT_CAST: {

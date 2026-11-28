@@ -158,7 +158,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::TYPE_INFO:                return builtin_type_info(args, src);
     case builtin_t::ALIGN_OF:                 return builtin_layout(args, src, false);
     case builtin_t::LLVM_INTRINSIC:           return builtin_llvm_intrinsic(args, src);
-    case builtin_t::RETURN_ADDRESS:           return builtin_return_address(src);
+    case builtin_t::RETURN_ADDRESS:           return builtin_return_address(args, src);
     case builtin_t::FN_CTX:                   return builtin_fn_ctx(src);
     case builtin_t::ENTRY_MAIN:               return builtin_entry_main(src);
     case builtin_t::ENTRY_TEST_RUNNER:        return builtin_entry_test_runner(src);
@@ -515,6 +515,16 @@ auto analyzer::builtin_compile_error(gsl::span<const ref> args, const source& sr
 
 auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)
     -> result<operand> {
+    // A limit is a property of a function's compile-time evaluation
+    if (!fn_) {
+        return comp_.report(
+            u_,
+            src,
+            gs::error::TYPE_MISMATCH,
+            fmt::format("{} can only be used within a function scope",
+                        recursion ? "@setEvalRecursionLimit" : "@setEvalUnrollLimit"));
+    }
+
     // A limit that isn't a known positive integer leaves the current one
     if (!args.empty()) {
         const auto value{resolve_value(args.front(), src)};
@@ -754,6 +764,25 @@ auto analyzer::as_to(gs::type& target, ref value_ref, const source& src) -> resu
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
+    // Bools and enums convert to and from integers through builtins that say how
+    {
+        auto&      from{type_of(value)};
+        const auto mismatch{[&](std::string_view message) {
+            return comp_.report(u_, src, gs::error::TYPE_MISMATCH, std::string{message});
+        }};
+        if (from.get_kind() == gs::type_kind::BOOL && gs::is_numeric(target.get_kind())) {
+            return mismatch("`@as` cannot convert from `bool`; use `@intFromBool` instead");
+        }
+        if (from.get_kind() == gs::type_kind::ENUM && is_int_like(target)) {
+            return mismatch(
+                "`@as` cannot convert an enum to an integer; use `@backingInt` instead");
+        }
+        if (target.get_kind() == gs::type_kind::ENUM && is_int_like(from)) {
+            return mismatch(
+                "`@as` cannot convert an integer to an enum; use `@fromBackingInt` instead");
+        }
+    }
+
     // An inferred cast or literal takes `@as`'s type first, then is cast like a typed value
     if (is_untyped_literal(value)) {
         value = TRY(coerce_to(value, target, src, {.what = use_site::kind::STORE}));
@@ -851,7 +880,12 @@ auto analyzer::builtin_this(const source& src) -> result<operand> {
     if (scope_) { return interned_type(*scope_->type); }
     const auto decl{fn_ ? stdx::option<decl_id>{fn_->decl} : declaring_};
     const auto owner{decl ? mod().decl_at(*decl).owner : stdx::none};
-    if (!owner) { return comp_.unsupported(u_, src, "`@This` outside a type"); }
+    if (!owner) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            "@This() may only be used inside of structs, unions, and enums");
+    }
     const auto kind{[&] {
         switch (mod().tag_of(*owner)) {
         case tag::union_decl: return gs::type_kind::UNION;
@@ -1211,7 +1245,15 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
     return operand{gir::value{*result, result_type}};
 }
 
-auto analyzer::builtin_return_address(const source& src) -> result<operand> {
+auto analyzer::builtin_return_address(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 0, src));
+    if (!fn_) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::ILLEGAL_RETURN_ADDRESS_USAGE,
+                            "@returnAddress() may only be used inside of a function");
+    }
     TRY(require_runtime(src));
     auto&      usize_type{builtin(gs::type_kind::USIZE)};
     const auto result{builder_.emit_builtin_call("@returnAddress", {}, usize_type)};
@@ -1610,7 +1652,12 @@ auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> re
         const auto known{comptime_value(value)};
         const auto text_value{known ? comp_.constants().value_at(*known).data.as_opt<std::string>()
                                     : stdx::none};
-        if (!text_value) { return comp_.unsupported(u_, src, "a `@panic` message it can't read"); }
+        if (!text_value) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::COMPTIME_EVALUATION_FAILED,
+                                "@panic message must be a compile-time-constant string");
+        }
         message = *text_value;
     }
 

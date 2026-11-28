@@ -18,6 +18,7 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/error.hh"
@@ -427,6 +428,18 @@ auto compilation::member_linkage(const unit& u, const decl& d, const member_cont
     return linkage_of(d);
 }
 
+auto compilation::supports_callconv(ast::calling_convention conv) const -> bool {
+    const auto arch{codegen::target_facts::resolve(ctx_.target_opts.triple_str).arch};
+    switch (conv) {
+    case ast::calling_convention::SYSV:
+    case ast::calling_convention::WIN64:        return arch == "x86_64";
+    case ast::calling_convention::X86_STDCALL:
+    case ast::calling_convention::X86_FASTCALL: return arch == "x86" || arch == "x86_64";
+    case ast::calling_convention::AAPCS:        return arch == "arm" || arch == "thumb";
+    default:                                    return true;
+    }
+}
+
 auto compilation::declare_function(const unit&           u,
                                    decl_id               decl,
                                    inst_id               func,
@@ -443,6 +456,13 @@ auto compilation::declare_function(const unit&           u,
     const auto    fn_flags{rec.u32_field()};
     const auto    attrs{rec.body_field()};
     const auto    bound_count{rec.count()};
+    if (!supports_callconv(conv)) {
+        return report(u,
+                      src,
+                      gs::error::TYPE_MISMATCH,
+                      fmt::format("`callconv(.{})` is not supported on the current target",
+                                  ast::calling_convention_name(conv)));
+    }
 
     // A bodyless method is only an interface's, which declares it without analyzing it here
     const bool takes_self{std::ranges::any_of(params, [&](inst_id param) {
@@ -518,7 +538,12 @@ auto compilation::declare_function(const unit&           u,
         if ((param_flags & flags::PARAM_SELF) != 0) {
             const auto mod_kind{static_cast<ast::type_modifier::modifier>(modifier)};
             const auto self{self_param_type(member, mod_kind)};
-            if (!self) { return unsupported(u, param_src, "this `self` parameter"); }
+            if (!self) {
+                return report(u,
+                              param_src,
+                              gs::error::ILLEGAL_SELF_PARAMETER,
+                              "Self parameters may only be used inside member functions");
+            }
             self_modifier.emplace(mod_kind);
             param_types.emplace_back(self.get());
             continue;
@@ -589,6 +614,10 @@ auto compilation::declare_function(const unit&           u,
     auto span{ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }
     auto& fn_type{ctx_.get_function(span, return_type, variadic, conv, false)};
+    if (const auto problem{d.has(decl_flags::EXPORT) ? unmodeled_c_abi(ctx_, fn_type)
+                                                     : stdx::none}) {
+        return report(u, src, gs::error::UNSUPPORTED_TARGET, *problem);
+    }
 
     // A non-generic function's attributes are known before its body, for `@typeInfo`
     auto folded{TRY(sig.fold_attributes(
@@ -757,7 +786,9 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         const auto unhandled{d.flags &
                              ~(HANDLED_FLAGS | decl_flags::EXTERN | decl_flags::THREADLOCAL)};
         auto&      type{*TRY(eval_type(mod().body(*d.type_body), src))};
+        TRY(check_extern_scalars(type, src));
         TRY(check_extern_type(type, src));
+        TRY(check_c_abi_model(type, src));
         if (unhandled != decl_flags::NONE) {
             return comp_.unsupported(u_, src, "an extern declaration with these modifiers");
         }
@@ -815,6 +846,20 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     }
 
     if (!value) { return stdx::err{value.error()}; }
+
+    // `auto` takes its type from the value, which `undefined` doesn't have
+    if (infers && type_of(*value).get_kind() == gs::type_kind::UNDEFINED) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::AUTO_WITHOUT_INITIALIZER,
+                            "Type 'auto' requires an initializer expression");
+    }
+    if (const auto known{comptime_value(*value)};
+        known && comp_.constants().is_type(*known) &&
+        comp_.constants().type_at(*known).get_kind() == gs::type_kind::AUTO) {
+        return comp_.report(
+            u_, src, gs::error::ILLEGAL_AUTO_USAGE, "Type aliases cannot be 'auto'");
+    }
     const auto attrs{TRY(decl_attributes(d, *value))};
 
     // A module alias has no storage
@@ -894,6 +939,9 @@ auto analyzer::analyze_global(decl_id                        decl,
                               const source&                  src) -> result<operand> {
     const auto& d{mod().decl_at(decl)};
     const auto  constant_index{comptime_value(value)};
+    if (d.has(decl_flags::LET) || d.has(decl_flags::MUT)) {
+        TRY(reject_type_holding(declared ? *declared : type_of(value), src));
+    }
 
     // A module-level `comptime let mut` read as a value is what its memory holds now
     if (const auto memory{value.as_opt<comptime_place>()}; memory && !constant_index) {
@@ -939,7 +987,12 @@ auto analyzer::analyze_global(decl_id                        decl,
         }
 
         if (declared && declared->get_kind() != gs::type_kind::TYPE) {
-            return comp_.unsupported(u_, src, "a type stored in a typed global");
+            return comp_.report(
+                u_,
+                src,
+                gs::error::TYPE_USED_AS_VALUE,
+                fmt::format("'{}' is a type, not a value",
+                            comp_.ctx().type_display_name(pool.type_at(*constant_index))));
         }
 
         // Only a module-level alias is listed and never one of `type` itself

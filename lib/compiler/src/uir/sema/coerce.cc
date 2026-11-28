@@ -267,6 +267,10 @@ auto analyzer::coerce(const operand& op, gs::type& target, const source& src)
     if (is_poison(from) || is_poison(target)) { return stdx::err{stop::POISON}; }
     if (gs::is_same_unqualified(from, target)) {
         if (!writes_permitted(from, target)) { return stdx::option<operand>{}; }
+        // An array's elements may view memory that must stay read-only in the copy
+        if (from.get_kind() == gs::type_kind::ARRAY && !gs::is_assignable(from, target)) {
+            return stdx::option<operand>{};
+        }
         return op;
     }
     if (auto fat{TRY(coerce_to_dyn(op, target, src))}) { return std::move(*fat); }
@@ -430,6 +434,19 @@ auto analyzer::coerce(const operand& op, gs::type& target, const source& src)
                                     fmt::format("float value {} is out of range for type '{}'",
                                                 *f,
                                                 ctx.type_display_name(target)));
+            }
+
+            // A nonzero literal too small for the target would silently become zero
+            if (const auto format{gs::float_format_of(target)};
+                format && from.get_kind() == gs::type_kind::COMPTIME_FLOAT && !f->is_zero() &&
+                f->round_to(*format).is_zero()) {
+                return comp_.report(
+                    u_,
+                    src,
+                    gs::error::LITERAL_OUT_OF_RANGE,
+                    fmt::format("literal is too small for type '{}' and would round "
+                                "to zero",
+                                ctx.type_display_name(target)));
             }
 
             // An untyped math result is computed again in the float it becomes, rounding once
@@ -752,6 +769,32 @@ auto analyzer::coerce_to(const operand&  op,
     }
     if (from.get_kind() == gs::type_kind::VECTOR || target.get_kind() == gs::type_kind::VECTOR) {
         if (const auto converted{TRY(coerce_vector(op, from, target, src))}) { return *converted; }
+    }
+
+    // A named-field initializer only builds a struct or union
+    if (const auto init{op.as_opt<anon_init>()};
+        init && mod().tag_of(init->inst) == tag::init_struct &&
+        gs::is_value_type(target.get_kind()) && target.get_kind() != gs::type_kind::STRUCT &&
+        target.get_kind() != gs::type_kind::UNION) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            fmt::format("Only struct and union types may be used in initializer "
+                                        "expressions; found '{}'",
+                                        ctx.type_display_name(target)));
+    }
+
+    // A reference written where a pointer belongs is usually a `&` meant as `^`
+    if (from.get_kind() == gs::type_kind::REFERENCE &&
+        target.get_kind() == gs::type_kind::POINTER) {
+        const auto taken{site.from.and_then([](ref r) { return as_inst(r); })};
+        const bool written{is_written_ref(op) || (taken && mod().tag_of(*taken) == tag::ref_of)};
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            written ? "A reference does not implicitly convert to a pointer (did "
+                                      "you mean `^` instead of `&`?)"
+                                    : "A reference does not implicitly convert to a pointer");
     }
     switch (site.what) {
     case use_site::kind::STORE:

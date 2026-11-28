@@ -230,6 +230,13 @@ auto analyzer::receiver(modifier how, gs::type& self_type, ref object_ref, const
     }
 
     const bool wants_mut{how == modifier::MUT_REF || how == modifier::MUT_PTR};
+    if (wants_mut && !base.is_mutable && !object.is<place>() && !object.is<slot_value>() &&
+        !object.is<global_ref>()) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::ILLEGAL_RVALUE_CAPTURE,
+                            "Cannot call method requiring mutable 'self' on a temporary value");
+    }
     if (wants_mut && !base.is_mutable) {
         return comp_.report(u_,
                             src,

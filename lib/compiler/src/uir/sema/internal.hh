@@ -644,6 +644,8 @@ struct interface_method {
     // The closure over the interface's associated items a method that reads them is lowered to
     stdx::option<inst_id> closure{};
     gsl::span<const inst_id> attrs{};
+    // A method without `pub` is sealed, callable only in its interface's module
+    bool is_public{true};
 };
 
 struct impl_key {
@@ -1159,6 +1161,10 @@ class compilation {
     auto               drain_queue() -> void;
     // A module-level declaration a lazy build analyzes whether or not anything uses it
     [[nodiscard]] auto is_lazy_root(const unit& u, const decl& d) const -> bool;
+    // Whether the target has the calling convention a function names
+    [[nodiscard]] auto supports_callconv(ast::calling_convention conv) const -> bool;
+    // The root module's `main`, or a test build's `test_runner`, which entry code errors point at
+    [[nodiscard]] auto user_main_decl() const -> stdx::option<const decl&>;
     // Reports an executable's `main` that isn't `pub`
     auto check_main_visibility() -> void;
     // Reports each `@call` modifier its call can't honor
@@ -1313,6 +1319,16 @@ class analyzer {
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
     // Reports what an `extern` aggregate's field holds that has no C ABI
+    // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
+    [[nodiscard]] auto reject_type_holding(const gs::type& type, const source& src) -> result<void>;
+    // Reports a C boundary passing an aggregate by value on a target with no C ABI model
+    [[nodiscard]] auto check_c_abi_model(const gs::type& fn_type, const source& src)
+        -> result<void>;
+    // Whether the target has x87's native 80-bit float, which C's `long double` maps to
+    [[nodiscard]] auto native_f80() const -> bool;
+    // Reports an `extern` declaration's type carrying a number C has no type for
+    [[nodiscard]] auto check_extern_scalars(const gs::type& type, const source& src)
+        -> result<void>;
     [[nodiscard]] auto check_extern_field(const gs::type&  type,
                                           std::string_view kind,
                                           std::string_view name,
@@ -1743,6 +1759,13 @@ class analyzer {
     // The comptime values a type declaration captures from the body around it
     [[nodiscard]] auto captured_values(inst_id inst, gs::type_kind kind)
         -> result<std::vector<ip::index>>;
+    // Reports an array field whose elements are a type still resolving its fields
+    // `made`, remembered as a reference a written `&` took when it is a runtime value
+    [[nodiscard]] auto noting_written_ref(result<operand> made) -> result<operand>;
+    // Whether `op` is a reference a written `&` took in this body
+    [[nodiscard]] auto is_written_ref(const operand& op) const -> bool;
+    [[nodiscard]] auto reject_resolving_elements(const gs::type& type, const source& src)
+        -> result<void>;
     [[nodiscard]] auto resolve_struct(nominal& n) -> result<void>;
     [[nodiscard]] auto resolve_union(nominal& n) -> result<void>;
     [[nodiscard]] auto resolve_enum(nominal& n) -> result<void>;
@@ -2640,11 +2663,16 @@ class analyzer {
     // Reports an `asm` whose options, constraints, operands or template don't fit together
     [[nodiscard]] auto check_asm_form(const source& src) -> result<void>;
 
+    // Why a store into `lhs`, which resolved to `target`, can't write
+    [[nodiscard]] auto read_only_target(ref lhs, const operand& target) -> std::string;
+    // Reports a copy into a slice range whose lengths or element types don't match statically
+    [[nodiscard]] auto check_range_copy(inst_id view, ref from_ref, const operand& from, const source& src)
+        -> result<void>;
     // Memory builtins (math.cc)
     [[nodiscard]] auto analyze_mem_view(inst_id inst) -> result<operand>;
     // A buffer taken apart into its data, element count and, for a destination, byte count
     [[nodiscard]] auto
-    buffer_view(ref arg_ref, const operand& given, bool is_dest, const source& src)
+    buffer_view(ref arg_ref, const operand& given, u32 role, const source& src)
         -> result<mem_view>;
     [[nodiscard]] auto byte_count(const gir::value& count, usize elem_bytes) -> gir::value;
     // `@memcpy`, `@memmove` and `@memset`
@@ -2787,7 +2815,8 @@ class analyzer {
     [[nodiscard]] auto reject_type_arguments(syntax::builtin_t    which,
                                              gsl::span<const ref> args,
                                              const source&        src) -> result<void>;
-    [[nodiscard]] auto builtin_return_address(const source& src) -> result<operand>;
+    [[nodiscard]] auto builtin_return_address(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto builtin_entry_main(const source& src) -> result<operand>;
     [[nodiscard]] auto builtin_field(gsl::span<const ref> args, const source& src)
         -> result<operand>;
@@ -2936,6 +2965,10 @@ class analyzer {
     // The loops being unrolled into a runtime body, innermost last
     std::vector<unrolled_loop>                      unrolling_;
     ankerl::unordered_dense::map<inst_id, mem_view> mem_views_;
+    // The length of each runtime slice whose bounds are known, which a range copy checks
+    ankerl::unordered_dense::map<inst_id, u64> known_slice_lengths_;
+    // The runtime references a written `&` made in this body, by temporary
+    ankerl::unordered_dense::set<usize> written_refs_;
     // The types an inferred return type meets, when collecting them
     stdx::option<std::vector<gsl::not_null<gs::type*>>> collected_returns_;
     // The `@branchHint` leading each body being analyzed, innermost last
@@ -3040,6 +3073,9 @@ value_out_of_range(const gs::context& ctx, const big_int& value, const gs::type&
 
 // The spelling of an operator tag in diagnostics, `+` for `add`
 [[nodiscard]] auto operator_spelling(tag t) noexcept -> std::string_view;
+// Why `fn_type` can't cross a C boundary on a target with no C ABI model, when it can't
+[[nodiscard]] auto unmodeled_c_abi(const gs::context& ctx, const gs::type& fn_type)
+    -> stdx::option<std::string>;
 
 // `value` as a `type` constant, at the narrowest integer width that holds it
 [[nodiscard]] auto intern_int(ip::pool& pool, const big_int& value, gs::type& type) -> ip::index;

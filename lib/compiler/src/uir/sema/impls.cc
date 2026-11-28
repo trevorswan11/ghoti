@@ -74,7 +74,25 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
     // A parameterized impl's members are analyzed only for the targets that use them
     const auto& m{*u.uir};
     const auto  shape{shape_of(m, (*entry)->inst)};
-    if (!shape.params.empty()) { return; }
+    if (!shape.params.empty()) {
+        // An inherent impl of an imported module's ctor belongs to that module
+        const auto call{yielded_inst(m, shape.target)};
+        if (shape.interface.empty() && call && m.tag_of(*call) == tag::field_call) {
+            record_reader rec{m, m.data_of(*call).pl.extra};
+            const auto    callee{as_inst(*rec.ref_field())};
+            analyzer      a{*this, u};
+            const auto    object{callee && m.tag_of(*callee) == tag::decl_val
+                                     ? a.analyze_decl(decl_id{m.data_of(*callee).un.aux})
+                                     : result<operand>{stdx::err{stop::POISON}}};
+            if (object && object->is<module_ref>()) {
+                DISCARD(report(u,
+                               m.src_of((*entry)->inst),
+                               gs::error::ORPHAN_IMPL,
+                               "an inherent `impl T` requires `T` to be declared in this module"));
+            }
+        }
+        return;
+    }
 
     analyzer   a{*this, u};
     const auto target{a.eval_type(shape.target, m.src_of((*entry)->inst))};

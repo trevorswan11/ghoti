@@ -84,7 +84,8 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
 
 auto compilation::prelude_function(std::string_view name, const unit& user, const source& use)
     -> result<gsl::not_null<instance*>> {
-    // A program's own module-level function of the name overrides the `weak` default
+    // A program's own module-level function of the name overrides the `weak` default. One in the
+    // root module wins even when it is `weak` itself
     auto& names{*TRY(declared_names(user, use))};
     if (const auto found{names.candidates.find(std::string{name})};
         found != names.candidates.end()) {
@@ -92,7 +93,7 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
             if (prelude_unit_ && candidate.unit == *prelude_unit_) { continue; }
             const auto& u{units_[candidate.unit]};
             const auto& d{u.uir->decl_at(candidate.decl)};
-            if (d.has(decl_flags::WEAK) || d.owner) { continue; }
+            if (d.owner || (d.has(decl_flags::WEAK) && !is_root(u))) { continue; }
             const auto value{TRY(analyze_decl(u, candidate.decl, *d.node))};
             if (const auto fn{value.as_opt<function_ref>()}) {
                 request_body(*fn->fn);
@@ -233,20 +234,26 @@ auto compilation::check_main_visibility() -> void {
         exports_, [](const function_export& e) { return e.name == "main" && !e.from_start; })};
     if (exported) { return; }
 
-    const auto& u{root_unit()};
-    for (const auto decl : u.uir->root_namespace().decls) {
-        const auto& d{u.uir->decl_at(decl)};
-        if (d.kind != decl_kind::VALUE || d.owner || u.uir->string(d.name) != ctx_.user_main_name ||
-            d.has(decl_flags::PUBLIC)) {
-            continue;
-        }
+    const auto main{user_main_decl()};
+    if (!main || main->has(decl_flags::PUBLIC)) { return; }
+    DISCARD(report(root_unit(),
+                   source{*main->node},
+                   gs::error::TYPE_MISMATCH,
+                   fmt::format("'{}' function must be declared 'pub'", ctx_.user_main_name)));
+}
 
-        DISCARD(report(u,
-                       source{*d.node},
-                       gs::error::TYPE_MISMATCH,
-                       fmt::format("'{}' function must be declared 'pub'", ctx_.user_main_name)));
-        return;
+auto compilation::user_main_decl() const -> stdx::option<const decl&> {
+    // A test build's entry is the program's own `test_runner`
+    const std::string_view name{ctx_.testing ? std::string_view{"test_runner"}
+                                             : std::string_view{ctx_.user_main_name}};
+    const auto&            u{root_unit()};
+    for (const auto id : u.uir->root_namespace().decls) {
+        const auto& d{u.uir->decl_at(id)};
+        if (d.kind == decl_kind::VALUE && !d.owner && d.node && u.uir->string(d.name) == name) {
+            return d;
+        }
     }
+    return stdx::none;
 }
 
 auto compilation::drain_queue() -> void {
@@ -433,18 +440,29 @@ auto compilation::report(const unit&                          u,
                          gs::error                            code,
                          std::string                          message,
                          const stdx::option<diagnostic_note>& note) -> stdx::err<stop> {
-    const auto span{span_of(u, src)};
+    auto        span{span_of(u, src)};
+    const auto* origin{u.source.get()};
     ++reports_;
+
+    // The entry code's `@compileError` is the program's mistake, so it points at `main`
+    if (code == gs::error::COMPILE_ERROR_REACHED && u.source->is_start && !is_root(u)) {
+        if (const auto main{user_main_decl()}) {
+            message = fmt::format(
+                "{} (required by {}:{})", message, u.source->path.generic_string(), span.start);
+            span   = span_of(root_unit(), source{*main->node});
+            origin = root_unit().source.get();
+        }
+    }
 
     // A body run at compile time and analyzed for runtime reports its errors once
     const bool repeated{std::ranges::any_of(diagnostics_, [&](const gs::diagnostic& seen) {
         return seen.get_error() == code && seen.get_message() == message &&
-               seen.get_span() == span && seen.origin().get() == u.source.get();
+               seen.get_span() == span && seen.origin().get() == origin;
     })};
     if (repeated) { return stdx::err{stop::POISON}; }
 
     gs::diagnostic d{std::move(message), code, span};
-    d.set_origin(*u.source);
+    d.set_origin(*origin);
     if (note) { d.with_note(note->text, note->at); }
     add_call_notes(d);
     diagnostics_.emplace_back(std::move(d));
