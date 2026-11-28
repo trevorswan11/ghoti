@@ -1,4 +1,4 @@
-R"(pub const Os = enum {
+pub const Os = enum {
     linux,
     macos,
     ios,
@@ -356,4 +356,3 @@ pub const TypeInfo = union(enum) {
     @"enum": EnumInfo,
     function: FnInfo,
 };
-)"
