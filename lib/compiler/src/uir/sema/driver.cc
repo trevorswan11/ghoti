@@ -84,8 +84,7 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
 
 auto compilation::prelude_function(std::string_view name, const unit& user, const source& use)
     -> result<gsl::not_null<instance*>> {
-    // A program's own module-level function of the name overrides the `weak` default. One in the
-    // root module wins even when it is `weak` itself
+    // A program's own module-level function of the name overrides the `weak` default
     auto& names{*TRY(declared_names(user, use))};
     if (const auto found{names.candidates.find(std::string{name})};
         found != names.candidates.end()) {
@@ -93,6 +92,8 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
             if (prelude_unit_ && candidate.unit == *prelude_unit_) { continue; }
             const auto& u{units_[candidate.unit]};
             const auto& d{u.uir->decl_at(candidate.decl)};
+
+            // One in the root module wins even when it is `weak` itself
             if (d.owner || (d.has(decl_flags::WEAK) && !is_root(u))) { continue; }
             const auto value{TRY(analyze_decl(u, candidate.decl, *d.node))};
             if (const auto fn{value.as_opt<function_ref>()}) {
