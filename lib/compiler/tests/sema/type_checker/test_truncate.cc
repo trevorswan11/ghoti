@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("@truncate sema validation") {
     SECTION("Valid @truncate with narrower target succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const test_fn = fn(): void {
                 let a: u16 = 0x1234u16;
                 let b = @truncate(u8, a);
@@ -19,7 +19,7 @@ TEST_CASE("@truncate sema validation") {
     }
 
     SECTION("@truncate with non-integer target fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a: u16 = 100u16;
@@ -32,7 +32,7 @@ TEST_CASE("@truncate sema validation") {
     }
 
     SECTION("@truncate with non-integer operand fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let b = @truncate(u8, true);
@@ -44,7 +44,7 @@ TEST_CASE("@truncate sema validation") {
     }
 
     SECTION("@truncate with equal width succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const test_fn = fn(): void {
                 let a: u128 = 100u128;
                 let b = @truncate(u128, a);
@@ -54,7 +54,7 @@ TEST_CASE("@truncate sema validation") {
     }
 
     SECTION("@truncate with wider target fails with suggestion to use @as") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a: u16 = 100u16;
@@ -67,7 +67,7 @@ TEST_CASE("@truncate sema validation") {
     }
 
     SECTION("@truncate with untyped integer literal operand fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let b = @truncate(u8, 42);

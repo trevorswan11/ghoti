@@ -6,7 +6,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/gir/emitter.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
@@ -174,7 +173,7 @@ TEST_CASE("GIR function management and local ID allocation") {
 TEST_CASE("GIR module container and arena allocation") {
     using namespace gir;
 
-    auto [ctx, idx]{helpers::resolve_and_check("const a: i32 = 42;")};
+    auto          ctx{helpers::checked_program("const a: i32 = 42;")};
     gir::module_t gir_mod{
         ctx->root_mod, ctx->analyzer.get_arena(), ctx->analyzer.get_pool().intern()};
 
@@ -204,7 +203,7 @@ TEST_CASE("GIR module container and arena allocation") {
 }
 
 TEST_CASE("Comprehensive program lowering") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Point = struct {
             x: i32,
             y: i32,
@@ -237,8 +236,7 @@ TEST_CASE("Comprehensive program lowering") {
         }
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     const auto dump_text{helpers::dump_gir(gir_mod)};
     CHECK(dump_text.contains("fn max__i32_i32"));

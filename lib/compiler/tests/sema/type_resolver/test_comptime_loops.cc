@@ -6,20 +6,20 @@
 namespace ghoti::tests {
 
 TEST_CASE("`unroll for` unrolls a range/array/pack driver without error") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const use = fn(): void {
             let mut sum = 0;
             unroll for (0..3) |v| { sum = sum + v; }
         };
     )");
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const arr: [3]i32 = .{1, 2, 3};
         const use = fn(): void {
             let mut sum = 0;
             unroll for (arr) |v| { sum = sum + v; }
         };
     )");
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const f = fn(rest...): void {
             let mut sum = 0;
             unroll for (rest) |e| { sum = sum + e; }
@@ -84,7 +84,7 @@ TEST_CASE("`unroll for` rejects a `break`/`continue` at its own iteration bounda
 }
 
 TEST_CASE("`unroll for`'s break/continue restriction does not reach a nested ordinary loop") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const use = fn(): void {
             unroll for (0..3) |v| {
                 for (0..v) |j| { if (j == 0) { break; } }
@@ -111,7 +111,7 @@ TEST_CASE("`unroll while` rejects runtime `break`/`continue`") {
 }
 
 TEST_CASE("`unroll while` allows compile-time `break` and `continue`") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const use = fn(): void {
             comptime let mut n = 0;
             unroll while (n < 5) {
@@ -144,7 +144,7 @@ TEST_CASE("`unroll do ... while` rejects runtime jumps and allows compile-time j
     )",
                           sema::error::UNROLLED_LOOP_CONTINUE));
 
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const use = fn(): void {
             comptime let mut n = 0;
             unroll do {
@@ -171,7 +171,7 @@ TEST_CASE("`unroll loop` rejects runtime jumps and allows compile-time jumps") {
     )",
                           sema::error::UNROLLED_LOOP_CONTINUE));
 
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const use = fn(): void {
             comptime let mut n = 0;
             unroll loop {

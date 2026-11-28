@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("@intCast sema type checking") {
     SECTION("Valid integer casts succeed") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(x: usize, y: i64, z: u32): i32 {
                 let mut a: i32 = @intCast(i32, x);
                 let mut b: u8 = @intCast(u8, y);
@@ -21,7 +21,7 @@ TEST_CASE("@intCast sema type checking") {
     }
 
     SECTION("Non-integer target type is rejected") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: i32): void {
                 let mut y: bool = @intCast(bool, x);
@@ -33,7 +33,7 @@ TEST_CASE("@intCast sema type checking") {
     }
 
     SECTION("Non-integer operand type is rejected") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(b: bool): void {
                 let mut y: i32 = @intCast(i32, b);
@@ -45,7 +45,7 @@ TEST_CASE("@intCast sema type checking") {
     }
 
     SECTION("Comptime value out of range fails evaluation") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const x: u8 = @intCast(u8, 300);
         )",
@@ -55,7 +55,7 @@ TEST_CASE("@intCast sema type checking") {
     }
 
     SECTION("Negative comptime value out of range for unsigned fails evaluation") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const x: u32 = @intCast(u32, -5);
         )",
@@ -65,7 +65,7 @@ TEST_CASE("@intCast sema type checking") {
     }
 
     SECTION("Fitting comptime value succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const x: u8 = @intCast(u8, 200);
             const y: i32 = @intCast(i32, 1000);
         )");

@@ -11,7 +11,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Type checker store and assignment validation") {
     SECTION("Valid variable assignment succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(): void {
                 let mut x: i32 = 0;
                 x = 42;
@@ -20,7 +20,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Assignment with incompatible type fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let mut x: i32 = 0;
@@ -35,7 +35,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Store through mutable pointer succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(p: ^mut i32): void {
                 *p = 42;
             };
@@ -43,7 +43,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Store through const pointer fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(p: ^i32): void {
                 *p = 42;
@@ -55,7 +55,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Store incompatible type through pointer fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(p: ^mut i32): void {
                 *p = true;
@@ -69,7 +69,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Allocating opaque variable fails with ILLEGAL_OPAQUE_TYPE") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let mut x: opaque = undefined;
@@ -81,7 +81,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Indexed store through a mutable pointer succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(p: ^mut i32): void {
                 p[0] = 42;
             };
@@ -89,7 +89,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Indexed store through a const pointer fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(p: ^i32): void {
                 p[0] = 42;
@@ -101,7 +101,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Writing an element of a const-element array still fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let mut a: [4uz]i32 = [4uz]i32{0, 0, 0, 0};
@@ -114,7 +114,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Copying a const-element array into mutable-element storage succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const make = fn(): [3]u8 { return [3]u8{1, 2, 3}; };
             const f = fn(): void {
                 let arr: [3]u8 = .{1, 2, 3};
@@ -133,7 +133,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Copying a mutable-element array into const-element storage succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(): void {
                 let mut m: [3]mut u8 = .{1, 2, 3};
                 let c: [3]u8 = m;
@@ -142,7 +142,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Const-element array argument binds a mutable-element array parameter") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const g = fn(a: [3]mut u8): u8 { return a[0]; };
             const f = fn(): void {
                 let arr: [3]u8 = .{1, 2, 3};
@@ -152,7 +152,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Array copy still rejects gaining pointee mutability through pointer elements") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(p: ^u8): void {
                 let arr: [2]^u8 = .{p, p};
@@ -165,7 +165,7 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Array copy still rejects gaining mutability through slice elements") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(s: []u8): void {
                 let arr: [2][]u8 = .{s, s};
@@ -178,20 +178,20 @@ TEST_CASE("Type checker store and assignment validation") {
     }
 
     SECTION("Const-element array still does not coerce to a mutable-element slice") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let mut arr: [3]u8 = .{1, 2, 3};
                 let s: []mut u8 = arr;
             };
         )",
-            sema::diagnostic{"Type mismatch in store: cannot assign '[]u8' to '[]mut u8'",
+            sema::diagnostic{"Type mismatch in store: cannot assign '[3]u8' to '[]mut u8'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 16UZ}});
     }
     SECTION("A reference where a pointer is expected is rejected with a `^` hint") {
         const auto expect_ref_to_ptr = [](std::string_view src, usize line, usize col, bool hint) {
-            helpers::test_checker_fail(
+            helpers::expect_diagnostics(
                 src,
                 sema::diagnostic{hint ? "A reference does not implicitly convert to a pointer "
                                         "(did you mean `^` instead of `&`?)"

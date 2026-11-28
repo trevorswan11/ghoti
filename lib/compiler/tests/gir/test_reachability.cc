@@ -3,8 +3,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/gir/emitter.hh"
 #include "compiler/gir/module.hh"
+#include "helpers/gir.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {
@@ -16,22 +16,21 @@ constexpr std::string_view WIN_MODULE{R"(
     pub const last_error = fn(): u32 { return GetLastError(); };
 )"};
 
-[[nodiscard]] auto emit(helpers::sema_test_context& ctx) -> gir::module_t {
-    gir::emitter emitter{ctx.analyzer.get_ctx(), ctx.root_mod};
-    return emitter.emit();
+[[nodiscard]] auto emit(helpers::sema_test_context& ctx) -> gir::module_t& {
+    return helpers::program_gir(ctx);
 }
 
 } // namespace
 
 TEST_CASE("Unreferenced imported extern contributes no library") {
-    auto [ctx, idx]{helpers::resolve_and_check(
+    auto ctx{helpers::checked_program(
         R"(
             import "win.gh" as win;
             pub const main = fn(args: [][:0]u8): void {};
         )",
         {helpers::mock_file{"win.gh", WIN_MODULE, "win"}})};
 
-    auto gir_mod{emit(*ctx)};
+    auto& gir_mod{emit(*ctx)};
     CHECK(gir_mod.has_function("GetLastError"));
     CHECK(gir_mod.has_function("last_error"));
     REQUIRE(gir_mod.get_required_libraries().size() == 1);
@@ -45,7 +44,7 @@ TEST_CASE("Unreferenced imported extern contributes no library") {
 }
 
 TEST_CASE("Transitively referenced imported extern is retained") {
-    auto [ctx, idx]{helpers::resolve_and_check(
+    auto ctx{helpers::checked_program(
         R"(
             import "win.gh" as win;
             pub const main = fn(args: [][:0]u8): void {
@@ -54,7 +53,7 @@ TEST_CASE("Transitively referenced imported extern is retained") {
         )",
         {helpers::mock_file{"win.gh", WIN_MODULE, "win"}})};
 
-    auto gir_mod{emit(*ctx)};
+    auto& gir_mod{emit(*ctx)};
 
     const std::vector<std::string_view> roots{"main"};
     gir_mod.prune_unreachable(roots);
@@ -66,12 +65,12 @@ TEST_CASE("Transitively referenced imported extern is retained") {
 }
 
 TEST_CASE("An unreferenced root-module extern is pruned too") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         extern("kernel32") const GetLastError: fn(): u32;
         pub const main = fn(args: [][:0]u8): void {};
     )")};
 
-    auto gir_mod{emit(*ctx)};
+    auto& gir_mod{emit(*ctx)};
 
     const std::vector<std::string_view> roots{"main"};
     gir_mod.prune_unreachable(roots);
@@ -81,14 +80,14 @@ TEST_CASE("An unreferenced root-module extern is pruned too") {
 }
 
 TEST_CASE("A referenced root-module extern is retained") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         extern("kernel32") const GetLastError: fn(): u32;
         pub const main = fn(args: [][:0]u8): void {
             let e = GetLastError();
         };
     )")};
 
-    auto gir_mod{emit(*ctx)};
+    auto& gir_mod{emit(*ctx)};
 
     const std::vector<std::string_view> roots{"main"};
     gir_mod.prune_unreachable(roots);

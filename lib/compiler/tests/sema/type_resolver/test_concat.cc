@@ -8,11 +8,11 @@
 namespace ghoti::tests {
 
 TEST_CASE("`++` concatenates two comptime byte-strings") {
-    helpers::resolve_and_check(R"(const s = "ab" ++ "cde";)");
+    helpers::expect_accepted(R"(const s = "ab" ++ "cde";)");
 }
 
 TEST_CASE("`++` concatenates two comptime arrays of the same element type") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const a: [2]i32 = .{1, 2};
         const b: [3]i32 = .{3, 4, 5};
         const c = a ++ b;

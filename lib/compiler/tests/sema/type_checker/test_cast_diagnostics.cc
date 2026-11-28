@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Cast rejection diagnostics in type checker") {
     SECTION("Narrowing integer conversion explains truncation and suggests @intCast or @truncate") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: i64): void {
                 let mut y: i32 = x;
@@ -25,7 +25,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
 
     SECTION("Signedness change with same width explains value change and suggests @intCast or "
             "@bitCast") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: u32): void {
                 let mut y: i32 = x;
@@ -40,7 +40,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
     }
 
     SECTION("Narrowing and sign change explains both and suggests @intCast or @truncate") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: u64): void {
                 let mut y: i32 = x;
@@ -55,7 +55,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
     }
 
     SECTION("Signed to unsigned widening explains negative values and suggests @intCast") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: i16): void {
                 let mut y: u32 = x;
@@ -71,7 +71,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
     }
 
     SECTION("Float narrowing suggests @floatCast") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: f64): void {
                 let mut y: f32 = x;
@@ -85,7 +85,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
     }
 
     SECTION("Call argument mismatch includes cast reason") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const take_i32 = fn(x: i32): void {};
             const f = fn(x: i64): void {
@@ -101,7 +101,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
     }
 
     SECTION("Return value mismatch includes cast reason") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: i64): i32 {
                 return x;

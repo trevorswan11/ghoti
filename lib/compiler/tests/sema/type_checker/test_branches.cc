@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Branch and control flow type checking") {
     SECTION("Valid if condition succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(cond: bool): i32 {
                 if (cond) {
                     return 1;
@@ -21,7 +21,7 @@ TEST_CASE("Branch and control flow type checking") {
     }
 
     SECTION("Valid while loop condition succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(): i32 {
                 let mut i: i32 = 0;
                 while (i < 10) {
@@ -33,7 +33,7 @@ TEST_CASE("Branch and control flow type checking") {
     }
 
     SECTION("Valid match expression arms succeed") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(x: i32): i32 {
                 let y: i32 = match (x) {
                     1 => 10,
@@ -46,7 +46,7 @@ TEST_CASE("Branch and control flow type checking") {
     }
 
     SECTION("Match expression with unreachable arm succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(x: i32): i32 {
                 let y: i32 = match (x) {
                     1 => 10,
@@ -58,7 +58,7 @@ TEST_CASE("Branch and control flow type checking") {
     }
 
     SECTION("Match expression with mismatched arm types fails in type checker") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(x: i32): i32 {
                 let y = match (x) {

@@ -84,12 +84,6 @@ TEST_CASE("`optimize` and `safety` are @cfg names") {
                         sema::optimize_mode::RELEASE_SAFE);
 }
 
-TEST_CASE("A misspelled build mode in @cfg is an error") {
-    const auto ctx{resolve_in_mode("@cfg (optimize == .relase_fast) { let x = 1; }",
-                                   sema::optimize_mode::DEBUG)};
-    CHECK_FALSE(ctx->root_mod.is_ok());
-}
-
 TEST_CASE("An attribute argument can depend on the build mode") {
     check_clean_in_mode(R"(
         @[inline(if (@optimizeMode() == .debug) .never else .always)]

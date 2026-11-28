@@ -4,6 +4,41 @@
 
 namespace ghoti::tests {
 
+TEST_CASE("A plain (no-modifier) capture is always read-only") {
+    SECTION("Array element, mutable array") {
+        helpers::expect_compile_error(R"(
+    pub const main = fn(): void {
+        let mut arr = [_]mut i32{1, 2, 3, 4};
+        for (arr) |v| { v = 0; }
+    };)");
+    }
+
+    SECTION("Range counter") {
+        helpers::expect_compile_error(R"(
+    pub const main = fn(): void {
+        for (0..4) |i| { i = 0; }
+    };)");
+    }
+}
+
+TEST_CASE("Attempted mutable capture of const value in capture clause") {
+    SECTION("By const reference") {
+        helpers::expect_compile_error(R"(
+    pub const main = fn(): void {
+        let arr = [_]i32{1, 2, 3, 4};
+        for (arr) |&mut a| {}
+    };)");
+    }
+
+    SECTION("By const pointer") {
+        helpers::expect_compile_error(R"(
+    pub const main = fn(): void {
+        let arr = [_]i32{1, 2, 3, 4};
+        for (arr) |^mut a| {}
+    };)");
+    }
+}
+
 TEST_CASE("Illegal usage of const capture") {
     SECTION("By const reference") {
         helpers::expect_compile_error(R"(
@@ -42,41 +77,6 @@ TEST_CASE("Illegal usage of const capture") {
             }, MyCtx{ .offset = 10 });
             return arr[0] + arr[1] + arr[2] + arr[3];
         };)");
-    }
-}
-
-TEST_CASE("A plain (no-modifier) capture is always read-only") {
-    SECTION("Array element, mutable array") {
-        helpers::expect_compile_error(R"(
-    pub const main = fn(): void {
-        let mut arr = [_]mut i32{1, 2, 3, 4};
-        for (arr) |v| { v = 0; }
-    };)");
-    }
-
-    SECTION("Range counter") {
-        helpers::expect_compile_error(R"(
-    pub const main = fn(): void {
-        for (0..4) |i| { i = 0; }
-    };)");
-    }
-}
-
-TEST_CASE("Attempted mutable capture of const value in capture clause") {
-    SECTION("By const reference") {
-        helpers::expect_compile_error(R"(
-    pub const main = fn(): void {
-        let arr = [_]i32{1, 2, 3, 4};
-        for (arr) |&mut a| {}
-    };)");
-    }
-
-    SECTION("By const pointer") {
-        helpers::expect_compile_error(R"(
-    pub const main = fn(): void {
-        let arr = [_]i32{1, 2, 3, 4};
-        for (arr) |^mut a| {}
-    };)");
     }
 }
 

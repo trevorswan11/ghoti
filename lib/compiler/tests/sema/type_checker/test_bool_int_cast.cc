@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     SECTION("Valid @boolFromInt on integer and pointer succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const test_fn = fn(): void {
                 let a: bool = @boolFromInt(10);
                 let mut x: i32 = 42;
@@ -19,7 +19,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     }
 
     SECTION("@boolFromInt with invalid operand fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let b = @boolFromInt(1.5f64);
@@ -31,7 +31,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     }
 
     SECTION("Valid @intFromBool with explicit and context-inferred type succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const test_fn = fn(): void {
                 let a = @intFromBool(i32, true);
                 let b = @intFromBool(u8, false);
@@ -41,7 +41,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     }
 
     SECTION("@intFromBool with non-integer target fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a = @intFromBool(bool, true);
@@ -53,7 +53,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     }
 
     SECTION("@intFromBool with non-bool operand fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a = @intFromBool(i32, 42);
@@ -65,7 +65,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     }
 
     SECTION("@as to bool is rejected with suggestion to use @boolFromInt") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a = @as(bool, 5);
@@ -77,7 +77,7 @@ TEST_CASE("@boolFromInt and @intFromBool sema validation") {
     }
 
     SECTION("@as from bool is rejected with suggestion to use @intFromBool") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a = @as(i32, true);

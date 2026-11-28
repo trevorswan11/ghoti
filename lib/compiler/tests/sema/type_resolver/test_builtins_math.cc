@@ -8,7 +8,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("Well-formed integer / float builtins resolve") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const f = fn(a: i32, b: i32): i32 { return @min(a, b) + @max(a, b); };
         const g = fn(a: f64, b: f64): f64 { return @min(a, b); };
         const h = fn(a: i32, b: i32): i32 {
@@ -26,7 +26,7 @@ TEST_CASE("Well-formed integer / float builtins resolve") {
 }
 
 TEST_CASE("@min / @max reject operands with no peer type") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         R"(
 const foo = fn(a: i32, b: u64): i32 {
     return @min(a, b);
@@ -38,7 +38,7 @@ const foo = fn(a: i32, b: u64): i32 {
 }
 
 TEST_CASE("@divTrunc rejects floating-point operands") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         R"(
 const foo = fn(a: f64, b: f64): f64 {
     return @divTrunc(a, b);
@@ -50,7 +50,7 @@ const foo = fn(a: f64, b: f64): f64 {
 }
 
 TEST_CASE("@addWithOverflow rejects a by-value result argument") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         R"(
 const foo = fn(a: i32, b: i32): bool {
     let mut out: i32 = 0;
@@ -64,19 +64,19 @@ const foo = fn(a: i32, b: i32): bool {
 }
 
 TEST_CASE("Compile-time division / modulo by zero is an error") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const bad = @divTrunc(10, 0);",
         sema::diagnostic{"Division by zero in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
                          std::pair{0UZ, 21UZ}});
 
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const bad = @mod(10, 0);",
         sema::diagnostic{"Modulo by zero in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
                          std::pair{0UZ, 16UZ}});
 
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const bad = @divExact(10, 0);",
         sema::diagnostic{"Division by zero in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
@@ -84,12 +84,12 @@ TEST_CASE("Compile-time division / modulo by zero is an error") {
 }
 
 TEST_CASE("Compile-time @divExact with a remainder is an error") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const bad = @divExact(-7, 2);",
         sema::diagnostic{"Exact division produced a remainder in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
                          std::pair{0UZ, 21UZ}});
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const bad = @divExact(7u8, 2u8);",
         sema::diagnostic{"Exact division produced a remainder in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
@@ -97,7 +97,7 @@ TEST_CASE("Compile-time @divExact with a remainder is an error") {
 }
 
 TEST_CASE("@divExact rejects floating-point operands") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         R"(
 const foo = fn(a: f64, b: f64): f64 {
     return @divExact(a, b);

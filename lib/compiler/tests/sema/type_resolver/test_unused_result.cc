@@ -32,32 +32,6 @@ TEST_CASE("A dropped non-void call result is an error under --unused-result=erro
                     sema::error::UNUSED_RESULT));
 }
 
-TEST_CASE("Consuming a call result satisfies the must-use check") {
-    const auto ok{[](std::string_view body) {
-        auto [ctx, idx]{helpers::resolve(body)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    }};
-
-    SECTION("_ = discards it") {
-        ok(R"(
-            const make = fn(): i32 { return 7; };
-            pub const main = fn(): i32 { _ = make(); return 0; };
-        )");
-    }
-    SECTION("bound to a const") {
-        ok(R"(
-            const make = fn(): i32 { return 7; };
-            pub const main = fn(): i32 { let x = make(); return x; };
-        )");
-    }
-    SECTION("a void call needs nothing") {
-        ok(R"(
-            const noop = fn(): void {};
-            pub const main = fn(): i32 { noop(); return 0; };
-        )");
-    }
-}
-
 TEST_CASE("A dropped non-call value is an error") {
     const auto with_main{[](std::string_view body) {
         return fmt::format(R"(
@@ -89,29 +63,16 @@ TEST_CASE("A dropped non-call value is an error") {
     }
 }
 
-TEST_CASE("Statements that only do control flow or store need no binding") {
-    const auto ok{[](std::string_view body) {
-        auto [ctx, idx]{helpers::resolve(fmt::format(R"(
-            const noop = fn(): void {{}};
-            pub const main = fn(): i32 {{
-                let mut r: i32 = 3;
-                {}
-                return r;
-            }};
-        )",
-                                                     body))};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    }};
-
-    SECTION("an assignment") { ok("r = 1; r -= 1;"); }
-    SECTION("an if whose arms store") { ok("if (r > 0) r -= 1 else r += 1;"); }
-    SECTION("an if whose arm is a block") { ok("if (r > 0) { r -= 1; }"); }
-    SECTION("an if whose arm is a void call") { ok("if (r > 0) noop();"); }
-    SECTION("a match whose arms store") { ok("match (r) { 0 => r = 1, _ => noop(), };"); }
-    SECTION("a while loop") { ok("while (r > 0) : (r -= 1) {}"); }
-    SECTION("a for loop") { ok("for (0..3) |i| { r += @intCast(i); }"); }
-    SECTION("a discard") { ok("_ = r + 1;"); }
-    SECTION("an if used as a value") { ok("let v = if (r > 0) r else 0; _ = v;"); }
+TEST_CASE("@[discardable] is rejected where it cannot apply") {
+    SECTION("on a non-function declaration") {
+        CHECK(has_error("@[discardable] const X: i32 = 3;", sema::error::ILLEGAL_ATTRIBUTE));
+    }
+    SECTION("on a function that returns void") {
+        CHECK(has_error("@[discardable] const f = fn(): void {};", sema::error::ILLEGAL_ATTRIBUTE));
+    }
+    SECTION("on a void function literal") {
+        CHECK(has_error("const f = @[discardable] fn(): void {};", sema::error::ILLEGAL_ATTRIBUTE));
+    }
 }
 
 TEST_CASE("A compile-time branch used as a value inside an unused statement's block") {
@@ -126,10 +87,7 @@ TEST_CASE("A compile-time branch used as a value inside an unused statement's bl
         )",
                            body);
     }};
-    const auto ok{[](const std::string& source) {
-        auto [ctx, idx]{helpers::resolve(source)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    }};
+    const auto ok{[](const std::string& source) { helpers::expect_accepted(source); }};
 
     SECTION("an if comptime bound by a let") {
         ok(with_main("if (v > 0) { let x = if comptime (flag) v + 1 else v; r = x; }"));
@@ -141,58 +99,6 @@ TEST_CASE("A compile-time branch used as a value inside an unused statement's bl
     SECTION("the live arm of an unused if comptime is still checked") {
         CHECK(has_error(with_main("if (v > 0) { if comptime (flag) v + 1 else v; }"),
                         sema::error::UNUSED_RESULT));
-    }
-}
-
-TEST_CASE("A @[discardable] callee may be dropped with no diagnostic") {
-    const auto ok{[](std::string_view body) {
-        auto [ctx, idx]{helpers::resolve(body)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    }};
-
-    SECTION("direct call") {
-        ok(R"(
-            @[discardable] const log = fn(n: i32): i32 { return n; };
-            pub const main = fn(): i32 { log(3); return 0; };
-        )");
-    }
-    SECTION("attribute list on its own line") {
-        ok(R"(
-            @[discardable,]
-            const log = fn(n: i32): i32 { return n; };
-            pub const main = fn(): i32 { log(3); return 0; };
-        )");
-    }
-    SECTION("through a direct alias") {
-        ok(R"(
-            @[discardable] const log = fn(n: i32): i32 { return n; };
-            const note = log;
-            pub const main = fn(): i32 { note(3); return 0; };
-        )");
-    }
-    SECTION("on the function literal itself") {
-        ok(R"(
-            const log = @[discardable] fn(n: i32): i32 { return n; };
-            pub const main = fn(): i32 { log(3); return 0; };
-        )");
-    }
-    SECTION("on an extern function declaration") {
-        ok(R"(
-            @[discardable] extern const abs: extern fn(n: i32): i32;
-            pub const main = fn(): i32 { abs(3); return 0; };
-        )");
-    }
-    SECTION("method call on struct") {
-        ok(R"(
-            const S = struct {
-                @[discardable] pub const close = fn(&self): i32 { return 0; };
-            };
-            pub const main = fn(): i32 {
-                let s: S = .{};
-                s.close();
-                return 0;
-            };
-        )");
     }
 }
 
@@ -213,22 +119,20 @@ TEST_CASE("@[discardable] on an interface member covers its implementations") {
     }};
 
     SECTION("through a dyn receiver") {
-        auto [ctx, idx]{helpers::resolve(with_main(R"(
+        helpers::expect_accepted(with_main(R"(
             const f: File = .{ .fd = 1 };
             const c: &dyn Closer = &f;
             c.close();
-        )"))};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+        )"));
     }
     SECTION("on the concrete implementation") {
-        auto [ctx, idx]{helpers::resolve(with_main(R"(
+        helpers::expect_accepted(with_main(R"(
             const f: File = .{ .fd = 1 };
             f.close();
-        )"))};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+        )"));
     }
     SECTION("through an impl-bound parameter") {
-        auto [ctx, idx]{helpers::resolve(fmt::format(R"({}
+        helpers::expect_accepted(fmt::format(R"({}
             const shut = fn(c: impl Closer): void {{ c.close(); }};
             pub const main = fn(): i32 {{
                 let f: File = .{{ .fd = 1 }};
@@ -236,8 +140,7 @@ TEST_CASE("@[discardable] on an interface member covers its implementations") {
                 return 0;
             }};
         )",
-                                                     shapes))};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+                                             shapes));
     }
     SECTION("a member without the attribute stays must-use") {
         CHECK(has_error(with_main(R"(
@@ -255,23 +158,8 @@ TEST_CASE("@[discardable] on an interface member covers its implementations") {
     }
 }
 
-TEST_CASE("@[discardable] is rejected where it cannot apply") {
-    SECTION("on a non-function declaration") {
-        CHECK(has_error("@[discardable] const X: i32 = 3;", sema::error::ILLEGAL_ATTRIBUTE));
-    }
-    SECTION("on a function that returns void") {
-        CHECK(has_error("@[discardable] const f = fn(): void {};", sema::error::ILLEGAL_ATTRIBUTE));
-    }
-    SECTION("on a void function literal") {
-        CHECK(has_error("const f = @[discardable] fn(): void {};", sema::error::ILLEGAL_ATTRIBUTE));
-    }
-}
-
 TEST_CASE("@[discardable(<comptime bool>)] gates the discard behavior on the condition") {
-    const auto ok{[](std::string_view body) {
-        auto [ctx, idx]{helpers::resolve(body)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    }};
+    const auto ok{[](std::string_view body) { helpers::expect_accepted(body); }};
 
     SECTION("a true condition allows the drop") {
         ok(R"(

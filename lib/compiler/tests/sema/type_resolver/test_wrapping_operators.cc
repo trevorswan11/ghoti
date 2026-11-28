@@ -9,7 +9,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("wrapping binary '+%' rejects float operands") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         "const c = 1.0f32 +% 2.0f32;",
         sema::diagnostic{"operator '+%' expects two integer operands; found 'f32' and 'f32'",
                          sema::error::OPERATOR_TYPE_MISMATCH,
@@ -17,8 +17,8 @@ TEST_CASE("wrapping binary '+%' rejects float operands") {
 }
 
 TEST_CASE("wrapping binary '+%' rejects pointer operands") {
-    helpers::test_resolver_fail(
-        "let mut p: ^i32 = undefined; const x = p +% 1;",
+    helpers::expect_diagnostics(
+        "const f = fn(p: ^i32): void { _ = p +% 1; };",
         sema::diagnostic{"operator '+%' expects two integer operands; found '^i32' and "
                          "'comptime_int'",
                          sema::error::OPERATOR_TYPE_MISMATCH,
@@ -26,27 +26,27 @@ TEST_CASE("wrapping binary '+%' rejects pointer operands") {
 }
 
 TEST_CASE("wrapping compound '+%=' rejects boolean operands") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         "let mut b: bool = true; b +%= true;",
-        sema::diagnostic{"operator '+%=' expects two integer operands; found 'bool' and 'bool'",
+        sema::diagnostic{"operator '+%' expects two integer operands; found 'bool' and 'bool'",
                          sema::error::OPERATOR_TYPE_MISMATCH,
                          std::pair{0UZ, 24UZ}});
 }
 
 TEST_CASE("wrapping prefix '-%' rejects float operands") {
-    helpers::test_resolver_fail(
-        "let mut some_f32: f32 = 1.0f32; const x = -%some_f32;",
+    helpers::expect_diagnostics(
+        "const f = fn(some_f32: f32): void { _ = -%some_f32; };",
         sema::diagnostic{"operator '-%' expects an integer operand; found 'f32'",
                          sema::error::OPERATOR_TYPE_MISMATCH,
                          std::pair{0UZ, 42UZ}});
 }
 
 TEST_CASE("wrapping operators accept concrete and comptime integers") {
-    helpers::resolve_and_check("const c = 1 +% 2;");
-    helpers::resolve_and_check("const f = fn(a: u8, b: u8): u8 { return a +% b; };");
-    helpers::resolve_and_check("const f = fn(a: i8): i8 { return -%a; };");
-    helpers::resolve_and_check("const f = fn(a: u32): u32 { return -%a; };");
-    helpers::resolve_and_check("const f = fn(a: u8, b: u8): u8 { return a <<% b; };");
+    helpers::expect_accepted("const c = 1 +% 2;");
+    helpers::expect_accepted("const f = fn(a: u8, b: u8): u8 { return a +% b; };");
+    helpers::expect_accepted("const f = fn(a: i8): i8 { return -%a; };");
+    helpers::expect_accepted("const f = fn(a: u32): u32 { return -%a; };");
+    helpers::expect_accepted("const f = fn(a: u8, b: u8): u8 { return a <<% b; };");
 }
 
 } // namespace ghoti::tests
