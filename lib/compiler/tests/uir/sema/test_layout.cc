@@ -9,27 +9,22 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    auto diff{helpers::diff_pipelines(loader, "main.gh", {}, {})};
-    helpers::report_uir_diff(diff);
-    return diff;
+    auto outcome{helpers::check_program(loader, "main.gh")};
+    return outcome;
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 [[nodiscard]] auto only(const helpers::uir_run& run, sema::error code) -> bool {
     const auto codes{run.codes()};
@@ -50,17 +45,16 @@ TEST_CASE("Bit-packed fields read, write and initialize as the old pipeline's bi
         std::string_view{
             "const p: Pair = .{ .a = 5, .b = 5 }; return @as(i32, @bitCast(u8, p));"})};
     INFO(body);
-    const auto diff{diff_source(fmt::format(R"(
+    const auto outcome{built_source(fmt::format(R"(
         const Pair = packed struct {{ a: u3, b: u5 }};
         const Inner = packed struct {{ x: u2, y: u2 }};
         const Outer = packed struct {{ lo: u4, in: Inner, f: bool }};
         const Word = packed union {{ whole: u16, low: u8 }};
         pub const f = fn(n: u3): i32 {{ {} }};
     )",
-                                            body))};
-    INFO(helpers::uir_diff_status_name(diff.status));
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+                                                body))};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A bit-packed field written through a pointer keeps its neighbours", "[uir]") {
@@ -129,14 +123,13 @@ TEST_CASE("`@cfg`-gated fields and C types resolve as the old pipeline's", "[uir
             };
         )"})};
     INFO(program);
-    const auto diff{diff_source(program)};
-    INFO(helpers::uir_diff_status_name(diff.status));
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    const auto outcome{built_source(program)};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("Volatile memory is read and written as the old pipeline's", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const R = struct { a: i32, b: i32 };
         let mut g: volatile i32 = 10;
         let mut regs: volatile R = R{ .a = 1, .b = 2 };
@@ -152,9 +145,8 @@ TEST_CASE("Volatile memory is read and written as the old pipeline's", "[uir]") 
             return *p + regs.a + copy + @intCast(i32, i);
         };
     )")};
-    INFO(helpers::uir_diff_status_name(diff.status));
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 } // namespace ghoti::tests

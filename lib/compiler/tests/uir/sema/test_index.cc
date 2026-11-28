@@ -12,7 +12,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 

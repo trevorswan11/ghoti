@@ -25,7 +25,7 @@
 #include "compiler/uir/dumper.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests::helpers {

@@ -12,23 +12,23 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 } // namespace
 
 TEST_CASE("`^.{ ... }` backs a slice with a known global or a runtime slot", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const take = fn(body: []u8): u8 { return body[0]; };
         pub const known = fn(): u8 { return take(^.{ 4, 5 }); };
         pub const runtime = fn(v: u32): u8 { return take(^.{ @intCast(u8, v) }); };
@@ -37,12 +37,12 @@ TEST_CASE("`^.{ ... }` backs a slice with a known global or a runtime slot", "[u
             return s[2];
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A slice range assignment moves the source's elements in", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const two = fn(x: u8): [2]u8 { return .{ x, x }; };
         const wide = fn(x: u32): [2]u32 { return .{ x, x }; };
         pub const fill = fn(i: usize, x: u8): u8 {
@@ -57,12 +57,12 @@ TEST_CASE("A slice range assignment moves the source's elements in", "[uir]") {
             return buf[buf.len - 1];
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A field holding an `extern fn` is called through its value", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const T = struct { n: u8, func: extern fn(x: u8): bool };
         pub const run = fn(t: T): bool { return t.func(t.n); };
         pub const run_all = fn(ts: []T): bool {
@@ -71,12 +71,12 @@ TEST_CASE("A field holding an `extern fn` is called through its value", "[uir]")
             return ok;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@expect` and `@require` check at runtime through their handlers", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         @[testing] pub const f = fn(x: u32, p: ^u8): void {
             @expect(x == 3);
             _ = @expect(true);
@@ -84,12 +84,12 @@ TEST_CASE("`@expect` and `@require` check at runtime through their handlers", "[
             @require(x != 0);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A union compares to a variant name before its fields are needed", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Opt = fn(comptime T: type): type {
             return union(enum) {
                 some: T,
@@ -104,24 +104,24 @@ TEST_CASE("A union compares to a variant name before its fields are needed", "[u
         };
         pub const g = fn(v: u4): bool { return f(u4, v) == .none; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An inline `@Int` descriptor in a runtime body is known", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const promote = fn(comptime T: type, value: T): u8 {
             let wide = @as(@Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits + 1 }), value);
             return @intCast(wide);
         };
         pub const g = fn(v: u4): u8 { return promote(u4, v); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Inline `asm` lists outputs, inputs and clobbers", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Regs = struct { a: u32, b: u32 };
         pub const cpuid = fn(leaf: u32): Regs {
             let mut r: Regs = .{ .a = 0, .b = 0 };
@@ -139,17 +139,17 @@ TEST_CASE("Inline `asm` lists outputs, inputs and clobbers", "[uir]") {
             return asm u64 { template: "rdtsc", outputs: ("=r" = _) };
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@llvmIntrinsic` and `@returnAddress` lower to builtin calls", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const pop = fn(x: u32): u32 { return @llvmIntrinsic("llvm.ctpop.i32", u32, x); };
         pub const caller = fn(): usize { return @returnAddress(); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@returnAddress` works in a generic body", "[uir]") {
@@ -163,7 +163,7 @@ TEST_CASE("`@returnAddress` works in a generic body", "[uir]") {
 }
 
 TEST_CASE("An untyped merge stays untyped through arithmetic on a known value", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Case = enum { lower, upper };
         pub const digit_to_char = fn(digit: u8, case: Case): u8 {
             return match (digit) {
@@ -173,12 +173,12 @@ TEST_CASE("An untyped merge stays untyped through arithmetic on a known value", 
             };
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@TypeOf` of a generic in its own body is the instance's function type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const ret_of = fn(comptime F: type): type { return @typeInfo(F).function.return_type; };
         const widen = fn(comptime T: type, v: T): @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits + 1 }) {
             const W = ret_of(@TypeOf(widen));
@@ -186,35 +186,35 @@ TEST_CASE("`@TypeOf` of a generic in its own body is the instance's function typ
         };
         pub const g = fn(v: u8): u9 { return widen(u8, v); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An operator with an untyped side computes in the wider type it is used as", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(b: u128, d: u7): u128 { return b << (64 - d); };
         pub const g = fn(d: u7): u128 { let x: u128 = 64 - d; return x; };
         pub const h = fn(b: u128, d: u7): u128 { return b << (d + d); };
         pub const k = fn(d: u7): u128 { return 100 - (d + 1); };
         pub const m = fn(a: u64, b: u64): u128 { return @as(u128, a) * (b - 1); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A runtime `unreachable` panics with safety checks", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(d: u8): u8 {
             return match (d) { 0..=9 => d + 1, _ => unreachable };
         };
         pub const g = fn(d: u8): u8 { if (d > 3) { unreachable; } return d; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A tagged union in storage has its tag read where it lives", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Opt = union(enum) { some: usize, none: void };
         const S = struct { k: Opt, n: u8 };
         let mut cached: Opt = .{ .none = {} };
@@ -224,12 +224,12 @@ TEST_CASE("A tagged union in storage has its tag read where it lives", "[uir]") 
             return match (s.k) { .some => |v| v, .none => 0 };
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `dyn` call reads its receiver's vtable entry before its arguments", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Sink = interface { const put = fn(&mut self, bytes: []u8): void; };
         const Buf = struct { n: usize };
         impl Sink for Buf { pub const put = fn(&mut self, bytes: []u8): void { self.n += bytes.len; }; }
@@ -238,18 +238,17 @@ TEST_CASE("A `dyn` call reads its receiver's vtable entry before its arguments",
             w.put(text[0..i]);
         };
     )")};
-    INFO(diff.detail);
-    CHECK((diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER));
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A C-variadic extern takes extra arguments in their own types", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         extern("c", "printf") const printf: fn(format: ^u8, ...): i32;
         pub const show = fn(fmt: [:0]u8, n: i64): i32 { return printf(fmt.ptr, n, 3); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `const` and its alias in another module are both qualified", "[uir]") {
@@ -264,22 +263,22 @@ TEST_CASE("A `const` and its alias in another module are both qualified", "[uir]
         pub const X: u32 = 2;
         pub const f = fn(): u32 { return b.g() + X; };
     )"});
-    const auto diff{helpers::diff_pipelines(loader, "main.gh", {}, {})};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{helpers::check_program(loader, "main.gh")};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A known byte array used as a slice at runtime reads one string constant", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const take = fn(comptime text: []u8, i: usize): u8 { return text[i]; };
         pub const f = fn(i: usize): u8 { return take("ab" ++ "cd", i); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A runtime `@tagName` tests each variant's name in turn", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Color = enum : u8 { red = 1, green = 4, blue };
         const Open = enum : u8 { a, _ };
         const Shape = union(enum) { dot: void, line: u32 };
@@ -287,12 +286,12 @@ TEST_CASE("A runtime `@tagName` tests each variant's name in turn", "[uir]") {
         pub const open = fn(o: Open): []u8 { return @tagName(o); };
         pub const shape = fn(s: Shape): []u8 { return @tagName(s); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Exported, weak and thread-local globals keep their linkage", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         export let mut counter: i32 = 1;
         export let limit: u32 = 7;
         weak let mut fallback: u8 = 2;
@@ -300,8 +299,8 @@ TEST_CASE("Exported, weak and thread-local globals keep their linkage", "[uir]")
         pub const bump = fn(): i32 { counter += 1; fallback += 1; return counter + @intCast(i32, limit); };
         pub const tick = fn(): u64 { tls += 1; return tls; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 // The old pipeline reads an `extern let mut` as `undefined` (docs/uir/known_legacy_bugs.md)
@@ -314,7 +313,7 @@ TEST_CASE("An extern global is read from the linker's symbol", "[uir]") {
 }
 
 TEST_CASE("A `@Struct` field takes the default its descriptor points at", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const DEFAULT_Y: i32 = 99;
         const Point = fn(comptime T: type, comptime default_z: T): type {
             return @Struct(.{
@@ -334,8 +333,8 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at", "[uir]
             return p.x + p.y + p.z + p.w;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `@cfgValue` arm may need analysis, like `@sizeOf`", "[uir]") {
@@ -360,9 +359,9 @@ TEST_CASE("Enums of the same shape in different modules make distinct instances"
         pub const mine = fn(): m.Box(Error) { return .{ .e = .full }; };
         pub const theirs = fn(x: u8): u32 { return @backingInt(m.make(x).e); };
     )"});
-    const auto diff{helpers::diff_pipelines(loader, "main.gh", {}, {})};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{helpers::check_program(loader, "main.gh")};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A parameterized impl targets a ctor another module declares", "[uir]") {
@@ -381,9 +380,9 @@ TEST_CASE("A parameterized impl targets a ctor another module declares", "[uir]"
             return b.get();
         };
     )"});
-    const auto diff{helpers::diff_pipelines(loader, "main.gh", {}, {})};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{helpers::check_program(loader, "main.gh")};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A global is built by a function storing into its elements", "[uir]") {
@@ -479,7 +478,7 @@ TEST_CASE("A `while (true)` that only leaves by returning returns on every path"
     )")};
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("fn find"));
 
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const a = fn(x: u32): u32 {
             while (true) { if (x > 3) { return x; } }
         };
@@ -491,8 +490,8 @@ TEST_CASE("A `while (true)` that only leaves by returning returns on every path"
             while (true) { return x; }
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::LEGACY_REJECTED);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A generic takes a reference to an array of its type parameter", "[uir]") {

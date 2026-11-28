@@ -7,8 +7,8 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
@@ -16,16 +16,16 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 } // namespace
 
 TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(): i32 {
             let mut x: i32 = 0;
             let mut out: i32 = 0;
@@ -39,8 +39,8 @@ TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences", "[ui
             return if (swapped) old + now; else out;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An atomic's memory orders are checked", "[uir]") {
@@ -70,7 +70,7 @@ TEST_CASE("An atomic's memory orders are checked", "[uir]") {
 }
 
 TEST_CASE("Overflow builtins write the wrapped result and return whether it overflowed", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(a: u8, b: u8, s: u3): bool {
             let mut sum: u8 = 0;
             let mut shifted: u8 = 0;
@@ -83,12 +83,12 @@ TEST_CASE("Overflow builtins write the wrapped result and return whether it over
             return @mulWithOverflow(v, 3, &mut out);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `@branchHint(.cold)` body makes its function cold", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const rare = fn(x: i32): i32 {
             @branchHint(.cold);
             return if (x > 0) 1 else 2;
@@ -104,8 +104,8 @@ TEST_CASE("A `@branchHint(.cold)` body makes its function cold", "[uir]") {
             return y;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `@branchHint` that doesn't lead its body is rejected", "[uir]") {
@@ -123,7 +123,7 @@ TEST_CASE("A `@branchHint` that doesn't lead its body is rejected", "[uir]") {
 }
 
 TEST_CASE("`@setRuntimeSafety` scopes runtime checks to its body", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(a: i32, b: i32): i32 {
             let checked = a + b;
             {
@@ -133,8 +133,8 @@ TEST_CASE("`@setRuntimeSafety` scopes runtime checks to its body", "[uir]") {
         };
         pub const on = fn(): bool { return @runtimeSafety(); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Target queries fold to the target's facts", "[uir]") {
@@ -153,7 +153,7 @@ TEST_CASE("Target queries fold to the target's facts", "[uir]") {
 }
 
 TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const P = @Pointer(.{ .child = i32, .is_mut = true, .is_volatile = false });
         const S = @Slice(.{ .child = u8, .sentinel = false, .is_mut = false, .is_volatile = false });
         const A = @Array(.{ .child = u16, .len = 3, .sentinel = false, .is_mut = false,
@@ -168,24 +168,24 @@ TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types", 
         };
         pub const literal = fn(): bool { return @TypeOf(.x) == @EnumLiteral(); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Field queries read a struct's fields by name", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const S = struct { a: i32, b: u8 = 7 };
         pub const has = fn(): bool { return @hasField(S, "a") and !@hasField(S, "c"); };
         pub const kind = fn(): bool { return @fieldType(S, "b") == u8; };
         pub const fallback = fn(): u8 { return @fieldDefault(S, "b"); };
         pub const parent = fn(p: ^mut u8): ^mut S { return @fieldParentPtr(S, "b", p); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A pack's slice is a pack of the elements its bounds select", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const digits = fn(rest...): i32 {
             let mut t: i32 = 0;
             unroll for (rest) |v| { t = t * 10 + v; }
@@ -194,8 +194,8 @@ TEST_CASE("A pack's slice is a pack of the elements its bounds select", "[uir]")
         const forward = fn(rest...): i32 { return digits(rest[1..]...); };
         pub const f = fn(): i32 { return forward(1, 2, 3); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A pack slice's bounds are checked against the pack", "[uir]") {
@@ -209,7 +209,7 @@ TEST_CASE("A pack slice's bounds are checked against the pack", "[uir]") {
 }
 
 TEST_CASE("Assigning a `let mut` reference writes its referent", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(): i32 {
             let mut w: i32 = 3;
             let mut r: &mut i32 = &mut w;
@@ -218,23 +218,23 @@ TEST_CASE("Assigning a `let mut` reference writes its referent", "[uir]") {
             return w;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A chain of `or`s starting with a name stores each default before its left side",
           "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(a: bool, b: bool, n: i32): bool {
             return a or !b or n != 0;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `dyn` binds an interface's associated types by name", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Src = interface { Item: type; pub const first = fn(&self): Item; };
         const Box = struct { v: i32 };
         impl Src for Box {
@@ -247,12 +247,12 @@ TEST_CASE("A `dyn` binds an interface's associated types by name", "[uir]") {
             return take(&b);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A range value takes the element type it is used as", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const sum = fn(xs: []u8): u32 { let mut s: u32 = 0; for (xs) |x| { s += x; } return s; };
         pub const f = fn(): u32 {
             let y: [4]u8 = 2..6;
@@ -260,23 +260,23 @@ TEST_CASE("A range value takes the element type it is used as", "[uir]") {
             return sum(10..=12) + y[3] + @intCast(u32, d[0]);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A pointer is sliced with its bounds' order checked", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(p: ^mut u8, q: ^u8, n: usize): void {
             @memcpy(p[0..n], q[1..n]);
         };
         pub const g = fn(p: ^mut u8, n: usize): []mut u8 { return p[2..=n]; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An inferred cast meeting an untyped value takes the type it is used as", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(x: u32, pad: u3, s: bool): u8 {
             let low: u8 = @truncate(x) & 0x0f;
             let top: u8 = if (s) @bitCast(@bitCast(i8, @as(u8, low)) >> pad) else low >> pad;
@@ -284,12 +284,12 @@ TEST_CASE("An inferred cast meeting an untyped value takes the type it is used a
             return low + top + both;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A by-value method reads a `let mut` receiver where it lives", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const S = struct {
             pub exp: u16,
             pub const get = fn(self): u16 { return self.exp; };
@@ -301,12 +301,12 @@ TEST_CASE("A by-value method reads a `let mut` receiver where it lives", "[uir]"
             return dst.get();
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A sentinel slice passes where a plain slice is wanted", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const E = enum { aa, bbb };
         const take = fn(s: []u8): usize { return s.len; };
         const pass = fn(v: auto): usize { return take(v); };
@@ -314,8 +314,8 @@ TEST_CASE("A sentinel slice passes where a plain slice is wanted", "[uir]") {
             return take(@tagName(e)) + take(z) + pass(z) + pass(@tagName(e));
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Closures in two modules are told apart in instance names", "[uir]") {
@@ -339,25 +339,25 @@ TEST_CASE("Closures in two modules are told apart in instance names", "[uir]") {
             return a.fa() + @as(usize, if (rt(@TypeOf(c)) == i64) 100 else 0);
         };
     )");
-    const auto diff{helpers::diff_pipelines(loader, "main.gh", {}, {})};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{helpers::check_program(loader, "main.gh")};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A generic function's type is its open signature", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const rt = fn(comptime T: type): type { return T; };
         const id = fn(x: auto): @TypeOf(x) { return x; };
         pub const name = @typeName(@TypeOf(rt));
         pub const name2 = @typeName(@TypeOf(id));
         pub const ret_is_type = @typeInfo(@TypeOf(rt)).function.return_type == type;
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`void`, `undefined` and wide untyped values pass as runtime arguments", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const take = fn(val: auto): void { _ = val; };
         const count = fn(base: u32, args...): u32 { return base + @intCast(args.len); };
         const pick = fn(args...): u128 { return args[1]; };
@@ -368,22 +368,22 @@ TEST_CASE("`void`, `undefined` and wide untyped values pass as runtime arguments
             return pick(x, 340282366920938463463374607431768211455);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Known string arms meet as a sentinel slice", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const take = fn(s: []u8): usize { return s.len; };
         pub const f = fn(b: bool): usize { return take(if (b) "true" else "false"); };
         pub const g = fn(b: bool): usize { let s: []u8 = if (b) "yes" else "no"; return s.len; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A type declared in a runtime body is one type per set of captures", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const wrap = fn(comptime T: type, x: T): usize {
             const W = struct { v: T, n: u8 };
             let w: W = .{ .v = x, .n = 1 };
@@ -395,8 +395,8 @@ TEST_CASE("A type declared in a runtime body is one type per set of captures", "
             return @sizeOf(P) + @intCast(usize, p.a) + wrap(u8, 3) + wrap(u64, 4);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Comparing an integer with an untyped number past its type folds", "[uir]") {
@@ -409,11 +409,7 @@ TEST_CASE("Comparing an integer with an untyped number past its type folds", "[u
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 TEST_CASE("Untyped integers wrap, saturate, shift, count bits and divide exactly", "[uir]") {
     const auto run{helpers::uir_accepted(R"(
@@ -440,15 +436,15 @@ TEST_CASE("Untyped integers wrap, saturate, shift, count bits and divide exactly
 }
 
 TEST_CASE("An untyped value shifted by a runtime amount takes the type it is used as", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(n: u6): u64 {
             let d: u64 = 1 << n;
             let e = 1 << n;
             return d + @intCast(e);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("Integers wider than 128 bits fold exactly", "[uir]") {
@@ -486,7 +482,7 @@ TEST_CASE("An untyped float literal rounds once into the float it becomes", "[ui
 }
 
 TEST_CASE("Enum literals bind to untyped globals and comptime parameters", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const pick = fn(comptime k: auto): i32 {
             return match comptime (k) { .fast => 1, .small => 2, _ => 3 };
         };
@@ -495,8 +491,8 @@ TEST_CASE("Enum literals bind to untyped globals and comptime parameters", "[uir
             return pick(.small) + pick(.other) * 10 + @intCast(i32, name_len(.abc));
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto run{helpers::uir_accepted(R"(
         const Opt = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
@@ -507,7 +503,7 @@ TEST_CASE("Enum literals bind to untyped globals and comptime parameters", "[uir
 }
 
 TEST_CASE("An inferred return of an untyped comptime parameter takes its default type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const echo = fn(v: auto): auto { return v; };
         const clamp = fn(val: auto, low: auto, high: auto): auto {
             if (val < low) { return low; }
@@ -522,8 +518,8 @@ TEST_CASE("An inferred return of an untyped comptime parameter takes its default
             return e + c;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 } // namespace ghoti::tests

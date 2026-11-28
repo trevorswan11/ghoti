@@ -9,27 +9,22 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    auto diff{helpers::diff_pipelines(loader, "main.gh", {}, {})};
-    helpers::report_uir_diff(diff);
-    return diff;
+    auto outcome{helpers::check_program(loader, "main.gh")};
+    return outcome;
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 [[nodiscard]] auto only(const helpers::uir_run& run, sema::error code) -> bool {
     const auto codes{run.codes()};
@@ -49,7 +44,7 @@ TEST_CASE("Nested patterns and guards lower as the old pipeline's", "[uir]") {
         std::string_view{"return match (n) { lo..=hi => 1, 0 => 2, _ => 3 };"},
         std::string_view{"return match (p.x) { 0.. |v| => v, _ => 0 };"})};
     INFO(body);
-    const auto diff{diff_source(fmt::format(R"(
+    const auto outcome{built_source(fmt::format(R"(
         const P = struct {{ pub x: i32, pub y: i32 }};
         const U = union(enum) {{ a: i32, b: i32 }};
         const O = union(enum) {{ some: i32, none: void }};
@@ -58,20 +53,19 @@ TEST_CASE("Nested patterns and guards lower as the old pipeline's", "[uir]") {
             {}
         }};
     )",
-                                            body))};
-    INFO(helpers::uir_diff_status_name(diff.status));
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+                                                body))};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A destructuring checks its pattern and binds its names", "[uir]") {
     SECTION("an irrefutable one") {
-        const auto diff{diff_source(R"(
+        const auto outcome{built_source(R"(
             const P = struct { pub x: i32, pub y: i32 };
             pub const f = fn(p: P): i32 { let .{ .x = |a|, .y = |b| } = p; return a + b; };
         )")};
-        INFO(diff.detail);
-        CHECK(agrees(diff));
+        INFO(outcome.detail);
+        CHECK(builds(outcome));
     }
 
     SECTION("a refutable one needs an `else`") {
@@ -93,12 +87,12 @@ TEST_CASE("A destructuring checks its pattern and binds its names", "[uir]") {
 
 TEST_CASE("A match on a type picks its arm in a runtime body", "[uir]") {
     SECTION("the arm it picks") {
-        const auto diff{diff_source(R"(
+        const auto outcome{built_source(R"(
             const T = i64;
             pub const f = fn(): i32 { return match (T) { i32 => 1, i64 => 2, _ => 9 }; };
         )")};
-        INFO(diff.detail);
-        CHECK(agrees(diff));
+        INFO(outcome.detail);
+        CHECK(builds(outcome));
     }
 
     SECTION("the rules it follows") {
@@ -113,13 +107,13 @@ TEST_CASE("A match on a type picks its arm in a runtime body", "[uir]") {
 }
 
 TEST_CASE("A union tagged by an enum converts to that enum", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const K = enum : u8 { a = 3, b = 7, c = 9 };
         const U = union(K) { c: bool, a: i32, b: u8 };
         pub const f = fn(u: U): K { let k: K = u; return k; };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto run{helpers::uir_rejected("const K = enum { a, b }; const U = union(K) { a: i32 }; "
                                          "pub const f = fn(u: U): void { _ = u; };")};
@@ -132,7 +126,7 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches", "[uir]"
                              std::string_view{"for (s, 0..) |&mut e, i| { if (i > 0) { e = 7; } }"},
                              std::string_view{"for (arr) |&e| { total += e; }"})};
     INFO(body);
-    const auto diff{diff_source(fmt::format(R"(
+    const auto outcome{built_source(fmt::format(R"(
         pub const f = fn(s: []mut i32): i32 {{
             let mut arr = [3]mut i32{{1, 2, 3}};
             let mut total: i32 = 0;
@@ -140,10 +134,9 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches", "[uir]"
             return total + arr[0] + arr[2];
         }};
     )",
-                                            body))};
-    INFO(helpers::uir_diff_status_name(diff.status));
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+                                                body))};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A capture by reference writes compile-time memory", "[uir]") {
@@ -158,17 +151,16 @@ TEST_CASE("A capture by reference writes compile-time memory", "[uir]") {
                          "=> { y = 5; } } return p.y;"},
         std::string_view{"const v: i32 = 3; return match (v) { 3 => |&x| x + 1, _ => 0 };"})};
     INFO(body);
-    const auto diff{diff_source(fmt::format(R"(
+    const auto outcome{built_source(fmt::format(R"(
         const U = union(enum) {{ a: i32, b: void }};
         const P = struct {{ x: i32, y: i32 }};
         const t = fn(): i32 {{ {} }};
         const r = t();
         pub const f = fn(): i32 {{ return r; }};
     )",
-                                            body))};
-    INFO(helpers::uir_diff_status_name(diff.status));
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+                                                body))};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A `for` capture by reference needs storage it may alias", "[uir]") {

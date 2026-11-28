@@ -322,7 +322,6 @@ TEST_CASE("a `comptime T: type` parameter is not replaced by a later module type
             return @intCast(i32, id(u64, 300) - 290);
         };
     )"};
-#ifdef GHOTI_TEST_SEMA_UIR
     helpers::check_astgen_against(
         source,
         {},
@@ -330,9 +329,6 @@ TEST_CASE("a `comptime T: type` parameter is not replaced by a later module type
             {"Attempt to shadow identifier 'T'; previous declaration here: 3:15",
              sema::error::SHADOWING_DECLARATION,
              std::pair{1UZ, 31UZ}}});
-#else
-    CHECK(helpers::compile_and_run(source) == 10);
-#endif
 }
 
 TEST_CASE("an impl parameter is not replaced by a later module type of that name") {
@@ -351,7 +347,6 @@ TEST_CASE("an impl parameter is not replaced by a later module type of that name
             return w.show();
         };
     )"};
-#ifdef GHOTI_TEST_SEMA_UIR
     helpers::check_astgen_against(
         source,
         {},
@@ -362,9 +357,6 @@ TEST_CASE("an impl parameter is not replaced by a later module type of that name
             {"Attempt to shadow identifier 'E'; previous declaration here: 10:15",
              sema::error::SHADOWING_DECLARATION,
              std::pair{3UZ, 13UZ}}});
-#else
-    CHECK(helpers::compile_and_run(source) == 10);
-#endif
 }
 
 } // namespace ghoti::tests

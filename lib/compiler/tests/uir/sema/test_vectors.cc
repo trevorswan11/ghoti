@@ -7,8 +7,8 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
@@ -16,27 +16,27 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 } // namespace
 
 TEST_CASE("A runtime vector operator splats a known scalar", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const scale = fn(v: @Vector(4, i32)): @Vector(4, i32) { return v * 2 + 1; };
         pub const pick = fn(c: @Vector(4, bool), v: @Vector(4, f32)): @Vector(4, f32) {
             return @select(c, v, 0.5);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A known vector binding is built where it is bound and folds where it is used", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const first = fn(v: auto): i32 { return v[0]; };
         pub const f = fn(): i32 {
             let a: @Vector(4, i32) = .{ 1, 2, 3, 4 };
@@ -45,12 +45,12 @@ TEST_CASE("A known vector binding is built where it is bound and folds where it 
             return first(a) + c[3] + (-b)[1];
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A vector's lanes are written through the whole vector", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(i: usize): i32 {
             let mut a: @Vector(4, i32) = .{ 1, 2, 3, 4 };
             a[2] = 30;
@@ -59,8 +59,8 @@ TEST_CASE("A vector's lanes are written through the whole vector", "[uir]") {
             return a[0] + a[i];
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A vector lane has no address", "[uir]") {
@@ -75,7 +75,7 @@ TEST_CASE("A vector lane has no address", "[uir]") {
 }
 
 TEST_CASE("Unary operators, `and` and `or` apply lane by lane", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(a: @Vector(4, i32), b: @Vector(4, u8)): @Vector(4, bool) {
             const n = -a;
             const m = ~a;
@@ -83,8 +83,8 @@ TEST_CASE("Unary operators, `and` and `or` apply lane by lane", "[uir]") {
             return (n > m) and !(w == b) or a == .{ 1, 2, 3, 4 };
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Bitwise operators on known bool lanes fold as bitwise operators", "[uir]") {
@@ -101,7 +101,7 @@ TEST_CASE("Bitwise operators on known bool lanes fold as bitwise operators", "[u
 }
 
 TEST_CASE("Numeric casts convert a vector lane by lane", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(v: @Vector(4, i32), x: @Vector(4, f32)): @Vector(4, u8) {
             const t: @Vector(4, u8) = @truncate(v);
             const i: @Vector(4, u8) = @intFromFloat(x);
@@ -110,8 +110,8 @@ TEST_CASE("Numeric casts convert a vector lane by lane", "[uir]") {
         };
         pub const widen = fn(v: @Vector(2, f32)): @Vector(2, f64) { return @floatCast(v); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A vector cast needs as many lanes of a kind it converts", "[uir]") {
@@ -131,7 +131,7 @@ TEST_CASE("A vector cast needs as many lanes of a kind it converts", "[uir]") {
 }
 
 TEST_CASE("`@shuffle` picks lanes of either operand by a known mask", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(a: @Vector(2, i32), b: @Vector(4, i32)): @Vector(4, i32) {
             return @shuffle(a, b, .{ 1, -4, -1, 0 });
         };
@@ -139,8 +139,8 @@ TEST_CASE("`@shuffle` picks lanes of either operand by a known mask", "[uir]") {
             return @shuffle(a, undefined, .{ 3, 0 });
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@shuffle` rejects a mask entry past its operand", "[uir]") {

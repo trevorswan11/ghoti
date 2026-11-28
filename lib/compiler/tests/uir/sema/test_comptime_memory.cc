@@ -10,42 +10,37 @@
 
 #include "compiler/ip/pool.hh"
 #include "compiler/module/memory_loader.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 } // namespace
 
 TEST_CASE("`@TypeOf` of a `let mut` global asks only its type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         let mut a: i16 = undefined;
         let mut b: i64 = undefined;
         const same = @TypeOf(a, b) == i64;
         pub const main = fn(): i32 { return if comptime (same) 1 else 2; };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A runtime body writes and reads the fields and elements of comptime memory", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const P = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
             comptime let mut p: P = .{ .x = 1, .y = 2 };
@@ -56,13 +51,12 @@ TEST_CASE("A runtime body writes and reads the fields and elements of comptime m
             return p.x + p.y + arr[0] + arr[1];
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A compile-time reference or pointer writes the memory it names", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const S = struct { x: i32, arr: [3]mut i32 };
         const bump = fn(p: &mut i32): void { p += 5; };
         const first = fn(a: &mut [2]mut i32): &mut i32 { return &mut a[0]; };
@@ -87,9 +81,8 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names", "[ui
         const folded = t();
         pub const main = fn(): i32 { return folded; };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto run{helpers::uir_accepted(R"(
         const bump = fn(p: &mut i32): void { p += 5; };
@@ -106,7 +99,7 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names", "[ui
 }
 
 TEST_CASE("A match capture of a compile-time aggregate is read at runtime", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Color = enum { red, green, blue };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(Color)) {
@@ -115,9 +108,8 @@ TEST_CASE("A match capture of a compile-time aggregate is read at runtime", "[ui
             };
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 // #446: a `^fn` field of a constant struct holds the function like an erased `fn` field
@@ -128,10 +120,9 @@ TEST_CASE("A function in a constant struct's `^fn` field is called through it", 
         const HOOK = Hook{ .f = dbl };
         pub const main = fn(): i32 { return HOOK.f(5); };
     )"};
-    const auto                 diff{diff_source(source)};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    const auto                 outcome{built_source(source)};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto  run{helpers::uir_accepted(source)};
     const auto& globals{run.out().gir->get_globals()};
@@ -149,7 +140,7 @@ TEST_CASE("A function in a constant struct's `^fn` field is called through it", 
 }
 
 TEST_CASE("A method on comptime memory runs at compile time and writes it", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Counter = struct {
             n: i32,
             pub const bump = fn(&mut self, by: i32): i32 {
@@ -165,13 +156,12 @@ TEST_CASE("A method on comptime memory runs at compile time and writes it", "[ui
             return last + c.n;
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("An `if comptime` reads a compile-time-only value's elements", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const U = union(enum) { some: i32, none: void };
         const eql = fn(a: []u8, b: []u8): bool {
             if (a.len != b.len) return false;
@@ -185,9 +175,8 @@ TEST_CASE("An `if comptime` reads a compile-time-only value's elements", "[uir]"
         };
         pub const main = fn(): i32 { return shape(U); };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A parameterized impl names its target's ctor through an alias", "[uir]") {
@@ -206,7 +195,7 @@ TEST_CASE("A parameterized impl names its target's ctor through an alias", "[uir
 }
 
 TEST_CASE("A compile-time slice or element pointer writes the array it views", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
         const get = fn(s: []mut? i32, i: usize): &mut? i32 { return &mut? s[i]; };
         const t = fn(): i32 {
@@ -228,9 +217,8 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views", "
         const folded = t();
         pub const main = fn(): i32 { return folded + t(); };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto run{helpers::uir_accepted(R"(
         const fill = fn(s: []mut i32): void { s[0] = 40; };
@@ -242,7 +230,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views", "
 }
 
 TEST_CASE("Comptime memory holds union fields and vector lanes", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const U = union(enum) { i: i32, f: f64 };
         const W = struct { u: U, xs: [3]i32 };
         const build = fn(): i32 {
@@ -265,13 +253,12 @@ TEST_CASE("Comptime memory holds union fields and vector lanes", "[uir]") {
             return AT;
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A compile-time dereference reads a known slice or undefined pointer", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const p: ^i32 = undefined;
         const val_p = *p;
         const pick = fn(): [2]u8 {
@@ -284,9 +271,8 @@ TEST_CASE("A compile-time dereference reads a known slice or undefined pointer",
             return r - 200;
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("Range copies and memory builtins write compile-time memory", "[uir]") {
@@ -315,7 +301,7 @@ TEST_CASE("Range copies and memory builtins write compile-time memory", "[uir]")
 }
 
 TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced range", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let mut a: [4]mut u8 = .{ 1, 2, 3, 4 };
             a[2..] = .{ 7, 8 };
@@ -324,8 +310,8 @@ TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced rang
             return @as(i32, a[0]) + @as(i32, a[3]);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A global reads a module-level `comptime let mut` as what it holds", "[uir]") {

@@ -48,7 +48,7 @@
 #include "compiler/sema/analyzer.hh"
 #include "ghoti/config.h"
 #include "helpers/sema.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
