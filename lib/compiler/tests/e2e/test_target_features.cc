@@ -16,7 +16,7 @@ TEST_CASE("@[target_features] adds CPU features to one function") {
     llvm::LLVMContext context;
     const auto        features_of{
         [&](std::string_view source, std::string_view triple, std::string_view fn) -> std::string {
-            auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
+            auto        ctx{helpers::program(source, {}, triple)};
             auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
             const auto* llvm_fn{llvm_mod->getFunction(fn)};
             REQUIRE(llvm_fn);

@@ -399,6 +399,15 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
                                         comp_.ctx().type_display_name(type)));
     }
 
+    if (gs::is_integer(type.get_kind())) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            fmt::format("'{}' operand must be a float; found '{}'; convert it with "
+                                        "`@floatFromInt`",
+                                        name,
+                                        comp_.ctx().type_display_name(type)));
+    }
     if (!gs::is_float(type.get_kind())) {
         return comp_.unsupported(
             u_, src, fmt::format("`{}` of something other than a typed float", name));
@@ -778,28 +787,40 @@ auto analyzer::byte_count(const gir::value& count, usize elem_bytes) -> gir::val
 auto analyzer::analyze_mem_view(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  arg_ref{mod().data_of(inst).un.operand};
-    const bool  is_dest{mod().data_of(inst).un.aux != 0};
+    const auto  role{mod().data_of(inst).un.aux};
     const auto  given{TRY(resolve_value(arg_ref, src))};
 
     // At compile time the buffer itself is copied through
     if (is_comptime()) { return given; }
-    mem_views_.insert_or_assign(inst, TRY(buffer_view(arg_ref, given, is_dest, src)));
+    mem_views_.insert_or_assign(inst, TRY(buffer_view(arg_ref, given, role, src)));
     return void_value();
 }
 
-auto analyzer::buffer_view(ref arg_ref, const operand& given, bool is_dest, const source& src)
+auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const source& src)
     -> result<mem_view> {
+    const bool is_dest{role != MEM_VIEW_SOURCE};
     auto&      ctx{comp_.ctx()};
     auto&      usize_type{builtin(gs::type_kind::USIZE)};
     auto&      byte_ptr{ctx.get_pointer(gs::types::mut::MUTABLE, ctx.get_int(8, false))};
     const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
     auto&      type{type_of(given)};
     const auto immutable{[&] {
-        return comp_.report(u_,
-                            src,
-                            gs::error::TYPE_MISMATCH,
-                            "A memory builtin can't write through an immutable destination; use a "
-                            "`mut` slice or array");
+        if (role == MEM_VIEW_RANGE) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::ASSIGNMENT_TO_CONST,
+                                "Cannot copy into a slice of immutable elements; the destination "
+                                "needs `mut` elements");
+        }
+
+        return comp_.report(
+            u_,
+            src,
+            gs::error::TYPE_MISMATCH,
+            fmt::format(
+                "'{}' cannot write through an immutable destination; use a `mut` slice or "
+                "array",
+                syntax::builtin_name(static_cast<syntax::builtin_t>(role - MEM_VIEW_BUILTIN))));
     }};
     if (const auto arr{type.get_data().as_opt<gs::types::array>()}) {
         // An array is reached where it lives
@@ -891,6 +912,16 @@ auto analyzer::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, c
 
     const auto from{view_of(args[1])};
     if (!from) { return comp_.unsupported(u_, src, "a memory builtin's source"); }
+    if (dest->elem && from->elem && !gs::is_same_unqualified(*dest->elem, *from->elem)) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            fmt::format("'{}' requires matching element types; the destination "
+                                        "holds '{}' but the source holds '{}'",
+                                        name,
+                                        ctx.type_display_name(*dest->elem),
+                                        ctx.type_display_name(*from->elem)));
+    }
 
     // Both buffers must be as long, which runtime safety checks
     if (runtime_safety()) {

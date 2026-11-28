@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Function call type checking") {
     SECTION("Valid call with exact argument types succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const add = fn(a: i32, b: i32): i32 {
                 return a + b;
             };
@@ -20,7 +20,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Valid call with implicitly widened argument succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const take_u32 = fn(x: u32): u32 {
                 return x;
             };
@@ -31,7 +31,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Call with wrong argument count fails with ARITY_MISMATCH") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const add = fn(a: i32, b: i32): i32 {
                 return a + b;
@@ -46,7 +46,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Call with incompatible argument type fails with TYPE_MISMATCH") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const add = fn(a: i32, b: i32): i32 {
                 return a + b;
@@ -63,7 +63,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Valid call to extern function succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             extern const puts: fn(s: ^u8): i32;
             const f = fn(msg: ^u8): i32 {
                 return puts(msg);
@@ -72,21 +72,21 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Call to extern function with wrong argument type fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             extern const puts: fn(s: ^u8): i32;
             const f = fn(): i32 {
                 return puts(42);
             };
         )",
-            sema::diagnostic{"Argument 1 of type 'i32' is not assignable to parameter type "
-                             "'^u8' in call to 'puts'",
+            sema::diagnostic{"Argument 1 of type 'comptime_int' is not assignable to parameter "
+                             "type '^u8' in call to 'puts'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 28UZ}});
     }
 
     SECTION("Valid variadic function call with additional arguments succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const printf = fn(fmt: ^u8, ...): i32 {
                 return 0;
             };
@@ -97,7 +97,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Valid extern variadic function call succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             extern const printf: fn(s: ^u8, ...): i32;
             const f = fn(msg: ^u8): i32 {
                 return printf(msg, 42, 3.14);
@@ -106,7 +106,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Variadic function call with too few arguments fails with ARITY_MISMATCH") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             extern const printf: fn(s: ^u8, ...): i32;
             const f = fn(): i32 {
@@ -119,21 +119,21 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Variadic function call with incompatible fixed argument fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             extern const printf: fn(s: ^u8, ...): i32;
             const f = fn(): i32 {
                 return printf(123, 456);
             };
         )",
-            sema::diagnostic{"Argument 1 of type 'i32' is not assignable to parameter type "
-                             "'^u8' in call to 'printf'",
+            sema::diagnostic{"Argument 1 of type 'comptime_int' is not assignable to parameter "
+                             "type '^u8' in call to 'printf'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 35UZ}});
     }
 
     SECTION("Valid C va builtins type check successfully") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(ap: ^mut opaque, dest: ^mut opaque, ...): void {
                 @cVaStart(ap);
                 let val: i32 = @cVaArg(ap, i32);
@@ -144,7 +144,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Indirect function pointer call succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const target = fn(x: i32): i32 {
                 return x + 1;
             };
@@ -156,7 +156,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Indirect function pointer call with wrong arity fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const target = fn(x: i32): i32 {
                 return x + 1;
@@ -172,7 +172,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Passing array to slice parameter succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const sum = fn(s: []i32): i32 {
                 return s[0];
             };
@@ -184,7 +184,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Slice and pointer builtins type check successfully") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(p: ^i32): void {
                 let p2: ^i32 = @ptrFromInt(^i32, 0x1000UZ);
                 let arr: [3]i32 = [3]i32{1, 2, 3};
@@ -196,7 +196,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Extern union field selection type checks successfully") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const RawData = extern union {
                 val: i32,
                 raw: f64,
@@ -208,7 +208,7 @@ TEST_CASE("Function call type checking") {
     }
 
     SECTION("Packed extern struct type checks successfully") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const CPacked = extern packed struct {
                 tag: u8,
                 @[align(4)] data: i32,
@@ -221,7 +221,7 @@ TEST_CASE("Function call type checking") {
 }
 
 TEST_CASE("@setEvalRecursionLimit inside function scope succeeds") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         pub const test_fn = fn(): void {
             @setEvalRecursionLimit(100);
         };

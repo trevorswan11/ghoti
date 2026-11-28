@@ -126,6 +126,7 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
                             "exists at compile time");
     }
 
+    TRY(check_c_abi_model(*fn.type, target_src));
     const auto& owner{*fn.owner->uir};
     const auto& d{owner.decl_at(fn.decl)};
     const auto  fn_name{owner.string(d.name)};
@@ -493,6 +494,17 @@ auto analyzer::analyze_unused(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto  value{resolve(d.un.operand, src)};
     if (!value) { return void_value(); }
+
+    // An untyped `.{...}` with nothing to give it a type is never built
+    if (const auto init{value->as_opt<anon_init>()};
+        init && (mod().tag_of(init->inst) == tag::init_struct ||
+                 mod().tag_of(init->inst) == tag::init_array)) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            "Initializer expression requires a known type; provide an explicit "
+                            "type or use in a typed context");
+    }
 
     auto& type{type_of(*value)};
     switch (type.get_kind()) {

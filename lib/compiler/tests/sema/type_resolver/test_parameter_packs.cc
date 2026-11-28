@@ -8,8 +8,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("a parameter pack function declares without error") {
-    helpers::resolve_and_check("const f = fn(rest...): void {};");
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted("const f = fn(rest...): void {};");
+    helpers::expect_accepted(R"(
         const Format = interface {};
         const f = fn(rest: impl Format...): void {};
     )");
@@ -20,7 +20,7 @@ TEST_CASE("a parameter pack cannot appear in a fn(...): type value expression") 
 }
 
 TEST_CASE("a call to a pack function accepts any number of trailing arguments") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const f = fn(a: i32, rest...): void {};
         const use = fn(): void { f(1); f(1, 2); f(1, 2, 3); };
     )");
@@ -32,11 +32,11 @@ TEST_CASE("a call to a pack function accepts any number of trailing arguments") 
 }
 
 TEST_CASE("`rest.len` and `rest[k]` resolve in a pack function's body") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const f = fn(rest...): i32 { return @intCast(i32, rest.len); };
         const use = fn(): void { _ = f(1, 2, 3); };
     )");
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const f = fn(rest...): i32 { return rest[0] + rest[1]; };
         const use = fn(): void { _ = f(1, 2); };
     )");
@@ -56,7 +56,7 @@ TEST_CASE("`rest[k]` requires an in-range, compile-time constant index") {
 }
 
 TEST_CASE("an `impl I...` bound is enforced against every pack argument") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const Format = interface { const fmt = fn(&self): i32; };
         const Good = struct {};
         impl Format for Good { const fmt = fn(&self): i32 { return 1; }; };
@@ -82,12 +82,12 @@ TEST_CASE("a bare parameter pack is out of position") {
 }
 
 TEST_CASE("`expr...` forwards a pack into another call's argument list") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const g = fn(rest...): void {};
         const f = fn(rest...): void { g(rest...); };
         const use = fn(): void { f(1, 2, 3); };
     )");
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const g = fn(a: i32, b: i32): void {};
         const f = fn(rest...): void { g(rest...); };
         const use = fn(): void { f(1, 2); };

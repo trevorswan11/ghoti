@@ -45,7 +45,7 @@ TEST_CASE("compile-time-only values are bound with const") {
     CHECK(helpers::raised("let S = struct { x: i32 };", sema::error::ILLEGAL_NON_CONST_STATEMENT));
     CHECK(helpers::raised("let mut f = fn(): i32 { return 1; };",
                           sema::error::ILLEGAL_NON_CONST_STATEMENT));
-    helpers::resolve_and_check("const T = i32; const U = undefined; const S = struct { x: T };");
+    helpers::expect_accepted("const T = i32; const U = undefined; const S = struct { x: T };");
 }
 
 TEST_CASE("a closure capturing runtime state is bound with let") {
@@ -77,14 +77,14 @@ TEST_CASE("a closure capturing runtime state is bound with let") {
 
 TEST_CASE("linkage attaches to a const function and to let data") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         export("ghoti_counter") let mut counter: u64 = 0;
         export("ghoti_limit") let limit: u64 = 8;
         pub weak let mut hook_state: i32 = 0;
         pub weak const hook = fn(): i32 { return 1; };
         export("ghoti_bump") const bump = fn(): void { counter += 1; };
     )")};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK(llvm_mod->getNamedGlobal("ghoti_counter") != nullptr);
     CHECK(llvm_mod->getNamedGlobal("ghoti_limit") != nullptr);
     CHECK(llvm_mod->getFunction("ghoti_bump") != nullptr);
@@ -98,7 +98,7 @@ TEST_CASE("linkage on the wrong binding kind is an error") {
     CHECK(helpers::raised("extern let f: fn(): i32;", sema::error::ILLEGAL_BINDING_KIND));
     CHECK(helpers::raised("export(\"f\") let f = fn(): i32 { return 1; };",
                           sema::error::ILLEGAL_BINDING_KIND));
-    helpers::resolve_and_check("extern let mut errno: i32; extern const puts: fn(s: ^u8): i32;");
+    helpers::expect_accepted("extern let mut errno: i32; extern const puts: fn(s: ^u8): i32;");
 }
 
 TEST_CASE("the address of a const is a stable read-only value") {

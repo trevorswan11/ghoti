@@ -63,17 +63,17 @@ TEST_CASE("a mixed-type shift folds at compile time") {
 }
 
 TEST_CASE("a constant shift amount outside the width is a compile error") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const f = fn(x: u64): u64 { return x << 64; };",
         sema::diagnostic{"Shift amount is not less than the 64-bit width of the shifted value",
                          sema::error::COMPTIME_EVALUATION_FAILED,
                          std::pair{0UZ, 35UZ}});
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const f = fn(x: u8): u8 { return x >> 300; };",
         sema::diagnostic{"Shift amount is not less than the 8-bit width of the shifted value",
                          sema::error::COMPTIME_EVALUATION_FAILED,
                          std::pair{0UZ, 33UZ}});
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const f = fn(x: i32): i32 { return x << -1; };",
         sema::diagnostic{"Negative shift amount in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
@@ -90,7 +90,7 @@ TEST_CASE("a constant out-of-width amount is fine for <<% and <<|") {
 }
 
 TEST_CASE("a shift amount must still be an integer") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         "const f = fn(x: u64, s: f32): u64 { return x << s; };",
         sema::diagnostic{"Operator '<<' cannot be applied to types 'u64' and 'f32'",
                          sema::error::OPERATOR_TYPE_MISMATCH,

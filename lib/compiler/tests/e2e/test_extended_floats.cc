@@ -20,7 +20,7 @@ namespace ghoti::tests {
 // f16/f128 arithmetic needs compiler-rt soft-float helpers that the test link does not
 // provide, so those are exercised at the type/IR level rather than by running.
 TEST_CASE("f16 and f128 type-check, widen, and lower to the expected LLVM types") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         pub const main = fn(): i32 {
             let mut h: f16 = 1.5f16;
             h = h + 0.5f16;
@@ -34,14 +34,14 @@ TEST_CASE("f16 and f128 type-check, widen, and lower to the expected LLVM types"
     )");
 
     llvm::LLVMContext context;
-    auto [ir_ctx, ir_idx]{helpers::resolve_and_check(R"(
+    auto              ir_ctx{helpers::checked_program(R"(
         pub const use_ext = fn(a: f16, b: f128): f128 {
             let w: f128 = a;
             return w + b;
         };
     )")};
-    auto       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ir_ctx, context))};
-    const auto ir{helpers::ir_text(*llvm_mod)};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ir_ctx, context))};
+    const auto        ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.find("half") != std::string::npos);
     CHECK(ir.find("fp128") != std::string::npos);
 }

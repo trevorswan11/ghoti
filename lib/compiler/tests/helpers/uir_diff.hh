@@ -100,6 +100,9 @@ struct uir_sema_run {
 struct program_diagnostics {
     sema::diagnostics errors;
     sema::diagnostics warnings;
+    // What the diagnostics' origins point into, kept alive with them
+    stdx::option<stdx::box<mod::memory_loader>>  loader{};
+    stdx::option<stdx::box<mod::module_manager>> modules{};
 };
 
 // The diagnostics of the program rooted at `root_path`, failing the test if Sema stops instead
@@ -107,6 +110,10 @@ struct program_diagnostics {
                                    const std::filesystem::path& root_path,
                                    const pipeline_settings&     settings,
                                    library_list libraries = {}) -> program_diagnostics;
+// The diagnostics of the program rooted at `root_path` in modules `manager` already loads
+[[nodiscard]] auto uir_diagnostics(mod::module_manager&         manager,
+                                   const std::filesystem::path& root_path,
+                                   const pipeline_settings&     settings) -> program_diagnostics;
 // The normalized GIR of a program UIR Sema must accept
 [[nodiscard]] auto uir_gir(std::string_view source) -> std::string;
 

@@ -520,7 +520,7 @@ TEST_CASE("A parameterized impl only expands for its own module's type construct
     std::string padding;
     for (usize i{0}; i < 24; ++i) {
         DYNAMIC_SECTION("padding " << i) {
-            helpers::type_check_and_verify(fmt::format(fmt::runtime(source), padding));
+            helpers::expect_accepted(fmt::format(fmt::runtime(source), padding));
         }
         padding += fmt::format("const pad{} = {};\n", i, i);
     }

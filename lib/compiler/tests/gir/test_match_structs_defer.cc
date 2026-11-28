@@ -3,7 +3,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "compiler/gir/emitter.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -11,7 +10,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("GIR match literal patterns and value yield") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_match = fn(x: i32): i32 {
             return match (x) {
                 1 => 10,
@@ -21,8 +20,7 @@ TEST_CASE("GIR match literal patterns and value yield") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -35,7 +33,7 @@ TEST_CASE("GIR match literal patterns and value yield") {
 }
 
 TEST_CASE("GIR match enum patterns") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Color = enum {
             RED,
             GREEN,
@@ -51,8 +49,7 @@ TEST_CASE("GIR match enum patterns") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -62,7 +59,7 @@ TEST_CASE("GIR match enum patterns") {
 }
 
 TEST_CASE("GIR match arm capture") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const UnionVal = union(enum) {
             int_val: i32,
             bool_val: bool,
@@ -76,8 +73,7 @@ TEST_CASE("GIR match arm capture") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -85,7 +81,7 @@ TEST_CASE("GIR match arm capture") {
 }
 
 TEST_CASE("GIR struct initialization and field access") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Point = struct {
             x: i32,
             y: i32,
@@ -97,8 +93,7 @@ TEST_CASE("GIR struct initialization and field access") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{*gir_mod.get_functions()[0]};
@@ -113,7 +108,7 @@ TEST_CASE("GIR struct initialization and field access") {
 }
 
 TEST_CASE("GIR struct field assignment and compound assignment") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Point = struct {
             x: i32,
             y: i32,
@@ -127,8 +122,7 @@ TEST_CASE("GIR struct field assignment and compound assignment") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -138,14 +132,13 @@ TEST_CASE("GIR struct field assignment and compound assignment") {
 }
 
 TEST_CASE("GIR array index expression and assignment") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_array = fn(arr: [4]i32, i: usize): i32 {
             return arr[i];
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     // `test_array` plus the `weak` `panic_handler` pulled in for the `arr[i]` bounds check.
     REQUIRE(gir_mod.get_functions().size() == 2);
@@ -156,17 +149,16 @@ TEST_CASE("GIR array index expression and assignment") {
 }
 
 TEST_CASE("GIR address_of and dereference") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_ptr = fn(x: i32): i32 {
             let mut a: i32 = x;
-            let p: ^i32 = ^a;
+            let p: ^mut i32 = ^mut a;
             *p = 99;
             return *p;
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 2);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -177,7 +169,7 @@ TEST_CASE("GIR address_of and dereference") {
 }
 
 TEST_CASE("GIR defer at block exit with LIFO execution") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_defer = fn(): i32 {
             let mut a: i32 = 0;
             {
@@ -189,8 +181,7 @@ TEST_CASE("GIR defer at block exit with LIFO execution") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -204,7 +195,7 @@ TEST_CASE("GIR defer at block exit with LIFO execution") {
 }
 
 TEST_CASE("GIR defer at early return triggers unwinding") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_defer_return = fn(x: i32): i32 {
             let mut a: i32 = 0;
             defer a = 100;
@@ -215,8 +206,7 @@ TEST_CASE("GIR defer at early return triggers unwinding") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     // Defer store (100) must be present in return paths
     REQUIRE(gir_mod.get_functions().size() == 1);
@@ -225,7 +215,7 @@ TEST_CASE("GIR defer at early return triggers unwinding") {
 }
 
 TEST_CASE("GIR defer at loop break and continue unwinding") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_defer_loop = fn(): i32 {
             let mut sum: i32 = 0;
             let mut i: i32 = 0;
@@ -243,8 +233,7 @@ TEST_CASE("GIR defer at loop break and continue unwinding") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -256,7 +245,7 @@ TEST_CASE("GIR defer at loop break and continue unwinding") {
 }
 
 TEST_CASE("GIR match on boolean patterns") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_match_bool = fn(flag: bool): i32 {
             return match (flag) {
                 true => 1,
@@ -265,8 +254,7 @@ TEST_CASE("GIR match on boolean patterns") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};
@@ -276,7 +264,7 @@ TEST_CASE("GIR match on boolean patterns") {
 }
 
 TEST_CASE("GIR structs with nested struct field access") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Inner = struct {
             val: i32,
         };
@@ -295,8 +283,7 @@ TEST_CASE("GIR structs with nested struct field access") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto dump_text{helpers::dump_gir(UNWRAP(gir_mod.get_functions()[0]))};

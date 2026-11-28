@@ -194,7 +194,8 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
     }())};
     auto&      type{*value.type};
     auto       slot{spill(value, type, to_entry)};
-    if (binding) {
+    // A slot stored where it is first used only dominates that use, so only an entry slot is kept
+    if (binding && (to_entry || !op.is<gir::value>())) {
         slot.owned_copy = mod().tag_of(*inst) == tag::param && op.is<gir::value>();
         // An immutable pointer or reference binding never changes, so its reads keep the value
         const bool unchanged{op.is<gir::value>() && gs::pointee_of(type)};
@@ -580,7 +581,16 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
         return comptime_field_place(*memory, name, src);
     }
 
-    if (is_comptime()) { return comp_.unsupported(u_, src, "a field of comptime memory"); }
+    if (is_comptime()) {
+        // A slice or array has only `.len` and `.ptr`
+        auto&      viewed{type_of(object)};
+        const auto kind{gs::pointee_of(viewed).value_or(viewed).get_kind()};
+        if ((kind == gs::type_kind::SLICE || kind == gs::type_kind::ARRAY) && name != "len" &&
+            name != "ptr") {
+            return no_field(gs::pointee_of(viewed).value_or(viewed), name, src);
+        }
+        return comp_.unsupported(u_, src, "a field of comptime memory");
+    }
 
     const auto base{TRY(address_of(object_ref, src))};
 
@@ -870,7 +880,16 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         return comptime_elem_place(*memory, index_ref, src);
     }
 
-    if (is_comptime()) { return comp_.unsupported(u_, src, "an element of comptime memory"); }
+    if (is_comptime()) {
+        // Only an aggregate or a view has elements at all
+        auto&      viewed{type_of(object)};
+        const auto inner{gs::pointee_of(viewed).value_or(viewed).get_kind()};
+        if (inner != gs::type_kind::ARRAY && inner != gs::type_kind::SLICE &&
+            inner != gs::type_kind::VECTOR && viewed.get_kind() != gs::type_kind::POINTER) {
+            return unsliceable(viewed, src);
+        }
+        return comp_.unsupported(u_, src, "an element of comptime memory");
+    }
 
     const auto object_place{TRY(address_of(object_ref, src))};
     const auto elem{TRY(elem_place(object_place, index_ref, src, mutated))};
@@ -884,6 +903,20 @@ auto analyzer::declared_global(ref r) const -> stdx::option<decl_id> {
     if (scope_ && mod().decl_at(decl).owner == scope_->inst) { return stdx::none; }
     if (!comp_.has_storage(u_, decl)) { return stdx::none; }
     return decl;
+}
+
+auto analyzer::noting_written_ref(result<operand> made) -> result<operand> {
+    if (!made) { return made; }
+    const auto value{made->as_opt<gir::value>()};
+    const auto local{value ? value->data.as_opt<gir::local_id>() : stdx::none};
+    if (local && local->is_temp()) { written_refs_.insert(local->get_index()); }
+    return made;
+}
+
+auto analyzer::is_written_ref(const operand& op) const -> bool {
+    const auto value{op.as_opt<gir::value>()};
+    const auto local{value ? value->data.as_opt<gir::local_id>() : stdx::none};
+    return local && local->is_temp() && written_refs_.contains(local->get_index());
 }
 
 auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> {
@@ -1043,6 +1076,17 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
                                         is_pointer ? "the address of" : "a reference to"));
     }
 
+    // A value with no place of its own lives only as long as its expression
+    const bool temporary{!target.is<place>() && !target.is<slot_value>() &&
+                         !target.is<global_ref>()};
+    if (is_mut && !slot.is_mutable && temporary) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::ILLEGAL_RVALUE_CAPTURE,
+                            fmt::format("Cannot take a mutable {} to a temporary value",
+                                        is_pointer ? "pointer" : "reference"));
+    }
+
     if (is_mut && !slot.is_mutable) {
         // `^mut a[i]` of an immutable element is an error, just like `a[i] = v`
         const auto target_inst{as_inst(operand_ref)};
@@ -1182,7 +1226,11 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         inst = as_inst(*binding.ref_field());
     }
     if (!inst || mod().tag_of(*inst) != tag::slice) {
-        return comp_.unsupported(u_, src, "dereferencing a slice of unknown length");
+        return comp_.report(u_,
+                            src,
+                            gs::error::UNKNOWN_SLICE_LENGTH,
+                            "Cannot dereference a slice whose length is not known at compile "
+                            "time; slice it with constant bounds first (e.g. `s[i..][0..n]`)");
     }
 
     auto       rec{record(*inst)};
@@ -1209,7 +1257,11 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
     const auto lo{known_bound(lo_ref)};
     const auto hi{hi_ref ? known_bound(hi_ref) : open_end()};
     if (!lo || !hi || *hi + (inclusive ? 1 : 0) < *lo) {
-        return comp_.unsupported(u_, src, "dereferencing a slice of unknown length");
+        return comp_.report(u_,
+                            src,
+                            gs::error::UNKNOWN_SLICE_LENGTH,
+                            "Cannot dereference a slice whose length is not known at compile "
+                            "time; slice it with constant bounds first (e.g. `s[i..][0..n]`)");
     }
 
     auto&       ctx{comp_.ctx()};
@@ -1355,7 +1407,10 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
                            ptr_type);
     }
 
-    if (type.get_kind() == gs::type_kind::ENUM) { return no_field(type, name, src); }
+    if (type.get_kind() == gs::type_kind::ENUM || type.get_kind() == gs::type_kind::ARRAY ||
+        type.get_kind() == gs::type_kind::SLICE) {
+        return no_field(type, name, src);
+    }
     return comp_.unsupported(u_, src, fmt::format("a field of a comptime `{}`", type.to_string()));
 }
 

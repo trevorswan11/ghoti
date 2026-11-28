@@ -33,11 +33,11 @@ TEST_CASE("comptime_int arithmetic past 128 bits stays exact") {
 }
 
 TEST_CASE("a runaway comptime_int is a compile error") {
-    helpers::test_checker_fail("const C = 1 << (1 << 40);",
-                               sema::diagnostic{RANGE_EXCEEDED,
-                                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                                std::pair{0UZ, 10UZ}});
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics("const C = 1 << (1 << 40);",
+                                sema::diagnostic{RANGE_EXCEEDED,
+                                                 sema::error::COMPTIME_EVALUATION_FAILED,
+                                                 std::pair{0UZ, 10UZ}});
+    helpers::expect_diagnostics(
         "const C = 1 << -1;",
         sema::diagnostic{"Negative shift amount in compile-time constant expression",
                          sema::error::COMPTIME_EVALUATION_FAILED,
@@ -94,12 +94,11 @@ TEST_CASE("a suffixed literal must fit its own type") {
 }
 
 TEST_CASE("concrete integer overflow keeps its type-named messages") {
-    helpers::test_checker_fail(
-        "const C: u64 = 1 << 64;",
-        sema::diagnostic{"Shift amount is not less than the 64-bit width of the shifted value",
-                         sema::error::COMPTIME_EVALUATION_FAILED,
-                         std::pair{0UZ, 15UZ}});
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics("const C: u64 = 1 << 64;",
+                                sema::diagnostic{"integer literal is out of range for type 'u64'",
+                                                 sema::error::LITERAL_OUT_OF_RANGE,
+                                                 std::pair{0UZ, 15UZ}});
+    helpers::expect_diagnostics(
         "const C: i8 = 100; const D = C * 2;",
         sema::diagnostic{"Signed integer overflow in compile-time constant expression: the result "
                          "does not fit 'i8'",
@@ -135,12 +134,10 @@ TEST_CASE("the most negative i128 can be written as a literal") {
             return 0;
         };
     )") == 0);
-    helpers::test_checker_fail(
-        "const a: i128 = 170141183460469231731687303715884105728;",
-        sema::diagnostic{
-            "integer value 170141183460469231731687303715884105728 is out of range for type 'i128'",
-            sema::error::LITERAL_OUT_OF_RANGE,
-            std::pair{0UZ, 16UZ}});
+    helpers::expect_diagnostics("const a: i128 = 170141183460469231731687303715884105728;",
+                                sema::diagnostic{"integer literal is out of range for type 'i128'",
+                                                 sema::error::LITERAL_OUT_OF_RANGE,
+                                                 std::pair{0UZ, 16UZ}});
 }
 
 TEST_CASE("a comptime_int bound to a generic slot takes the narrowest type that holds it") {

@@ -40,8 +40,7 @@ namespace {
 TEST_CASE("C types are sized and signed as the target's C ABI says") {
     const auto check_layout{[](const std::string& source, std::string_view triple) {
         INFO(triple);
-        const auto [ctx, idx]{helpers::type_check_for_target(source, triple)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+        helpers::expect_accepted(source, {}, triple);
     }};
     check_layout(layout_assertions(64, true, 80), "x86_64-unknown-linux-gnu");
     check_layout(layout_assertions(32, true, 64), "x86_64-pc-windows-msvc");
@@ -91,7 +90,7 @@ TEST_CASE("A C type is its own type, not the fixed-width integer of its size") {
 
 TEST_CASE("`c_longdouble` is its own type, holding the same values as the float it's sized as") {
     // Checked at compile time, since a runtime `f128` add may need compiler_rt on the host
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         comptime {
             @assert(c_longdouble != f64 and c_longdouble != f80 and c_longdouble != f128);
             const a: c_longdouble = 2.5;

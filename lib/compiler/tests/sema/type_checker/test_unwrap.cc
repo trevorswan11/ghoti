@@ -31,7 +31,7 @@ impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
 
 TEST_CASE("`?` type-checks the lowered Result propagation") {
     SECTION("Matching error payloads pass the type check") {
-        helpers::type_check_and_verify(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
 const R = Result(i32, i32);
 const inner = fn(): R { return R{ .ok = 1 }; };
 const outer = fn(): R {

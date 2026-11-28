@@ -5,7 +5,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("A statement calling a noreturn function ends its path") {
-    auto [ctx, idx]{helpers::type_check_and_verify(R"(
+    auto ctx{helpers::checked_program(R"(
         extern("c", "exit") const exit: fn(code: c_int): noreturn;
         const stop = fn(): i32 {
             exit(15);

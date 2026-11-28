@@ -750,12 +750,10 @@ TEST_CASE("a type constructor reached through an alias or a module folds in a co
 
 namespace {
 
-// Whether resolving and type checking `src` reports `code`
+// Whether analyzing `src` reports `code`
 [[nodiscard]] auto type_check_raises(std::string_view src, sema::error code) -> bool {
-    auto [ctx, idx]{helpers::type_check(src)};
-    const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
-    return diags &&
-           std::ranges::any_of(*diags, [&](const auto& d) { return d.get_error() == code; });
+    const auto found{helpers::analysis_diagnostics(src)};
+    return std::ranges::any_of(found.errors, [&](const auto& d) { return d.get_error() == code; });
 }
 
 } // namespace

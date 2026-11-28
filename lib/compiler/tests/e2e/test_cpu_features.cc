@@ -6,6 +6,7 @@
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "helpers/uir_run.hh"
 
 namespace ghoti::tests {
 
@@ -25,8 +26,8 @@ TEST_CASE("@cfg selects by the target CPU's features") {
         }
     )"};
     const auto                 declares{[&](std::string_view triple, std::string_view name) {
-        auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
-        return ctx->root_mod.ast.find_top_level_decl(name).has_value();
+        const helpers::uir_run run{source, {.target_opts = {.triple_str = std::string{triple}}}};
+        return run.out().root_values.contains(std::string{name});
     }};
 
     CHECK(declares("x86_64-unknown-linux-gnu", "with_sse2"));
@@ -48,17 +49,17 @@ TEST_CASE("@cfg rejects a CPU feature no architecture has") {
 }
 
 TEST_CASE("@cfgValue reads a CPU feature") {
-    auto [ctx, idx]{helpers::resolve_for_target(R"(
-        pub const neon = @cfgValue(cpu.has(.neon));
-        pub const check = fn(): i32 { return if (neon) 1 else 0; };
+    const helpers::uir_run run{R"(
+        pub const neon: i32 = if (@cfgValue(cpu.has(.neon))) 1 else 0;
     )",
-                                                "aarch64-unknown-linux-gnu")};
-    CHECK(ctx->root_mod.ast.find_top_level_decl("check").has_value());
+                               {.target_opts = {.triple_str = "aarch64-unknown-linux-gnu"}}};
+    CHECK(run.int_value("neon") == 1);
 }
 
 TEST_CASE("Each synthesized CPU feature carries LLVM's description as its doc") {
-    auto [ctx, idx]{helpers::resolve_for_target("pub const x = 1;", "x86_64-unknown-linux-gnu")};
-    const std::string_view source{ctx->manager.builtin_module().source};
+    const auto             run{helpers::run_uir_sema(
+        "pub const x = 1;", {.target_opts = {.triple_str = "x86_64-unknown-linux-gnu"}})};
+    const std::string_view source{run->modules->builtin_module().source};
     CHECK(source.contains("/// Enable SSE2 instructions (LLVM: `sse2`)"));
     CHECK(source.contains("(LLVM: `sse4.2`)"));
 }

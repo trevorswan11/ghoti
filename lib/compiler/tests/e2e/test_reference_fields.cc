@@ -84,7 +84,7 @@ TEST_CASE("A function returns a struct carrying a reference into a caller-owned 
 }
 
 TEST_CASE("An extern struct or union may still hold a raw pointer field") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         const CView = extern struct { data: ^u8, len: usize };
         const CPayload = extern union { as_ptr: ^u8, as_int: usize };
         const f = fn(v: CView, p: CPayload): usize {

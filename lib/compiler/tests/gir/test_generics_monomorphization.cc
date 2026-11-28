@@ -4,7 +4,6 @@
 #include <ankerl/unordered_dense.h>
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/gir/emitter.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
@@ -13,7 +12,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("GIR single monomorphized instantiation") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const identity = fn(x: auto): auto {
             return x;
         };
@@ -23,8 +22,7 @@ TEST_CASE("GIR single monomorphized instantiation") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 2);
     bool has_identity_i32{false}, has_test_fn{false};
@@ -46,7 +44,7 @@ TEST_CASE("GIR single monomorphized instantiation") {
 }
 
 TEST_CASE("GIR comptime parameter monomorphizes per value") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const shifted = fn(comptime by: i32, x: i32): i32 {
             return x + by;
         };
@@ -56,8 +54,7 @@ TEST_CASE("GIR comptime parameter monomorphizes per value") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     ankerl::unordered_dense::set<std::string_view> shifted_variants;
     for (const auto& fn : gir_mod.get_functions()) {
@@ -72,7 +69,7 @@ TEST_CASE("GIR comptime parameter monomorphizes per value") {
 }
 
 TEST_CASE("GIR comptime parameter sizes a type per instantiation") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const room = fn(comptime n: usize): usize { return @sizeOf([n]i32); };
 
         const test_fn = fn(): usize {
@@ -80,8 +77,7 @@ TEST_CASE("GIR comptime parameter sizes a type per instantiation") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     ankerl::unordered_dense::set<std::string> rets;
     for (const auto& fn : gir_mod.get_functions()) {
@@ -93,7 +89,7 @@ TEST_CASE("GIR comptime parameter sizes a type per instantiation") {
 }
 
 TEST_CASE("GIR comptime struct value dedups regardless of field order") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const P = struct { x: i32, y: i32 };
         const dot = fn(comptime p: P): i32 { return p.x + p.y; };
 
@@ -102,8 +98,7 @@ TEST_CASE("GIR comptime struct value dedups regardless of field order") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     ankerl::unordered_dense::set<std::string_view> dot_variants;
     for (const auto& fn : gir_mod.get_functions()) {
@@ -113,7 +108,7 @@ TEST_CASE("GIR comptime struct value dedups regardless of field order") {
 }
 
 TEST_CASE("GIR multiple instantiations with diverse types") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const add = fn(a: auto, b: auto): auto {
             return a + b;
         };
@@ -124,8 +119,7 @@ TEST_CASE("GIR multiple instantiations with diverse types") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 3);
     bool has_add_i32{false}, has_add_f64{false}, has_test_multi{false};
@@ -154,7 +148,7 @@ TEST_CASE("GIR multiple instantiations with diverse types") {
 }
 
 TEST_CASE("Functions taking function pointer types do not trigger monomorphization") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const main = fn(): void {
             a(b);
             a(c);
@@ -165,8 +159,7 @@ TEST_CASE("Functions taking function pointer types do not trigger monomorphizati
         const c = fn(): void {};
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     bool has_main{false};
     bool has_a{false};

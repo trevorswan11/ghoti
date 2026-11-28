@@ -147,7 +147,7 @@ TEST_CASE("an erased `fn(...)` never flows back into a thin `extern fn(...)`") {
 TEST_CASE("an erased `fn(...)` cannot be an `extern struct` field") {
     CHECK(helpers::raised("const S = extern struct { cb: fn(n: i32): i32 };",
                           sema::error::ILLEGAL_REFERENCE_FIELD));
-    helpers::resolve_and_check("const S = extern struct { cb: extern fn(n: i32): i32 };");
+    helpers::expect_accepted("const S = extern struct { cb: extern fn(n: i32): i32 };");
 }
 
 TEST_CASE("a function literal bound to a `fn(...)`-typed const is a callable value") {

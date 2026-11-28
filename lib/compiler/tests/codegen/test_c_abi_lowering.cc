@@ -29,6 +29,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
+#include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -174,15 +175,11 @@ constexpr std::array X86_AGGREGATE_NAMES{"SL", "UL", "ULD", "ULI", "UFL"};
 }
 
 [[nodiscard]] auto ir_for_source(std::string_view source, std::string_view triple) -> std::string {
-    auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    auto gir_mod{ctx->analyzer.emit_gir(ctx->root_mod, false)};
-    REQUIRE_FALSE(ctx->root_mod.is_poisoned());
+    auto                             ctx{helpers::program(source, {}, triple)};
     const codegen::target_options    target_opts{.triple_str = std::string{triple},
                                                  .level      = codegen::opt_level::O0};
     const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O0};
-    return UNWRAP(ctx->analyzer.emit_llvm_ir_text(
-        gir_mod, target_opts, opt_opts, sema::build_artifact::LIBRARY));
+    return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, false));
 }
 
 [[nodiscard]] auto ir_for(std::string_view triple) -> std::string {

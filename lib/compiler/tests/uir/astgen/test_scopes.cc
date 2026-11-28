@@ -182,4 +182,11 @@ TEST_CASE("A jump may not leave a defer body") {
     check_lowers("const f = fn(): void { defer { loop { break; } } };");
 }
 
+TEST_CASE("A `?` in a defer body is rejected without copying the defer into itself") {
+    check_lowering("const f = fn(x: i32): void { defer { _ = x?; } };",
+                   {{"cannot use '?' operator inside a 'defer' body",
+                     error::DEFER_BODY_JUMP,
+                     std::pair{0UZ, 41UZ}}});
+}
+
 } // namespace ghoti::tests

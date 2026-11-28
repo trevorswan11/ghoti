@@ -491,7 +491,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::elem_val:    return analyze_elem_val(inst);
     case tag::elem_ptr:    return analyze_elem_ptr(inst);
     case tag::asm_expr:    return analyze_asm(inst);
-    case tag::ref_of:      return analyze_ref_of(inst, false);
+    case tag::ref_of:      return noting_written_ref(analyze_ref_of(inst, false));
     case tag::address_of:  return analyze_ref_of(inst, true);
     case tag::deref:       return analyze_deref(inst);
     case tag::match:       return analyze_match(inst);

@@ -60,7 +60,7 @@ TEST_CASE("`@ptrCast`/`@alignCast`/`@intFromPtr` reject a non-pointer operand") 
     }
 
     SECTION("`@ptrCast` with a real pointer operand still succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const main = fn(): i32 {
                 let mut x: i32 = 5;
                 let p: ^opaque = @ptrCast(^opaque, ^x);
@@ -72,7 +72,7 @@ TEST_CASE("`@ptrCast`/`@alignCast`/`@intFromPtr` reject a non-pointer operand") 
 
 TEST_CASE("Cast type checking") {
     SECTION("Valid pointer cast succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(p: ^mut i32): ^i32 {
                 return @ptrCast(^i32, p);
             };
@@ -80,7 +80,7 @@ TEST_CASE("Cast type checking") {
     }
 
     SECTION("Valid const pointer cast succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const f = fn(p: ^i32): ^mut i32 {
                 return @constCast(p);
             };
@@ -88,7 +88,7 @@ TEST_CASE("Cast type checking") {
     }
 
     SECTION("Casting away const from pointer without constCast fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(p: ^i32): ^mut i32 {
                 return @ptrCast(^mut i32, p);
@@ -100,7 +100,7 @@ TEST_CASE("Cast type checking") {
     }
 
     SECTION("Casting between typed pointer and opaque pointer succeeds") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const to_opaque = fn(p: ^i32): ^opaque {
                 return @ptrCast(^opaque, p);
             };
@@ -111,7 +111,7 @@ TEST_CASE("Cast type checking") {
     }
 
     SECTION("Casting away const via opaque pointer without constCast fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(p: ^opaque): ^mut i32 {
                 return @ptrCast(^mut i32, p);
@@ -124,7 +124,7 @@ TEST_CASE("Cast type checking") {
 }
 
 TEST_CASE("Implicit numeric widening conversions") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         pub const test_fn = fn(): void {
             let val_u8: u8 = 'a';
             let val_u32: u32 = val_u8;
@@ -142,7 +142,7 @@ TEST_CASE("Implicit numeric widening conversions") {
 }
 
 TEST_CASE("Explicit numeric casting via @as") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         pub const test_fn = fn(): void {
             let small_u8: u8 = 100;
             let widen_u32 = @as(u32, small_u8);
@@ -159,39 +159,33 @@ TEST_CASE("Explicit numeric casting via @as") {
 }
 
 TEST_CASE("Explicit narrowing via @as is rejected") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
         pub const test_fn = fn(): void {
             let big_u64: u64 = 1000;
             let narrow_u8 = @as(u8, big_u64);
         };
     )",
-        sema::diagnostic{
-            "Cannot cast type 'u64' to 'u8' (narrowing conversion from 'u64' to 'u8' may truncate "
-            "high bits; use @intCast for a checked conversion or @truncate to discard high bits)",
-            sema::error::TYPE_MISMATCH,
-            std::pair{3UZ, 36UZ}});
+        sema::diagnostic{"integer value 1000 is out of range for type 'u8'",
+                         sema::error::LITERAL_OUT_OF_RANGE,
+                         std::pair{3UZ, 36UZ}});
 }
 
 TEST_CASE("Explicit sign change via @as is rejected") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
         pub const test_fn = fn(): void {
             let s_i32: i32 = -5;
             let u_u32 = @as(u32, s_i32);
         };
     )",
-        sema::diagnostic{
-            "Cannot cast type 'i32' to 'u32' (conversion from 'i32' to 'u32' changes signedness "
-            "and "
-            "may change the represented value; use @intCast for a checked conversion or @bitCast "
-            "to reinterpret the bits)",
-            sema::error::TYPE_MISMATCH,
-            std::pair{3UZ, 33UZ}});
+        sema::diagnostic{"integer value -5 is out of range for type 'u32'",
+                         sema::error::LITERAL_OUT_OF_RANGE,
+                         std::pair{3UZ, 33UZ}});
 }
 
 TEST_CASE("Non-widenable implicit integer narrowing fails without @as") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
         pub const test_fn = fn(): void {
             let mut big: u64 = 100;
@@ -207,7 +201,7 @@ TEST_CASE("Non-widenable implicit integer narrowing fails without @as") {
 }
 
 TEST_CASE("Explicit reference construction from value types") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         pub const take_ref = fn(r: &i32): i32 {
             return *r;
         };
@@ -230,7 +224,7 @@ TEST_CASE("Explicit reference construction from value types") {
 }
 
 TEST_CASE("Implicit reference type construction from value types is rejected") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
         pub const take_ref = fn(r: &i32): i32 {
             return *r;
@@ -248,7 +242,7 @@ TEST_CASE("Implicit reference type construction from value types is rejected") {
 }
 
 TEST_CASE("Implicit reference type construction via declaration is rejected") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
         pub const caller = fn(): void {
             let mut x: i32 = 10;
@@ -261,7 +255,7 @@ TEST_CASE("Implicit reference type construction via declaration is rejected") {
 }
 
 TEST_CASE("Explicit reference construction in struct field initialization") {
-    helpers::type_check_and_verify(R"(
+    helpers::expect_accepted(R"(
         const RefHolder = struct { r: &i32 };
         const val: i32 = 10;
         const h = RefHolder{ .r = &val };
@@ -269,7 +263,7 @@ TEST_CASE("Explicit reference construction in struct field initialization") {
 }
 
 TEST_CASE("Taking a reference to an already-reference-typed value is rejected") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
         pub const take_ref = fn(r: &i32): i32 {
             return *r;
@@ -286,7 +280,7 @@ TEST_CASE("Taking a reference to an already-reference-typed value is rejected") 
 }
 
 TEST_CASE("Const mismatch in implicit mutable reference produces diagnostic error") {
-    helpers::test_checker_fail(
+    helpers::expect_diagnostics(
         R"(
             pub const take_mut_ref = fn(r: &mut i32): void {
                 *r = 42;

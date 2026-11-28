@@ -51,8 +51,7 @@ TEST_CASE("In-process LLD execution for main entry point across targets and opti
         for (const auto level : stdx::enum_range<codegen::opt_level>()) {
             DYNAMIC_SECTION("Target: " << triple_str << " Opt: " << magic_enum::enum_name(level)) {
                 llvm::LLVMContext context;
-                auto [ctx, idx]{helpers::resolve_and_check(input)};
-                REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+                auto              ctx{helpers::checked_program(input)};
 
                 tempfile                out_file{"test_e2e_exe"};
                 codegen::target_options target_opts{
@@ -92,8 +91,7 @@ TEST_CASE("extern targets are forwarded to the real linker invocation") {
     for (const auto triple_str : target_triples) {
         DYNAMIC_SECTION("Target: " << triple_str) {
             llvm::LLVMContext context;
-            auto [ctx, idx]{helpers::resolve_and_check(input)};
-            REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+            auto              ctx{helpers::checked_program(input)};
 
             tempfile                out_file{"test_extern_lib_link"};
             codegen::target_options target_opts{.triple_str = triple_str};
@@ -131,8 +129,7 @@ TEST_CASE("macOS targets link against libSystem from any host") {
     for (const auto triple_str : target_triples) {
         DYNAMIC_SECTION("Target: " << triple_str) {
             llvm::LLVMContext context;
-            auto [ctx, idx]{helpers::resolve_and_check(input)};
-            REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+            auto              ctx{helpers::checked_program(input)};
 
             tempfile                out_file{"test_macos_libsystem_link"};
             codegen::target_options target_opts{.triple_str = triple_str};
@@ -162,12 +159,11 @@ TEST_CASE("a builtins archive fills symbols that nothing else defines") {
     tempfile          user_obj{"test_builtins_user.o"};
     tempfile          archive{"test_builtins.a"};
     {
-        auto [ctx, idx]{helpers::resolve_and_check(user)};
-        REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        auto ctx{helpers::checked_program(user)};
         REQUIRE(helpers::emit_object(*ctx, context, user_obj));
     }
     {
-        auto [ctx, idx]{helpers::resolve_and_check(builtins)};
+        auto ctx{helpers::checked_program(builtins)};
         REQUIRE(helpers::emit_static_lib(*ctx, context, archive));
     }
 
@@ -199,12 +195,11 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
     tempfile          user_obj{"test_builtins_precedence_user.o"};
     tempfile          archive{"test_builtins_precedence.a"};
     {
-        auto [ctx, idx]{helpers::resolve_and_check(user)};
-        REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        auto ctx{helpers::checked_program(user)};
         REQUIRE(helpers::emit_object(*ctx, context, user_obj));
     }
     {
-        auto [ctx, idx]{helpers::resolve_and_check(builtins)};
+        auto ctx{helpers::checked_program(builtins)};
         REQUIRE(helpers::emit_static_lib(*ctx, context, archive));
     }
 
@@ -228,8 +223,7 @@ TEST_CASE("windows entry point argv link failure includes sysroot hint") {
     )";
 
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(input)};
-    REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+    auto              ctx{helpers::checked_program(input)};
 
     tempfile                out_file{"test_windows_argv_link"};
     codegen::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
@@ -265,8 +259,8 @@ TEST_CASE("A Windows import library that can't be found is written from what the
                                           "i686-w64-windows-gnu"}) {
         DYNAMIC_SECTION("Target: " << triple) {
             llvm::LLVMContext context;
-            auto [ctx, idx]{helpers::type_check_and_verify(input, {}, false)};
-            const tempfile exe{
+            auto              ctx{helpers::checked_program(input, {}, stdx::none, false)};
+            const tempfile    exe{
                 std::in_place,
                 fmt::format("{}.exe", tempfile::make_temp_path("test_written_implib").string())};
             const codegen::target_options target_opts{.triple_str = std::string{triple}};

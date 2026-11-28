@@ -123,7 +123,7 @@ TEST_CASE("Object file emission") {
     SECTION("Emit host object file") {
         codegen::llvm_scope scope;
         llvm::LLVMContext   context;
-        auto [ctx, idx]{helpers::resolve_and_check(input)};
+        auto                ctx{helpers::checked_program(input)};
 
         tempfile                   f{"test_output_host.o"};
         codegen::target_options    target_opts{.level = codegen::opt_level::O2};
@@ -137,7 +137,7 @@ TEST_CASE("Object file emission") {
     SECTION("Emit cross-target object file for Linux x86_64") {
         codegen::llvm_scope scope;
         llvm::LLVMContext   context;
-        auto [ctx, idx]{helpers::resolve_and_check(input)};
+        auto                ctx{helpers::checked_program(input)};
 
         tempfile                f{"test_output_linux_x86_64.o"};
         codegen::target_options target_opts{
@@ -154,7 +154,7 @@ TEST_CASE("Object file emission") {
     SECTION("Emit cross-target object file for Windows x86_64 MinGW") {
         codegen::llvm_scope scope;
         llvm::LLVMContext   context;
-        auto [ctx, idx]{helpers::resolve_and_check(input)};
+        auto                ctx{helpers::checked_program(input)};
 
         tempfile                f{"test_output_windows_x86_64.o"};
         codegen::target_options target_opts{

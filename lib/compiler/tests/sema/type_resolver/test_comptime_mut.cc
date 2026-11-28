@@ -8,8 +8,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("`comptime let mut` is a legal mutable comptime local") {
-    helpers::resolve_and_check("comptime let mut n = 0;");
-    helpers::resolve_and_check("comptime let mut n: i32 = 0;");
+    helpers::expect_accepted("comptime let mut n = 0;");
+    helpers::expect_accepted("comptime let mut n: i32 = 0;");
 }
 
 TEST_CASE("`&`/`^` on a `comptime let mut` is a compile error") {

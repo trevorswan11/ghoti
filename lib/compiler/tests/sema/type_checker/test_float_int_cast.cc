@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
     SECTION("Explicit and context-inferred targets succeed") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             pub const test_fn = fn(f: f32, n: i64): void {
                 let a = @intFromFloat(i32, f);
                 let b: u8 = @intFromFloat(1.5);
@@ -21,7 +21,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
     }
 
     SECTION("@as from a float to an integer is rejected in favor of @intFromFloat") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(f: f32): void {
                 let a = @as(i32, f);
@@ -34,7 +34,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
     }
 
     SECTION("@as from an integer to a float that can't hold it exactly is rejected") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(n: i64): void {
                 let a = @as(f64, n);
@@ -47,7 +47,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
     }
 
     SECTION("@intFromFloat with a non-float operand fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a = @intFromFloat(i32, 1);
@@ -59,7 +59,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
     }
 
     SECTION("@floatFromInt with a non-float target fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a = @floatFromInt(i32, 1);
@@ -71,7 +71,7 @@ TEST_CASE("@intFromFloat and @floatFromInt sema validation") {
     }
 
     SECTION("An out-of-range constant @intFromFloat is a compile error") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let a: u8 = @intFromFloat(256.0);

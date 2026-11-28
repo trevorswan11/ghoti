@@ -487,7 +487,16 @@ auto astgen::lower_function(ast::node_id                        id,
                              .name_node = ast::node_id{fn.self->name}},
                             bodyless));
         }
-        for (const auto& param : fn.parameters) { DISCARD(lower_param(param, 0, bodyless)); }
+        for (const auto& param : fn.parameters) {
+            // A `type` is only known at compile time, and saying so spells every such one alike
+            if (!param.is_comptime_written && param.spells_type()) {
+                report(location_of(param.name),
+                       sema::error::TYPE_PARAM_NOT_COMPTIME,
+                       "A parameter of type 'type' must be written 'comptime {}: type'",
+                       ast::parameter_name(ast_, param));
+            }
+            DISCARD(lower_param(param, 0, bodyless));
+        }
         for (const auto& bound : fn.impl_bounds) {
             std::vector<ref> interfaces;
             for (const auto iface : bound.interfaces) { interfaces.emplace_back(type(iface)); }

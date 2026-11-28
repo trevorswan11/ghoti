@@ -28,8 +28,8 @@ constexpr std::string_view RUNTIME_STYLE{R"(
 
 TEST_CASE("@export defines a function under another symbol, with linkage and visibility") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(RUNTIME_STYLE)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    auto              ctx{helpers::checked_program(RUNTIME_STYLE)};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
 
     const auto* primary{llvm_mod->getFunction("__ghoti_add")};
     REQUIRE(primary != nullptr);
@@ -50,40 +50,40 @@ TEST_CASE("@export works on every object format") {
                                       "aarch64-apple-macos",
                                       "wasm32-unknown-unknown")};
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::type_check_for_target(RUNTIME_STYLE, triple)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    auto              ctx{helpers::program(RUNTIME_STYLE, {}, triple)};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK(llvm_mod->getFunction("__ghoti_add") != nullptr);
     CHECK(llvm_mod->getNamedAlias("ghoti_add_alias") != nullptr);
 }
 
 TEST_CASE("an exported function in an imported module survives pruning") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         import "rt.gh" as rt;
         pub const main = fn(): i32 { return 0; };
     )",
-                                               {{"rt.gh", R"(
+                                                   {{"rt.gh", R"(
         const twice = fn(x: i32): i32 { return x * 2; };
         @export(twice, .{ .name = "rt_twice", .linkage = .weak });
         export("rt_triple") const triple = fn(x: i32): i32 { return x * 3; };
     )"}})};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
     CHECK(llvm_mod->getFunction("rt_twice") != nullptr);
     CHECK(llvm_mod->getFunction("rt_triple") != nullptr);
 }
 
 TEST_CASE("a helper like Zig's `symbol` exports whatever function it's handed") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         import "add.gh" as add;
         pub const main = fn(): i32 { return 0; };
     )",
-                                               {{"common.gh", R"(
+                                                   {{"common.gh", R"(
         pub const symbol = fn(comptime f: auto, comptime name: [:0]u8): void {
             @export(f, .{ .name = name, .linkage = .weak, .visibility = .hidden });
         };
     )"},
-                                                {"add.gh", R"(
+                                                    {"add.gh", R"(
         import "common.gh" as common;
         const addtf3 = fn(a: i32, b: i32): i32 { return a + b; };
         comptime {
@@ -91,8 +91,8 @@ TEST_CASE("a helper like Zig's `symbol` exports whatever function it's handed") 
             common.symbol(addtf3, "__aeabi_ghoti_addtf3");
         }
     )"}})};
-    auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
-    const auto* primary{llvm_mod->getFunction("__ghoti_addtf3")};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
+    const auto*       primary{llvm_mod->getFunction("__ghoti_addtf3")};
     REQUIRE(primary != nullptr);
     CHECK(primary->hasWeakAnyLinkage());
     CHECK(primary->hasHiddenVisibility());

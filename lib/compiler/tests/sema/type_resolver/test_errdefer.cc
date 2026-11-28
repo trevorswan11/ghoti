@@ -104,18 +104,18 @@ TEST_CASE("errdefer body jump rejection") {
 
 TEST_CASE("errdefer capture typing") {
     SECTION("by-value capture receives error payload type") {
-        auto [ctx, idx]{helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
             const f = fn(): Result(i32, bool) {
                 errdefer |e| {
                     let check: bool = e;
                 }
                 return .{ .ok = 1 };
             };
-        )")};
+        )");
     }
 
     SECTION("alias capture receives const reference / pointer type") {
-        auto [ctx, idx]{helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
             const f = fn(): Result(i32, bool) {
                 errdefer |&e| {
                     let check: &bool = e;
@@ -125,27 +125,27 @@ TEST_CASE("errdefer capture typing") {
                 }
                 return .{ .ok = 1 };
             };
-        )")};
+        )");
     }
 
     SECTION("discard capture is allowed") {
-        auto [ctx, idx]{helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
             const f = fn(): Result(i32, i32) {
                 errdefer |_| {}
                 return .{ .ok = 1 };
             };
-        )")};
+        )");
     }
 
     SECTION("Option return type captures void") {
-        auto [ctx, idx]{helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
             const f = fn(): Option(i32) {
                 errdefer |e| {
                     let v: void = e;
                 }
                 return .{ .some = 1 };
             };
-        )")};
+        )");
     }
 }
 

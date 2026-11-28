@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     SECTION("comptime integer out of range in const decl reports LITERAL_OUT_OF_RANGE") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const OVER: usize = 400;
             const f = fn(): void {
@@ -22,7 +22,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     }
 
     SECTION("comptime integer out of range in var decl reports LITERAL_OUT_OF_RANGE") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const OVER: usize = 400;
             const f = fn(): void {
@@ -35,7 +35,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     }
 
     SECTION("comptime negative integer into unsigned reports LITERAL_OUT_OF_RANGE") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const NEG: i32 = -5;
             const f = fn(): void {
@@ -48,7 +48,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     }
 
     SECTION("comptime integer out of range in call argument reports LITERAL_OUT_OF_RANGE") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const OVER: usize = 400;
             const take_u8 = fn(x: u8): void {};
@@ -62,7 +62,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     }
 
     SECTION("Runtime variable narrowing fails with TYPE_MISMATCH") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let mut x: usize = 200;
@@ -78,7 +78,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
     }
 
     SECTION("Runtime variable sign mismatch fails with TYPE_MISMATCH") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let mut x: i32 = 42;
@@ -96,19 +96,19 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
 
 TEST_CASE("compile-time floats that round to infinity in their type are rejected") {
     SECTION("a literal that rounds to infinity in f32") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let bad: f32 = 1e39;
             };
         )",
-            sema::diagnostic{"literal is out of range for type 'f32'",
+            sema::diagnostic{"float value 1e+39 is out of range for type 'f32'",
                              sema::error::LITERAL_OUT_OF_RANGE,
                              std::pair{2UZ, 31UZ}});
     }
 
     SECTION("an integer literal past f16's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let bad: f16 = 65520;
@@ -120,7 +120,7 @@ TEST_CASE("compile-time floats that round to infinity in their type are rejected
     }
 
     SECTION("a suffixed literal past its own width") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let bad = 1e39f32;
@@ -132,20 +132,20 @@ TEST_CASE("compile-time floats that round to infinity in their type are rejected
     }
 
     SECTION("a literal argument past a parameter's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const g = fn(x: f16): f16 { return x; };
             const f = fn(): void {
                 _ = g(70000.0);
             };
         )",
-            sema::diagnostic{"literal is out of range for type 'f16'",
+            sema::diagnostic{"float value 70000 is out of range for type 'f16'",
                              sema::error::LITERAL_OUT_OF_RANGE,
                              std::pair{3UZ, 22UZ}});
     }
 
     SECTION("a named constant past a float binding's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const BIG = 1e300;
             const f = fn(): void {
@@ -158,7 +158,7 @@ TEST_CASE("compile-time floats that round to infinity in their type are rejected
     }
 
     SECTION("a folded expression past a float binding's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const BIG = 1e300;
             const f = fn(): void {
@@ -171,7 +171,7 @@ TEST_CASE("compile-time floats that round to infinity in their type are rejected
     }
 
     SECTION("an @as operand past the target's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const BIG = 1e300;
             const f = fn(): void {
@@ -184,7 +184,7 @@ TEST_CASE("compile-time floats that round to infinity in their type are rejected
     }
 
     SECTION("a folded @floatFromInt past the target's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const f = fn(): void {
                 let bad = @floatFromInt(f16, 100000);
@@ -196,15 +196,14 @@ TEST_CASE("compile-time floats that round to infinity in their type are rejected
     }
 
     SECTION("an integer constant past a float binding's range") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const BIG = 340282366920938463463374607431768211455;
             const f = fn(): void {
                 const bad: f16 = BIG;
             };
         )",
-            sema::diagnostic{"float value 3.402823669209384634633746074317682e+38 is out of range "
-                             "for type 'f16'",
+            sema::diagnostic{"literal is out of range for type 'f16'",
                              sema::error::LITERAL_OUT_OF_RANGE,
                              std::pair{3UZ, 33UZ}});
     }

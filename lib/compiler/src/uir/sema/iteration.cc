@@ -421,7 +421,41 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
                             usize_type};
     }
 
+    // A constant end past a known length fails on every run, so it is reported now
+    const auto known_length{[&] -> stdx::option<u64> {
+        if (const auto arr{source_type.get_data().as_opt<gs::types::array>()}) { return arr->len; }
+        const auto sliced{as_inst(object_ref)};
+        const auto found{sliced ? known_slice_lengths_.find(*sliced) : known_slice_lengths_.end()};
+        if (found == known_slice_lengths_.end()) { return stdx::none; }
+        return found->second;
+    }()};
+    if (known_length && hi_ref) {
+        const auto known{TRY(speculated_value(*hi_ref, src))};
+        const auto end{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+        const auto small{end ? end->to_u128() : stdx::none};
+        if (small && *small + (inclusive ? 1U : 0U) > *known_length) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::SLICE_OUT_OF_BOUNDS,
+                                fmt::format("Slice end {} is out of bounds for a length of {}",
+                                            static_cast<u64>(*small + (inclusive ? 1U : 0U)),
+                                            *known_length));
+        }
+    }
+
     auto hi{hi_ref ? TRY(usize_bound(*hi_ref, src)) : length};
+
+    // Constant bounds give the slice a constant length, which a range copy checks statically
+    const auto constant_of{[&](const gir::value& v) -> stdx::option<u64> {
+        if (!v.is_constant()) { return stdx::none; }
+        const auto n{int_of(comp_.constants().value_at(v.constant_index()))};
+        const auto small{n ? n->to_u128() : stdx::none};
+        if (!small) { return stdx::none; }
+        return static_cast<u64>(*small);
+    }};
+    const auto known_lo{constant_of(lo)};
+    const auto known_hi{
+        constant_of(hi).transform([&](u64 h) { return h + (inclusive ? 1U : 0U); })};
     if (hi_ref && inclusive) {
         hi = gir::value{
             builder_.emit_binary(instruction_kind::ADD, hi, usize_constant(1), usize_type),
@@ -442,7 +476,12 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
     }
 
     const auto new_ptr{builder_.emit_get_element_ptr(base_ptr, {lo}, ptr_type)};
-    const auto new_len{builder_.emit_binary(instruction_kind::SUB, hi, lo, usize_type)};
+    const bool known{known_lo && known_hi && *known_lo <= *known_hi};
+    if (known) { known_slice_lengths_.insert_or_assign(inst, *known_hi - *known_lo); }
+    const auto new_len{
+        known ? usize_constant(*known_hi - *known_lo)
+              : gir::value{builder_.emit_binary(instruction_kind::SUB, hi, lo, usize_type),
+                           usize_type}};
     const auto slot{builder_.emit_alloca(result_type)};
     const auto ptr_field{builder_.emit_get_element_ptr(
         gir::value{slot, result_type}, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -450,8 +489,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
         .is_initializer = true;
     const auto len_field{builder_.emit_get_element_ptr(
         gir::value{slot, result_type}, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
-    builder_.emit_store(gir::value{len_field, usize_type}, gir::value{new_len, usize_type})
-        .is_initializer = true;
+    builder_.emit_store(gir::value{len_field, usize_type}, new_len).is_initializer = true;
     return gir::value{builder_.emit_load(gir::value{slot, result_type}, result_type), result_type};
 }
 

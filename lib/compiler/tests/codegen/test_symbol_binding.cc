@@ -26,7 +26,7 @@ namespace ghoti::tests {
 TEST_CASE("Extern link-name override renames the imported symbol") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         extern("c", "__errno_location") const errno_loc: fn(): ^mut i32;
         pub const main = fn(args: [][:0]u8): void {
             let p = errno_loc();
@@ -43,7 +43,7 @@ TEST_CASE("Extern link-name override renames the imported symbol") {
 TEST_CASE("Export link-name override renames the exported symbol") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         export("ghoti_add") const add = fn(a: i32, b: i32): i32 { return a + b; };
     )")};
 
@@ -58,7 +58,7 @@ TEST_CASE("Export link-name override renames the exported symbol") {
 TEST_CASE("Threadlocal extern global gets a TLS model") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         threadlocal extern let mut tls_errno: i32;
         pub const main = fn(args: [][:0]u8): void {};
     )")};
@@ -74,7 +74,7 @@ TEST_CASE("Threadlocal extern global gets a TLS model") {
 TEST_CASE("Weak extern function uses extern_weak linkage") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         weak extern const maybe_present: fn(): void;
         pub const main = fn(args: [][:0]u8): void {
             maybe_present();
@@ -91,7 +91,7 @@ TEST_CASE("Weak extern function uses extern_weak linkage") {
 TEST_CASE("Weak definition uses weak_any linkage") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub weak const overridable = fn(): i32 { return 1; };
         pub const main = fn(args: [][:0]u8): void {};
     )")};
@@ -106,7 +106,7 @@ TEST_CASE("Weak definition uses weak_any linkage") {
 TEST_CASE("A bounds check pulls in the weak default panic_handler") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const main = fn(args: [][:0]u8): void {
             let arr: [3]i32 = [3]i32{ 1, 2, 3 };
             let x = arr[args.len];
@@ -123,7 +123,7 @@ TEST_CASE("A bounds check pulls in the weak default panic_handler") {
 TEST_CASE("A non-weak panic_handler overrides the builtin default") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const panic_handler = fn(msg: []u8, loc: builtin.SourceLocation): noreturn {
             @trap();
         };
@@ -140,10 +140,34 @@ TEST_CASE("A non-weak panic_handler overrides the builtin default") {
     CHECK_FALSE(handler.isWeakForLinker());
 }
 
+TEST_CASE("A weak panic_handler in the program's root overrides the builtin default") {
+    llvm::LLVMContext context;
+
+    auto ctx{helpers::checked_program(R"(
+        pub let mut hits: i32 = 0;
+        pub weak const panic_handler = fn(msg: []u8, loc: builtin.SourceLocation): noreturn {
+            hits = 1;
+            @trap();
+        };
+        pub const main = fn(args: [][:0]u8): void {
+            let arr: [3]i32 = [3]i32{ 1, 2, 3 };
+            let x = arr[args.len];
+        };
+    )")};
+
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    CHECK_FALSE(llvm::verifyModule(*llvm_mod));
+
+    // The program's own body, which stores to `hits`, is the one kept
+    auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
+    CHECK(handler.hasWeakAnyLinkage());
+    CHECK(helpers::ir_text(*llvm_mod).contains("store i32 1, ptr @hits"));
+}
+
 TEST_CASE("Naked function carries the naked attribute and no synthesized return") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         @[naked] pub const trap_stub = fn(): void {
             asm {
                 template: "",
@@ -173,15 +197,14 @@ TEST_CASE("Callconv sets the LLVM calling convention on the function and its cal
     llvm::LLVMContext context;
 
     // `.win64` is only valid on an x86_64 target
-    auto [ctx, idx]{helpers::resolve_for_target(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const handler = fn() callconv(.win64): void {};
         pub const main = fn(args: [][:0]u8): void {
             handler();
         };
     )",
-                                                "x86_64-unknown-linux-gnu")};
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-
+                                      {},
+                                      "x86_64-unknown-linux-gnu")};
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
@@ -211,8 +234,7 @@ TEST_CASE("An extern declaration calls with its type's convention, and winapi is
         pub const ticks = fn(): u32 { return GetTickCount(); };
     )"};
     const auto                 conv_of{[&](std::string_view triple) {
-        auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+        auto                       ctx{helpers::checked_program(source, {}, triple)};
         codegen::target_options    target{.triple_str = std::string{triple}};
         auto                       machine{UNWRAP(codegen::create_target_machine(target))};
         codegen::optimizer_options opts{.target_machine = machine.get()};

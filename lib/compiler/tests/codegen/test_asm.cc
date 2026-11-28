@@ -14,7 +14,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Inline asm lowers to an LLVM InlineAsm call") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         pub const sys_write = fn(fd: i64, buf: ^u8, len: usize): i64 {
             let mut ret: i64 = 0i64;
             asm {
@@ -38,7 +38,7 @@ TEST_CASE("Inline asm lowers to an LLVM InlineAsm call") {
 
 TEST_CASE("Noreturn inline asm marks the call and emits unreachable") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         pub const halt = fn(code: i64): void {
             asm {
                 template: "syscall",
@@ -58,7 +58,7 @@ TEST_CASE("Noreturn inline asm marks the call and emits unreachable") {
 
 TEST_CASE("Rdtsc via result slot returns the scalar") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         pub const timestamp = fn(): u32 {
             return asm u32 {
                 template: "rdtsc",

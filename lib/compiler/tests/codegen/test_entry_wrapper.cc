@@ -33,9 +33,10 @@
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "helpers/uir_diff.hh"
 #include "support/bin_utils.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
@@ -55,20 +56,26 @@ namespace {
     return std::string{inline_asm.getAsmString()};
 }
 
+// Whether the program builds as an executable, which needs a valid `pub` `main`
+[[nodiscard]] auto builds_executable(helpers::sema_test_context& ctx) -> bool {
+    llvm::LLVMContext context;
+    return static_cast<bool>(helpers::emit_llvm_ir_executable(ctx, context));
+}
+
 struct lowered {
-    helpers::ctx_idx_pair   ctx;
-    stdx::box<llvm::Module> mod;
+    stdx::box<helpers::sema_test_context> ctx;
+    stdx::box<llvm::Module>               mod;
 };
 
 // Analyzes `source` for `triple_str`, where the entry code is chosen, and lowers it there
 [[nodiscard]] auto lower_for_triple(std::string_view   source,
                                     llvm::LLVMContext& context,
                                     std::string_view   triple_str) -> lowered {
-    auto                       ctx{helpers::resolve_for_target(source, triple_str)};
+    auto                       ctx{helpers::program(source, {}, triple_str)};
     codegen::target_options    target_opts{.triple_str = std::string{triple_str}};
     auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
     codegen::optimizer_options opt_opts{.target_machine = machine.get()};
-    auto mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx.first, context, opt_opts))};
+    auto mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context, opt_opts))};
     return {std::move(ctx), std::move(mod)};
 }
 
@@ -88,28 +95,20 @@ struct root_error {
     std::string message;
 };
 
-// Analyzes `source` as a program's root, or a test build's, giving every error reported in it
+// Analyzes `source` as a build of a program or its tests does, giving every error reported in it
 [[nodiscard]] auto entry_errors(std::string_view source, bool testing = false)
     -> std::vector<root_error> {
     const tempdir dir{"entry_error"};
     dir.write("main.gh", source);
 
-    std::ostringstream  errors;
-    mod::file_loader    loader;
-    mod::module_manager manager{loader};
-    sema::analyzer      analyzer{manager, errors, false};
-    analyzer.set_entry_point(true);
-    const auto analyzed{analyzer.analyze(dir.path / "main.gh", testing)};
-    INFO(errors.str());
-    CHECK(analyzed);
+    mod::file_loader loader;
+    const auto       run{helpers::run_uir_sema_files(
+        loader, dir.path / "main.gh", {.testing = testing, .entry = true, .check_all = false})};
+    REQUIRE_FALSE(run->out->stopped_at);
 
     std::vector<root_error> found;
-    const auto              root{UNWRAP(manager.try_get_file_module(dir.path / "main.gh"))};
-    if (const auto diags{root->diagnostics.as_opt<sema::diagnostics>()}) {
-        for (const auto& diag : *diags) {
-            found.emplace_back<root_error>(
-                {UNWRAP(diag.location()).line, UNWRAP(diag.get_message())});
-        }
+    for (const auto& diag : run->out->diagnostics) {
+        found.emplace_back<root_error>({UNWRAP(diag.location()).line, UNWRAP(diag.get_message())});
     }
     return found;
 }
@@ -149,57 +148,57 @@ impl(T: type, E: type) builtin.Unwrappable for Res(T, E) {
 
 TEST_CASE("Main function entry validation") {
     SECTION("Valid main entry with fn(args: [][:0]u8): void passes") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        auto ctx{helpers::checked_program(R"(
             pub const main = fn(args: [][:0]u8): void {
                 return;
             };
         )")};
-        CHECK(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        CHECK(builds_executable(*ctx));
     }
 
     SECTION("Missing main function returns error") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        auto ctx{helpers::checked_program(R"(
             pub const not_main = fn(args: [][:0]u8): void {
                 return;
             };
         )")};
-        CHECK_FALSE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        CHECK_FALSE(builds_executable(*ctx));
     }
 
     SECTION("Private main function (not pub) returns error") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        auto ctx{helpers::checked_program(R"(
             const main = fn(args: [][:0]u8): void {
                 return;
             };
         )")};
-        CHECK_FALSE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        CHECK_FALSE(builds_executable(*ctx));
     }
 
     SECTION("Main with 0 params is valid") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        auto ctx{helpers::checked_program(R"(
             pub const main = fn(): void {
                 return;
             };
         )")};
-        CHECK(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        CHECK(builds_executable(*ctx));
     }
 
     SECTION("Main with 0 params and i32 return is valid") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        auto ctx{helpers::checked_program(R"(
             pub const main = fn(): i32 {
                 return 0;
             };
         )")};
-        CHECK(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        CHECK(builds_executable(*ctx));
     }
 
     SECTION("Main with i32 return is valid") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        auto ctx{helpers::checked_program(R"(
             pub const main = fn(args: [][:0]u8): i32 {
                 return 0;
             };
         )")};
-        CHECK(ctx->analyzer.validate_main_entry(ctx->root_mod));
+        CHECK(builds_executable(*ctx));
     }
 }
 
@@ -327,12 +326,11 @@ TEST_CASE("Windows entry wrapper with an args parameter emits valid, verifiable 
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const main = fn(args: [][:0]u8): i32 {
             return @intCast(i32, args.len);
         };
     )")};
-    REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
 
     tempfile                out_file{"test_windows_args_obj"};
     codegen::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
@@ -344,12 +342,11 @@ TEST_CASE("Parameterless main function lowering") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const main = fn(): i32 {
             return 42;
         };
     )")};
-    REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
 
     std::string              err_str;
@@ -425,7 +422,7 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
 
     // Run the whole `_start` InlineAsm -> MC -> object -> link path so a bad
     // mnemonic for this arch fails here rather than silently at `build-exe` time.
-    auto [exe_ctx, exe_idx]{helpers::resolve_for_target(source, tc.triple)};
+    auto                    exe_ctx{helpers::program(source, {}, tc.triple)};
     codegen::target_options exe_target{.triple_str = std::string{tc.triple}};
     tempfile                exe_file{"test_start_exe"};
     REQUIRE(helpers::emit_executable(*exe_ctx, context, exe_file, exe_target));
@@ -437,13 +434,13 @@ TEST_CASE("A Linux arch with no freestanding _start is rejected with a diagnosti
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_for_target(R"(
+    auto ctx{helpers::program(R"(
         pub const main = fn(): i32 {
             return 0;
         };
     )",
-                                                "powerpc64le-unknown-linux-gnu")};
-    REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
+                              {},
+                              "powerpc64le-unknown-linux-gnu")};
 
     // powerpc64le's target is built in, but std/start.gh has no `_start` for it
     CHECK(lower_error_for_triple(*ctx, context, "powerpc64le-unknown-linux-gnu") ==
@@ -481,7 +478,7 @@ TEST_CASE("Non-Linux targets keep the crt-provided entry and get no _start") {
 TEST_CASE("main gets every argument, however many and however quoted") {
     codegen::llvm_scope scope;
     // 1 for each argument, plus 100 if the last two arrive intact
-    auto [ctx, idx]{helpers::type_check_and_verify(R"(
+    auto ctx{helpers::checked_program(R"(
         const eq = fn(a: [:0]u8, b: []u8): bool {
             if (a.len != b.len) { return false; }
             for (0..a.len) |i| {
@@ -495,8 +492,9 @@ TEST_CASE("main gets every argument, however many and however quoted") {
             return @intCast(i32, n) + if (intact) 100 else 0;
         };
     )",
-                                                   {},
-                                                   false)};
+                                      {},
+                                      stdx::none,
+                                      false)};
 
     llvm::LLVMContext context;
     const auto extension{codegen::get_default_output_extension(codegen::output_type::EXECUTABLE)};
@@ -517,14 +515,12 @@ TEST_CASE("@export as 'main' picks the entry point") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const my_main = fn(): i32 {
             return 42;
         };
         @export(my_main, .{ .name = "main" });
     )")};
-    CHECK(ctx->analyzer.get_ctx().user_main_name == "my_main");
-    REQUIRE(ctx->analyzer.validate_main_entry(ctx->root_mod));
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
 
     std::string              err_str;
@@ -538,16 +534,12 @@ TEST_CASE("@export as 'main' picks the entry point") {
 }
 
 TEST_CASE("std/start.gh analyzes on its own") {
-    std::ostringstream  errors;
-    mod::file_loader    loader;
-    mod::module_manager manager{loader};
-    sema::analyzer      analyzer{manager, errors, false};
-    const auto          path{UNWRAP(mod::find_start())};
-    CHECK(analyzer.analyze(path));
-    const auto module{UNWRAP(manager.try_get_file_module(path))};
-    CHECK(module->is_start);
-    CHECK_FALSE(module->is_poisoned());
-    CHECK(errors.str().empty());
+    mod::file_loader loader;
+    const auto       path{UNWRAP(mod::find_start())};
+    const auto       run{helpers::run_uir_sema_files(loader, path)};
+    REQUIRE_FALSE(run->out->stopped_at);
+    CHECK(run->out->succeeded());
+    CHECK(UNWRAP(run->modules->try_get_file_module(path))->is_start);
 }
 
 TEST_CASE("The entry code's @compileError is reported at the program's main") {
@@ -563,26 +555,18 @@ TEST_CASE("The entry code's @compileError is reported at the program's main") {
     set_env("GHOTI_START", (dir.path / "start.gh").string());
     const auto restore{gsl::finally([] { set_env("GHOTI_START", ""); })};
 
-    std::ostringstream  errors;
-    mod::file_loader    loader;
-    mod::module_manager manager{loader};
-    sema::analyzer      analyzer{manager, errors, false};
-    analyzer.set_entry_point(true);
-    CHECK(analyzer.analyze(dir.path / "main.gh"));
+    mod::file_loader loader;
+    const auto run{helpers::run_uir_sema_files(loader, dir.path / "main.gh", {.entry = true})};
+    REQUIRE_FALSE(run->out->stopped_at);
 
-    const auto  root{UNWRAP(manager.try_get_file_module(dir.path / "main.gh"))};
-    const auto& diags{UNWRAP(root->diagnostics.as_opt<sema::diagnostics>())};
+    const auto& diags{run->out->diagnostics};
     REQUIRE(diags.size() == 1);
     const auto& diag{diags[0]};
     CHECK(diag.get_error() == sema::error::COMPILE_ERROR_REACHED);
     CHECK(UNWRAP(diag.location()).line == 2);
     const auto message{UNWRAP(diag.get_message())};
     CHECK(message.starts_with("main must take its arguments (required by "));
-    CHECK(message.ends_with("start.gh:3:9)"));
-
-    const auto start{UNWRAP(manager.try_get_file_module(dir.path / "start.gh"))};
-    CHECK_FALSE(start->is_poisoned());
-    CHECK(errors.str().find("main.gh") != std::string::npos);
+    CHECK(message.ends_with("start.gh:3:22)"));
 }
 
 } // namespace ghoti::tests

@@ -37,7 +37,7 @@ namespace {
 TEST_CASE("@setRuntimeSafety scopes checks to the rest of its block") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const checked = fn(a: i32, b: i32): i32 { return a + b; };
         pub const unchecked = fn(a: i32, b: i32): i32 {
             @setRuntimeSafety(false);
@@ -78,7 +78,7 @@ TEST_CASE("@setRuntimeSafety scopes checks to the rest of its block") {
 }
 
 TEST_CASE("@runtimeSafety() observes the enclosing @setRuntimeSafety") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const f = fn(): i32 {
             comptime { @assert(@runtimeSafety()); }
             @setRuntimeSafety(false);

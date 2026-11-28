@@ -32,8 +32,7 @@ export let mut shared_state: i32 = 4;
 )"};
 
 [[nodiscard]] auto ir_for(std::string_view source, std::string_view triple) -> std::string {
-    auto [ctx, idx]{helpers::resolve_for_target(source, triple)};
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+    auto              ctx{helpers::checked_program(source, {}, triple)};
     llvm::LLVMContext context;
     auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     return helpers::ir_text(*llvm_mod);
@@ -69,7 +68,7 @@ TEST_CASE("visibility combines with weak and extern linkage") {
 }
 
 TEST_CASE("@typeInfo of a function declaration reflects its visibility") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[visibility(.hidden)] export const quiet = fn(): i32 { return 1; };
         export const loud = fn(): i32 { return 2; };
         comptime {
@@ -84,20 +83,21 @@ TEST_CASE("visibility needs a symbol other objects can link to") {
     constexpr std::string_view message{
         "Attribute 'visibility' needs a symbol other objects can link to: a 'pub', 'export', "
         "'extern', or 'weak' declaration"};
-    auto [ctx, idx]{helpers::resolve_for_target(R"(@[visibility(.hidden)] const internal = 1;
+    const std::vector<sema::diagnostic> expected{
+        sema::diagnostic{std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{0UZ, 2UZ}},
+        sema::diagnostic{std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{1UZ, 2UZ}},
+        sema::diagnostic{
+            std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{3UZ, 6UZ}}};
+    helpers::expect_diagnostics_in(R"(@[visibility(.hidden)] const internal = 1;
 @[visibility(.hidden)] const private_fn = fn(): void {};
 pub const f = fn(): void {
     @[visibility(.hidden)] let mut local: i32 = 0;
     _ = local;
 };
 )",
-                                                "x86_64-unknown-linux-gnu")};
-    helpers::check_errors_against<sema::diagnostics>(
-        ctx->root_mod,
-        sema::diagnostic{std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{0UZ, 2UZ}},
-        sema::diagnostic{std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{1UZ, 2UZ}},
-        sema::diagnostic{
-            std::string{message}, sema::error::ILLEGAL_ATTRIBUTE, std::pair{3UZ, 6UZ}});
+                                   {},
+                                   expected,
+                                   "x86_64-unknown-linux-gnu");
 }
 
 TEST_CASE("Protected visibility is rejected outside ELF") {
@@ -106,15 +106,14 @@ TEST_CASE("Protected visibility is rejected outside ELF") {
                                           "arm64-apple-macos",
                                           "wasm32-unknown-unknown"}) {
         INFO(triple);
-        auto [ctx, idx]{helpers::resolve_for_target(
-            "@[visibility(.protected)] pub let mut g: i32 = 0;", triple)};
-        helpers::check_errors_against<sema::diagnostics>(
-            ctx->root_mod,
+        const std::vector<sema::diagnostic> expected{
             sema::diagnostic{fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
                                          "protected symbols",
                                          codegen::resolve_target_triple(triple).str()),
                              sema::error::ILLEGAL_ATTRIBUTE,
-                             std::pair{0UZ, 13UZ}});
+                             std::pair{0UZ, 13UZ}}};
+        helpers::expect_diagnostics_in(
+            "@[visibility(.protected)] pub let mut g: i32 = 0;", {}, expected, triple);
     }
 }
 
@@ -126,11 +125,9 @@ TEST_CASE("A hidden symbol stays out of a shared library's exports") {
                                           "arm64-apple-macos"}) {
         INFO(triple);
         const codegen::target_options target_opts{.triple_str = std::string{triple}};
-        auto [ctx, idx]{helpers::resolve_for_target(visible_library, triple)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-
-        llvm::LLVMContext context;
-        const tempfile    library{"visibility_library"};
+        auto                          ctx{helpers::checked_program(visible_library, {}, triple)};
+        llvm::LLVMContext             context;
+        const tempfile                library{"visibility_library"};
         const auto emitted{helpers::emit_dynamic_lib(*ctx, context, library.path, target_opts)};
         if (!emitted) { fmt::println(std::cerr, "{}", emitted.error()); }
         REQUIRE(emitted);

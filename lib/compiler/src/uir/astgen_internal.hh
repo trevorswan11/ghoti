@@ -443,6 +443,8 @@ class astgen {
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;
+    // Each named test block's location, which a second test of the name points back at
+    ankerl::unordered_dense::map<std::string_view, source_location> test_names_;
     bool                           statement_arms_{
         false};               // the next `if` or `match` is a statement, whose arms have no value
     usize prunable_depth_{0}; // inside arms `comptime` may prune

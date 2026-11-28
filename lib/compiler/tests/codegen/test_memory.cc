@@ -2,11 +2,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/raw_ostream.h>
 
-#include "compiler/codegen/llvm_lowering.hh"
-#include "compiler/gir/emitter.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -15,7 +14,7 @@ namespace ghoti::tests {
 TEST_CASE("LLVM lowering alloca, store, load, addressOf, deref from source") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const test_pointers = fn(): i32 {
             let mut a: i32 = 42;
             let mut ptr: ^i32 = ^a;
@@ -23,11 +22,7 @@ TEST_CASE("LLVM lowering alloca, store, load, addressOf, deref from source") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
-
-    codegen::llvm_lowering lowering{context, "test_memory"};
-    auto                   llvm_mod{lowering.lower(gir_mod)};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     CHECK(llvm_mod->getFunction("test_pointers"));
 }
@@ -35,7 +30,7 @@ TEST_CASE("LLVM lowering alloca, store, load, addressOf, deref from source") {
 TEST_CASE("LLVM lowering struct and array indexing") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const get_elem = fn(): i32 {
             let mut arr: [5uz]i32 = [5uz]i32{10, 20, 30, 40, 50};
             return arr[2uz];
@@ -52,11 +47,7 @@ TEST_CASE("LLVM lowering struct and array indexing") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
-
-    codegen::llvm_lowering lowering{context, "test_gep"};
-    auto                   llvm_mod{lowering.lower(gir_mod)};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     CHECK(llvm_mod->getFunction("get_elem"));
     CHECK(llvm_mod->getFunction("get_point_y"));
@@ -65,7 +56,7 @@ TEST_CASE("LLVM lowering struct and array indexing") {
 TEST_CASE("LLVM lowering volatile load and store") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const test_volatile = fn(): i32 {
             let mut v: volatile i32 = 42;
             v = v + 1;
@@ -73,11 +64,7 @@ TEST_CASE("LLVM lowering volatile load and store") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
-
-    codegen::llvm_lowering lowering{context, "test_volatile"};
-    auto                   llvm_mod{lowering.lower(gir_mod)};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     const auto ir_str{helpers::ir_text(*llvm_mod)};
     CHECK(ir_str.contains("store volatile"));
@@ -87,7 +74,7 @@ TEST_CASE("LLVM lowering volatile load and store") {
 TEST_CASE("`@sliceFromPtr` widens an untyped length to the full usize field") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const Pair = struct { a: u64, b: u32 };
 
         pub const as_bytes = fn(p: ^mut Pair): []mut u8 {
@@ -95,11 +82,7 @@ TEST_CASE("`@sliceFromPtr` widens an untyped length to the full usize field") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
-
-    codegen::llvm_lowering lowering{context, "test_slice_from_ptr"};
-    auto                   llvm_mod{lowering.lower(gir_mod)};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     // A 32-bit store into the 64-bit length field leaves its upper half uninitialized
     const auto ir_str{helpers::ir_text(*llvm_mod)};

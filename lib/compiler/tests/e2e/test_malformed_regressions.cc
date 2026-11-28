@@ -180,12 +180,12 @@ TEST_CASE("The `type` keyword and a type argument for a generic `[]T` slot are n
 
 TEST_CASE("A type declaration has no storage, however large the type") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         const Big = struct { data: [100000100000]mut u8 };
         const E = enum { a, b };
         pub const size = fn(): usize { return @sizeOf(Big); };
     )")};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK(llvm_mod->getNamedGlobal("Big") == nullptr);
     CHECK(llvm_mod->getNamedGlobal("E") == nullptr);
 }

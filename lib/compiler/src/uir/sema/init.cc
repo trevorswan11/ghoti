@@ -88,6 +88,22 @@ auto analyzer::init_as(inst_id inst, gs::type& type, const source& src) -> resul
     default:                   break;
     }
 
+    // An enum has no members to set, and other types have no initializer list at all
+    if (type.get_kind() == gs::type_kind::ENUM) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::ARITY_MISMATCH,
+                            "Enums cannot be initialized with an initializer expression as they "
+                            "lack member variables");
+    }
+    if (gs::is_value_type(type.get_kind()) && type.get_kind() != gs::type_kind::VECTOR) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::TYPE_MISMATCH,
+                            fmt::format("Only struct and union types may be used in initializer "
+                                        "expressions; found '{}'",
+                                        comp_.ctx().type_display_name(type)));
+    }
     return comp_.unsupported(
         u_, src, fmt::format("an initializer of a `{}`", comp_.ctx().type_display_name(type)));
 }

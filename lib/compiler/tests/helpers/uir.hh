@@ -40,6 +40,11 @@ struct uir_test_context {
                              const std::vector<mock_file>& imports = {},
                              bool                          testing = false) -> uir::lowered;
 
+// Checks that AstGen lowers `input` with no errors, whatever Sema would make of it
+auto expect_lowers(std::string_view              input,
+                   const std::vector<mock_file>& imports = {},
+                   bool                          testing = true) -> void;
+
 // The `--emit-uir` text of a program that must lower without errors
 [[nodiscard]] auto dump_uir(std::string_view input, const std::vector<mock_file>& imports = {})
     -> std::string;

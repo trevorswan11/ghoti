@@ -64,7 +64,7 @@ TEST_CASE("@call makes the call its modifier asks for") {
 
 TEST_CASE("@call marks the LLVM call") {
     llvm::LLVMContext context;
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto              ctx{helpers::checked_program(R"(
         pub const add = fn(a: i32, b: i32): i32 { return a + b; };
         pub const no_tail = fn(): i32 { return @call(.never_tail, add, 1, 2); };
         pub const no_inline = fn(): i32 { return @call(.never_inline, add, 1, 2); };
@@ -72,7 +72,7 @@ TEST_CASE("@call marks the LLVM call") {
         pub const tail = fn(a: i32, b: i32): i32 { return @call(.always_tail, add, a, b); };
         pub const main = fn(): void {};
     )")};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
 
     const auto only{[&](std::string_view caller) -> const llvm::CallInst& {
         const auto calls{calls_to(*llvm_mod, caller, "add")};

@@ -6,7 +6,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("@typeInfo of a function declaration reflects its attributes") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[inline(.always), align(32)] const fast = fn(x: i32): i32 { return x; };
         @[naked] const stub = fn(): void {};
         @[discardable] const log = fn(x: i32): i32 { return x; };
@@ -30,7 +30,7 @@ TEST_CASE("@typeInfo of a function declaration reflects its attributes") {
 }
 
 TEST_CASE("@typeInfo of a bare function type reports attribute defaults") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[inline(.always), discardable] const fast = fn(x: i32): i32 { return x; };
         comptime {
             @assert(@typeInfo(@TypeOf(fast)).function.inline_mode == .default);
@@ -41,7 +41,7 @@ TEST_CASE("@typeInfo of a bare function type reports attribute defaults") {
 }
 
 TEST_CASE("A forwarding wrapper can copy its target's discardability") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[discardable] const log = fn(x: i32): i32 { return x; };
         @[discardable(@typeInfo(log).function.discardable)]
         const forward = fn(x: i32): i32 { return log(x); };
@@ -53,7 +53,7 @@ TEST_CASE("A forwarding wrapper can copy its target's discardability") {
 }
 
 TEST_CASE("@typeInfo of a generic function reflects its parameter-independent attributes") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[inline(.always), discardable, align(16)]
         const g = fn(comptime T: type, x: T): T { return x; };
         const pick = fn(comptime N: usize): usize {
@@ -74,7 +74,7 @@ TEST_CASE("@typeInfo of a generic function reflects its parameter-independent at
 }
 
 TEST_CASE("A generic function sees its own instantiation's attributes") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[inline(if (N > 4) .never else .always)]
         const f = fn(comptime N: usize): usize {
             comptime {
@@ -102,7 +102,7 @@ TEST_CASE("Reflecting a parameter-dependent attribute outside an instantiation i
 }
 
 TEST_CASE("@typeInfo of a member function reflects its attributes") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const S = struct {
             @[inline(.never), align(32)] pub const f = fn(): i32 { return 1; };
         };
@@ -114,7 +114,7 @@ TEST_CASE("@typeInfo of a member function reflects its attributes") {
 }
 
 TEST_CASE("@typeInfo of a type constructor's member reflects that instantiation's attributes") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const Box = fn(comptime T: type): type {
             return struct {
                 v: T,
@@ -134,14 +134,14 @@ TEST_CASE("@typeInfo of a type constructor's member reflects that instantiation'
 }
 
 TEST_CASE("inline(.default) leaves inlining to the optimizer") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         @[inline(.default)] const f = fn(x: i32): i32 { return x; };
         comptime { @assert(@typeInfo(f).function.inline_mode == .default); }
     )");
 }
 
 TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const S = struct { a: u8, @[align(16)] b: u8 };
         const Rebuilt = @Struct(@typeInfo(S).@"struct");
         comptime {

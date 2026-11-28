@@ -48,7 +48,7 @@ impl(T: type) builtin.Rewrappable for Option(T) {
 
 TEST_CASE("Resolving well-formed `?` propagation") {
     SECTION("`?` yields the `ok` payload, enclosing function returns a matching Result") {
-        helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
         const R = Result(i32, i32);
         const g = fn(): R { return R{ .ok = 1 }; };
         const f = fn(): R { let v = g()?; return R{ .ok = v }; };
@@ -56,7 +56,7 @@ TEST_CASE("Resolving well-formed `?` propagation") {
     }
 
     SECTION("`?` yields the `some` payload, enclosing function returns a matching Optional") {
-        helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
         const O = Option(i32);
         const g = fn(): O { return O{ .some = 1 }; };
         const f = fn(): O { let v = g()?; return O{ .some = v }; };
@@ -64,7 +64,7 @@ TEST_CASE("Resolving well-formed `?` propagation") {
     }
 
     SECTION("Structurally valid: same family, and the two `ok` payload types need not match") {
-        helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+        helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
         const In = Result(i32, i32);
         const Out = Result(bool, i32);
         const inner = fn(): In { return In{ .ok = 1 }; };
@@ -74,19 +74,19 @@ TEST_CASE("Resolving well-formed `?` propagation") {
 }
 
 TEST_CASE("Resolving well-formed `!` assert-unwrap") {
-    helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+    helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
         const R = Result(i32, bool);
         const f = fn(r: R): i32 { return r!; };
     )");
 
-    helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+    helpers::expect_accepted(std::string{RESULT_PRELUDE} + R"(
         const O = Option(i32);
         const f = fn(o: O): i32 { return o!; };
     )");
 }
 
 TEST_CASE("`?` / `!` on a non-Result operand is rejected") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         "const f = fn(x: i32): i32 { x?; };",
         sema::diagnostic{
             "the postfix '?' operator expects a type implementing 'builtin.Unwrappable'; "
@@ -94,7 +94,7 @@ TEST_CASE("`?` / `!` on a non-Result operand is rejected") {
             sema::error::UNWRAP_ON_NON_RESULT,
             std::pair{0UZ, 28UZ}});
 
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         "const f = fn(x: i32): i32 { x!; };",
         sema::diagnostic{
             "the postfix '!' operator expects a type implementing 'builtin.Unwrappable'; "
@@ -102,7 +102,7 @@ TEST_CASE("`?` / `!` on a non-Result operand is rejected") {
             sema::error::UNWRAP_ON_NON_RESULT,
             std::pair{0UZ, 28UZ}});
 
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         R"(
 const U = union(enum) { a: i32, b: i32 };
 const f = fn(u: U): i32 { return u!; };
@@ -115,11 +115,11 @@ const f = fn(u: U): i32 { return u!; };
 }
 
 TEST_CASE("`?` outside a function is rejected") {
-    helpers::test_resolver_fail(
+    helpers::expect_diagnostics(
         std::string{RESULT_PRELUDE} + R"(
 const R = Result(i32, i32);
-const r = R{ .ok = 1 };
-const b = r?;
+const res = R{ .ok = 1 };
+const b = res?;
 )",
         sema::diagnostic{"the '?' operator can only be used inside a function",
                          sema::error::UNWRAP_OUTSIDE_FUNCTION,
@@ -128,7 +128,7 @@ const b = r?;
 
 TEST_CASE("`?` requires the enclosing function to return a matching Result / Optional") {
     SECTION("Enclosing function does not implement Rewrappable") {
-        helpers::test_resolver_fail(
+        helpers::expect_diagnostics(
             std::string{RESULT_PRELUDE} + R"(
 const R = Result(i32, i32);
 const f = fn(r: R): i32 {
@@ -143,7 +143,7 @@ const f = fn(r: R): i32 {
     }
 
     SECTION("Optional `?` inside a Result-returning function: From mismatch") {
-        helpers::test_resolver_fail(
+        helpers::expect_diagnostics(
             std::string{RESULT_PRELUDE} + R"(
 const O = Option(i32);
 const R = Result(i32, i32);
@@ -161,7 +161,7 @@ const f = fn(o: O): R {
 
 TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
     SECTION("Custom union implementing Unwrappable and Rewrappable") {
-        helpers::resolve_and_check(R"(
+        helpers::expect_accepted(R"(
         const MyRes = union(enum) { val: i32, fail: u8 };
         impl builtin.Unwrappable for MyRes {
             const Output = i32;
@@ -188,7 +188,7 @@ TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
     }
 
     SECTION("Cross-function widening of residual") {
-        helpers::resolve_and_check(R"(
+        helpers::expect_accepted(R"(
         const MyRes = union(enum) { val: i32, fail: u8 };
         impl builtin.Unwrappable for MyRes {
             const Output = i32;
@@ -213,7 +213,7 @@ TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
     }
 
     SECTION("Narrowing residual is rejected with cast rejection reason") {
-        helpers::test_resolver_fail(
+        helpers::expect_diagnostics(
             R"(
 const BigRes = union(enum) { val: i32, fail: u32 };
 impl builtin.Unwrappable for BigRes {
@@ -231,7 +231,7 @@ impl builtin.Rewrappable for SmallRes {
     const From = u8;
     pub const from_residual = fn(r: u8): @This() { return SmallRes{ .fail = r }; };
 }
-const f = fn(m: BigRes): SmallRes {
+const g = fn(m: BigRes): SmallRes {
     return m?;
 };
 )",

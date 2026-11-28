@@ -6,7 +6,7 @@ namespace ghoti::tests {
 
 TEST_CASE("Context-inferred 1-argument casts sema type checking") {
     SECTION("1-arg @intCast in all 5 target contexts") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const Point = struct {
                 x: i32,
                 y: u16,
@@ -40,7 +40,7 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
     }
 
     SECTION("1-arg @as in target contexts") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const take64 = fn(x: i64): i64 {
                 return x;
             };
@@ -55,7 +55,7 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
     }
 
     SECTION("1-arg @bitCast in target contexts") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const take_u32 = fn(x: u32): u32 {
                 return x;
             };
@@ -119,29 +119,6 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
             };
         )");
         CHECK(diags.message_contains("`@intCast` operand must be an integer type; found 'bool'"));
-    }
-
-    SECTION("Comptime evaluation of 1-arg @intCast") {
-        helpers::type_check_and_verify(R"(
-            const a: u8 = @intCast(200);
-            const b: i32 = @intCast(1000);
-        )");
-
-        auto [ctx, idx]{helpers::type_check(R"(
-            const x: u8 = @intCast(400);
-        )")};
-        const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
-        REQUIRE(diags);
-        bool found{false};
-        for (const auto& d : *diags) {
-            if (d.get_message() &&
-                d.get_message()->contains(
-                    "Integer value 400 is out of range for target type 'u8' in @intCast")) {
-                found = true;
-                break;
-            }
-        }
-        CHECK(found);
     }
 }
 

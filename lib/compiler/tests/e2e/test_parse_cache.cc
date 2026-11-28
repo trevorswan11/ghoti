@@ -9,6 +9,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "helpers/sema.hh"
+#include "helpers/uir_diff.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -40,7 +41,8 @@ auto analyze_with(mod::parse_cache& cache) -> stdx::box<helpers::sema_test_conte
     auto ctx{stdx::make_box<helpers::sema_test_context>(
         std::vector<helpers::mock_file>{{"dep.gh", DEP}}, "root.gh", ROOT, std::cerr)};
     ctx->manager.set_parse_cache(cache);
-    REQUIRE(ctx->analyzer.analyze("root.gh"));
+    const auto found{helpers::uir_diagnostics(ctx->manager, "root.gh", {.testing = true})};
+    CHECK(found.errors.empty());
     CHECK_FALSE(ctx->manager.any_errored());
     return ctx;
 }

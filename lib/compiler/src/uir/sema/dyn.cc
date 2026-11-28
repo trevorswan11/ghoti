@@ -77,7 +77,7 @@ auto compilation::interface_methods(const nominal& iface) -> std::vector<interfa
     std::vector<interface_method> methods;
     for (u32 i{0}, count{rec.count()}; i < count; ++i) {
         const auto name{rec.str_field()};
-        rec.skip_u32();
+        const bool is_public{(rec.u32_field() & flags::PUBLIC) != 0};
         const auto signature{rec.body_field()};
         const auto attrs{rec.body_field()};
         const auto yielded{signature.empty() || m.tag_of(signature.back()) != tag::yield
@@ -90,12 +90,16 @@ auto compilation::interface_methods(const nominal& iface) -> std::vector<interfa
             record_reader closure{m, m.data_of(*yielded).pl.extra};
             const auto    func{as_inst(*closure.ref_field())};
             if (!func) { continue; }
-            methods.emplace_back<interface_method>(
-                {.name = name, .func = *func, .closure = *yielded, .attrs = attrs});
+            methods.emplace_back<interface_method>({.name      = name,
+                                                    .func      = *func,
+                                                    .closure   = *yielded,
+                                                    .attrs     = attrs,
+                                                    .is_public = is_public});
             continue;
         }
 
-        methods.emplace_back<interface_method>({.name = name, .func = *yielded, .attrs = attrs});
+        methods.emplace_back<interface_method>(
+            {.name = name, .func = *yielded, .attrs = attrs, .is_public = is_public});
     }
 
     return methods;
@@ -389,6 +393,15 @@ auto analyzer::call_dyn(inst_id              call,
                             fmt::format("Type '{}' has no field named '{}'",
                                         comp_.ctx().type_display_name(fat_type),
                                         name));
+    }
+
+    // A sealed method is only called from its interface's module
+    if (!slot->is_public && iface->owner->source.get() != u_.source.get()) {
+        return comp_.report(
+            u_,
+            src,
+            gs::error::SEALED_METHOD,
+            fmt::format("`{}` is a sealed interface method and is not callable here", name));
     }
 
     // The method's parameter and return types come from the interface's own signature

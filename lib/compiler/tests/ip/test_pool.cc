@@ -10,9 +10,8 @@
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/pool.hh"
-#include "compiler/sema/symbol.hh"
 #include "compiler/sema/type.hh"
-#include "helpers/sema.hh"
+#include "helpers/uir_run.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
@@ -138,16 +137,15 @@ TEST_CASE("A type as a value is the type's own entry") {
 }
 
 TEST_CASE("A struct value is held in field order, with unset fields left out") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    const helpers::uir_run run{helpers::uir_accepted(R"(
         const Point = struct {
             x: i32,
             y: i32,
             z: bool,
         };
     )")};
-    auto [_1, _2, point_type]{ctx->get_type_sym_info<sema::symbols::node_t>("Point", idx)};
-    auto& point{sema::denoted_type(point_type)};
-    auto& pool{ctx->analyzer.get_pool().intern()};
+    auto&                  point{run.type("Point")};
+    auto&                  pool{run.pool()};
 
     gir::const_struct fields;
     fields.fields.emplace("z", gir::const_value{true});

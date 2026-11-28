@@ -289,8 +289,12 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
         }
 
         const auto value{TRY(eval_comptime(*default_body))};
-        return &inferred_type(value);
+        auto&      inferred{inferred_type(value)};
+        TRY(reject_resolving_elements(inferred, src));
+        return &inferred;
     }
+
+    TRY(reject_resolving_elements(type, src));
 
     // A by-value field of a type still resolving its own fields can never be sized
     if (type.get_kind() == gs::type_kind::STRUCT || type.get_kind() == gs::type_kind::UNION) {
@@ -308,6 +312,17 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
     }
 
     return &type;
+}
+
+auto analyzer::reject_resolving_elements(const gs::type& type, const source& src) -> result<void> {
+    // An array holds its elements by value, so an element type still being sized never fits
+    const gs::type* elem{&type};
+    while (const auto arr{elem->get_data().as_opt<gs::types::array>()}) { elem = &arr->underlying; }
+    if (elem == &type) { return {}; }
+    const auto inner{comp_.nominal_of(*elem)};
+    if (!inner || inner->state != nominal_state::FIELDS_RESOLVING) { return {}; }
+    return comp_.report(
+        u_, src, gs::error::CYCLIC_DEPENDENCY, "Array elements cannot have an incomplete type");
 }
 
 auto analyzer::resolve_struct(nominal& n) -> result<void> {
@@ -636,9 +651,23 @@ auto analyzer::member_of(gs::type& owner, std::string_view name, const source& s
         const auto& owner_mod{*n->owner->uir};
         for (const auto decl : ns->decls) {
             if (owner_mod.string(owner_mod.decl_at(decl).name) == name) {
+                const bool here{n->owner.get() == &u_};
+                // A member without `pub` is only reached from the module declaring its type
+                if (!here && !n->in_call && !owner_mod.decl_at(decl).has(decl_flags::PUBLIC) &&
+                    n->owner->source.get() != u_.source.get()) {
+                    const auto kind{owner.get_kind() == gs::type_kind::ENUM    ? "enum"
+                                    : owner.get_kind() == gs::type_kind::UNION ? "union"
+                                                                               : "struct"};
+                    return comp_.report(u_,
+                                        src,
+                                        gs::error::ILLEGAL_PRIVATE_ACCESS,
+                                        fmt::format("Member '{}' of {} '{}' is private",
+                                                    name,
+                                                    kind,
+                                                    comp_.ctx().type_display_name(owner)));
+                }
                 warn_deprecated_decl(*n->owner, decl, src);
                 note_member_decl(src, *n->owner, decl);
-                const bool here{n->owner.get() == &u_};
                 return comp_.analyze_member(
                     *n, decl, here ? src : source{*owner_mod.decl_at(decl).node});
             }

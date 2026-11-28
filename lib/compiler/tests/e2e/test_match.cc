@@ -528,10 +528,7 @@ TEST_CASE("an `undefined` value arm/branch takes the surrounding result type, no
 }
 
 TEST_CASE("a lone call in an `if`/`match` value arm is not a discarded result") {
-    const auto ok{[](std::string_view body) {
-        auto [ctx, idx]{helpers::resolve(body)};
-        helpers::check_errors<sema::diagnostics>(ctx->root_mod);
-    }};
+    const auto ok{[](std::string_view body) { helpers::expect_accepted(body); }};
 
     SECTION("match arm, with capture") {
         ok(R"(

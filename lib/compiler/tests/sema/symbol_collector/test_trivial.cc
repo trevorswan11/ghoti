@@ -9,81 +9,50 @@
 #include "compiler/syntax/builtins.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "helpers/uir.hh"
 
 namespace ghoti::tests {
 
 using helpers::mock_file;
 
-TEST_CASE("Array/Index collection") {
-    helpers::collect_and_check("const a = [2UZ]i32{A, B, }; const b = a[0];");
-    helpers::collect_and_check("const a = [_]^N{a, b, c, d, e, }; const b = a[2];");
-    helpers::collect_and_check("const a = [_]^N{a, b, c, d, if (e > f) g else h, };");
-    helpers::collect_and_check("const a = [2UZ]i32{A, match (B) { c => d }, };");
-}
-
-TEST_CASE("Builtin calling collection") {
-    for (const auto& builtin : syntax::ALL_BUILTINS) {
-        if (builtin.kind == syntax::builtin_t::EXPECT ||
-            builtin.kind == syntax::builtin_t::REQUIRE || builtin.kind == syntax::builtin_t::SKIP) {
-            continue;
-        }
-        const auto input{
-            fmt::format("const a = {}(match (b) {{ c => d, e => f }}, g, if (5 <= h) i else j);",
-                        builtin.name)};
-        helpers::collect_and_check(input);
-    }
-}
-
-TEST_CASE("Initializer collection") {
-    helpers::collect_and_check("const a = T{ .b = 2 };");
-    helpers::collect_and_check("const a: T = .{ .b = 2 };");
-    helpers::collect_and_check("const a = T{ .b = 3u32 + v, .c = if (5 <= h) i else j };");
-}
-
 TEST_CASE("Discard statement collection") {
-    helpers::collect_and_check("_ = 0..20;");
-    helpers::collect_and_check("const a = fn(&self, comptime c: type): void { _ = c; };");
-}
-
-TEST_CASE("Prefix expression collection") {
-    helpers::collect_and_check("const a = &b;");
-    helpers::collect_and_check("const a = *b;");
-    helpers::collect_and_check("const a = !b;");
+    helpers::expect_lowers("_ = 0..20;");
+    helpers::expect_lowers("const a = fn(&self, comptime c: type): void { _ = c; };");
 }
 
 TEST_CASE("Duplicate identifiers") {
-    helpers::test_collector_fail(
+    helpers::expect_diagnostics(
         "const a = 2; import a;",
         helpers::make_vector<mock_file>(
-            mock_file{.path = "a.gh", .source = "const foo = bar;", .name = "a"}),
+            mock_file{.path = "a.gh", .source = "const foo = 1;", .name = "a"}),
         sema::diagnostic{"Redeclaration of symbol 'a'; previous declaration here: 1:7",
                          sema::error::IDENTIFIER_REDECLARATION,
                          std::pair{0UZ, 13UZ}});
 }
 
 TEST_CASE("Semantically illegal statements") {
-    helpers::test_collector_fail("{}",
-                                 sema::diagnostic{"Cannot have block at the top level",
-                                                  sema::error::ILLEGAL_TOP_LEVEL_STATEMENT,
-                                                  std::pair{0UZ, 0UZ}});
+    helpers::expect_diagnostics("{}",
+                                sema::diagnostic{"Cannot have block at the top level",
+                                                 sema::error::ILLEGAL_TOP_LEVEL_STATEMENT,
+                                                 std::pair{0UZ, 0UZ}});
 
-    helpers::test_collector_fail("defer 2;",
-                                 sema::diagnostic{"Cannot have defer outside of a function's scope",
-                                                  sema::error::ILLEGAL_TOP_LEVEL_STATEMENT,
-                                                  std::pair{0UZ, 0UZ}});
+    helpers::expect_diagnostics("defer 2;",
+                                sema::diagnostic{"Cannot have defer outside of a function's scope",
+                                                 sema::error::ILLEGAL_TOP_LEVEL_STATEMENT,
+                                                 std::pair{0UZ, 0UZ}});
 
-    helpers::test_collector_fail("return 2;",
-                                 sema::diagnostic{"Cannot return outside of a function",
-                                                  sema::error::ILLEGAL_CONTROL_FLOW,
-                                                  std::pair{0UZ, 0UZ}});
+    helpers::expect_diagnostics("return 2;",
+                                sema::diagnostic{"Cannot return outside of a function",
+                                                 sema::error::ILLEGAL_CONTROL_FLOW,
+                                                 std::pair{0UZ, 0UZ}});
 
-    helpers::test_collector_fail("break; continue;",
-                                 sema::diagnostic{"Cannot break outside of a loop or label",
-                                                  sema::error::ILLEGAL_CONTROL_FLOW,
-                                                  std::pair{0UZ, 0UZ}},
-                                 sema::diagnostic{"Cannot continue outside of a loop",
-                                                  sema::error::ILLEGAL_CONTROL_FLOW,
-                                                  std::pair{0UZ, 7UZ}});
+    helpers::expect_diagnostics("break; continue;",
+                                sema::diagnostic{"Cannot break outside of a loop or label",
+                                                 sema::error::ILLEGAL_CONTROL_FLOW,
+                                                 std::pair{0UZ, 0UZ}},
+                                sema::diagnostic{"Cannot continue outside of a loop",
+                                                 sema::error::ILLEGAL_CONTROL_FLOW,
+                                                 std::pair{0UZ, 7UZ}});
 }
 
 using namespace std::string_view_literals;
@@ -97,7 +66,7 @@ constexpr std::array RESTRICTED_INPUTS{
 TEST_CASE("Restricted non-const top level declarations") {
     for (const auto& [input, desc] : RESTRICTED_INPUTS) {
         for (const auto binding : {"let"sv, "let mut"sv}) {
-            helpers::test_collector_fail(
+            helpers::expect_diagnostics(
                 fmt::format("{} {}", binding, input),
                 sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
                                  sema::error::ILLEGAL_NON_CONST_STATEMENT,
@@ -108,7 +77,7 @@ TEST_CASE("Restricted non-const top level declarations") {
 
 TEST_CASE("Restricted non-const member types") {
     for (const auto& [input, desc] : RESTRICTED_INPUTS) {
-        helpers::test_collector_fail(
+        helpers::expect_diagnostics(
             fmt::format("const S = struct {{ let mut {} }};", input),
             sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
                              sema::error::ILLEGAL_NON_CONST_STATEMENT,

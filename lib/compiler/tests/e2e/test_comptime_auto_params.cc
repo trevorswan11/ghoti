@@ -135,7 +135,7 @@ TEST_CASE("A `@TypeOf(x)` parameter follows a comptime_int `x`") {
 }
 
 TEST_CASE("Errors from a module that already failed still point into that module") {
-    auto [ctx, idx]{helpers::type_check(
+    const auto  found{helpers::analysis_diagnostics(
         R"(
         import "m.gh" as m;
         pub const main = fn(): i32 {
@@ -152,8 +152,8 @@ pub const second = fn(x: auto): i32 {
     return x;
 };)",
                             "m"}})};
-    const auto diags{ctx->root_mod.diagnostics.as_opt<sema::diagnostics>()};
-    REQUIRE(diags);
+    const auto* diags{&found.errors};
+    REQUIRE_FALSE(diags->empty());
     for (const auto& d : *diags) {
         if (!d.get_message() || !d.get_message()->contains("failure")) { continue; }
         REQUIRE(d.origin());

@@ -35,7 +35,7 @@ TEST_CASE("taking the address of a bit-packed packed struct field is rejected") 
 }
 
 TEST_CASE("packable fields are accepted in a bit-packed packed struct") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const C = enum : u2 { A = 0, B = 1 };
         const Inner = packed struct { x: u4, y: u4 };
         const S = packed struct { on: bool, c: C, n: u5, inner: Inner, p: ^i32 };
@@ -44,12 +44,12 @@ TEST_CASE("packable fields are accepted in a bit-packed packed struct") {
 
 // An `extern packed struct` keeps C layout, so `alignas` and larger widths stay legal.
 TEST_CASE("extern packed struct is not bit-packed and keeps its relaxed rules") {
-    helpers::resolve_and_check(
+    helpers::expect_accepted(
         "const S = extern packed struct { @[align(4)] a: i32, b: u8, c: i32 };");
 }
 
 TEST_CASE("packed union accepts packable fields and rejects the rest") {
-    helpers::resolve_and_check("const U = packed union { a: u8, b: u3, f: f16, p: ^i32 };");
+    helpers::expect_accepted("const U = packed union { a: u8, b: u3, f: f16, p: ^i32 };");
     CHECK(helpers::raised("const U = packed union { a: u8, b: []i32 };",
                           sema::error::ILLEGAL_PACKED_FIELD));
     CHECK(helpers::raised("const U = packed union { @[align(4)] a: u8, b: u3 };",

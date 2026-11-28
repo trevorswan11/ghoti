@@ -17,13 +17,10 @@ template <typename Dumpable> [[nodiscard]] auto dump_gir(const Dumpable& dumpabl
     return ss.str();
 }
 
-template <> [[nodiscard]] auto dump_gir<ctx_idx_pair>(const ctx_idx_pair& ctx_idx) -> std::string;
+// The GIR UIR Sema builds for all of `ctx`'s program, analyzed as a test build
+[[nodiscard]] auto program_gir(helpers::sema_test_context& ctx) -> gir::module_t&;
 
-// Writes the dump of `gir_mod` under GHOTI_TEST_GIR_RECORD_DIR when it is set
-auto record_gir(const sema_test_context& ctx,
-                const gir::module_t&     gir_mod,
-                bool                     for_test_executable) -> void;
-
+// The dump of the function named `name` in `program_gir(ctx)`
 [[nodiscard]] auto dump_named_fn(helpers::sema_test_context& ctx, std::string_view name)
     -> std::string;
 

@@ -86,19 +86,19 @@ struct fixture_root {
                                        const std::filesystem::path&   path,
                                        const codegen::target_options& target_opts)
     -> stdx::result<void, codegen::diagnostic> {
-    auto              ctx_idx{helpers::type_check_and_verify(source, {})};
+    auto              ctx{helpers::checked_program(source)};
     llvm::LLVMContext context;
-    return helpers::emit_object(*ctx_idx.first, context, path, target_opts);
+    return helpers::emit_object(*ctx, context, path, target_opts);
 }
 
 [[nodiscard]] auto link_error(std::string_view                     source,
                               const codegen::target_options&       target_opts,
                               const codegen::extra_linker_options& linker_opts) -> std::string {
-    auto              ctx_idx{helpers::type_check_and_verify(source, {})};
+    auto              ctx{helpers::checked_program(source)};
     llvm::LLVMContext context;
     const tempfile    exe{"compiler_rt_link_error"};
     const auto        emitted{
-        helpers::emit_executable(*ctx_idx.first, context, exe.path, target_opts, {}, linker_opts)};
+        helpers::emit_executable(*ctx, context, exe.path, target_opts, {}, linker_opts)};
     REQUIRE_FALSE(emitted);
     return emitted.error().get_message().value_or("");
 }
@@ -319,7 +319,7 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
     )"};
 
     const auto imports{[&](std::string_view triple) {
-        auto [ctx, idx]{helpers::resolve_and_check(source)};
+        auto                          ctx{helpers::checked_program(source)};
         const tempfile                object{"rt_imports.o"};
         llvm::LLVMContext             context;
         const codegen::target_options target_opts{.triple_str = std::string{triple}};
@@ -334,7 +334,7 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
     // MSVC also needs compiler_rt's `_fltused` once compiler_rt is linked
     for (const std::string_view triple : {"x86_64-pc-windows-msvc", "x86_64-w64-windows-gnu"}) {
         INFO(triple);
-        auto [ctx, idx]{helpers::resolve_and_check(source)};
+        auto              ctx{helpers::checked_program(source)};
         llvm::LLVMContext context;
         tempfile          exe{std::in_place,
                               fmt::format("{}.exe", tempfile::make_temp_path("rt_probe").string())};

@@ -47,7 +47,7 @@ impl(T: type) builtin.Rewrappable for Option(T) {
 
 TEST_CASE("GIR `?` branches on the discriminant and emits a divergent return") {
     // `inner(x)` depends on a parameter, so the `?` cannot be constant-folded away.
-    auto [ctx, idx]{helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+    auto ctx{helpers::checked_program(std::string{RESULT_PRELUDE} + R"(
         const R = Result(i32, i32);
         const inner = fn(x: i32): R {
             return if (x > 0) R{ .ok = x }; else R{ .err = 1 };
@@ -64,7 +64,7 @@ TEST_CASE("GIR `?` branches on the discriminant and emits a divergent return") {
 }
 
 TEST_CASE("GIR `!` guards the discriminant with a panic_handler call") {
-    auto [ctx, idx]{helpers::resolve_and_check(std::string{RESULT_PRELUDE} + R"(
+    auto ctx{helpers::checked_program(std::string{RESULT_PRELUDE} + R"(
         const O = Option(i32);
         const grab = fn(o: O): i32 { return o!; };
     )")};
@@ -75,7 +75,7 @@ TEST_CASE("GIR `!` guards the discriminant with a panic_handler call") {
 }
 
 TEST_CASE("GIR reading a tagged-union field is discriminant-guarded") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const U = union(enum) { a: i32, b: i32 };
         const read_a = fn(u: U): i32 { return u.a; };
     )")};

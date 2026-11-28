@@ -41,7 +41,7 @@ namespace {
 TEST_CASE("@[inline(...)] maps each mode onto its LLVM attribute") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         @[inline(.always)] pub const always = fn(x: i32): i32 { return x; };
         @[inline(.never)] pub const never = fn(x: i32): i32 { return x; };
         pub const hint = @[inline(.hint)] fn(x: i32): i32 { return x; };
@@ -76,7 +76,7 @@ TEST_CASE("@[inline(...)] maps each mode onto its LLVM attribute") {
 TEST_CASE("@[naked] on a function literal is naked and never inlined") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const trap_stub = @[naked] fn(): void {
             asm {
                 template: "",
@@ -96,7 +96,7 @@ TEST_CASE("@[naked] on a function literal is naked and never inlined") {
 TEST_CASE("@[no_builtins] marks the function no-builtins") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const fill = @[no_builtins] fn(p: ^mut u8, n: usize): void {
             let mut i: usize = 0;
             while (i < n) : (i += 1) { p[i] = 0; }
@@ -152,7 +152,7 @@ TEST_CASE("Function-only attributes are validated") {
 }
 
 TEST_CASE("@[align(n)] raises a field's alignment in the aggregate layout") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const S = struct { a: u8, @[align(16)] b: u8 };
         const Outer = struct { tag: u8, inner: S };
         comptime {
@@ -166,7 +166,7 @@ TEST_CASE("@[align(n)] raises a field's alignment in the aggregate layout") {
 TEST_CASE("An over-aligned field is laid out at its aligned offset") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const S = struct { a: u8, @[align(16)] b: u8, c: u8 };
         pub let mut global_s: S = .{ .a = 1, .b = 2, .c = 3 };
         pub const main = fn(args: [][:0]u8): i32 {
@@ -198,7 +198,7 @@ TEST_CASE("@[align(n)] is not supported on union fields") {
 TEST_CASE("@[align(n)] on globals, locals and functions") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         @[align(64)] pub let mut buffer: [4]u8 = undefined;
         @[align(32)] pub const aligned_fn = fn(x: i32): i32 { return x; };
         pub const main = fn(args: [][:0]u8): i32 {
@@ -238,7 +238,7 @@ TEST_CASE("@[align(n)] is validated") {
 }
 
 TEST_CASE("An attribute list inside an aggregate starts a field or a member") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const S = struct {
             @[align(8)] a: u8,
             @[align(4)] pub b: u8,
@@ -262,7 +262,7 @@ TEST_CASE("The removed `@alignas` builtin no longer parses") {
 TEST_CASE("A generic function's attributes fold per instantiation") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         @[align(if (@sizeOf(T) > 4) 64 else 16)]
         const first = fn(comptime T: type, a: T, b: T): T { return a; };
         pub const main = fn(args: [][:0]u8): i32 {
@@ -290,7 +290,7 @@ TEST_CASE("A generic function's conditional discardable folds per instantiation"
         @[discardable(@sizeOf(T) == 1)]
         const echo = fn(comptime T: type, x: T): T { return x; };
     )"};
-    helpers::resolve_and_check(
+    helpers::expect_accepted(
         fmt::format("{}\npub const main = fn(): i32 {{ echo(u8, 1); return 0; }};", generic));
     CHECK(has_error(
         fmt::format("{}\npub const main = fn(): i32 {{ echo(i32, 1); return 0; }};", generic),
@@ -300,7 +300,7 @@ TEST_CASE("A generic function's conditional discardable folds per instantiation"
 TEST_CASE("A comptime parameter reaches the function's attribute arguments") {
     llvm::LLVMContext context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         @[align(if (n > 2) 64 else 32)]
         const scaled = fn(comptime n: i32, x: i32): i32 { return x * n; };
         pub const main = fn(args: [][:0]u8): i32 { return scaled(2, 1) + scaled(3, 1); };
@@ -319,7 +319,7 @@ TEST_CASE("A comptime parameter reaches the function's attribute arguments") {
 }
 
 TEST_CASE("A type constructor's field attributes fold per instantiation") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const Boxed = fn(comptime T: type): type {
             return struct { tag: u8, @[align(@alignOf(T) * 4)] value: T };
         };

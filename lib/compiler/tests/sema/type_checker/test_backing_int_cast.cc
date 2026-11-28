@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("@backingInt and @fromBackingInt sema validation") {
     SECTION("Enums, packed aggregates, and tagged unions have backing integers") {
-        helpers::type_check_and_verify(R"(
+        helpers::expect_accepted(R"(
             const E = enum : u8 { x, y };
             const P = packed struct { a: u3, b: u5, };
             const U = union(enum) { a: i32, b: f32, };
@@ -27,7 +27,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
     }
 
     SECTION("@as from an enum to an integer is rejected in favor of @backingInt") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const E = enum { x, y };
             pub const test_fn = fn(): void {
@@ -41,7 +41,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
     }
 
     SECTION("@as from an integer to an enum is rejected in favor of @fromBackingInt") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const E = enum { x, y };
             pub const test_fn = fn(): void {
@@ -55,7 +55,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
     }
 
     SECTION("@backingInt of a type with no backing integer fails") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             pub const test_fn = fn(): void {
                 let c = @backingInt(5);
@@ -69,7 +69,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
     }
 
     SECTION("@fromBackingInt cannot build a tagged union") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const U = union(enum) { a: i32, b: f32, };
             pub const test_fn = fn(): void {
@@ -83,7 +83,7 @@ TEST_CASE("@backingInt and @fromBackingInt sema validation") {
     }
 
     SECTION("@fromBackingInt rejects an operand wider than the backing integer") {
-        helpers::test_checker_fail(
+        helpers::expect_diagnostics(
             R"(
             const P = packed struct { a: u8, };
             pub const test_fn = fn(w: u16): void {

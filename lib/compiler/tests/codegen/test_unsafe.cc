@@ -17,7 +17,7 @@ TEST_CASE("runtime safety on: arithmetic and indexing emit guards") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const f = fn(a: i32, b: i32, xs: []i32, i: i32): i32 {
             return a + b + xs[i];
         };
@@ -34,7 +34,7 @@ TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const f = fn(a: i32, b: i32, xs: []i32, i: i32): i32 {
             return a + b + xs[i];
         };
@@ -52,7 +52,7 @@ TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^i32): i32 {
             return *p;
         };
@@ -69,7 +69,7 @@ TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard")
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^i32): i32 {
             return *p;
         };

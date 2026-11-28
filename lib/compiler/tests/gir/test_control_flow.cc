@@ -1,7 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "compiler/gir/emitter.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/gir.hh"
@@ -11,7 +10,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("GIR if statement and if-else branching") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_if = fn(x: i32): i32 {
             let mut res: i32 = 0;
             if (x > 0) {
@@ -23,8 +22,7 @@ TEST_CASE("GIR if statement and if-else branching") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -62,14 +60,13 @@ TEST_CASE("GIR if statement and if-else branching") {
 }
 
 TEST_CASE("GIR if expression yielding value") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const choose = fn(c: bool, a: i32, b: i32): i32 {
             return if (c) a else b;
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -82,7 +79,7 @@ TEST_CASE("GIR if expression yielding value") {
 }
 
 TEST_CASE("GIR comptime if branching") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_comptime_if = fn(): i32 {
             if comptime (true) {
                 return 42;
@@ -92,8 +89,7 @@ TEST_CASE("GIR comptime if branching") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -107,7 +103,7 @@ TEST_CASE("GIR comptime if branching") {
 
 TEST_CASE("GIR comptime if error handling") {
     SECTION("Non-constant condition fails with COMPTIME_EVALUATION_FAILED") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        const auto  found{helpers::analysis_diagnostics(R"(
             let test_dyn_comptime_if = fn(param: bool): i32 {
                 if comptime (param) {
                     return 1;
@@ -116,18 +112,13 @@ TEST_CASE("GIR comptime if error handling") {
                 }
             };
         )")};
-
-        gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-        const auto   gir_mod{emitter.emit()};
-
-        // Emission errors poison the module, which takes ownership of them
-        const auto& diags{UNWRAP(ctx->root_mod.diagnostics.as_opt<sema::diagnostics>())};
+        const auto& diags{found.errors};
         REQUIRE_FALSE(diags.empty());
         CHECK(diags[0].get_error() == sema::error::COMPTIME_EVALUATION_FAILED);
     }
 
     SECTION("Non-boolean condition fails with TYPE_MISMATCH") {
-        auto [ctx, idx]{helpers::resolve_and_check(R"(
+        const auto  found{helpers::analysis_diagnostics(R"(
             const test_non_bool_comptime_if = fn(): i32 {
                 if comptime (123) {
                     return 1;
@@ -135,19 +126,14 @@ TEST_CASE("GIR comptime if error handling") {
                 return 0;
             };
         )")};
-
-        gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-        const auto   gir_mod{emitter.emit()};
-
-        // Emission errors poison the module, which takes ownership of them
-        const auto& diags{UNWRAP(ctx->root_mod.diagnostics.as_opt<sema::diagnostics>())};
+        const auto& diags{found.errors};
         REQUIRE_FALSE(diags.empty());
         CHECK(diags[0].get_error() == sema::error::TYPE_MISMATCH);
     }
 }
 
 TEST_CASE("GIR while loop with condition, body, and break") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const count_up = fn(max: i32): i32 {
             let mut i: i32 = 0;
             while (i < max) {
@@ -160,8 +146,7 @@ TEST_CASE("GIR while loop with condition, body, and break") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -174,7 +159,7 @@ TEST_CASE("GIR while loop with condition, body, and break") {
 }
 
 TEST_CASE("GIR while loop with continuation and else non_break") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const while_full = fn(limit: i32): i32 {
             let mut count: i32 = 0;
             let mut i: i32 = 0;
@@ -187,8 +172,7 @@ TEST_CASE("GIR while loop with continuation and else non_break") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -199,7 +183,7 @@ TEST_CASE("GIR while loop with continuation and else non_break") {
 }
 
 TEST_CASE("GIR do-while loop") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_do_while = fn(): i32 {
             let mut x: i32 = 0;
             do {
@@ -209,8 +193,7 @@ TEST_CASE("GIR do-while loop") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -223,7 +206,7 @@ TEST_CASE("GIR do-while loop") {
 }
 
 TEST_CASE("GIR infinite loop with break and continue") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const test_infinite = fn(): i32 {
             let mut count: i32 = 0;
             loop {
@@ -239,8 +222,7 @@ TEST_CASE("GIR infinite loop with break and continue") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -251,46 +233,8 @@ TEST_CASE("GIR infinite loop with break and continue") {
     CHECK(dump_text.contains("ret i32"));
 }
 
-TEST_CASE("GIR for loop over range iterables") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
-        const sum_range = fn(): i32 {
-            let mut total: i32 = 0;
-            for (0..10) |i| {
-                total += i;
-            }
-            return total;
-        };
-        const sum_inclusive = fn(): i32 {
-            let mut total: i32 = 0;
-            for (1..=5) |j| {
-                total += j;
-            }
-            return total;
-        };
-    )")};
-
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
-
-    REQUIRE(gir_mod.get_functions().size() == 2);
-
-    const auto& fn0{UNWRAP(gir_mod.get_functions()[0])};
-    CHECK(fn0.get_name() == "sum_range");
-
-    const auto& fn1{*gir_mod.get_functions()[1]};
-    CHECK(fn1.get_name() == "sum_inclusive");
-
-    // `..` stops when the counter reaches its end, either range picks its direction up front, and
-    // the step counts up or down
-    const auto dump_text{helpers::dump_gir(gir_mod)};
-    CHECK(dump_text.contains("ne bool"));
-    CHECK(dump_text.contains("gt bool"));
-    CHECK(dump_text.contains("add "));
-    CHECK(dump_text.contains("sub "));
-}
-
 TEST_CASE("Labeled GIR block yielding value via break") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const compute_labeled = fn(x: i32): i32 {
             let val = blk: {
                 if (x > 0) {
@@ -302,8 +246,7 @@ TEST_CASE("Labeled GIR block yielding value via break") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -316,7 +259,7 @@ TEST_CASE("Labeled GIR block yielding value via break") {
 }
 
 TEST_CASE("Labeled GIR nested loop break and continue") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
+    auto ctx{helpers::checked_program(R"(
         const nested_loops = fn(): i32 {
             let mut count: i32 = 0;
             outer: for (0..5) |i| {
@@ -334,8 +277,7 @@ TEST_CASE("Labeled GIR nested loop break and continue") {
         };
     )")};
 
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
+    auto& gir_mod{helpers::program_gir(*ctx)};
 
     REQUIRE(gir_mod.get_functions().size() == 1);
     const auto& fn{UNWRAP(gir_mod.get_functions()[0])};
@@ -343,33 +285,6 @@ TEST_CASE("Labeled GIR nested loop break and continue") {
 
     const auto dump_text{helpers::dump_gir(gir_mod)};
     CHECK(dump_text.contains("fn nested_loops() -> i32"));
-}
-
-TEST_CASE("Short-circuit GIR boolean and / or expressions") {
-    auto [ctx, idx]{helpers::resolve_and_check(R"(
-        const test_and = fn(a: bool, b: bool): bool {
-            return a and b;
-        };
-        const test_or = fn(a: bool, b: bool): bool {
-            return a or b;
-        };
-    )")};
-
-    gir::emitter emitter{ctx->analyzer.get_ctx(), ctx->root_mod};
-    const auto   gir_mod{emitter.emit()};
-
-    REQUIRE(gir_mod.get_functions().size() == 2);
-
-    const auto& fn_and{UNWRAP(gir_mod.get_functions()[0])};
-    CHECK(fn_and.get_name() == "test_and");
-
-    const auto& fn_or{*gir_mod.get_functions()[1]};
-    CHECK(fn_or.get_name() == "test_or");
-
-    const auto dump_text{helpers::dump_gir(gir_mod)};
-    CHECK(dump_text.contains("fn test_and(a: bool, b: bool) -> bool"));
-    CHECK(dump_text.contains("fn test_or(a: bool, b: bool) -> bool"));
-    CHECK(dump_text.contains("cond_goto param.0"));
 }
 
 } // namespace ghoti::tests

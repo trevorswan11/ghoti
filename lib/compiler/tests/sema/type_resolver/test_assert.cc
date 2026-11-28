@@ -8,7 +8,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("@assert / @verify accept a runtime bool condition and an optional message") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
 const use = fn(x: i32): void {
     @assert(x == 0);
     @assert(x == 0, "x should be zero");
@@ -35,7 +35,7 @@ TEST_CASE("a comptime-known-true @assert / @verify raises nothing") {
 }
 
 TEST_CASE("@assert / @verify accept a bool or pointer condition") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
 const use = fn(p: ^i32): void {
     @assert(p);
     @assert(p, "must be non-null");
@@ -53,7 +53,7 @@ TEST_CASE("@assert / @verify reject a non-bool, non-pointer condition") {
 }
 
 TEST_CASE("@expect / @require accept a bool or a pointer condition (pointer means `!= null`)") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
 test "conditions" {
     let mut x: i32 = 0;
     let p: ^i32 = ^x;
@@ -80,7 +80,7 @@ TEST_CASE("@assert / @verify reject the wrong argument count") {
 }
 
 TEST_CASE("A failing @assert in an arm a folded condition rules out is not an error") {
-    helpers::resolve_and_check(R"(
+    helpers::expect_accepted(R"(
         const N = 2;
         comptime {
             if (N > 4) { @assert(N > 4); } else { @assert(N <= 4); }

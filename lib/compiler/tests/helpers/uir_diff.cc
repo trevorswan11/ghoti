@@ -747,12 +747,20 @@ auto uir_diagnostics(mod::source_loader&          loader,
                      const std::filesystem::path& root_path,
                      const pipeline_settings&     settings,
                      library_list                 libraries) -> program_diagnostics {
-    auto       modules{make_manager(loader, libraries)};
-    const auto root{modules->try_get_file_module(root_path)};
+    auto modules{make_manager(loader, libraries)};
+    auto out{uir_diagnostics(*modules, root_path, settings)};
+    out.modules.emplace(std::move(modules));
+    return out;
+}
+
+auto uir_diagnostics(mod::module_manager&         modules,
+                     const std::filesystem::path& root_path,
+                     const pipeline_settings&     settings) -> program_diagnostics {
+    const auto root{modules.try_get_file_module(root_path)};
     REQUIRE(root);
     REQUIRE_FALSE((*root)->is_errored());
 
-    sema::analyzer analyzer{*modules, std::cerr, false};
+    sema::analyzer analyzer{modules, std::cerr, false};
     configure(analyzer, settings);
     auto& ctx{analyzer.get_ctx()};
     ctx.target_opts    = settings.target_opts;
@@ -763,11 +771,11 @@ auto uir_diagnostics(mod::source_loader&          loader,
                                 .build_mode     = ctx.build_mode,
                                 .runtime_safety = ctx.runtime_safety,
                                 .testing        = settings.testing,
-                                .modules        = *modules};
+                                .modules        = modules};
 
     // AstGen's errors stop the build before Sema, as they do in the driver
     program_diagnostics out;
-    auto                lowered{uir::lower_reachable(**root, {.cfg = cfg, .modules = *modules})};
+    auto                lowered{uir::lower_reachable(**root, {.cfg = cfg, .modules = modules})};
     for (auto& item : lowered) {
         for (auto& d : item.result.diagnostics) { out.errors.emplace_back(std::move(d)); }
     }

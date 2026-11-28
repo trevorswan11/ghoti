@@ -1,14 +1,18 @@
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/module/memory_loader.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "helpers/uir_diff.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests {
@@ -17,18 +21,32 @@ namespace {
 
 using helpers::mock_file;
 
-// The warning messages resolving `source` reported, after checking it raised no errors
+// `source`'s diagnostics from a test build that treats deprecated uses by `policy`
+[[nodiscard]] auto analyzed(std::string_view              source,
+                            sema::deprecation_policy      policy,
+                            const std::vector<mock_file>& imports = {})
+    -> helpers::program_diagnostics {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, std::string{source});
+    std::vector<std::pair<std::string, std::filesystem::path>> libraries;
+    for (const auto& mock : imports) {
+        loader.add(mock.path, std::string{mock.source});
+        if (mock.name) { libraries.emplace_back(std::string{*mock.name}, mock.path); }
+    }
+    return helpers::uir_diagnostics(
+        loader, helpers::TEST_FILENAME, {.testing = true, .deprecated_policy = policy}, libraries);
+}
+
+// The warning messages analyzing `source` reported, after checking it raised no errors
 [[nodiscard]] auto warnings_of(std::string_view         source,
                                sema::deprecation_policy policy = sema::deprecation_policy::WARN,
                                const std::vector<mock_file>& imports = {})
     -> std::vector<std::string> {
-    auto [ctx, idx]{helpers::collect(source, imports)};
-    ctx->analyzer.set_deprecation_policy(policy);
-    ctx->analyzer.resolve_types(ctx->root_mod);
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+    const auto found{analyzed(source, policy, imports)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
 
     std::vector<std::string> messages;
-    for (const auto& warning : ctx->root_mod.warnings) {
+    for (const auto& warning : found.warnings) {
         CHECK(warning.get_error() == sema::error::DEPRECATED_USE);
         CHECK(warning.to_formattable().level == diagnostic_level::WARNING);
         messages.emplace_back(warning.get_message().value_or(""));
@@ -139,6 +157,13 @@ TEST_CASE("A deprecated declaration in another module warns at the importing sit
     helpers::check_errors_against<std::string>(warnings, "'old' is deprecated: gone soon");
 }
 
+TEST_CASE("A deprecation message must be a string literal") {
+    CHECK(helpers::raised("@[deprecated(1)] const older = fn(): i32 { return 1; };",
+                          sema::error::ILLEGAL_ATTRIBUTE));
+    CHECK(helpers::raised(R"(@[deprecated("fine")] const older = fn(): i32 { return 1; };)",
+                          sema::error::ILLEGAL_ATTRIBUTE) == false);
+}
+
 TEST_CASE("--deprecated=ignore and --deprecated=error change what a use reports") {
     constexpr std::string_view source{R"(
         @[deprecated] const older = fn(): i32 { return 1; };
@@ -146,20 +171,10 @@ TEST_CASE("--deprecated=ignore and --deprecated=error change what a use reports"
     )"};
     CHECK(warnings_of(source, sema::deprecation_policy::ALLOW).empty());
 
-    auto [ctx, idx]{helpers::collect(source)};
-    ctx->analyzer.set_deprecation_policy(sema::deprecation_policy::DENY);
-    ctx->analyzer.resolve_types(ctx->root_mod);
-    const auto& diags{UNWRAP(ctx->root_mod.diagnostics.as_opt<sema::diagnostics>())};
+    const auto denied{analyzed(source, sema::deprecation_policy::DENY)};
     CHECK(std::ranges::any_of(
-        diags, [](const auto& d) { return d.get_error() == sema::error::DEPRECATED_USE; }));
-    CHECK(ctx->root_mod.warnings.empty());
-}
-
-TEST_CASE("A deprecation message must be a string literal") {
-    CHECK(helpers::raised("@[deprecated(1)] const older = fn(): i32 { return 1; };",
-                          sema::error::ILLEGAL_ATTRIBUTE));
-    CHECK(helpers::raised(R"(@[deprecated("fine")] const older = fn(): i32 { return 1; };)",
-                          sema::error::ILLEGAL_ATTRIBUTE) == false);
+        denied.errors, [](const auto& d) { return d.get_error() == sema::error::DEPRECATED_USE; }));
+    CHECK(denied.warnings.empty());
 }
 
 } // namespace ghoti::tests

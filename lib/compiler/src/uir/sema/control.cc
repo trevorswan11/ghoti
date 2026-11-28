@@ -526,8 +526,15 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
     const auto closure{env_type->get_data().as_opt<gs::types::closure_t>()};
     if (!closure || closure->captures.empty()) { return {}; }
 
-    // A literal returned as written can't hold a reference into the frame that ends
-    const auto inst{as_inst(written)};
+    // A literal returned as written, or through the `let` bound to it, can't hold a reference
+    // into the frame that ends
+    auto inst{as_inst(written)};
+    while (inst && mod().tag_of(*inst) == tag::let_value) {
+        auto binding{record(*inst)};
+        binding.skip_str();
+        DISCARD(binding.ref_field());
+        inst = as_inst(*binding.ref_field());
+    }
     const bool literal{inst && mod().tag_of(*inst) == tag::closure};
     const bool borrows{std::ranges::any_of(closure->captures, [](const auto& capture) {
         return capture.mode != gs::types::capture_mode::VALUE;
@@ -587,13 +594,14 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
             return cast_target_inferred(*cast, stdx::none);
         }
 
-        // An untyped number only takes its type from the returns after it
-        if (is_untyped_literal(value) ||
-            (!is_comptime() && gs::is_comptime_numeric(type_of(value).get_kind()))) {
+        // An untyped number returns as its default type, which later returns must fit
+        if (gs::is_comptime_numeric(type_of(value).get_kind())) {
+            fn_->return_type = &comp_.ctx().default_concrete(type_of(value));
+        } else if (is_untyped_literal(value)) {
             return comp_.unsupported(u_, src, "an untyped value as an inferred return");
+        } else {
+            fn_->return_type = &inferred_type(value);
         }
-
-        fn_->return_type = &inferred_type(value);
     }
 
     auto& ret{*fn_->return_type};

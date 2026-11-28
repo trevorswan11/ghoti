@@ -382,6 +382,18 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
         }
     }
 
+    // Wrapping and saturating arithmetic only exists for integers
+    if ((info.wrapping || info.saturating) && (!is_int_like(lhs_type) || !is_int_like(rhs_type))) {
+        return comp_.report(u_,
+                            src,
+                            gs::error::OPERATOR_TYPE_MISMATCH,
+                            fmt::format("operator '{}' expects two integer operands; found '{}' "
+                                        "and '{}'",
+                                        operator_spelling(t),
+                                        comp_.ctx().type_display_name(lhs_type),
+                                        comp_.ctx().type_display_name(rhs_type)));
+    }
+
     // Two known strings concatenate with `+` and compare by their bytes
     if (const auto folded{string_binary(info, lhs, rhs)}) { return operand{*folded}; }
 
@@ -1089,11 +1101,28 @@ auto analyzer::unary_of(inst_id inst, tag t, const operand& operand_value) -> re
     case tag::neg_wrap:
     case tag::bit_not:  {
         const bool negate{t != tag::bit_not};
+        if (t == tag::neg_wrap && gs::is_numeric(type.get_kind()) && !is_int_like(type)) {
+            return comp_.report(u_,
+                                src,
+                                gs::error::OPERATOR_TYPE_MISMATCH,
+                                fmt::format("operator '-%' expects an integer operand; found '{}'",
+                                            comp_.ctx().type_display_name(type)));
+        }
         if (!(negate ? gs::is_numeric(type.get_kind()) : is_int_like(type))) { break; }
         if (const auto index{comptime_value(operand_value)}) {
             const auto& v{pool.value_at(*index)};
             if (!v.data.is<f128>() && !int_of(v)) { break; }
             if (const auto folded{fold_unary(t, operand_value, type)}) { return *folded; }
+
+            // A known value that can't be negated in its type overflows on every run
+            if (t == tag::neg && gs::is_signed_integer(type)) {
+                return comp_.report(u_,
+                                    src,
+                                    gs::error::COMPTIME_EVALUATION_FAILED,
+                                    semantics::describe(semantics::int_fault::OVERFLOW_,
+                                                        domain_of(type),
+                                                        comp_.ctx().type_display_name(type)));
+            }
         }
 
         TRY(require_runtime(src));
