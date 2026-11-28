@@ -67,18 +67,16 @@ struct archive_memo {
 
 [[nodiscard]] auto memo_key(const codegen::target_options& target_opts,
                             const llvm::Triple&            triple,
-                            const std::filesystem::path&   root,
-                            bool                           sema_uir) -> std::string {
+                            const std::filesystem::path&   root) -> std::string {
     const auto reloc{target_opts.reloc ? static_cast<i32>(*target_opts.reloc) : -1};
     const auto code{target_opts.code ? static_cast<i32>(*target_opts.code) : -1};
-    return fmt::format("{}|{}|{}|{}|{}|{}|{}",
+    return fmt::format("{}|{}|{}|{}|{}|{}",
                        triple.str(),
                        target_opts.cpu,
                        target_opts.features,
                        reloc,
                        code,
-                       root.string(),
-                       sema_uir ? "uir" : "legacy");
+                       root.string());
 }
 
 [[nodiscard]] auto build_failed(const llvm::Triple& triple, std::string_view details)
@@ -95,29 +93,6 @@ struct archive_memo {
 // Local labels (`.LBB0_1`, Mach-O `Ltmp0`, `$` temporaries) don't start a new function
 [[nodiscard]] auto is_local_label(std::string_view label) -> bool {
     return label.starts_with('.') || label.starts_with('L') || label.starts_with('$');
-}
-
-// compiler_rt's GIR from the old pipeline, none when it reported errors into `diagnostics`
-[[nodiscard]] auto legacy_module(sema::analyzer&              analyzer,
-                                 mod::module_manager&         manager,
-                                 const std::filesystem::path& root,
-                                 std::ostream& diagnostics) -> stdx::option<gir::module_t> {
-    // The analyzer already reported the root module's own errors, as the driver relies on
-    auto       gir_mod{analyzer.analyze(root)};
-    const auto module{manager.try_get_file_module(root)};
-    if (!gir_mod) {
-        if (const auto message{gir_mod.error().get_message()}) { diagnostics << *message << '\n'; }
-        return stdx::none;
-    }
-    if (!module || (*module)->is_poisoned() || (*module)->is_errored()) { return stdx::none; }
-
-    // A module compiler_rt imports is parsed lazily and may fail on its own
-    if (manager.any_errored()) {
-        manager.print_all_diagnostics(diagnostics);
-        return stdx::none;
-    }
-
-    return std::move(*gir_mod);
 }
 
 // compiler_rt's GIR from UIR Sema, none when it reported errors into `diagnostics`
@@ -172,7 +147,7 @@ struct archive_memo {
             const auto one{l.one_based()};
             return fmt::format(":{}:{}", one.line, one.column);
         })};
-        diagnostics << fmt::format("--sema=uir doesn't analyze {} yet ({}{})\n",
+        diagnostics << fmt::format("Sema doesn't analyze {} yet ({}{})\n",
                                    at.what,
                                    at.path.string(),
                                    where.value_or(std::string{}));
@@ -189,8 +164,8 @@ struct archive_memo {
 [[nodiscard]] auto build_archive(const std::filesystem::path&   root,
                                  const codegen::target_options& target_opts,
                                  const llvm::Triple&            triple,
-                                 const std::filesystem::path&   archive,
-                                 bool sema_uir) -> stdx::result<void, codegen::diagnostic> {
+                                 const std::filesystem::path&   archive)
+    -> stdx::result<void, codegen::diagnostic> {
     PROFILE_FUNCTION();
     std::ostringstream  diagnostics;
     mod::file_loader    loader;
@@ -208,12 +183,11 @@ struct archive_memo {
     // Builtins are always optimized and never panic, whatever the program being linked asks for
     auto rt_target{target_opts};
     rt_target.level = codegen::opt_level::O2;
-    sema::analyzer analyzer{manager, diagnostics, false, rt_target, false, false};
+    sema::analyzer analyzer{manager, diagnostics, false, rt_target, false};
     analyzer.set_optimize_mode(sema::optimize_mode::RELEASE_FAST);
     analyzer.set_library_keeps_handlers(false);
 
-    auto gir_mod{sema_uir ? uir_module(analyzer, manager, root, diagnostics)
-                          : legacy_module(analyzer, manager, root, diagnostics)};
+    auto gir_mod{uir_module(analyzer, manager, root, diagnostics)};
     if (!gir_mod) { return stdx::err{build_failed(triple, diagnostics.str())}; }
 
     const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
@@ -348,7 +322,7 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
     if (!root) { return stdx::none; }
 
     const auto triple{codegen::resolve_target_triple(target_opts.triple_str)};
-    const auto key{memo_key(target_opts, triple, *root, options.sema_uir)};
+    const auto key{memo_key(target_opts, triple, *root)};
     auto&      state{memo()};
 
     const std::scoped_lock lock{state.mutex};
@@ -362,7 +336,7 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
 
     ++state.builds;
     archive_entry entry;
-    if (auto built{build_archive(*root, target_opts, triple, archive, options.sema_uir)}; built) {
+    if (auto built{build_archive(*root, target_opts, triple, archive)}; built) {
         entry.archive = archive;
     } else {
         entry.error = std::move(built.error());

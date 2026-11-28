@@ -29,7 +29,6 @@
 #include "compiler/module/error.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/module/stdlib.hh"
-#include "compiler/sema/instantiation_cache.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/parser.hh"
@@ -359,74 +358,6 @@ auto module_manager::get_or_create_start_module(const std::filesystem::path& pat
     start_module_->diagnostics = std::move(diagnostics);
     start_module_->is_start    = true;
     return *start_module_;
-}
-
-auto module_t::get_overlay_node_type(usize idx) const noexcept
-    -> stdx::option<stdx::option<sema::type&>> {
-    if (!active_body_diff) { return stdx::none; }
-    return active_body_diff->find_node_type(idx);
-}
-
-auto module_t::get_overlay_explicit_type(usize idx) const noexcept
-    -> stdx::option<stdx::option<sema::type&>> {
-    if (!active_body_diff) { return stdx::none; }
-    return active_body_diff->find_explicit_type(idx);
-}
-
-auto module_t::record_node_write(usize idx) noexcept -> void {
-    if (active_write_log) { active_write_log->node_idxs.emplace_back(idx); }
-}
-
-auto module_t::record_explicit_write(usize idx) noexcept -> void {
-    if (active_write_log) { active_write_log->explicit_idxs.emplace_back(idx); }
-}
-
-auto module_t::record_call_write(usize idx) noexcept -> void {
-    if (active_write_log) { active_write_log->call_idxs.emplace_back(idx); }
-}
-
-auto module_t::attributes_of(ast::node_id id) const noexcept
-    -> stdx::option<const sema::resolved_attributes&> {
-    if (active_body_diff) {
-        if (const auto resolved{active_body_diff->find_attributes(id.get_index())}) {
-            return resolved;
-        }
-    }
-    const auto it{node_attributes.find(id.get_index())};
-    if (it == node_attributes.end()) { return stdx::none; }
-    return it->second;
-}
-
-auto module_t::set_node_attributes(ast::node_id id, const sema::resolved_attributes& resolved)
-    -> void {
-    node_attributes.insert_or_assign(id.get_index(), resolved);
-    if (active_write_log) { active_write_log->attribute_idxs.emplace_back(id.get_index()); }
-}
-
-auto module_t::get_overlay_call_target(usize idx) const noexcept
-    -> stdx::option<stdx::option<std::string_view>> {
-    if (!active_body_diff) { return stdx::none; }
-    return active_body_diff->find_call_target(idx);
-}
-
-auto module_t::get_if_branch_opt(usize node_idx) const noexcept -> stdx::option<if_branch> {
-    if (active_body_diff) {
-        if (const auto br{active_body_diff->find_if_branch(node_idx)}) { return br; }
-    }
-    if (const auto it{if_comptime_results.find(node_idx)}; it != if_comptime_results.end()) {
-        return it->second;
-    }
-    return stdx::none;
-}
-
-auto module_t::get_match_arm_opt(usize node_idx) const noexcept -> stdx::opt_size {
-    if (active_body_diff) {
-        if (const auto arm{active_body_diff->find_match_arm(node_idx)}) { return arm; }
-    }
-    if (const auto it{match_arm_results.find(node_idx)}; it != match_arm_results.end()) {
-        return stdx::opt_size{it->second};
-    }
-    return stdx::none;
 }
 
 } // namespace ghoti::mod

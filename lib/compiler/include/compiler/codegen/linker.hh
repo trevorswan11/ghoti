@@ -17,8 +17,6 @@ namespace ghoti::codegen {
 struct compiler_rt_options {
     // The root `compiler_rt.gh`; `GHOTI_COMPILER_RT` default, then `lib/compiler_rt`
     stdx::option<std::filesystem::path> root{};
-    // Built through UIR Sema, as a `--sema=uir` program is
-    bool sema_uir{true};
 };
 
 // A symbol a program imports from an `extern("lib", ...)` library

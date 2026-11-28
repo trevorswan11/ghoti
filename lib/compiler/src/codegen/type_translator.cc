@@ -16,7 +16,6 @@
 
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/gir/const_eval.hh"
 #include "compiler/gir/layout.hh"
 #include "compiler/sema/type.hh"
 

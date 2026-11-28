@@ -1,34 +1,25 @@
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include <stdx/memory.hh>
+#include <fmt/format.h>
 
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
-#include "helpers/common.hh"
-#include "helpers/sema.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-// Resolves `source` as a build in `mode`, with runtime safety as that mode implies
-[[nodiscard]] auto resolve_in_mode(std::string_view source, sema::optimize_mode mode)
-    -> stdx::box<helpers::sema_test_context> {
-    auto ctx{stdx::make_box<helpers::sema_test_context>(
-        std::vector<helpers::mock_file>{}, helpers::TEST_FILENAME, source)};
-    helpers::check_errors<syntax::diagnostics>(ctx->root_mod);
-    ctx->analyzer.set_optimize_mode(mode);
-    ctx->analyzer.set_runtime_safety(mode == sema::optimize_mode::DEBUG ||
-                                     mode == sema::optimize_mode::RELEASE_SAFE);
-    ctx->analyzer.collect_symbols(ctx->root_mod);
-    ctx->analyzer.resolve_types(ctx->root_mod);
-    return ctx;
-}
-
+// Checks `source` as a build in `mode`, with runtime safety as that mode implies
 auto check_clean_in_mode(std::string_view source, sema::optimize_mode mode) -> void {
-    const auto ctx{resolve_in_mode(source, mode)};
-    helpers::check_errors<sema::diagnostics>(ctx->root_mod);
+    const auto outcome{
+        helpers::check_source(source,
+                              {.runtime_safety = mode == sema::optimize_mode::DEBUG ||
+                                                 mode == sema::optimize_mode::RELEASE_SAFE,
+                               .build_mode     = mode})};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 } // namespace

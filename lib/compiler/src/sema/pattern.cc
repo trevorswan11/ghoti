@@ -84,6 +84,14 @@ struct int_bounds {
     return e.variant_names[i];
 }
 
+// Where `name` sits among a type's declared member names
+[[nodiscard]] auto index_named(gsl::span<const std::string_view> names, std::string_view name)
+    -> stdx::opt_size {
+    const auto found{std::ranges::find(names, name)};
+    if (found == names.end()) { return stdx::none; }
+    return static_cast<usize>(std::distance(names.begin(), found));
+}
+
 // An implicit `.name`, or the member of a qualified `Type.name`
 struct named_member {
     std::string_view           name;
@@ -178,10 +186,9 @@ class elaborator {
         // `.ok |x|` reads like `.ok => |x|`, but would bind the whole union
         if (const auto union_data{column.get_data().as_opt<types::union_t>()}) {
             if (const auto member{member_named_by(tree_, *bound.pattern)}) {
-                const auto& table{cx_.ctx.registry.get(column.get_symbol_table_idx())};
-                const auto  proxy{table.get_proxy_opt(member->name)};
-                if (proxy && proxy->index < union_data->fields.size() &&
-                    union_data->type_at(proxy->index).get_kind() != type_kind::VOID_) {
+                const auto index{index_named(union_data->field_names, member->name)};
+                if (index && *index < union_data->fields.size() &&
+                    union_data->type_at(*index).get_kind() != type_kind::VOID_) {
                     return make_sema_err(
                         fmt::format("'.{0} |x|' would bind the whole union; write '.{0}(|x|)' for "
                                     "the payload or '.{0}(_) |x|' for the union",
@@ -217,23 +224,22 @@ class elaborator {
         }
         TRY(check_qualifier(member->qualifier, column));
 
-        const auto& table{cx_.ctx.registry.get(column.get_symbol_table_idx())};
-        const auto  proxy{table.get_proxy_opt(member->name)};
-        if (!proxy || proxy->index >= union_data.fields.size()) {
+        const auto index{index_named(union_data.field_names, member->name)};
+        if (!index || *index >= union_data.fields.size()) {
             return make_sema_err(
                 fmt::format("Match expression contains unknown union field: {}", member->name),
                 error::UNKNOWN_FIELD,
                 location_of(id));
         }
 
-        auto& payload{cx_.callbacks.concrete(union_data.type_at(proxy->index))};
+        auto& payload{cx_.callbacks.concrete(union_data.type_at(*index))};
         auto  out{make_node(node_kind::VARIANT, id, column)};
-        out->index = proxy->index;
+        out->index = *index;
         out->name  = member->name;
         const bool is_void{payload.get_kind() == type_kind::VOID_};
         if (!call) {
             if (!is_void) {
-                out->children.emplace_back(proxy->index,
+                out->children.emplace_back(*index,
                                            member->name,
                                            payload,
                                            false,
@@ -257,7 +263,7 @@ class elaborator {
                 location_of(id));
         }
         auto sub{TRY(run(**arg, payload, place_is_const, false))};
-        out->children.emplace_back(proxy->index, member->name, payload, false, std::move(sub));
+        out->children.emplace_back(*index, member->name, payload, false, std::move(sub));
         return out;
     }
 
@@ -377,28 +383,27 @@ class elaborator {
                           std::string_view       field_name,
                           ast::node_id           value,
                           bool                   place_is_const) -> stdx::result<void, diagnostic> {
-        const auto& table{cx_.ctx.registry.get(column.get_symbol_table_idx())};
-        const auto  proxy{table.get_proxy_opt(field_name)};
-        if (!proxy || proxy->index >= struct_data.fields.size()) {
+        const auto index{index_named(struct_data.field_names, field_name)};
+        if (!index || *index >= struct_data.fields.size()) {
             return make_sema_err(fmt::format("'{}' has no field '{}'",
                                              cx_.ctx.type_display_name(column),
                                              field_name),
                                  error::UNKNOWN_FIELD,
                                  location_of(value));
         }
-        if (&struct_data.enclosing != &cx_.mod && !struct_data.is_field_public(proxy->index)) {
+        if (&struct_data.enclosing != &cx_.mod && !struct_data.is_field_public(*index)) {
             return make_sema_err(fmt::format("Field '{}' of '{}' is private",
                                              field_name,
                                              cx_.ctx.type_display_name(column)),
                                  error::ILLEGAL_PRIVATE_ACCESS,
                                  location_of(value));
         }
-        auto& field_type{cx_.callbacks.concrete(struct_data.type_at(proxy->index))};
+        auto& field_type{cx_.callbacks.concrete(struct_data.type_at(*index))};
         auto  sub{TRY(run(value, field_type, place_is_const, false))};
         // Everything this field's sub-pattern binds lives in bit-packed storage
         const bool bit_packed{struct_data.is_bit_packed()};
         if (bit_packed) { mark_bit_packed(*sub); }
-        out.children.emplace_back(proxy->index, field_name, field_type, bit_packed, std::move(sub));
+        out.children.emplace_back(*index, field_name, field_type, bit_packed, std::move(sub));
         return {};
     }
 
@@ -515,8 +520,8 @@ class elaborator {
         if (column.get_data().is<types::enum_t>()) {
             if (const auto implicit{tree_.get_as_opt<ast::implicit_access_expr>(id)}) {
                 const auto  name{tree_.get_as<ast::identifier_expr>(implicit->member).name};
-                const auto& table{cx_.ctx.registry.get(column.get_symbol_table_idx())};
-                if (!table.has(name)) {
+                const auto& variants{column.get_data().as<types::enum_t>().variant_names};
+                if (!index_named(variants, name)) {
                     return make_sema_err(
                         fmt::format("Match expression contains unknown enumeration: {}", name),
                         error::UNKNOWN_ENUMERATION,

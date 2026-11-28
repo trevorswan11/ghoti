@@ -9,7 +9,6 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/gir/const_eval.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"

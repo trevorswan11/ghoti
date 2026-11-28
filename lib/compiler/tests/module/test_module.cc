@@ -109,7 +109,7 @@ TEST_CASE("A module's diagnostics print sorted by position") {
     sema::diagnostics list;
     list.emplace_back("second", sema::error::TYPE_MISMATCH, source_location{1, 0});
     list.emplace_back("first", sema::error::TYPE_MISMATCH, source_location{0, 0});
-    module->error_out(std::move(list), mod::module_state::POISONED_TYPE_RESOLVED);
+    module->error_out(std::move(list), mod::module_state::POISONED);
 
     std::ostringstream os;
     module->print_diagnostics(os);

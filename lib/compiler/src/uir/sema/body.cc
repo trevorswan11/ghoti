@@ -22,7 +22,6 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/symbol.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/uir/uir.hh"
@@ -35,12 +34,9 @@ namespace {
 // The type a well-known type operand denotes, none for one this phase doesn't handle
 [[nodiscard]] auto well_known_type(gs::context& ctx, well_known w) -> stdx::option<gs::type&> {
     const auto c_type{[&](std::string_view name) -> stdx::option<gs::type&> {
-        if (!ctx.prelude_index) { return stdx::none; }
-        const auto symbol{ctx.registry.get(*ctx.prelude_index).get_opt(name)};
-        if (!symbol) { return stdx::none; }
-        const auto builtin{symbol->get_data().as_opt<gs::symbols::builtin>()};
-        if (!builtin) { return stdx::none; }
-        return builtin->get_type();
+        const auto found{ctx.c_types.find(name)};
+        if (found == ctx.c_types.end()) { return stdx::none; }
+        return *found->second;
     }};
 
     const auto builtin{[&](gs::type_kind kind) -> stdx::option<gs::type&> {

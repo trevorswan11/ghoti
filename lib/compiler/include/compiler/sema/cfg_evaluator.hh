@@ -111,9 +111,6 @@ class cfg_evaluator {
     // Fires a selected arm's bare `@compileError(...)` statements
     auto fire_eager_compile_errors(const std::vector<ast::stmt_handle>& items) -> void;
 
-    // Records each `@cfgValue` verdict on the module
-    auto record_results_on(mod::module_t& module) noexcept -> void { recorded_on_.emplace(module); }
-
     [[nodiscard]] auto is_ok() const noexcept -> bool { return ok_; }
 
   private:
@@ -187,7 +184,6 @@ class cfg_evaluator {
     bool                 select_only_{false};
     // Resolved on the first `cpu.has(...)`
     stdx::option<codegen::target_cpu> target_cpu_;
-    stdx::option<mod::module_t&>      recorded_on_;
 
     ankerl::unordered_dense::map<std::string_view, cfg_decl>        cfg_value_decls_;
     ankerl::unordered_dense::map<usize, cfg_value>                  cfg_value_cache_;
