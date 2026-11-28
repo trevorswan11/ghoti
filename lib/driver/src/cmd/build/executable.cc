@@ -1,7 +1,5 @@
 #include "driver/cmd/build/executable.hh"
 
-#include <fmt/base.h>
-#include <fmt/ostream.h>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
@@ -17,14 +15,6 @@ auto build_exe::execute() -> stdx::result<void, clap::error> {
     compilation.get_analyzer().set_entry_point(true);
     auto [module, gir_mod]{TRY(compilation.analyze())};
     auto& analyzer{compilation.get_analyzer()};
-
-    // Validate that root module contains valid 'pub const main = fn(args: [][:0]u8): void'
-    if (auto val_res{opts_.sema_uir ? stdx::result<void, sema::diagnostic>{}
-                                    : analyzer.validate_main_entry(*module)};
-        !val_res) {
-        fmt::println(error_stream_, "{}", val_res.error());
-        return stdx::err{clap::error::COMPILATION_FAILED};
-    }
 
     TRY(opts_.emit_debug_artifacts(
         analyzer, gir_mod, error_stream_, sema::build_artifact::EXECUTABLE));

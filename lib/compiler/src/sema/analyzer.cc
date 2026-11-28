@@ -3,19 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
-#include <fstream>
-#include <ios>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <gsl/pointers>
-#include <gsl/util>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
@@ -31,9 +25,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
-#include <stdx/variant.hh>
 
-#include "compiler/ast/statement.hh"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/llvm_lowering.hh"
@@ -42,19 +34,12 @@
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/codegen/wide_int_arith.hh"
-#include "compiler/gir/emitter.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/module/module.hh"
-#include "compiler/module/stdlib.hh"
 #include "compiler/runtime/compiler_rt.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/passes/symbol_collector.hh"
-#include "compiler/sema/passes/type_checker.hh"
-#include "compiler/sema/passes/type_resolver.hh"
-#include "compiler/sema/symbol.hh"
 #include "compiler/sema/type.hh"
-#include "compiler/syntax/error.hh"
 #include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 
@@ -226,36 +211,6 @@ auto mark_dll_exports(llvm::Module& llvm_mod) -> void {
     });
 }
 
-// Whether an import of `root`, at any depth, reaches a module `pred` holds for
-[[nodiscard]] auto reaches_import(mod::module_t& root, auto&& pred) -> bool {
-    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> seen{&root};
-    std::vector<gsl::not_null<mod::module_t*>>                        frontier{&root};
-    while (!frontier.empty()) {
-        const auto current{frontier.back()};
-        frontier.pop_back();
-        for (const auto import_id : current->import_nodes) {
-            const auto import_type{current->get_sema_type_opt(import_id)};
-            if (!import_type) { continue; }
-            const auto data{import_type->get_data().as_opt<types::module_t>()};
-            if (!data) { continue; }
-            auto& imported{data->imported};
-            if (pred(imported)) { return true; }
-            if (seen.insert(&imported).second) { frontier.emplace_back(&imported); }
-        }
-    }
-    return false;
-}
-
-// Whether an import, at any depth, reaches a module that failed
-[[nodiscard]] auto reaches_failed_module(mod::module_t& root) -> bool {
-    return reaches_import(root,
-                          [](const mod::module_t& m) { return m.is_poisoned() || m.is_errored(); });
-}
-
-[[nodiscard]] auto reaches_module(mod::module_t& root, const mod::module_t& target) -> bool {
-    return reaches_import(root, [&target](const mod::module_t& m) { return &m == &target; });
-}
-
 // LLVM's `target-features` replaces the target's whole feature string for a function, so an
 // `@[target_features(...)]` function gets the target's features with its own added on
 auto apply_target_features(llvm::Module& llvm_mod, const llvm::TargetMachine* target_machine)
@@ -293,182 +248,6 @@ auto apply_target_features(llvm::Module& llvm_mod, const llvm::TargetMachine* ta
 }
 
 } // namespace
-
-auto analyzer::analyze(const std::filesystem::path& entry_path, bool for_test_executable)
-    -> stdx::result<gir::module_t, diagnostic> {
-    PROFILE_FUNCTION();
-    if (for_test_executable) { ctx_.testing = true; }
-    // An unknown `--cpu` / `--features` would otherwise surface at the first `cpu.has(...)`
-    if (auto cpu{codegen::resolve_target_cpu(ctx_.target_opts)}; !cpu) {
-        return make_sema_err(cpu.error().get_message().value_or("Unknown target CPU"),
-                             error::UNSUPPORTED_TARGET);
-    }
-    auto module_result{modules_.try_get_file_module(entry_path)};
-    if (!module_result) {
-        return make_sema_err(std::move(module_result.error()).get_message(),
-                             error::MODULE_LOAD_ERROR);
-    }
-
-    auto module{*module_result};
-    if (module->diagnostics.is<syntax::diagnostics>()) {
-        modules_.print_module_diagnostics(*module, error_stream_);
-    }
-
-    // A lenient analyzer still runs sema over whatever parsed
-    if (module->is_errored() && tolerate_syntax_errors_) {
-        module->state = mod::module_state::PARSED;
-    }
-
-    // An errored module's AST is incomplete/inconsistent; it can't proceed past this point.
-    if (module->is_errored()) { return gir::module_t{*module, ctx_.arena, ctx_.pool.intern()}; }
-
-    collect_symbols(*module);
-    // A std module tested as the root resolves in the order std imports it
-    if (const auto std_mod{modules_.find_loaded_library_module("std")};
-        std_mod && std_mod != module.get() && reaches_module(*std_mod, *module)) {
-        resolve_types(*std_mod);
-    }
-    resolve_types(*module);
-    // A cancelled analysis skipped declarations, so nothing past this point can rely on it
-    if (ctx_.cancelled()) { return gir::module_t{*module, ctx_.arena, ctx_.pool.intern()}; }
-    modules_.print_all_warnings(error_stream_);
-
-    if (module->is_poisoned() || reaches_failed_module(*module)) {
-        modules_.print_all_diagnostics(error_stream_);
-        return gir::module_t{*module, ctx_.arena, ctx_.pool.intern()};
-    }
-
-    if (entry_point_ || for_test_executable) {
-        TRY(attach_start_module(*module, for_test_executable));
-        if (module->is_poisoned()) {
-            modules_.print_all_diagnostics(error_stream_);
-            return gir::module_t{*module, ctx_.arena, ctx_.pool.intern()};
-        }
-    }
-
-    auto gir_mod{emit_gir(*module, for_test_executable)};
-    if (module->is_poisoned()) {
-        modules_.print_all_diagnostics(error_stream_);
-        return gir::module_t{*module, ctx_.arena, ctx_.pool.intern()};
-    }
-
-    check_types(gir_mod, *module);
-    if (module->is_poisoned()) {
-        modules_.print_all_diagnostics(error_stream_);
-        return gir::module_t{*module, ctx_.arena, ctx_.pool.intern()};
-    }
-
-    return gir_mod;
-}
-
-auto analyzer::collect_symbols(mod::module_t& module) -> mod::module_state {
-    return symbol_collector::collect_symbols(module, ctx_);
-}
-
-auto analyzer::resolve_types(mod::module_t& module) -> mod::module_state {
-    return type_resolver::resolve_types(module, ctx_);
-}
-
-auto analyzer::attach_start_module(mod::module_t& root, bool for_test_executable)
-    -> stdx::result<void, diagnostic> {
-    PROFILE_FUNCTION();
-    if (ctx_.start_module) { return {}; }
-    // An invalid `main` or `test_runner` is reported by its own check, with no entry code to call
-    // it
-    const auto valid{for_test_executable ? validate_test_entry(root) : validate_main_entry(root)};
-    if (!valid) { return {}; }
-
-    const auto path{mod::find_start()};
-    if (!path) {
-        return make_sema_err("cannot find the program entry code `lib/std/start.gh`; set "
-                             "GHOTI_START to its path",
-                             error::MODULE_LOAD_ERROR);
-    }
-    std::ifstream file{*path, std::ios::binary};
-    if (!file) {
-        return make_sema_err(fmt::format("cannot read the program entry code '{}'", path->string()),
-                             error::MODULE_LOAD_ERROR);
-    }
-    const std::string source{std::istreambuf_iterator<char>{file}, {}};
-
-    auto& start{modules_.get_or_create_start_module(*path, source)};
-    if (!start.is_errored()) {
-        ctx_.entry_root   = &root;
-        ctx_.start_module = &start;
-        // The entry code's `@cfg(testing)` picks between `main` and the tests by what is built
-        const auto testing{std::exchange(ctx_.testing, for_test_executable)};
-        collect_symbols(start);
-        resolve_types(start);
-        ctx_.testing = testing;
-        report_entry_errors_at(root, start, for_test_executable ? "test_runner" : "main");
-        if (root.is_poisoned()) { return {}; }
-    }
-    if (start.is_errored() || start.is_poisoned()) {
-        modules_.print_all_diagnostics(error_stream_);
-        return make_sema_err("the program entry code `lib/std/start.gh` failed to compile",
-                             error::MODULE_LOAD_ERROR);
-    }
-    return {};
-}
-
-auto analyzer::report_entry_errors_at(mod::module_t&   root,
-                                      mod::module_t&   start,
-                                      std::string_view entry_name) -> void {
-    const auto start_diags{start.diagnostics.as_opt<diagnostics>()};
-    if (!start.is_poisoned() || !start_diags) { return; }
-
-    stdx::option<source_location> entry_location;
-    if (root.root_table_idx) {
-        if (const auto sym{registry_.get(*root.root_table_idx).get_opt(entry_name)}) {
-            entry_location = sym->get_symbol_location(root);
-        }
-    }
-
-    auto moved{start_diags->create_new()};
-    auto kept{start_diags->create_new()};
-    for (const auto& diag : *start_diags) {
-        if (diag.get_error() != error::COMPILE_ERROR_REACHED || diag.origin()) {
-            kept.emplace_back(diag);
-            continue;
-        }
-        const auto at{diag.location()};
-        const auto required_by{at ? fmt::format("{}:{}", start.path.generic_string(), *at)
-                                  : start.path.generic_string()};
-        moved.emplace_back(fmt::format("{} (required by {})",
-                                       diag.get_message().value_or("compile error reached"),
-                                       required_by),
-                           error::COMPILE_ERROR_REACHED,
-                           entry_location);
-    }
-    if (moved.empty()) { return; }
-
-    root.absorb_sema_diagnostics(std::move(moved));
-    if (kept.empty()) {
-        start.diagnostics = stdx::monostate{};
-        start.state       = mod::module_state::TYPE_RESOLVED;
-    } else {
-        start.diagnostics.emplace<diagnostics>(std::move(kept));
-    }
-}
-
-auto analyzer::emit_gir(mod::module_t& module, bool for_test_executable) -> gir::module_t {
-    if ((entry_point_ || for_test_executable) && !ctx_.start_module) {
-        if (auto attached{attach_start_module(module, for_test_executable)}; !attached) {
-            error_stream_ << attached.error().get_message().value_or("") << '\n';
-        }
-        if (module.is_poisoned()) {
-            modules_.print_all_diagnostics(error_stream_);
-            return gir::module_t{module, ctx_.arena, ctx_.pool.intern()};
-        }
-    }
-    gir::emitter emitter{ctx_, module};
-    return emitter.emit(for_test_executable);
-}
-
-auto analyzer::check_types(gir::module_t& gir_module, mod::module_t& ast_module)
-    -> mod::module_state {
-    return type_checker::check_types(gir_module, ast_module, ctx_);
-}
 
 auto analyzer::emit_llvm_ir(gir::module_t&                    gir_module,
                             llvm::LLVMContext&                context,
@@ -574,94 +353,6 @@ auto analyzer::emit_asm_text(gir::module_t&                    gir_module,
     const auto        opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto              llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
     return codegen::emit_asm_string(*llvm_mod, *target_machine);
-}
-
-auto analyzer::validate_main_entry(const mod::module_t& root_module) const
-    -> stdx::result<void, diagnostic> {
-    if (!root_module.root_table_idx) {
-        return make_sema_err("missing root module", error::MODULE_LOAD_ERROR);
-    }
-
-    // `@export(f, .{ .name = "main" })` picks the entry point, and needn't be `pub`
-    const auto exported_main{ctx_.exports.named_by_program("main")};
-    if (exported_main && exported_main->owner && exported_main->owner != root_module) {
-        return make_sema_err("Only the root module can export a function as 'main'",
-                             error::TYPE_MISMATCH);
-    }
-
-    const std::string_view main_name{ctx_.user_main_name};
-    const auto&            root_table{registry_.get(*root_module.root_table_idx)};
-    const auto             main_sym_opt{root_table.get_opt(main_name)};
-    if (!main_sym_opt) {
-        return make_sema_err(fmt::format("missing required '{}' function", main_name),
-                             error::TYPE_MISMATCH);
-    }
-
-    const auto& main_sym{*main_sym_opt};
-    if (!exported_main && !main_sym.is_public(root_module)) {
-        return make_sema_err("'main' function must be declared 'pub'",
-                             error::TYPE_MISMATCH,
-                             main_sym.get_symbol_location(root_module));
-    }
-
-    if (main_sym.get_kind_opt() != symbol_kind::CALLABLE) {
-        return make_sema_err("'main' must be a callable function",
-                             error::TYPE_MISMATCH,
-                             main_sym.get_symbol_location(root_module));
-    }
-
-    const auto node_sym{main_sym.get_data().as_opt<symbols::node_t>()};
-    if (!node_sym) {
-        return make_sema_err("'main' must be a user-defined function",
-                             error::TYPE_MISMATCH,
-                             main_sym.get_symbol_location(root_module));
-    }
-    if (const auto decl{root_module.ast.get_as_opt<ast::decl_stmt>(*node_sym)};
-        decl && decl->has_modifier(ast::decl_modifiers::EXTERN)) {
-        return make_sema_err("'main' must be defined in this module, not declared 'extern'",
-                             error::TYPE_MISMATCH,
-                             main_sym.get_symbol_location(root_module));
-    }
-
-    const auto sema_type_opt{root_module.get_sema_type_opt(*node_sym)};
-    if (!sema_type_opt) {
-        return make_sema_err("failed to resolve type for 'main'",
-                             error::TYPE_MISMATCH,
-                             main_sym.get_symbol_location(root_module));
-    }
-
-    const auto& sema_type{*sema_type_opt};
-    if (sema_type.get_kind() != type_kind::FUNCTION) {
-        return make_sema_err("'main' must have function type",
-                             error::TYPE_MISMATCH,
-                             main_sym.get_symbol_location(root_module));
-    }
-
-    // Its parameters and return type are the entry code's to check
-    return {};
-}
-
-auto analyzer::validate_test_entry(const mod::module_t& root_module) const
-    -> stdx::result<void, diagnostic> {
-    if (!root_module.root_table_idx) {
-        return make_sema_err("missing root module", error::MODULE_LOAD_ERROR);
-    }
-
-    // Without its own `test_runner` the program runs `std.testing`'s or `builtin`'s
-    const auto& root_table{registry_.get(*root_module.root_table_idx)};
-    const auto  runner_sym_opt{root_table.get_opt("test_runner")};
-    if (!runner_sym_opt) { return {}; }
-
-    const auto& runner_sym{*runner_sym_opt};
-    const auto  loc{runner_sym.get_symbol_location(root_module)};
-    if (runner_sym.get_kind_opt() != symbol_kind::CALLABLE ||
-        !runner_sym.get_data().is<symbols::node_t>()) {
-        return make_sema_err(
-            "'test_runner' must be a function defined in this module", error::TYPE_MISMATCH, loc);
-    }
-
-    // Its parameters and return type are the entry code's to check
-    return {};
 }
 
 auto analyzer::emit_object(gir::module_t&                    gir_module,

@@ -11,30 +11,26 @@
 
 #include "compiler/ip/pool.hh"
 #include "compiler/module/memory_loader.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 } // namespace
 
 TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it directly", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         const inc = fn(x: i32): i32 { return x + 1; };
         pub const main = fn(): i32 {
@@ -45,13 +41,12 @@ TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it dir
             return apply(g, 1) + g(2) + h(3) + apply(h, 4) + m(5);
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         pub const main = fn(): i32 {
             let mut base: i32 = 3;
@@ -66,13 +61,12 @@ TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`", "[uir
             return apply(add, 1) + add(2) + total + sum();
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A local function captures only `const`s and is called by its own name", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         pub const main = fn(): i32 {
             const k: i32 = 5;
@@ -83,14 +77,13 @@ TEST_CASE("A local function captures only `const`s and is called by its own name
             return twice(3) + apply(twice, 4) + fn(x: i32): i32 { return x * 3; }(v);
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A capturing generic local function takes its environment and recurses by name",
           "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let off: i32 = 1;
             let f = fn(x: auto): i32 {
@@ -101,13 +94,12 @@ TEST_CASE("A capturing generic local function takes its environment and recurses
             return f(@as(i32, 3)) + twice(@as(i32, 4)) + f(@as(u8, 2));
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A local generic of each generic instance is its own", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const outer = fn(comptime T: type, base: T): T {
             let f = fn(x: auto): T { return base + @as(T, @intCast(x)); };
             return f(@as(u8, 1)) + f(@as(i64, 2));
@@ -116,13 +108,12 @@ TEST_CASE("A local generic of each generic instance is its own", "[uir]") {
             return outer(i32, 10) + @as(i32, @intCast(outer(i64, 20)));
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("`@fnCtx()` is the closure itself and `.thunk` its body", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let mut calls: i32 = 0;
             let fact = fn(n: i32): i32 {
@@ -136,13 +127,12 @@ TEST_CASE("`@fnCtx()` is the closure itself and `.thunk` its body", "[uir]") {
             return fact(5) + calls + thunk(&mut add, 5);
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const apply = fn(func: ^fn(x: i32): i32, val: i32): i32 { return func(val); };
         const double_it = fn(x: i32): i32 { return x * 2; };
         const target = fn(x: i32): i32 { return x + 1; };
@@ -155,14 +145,13 @@ TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself
             return apply(double_it, 5) + fptr(42) + apply(r, 1) + fold(add, 1, 2);
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A function passed to a `comptime` parameter is a copy of it the instance calls",
           "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const inc = fn(x: i32): i32 { return x + 1; };
         const apply = fn(comptime f: fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
         pub const main = fn(): i32 {
@@ -170,21 +159,19 @@ TEST_CASE("A function passed to a `comptime` parameter is a copy of it the insta
             return apply(inc, 40) + apply(fn(x: i32): i32 { return x + step; }, 36);
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A generic function is a value of its own type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const apply = fn(g: auto, v: i32): i32 { return g(v); };
         const twice = fn(x: auto): @TypeOf(x) { return x * 2; };
         const doubled = apply(twice, 21);
         pub const main = fn(): i32 { return apply(twice, 1) + doubled; };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A closure at compile time writes the memory it borrows", "[uir]") {
@@ -202,7 +189,7 @@ TEST_CASE("A closure at compile time writes the memory it borrows", "[uir]") {
 }
 
 TEST_CASE("`@call` modifiers mark the call or run it at compile time", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         const square = fn(x: i32): i32 { return x * x; };
         const count = fn(n: i32, acc: i32): i32 {
@@ -216,13 +203,12 @@ TEST_CASE("`@call` modifiers mark the call or run it at compile time", "[uir]") 
             return out + folded + count(10, 0);
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A returned failure runs the errdefers in scope with its residual", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Result = fn(comptime T: type, comptime E: type): type {
             return union(enum) { ok: T, err: E };
         };
@@ -254,21 +240,19 @@ TEST_CASE("A returned failure runs the errdefers in scope with its residual", "[
             return log;
         };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A function in a constant struct is called through its field", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const inc = fn(x: i32): i32 { return x + 1; };
         const Config = struct { poly: fn(x: i32): i32, scale: i32 };
         const C = Config{ .poly = inc, .scale = 2 };
         pub const main = fn(): i32 { return C.poly(3) * C.scale; };
     )")};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     // The global holds the function itself, which codegen pairs with its trampoline
     const auto  run{helpers::uir_accepted(R"(
@@ -291,17 +275,17 @@ TEST_CASE("A function in a constant struct is called through its field", "[uir]"
 }
 
 TEST_CASE("A call leaving defaulted arguments off goes to the declaration's wrapper", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const add = fn(a: i32, b: i32 = 2, c: i32 = a + 1): i32 { return a + b + c; };
         const pick = fn(comptime T: type, x: T, y: T = 7): T { return if (x > y) x; else y; };
         pub const f = fn(): i32 { return add(1) + add(1, 5) + pick(i32, 3); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A method's defaults reach calls through a value and through its type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Counter = struct {
             value: i32,
             pub const bump = fn(&mut self, by: i32 = 1): void { self.value += by; };
@@ -314,12 +298,12 @@ TEST_CASE("A method's defaults reach calls through a value and through its type"
             return c.get() + Counter.get(&c);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`^r` of a reference is the address the reference holds", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Holder = struct { r: &i32 };
         pub const main = fn(): i32 {
             let mut x: i32 = 40;
@@ -333,12 +317,12 @@ TEST_CASE("`^r` of a reference is the address the reference holds", "[uir]") {
             return *p + *q;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("Generics, closures and references to them become erased `fn`s", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Op = struct { f: fn(n: i32): i32 };
         const apply = fn(g: fn(n: i32): i32, v: i32): i32 { return g(v); };
         const apply_ptr = fn(g: ^fn(n: i32): i32, v: i32): i32 { return g(v); };
@@ -356,12 +340,12 @@ TEST_CASE("Generics, closures and references to them become erased `fn`s", "[uir
                    apply_ptr(twice, 8) + fixed(twice, 21);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("`.name` as a function names the member of the type it returns", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const T = struct {
             x: i32,
             const init = fn(): T { return T{ .x = 42 }; };
@@ -371,12 +355,12 @@ TEST_CASE("`.name` as a function names the member of the type it returns", "[uir
             return f().x;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const inc = fn(n: i32): i32 { return n + 1; };
         pub const main = fn(): i32 {
             let mut p: ^fn(n: i32): i32 = nullptr;
@@ -387,12 +371,12 @@ TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds", "[uir]") {
             return score + p(4) + (*p)(5) + (*q)(6);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A C-variadic function reads its extra arguments through `va_list` storage", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const sum = fn(n: i32, ...): i32 {
             let mut storage: [4]mut usize = undefined;
             let ap = @ptrCast(^mut opaque, ^mut storage);
@@ -405,8 +389,8 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
         };
         pub const main = fn(): i32 { return sum(3, 1, 2, 4); };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto outside{helpers::uir_rejected(R"(
         pub const f = fn(n: i32): i32 {
@@ -420,7 +404,7 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
 }
 
 TEST_CASE("A function literal a top-level statement discards is still checked", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const ap = fn(g: auto, v: i32): i32 { return g(v); };
         _ = fn(): i32 {
             let k: i32 = 5;
@@ -428,8 +412,8 @@ TEST_CASE("A function literal a top-level statement discards is still checked", 
         };
         pub const main = fn(): i32 { return 3; };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 
     const auto bad{helpers::uir_rejected("_ = fn(): i32 { return true; };")};
     CHECK_FALSE(bad.out().diagnostics.empty());
@@ -449,7 +433,7 @@ TEST_CASE("A `move fn` run at compile time keeps a copy it writes", "[uir]") {
 }
 
 TEST_CASE("Local functions and interface methods take their defaults", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Shape = interface {
             pub const scaled = fn(&self, by: i32 = 2, extra: i32 = 0): i32;
         };
@@ -465,12 +449,12 @@ TEST_CASE("Local functions and interface methods take their defaults", "[uir]") 
             return sq.scaled() + through_dyn(&sq) + through_bound(&sq) + twice(4);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A closure copies the pack it captures, or only its length", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const outer = fn(rest...): i32 {
             let len = fn(): i32 { return @intCast(rest.len); };
             let first = fn(): i32 { return @as(i32, @intCast(rest[0])); };
@@ -478,17 +462,17 @@ TEST_CASE("A closure copies the pack it captures, or only its length", "[uir]") 
         };
         pub const main = fn(): i32 { return outer(5, 6, 7) + outer(@as(i64, 9)); };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A parameter's type may ask an earlier parameter's type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const a = fn(b: i32, c: ^@TypeOf(b)): i32 { return b + *c; };
         pub const main = fn(): i32 { let x: i32 = 1; return a(2, ^x); };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 } // namespace ghoti::tests

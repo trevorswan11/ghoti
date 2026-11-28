@@ -6,27 +6,22 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "compiler/module/memory_loader.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view text, const helpers::pipeline_settings& settings)
-    -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text, const helpers::pipeline_settings& settings)
+    -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    auto diff{helpers::diff_pipelines(loader, "main.gh", {}, settings)};
-    helpers::report_uir_diff(diff);
-    return diff;
+    auto outcome{helpers::check_program(loader, "main.gh", settings)};
+    return outcome;
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 constexpr helpers::pipeline_settings EXECUTABLE{.entry = true};
 constexpr helpers::pipeline_settings TESTS{.testing = true, .entry = true};
@@ -49,23 +44,21 @@ TEST_CASE("An executable's entry code calls `main`, whatever it returns", "[uir]
     )"},
                                std::string_view{"pub const main = fn(): noreturn { @trap(); };"})};
     const auto settings{on_each_os(EXECUTABLE)};
-    const auto diff{diff_source(source, settings)};
+    const auto outcome{built_source(source, settings)};
     INFO(source);
     INFO(*settings.target_opts.triple_str);
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A function exported as `main` is the entry point", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const start_here = fn(): i32 { return 7; };
         @export(start_here, .{ .name = "main" });
     )",
-                                EXECUTABLE)};
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+                                    EXECUTABLE)};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A test executable's entry code runs the tests through the runner", "[uir]") {
@@ -81,12 +74,11 @@ TEST_CASE("A test executable's entry code runs the tests through the runner", "[
         test "one" {}
     )"})};
     const auto settings{on_each_os(TESTS)};
-    const auto diff{diff_source(source, settings)};
+    const auto outcome{built_source(source, settings)};
     INFO(source);
     INFO(*settings.target_opts.triple_str);
-    INFO(diff.detail);
-    INFO(helpers::uir_diff_status_name(diff.status));
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 } // namespace ghoti::tests

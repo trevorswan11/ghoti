@@ -108,7 +108,7 @@ TEST_CASE("run command execution") {
             )");
         }
 
-        cmd::run_cmd cmd{{.input_path = src_file, .sema_uir = true}};
+        cmd::run_cmd cmd{{.input_path = src_file}};
         CHECK(UNWRAP_ERR(cmd.execute()) == static_cast<clap::error>(13));
     }
 

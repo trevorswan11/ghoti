@@ -8,7 +8,7 @@
 
 #include "compiler/gir/dumper.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 

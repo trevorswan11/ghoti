@@ -10,7 +10,7 @@
 #include "compiler/module/memory_loader.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 

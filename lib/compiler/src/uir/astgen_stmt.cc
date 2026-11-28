@@ -53,9 +53,12 @@ auto astgen::stmt(ast::stmt_handle h) -> bool {
         const auto  index{add_import(id, import)};
         const auto  value{add_un(tag::import, stdx::none, std::to_underlying(index), id)};
         if (const auto named{import.get_name(ast_)}) {
+            note_declared(ast::node_id{named->first}, stdx::none, stdx::none);
             DISCARD(declare(named->second,
                             import_location(id, import),
-                            {.kind = binding_kind::VALUE, .value = value}));
+                            {.kind      = binding_kind::VALUE,
+                             .value     = value,
+                             .name_node = ast::node_id{named->first}}));
         }
         return false;
     }

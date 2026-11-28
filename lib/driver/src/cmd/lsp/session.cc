@@ -26,9 +26,8 @@ namespace ghoti::lsp {
 
 analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    std::ostream&                   error_stream,
-                                   stdx::option<mod::parse_cache&> cache,
-                                   bool                            sema_uir) noexcept
-    : manager_{loader}, analyzer_{manager_, error_stream, false, {}, true}, sema_uir_{sema_uir} {
+                                   stdx::option<mod::parse_cache&> cache) noexcept
+    : manager_{loader}, analyzer_{manager_, error_stream, false} {
     PROFILE_FUNCTION();
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
@@ -48,12 +47,9 @@ auto analysis_session::analyze(const std::filesystem::path& entry_path)
     -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic> {
     PROFILE_FUNCTION();
     // A poisoned/errored module is still returned so its diagnostics can be reported
-    if (!sema_uir_) {
-        DISCARD(analyzer_.analyze(entry_path));
-        return manager_.try_get_file_module(entry_path);
-    }
-
     const auto root{TRY(manager_.try_get_file_module(entry_path))};
+    // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
+    if (root->is_errored()) { root->state = mod::module_state::PARSED; }
     analyze_uir(*root);
     return root;
 }

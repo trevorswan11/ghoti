@@ -2,7 +2,6 @@
 
 #include <concepts>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include <stdx/assert.hh>
@@ -45,16 +44,6 @@ template <ast::IndexableID ID, typename T> struct side_table {
 
 class type;
 
-enum class capture_usage : u8 {
-    READ,
-    MUTATED,
-};
-
-struct capture_info {
-    std::string_view name;
-    capture_usage    usage;
-};
-
 // The folded result of an `@[...]` list on a declaration or function literal
 struct resolved_attributes {
     bool                           discardable{false};
@@ -73,37 +62,15 @@ struct resolved_attributes {
     [[nodiscard]] auto operator==(const resolved_attributes&) const noexcept -> bool = default;
 };
 
-// Empty for any function_expr that captures nothing
-using capture_list = std::vector<capture_info>;
-
 struct side_tables {
     detail::side_table<ast::node_id, stdx::option<sema::type&>>          node_types;
     detail::side_table<ast::explicit_type_id, stdx::option<sema::type&>> explicit_types;
-
-    // Indexed by the match arms' pattern
-    detail::side_table<ast::node_id, stdx::option<sema::type&>> match_arm_types;
-
-    // An `if`/`while` capture's payload node to the scope it is declared in
-    detail::side_table<ast::node_id, stdx::opt_size> capture_scopes;
-
-    // Call expression to monomorphized generic symbol name
-    detail::side_table<ast::node_id, stdx::option<std::string>> generic_call_targets;
-
-    // Reference expression (ident / dot / module-access / implicit-access) to the symbol-table
-    // index that owns the top-level function or `let mut` global it resolves to
-    detail::side_table<ast::node_id, stdx::opt_size> resolved_symbol_owners;
-
-    // function_expr node id to the free variables it implicitly captures, see `capture_list`
-    detail::side_table<ast::node_id, capture_list> function_captures;
 
     // Used for LSP go-to-definition
     detail::side_table<ast::node_id, stdx::option<located_span>> identifier_definitions;
 
     // Same as `identifier_definitions`, but for identifiers used as explicit type annotations
     detail::side_table<ast::explicit_type_id, stdx::option<located_span>> explicit_type_definitions;
-
-    // Symbol table index that declares the symbol referenced by an identifier node
-    detail::side_table<ast::node_id, stdx::opt_size> identifier_symbol_tables;
 
     // The declaration an identifier (a use, or a declared name itself) resolves to
     detail::side_table<ast::node_id, stdx::option<declaration_ref>> identifier_declarations;
@@ -114,14 +81,8 @@ struct side_tables {
     constexpr auto resize(const ast::AST::data_pool_sizes& sizes) -> void {
         node_types.values.resize(sizes.nodes_size);
         explicit_types.values.resize(sizes.types_size);
-        match_arm_types.values.resize(sizes.nodes_size);
-        capture_scopes.values.resize(sizes.nodes_size);
-        generic_call_targets.values.resize(sizes.nodes_size);
-        resolved_symbol_owners.values.resize(sizes.nodes_size);
-        function_captures.values.resize(sizes.nodes_size);
         identifier_definitions.values.resize(sizes.nodes_size);
         explicit_type_definitions.values.resize(sizes.types_size);
-        identifier_symbol_tables.values.resize(sizes.nodes_size);
         identifier_declarations.values.resize(sizes.nodes_size);
         explicit_type_declarations.values.resize(sizes.types_size);
     }

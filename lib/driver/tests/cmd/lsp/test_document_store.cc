@@ -264,7 +264,8 @@ TEST_CASE("an unchanged import keeps its diagnostics across rebuilds and reflect
         const auto touched{store.update(
             root, fmt::format(R"(import "dep.gh" as dep; pub const s = dep.S{{ .n = {} }};)", n))};
         CHECK(UNWRAP(find(touched, dep)).size() == 1);
-        CHECK(UNWRAP(find(touched, root)).size() == 1); // the failed import
+        // The root's own code is fine, so only the import reports
+        CHECK(UNWRAP(find(touched, root)).empty());
     }
 
     const auto fixed{store.update(dep, "pub const S = struct { n: i32 }; pub const bad: i32 = 1;")};

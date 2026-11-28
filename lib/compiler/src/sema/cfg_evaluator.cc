@@ -150,19 +150,13 @@ auto cfg_evaluator::resolve_cfg_value(ast::node_id node) -> stdx::option<cfg_val
         return stdx::none;
     }
 
-    const auto&             expr{module_.ast.get_as<ast::cfg_value_expr>(node)};
-    stdx::option<cfg_value> result;
-    mod::cfg_value_result   record;
+    const auto&                expr{module_.ast.get_as<ast::cfg_value_expr>(node)};
+    stdx::option<cfg_value>    result;
+    stdx::option<ast::node_id> chosen;
 
     if (expr.predicate) {
-        if (const auto b{eval_predicate(*expr.predicate)}) {
-            record.is_predicate = true;
-            record.boolean      = *b;
-            result              = cfg_value{*b};
-        }
+        if (const auto b{eval_predicate(*expr.predicate)}) { result = cfg_value{*b}; }
     } else {
-        record.is_predicate = false;
-
         const bool arms_ok{select_only_ || check_guard_arm_types(node, expr)};
         if (!expr.fallback) {
             fail(node,
@@ -180,17 +174,17 @@ auto cfg_evaluator::resolve_cfg_value(ast::node_id node) -> stdx::option<cfg_val
                         break;
                     }
                     if (*b) {
-                        record.chosen = ast::node_id{guard.value};
-                        result        = chosen_term(guard.value);
-                        matched       = true;
+                        chosen  = ast::node_id{guard.value};
+                        result  = chosen_term(guard.value);
+                        matched = true;
                         break;
                     }
                 }
                 if (matched) { break; }
             }
             if (!matched) {
-                record.chosen = ast::node_id{*expr.fallback};
-                result        = chosen_term(*expr.fallback);
+                chosen = ast::node_id{*expr.fallback};
+                result = chosen_term(*expr.fallback);
             }
         }
     }
@@ -198,8 +192,7 @@ auto cfg_evaluator::resolve_cfg_value(ast::node_id node) -> stdx::option<cfg_val
     shared_->in_progress.erase({&module_, key});
     if (result) {
         cfg_value_cache_.emplace(key, *result);
-        chosen_.emplace(key, record.chosen);
-        if (recorded_on_) { recorded_on_->cfg_value_results.emplace(key, record); }
+        chosen_.emplace(key, chosen);
     }
     return result;
 }
@@ -305,7 +298,6 @@ auto cfg_evaluator::resolve_foreign_value(ast::node_id dot) -> stdx::option<cfg_
     // Each step reads the next module with a throwaway evaluator, whose errors that module reports
     diagnostics                         scratch_diags;
     gsl::not_null<const mod::module_t*> current{&module_};
-    stdx::option<mod::module_t&>        foreign;
     for (usize i{0}; i + 1 < path.size(); ++i) {
         const bool    is_foreign{current != &module_};
         cfg_evaluator step{*current, cx_, scratch_diags, *shared_};
@@ -320,11 +312,9 @@ auto cfg_evaluator::resolve_foreign_value(ast::node_id dot) -> stdx::option<cfg_
             return stdx::none;
         }
         current = next.get();
-        foreign = next;
     }
 
     cfg_evaluator owner{*current, cx_, scratch_diags, *shared_};
-    if (recorded_on_ && foreign) { owner.record_results_on(*foreign); }
     owner.gather_cfg_values(current->ast.get_roots());
     const auto decl{owner.cfg_value_decls_.find(path.back())};
     if (decl == owner.cfg_value_decls_.end() ||

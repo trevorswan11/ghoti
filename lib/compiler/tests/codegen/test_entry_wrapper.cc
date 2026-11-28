@@ -36,7 +36,7 @@
 #include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 #include "support/bin_utils.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"

@@ -10,8 +10,8 @@
 
 #include "compiler/gir/dumper.hh"
 #include "compiler/module/memory_loader.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
@@ -20,10 +20,10 @@ namespace {
 using file = std::pair<std::string, std::string>;
 
 // Both pipelines' outcome for a program of in-memory files, the first being the root
-[[nodiscard]] auto diff_files(std::initializer_list<file> files) -> helpers::uir_diff {
+[[nodiscard]] auto built_files(std::initializer_list<file> files) -> helpers::uir_check {
     mod::memory_loader loader;
     for (const auto& [path, text] : files) { loader.add(path, text); }
-    return helpers::diff_pipelines(loader, files.begin()->first, {}, {});
+    return helpers::check_program(loader, files.begin()->first);
 }
 
 // UIR Sema's raw GIR for a program of in-memory files
@@ -42,7 +42,7 @@ using file = std::pair<std::string, std::string>;
 } // namespace
 
 TEST_CASE("An import's declarations are reached through its module", "[uir]") {
-    const auto diff{diff_files({
+    const auto outcome{built_files({
         {"main.gh", R"(
             import "lib.gh" as lib;
             pub const main = fn(): i32 {
@@ -57,8 +57,8 @@ TEST_CASE("An import's declarations are reached through its module", "[uir]") {
             pub const Point = struct { x: i32, pub const get = fn(self): i32 { return self.x; }; };
         )"},
     })};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A name declared with storage in two scopes is qualified by each", "[uir]") {
@@ -76,9 +76,9 @@ TEST_CASE("A name declared with storage in two scopes is qualified by each", "[u
             pub const T = u8;
         )"},
     };
-    const auto diff{diff_files(files)};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{built_files(files)};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 
     // Two scopes, two qualified symbols each, while the type aliases claim none
     const auto       gir{uir_files_gir(files)};
@@ -101,16 +101,16 @@ TEST_CASE("Same-named generics of two modules number their instances apart", "[u
         )"},
         {"lib.gh", "pub const id = fn(x: auto): auto { return x + 1; };"},
     };
-    const auto diff{diff_files(files)};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{built_files(files)};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
     const auto gir{uir_files_gir(files)};
     CHECK(gir.contains("fn id__i32("));
     CHECK(gir.contains("fn id_v2__i32("));
 }
 
 TEST_CASE("Each impl's inherited default methods are qualified by the impl", "[uir]") {
-    const auto diff{diff_files({
+    const auto outcome{built_files({
         {"main.gh", R"(
             import "a.gh" as a;
             import "b.gh" as b;
@@ -136,8 +136,8 @@ TEST_CASE("Each impl's inherited default methods are qualified by the impl", "[u
             impl iface.Base for B { pub const base = fn(&self): i32 { return self.v * 2; }; }
         )"},
     })};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A private declaration of another module is reported where it is used", "[uir]") {

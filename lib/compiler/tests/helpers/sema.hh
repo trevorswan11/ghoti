@@ -30,11 +30,10 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/symbol.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/error.hh"
 #include "helpers/common.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests::helpers {
 

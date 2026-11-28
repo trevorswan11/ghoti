@@ -74,7 +74,6 @@ TEST_CASE("build_exe command execution") {
         cmd::build_exe cmd{{
             .input_path  = src_file,
             .output_path = exe_file,
-            .sema_uir    = true,
         }};
         REQUIRE(cmd.execute());
         CHECK(path_utils::exists(exe_file));

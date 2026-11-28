@@ -7,8 +7,8 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
@@ -16,10 +16,10 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 // A small optional and result, each unwrappable and rewrappable
@@ -78,7 +78,7 @@ constexpr std::string_view TYPES{R"(
 } // namespace
 
 TEST_CASE("A match through a reference captures by reference", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const U = union(enum) { a: i32, b: void };
         pub const bump = fn(u: &mut U): void {
             match (u) {
@@ -93,8 +93,8 @@ TEST_CASE("A match through a reference captures by reference", "[uir]") {
             };
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A mutable capture of an immutable value is rejected", "[uir]") {
@@ -112,7 +112,7 @@ TEST_CASE("A mutable capture of an immutable value is rejected", "[uir]") {
 }
 
 TEST_CASE("`?` and `!` lower to branch, a tag test and the residual path", "[uir]") {
-    const auto diff{diff_source(with_types(R"(
+    const auto outcome{built_source(with_types(R"(
         pub const plus_one = fn(o: Opt): Opt {
             let v = o?;
             return .{ .some = v + 1 };
@@ -124,12 +124,12 @@ TEST_CASE("`?` and `!` lower to branch, a tag test and the residual path", "[uir
         };
         pub const force_res = fn(r: Res): i32 { return r!; };
     )"))};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`?` runs the defers above it before returning", "[uir]") {
-    const auto diff{diff_source(with_types(R"(
+    const auto outcome{built_source(with_types(R"(
         pub let mut count: i32 = 0;
         pub const f = fn(r: Res): Res {
             defer count += 1;
@@ -137,12 +137,12 @@ TEST_CASE("`?` runs the defers above it before returning", "[uir]") {
             return .{ .ok = v };
         };
     )"))};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An unwrapping `if` captures the payload and the residual", "[uir]") {
-    const auto diff{diff_source(with_types(R"(
+    const auto outcome{built_source(with_types(R"(
         pub const value_or = fn(o: Opt, fallback: i32): i32 {
             if (o) |v| { return v; }
             return fallback;
@@ -154,12 +154,12 @@ TEST_CASE("An unwrapping `if` captures the payload and the residual", "[uir]") {
             if (r) |&mut v| { v += 1; }
         };
     )"))};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An unwrapping `while` runs branch on every iteration", "[uir]") {
-    const auto diff{diff_source(with_types(R"(
+    const auto outcome{built_source(with_types(R"(
         const Counter = struct { left: i32 };
         const next = fn(c: &mut Counter): Res {
             if (c.left == 0) { return .{ .err = 7 }; }
@@ -177,18 +177,18 @@ TEST_CASE("An unwrapping `while` runs branch on every iteration", "[uir]") {
             return sum;
         };
     )"))};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A reference a method returns is read before the other operand", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const P = struct { a: i32, pub const get = fn(&self): &i32 { return &self.a; }; };
         const g = fn(): i32 { return 3; };
         pub const main = fn(): i32 { let p: P = .{ .a = 2 }; return p.get() + g(); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An `else` capture of a residual that carries nothing is reported", "[uir]") {
@@ -227,7 +227,7 @@ TEST_CASE("`?` in a function whose return type can't take the residual is report
 }
 
 TEST_CASE("A `dyn` of an interface with a defaulted associated type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Sink = interface {
             Error: type = u8;
             pub const put = fn(&mut self, b: u8): i32;
@@ -246,13 +246,13 @@ TEST_CASE("A `dyn` of an interface with a defaulted associated type", "[uir]") {
             return twice(&mut c) + c.n;
         };
     )")};
-    INFO(diff.detail);
+    INFO(outcome.detail);
     // The old GIR types the default method's `e: Error` as `type`, a recorded legacy bug
-    CHECK(diff.status == helpers::uir_diff_status::LEGACY_BUG);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A `dyn` names its associated types' defaults", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Sink = interface {
             Error: type = u8;
             pub const put = fn(&mut self, b: u8): i32;
@@ -271,12 +271,12 @@ TEST_CASE("A `dyn` names its associated types' defaults", "[uir]") {
             return run(&mut c) + c.n;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A match on a call's aggregate result takes it apart in a copy", "[uir]") {
-    const auto diff{diff_source(with_types(R"(
+    const auto outcome{built_source(with_types(R"(
         const make = fn(x: i32): Res { if (x < 0) { return .{ .err = 1 }; } return .{ .ok = x }; };
         pub const code = fn(x: i32): i32 {
             return match (make(x)) {
@@ -285,8 +285,8 @@ TEST_CASE("A match on a call's aggregate result takes it apart in a copy", "[uir
             };
         };
     )"))};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Unwrapping `if`, `while`, `?` and errdefer run at compile time", "[uir]") {

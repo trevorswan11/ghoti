@@ -209,7 +209,6 @@ auto options::process_raw(const raw_options&   raw,
         .emit_llvm_ir_path = std::move(emit_llvm_ir_path),
         .emit_asm_path     = std::move(emit_asm_path),
         .emit_uir_path     = std::move(emit_uir_path),
-        .sema_uir          = raw.sema == "uir",
         .check_all         = raw.check_all,
     };
 }
@@ -229,7 +228,7 @@ auto options::make_output_path_absolute() -> void {
 
 compilation::compilation(options& opts, std::ostream& error_stream)
     : opts_{opts}, error_stream_{error_stream}, manager_{loader_},
-      analyzer_{manager_, error_stream_, true, opts_.target_opts, false, opts_.runtime_safety} {
+      analyzer_{manager_, error_stream_, true, opts_.target_opts, opts_.runtime_safety} {
     analyzer_.set_deprecation_policy(opts_.deprecated_policy);
     manager_.set_error_limit(opts_.error_limit);
     analyzer_.set_optimize_mode(opts_.mode);
@@ -241,37 +240,8 @@ auto compilation::analyze(bool for_test_executable) -> stdx::result<analyzed_mod
     TRY(validate_input_path());
     TRY(ensure_output_directory());
     TRY(setup_module_manager());
-    if (opts_.emit_uir_path || opts_.sema_uir) {
-        const auto lowered{TRY(run_astgen(for_test_executable))};
-        if (opts_.sema_uir) { return analyze_uir(lowered, for_test_executable); }
-    }
-
-    auto gir_mod_res{analyzer_.analyze(opts_.input_path, for_test_executable)};
-    if (!gir_mod_res) {
-        return clap::fatal_error(error_stream_,
-                                 gir_mod_res.error().get_message().value_or(GHOTI_UNKNOWN_ERROR),
-                                 clap::error::COMPILATION_FAILED);
-    }
-
-    auto module_result{manager_.try_get_file_module(opts_.input_path)};
-    if (!module_result) {
-        return clap::fatal_error(
-            error_stream_,
-            fmt::format("failed to retrieve module '{}'", opts_.input_path.string()),
-            clap::error::COMPILATION_FAILED);
-    }
-
-    auto module{*module_result};
-    if (module->is_poisoned() || module->is_errored()) {
-        return stdx::err{clap::error::COMPILATION_FAILED};
-    }
-    // A `-m`-registered library module (or a transitively-imported one) is parsed lazily and
-    // may fail independently of the entry module's own state
-    if (manager_.any_errored()) {
-        manager_.print_all_diagnostics(error_stream_);
-        return stdx::err{clap::error::COMPILATION_FAILED};
-    }
-    return std::make_pair(module, std::move(*gir_mod_res));
+    const auto lowered{TRY(run_astgen(for_test_executable))};
+    return analyze_uir(lowered, for_test_executable);
 }
 
 auto compilation::run_astgen(bool for_test_executable)
@@ -291,7 +261,7 @@ auto compilation::run_astgen(bool for_test_executable)
     cfg.testing = cfg.testing || for_test_executable;
     auto lowered{uir::lower_reachable(**root, {.cfg = cfg, .modules = manager_})};
 
-    if (opts_.sema_uir && (for_test_executable || analyzer_.is_entry_point())) {
+    if (for_test_executable || analyzer_.is_entry_point()) {
         if (auto attached{uir::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
             !attached) {
             return clap::fatal_error(
@@ -359,10 +329,9 @@ auto compilation::analyze_uir(gsl::span<const uir::lowered_module> lowered,
                                                  at.where->one_based().line,
                                                  at.where->one_based().column)
                                    : path_utils::display(at.path)};
-        return clap::fatal_error(
-            error_stream_,
-            fmt::format("--sema=uir doesn't analyze {} yet ({})", at.what, where),
-            clap::error::COMPILATION_FAILED);
+        return clap::fatal_error(error_stream_,
+                                 fmt::format("Sema doesn't analyze {} yet ({})", at.what, where),
+                                 clap::error::COMPILATION_FAILED);
     }
     if (!out.succeeded()) {
         // Each diagnostic is its own module's, printed with that module's others
@@ -388,7 +357,7 @@ auto compilation::linker_options() const -> codegen::extra_linker_options {
         .library_paths = opts_.library_paths,
         .libraries     = opts_.libraries,
     };
-    if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace().sema_uir = opts_.sema_uir; }
+    if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(); }
     return linker_opts;
 }
 
@@ -530,12 +499,6 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd->add_flag("--check-all",
                      opts.check_all,
                      "Analyze every declaration, not only what main, exports and tests reach");
-    subcmd
-        ->add_option("--sema",
-                     opts.sema,
-                     "The semantic analysis pipeline: uir (default), or legacy, the old one")
-        ->check(CLI::IsMember({"legacy", "uir"}))
-        ->default_val(opts.sema);
 }
 
 auto setup_flags(CLI::App* subcmd, raw_options& opts, stdx::option<std::string_view> output_desc)

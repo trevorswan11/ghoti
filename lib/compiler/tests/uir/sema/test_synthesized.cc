@@ -9,8 +9,8 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
@@ -18,16 +18,16 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 } // namespace
 
 TEST_CASE("`A || B` merges two enums, the left keeping its values", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Io = enum { closed, broken };
         const Own = enum { denied, broken, full };
         const Both = Io || Own;
@@ -41,12 +41,12 @@ TEST_CASE("`A || B` merges two enums, the left keeping its values", "[uir]") {
         };
         pub const known = fn(): Both { return .full; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A source enum widens into its merge, moved tags rewritten", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Io = enum { closed, broken };
         const Own = enum { denied, broken, full };
         const Both = Io || Own;
@@ -54,8 +54,8 @@ TEST_CASE("A source enum widens into its merge, moved tags rewritten", "[uir]") 
         pub const from_own = fn(e: Own): Both { return e; };
         pub const known = fn(): Both { const e: Own = .denied; return e; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`||` on something that isn't an enum is reported", "[uir]") {
@@ -70,7 +70,7 @@ TEST_CASE("`||` on something that isn't an enum is reported", "[uir]") {
 }
 
 TEST_CASE("`@Enum` builds an enum from its descriptor", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Color = @Enum(.{
             .tag_type = u8,
             .fields = [2]builtin.EnumFieldInfo{
@@ -84,12 +84,12 @@ TEST_CASE("`@Enum` builds an enum from its descriptor", "[uir]") {
         };
         pub const green = fn(): Color { return .green; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@Struct` and `@Union` build types from their descriptors", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Pair = @Struct(.{
             .fields = [2]builtin.StructFieldInfo{
                 .{ .name = "a", .@"type" = i32, .is_pub = true },
@@ -115,23 +115,23 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors", "[uir]") 
         };
         pub const size = fn(): usize { return @sizeOf(Pair); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A global's initializer takes another global's address", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Box = struct { v: ^mut i32 };
         let mut count: i32 = 3;
         pub let mut boxed: Box = .{ .v = ^mut count };
         pub const read = fn(): i32 { return *boxed.v + 1; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A global's initializer holds a `dyn` of another global", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Sq = struct { side: i32 };
         impl Shape for Sq {
@@ -142,12 +142,12 @@ TEST_CASE("A global's initializer holds a `dyn` of another global", "[uir]") {
         pub let mut held: Holder = .{ .shape = ^mut square };
         pub const area = fn(): i32 { return held.shape.area(); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An extern function is declared for the linker and called by name", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         extern const ext_take: fn(): bool;
         extern const ext_add: fn(a: i32, b: i32): i32;
         pub const f = fn(): i32 {
@@ -155,35 +155,35 @@ TEST_CASE("An extern function is declared for the linker and called by name", "[
             return 0;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A pointer built from an integer at compile time is that address", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Handle = ^opaque;
         pub const BAD: Handle = @ptrFromInt(Handle, @bitCast(usize, -1z));
         pub const NUL: Handle = @ptrFromInt(Handle, 16);
         pub const is_bad = fn(h: Handle): bool { return h == BAD; };
         pub const is_nul = fn(h: Handle): bool { return h == NUL; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An extern function from a library keeps its link name and convention", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         extern("kernel32") const GetLastError: extern fn() callconv(.winapi): u32;
         extern("kernel32", "CloseHandle") const close: extern fn(h: ^opaque) callconv(.winapi): i32;
         pub const last = fn(): u32 { return GetLastError(); };
         pub const shut = fn(h: ^opaque): bool { return close(h) != 0; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`.name(args)` calls the member of the type it is used as", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const R = union(enum) {
             ok: i32,
             err: u8,
@@ -195,21 +195,21 @@ TEST_CASE("`.name(args)` calls the member of the type it is used as", "[uir]") {
             return .of(x * 2);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`!p` tests a pointer against null", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const isnull = fn(h: ^opaque): bool { return !h; };
         pub const some = fn(h: ^opaque): i32 { return if (!h) 1 else 2; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Memory builtins take each buffer apart where it is evaluated", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const copy = fn(dst: []mut u8, src: []u8, n: usize): void {
             @memcpy(dst[0..n], src[0..n]);
         };
@@ -220,22 +220,22 @@ TEST_CASE("Memory builtins take each buffer apart where it is evaluated", "[uir]
             return buf[3];
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A global constant holding another global's address", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         let mut p: i32 = 1;
         pub const q: ^i32 = ^p;
         pub const read = fn(): i32 { return *q; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A typed local `const` takes a `.name(args)` call's value", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const P = struct {
             x: i32,
             pub const make = fn(v: i32): @This() { return .{ .x = v * 2 }; };
@@ -245,13 +245,13 @@ TEST_CASE("A typed local `const` takes a `.name(args)` call's value", "[uir]") {
             return p.x;
         };
     )")};
-    INFO(diff.detail);
+    INFO(outcome.detail);
     // The old emitter makes the call at runtime, which UIR folds
-    CHECK(diff.status == helpers::uir_diff_status::FOLD_PLACEMENT);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Bits = @Struct(.{
             .fields = [2]builtin.StructFieldInfo{
                 .{ .name = "lo", .@"type" = u3, .is_pub = true },
@@ -275,8 +275,8 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types", "[uir]") 
         pub const hi = fn(b: Bits): u5 { return b.hi; };
         pub const tag = fn(u: U): K { let k: K = u; return k; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@Union` checks the enum its tag comes from", "[uir]") {

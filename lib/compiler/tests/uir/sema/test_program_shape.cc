@@ -12,29 +12,24 @@
 #include "compiler/gir/function.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-[[nodiscard]] auto diff_source(std::string_view                  text,
-                               const helpers::pipeline_settings& settings = {})
-    -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view                  text,
+                                const helpers::pipeline_settings& settings = {})
+    -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    auto diff{helpers::diff_pipelines(loader, "main.gh", {}, settings)};
-    helpers::report_uir_diff(diff);
-    return diff;
+    auto outcome{helpers::check_program(loader, "main.gh", settings)};
+    return outcome;
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto agrees(const helpers::uir_diff& diff) -> bool {
-    return diff.status == helpers::uir_diff_status::MATCH ||
-           diff.status == helpers::uir_diff_status::EVAL_ORDER ||
-           diff.status == helpers::uir_diff_status::FOLD_PLACEMENT;
-}
+[[nodiscard]] auto builds(const helpers::uir_check& outcome) -> bool { return outcome.built; }
 
 constexpr helpers::pipeline_settings TESTING{.testing = true};
 
@@ -83,7 +78,7 @@ TEST_CASE("A dropped value is an error unless it is void or a discardable call's
 }
 
 TEST_CASE("A match statement's arms need no common type", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const noop = fn(): void {};
         test "statement" {
             let x: i32 = 1;
@@ -93,9 +88,9 @@ TEST_CASE("A match statement's arms need no common type", "[uir]") {
             }
         }
     )",
-                                TESTING)};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+                                    TESTING)};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A top-level statement is checked but never run", "[uir]") {
@@ -107,9 +102,9 @@ TEST_CASE("A top-level statement is checked but never run", "[uir]") {
         _ = twice(3) + 1;
     )"})};
     INFO(source);
-    const auto diff{diff_source(source)};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    const auto outcome{built_source(source)};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("`@export` gives a function its symbol, and each later one an alias", "[uir]") {
@@ -199,13 +194,13 @@ TEST_CASE("A test build's tests, skips and source locations", "[uir]") {
         test "helper skips" { later(); @expect(true); }
     )"})};
     INFO(source);
-    const auto diff{diff_source(source, TESTING)};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    const auto outcome{built_source(source, TESTING)};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A call to a `noreturn` function ends its path", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const die = fn(code: i32): noreturn { _ = code; @panic("x"); };
         pub const f = fn(x: i32): i32 {
             if (x > 3) {
@@ -214,8 +209,8 @@ TEST_CASE("A call to a `noreturn` function ends its path", "[uir]") {
             return x;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A module-level `comptime let mut` is compile-time memory", "[uir]") {
@@ -229,7 +224,7 @@ TEST_CASE("A module-level `comptime let mut` is compile-time memory", "[uir]") {
 }
 
 TEST_CASE("An aligned local gets an aligned slot", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(comptime T: type): usize {
             @[align(if (@sizeOf(T) > 4) 64 else 32)]
             let mut buf: [4]mut u8 = undefined;
@@ -239,19 +234,19 @@ TEST_CASE("An aligned local gets an aligned slot", "[uir]") {
         };
         pub const g = fn(): usize { return f(i32) + f(i64); };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("An extern declaration takes its attributes", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         @[visibility(.hidden)] extern("c") const imported: fn(): i32;
         @[discardable] extern("c") const logged: fn(): i32;
         pub const use = fn(): i32 { logged(); return imported(); };
     )",
-                                {.target_opts = {.triple_str = "x86_64-unknown-linux-gnu"}})};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+                                    {.target_opts = {.triple_str = "x86_64-unknown-linux-gnu"}})};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 TEST_CASE("A compile-time call binds a pack parameter's values", "[uir]") {
@@ -266,15 +261,15 @@ TEST_CASE("A compile-time call binds a pack parameter's values", "[uir]") {
 }
 
 TEST_CASE("An impl gives a builtin type methods", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Doubled = interface { const doubled = fn(&self): i32; };
         impl Doubled for i32 {
             pub const doubled = fn(&self): i32 { return self * 2; };
         };
         pub const f = fn(x: i32): i32 { return x.doubled(); };
     )")};
-    INFO(diff.detail);
-    CHECK(agrees(diff));
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
 }
 
 } // namespace ghoti::tests

@@ -105,8 +105,8 @@ TEST_CASE("analyze command execution") {
     }
 }
 
-TEST_CASE("analyze --sema=uir runs UIR's Sema") {
-    SECTION("A program in its subset writes UIR Sema's GIR") {
+TEST_CASE("analyze runs Sema") {
+    SECTION("A program writes its GIR") {
         tempfile src_file{"test_analyze_uir.gh"};
         tempfile gir_file{"test_analyze_uir.gir"};
         write_source(src_file,
@@ -115,19 +115,18 @@ TEST_CASE("analyze --sema=uir runs UIR's Sema") {
         cmd::analyze_cmd cmd{{
             .input_path    = src_file,
             .emit_gir_path = gir_file,
-            .sema_uir      = true,
         }};
         REQUIRE(cmd.execute());
-        // UIR Sema folds the untyped `2 * 3` before it meets `a`
+        // Sema folds the untyped `2 * 3` before it meets `a`
         CHECK(slurp(gir_file.path).contains("add i64 param.0, 6"));
     }
 
-    SECTION("A semantic error is printed like the old pipeline's") {
+    SECTION("A semantic error is printed") {
         tempfile src_file{"test_analyze_uir_bad.gh"};
         write_source(src_file, "pub const f = fn(a: i32): bool {\n    return a;\n};\n");
 
         std::ostringstream errors;
-        cmd::analyze_cmd   cmd{{.input_path = src_file, .sema_uir = true}, false, errors};
+        cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
         CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
         CHECK(errors.view().contains("RETURN_TYPE_MISMATCH"));
     }
@@ -139,19 +138,19 @@ TEST_CASE("analyze --sema=uir runs UIR's Sema") {
                      "pub const main = fn(): i32 { return f(); };\n");
 
         std::ostringstream errors;
-        cmd::analyze_cmd   cmd{{.input_path = src_file, .sema_uir = true}, false, errors};
+        cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
         REQUIRE(cmd.execute());
         CHECK(errors.view().contains("'f' is deprecated: use g"));
     }
 
-    SECTION("A construct UIR Sema doesn't analyze yet is named, with where it is") {
+    SECTION("A construct Sema doesn't analyze yet is named, with where it is") {
         tempfile src_file{"test_analyze_uir_embed.gh"};
         write_source(src_file, "pub const f = fn(): usize { return @embed(\"a\", \"b\").len; };\n");
 
         std::ostringstream errors;
-        cmd::analyze_cmd   cmd{{.input_path = src_file, .sema_uir = true}, false, errors};
+        cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
         CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
-        CHECK(errors.view().contains("--sema=uir doesn't analyze"));
+        CHECK(errors.view().contains("Sema doesn't analyze"));
         CHECK(errors.view().contains(fmt::format("{}:1:", path_utils::display(src_file.path))));
     }
 
@@ -163,7 +162,6 @@ TEST_CASE("analyze --sema=uir runs UIR's Sema") {
         cmd::analyze_cmd cmd{{
                                  .input_path    = src_file,
                                  .emit_gir_path = gir_file,
-                                 .sema_uir      = true,
                              },
                              true};
         REQUIRE(cmd.execute());

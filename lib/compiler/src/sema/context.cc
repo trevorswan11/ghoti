@@ -28,9 +28,6 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/passes/symbol_collector.hh"
-#include "compiler/sema/passes/type_resolver.hh"
-#include "compiler/sema/symbol.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
@@ -107,36 +104,6 @@ auto context::with_erasure(type& fn, bool erased) -> type& {
     return get_function(data->params, data->return_type, data->is_variadic, data->conv, erased);
 }
 
-auto context::local_function_instance(const type& fn_template, std::string_view instance) -> type& {
-    const auto   idx{fn_template.get_symbol_table_idx()};
-    types::key_t key{type_kind::FUNCTION, types::mut::CONSTANT, idx};
-    key.imprint(instance);
-    auto& slot{*pool[key]};
-    if (slot.get_instance_id()) { return slot; }
-    slot.set_symbol_table_idx(idx);
-    stdx::hasher id_hash{idx};
-    id_hash.combine(instance);
-    slot.set_instance_id(make_instance_id(id_hash.finalize()));
-    return slot;
-}
-
-auto context::closure_slot_of(const type& fn_type) -> type& {
-    const auto   idx{fn_type.get_symbol_table_idx()};
-    types::key_t key{type_kind::CLOSURE, types::mut::CONSTANT, idx};
-    if (const auto instance{fn_type.get_instance_id()}) { key.imprint(*instance); }
-    auto& slot{*pool[key]};
-    slot.set_symbol_table_idx(idx);
-    slot.set_instance_id(fn_type.get_instance_id());
-    return slot;
-}
-
-auto context::closure_impl_signature_slot_of(const type& fn_type) -> type& {
-    types::key_t key{
-        type_kind::FUNCTION, types::mut::CONSTANT, fn_type.get_symbol_table_idx(), true};
-    if (const auto instance{fn_type.get_instance_id()}) { key.imprint(*instance); }
-    return *pool[key];
-}
-
 auto context::get_array(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
                         usize                            size,
@@ -172,6 +139,13 @@ auto context::get_slice(types::mut::mutability_modifiers mutability,
     return type;
 }
 
+auto context::get_module(mod::module_t& imported) -> type& {
+    auto& type{*pool[{
+        type_kind::MODULE, types::mut::CONSTANT, std::filesystem::hash_value(imported.path)}]};
+    type.resolve_if<types::module_t>(imported);
+    return type;
+}
+
 auto context::get_dyn(type& interface, type_span assoc_bindings) -> type& {
     types::key_t key{type_kind::DYN, types::mut::CONSTANT, &interface};
     for (usize i{0}; i < assoc_bindings.size(); ++i) {
@@ -185,45 +159,34 @@ auto context::get_dyn(type& interface, type_span assoc_bindings) -> type& {
 
 namespace {
 
-auto inject_types(symbol_table& prelude, type_pool& pool) -> void {
+auto inject_types(type_pool& pool) -> void {
     PROFILE_FUNCTION();
-    const auto register_symbol = [&](const syntax::keyword_t& keyword, type& type) -> void {
-        prelude.insert_unchecked(keyword.name, symbols::builtin{keyword, type});
-        auto& symbol{prelude.get(keyword.name)};
-        symbol.set_kind(symbol_kind::TYPE);
-        symbol.set_status(symbol_status::RESOLVED);
-    };
-
-    const auto inject_type = [&](const syntax::keyword_t& keyword, type_kind kind) -> void {
+    const auto inject_type = [&](type_kind kind) -> void {
         auto& type{*pool[{kind, types::mut::CONSTANT}]};
         ASSERT(!type.is_resolved(), "Builtin types should only be resolved once");
         type.resolve<types::builtin_type>();
-        register_symbol(keyword, type);
     };
 
-    namespace kws = syntax::keywords;
-
-    inject_type(kws::ISIZE, type_kind::ISIZE);
-    inject_type(kws::USIZE, type_kind::USIZE);
-    inject_type(kws::F16, type_kind::F16);
-    inject_type(kws::F32, type_kind::F32);
-    inject_type(kws::F64, type_kind::F64);
-    inject_type(kws::F80, type_kind::F80);
-    inject_type(kws::F128, type_kind::F128);
-    inject_type(kws::COMPTIME_INT, type_kind::COMPTIME_INT);
-    inject_type(kws::COMPTIME_FLOAT, type_kind::COMPTIME_FLOAT);
-    // No keyword spells it; `@EnumLiteral()` names it
-    pool[{type_kind::ENUM_LITERAL, types::mut::CONSTANT}]->resolve<types::builtin_type>();
-    inject_type(kws::BOOL, type_kind::BOOL);
-    inject_type(kws::VOID, type_kind::VOID_);
-
-    // Special types
-    inject_type(kws::TYPE, type_kind::TYPE);
-    inject_type(kws::AUTO, type_kind::AUTO);
-    inject_type(kws::OPAQUE, type_kind::OPAQUE);
-    inject_type(kws::UNDEFINED, type_kind::UNDEFINED);
-    inject_type(kws::NULLPTR, type_kind::NULLPTR);
-    inject_type(kws::NORETURN, type_kind::NORETURN);
+    for (const auto kind : {type_kind::ISIZE,
+                            type_kind::USIZE,
+                            type_kind::F16,
+                            type_kind::F32,
+                            type_kind::F64,
+                            type_kind::F80,
+                            type_kind::F128,
+                            type_kind::COMPTIME_INT,
+                            type_kind::COMPTIME_FLOAT,
+                            type_kind::ENUM_LITERAL,
+                            type_kind::BOOL,
+                            type_kind::VOID_,
+                            type_kind::TYPE,
+                            type_kind::AUTO,
+                            type_kind::OPAQUE,
+                            type_kind::UNDEFINED,
+                            type_kind::NULLPTR,
+                            type_kind::NORETURN}) {
+        inject_type(kind);
+    }
 }
 
 struct c_type_layout {
@@ -233,9 +196,8 @@ struct c_type_layout {
 };
 
 // `c_int` & co. are their own integer types, sized and signed as the target's C ABI says
-auto inject_c_types(symbol_table& prelude, type_pool& pool, const codegen::target_facts& facts)
-    -> void {
-
+auto inject_c_types(context& ctx, const codegen::target_facts& facts) -> void {
+    auto&            pool{ctx.pool};
     const auto       long_bits{static_cast<u16>(facts.c_long_bits)};
     const std::array layouts{
         c_type_layout{types::c_int_type::CHAR, 8, facts.c_char_signed},
@@ -256,229 +218,25 @@ auto inject_c_types(symbol_table& prelude, type_pool& pool, const codegen::targe
                                layout.is_signed,
                                std::to_underlying(layout.kind)}]};
         type.resolve_if<types::integer>(layout.bits, layout.is_signed, layout.kind);
-        prelude.insert_unchecked(
-            name, symbols::builtin{syntax::keyword_t{name, syntax::token_type_t::C_TYPE}, type});
-        auto& symbol{prelude.get(name)};
-        symbol.set_kind(symbol_kind::TYPE);
-        symbol.set_status(symbol_status::RESOLVED);
+        ctx.c_types.insert_or_assign(name, &type);
     }
 }
 
 // `c_longdouble` is the target's `long double`: a float of that width, but its own type
-auto inject_c_longdouble(symbol_table& prelude, type_pool& pool, const codegen::target_facts& facts)
-    -> void {
+auto inject_c_longdouble(context& ctx, const codegen::target_facts& facts) -> void {
+    auto&      pool{ctx.pool};
     const auto kind{facts.c_longdouble_bits == 80    ? type_kind::F80
                     : facts.c_longdouble_bits == 128 ? type_kind::F128
                                                      : type_kind::F64};
     auto&      type{*pool[{kind, types::mut::CONSTANT, C_LONGDOUBLE_INSTANCE}]};
     type.resolve_if<types::builtin_type>();
     type.set_instance_id(C_LONGDOUBLE_INSTANCE);
-    const auto name{syntax::token_type::C_LONGDOUBLE_NAME};
-    prelude.insert_unchecked(
-        name, symbols::builtin{syntax::keyword_t{name, syntax::token_type_t::C_TYPE}, type});
-    auto& symbol{prelude.get(name)};
-    symbol.set_kind(symbol_kind::TYPE);
-    symbol.set_status(symbol_status::RESOLVED);
-}
-
-auto inject_functions(symbol_table& prelude, type_pool& pool) -> void {
-    PROFILE_FUNCTION();
-    const auto inject_function = [&](const syntax::builtin_def& def,
-                                     types::builtin_params&&    param_types,
-                                     type&                      return_type) -> void {
-        for (const auto& param_type : param_types) {
-            ASSERT(param_type->is_resolved(), "Builtins must be fully resolved");
-        }
-        ASSERT(return_type.is_resolved(), "Builtins must be fully resolved");
-
-        const syntax::typed_identifier builtin{def.name, syntax::token_type_t::BUILTIN};
-        types::key_t                   key{type_kind::FUNCTION, types::mut::CONSTANT};
-        key.imprint(builtin);
-        auto& type{*pool[key]};
-        ASSERT(!type.is_resolved(), "Builtin functions should only be resolved once");
-        type.resolve<types::builtin_function>(std::move(param_types), return_type);
-
-        prelude.insert_unchecked(builtin.name, symbols::builtin{builtin, type});
-        auto& symbol{prelude.get(builtin.name)};
-        symbol.set_kind(symbol_kind::CALLABLE);
-        symbol.set_status(symbol_status::RESOLVED);
-    };
-
-    namespace bis     = syntax::builtins;
-    const auto params = [&](std::same_as<type&> auto&&... params) -> auto {
-        return types::builtin_params{&params...};
-    };
-
-    // Common types
-    auto& t_void{*pool[{type_kind::VOID_, types::mut::CONSTANT}]};
-    auto& t_type{*pool[{type_kind::TYPE, types::mut::CONSTANT}]};
-    auto& t_usize{*pool[{type_kind::USIZE, types::mut::CONSTANT}]};
-    auto& t_comptime_int{*pool[{type_kind::COMPTIME_INT, types::mut::CONSTANT}]};
-    auto& t_auto{*pool[{type_kind::AUTO, types::mut::CONSTANT}]};
-    auto& t_noreturn{*pool[{type_kind::NORETURN, types::mut::CONSTANT}]};
-    auto& t_bool{*pool[{type_kind::BOOL, types::mut::CONSTANT}]};
-
-    // C-string
-    auto& t_u8{*pool[{type_kind::INT, types::mut::CONSTANT, u16{8}, false}]};
-    auto& t_c_str{*pool[{type_kind::SLICE, types::mut::CONSTANT, true, t_u8}]};
-    t_c_str.resolve_if<types::slice>(t_u8, true);
-
-    inject_function(bis::ALIGN_CAST, params(t_type, t_auto), t_auto);
-    inject_function(bis::PTR_CAST, params(t_type, t_auto), t_auto);
-    inject_function(bis::BIT_CAST, params(t_type, t_auto), t_auto);
-    inject_function(bis::CONST_CAST, params(t_auto), t_auto);
-    inject_function(bis::VOLATILE_CAST, params(t_auto), t_auto);
-    inject_function(bis::AS, params(t_type, t_auto), t_auto);
-    inject_function(bis::INT_CAST, params(t_type, t_auto), t_auto);
-    inject_function(bis::TRUNCATE, params(t_type, t_auto), t_auto);
-    inject_function(bis::BOOL_FROM_INT, params(t_auto), t_bool);
-    inject_function(bis::INT_FROM_BOOL, params(t_type, t_bool), t_auto);
-    inject_function(bis::BACKING_INT, params(t_auto), t_auto);
-    inject_function(bis::FROM_BACKING_INT, params(t_type, t_auto), t_auto);
-    inject_function(bis::INT_FROM_FLOAT, params(t_type, t_auto), t_auto);
-    inject_function(bis::FLOAT_FROM_INT, params(t_type, t_auto), t_auto);
-    inject_function(bis::FLOAT_CAST, params(t_type, t_auto), t_auto);
-
-    inject_function(bis::INT_FROM_PTR, params(t_auto), t_usize);
-    inject_function(bis::PTR_FROM_INT, params(t_type, t_usize), t_auto);
-    inject_function(bis::SLICE_FROM_PTR, params(t_auto, t_usize), t_auto);
-    inject_function(bis::FIELD_PARENT_PTR, params(t_type, t_c_str, t_auto), t_auto);
-
-    inject_function(bis::ALIGN_OF, params(t_auto), t_comptime_int);
-    inject_function(bis::SIZE_OF, params(t_auto), t_comptime_int);
-    inject_function(bis::BIT_SIZE_OF, params(t_auto), t_comptime_int);
-    inject_function(bis::TYPE_OF, params(t_auto), t_type);
-    inject_function(bis::THIS, params(), t_type);
-    inject_function(bis::TAG_NAME, params(t_auto), t_c_str);
-    inject_function(bis::TYPE_NAME, params(t_auto), t_c_str);
-    inject_function(bis::TYPE_INFO, params(t_auto), t_auto);
-    inject_function(bis::HAS_FIELD, params(t_auto, t_auto), t_bool);
-    inject_function(bis::FIELD_TYPE, params(t_auto, t_auto), t_type);
-    inject_function(bis::FIELD, params(t_auto, t_auto), t_auto);
-
-    inject_function(bis::INT, params(t_auto), t_type);
-    inject_function(bis::FLOAT, params(t_auto), t_type);
-    inject_function(bis::POINTER, params(t_auto), t_type);
-    inject_function(bis::REFERENCE, params(t_auto), t_type);
-    inject_function(bis::SLICE, params(t_auto), t_type);
-    inject_function(bis::ARRAY, params(t_auto), t_type);
-    // `@Vector(len, T)`, or `@Vector(info)` from a `VectorInfo`
-    inject_function(bis::VECTOR, params(t_auto, t_auto), t_type);
-    inject_function(bis::FN, params(t_auto), t_type);
-
-    // Lane operations on `@Vector`s
-    inject_function(bis::SPLAT, params(t_auto), t_auto);
-    inject_function(bis::REDUCE, params(t_auto, t_auto), t_auto);
-    inject_function(bis::SHUFFLE, params(t_auto, t_auto, t_auto), t_auto);
-    inject_function(bis::SELECT, params(t_auto, t_auto, t_auto), t_auto);
-    inject_function(bis::MASKED_LOAD, params(t_auto, t_auto, t_auto), t_auto);
-    inject_function(bis::MASKED_STORE, params(t_auto, t_auto, t_auto), t_void);
-    inject_function(bis::GATHER, params(t_auto, t_auto, t_auto), t_auto);
-    inject_function(bis::SCATTER, params(t_auto, t_auto, t_auto), t_void);
-    inject_function(bis::FIELD_DEFAULT, params(t_auto, t_auto), t_auto);
-    inject_function(bis::STRUCT, params(t_auto), t_type);
-    inject_function(bis::UNION, params(t_auto), t_type);
-    inject_function(bis::ENUM, params(t_auto), t_type);
-
-    inject_function(bis::MEMCPY, params(t_auto, t_auto), t_void);
-    inject_function(bis::MEMSET, params(t_auto, t_auto), t_void);
-    inject_function(bis::MEMMOVE, params(t_auto, t_auto), t_void);
-
-    inject_function(bis::MUL_ADD, params(t_type, t_auto, t_auto, t_auto), t_auto);
-    inject_function(bis::CLZ, params(t_auto), t_usize);
-    inject_function(bis::CTZ, params(t_auto), t_usize);
-    inject_function(bis::POPCOUNT, params(t_auto), t_usize);
-    inject_function(bis::ABS, params(t_auto), t_auto);
-    inject_function(bis::SQRT, params(t_auto), t_auto);
-    inject_function(bis::SIN, params(t_auto), t_auto);
-    inject_function(bis::COS, params(t_auto), t_auto);
-    inject_function(bis::TAN, params(t_auto), t_auto);
-    inject_function(bis::EXP, params(t_auto), t_auto);
-    inject_function(bis::EXP2, params(t_auto), t_auto);
-    inject_function(bis::LOG, params(t_auto), t_auto);
-    inject_function(bis::LOG2, params(t_auto), t_auto);
-    inject_function(bis::LOG10, params(t_auto), t_auto);
-    inject_function(bis::FLOOR, params(t_auto), t_auto);
-    inject_function(bis::CEIL, params(t_auto), t_auto);
-
-    inject_function(bis::MIN, params(t_auto, t_auto), t_auto);
-    inject_function(bis::MAX, params(t_auto, t_auto), t_auto);
-    inject_function(bis::DIV_TRUNC, params(t_auto, t_auto), t_auto);
-    inject_function(bis::DIV_FLOOR, params(t_auto, t_auto), t_auto);
-    inject_function(bis::DIV_EXACT, params(t_auto, t_auto), t_auto);
-    inject_function(bis::REM, params(t_auto, t_auto), t_auto);
-    inject_function(bis::MOD, params(t_auto, t_auto), t_auto);
-    inject_function(bis::ADD_WITH_OVERFLOW, params(t_auto, t_auto, t_auto), t_bool);
-    inject_function(bis::SUB_WITH_OVERFLOW, params(t_auto, t_auto, t_auto), t_bool);
-    inject_function(bis::MUL_WITH_OVERFLOW, params(t_auto, t_auto, t_auto), t_bool);
-    inject_function(bis::SHL_WITH_OVERFLOW, params(t_auto, t_auto, t_auto), t_bool);
-
-    inject_function(bis::C_VA_START, params(t_auto), t_void);
-    inject_function(bis::C_VA_ARG, params(t_auto, t_type), t_auto);
-    inject_function(bis::C_VA_COPY, params(t_auto, t_auto), t_void);
-    inject_function(bis::C_VA_END, params(t_auto), t_void);
-
-    inject_function(bis::TARGET_OS, params(), t_c_str);
-    inject_function(bis::TARGET_ARCH, params(), t_c_str);
-    inject_function(bis::TARGET_TRIPLE, params(), t_c_str);
-    inject_function(bis::TARGET_ABI, params(), t_c_str);
-    inject_function(bis::TARGET_PTR_BITS, params(), t_comptime_int);
-    inject_function(bis::TARGET_ENDIAN, params(), t_c_str);
-    inject_function(bis::TARGET_FAMILY, params(), t_c_str);
-    inject_function(bis::OPTIMIZE_MODE, params(), t_c_str);
-    inject_function(bis::RUNTIME_SAFETY, params(), t_bool);
-    inject_function(bis::SET_RUNTIME_SAFETY, params(t_bool), t_void);
-    inject_function(bis::BRANCH_HINT, params(t_auto), t_void);
-
-    inject_function(bis::SET_EVAL_RECURSION_LIMIT, params(t_usize), t_void);
-    inject_function(bis::SET_EVAL_UNROLL_LIMIT, params(t_usize), t_void);
-    inject_function(bis::EXPORT, params(t_auto, t_auto), t_void);
-
-    inject_function(bis::PANIC, params(t_c_str), t_noreturn);
-    inject_function(bis::TRAP, params(), t_noreturn);
-    inject_function(bis::RETURN_ADDRESS, params(), t_usize);
-    inject_function(bis::COMPILE_ERROR, params(t_c_str), t_noreturn);
-    inject_function(bis::EMBED, params(t_c_str), t_auto);
-    inject_function(bis::ENUM_LITERAL, params(), t_type);
-    // `@llvmIntrinsic(name, ReturnType, args...)`: the arguments after the type are variadic
-    inject_function(bis::LLVM_INTRINSIC, params(t_c_str, t_type), t_auto);
-    // Only `std/start.gh` may name the program's `main` and its tests
-    inject_function(bis::ENTRY_MAIN, params(), t_auto);
-    inject_function(bis::ENTRY_TEST_RUNNER, params(), t_auto);
-    inject_function(bis::TEST_FUNCTIONS, params(), t_auto);
-
-    // `@implements(T | value, I)` -> bool (comptime)
-    inject_function(bis::IMPLEMENTS, params(t_auto, t_auto), t_bool);
-    inject_function(bis::FN_CTX, params(), t_auto);
-
-    inject_function(bis::SRC, params(), t_auto);
-    inject_function(bis::EXPECT, params(t_bool), t_bool);
-    inject_function(bis::REQUIRE, params(t_bool), t_void);
-    inject_function(bis::SKIP, params(t_c_str), t_noreturn);
-
-    inject_function(bis::ASSERT, params(t_bool, t_c_str), t_void);
-    inject_function(bis::VERIFY, params(t_bool, t_c_str), t_void);
-    inject_function(bis::DYN_CAST, params(t_type, t_auto), t_auto);
-
-    // Prelude enums aren't resolved until `inject_builtin_module` runs so use auto here
-    inject_function(bis::ATOMIC_LOAD, params(t_type, t_auto, t_auto), t_auto);
-    inject_function(bis::ATOMIC_STORE, params(t_auto, t_auto, t_auto), t_void);
-    inject_function(bis::ATOMIC_RMW, params(t_type, t_auto, t_auto, t_auto, t_auto), t_auto);
-    inject_function(
-        bis::CMPXCHG_WEAK, params(t_type, t_auto, t_auto, t_auto, t_auto, t_auto, t_auto), t_bool);
-    inject_function(bis::CMPXCHG_STRONG,
-                    params(t_type, t_auto, t_auto, t_auto, t_auto, t_auto, t_auto),
-                    t_bool);
-    inject_function(bis::FENCE, params(t_auto), t_void);
+    ctx.c_types.insert_or_assign(syntax::token_type::C_LONGDOUBLE_NAME, &type);
 }
 
 constexpr std::string_view BUILTIN_MODULE_SOURCE{
 #include "builtin.gh.inc"
 };
-// recompile
-
-constexpr std::string_view BUILTIN_NAMESPACE{"builtin"};
-
 // A feature name that can't be a bare identifier is written as a raw one: `@"64bit"`
 [[nodiscard]] auto feature_identifier(std::string_view name) -> std::string {
     const bool int_like{name.size() > 1 && (name.front() == 'i' || name.front() == 'u') &&
@@ -581,31 +339,6 @@ pub const cpu: Cpu = .{{
     return out;
 }
 
-auto inject_builtin_module(context& ctx, usize prelude_idx) -> void {
-    PROFILE_FUNCTION();
-
-    const auto source{builtin_module_source(ctx.target_opts)};
-    auto&      builtin_mod{ctx.modules.get_or_create_builtin_module(source)};
-    symbol_collector::collect_symbols(builtin_mod, ctx);
-    type_resolver::resolve_types(builtin_mod, ctx);
-    VERIFY(!builtin_mod.is_poisoned() && ctx.diags.empty(),
-           "the compiler-provided `builtin` module must resolve cleanly");
-
-    // Expose the module under one prelude name, reusing the ordinary module-access machinery
-    auto& mod_type{
-        *ctx.pool[{type_kind::MODULE, types::mut::CONSTANT, *builtin_mod.root_table_idx}]};
-    mod_type.resolve_if<types::module_t>(builtin_mod);
-
-    auto& prelude{ctx.registry.get(prelude_idx)};
-    prelude.insert_unchecked(
-        BUILTIN_NAMESPACE,
-        symbols::builtin{syntax::typed_identifier{BUILTIN_NAMESPACE, syntax::token_type_t::IDENT},
-                         mod_type});
-    auto& injected{prelude.get(BUILTIN_NAMESPACE)};
-    injected.set_kind(symbol_kind::MODULE);
-    injected.set_status(symbol_status::RESOLVED);
-}
-
 } // namespace
 
 auto builtin_module_source(const codegen::target_options& target_opts) -> std::string {
@@ -614,15 +347,14 @@ auto builtin_module_source(const codegen::target_options& target_opts) -> std::s
 
 auto context::inject_prelude() -> void {
     PROFILE_FUNCTION();
-    if (prelude_index) { return; }
-    prelude_index.emplace(registry.create());
+    if (prelude_injected) { return; }
+    prelude_injected = true;
 
-    inject_types(registry.get(*prelude_index), pool);
+    inject_types(pool);
     const auto facts{codegen::target_facts::resolve(target_opts.triple_str)};
-    inject_c_types(registry.get(*prelude_index), pool, facts);
-    inject_c_longdouble(registry.get(*prelude_index), pool, facts);
-    inject_functions(registry.get(*prelude_index), pool);
-    inject_builtin_module(*this, *prelude_index);
+    inject_c_types(*this, facts);
+    inject_c_longdouble(*this, facts);
+    DISCARD(modules.get_or_create_builtin_module(builtin_module_source(target_opts)));
 }
 
 auto context::get_char_constant() -> type& {
@@ -647,44 +379,6 @@ auto context::get_builtin_resolved_type(type_kind kind) -> type& {
     auto& type{*pool[{kind, types::mut::CONSTANT}]};
     ASSERT(type.is_resolved(), "Builtin type was not already resolved");
     return type;
-}
-
-auto context::lookup_comptime_binding(std::string_view name) const
-    -> stdx::option<const gir::const_value&> {
-    for (const auto& frame : comptime_binding_frames | std::views::reverse) {
-        if (const auto it{frame.find(name)}; it != frame.end()) { return it->second; }
-    }
-    return stdx::none;
-}
-
-auto context::entry_test_runner_module() -> stdx::option<mod::module_t&> {
-    const auto declares_runner{[&](const mod::module_t& m) {
-        return m.root_table_idx && registry.get_from_opt(*m.root_table_idx, "test_runner");
-    }};
-    if (entry_root && declares_runner(*entry_root)) { return *entry_root; }
-
-    if (const auto std_mod{modules.find_loaded_library_module("std")};
-        std_mod && std_mod->root_table_idx) {
-        const auto testing_sym{registry.get_from_opt(*std_mod->root_table_idx, "testing")};
-        const auto node{testing_sym ? testing_sym->get_data().as_opt<symbols::node_t>()
-                                    : stdx::none};
-        const auto testing_type{node ? std_mod->get_sema_type_opt(*node) : stdx::none};
-        const auto testing_mod{testing_type ? testing_type->get_data().as_opt<types::module_t>()
-                                            : stdx::none};
-        if (testing_mod && declares_runner(testing_mod->imported)) { return testing_mod->imported; }
-    }
-
-    if (modules.has_builtin_module() && declares_runner(modules.builtin_module())) {
-        return modules.builtin_module();
-    }
-    return stdx::none;
-}
-
-auto context::get_builtin_type(std::string_view name) -> type& {
-    VERIFY(prelude_index, "get_builtin_type requires inject_prelude to have run");
-    auto& builtin_mod{modules.builtin_module()};
-    auto& builtin_sym{registry.get(*builtin_mod.root_table_idx).get(name)};
-    return builtin_mod.get_sema_type(builtin_sym.get_data().as<symbols::node_t>());
 }
 
 auto context::backing_int_type(const type& t, u32 ptr_bits) -> stdx::option<type&> {

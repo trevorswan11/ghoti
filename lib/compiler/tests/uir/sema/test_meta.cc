@@ -6,8 +6,8 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests {
 
@@ -16,16 +16,16 @@ namespace {
 using sema::error;
 
 // Both pipelines' outcome for a one-file program
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 } // namespace
 
 TEST_CASE("Function attributes reach the GIR function", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         @[inline(.never), align(32)]
         const slow = fn(x: i32): i32 { return x + 1; };
         @[inline(.always)]
@@ -34,12 +34,12 @@ TEST_CASE("Function attributes reach the GIR function", "[uir]") {
         const plain = fn(): void {};
         pub const main = fn(): i32 { plain(); return slow(1) + fast(2); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A global's alignment and an over-aligned field match the old layout", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const S = struct { a: u8, @[align(16)] b: u8 };
         @[align(64)]
         pub let mut counter: u32 = 1;
@@ -49,8 +49,8 @@ TEST_CASE("A global's alignment and an over-aligned field match the old layout",
             return @sizeOf(S);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A misplaced attribute is reported as the old pipeline reports it", "[uir]") {
@@ -86,17 +86,17 @@ TEST_CASE("A compile-time slice reads like the array it views", "[uir]") {
 }
 
 TEST_CASE("A compile-time slice used at runtime is backed by a stack array", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const items: [3]u8 = .{ 4, 5, 6 };
         const view: []u8 = items;
         pub const main = fn(): i32 { let s: []u8 = view; return s[2]; };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::LEGACY_BUG);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("@TypeOf names its operand's type without running it", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         let mut calls: i32 = 0;
         const bump = fn(): i64 { calls += 1; return 2; };
         pub const main = fn(): i32 {
@@ -107,8 +107,8 @@ TEST_CASE("@TypeOf names its operand's type without running it", "[uir]") {
             return sum + calls;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("@TypeOf of operands with no peer type is reported", "[uir]") {
@@ -118,7 +118,7 @@ TEST_CASE("@TypeOf of operands with no peer type is reported", "[uir]") {
 }
 
 TEST_CASE("@typeName, @tagName and @bitSizeOf fold at compile time", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const Color = enum { red, green };
         const Shape = union(enum) { dot: void, line: u32 };
         pub const main = fn(): i32 {
@@ -129,8 +129,8 @@ TEST_CASE("@typeName, @tagName and @bitSizeOf fold at compile time", "[uir]") {
             return @intCast(total);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("@typeInfo describes aggregates, enums and scalars", "[uir]") {
@@ -169,7 +169,7 @@ TEST_CASE("@typeInfo of a function reflects its declaration's attributes", "[uir
 }
 
 TEST_CASE("A pack parameter is a parameter per value, unrolled over", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const sum = fn(first: i32, rest...): i32 {
             let mut total: i32 = first;
             unroll for (rest) |x| { total += x; }
@@ -179,12 +179,12 @@ TEST_CASE("A pack parameter is a parameter per value, unrolled over", "[uir]") {
         const second = fn(values...): i32 { return values[1]; };
         pub const main = fn(): i32 { return sum(1, 2, 3) + sum(4) + forward(5, 6) + second(7, 8); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("An `unroll for` repeats its body per element at runtime", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const table: [3]i32 = .{ 5, 6, 7 };
         pub const main = fn(): i32 {
             let mut total: i32 = 0;
@@ -193,8 +193,8 @@ TEST_CASE("An `unroll for` repeats its body per element at runtime", "[uir]") {
             return total;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("A comptime_int built from reflected bits folds exactly", "[uir]") {
@@ -209,7 +209,7 @@ TEST_CASE("A comptime_int built from reflected bits folds exactly", "[uir]") {
 }
 
 TEST_CASE("A runtime `@assert` and `@verify` call their handlers", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const f = fn(x: i32): i32 {
             @assert(x > 0, "x must be positive");
             @verify(x < 10);
@@ -217,12 +217,12 @@ TEST_CASE("A runtime `@assert` and `@verify` call their handlers", "[uir]") {
             return x;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@Int` and `@Float` build the types their descriptors name", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const U12 = @Int(.{ .bits = 12, .signedness = .unsigned });
         const I7 = @Int(.{ .bits = 7, .signedness = .signed });
         const F = @Float(.{ .bits = 64 });
@@ -230,8 +230,8 @@ TEST_CASE("`@Int` and `@Float` build the types their descriptors name", "[uir]")
             return z + @floatFromInt(x) + @floatFromInt(y);
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`@Int` with a width it has no type for is reported", "[uir]") {
@@ -244,19 +244,19 @@ TEST_CASE("`@Int` with a width it has no type for is reported", "[uir]") {
 }
 
 TEST_CASE("The target builtins name the prelude's enums", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const on_64 = fn(): bool {
             return @targetArch() == .x86_64 or @targetArch() == .aarch64;
         };
         pub const is_windows = fn(): bool { return @targetOs() == .windows; };
         pub const family = fn(): builtin.Family { return @targetFamily(); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("Math builtins fold known operands and call the builtin otherwise", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const counts = fn(x: u32): u32 { return @clz(x) + @ctz(x) + @popCount(x); };
         pub const extremes = fn(a: i32, b: i32): i32 { return @max(a, b) - @min(a, 3) + @abs(a); };
         pub const divide = fn(a: i64, b: i64): i64 {
@@ -265,12 +265,12 @@ TEST_CASE("Math builtins fold known operands and call the builtin otherwise", "[
         pub const roots = fn(x: f64): f64 { return @sqrt(x) + @floor(x) + @ceil(x) + @log2(x); };
         pub const known = fn(): i32 { return @max(2, 5) + @abs(-3); };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         const greet = fn(comptime who: []u8): []u8 { return "hello " ++ who ++ "!"; };
         const nums = [2]i32{ 1, 2 } ++ [1]i32{ 3 };
         pub const name = fn(): []u8 { return greet("there"); };
@@ -280,12 +280,12 @@ TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler", "[ui
             return x;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("`unroll while` copies its body per iteration under compile-time control", "[uir]") {
-    const auto diff{diff_source(R"(
+    const auto outcome{built_source(R"(
         pub const count = fn(x: i32): i32 {
             comptime let mut i: usize = 0;
             let mut total: i32 = x;
@@ -297,8 +297,8 @@ TEST_CASE("`unroll while` copies its body per iteration under compile-time contr
             return total;
         };
     )")};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 } // namespace ghoti::tests

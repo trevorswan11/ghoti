@@ -26,8 +26,7 @@ class analysis_session {
     // Files already in `cache` are borrowed rather than parsed again
     analysis_session(mod::overlay_loader&            loader,
                      std::ostream&                   error_stream,
-                     stdx::option<mod::parse_cache&> cache    = stdx::none,
-                     bool                            sema_uir = false) noexcept;
+                     stdx::option<mod::parse_cache&> cache = stdx::none) noexcept;
     ~analysis_session() = default;
     MAKE_MOVE_CONSTRUCTABLE_ONLY(analysis_session)
 
@@ -45,7 +44,6 @@ class analysis_session {
   private:
     mod::module_manager manager_;
     sema::analyzer      analyzer_;
-    bool                sema_uir_{false};
 };
 
 } // namespace ghoti::lsp

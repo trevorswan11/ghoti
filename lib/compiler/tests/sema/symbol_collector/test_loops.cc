@@ -15,8 +15,6 @@
 
 namespace ghoti::tests {
 
-namespace {} // namespace
-
 TEST_CASE("Well-placed loop control flow") {
     SECTION("For loops") {
         helpers::expect_lowers("const a = for (0..5) |i| { break; };");

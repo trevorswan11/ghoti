@@ -9,7 +9,7 @@
 #include "compiler/gir/dumper.hh"
 #include "compiler/gir/module.hh"
 #include "helpers/sema.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests::helpers {
 

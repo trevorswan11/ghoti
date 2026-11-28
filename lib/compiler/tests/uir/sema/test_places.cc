@@ -10,8 +10,8 @@
 
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/uir_diff.hh"
 #include "helpers/uir_run.hh"
+#include "helpers/uir_sema.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::tests {
@@ -20,16 +20,16 @@ namespace {
 
 using sema::error;
 
-[[nodiscard]] auto diff_source(std::string_view text) -> helpers::uir_diff {
+[[nodiscard]] auto built_source(std::string_view text) -> helpers::uir_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
-    return helpers::diff_pipelines(loader, "main.gh", {}, {});
+    return helpers::check_program(loader, "main.gh");
 }
 
 auto check_match(std::string_view text) -> void {
-    const auto diff{diff_source(text)};
-    INFO(diff.detail);
-    CHECK(diff.status == helpers::uir_diff_status::MATCH);
+    const auto outcome{built_source(text)};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 } // namespace

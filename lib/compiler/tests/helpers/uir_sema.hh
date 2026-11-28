@@ -22,7 +22,7 @@
 
 namespace ghoti::tests::helpers {
 
-// The build both pipelines analyze a program for
+// The build a program is analyzed for
 struct pipeline_settings {
     codegen::target_options target_opts{};
     bool                    runtime_safety{true};
@@ -37,45 +37,7 @@ struct pipeline_settings {
     bool check_all{true};
 };
 
-enum class uir_diff_status : u8 {
-    MATCH,
-    // UIR Sema stopped at a construct it doesn't analyze yet
-    UNSUPPORTED,
-    // The old pipeline emitted the program but UIR Sema reported errors
-    REJECTED,
-    // An immutable `let` initialized by a call, which the old emitter folds and UIR doesn't
-    FOLD_PLACEMENT,
-    SEMANTICS_CHANGE,
-    // Only parameterized impl methods nothing uses differ, which the old pipeline expands
-    ON_USE_IMPL,
-    // The old pipeline's GIR shows a bug `docs/uir/known_legacy_bugs.md` records
-    LEGACY_BUG,
-    GIR_DIFF,
-    ASTGEN_FAILED,
-    // The old pipeline rejected the program, so there is nothing to compare against
-    LEGACY_REJECTED,
-    // The same effects in the same order, with loads and pure values computed elsewhere
-    EVAL_ORDER,
-};
-
-[[nodiscard]] auto uir_diff_status_name(uir_diff_status status) noexcept -> std::string_view;
-
-struct uir_diff {
-    uir_diff_status status;
-    std::string     detail{};
-};
-
 using library_list = gsl::span<const std::pair<std::string, std::filesystem::path>>;
-
-// Analyzes `root` with both pipelines from fresh module managers and compares their normalized GIR
-[[nodiscard]] auto diff_pipelines(mod::source_loader&          loader,
-                                  const std::filesystem::path& root,
-                                  library_list                 libraries,
-                                  const pipeline_settings&     settings) -> uir_diff;
-
-// Appends the outcome to `GHOTI_TEST_UIR_DIFF_REPORT` when that names a file, labeled by the
-// current test's name unless `label` is given
-auto report_uir_diff(const uir_diff& diff, std::string_view label = {}) -> void;
 
 // UIR Sema's outcome for one program, with everything it points into kept alive
 struct uir_sema_run {
@@ -86,15 +48,30 @@ struct uir_sema_run {
     stdx::option<uir::sema::outcome> out;
 };
 
-// Lowers and analyzes `source` through UIR Sema alone
+// Lowers and analyzes `source`
 [[nodiscard]] auto run_uir_sema(std::string_view source, const pipeline_settings& settings = {})
     -> stdx::box<uir_sema_run>;
-// Lowers and analyzes the program rooted at `root` through UIR Sema alone, with its entry code
-// when `settings.entry` asks for it. `loader` must outlive the run
+// Lowers and analyzes the program rooted at `root`, with its entry code when `settings.entry`
+// asks for it. `loader` must outlive the run
 [[nodiscard]] auto run_uir_sema_files(mod::source_loader&          loader,
                                       const std::filesystem::path& root,
                                       const pipeline_settings&     settings = {},
                                       library_list libraries = {}) -> stdx::box<uir_sema_run>;
+
+// Whether UIR Sema built a program, and what stopped it when it didn't
+struct uir_check {
+    bool        built{false};
+    std::string detail{};
+};
+
+// Builds the program rooted at `root` into GIR, which the debug build's verifier also checks
+[[nodiscard]] auto check_program(mod::source_loader&          loader,
+                                 const std::filesystem::path& root,
+                                 const pipeline_settings&     settings  = {},
+                                 library_list                 libraries = {}) -> uir_check;
+// `check_program` of a single `main.gh`
+[[nodiscard]] auto check_source(std::string_view source, const pipeline_settings& settings = {})
+    -> uir_check;
 
 // What a program's analysis reports: AstGen's errors, or else Sema's errors and warnings
 struct program_diagnostics {
@@ -114,7 +91,7 @@ struct program_diagnostics {
 [[nodiscard]] auto uir_diagnostics(mod::module_manager&         manager,
                                    const std::filesystem::path& root_path,
                                    const pipeline_settings&     settings) -> program_diagnostics;
-// The normalized GIR of a program UIR Sema must accept
+// The GIR dump, with instruction flags, of a program UIR Sema must accept
 [[nodiscard]] auto uir_gir(std::string_view source) -> std::string;
 
 } // namespace ghoti::tests::helpers

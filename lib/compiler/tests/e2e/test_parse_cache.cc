@@ -9,7 +9,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "helpers/sema.hh"
-#include "helpers/uir_diff.hh"
+#include "helpers/uir_sema.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

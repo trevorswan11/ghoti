@@ -408,6 +408,7 @@ auto astgen::namespace_members(inst_id inst, const ast::member_list& members)
         const auto  index{add_import_decl(id, import, inst)};
         decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
+            note_declared(ast::node_id{named->first}, stdx::none, stdx::none);
             DISCARD(declare_member(named->second,
                                    import_location(id, import),
                                    {.kind = binding_kind::DECL, .decl = index}));

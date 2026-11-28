@@ -91,7 +91,7 @@ TEST_CASE("hover-style type resolution works on a struct field declaration's own
     CHECK(type.to_string() == "i32");
 }
 
-TEST_CASE("hover-style type resolution works on an enum enumerator's own name") {
+TEST_CASE("hover-style type resolution gives an enum enumerator's own name its enum") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_position_index_enum_member.gh"};
     CHECK(loader.add(path, "pub const E = enum { RED };\n"));
@@ -101,7 +101,7 @@ TEST_CASE("hover-style type resolution works on an enum enumerator's own name") 
 
     const auto  id{UNWRAP(lsp::identifier_at(*module, {0, 21}))};
     const auto& type{UNWRAP(module->get_sema_type_opt(id))};
-    CHECK(type.to_string() == "i32");
+    CHECK(type.to_string() == "enum : i32");
 }
 
 TEST_CASE("hover-style type resolution works on a union field declaration's own name") {

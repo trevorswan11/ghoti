@@ -7,17 +7,17 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
-#include <fmt/ranges.h>
-#include <magic_enum/magic_enum.hpp>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
-#include <stdx/types.hh>
 
 #include "compiler/ast/dumper.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/analyzer.hh"
+#include "compiler/sema/cfg_evaluator.hh"
+#include "compiler/uir/astgen.hh"
+#include "compiler/uir/dumper.hh"
 #include "driver/clap/error.hh"
 
 namespace ghoti::cmd {
@@ -38,35 +38,25 @@ auto shell::execute() -> stdx::result<void, clap::error> {
         mod::module_manager manager{loader};
         loader.add(stdin_path, std::string{trimmed});
 
-        sema::analyzer analyzer{manager, error_stream_, true};
-        if (!analyzer.analyze(stdin_path)) {
+        const auto stdin_mod{manager.try_get_file_module(stdin_path)};
+        if (!stdin_mod) {
             return clap::fatal_error(
                 error_stream_, "failed to load input from stdin", clap::error::STDIN_LOAD_FAILED);
         }
+        if ((*stdin_mod)->is_errored()) {
+            manager.print_all_diagnostics(error_stream_);
+            continue;
+        }
 
         // Print debug information from each stage
-        const auto stdin_mod{*manager.try_get_file_module(stdin_path)};
-        if (stdin_mod->is_errored()) { continue; }
-
-        ast::dumper dumper{stdin_mod->ast, std::cout};
+        ast::dumper dumper{(*stdin_mod)->ast, std::cout};
         dumper.dump();
-        if (stdin_mod->is_poisoned()) { continue; }
 
-        const auto& registry{analyzer.get_registry()};
-        fmt::println("{} total tables, {} top-level symbols collected",
-                     analyzer.get_registry().size(),
-                     analyzer.get_table(*stdin_mod->root_table_idx).size());
-
-        for (usize i{0}; const auto& table : registry) {
-            if (analyzer.get_prelude_index_opt() == i) { continue; }
-            fmt::println("Symbols in table idx {}:", i);
-            for (const auto& [name, proxy] : table) {
-                fmt::println("  - Symbol '{}': status = {}",
-                             name,
-                             magic_enum::enum_name(proxy.symbol.get_status()));
-            }
-            i += 1;
-        }
+        sema::analyzer analyzer{manager, error_stream_, true};
+        const auto     cfg{sema::cfg_context::from(analyzer.get_ctx())};
+        const auto     lowered{uir::lower_module(**stdin_mod, {.cfg = cfg, .modules = manager})};
+        for (const auto& d : lowered.diagnostics) { fmt::println(error_stream_, "{}", d); }
+        fmt::print("{}", uir::dump(lowered.uir));
     }
 
     return {};
