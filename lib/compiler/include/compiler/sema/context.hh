@@ -56,18 +56,18 @@ enum class deprecation_policy : u8 {
 };
 
 // What every analysis of a program shares: the modules, the type pool and the build settings
-//
-// Owns its own diagnostic list
 struct context {
     mod::module_manager& modules;
-    type_pool&           pool;
     ghoti::arena&        arena;
+    type_pool            pool;
 
     diagnostics             diags;
     std::ostream&           error_stream;
     codegen::target_options target_opts;
     std::string             user_main_name{"main"};
     bool                    runtime_safety{true};
+    // Building an executable, which `std/start.gh`'s entry code joins
+    bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports
     bool               testing{false};
     optimize_mode      build_mode{optimize_mode::DEBUG};
@@ -90,12 +90,10 @@ struct context {
     bool                                                                 prelude_injected{false};
 
     context(mod::module_manager&    modules,
-            type_pool&              pool,
-            ghoti::arena&           arena,
-            diagnostics             diags,
             std::ostream&           error_stream,
+            stdx::option<bool>      in_terminal,
             codegen::target_options target_opts = {}) noexcept
-        : modules{modules}, pool{pool}, arena{arena}, diags{std::move(diags)},
+        : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
           error_stream{error_stream}, target_opts{std::move(target_opts)},
           user_type_names{*arena.make<type_name_map>()} {}
     ~context() = default;

@@ -8,7 +8,7 @@
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 
-#include "compiler/sema/analyzer.hh"
+#include "compiler/codegen/backend.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"

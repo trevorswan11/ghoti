@@ -13,9 +13,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
-#include "compiler/sema/analyzer.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"

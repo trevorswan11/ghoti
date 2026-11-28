@@ -7,10 +7,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <llvm/TargetParser/Triple.h>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"

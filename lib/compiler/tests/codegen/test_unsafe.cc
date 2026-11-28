@@ -22,7 +22,7 @@ TEST_CASE("runtime safety on: arithmetic and indexing emit guards") {
             return a + b + xs[i];
         };
     )")};
-    CHECK(ctx->analyzer.get_ctx().runtime_safety);
+    CHECK(ctx->sema_ctx.runtime_safety);
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
@@ -39,7 +39,7 @@ TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
             return a + b + xs[i];
         };
     )")};
-    ctx->analyzer.get_ctx().runtime_safety = false;
+    ctx->sema_ctx.runtime_safety = false;
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
@@ -57,7 +57,7 @@ TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
             return *p;
         };
     )")};
-    CHECK(ctx->analyzer.get_ctx().runtime_safety);
+    CHECK(ctx->sema_ctx.runtime_safety);
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
@@ -74,7 +74,7 @@ TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard")
             return *p;
         };
     )")};
-    ctx->analyzer.get_ctx().runtime_safety = false;
+    ctx->sema_ctx.runtime_safety = false;
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};

@@ -1,0 +1,557 @@
+#pragma once
+
+#include "compiler/sema/analysis/nominal.hh"
+
+namespace ghoti::sema::analysis {
+
+class analyzer;
+
+// A function `@export` defines under another symbol
+struct function_export {
+    gsl::not_null<instance*> fn;
+    std::string              name;
+    bool                     weak{false};
+    ast::symbol_visibility   visibility{ast::symbol_visibility::DEFAULT};
+    source_location          site;
+    // Exported by the program's entry code, whose C `main` stands in for the program's
+    bool from_start{false};
+};
+
+// A call `@call` gave a modifier, checked once every function it can name is analyzed
+struct modified_call {
+    gsl::not_null<const unit*>       owner;
+    source                           at;
+    gsl::not_null<gir::function*>    caller;
+    gsl::not_null<gir::instruction*> call;
+};
+
+class compilation {
+  public:
+    // What a speculative compile-time evaluation could leave behind, so it can be undone
+    struct speculation {
+        usize        diagnostics;
+        usize        memo;
+        bool         stopped;
+        bool         runtime_site;
+        compilation& owner;
+
+        speculation(compilation& comp) noexcept;
+        ~speculation();
+        MAKE_PINNED(speculation);
+    };
+
+  public:
+    compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
+    ~compilation() = default;
+    MAKE_PINNED(compilation);
+
+    [[nodiscard]] auto run() -> outcome;
+
+    [[nodiscard]] auto ctx() noexcept -> sema::context& { return ctx_; }
+    [[nodiscard]] auto constants() noexcept -> ip::pool& { return ctx_.pool.intern(); }
+    [[nodiscard]] auto gir() noexcept -> gir::module_t& { return gir_; }
+    [[nodiscard]] auto ptr_bits() const noexcept -> u32 { return ptr_bits_; }
+
+    // Keeps an aggregate's AST items with its `@cfg` groups spliced in, for the type viewing them
+    template <typename Item>
+    [[nodiscard]] auto keep_items(std::vector<Item> items) -> gsl::span<const Item> {
+        return *arena_.make<std::vector<Item>>(std::move(items));
+    }
+
+    // The declaration's value, analyzing it on first use.
+    // A use during its own analysis is a cycle reported at `use`
+    [[nodiscard]] auto analyze_decl(const unit& u, decl_id decl, const source& use)
+        -> result<operand>;
+    // Puts the function's body on the work queue
+    auto request_body(instance& fn) -> void;
+    // The function a runtime body declared for `inst`, if it already did
+    [[nodiscard]] auto local_function_of(const unit&                u,
+                                         inst_id                    inst,
+                                         const instance*            enclosing,
+                                         gsl::span<const ip::index> captures)
+        -> stdx::option<operand>;
+    // Declares a function literal of a runtime body, with an environment when it captures
+    [[nodiscard]] auto declare_local(const unit& u, const instance& enclosing, local_decl decl)
+        -> result<operand>;
+    // A compile-time closure, which borrows the places in `env` from the analysis `frame`
+    [[nodiscard]] auto declare_comptime_closure(const unit&                        u,
+                                                const instance&                    enclosing,
+                                                inst_id                            func,
+                                                member_context                     member,
+                                                std::vector<stdx::option<operand>> env,
+                                                u32 frame) -> result<operand>;
+    // The body of the closure `type` is, if it is one
+    [[nodiscard]] auto closure_body(const sema::type& type) -> stdx::option<instance&>;
+    // A function's value at compile time, a copy of it with `captures` folded in
+    [[nodiscard]] auto comptime_function(const instance&                fn,
+                                         gsl::span<const named_capture> captures)
+        -> result<ip::index>;
+    // Leaves a just-declared function's body off the queue until a runtime use needs it
+    auto defer_body(instance& fn) -> void;
+    using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
+    // The function a compile-time value of a symbol in `names` names
+    [[nodiscard]] auto named_function(const function_names& names, ip::index value)
+        -> stdx::option<instance&>;
+    // The function a compile-time function value calls, a copy or the function itself
+    [[nodiscard]] auto const_function(ip::index value) -> stdx::option<instance&>;
+    // A function's own value at compile time, its symbol
+    [[nodiscard]] auto function_value(instance& fn) -> ip::index;
+    // The function a compile-time value of its own symbol names
+    [[nodiscard]] auto plain_function(ip::index value) -> stdx::option<instance&>;
+    // How a monomorph's symbol spells a compile-time argument
+    [[nodiscard]] auto mangle_value(ip::index value) -> std::string;
+    // The generic local function whose captures `type` holds
+    [[nodiscard]] auto closure_generic(const sema::type& type) -> stdx::option<generic_fn&>;
+    // The type a generic function's value has, a function type holding what it captures
+    [[nodiscard]] auto generic_value_type(generic_fn& g) -> result<gsl::not_null<sema::type*>>;
+    // A fresh function type of `signature` that `g`'s values have
+    [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
+    // `signature` taking an environment of `env_type` by `&mut` first
+    [[nodiscard]] auto with_environment(sema::type& signature, sema::type& env_type) -> sema::type&;
+
+    // An untyped math result's function and input, which a concrete float computes again
+    auto note_math_origin(ip::index value, math_origin origin) -> void {
+        math_origins_.insert_or_assign(std::to_underlying(value), origin);
+    }
+    [[nodiscard]] auto math_origin_of(ip::index value) const -> stdx::option<math_origin> {
+        const auto found{math_origins_.find(std::to_underlying(value))};
+        if (found == math_origins_.end()) { return stdx::none; }
+        return found->second;
+    }
+
+    auto note_literal_digits(ip::index value, stdx::option<std::array<f128, 4>> narrowed) -> void {
+        if (!narrowed) {
+            literal_digits_.erase(std::to_underlying(value));
+            return;
+        }
+        literal_digits_.insert_or_assign(std::to_underlying(value), *narrowed);
+    }
+
+    [[nodiscard]] auto literal_digits_in(ip::index value, float_format format) const
+        -> stdx::option<f128> {
+        const auto found{literal_digits_.find(std::to_underlying(value))};
+        if (found == literal_digits_.end() || format == float_format::QUAD) { return stdx::none; }
+        return found->second.at(std::to_underlying(format));
+    }
+
+    // A compile-time `@skip` unwinds to its boundary, which takes its message
+    auto skip(std::string message) -> stop {
+        pending_skip_ = std::move(message);
+        return stop::SKIP;
+    }
+    [[nodiscard]] auto take_skip() -> std::string { return std::exchange(pending_skip_, {}); }
+
+    // An inferred return type that an untyped `return` leaves to the peer of every `return`
+    [[nodiscard]] auto infer_peer_return(instance& fn) -> result<void>;
+    // Analyzes a body whose return type is inferred now, since a caller needs that type
+    [[nodiscard]] auto infer_return(instance& fn, const unit& caller, const source& use)
+        -> result<void>;
+    // The function type a bodyless literal written as a value spells
+    [[nodiscard]] auto function_type_of(const unit& u, inst_id func, const member_context& member)
+        -> result<operand>;
+    // Declares the function `decl`'s `func` value creates, leaving its body for the queue
+    [[nodiscard]] auto
+    declare_function(const unit& u, decl_id decl, inst_id func, const member_context& member = {})
+        -> result<operand>;
+    // Entry (entry.cc)
+    // Records an `@export`, reporting a symbol already exported by another function
+    [[nodiscard]] auto add_export(const unit& u, function_export exported, const source& src)
+        -> result<void>;
+    // Gives each exported function its symbol and aliases
+    auto apply_exports() -> void;
+    // The program's root module and its entry code, when it is attached
+    [[nodiscard]] auto root_unit() const -> const unit&;
+    [[nodiscard]] auto start_unit() const -> stdx::option<const unit&>;
+    [[nodiscard]] auto units() const noexcept -> gsl::span<const unit> { return units_; }
+    // A module-level declaration of `u` named `name`, analyzed
+    [[nodiscard]] auto named_decl(const unit& u, std::string_view name, const source& use)
+        -> stdx::option<result<operand>>;
+    // Whether a call to `fn` may drop its result
+    [[nodiscard]] auto is_discardable(instance& fn) -> bool;
+    // Per unit, whether the test build runs its tests
+    [[nodiscard]] auto test_units() const -> std::vector<bool>;
+    // Analyzes a `test` block into a test function
+    auto analyze_test(const unit& u, decl_id decl) -> void;
+
+    // Modules (modules.cc)
+    // The module an import of `u` loads, reached through the name `name`
+    [[nodiscard]] auto
+    import_target(const unit& u, import_id import, std::string_view name, const source& src)
+        -> result<operand>;
+    // The module-level declaration `name` of `m`
+    [[nodiscard]] auto
+    module_member(const module_ref& m, std::string_view name, const unit& user, const source& src)
+        -> result<operand>;
+    [[nodiscard]] auto prelude_module() -> stdx::option<module_ref>;
+    // Whether a compile-time call is running
+    [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
+    [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
+        return prelude_unit_ && u.index == *prelude_unit_;
+    }
+
+    // Impls (impls.cc)
+    auto register_impl(const unit& u, decl_id decl) -> void;
+    // Analyzes a plain impl's members, which are roots as every non-generic declaration is
+    auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
+    // Every impl whose target is `target`, applied to it
+    [[nodiscard]] auto impls_of(sema::type& target)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // The member `name` an applied impl gives its target, a default method included
+    [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
+        -> result<stdx::option<operand>>;
+
+    // Conformance (conformance.cc)
+    // Reports what the impls applied to `target` get wrong, the first time any is applied
+    auto check_impls(sema::type& target, gsl::span<const gsl::not_null<impl_instance*>> applied)
+        -> void;
+    // Reports what an interface's impl lacks, adds, or declares differently from it
+    auto check_conformance(impl_instance& applied) -> void;
+    // Reports a method signature of an interface whose types can't hold their values
+    auto check_interface(nominal& iface) -> void;
+
+    // `dyn` (dyn.cc)
+    [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
+    // Whether the interface's method `name` gives any parameter a default argument
+    [[nodiscard]] auto method_has_defaults(const nominal& iface, std::string_view name) -> bool;
+    // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
+    [[nodiscard]] auto defaulted_method(const nominal& iface, std::string_view name, usize written)
+        -> std::string;
+    // The vtable of an impl's interface for its target, made and its methods requested on first use
+    [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
+    // Whether an interface declares associated types or constants
+    [[nodiscard]] static auto declares_associated_items(const nominal& iface) -> bool;
+    // Whether every associated item of an interface has a default
+    [[nodiscard]] static auto defaults_every_associated_item(const nominal& iface) -> bool;
+    // An associated item's value: the impl's own, else the interface's default
+    [[nodiscard]] auto associated_value(const nominal&               iface,
+                                        stdx::option<impl_instance&> applied,
+                                        std::string_view             name,
+                                        const source&                use) -> result<ip::index>;
+    // The values a method's closure over the interface's associated items captures
+    [[nodiscard]] auto associated_captures(const nominal&               iface,
+                                           inst_id                      closure,
+                                           stdx::option<impl_instance&> applied,
+                                           const source& use) -> result<std::vector<ip::index>>;
+    // The program's root module, whose list of vtables codegen lowers
+    [[nodiscard]] auto root_source() -> mod::module_t&;
+
+    // A member declaration of `n`, analyzed per instance when a comptime call created `n`
+    [[nodiscard]] auto analyze_member(nominal& n, decl_id decl, const source& use)
+        -> result<operand>;
+    // What a function declared in `n`'s namespace sees of it
+    [[nodiscard]] auto member_context_of(nominal& n) -> member_context;
+    // A method's `self` type for its modifier, none for a modifier this phase doesn't handle
+    [[nodiscard]] auto self_param_type(const member_context&        member,
+                                       ast::type_modifier::modifier how)
+        -> stdx::option<sema::type&>;
+
+    // Generic functions (generics.cc)
+    [[nodiscard]] auto is_generic(const unit& u, inst_id func) const -> bool;
+    [[nodiscard]] auto
+    declare_generic(const unit& u, decl_id decl, inst_id func, const member_context& member)
+        -> result<operand>;
+    // The instance a binding names, created on first use
+    [[nodiscard]] auto instance_for(generic_fn& g, generic_binding binding)
+        -> result<gsl::not_null<instance*>>;
+    // A type as a monomorph's symbol spells it
+    [[nodiscard]] auto mangle_type(const sema::type& t) -> std::string;
+    // A function's symbol, under its ctor instance's prefix when it has one
+    [[nodiscard]] auto
+    member_symbol(const unit& u, decl_id decl, inst_id func, const member_context& member)
+        -> result<std::string>;
+
+    // Reports a diagnostic at `src`, with the compile-time calls in progress as notes, and returns
+    // the poison stop. An identical diagnostic already reported isn't repeated
+    [[nodiscard]] auto report(const unit&                          u,
+                              const source&                        src,
+                              sema::error                          code,
+                              std::string                          message,
+                              const stdx::option<diagnostic_note>& note = stdx::none)
+        -> stdx::err<stop>;
+    // Records the first construct this phase doesn't analyze and returns the unsupported stop
+    [[nodiscard]] auto unsupported(const unit& u, const source& src, std::string what)
+        -> stdx::err<stop>;
+    [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
+    // Whether `u` is the program's root module, whose own items are kept whatever reaches them
+    [[nodiscard]] auto is_root(const unit& u) const noexcept -> bool;
+    auto note_root_global(std::string name) -> void { root_globals_.emplace(std::move(name)); }
+    auto note_modified_call(modified_call call) -> void { modified_calls_.emplace_back(call); }
+    // Moves the root module's functions and globals first so pruning keeps them
+    auto mark_root_items() -> void;
+    // The function instance emitted under `symbol`
+    [[nodiscard]] auto function_named(std::string_view symbol) -> stdx::option<instance&>;
+    // A use of a deprecated name, a warning or an error by the deprecation policy, once a site
+    auto report_deprecated(const unit& u, const source& src, std::string message) -> void;
+
+    [[nodiscard]] auto location_of(const unit& u, const source& src) const -> source_location;
+    [[nodiscard]] auto span_of(const unit& u, const source& src) const -> source_span;
+
+    // The GIR symbol of a module-level declaration, a function's or a global's
+    [[nodiscard]] auto symbol_for(const unit& u, decl_id decl, const source& src, bool function)
+        -> result<std::string>;
+    // `name` declared in `owner`'s scope of `scope`, qualified when another scope shares it
+    [[nodiscard]] auto        scoped_symbol(const unit&           scope,
+                                            stdx::option<inst_id> owner,
+                                            std::string_view      name,
+                                            const unit&           user,
+                                            const source&         use) -> result<std::string>;
+    [[nodiscard]] static auto linkage_of(const decl& d) noexcept -> gir::linkage;
+    [[nodiscard]] static auto
+    member_linkage(const unit& u, const decl& d, const member_context& member) -> gir::linkage;
+    // A fresh name for a hidden global holding a literal's folded value
+    [[nodiscard]] auto literal_global_name(std::string_view kind) -> std::string {
+        return fmt::format(".{}.{}", kind, literal_globals_++);
+    }
+    // Records that a declaration's value was given a GIR global
+    auto note_storage(const unit& u, decl_id decl) -> void {
+        decls_[u.index][std::to_underlying(decl)].has_storage = true;
+    }
+    [[nodiscard]] auto has_storage(const unit& u, decl_id decl) const -> bool {
+        return decls_[u.index][std::to_underlying(decl)].has_storage;
+    }
+
+    // Runs `fn` at compile time on interned arguments, memoized when the call is pure
+    [[nodiscard]] auto
+    call_comptime(const unit& caller, const source& src, instance& fn, std::vector<ip::index> args)
+        -> result<operand>;
+    [[nodiscard]] auto limits() noexcept -> eval_limits& { return limits_; }
+
+    // Comptime memory
+    [[nodiscard]] auto new_alloc(const comptime_alloc& alloc) -> comptime_place;
+    [[nodiscard]] auto alloc_at(const comptime_place& p) -> comptime_alloc& {
+        return allocs_[p.alloc];
+    }
+    [[nodiscard]] auto alloc_count() const noexcept -> u32 {
+        return static_cast<u32>(allocs_.size());
+    }
+    // Drops the allocations from `base` on, once the analysis that made them ends
+    auto release_allocs(u32 base) -> void {
+        while (allocs_.size() > base && !allocs_.back().lasting) { allocs_.pop_back(); }
+    }
+    // A store makes impure every call in progress that didn't make the allocation
+    auto               note_store(const comptime_place& p) -> void;
+    [[nodiscard]] auto next_frame() noexcept -> u32 { return next_frame_++; }
+
+    // The struct, union or enum `inst` declares, created the first time the current comptime call
+    // reaches it
+    [[nodiscard]] auto declare_nominal(const unit&            u,
+                                       inst_id                inst,
+                                       sema::type_kind        kind,
+                                       std::vector<ip::index> identity = {}) -> nominal&;
+    // An enum with no declaration in any AST, its variants given here
+    auto synthesize_enum(nominal&                                    n,
+                         gsl::span<const std::string>                names,
+                         std::vector<i64>                            values,
+                         sema::type&                                 underlying,
+                         bool                                        non_exhaustive,
+                         gsl::span<const gsl::not_null<sema::type*>> merged_from) -> void;
+    // An `extern` function's declaration, called by its link name
+    [[nodiscard]] auto declare_extern(const unit& u, decl_id decl, sema::type& type)
+        -> result<operand>;
+    auto synthesize_struct(nominal&                         n,
+                           gsl::span<const synthetic_field> fields,
+                           bool                             is_extern,
+                           bool                             is_packed) -> void;
+    auto synthesize_union(nominal&                         n,
+                          gsl::span<const synthetic_field> fields,
+                          synthetic_union                  shape) -> void;
+    // `A || B`, one enum per pair of enums however many merges name it
+    [[nodiscard]] auto merged_enum(const merge_key& key) -> stdx::option<sema::type&>;
+    auto               remember_merge(const merge_key& key, sema::type& merged) -> void;
+    [[nodiscard]] auto nominal_of(const sema::type& t) -> stdx::option<nominal&>;
+    // A nominal's number, unique across modules, for its mangled name
+    [[nodiscard]] static auto nominal_number(const sema::type& t) -> usize;
+    // A copy of `name` that lives as long as the context
+    [[nodiscard]] auto lasting_name(std::string_view name) -> std::string_view;
+    // The nominal `inst` declared outside any comptime call, if it was declared yet
+    [[nodiscard]] auto existing_nominal(const unit& u, inst_id inst) -> stdx::option<nominal&>;
+    // Names an anonymous nominal type for the declaration that declared it
+    auto name_nominal(sema::type& t, std::string_view name) -> void;
+    // Resolves `t`'s fields the first time something needs them, detecting cycles
+    [[nodiscard]] auto require_fields(const unit& u, const source& use, sema::type& t)
+        -> result<void>;
+
+    // A declaration of the compiler's `builtin` module, analyzed the first time `use` needs it
+    [[nodiscard]] auto prelude_decl(std::string_view name, const unit& user, const source& use)
+        -> result<operand>;
+    [[nodiscard]] auto prelude_function(std::string_view name, const unit& user, const source& use)
+        -> result<gsl::not_null<instance*>>;
+    [[nodiscard]] auto prelude_type(std::string_view name, const unit& user, const source& use)
+        -> result<gsl::not_null<sema::type*>>;
+
+    [[nodiscard]] auto speculate() -> speculation;
+    // Whether a speculative attempt is in progress, which never builds a compile-time closure
+    [[nodiscard]] auto speculating() const noexcept -> bool { return speculating_ > 0; }
+    // Drops the value errors reported since `from`, which an arm that never runs can't have
+    [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
+    // Every report made, a repeat of an earlier one included
+    [[nodiscard]] auto report_count() const noexcept -> usize { return reports_; }
+    auto               drop_value_errors(usize from) -> bool;
+    // Drops the diagnostics, runtime need and, unless kept, unsupported stop recorded since `s`
+    auto abandon(const speculation& s, bool keep_unsupported = false) -> void;
+
+    // The `and` / `or` ops whose left side starts at `inst`, outermost first
+    [[nodiscard]] auto bool_ops_starting_at(const unit& u, inst_id inst)
+        -> gsl::span<const inst_id>;
+
+    // Records where a comptime evaluation needed a runtime value and returns the deferred stop
+    [[nodiscard]] auto needs_runtime(const unit& u, const source& src) -> stdx::err<stop>;
+    // Notes that the runtime need came through the immutable `let` named `name`
+    auto note_runtime_let(const unit& u, std::string_view name, const source& init) -> void;
+    // Reports the deferred need at `at`, or else at the operand that wasn't known
+    [[nodiscard]] auto report_runtime_need(const unit&                 u,
+                                           const stdx::option<source>& at,
+                                           sema::error                 code,
+                                           std::string                 message) -> stdx::err<stop>;
+
+  private:
+    struct runtime_site {
+        gsl::not_null<const unit*>    u;
+        source                        src;
+        stdx::option<diagnostic_note> through_let{};
+    };
+
+    // A finished call's value, or none for one whose failure was already reported
+    using memo_entry = stdx::option<operand>;
+
+  private:
+    // A declaration's value, its analysis state reached through `state_of`
+    // `setup` prepares the analyzer, binding what the declaration's namespace provides
+    template <typename State, typename Setup>
+    [[nodiscard]] auto
+    resolve_decl(const unit& u, decl_id decl, const source& use, State&& state_of, Setup&& setup)
+        -> result<operand>;
+    // How `@typeName` names a type a ctor instance creates: `Box(u8)`
+    [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
+    // The impl's parameter values for `target`, none when the impl doesn't apply to it
+    [[nodiscard]] auto impl_params_for(const impl_entry& entry, sema::type& target)
+        -> result<stdx::option<std::vector<ip::index>>>;
+    [[nodiscard]] auto impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>>;
+    [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
+        -> std::string;
+    // An impl member declaration, analyzed once per target
+    [[nodiscard]] auto analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
+        -> result<operand>;
+    // Binds an impl's parameters and target in the analyzer of one of its members
+    auto enter_impl(impl_instance& applied, analyzer& a) -> void;
+    // What an impl's member functions see of their target
+    [[nodiscard]] auto impl_context(impl_instance& applied) -> member_context;
+    // The interface's default method `name` instantiated for an impl's target
+    [[nodiscard]] auto default_method(impl_instance& applied, std::string_view name)
+        -> result<stdx::option<operand>>;
+    // The declarations of every module, module-level type and impl that may claim each name
+    [[nodiscard]] auto declared_names(const unit& user, const source& use)
+        -> result<gsl::not_null<scoped_names*>>;
+    // Whether more than one declaration with storage carries `name`
+    [[nodiscard]] auto
+    collides(const std::string& name, const unit& user, const source& use, bool function)
+        -> result<bool>;
+    // The number a qualified symbol names its declaring scope by: a module, type or impl
+    [[nodiscard]] auto        scope_number(const unit& u, stdx::option<inst_id> owner) -> u32;
+    [[nodiscard]] static auto declares_function(const unit& u, const decl& d) -> bool;
+    // A template's name for its instances, numbered after the first same-named template
+    [[nodiscard]] auto versioned_name(const generic_fn& g) -> std::string;
+    // The type a declaration's value body declares outright, if any
+    [[nodiscard]] static auto declared_nominal(const unit& u, const decl& d)
+        -> stdx::option<inst_id>;
+    // What tells a type a compile-time call creates apart from the same call's other instances
+    [[nodiscard]] static auto call_identity(const comptime_frame& frame) -> std::vector<ip::index>;
+    auto                      analyze_roots() -> void;
+    // Analyzes the member declarations of a type a module-level declaration declared
+    auto analyze_members(const unit& u, sema::type& owner) -> void;
+    // The type a declaration's value body declares directly
+    [[nodiscard]] auto declared_type(const unit&                   u,
+                                     const stdx::option<body_ref>& body,
+                                     const operand& value) -> stdx::option<sema::type&>;
+    auto               drain_queue() -> void;
+    // A module-level declaration a lazy build analyzes whether or not anything uses it
+    [[nodiscard]] auto is_lazy_root(const unit& u, const decl& d) const -> bool;
+    // Whether the target has the calling convention a function names
+    [[nodiscard]] auto supports_callconv(ast::calling_convention conv) const -> bool;
+    // The root module's `main`, or a test build's `test_runner`, which entry code errors point at
+    [[nodiscard]] auto user_main_decl() const -> stdx::option<const decl&>;
+    // Reports an executable's `main` that isn't `pub`
+    auto check_main_visibility() -> void;
+    // Reports each `@call` modifier its call can't honor
+    auto               check_call_modifiers() -> void;
+    auto               check_call_modifier(const modified_call& site) -> void;
+    [[nodiscard]] auto analyze_body(instance& fn) -> result<void>;
+    // A declaration whose whole value is `@compileError(...)`, which fires where it is used
+    [[nodiscard]] auto is_deferred_error(const unit& u, const decl& d) const -> bool;
+    [[nodiscard]] auto deferred_error_message(const unit& u, const decl& d) const -> std::string;
+    [[nodiscard]] auto root_values() -> ankerl::unordered_dense::map<std::string, ip::index>;
+    // Notes naming the compile-time calls in progress, innermost first
+    auto add_call_notes(sema::diagnostic& d) const -> void;
+
+  private:
+    sema::context&                       ctx_;
+    const program&                       prog_;
+    analyze_options                      opts_;
+    std::vector<unit>                    units_;
+    std::vector<std::vector<decl_state>> decls_;
+    // Instances and nominals are referenced by address, so the arena keeps them in place
+    ghoti::arena                          arena_;
+    std::vector<gsl::not_null<instance*>> instances_;
+    std::vector<local_fn>                 local_fns_;
+    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
+        closure_bodies_;
+    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<generic_fn*>>
+                                                           closure_generics_;
+    function_names                                         const_functions_;
+    function_names                                         plain_functions_;
+    u32                                                    local_count_{0};
+    u32                                                    speculating_{0};
+    ankerl::unordered_dense::map<u32, math_origin>         math_origins_;
+    ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
+    std::string                                            pending_skip_;
+    std::vector<gsl::not_null<generic_fn*>>                generics_;
+    std::vector<gsl::not_null<impl_entry*>>                impls_;
+    ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
+        impl_instances_;
+    ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
+                                                                        instances_by_key_;
+    ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;
+    std::vector<gsl::not_null<instance*>>                               queue_;
+    gir::module_t                                                       gir_;
+    sema::diagnostics                                                   diagnostics_;
+    sema::diagnostics                                                   warnings_;
+    ankerl::unordered_dense::set<std::string>                           root_globals_;
+    stdx::option<sema::unsupported>                                     stopped_at_;
+    u32                                                                 ptr_bits_;
+    std::vector<comptime_alloc>                                         allocs_;
+    std::vector<comptime_frame>                                         calls_;
+    // How many of `calls_` began outside the declaration being resolved
+    usize                                                             call_floor_{0};
+    ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
+    eval_limits                                                       limits_;
+    stdx::option<runtime_site>                                        runtime_site_;
+    u32                                                               next_frame_{0};
+    u32                                                               literal_globals_{0};
+    std::vector<gsl::not_null<nominal*>>                              nominals_;
+    ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
+    ankerl::unordered_dense::map<nominal_key, u32, nominal_key_hash> nominal_ids_;
+    // The `builtin` module, lowered here since the program's modules don't import it
+    u32                   vtables_{0};
+    stdx::option<lowered> prelude_;
+    stdx::option<u32>     prelude_unit_;
+    // Per unit, the `and` / `or` ops by the first inst of their left side, built on first use
+    std::vector<stdx::option<ankerl::unordered_dense::map<inst_id, std::vector<inst_id>>>>
+        bool_starts_;
+    // Each GIR symbol a declaration claimed, with the unit and declaration that claimed it
+    ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> symbols_;
+    stdx::option<scoped_names>                                         declared_names_;
+    ankerl::unordered_dense::map<u64, u32>                             scope_numbers_;
+    // The declarations whose symbols are being chosen, innermost last
+    std::vector<std::pair<u32, decl_id>> naming_;
+    ankerl::unordered_dense::map<std::string, std::vector<std::pair<u32, inst_id>>>
+                                 generic_versions_;
+    std::vector<function_export> exports_;
+    std::vector<modified_call>   modified_calls_;
+    // Each type whose impls were checked
+    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
+    usize                                                          reports_{0};
+    u32                                                            tests_{0};
+    u32                                                            anonymous_tests_{0};
+};
+
+} // namespace ghoti::sema::analysis

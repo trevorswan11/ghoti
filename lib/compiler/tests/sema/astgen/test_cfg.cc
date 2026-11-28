@@ -1,0 +1,332 @@
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <stdx/option.hh>
+
+#include "compiler/ast/expression.hh"
+#include "compiler/codegen/target.hh"
+#include "compiler/sema/cfg_atoms.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/uir/dumper.hh"
+#include "helpers/astgen.hh"
+#include "helpers/sema.hh"
+#include "support/test.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+[[nodiscard]] auto decl_names(const sema::astgen::lowered& lowered) -> std::vector<std::string> {
+    std::vector<std::string> names;
+    for (const auto& d : lowered.uir.decls()) { names.emplace_back(lowered.uir.string(d.name)); }
+    return names;
+}
+
+[[nodiscard]] auto has_code(const sema::astgen::lowered& lowered, sema::error code) -> bool {
+    return std::ranges::any_of(lowered.diagnostics,
+                               [code](const auto& d) { return d.get_error() == code; });
+}
+
+} // namespace
+
+TEST_CASE("A gated-off declaration is never lowered") {
+    const auto lowered{helpers::lower_uir(
+        "@cfg (ptr_bits == 1) { const gone = 1; } else { const kept = 2; }\nconst user = kept;")};
+    CHECK(lowered.diagnostics.empty());
+    CHECK(decl_names(lowered) == std::vector<std::string>{"kept", "user"});
+}
+
+TEST_CASE("A name only a gated-off arm declares is undeclared") {
+    const auto lowered{
+        helpers::lower_uir("@cfg (ptr_bits == 1) { const gone = 1; }\nconst user = gone;")};
+    CHECK(has_code(lowered, sema::error::UNDECLARED_IDENTIFIER));
+}
+
+TEST_CASE("Gated fields, members, and statements follow their selected arm") {
+    const auto lowered{helpers::lower_uir(R"(
+const S = struct {
+    @cfg (ptr_bits == 1) { a: i32, } else { b: i32, }
+    @cfg (ptr_bits == 1) { pub const k = 1; } else { pub const j = 2; }
+};
+const f = fn(): i32 {
+    @cfg (ptr_bits == 1) { let x = 1; return x; } else { let y = 2; return y; }
+};
+)")};
+    CHECK(lowered.diagnostics.empty());
+    const auto text{sema::uir::dump(lowered.uir)};
+    CHECK(text.contains("name=\"b\""));
+    CHECK_FALSE(text.contains("name=\"a\""));
+    CHECK(text.contains("decl#2 VALUE j"));
+    CHECK(text.contains("name=\"y\""));
+    CHECK_FALSE(text.contains("name=\"x\""));
+}
+
+TEST_CASE("A @compileError fires only in the selected arm") {
+    const auto unselected{helpers::lower_uir(
+        "@cfg (ptr_bits == 1) { @compileError(\"never\"); } else { const ok = 1; }")};
+    CHECK(unselected.diagnostics.empty());
+
+    const auto selected{helpers::lower_uir("@cfg (ptr_bits != 1) { @compileError(\"always\"); }")};
+    REQUIRE(selected.diagnostics.size() == 1);
+    CHECK(selected.diagnostics[0].get_error() == sema::error::COMPILE_ERROR_REACHED);
+    CHECK(selected.diagnostics[0].get_message() == "always");
+}
+
+TEST_CASE("@cfgValue lowers to its selected expression") {
+    const auto lowered{helpers::lower_uir("const wide = @cfgValue(ptr_bits == 64);\n"
+                                          "const width = @cfgValue(ptr_bits == 1 => 1, _ => 64);")};
+    CHECK(lowered.diagnostics.empty());
+    const auto text{sema::uir::dump(lowered.uir)};
+    CHECK(text.contains("yield @bool_true"));
+    CHECK(text.contains("int_value 64"));
+    CHECK_FALSE(text.contains("int_value 1\n"));
+}
+
+TEST_CASE("Tests exist only when building tests") {
+    constexpr std::string_view source{"test \"t\" { const x = only_for_tests; }\n"
+                                      "@cfg (testing) { const only_for_tests = 1; }"};
+    const auto                 build{helpers::lower_uir(source)};
+    CHECK(build.diagnostics.empty());
+    CHECK(decl_names(build).empty());
+
+    const auto test{helpers::lower_uir(source, {}, true)};
+    CHECK(test.diagnostics.empty());
+    CHECK(decl_names(test) == std::vector<std::string>{"t", "only_for_tests"});
+}
+
+using helpers::run_cfg;
+
+TEST_CASE("cfg: a bad predicate inside an aggregate @cfg is reported") {
+    constexpr std::string_view src{R"(
+        const S = struct {
+            a: i32,
+            @cfg(os == .linx) { b: i32 }
+        };
+    )"};
+    CHECK(run_cfg(src).has_code(sema::error::CFG_UNKNOWN_ENUM_MEMBER));
+}
+
+using helpers::run_cfg;
+
+TEST_CASE("cfg: @cfg is evaluated inside an if block") {
+    constexpr std::string_view src{R"(
+        pub const f = fn(): i32 {
+            if (true) {
+                @cfg(ptr_bits >= 8) { @compileError("reached in if"); }
+            }
+            return 0;
+        };
+    )"};
+    const auto                 out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::COMPILE_ERROR_REACHED));
+    CHECK(out.any_message_contains("reached in if"));
+}
+
+TEST_CASE("cfg: @cfg is evaluated inside a match arm") {
+    constexpr std::string_view src{R"(
+        pub const f = fn(x: i32): i32 {
+            match (x) {
+                _ => {
+                    @cfg(ptr_bits >= 8) { @compileError("reached in match"); }
+                }
+            }
+            return 0;
+        };
+    )"};
+    CHECK(run_cfg(src).any_message_contains("reached in match"));
+}
+
+TEST_CASE("cfg: @cfg is evaluated inside a loop body") {
+    constexpr std::string_view src{R"(
+        pub const f = fn(): i32 {
+            while (true) {
+                @cfg(ptr_bits >= 8) { @compileError("reached in loop"); }
+            }
+            return 0;
+        };
+    )"};
+    CHECK(run_cfg(src).any_message_contains("reached in loop"));
+}
+
+TEST_CASE("cfg: a nested @cfg splices its selected arm and prunes the rest") {
+    constexpr std::string_view src{R"(
+        pub const f = fn(): i32 {
+            if (true) {
+                @cfg(ptr_bits >= 8) { let fine = 1; }
+                else                { @compileError("pruned nested arm"); }
+            }
+            return 0;
+        };
+    )"};
+    CHECK(run_cfg(src).codes.empty());
+}
+
+using helpers::run_cfg;
+
+TEST_CASE("cfg: @cfgValue predicate form is a bool constant") {
+    constexpr std::string_view src{R"(
+        const IS_64 = @cfgValue(ptr_bits == 64);
+        @cfg(IS_64)  { const wide = 1; }
+        else         { const narrow = 1; }
+    )"};
+    CHECK(run_cfg(src).codes.empty());
+}
+
+TEST_CASE("cfg: @cfgValue constants may reference each other acyclically") {
+    constexpr std::string_view src{R"(
+        const A = @cfgValue(ptr_bits >= 32);
+        const B = @cfgValue(A);
+        const C = @cfgValue(A and B);
+        @cfg(C) { const ok = 1; } else { const no = 1; }
+    )"};
+    CHECK(run_cfg(src).codes.empty());
+}
+
+TEST_CASE("cfg: a @cfgValue cycle is a hard error") {
+    constexpr std::string_view src{R"(
+        const A = @cfgValue(B);
+        const B = @cfgValue(A);
+        @cfg(A) { const x = 1; } else { const y = 1; }
+    )"};
+    CHECK(run_cfg(src).has_code(sema::error::CFG_VALUE_CYCLE));
+}
+
+TEST_CASE("cfg: strings are not accepted in predicate comparisons") {
+    constexpr std::string_view src{R"( @cfg(os == "linux") { let x = 1; } else { let y = 1; } )"};
+    const auto                 out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK(out.any_message_contains("not strings"));
+}
+
+TEST_CASE("cfg: an unknown enum member is rejected with a suggestion") {
+    constexpr std::string_view src{R"( @cfg(os == .linx) { let x = 1; } else { let y = 1; } )"};
+    const auto                 out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::CFG_UNKNOWN_ENUM_MEMBER));
+    CHECK(out.any_message_contains("did you mean '.linux'"));
+}
+
+TEST_CASE("cfg: comparing an atom to an integer is a type error") {
+    constexpr std::string_view src{R"( @cfg(os == 3) { let x = 1; } else { let y = 1; } )"};
+    const auto                 out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK(out.any_message_contains("cannot be compared with an integer"));
+}
+
+TEST_CASE("cfg: ordered comparison on an enum atom is rejected") {
+    constexpr std::string_view src{R"( @cfg(os < .linux) { let x = 1; } else { let y = 1; } )"};
+    CHECK(run_cfg(src).has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+}
+
+TEST_CASE("cfg: an unknown atom names the valid set") {
+    constexpr std::string_view src{
+        R"( @cfg(platform == .linux) { let x = 1; } else { let y = 1; } )"};
+    const auto out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::CFG_UNKNOWN_ATOM));
+    CHECK(out.any_message_contains("os, arch, abi, family, endian, ptr_bits"));
+}
+
+TEST_CASE("cfg: a predicate can only reach into a module it imports") {
+    constexpr std::string_view src{R"( @cfg(sys.is_windows) { let x = 1; } else { let y = 1; } )"};
+    const auto                 out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::CFG_ILLEGAL_CFG_VALUE_REFERENCE));
+    CHECK(out.any_message_contains("'sys' in 'sys.is_windows' isn't a module import"));
+}
+
+TEST_CASE("cfg: another module's @cfgValue constant must be public") {
+    const auto out{
+        run_cfg(R"(
+        import "sys.gh" as sys;
+        @cfg(sys.WIDE) { let x = 1; }
+    )",
+                {helpers::mock_file{"sys.gh", "const WIDE = @cfgValue(ptr_bits >= 32);"}})};
+    CHECK(out.has_code(sema::error::CFG_ILLEGAL_CFG_VALUE_REFERENCE));
+    CHECK(out.any_message_contains("'sys.WIDE' isn't a public `@cfgValue` constant"));
+}
+
+TEST_CASE("cfg: past the first module, a predicate only follows public imports") {
+    const auto out{
+        run_cfg(R"(
+        import "outer.gh" as outer;
+        @cfg(outer.inner.WIDE) { let x = 1; }
+    )",
+                {
+                    helpers::mock_file{"outer.gh", R"(import "inner.gh" as inner;)"},
+                    helpers::mock_file{"inner.gh", "pub const WIDE = @cfgValue(ptr_bits >= 32);"},
+                })};
+    CHECK(out.has_code(sema::error::CFG_ILLEGAL_CFG_VALUE_REFERENCE));
+    CHECK(out.any_message_contains("'inner' in 'outer.inner.WIDE' isn't a public module import"));
+}
+
+TEST_CASE("cfg: @cfgValue constants that depend on each other across modules are a cycle") {
+    const auto out{run_cfg(R"(
+        import "a.gh" as a;
+        @cfg(a.X) { let x = 1; }
+    )",
+                           {
+                               helpers::mock_file{"a.gh", R"(
+                                   import "b.gh" as b;
+                                   pub const X = @cfgValue(b.Y);
+                               )"},
+                               helpers::mock_file{"b.gh", R"(
+                                   import "a.gh" as a;
+                                   pub const Y = @cfgValue(a.X);
+                               )"},
+                           })};
+    CHECK(out.has_code(sema::error::CFG_VALUE_CYCLE));
+}
+
+TEST_CASE("cfg: @cfgValue guard form requires a fallback") {
+    constexpr std::string_view src{R"(
+        const BAD = @cfgValue(ptr_bits == 64 => 8, ptr_bits == 32 => 4);
+        @cfg(ptr_bits == 64) { let x = 1; } else { let y = 1; }
+    )"};
+    CHECK(run_cfg(src).has_code(sema::error::CFG_VALUE_MISSING_FALLBACK));
+}
+
+TEST_CASE("cfg: a taken @cfgValue guard may diverge via @compileError") {
+    constexpr std::string_view src{R"(
+        const SYS = @cfgValue(
+            ptr_bits == 64 => 1,
+            _              => @compileError("unsupported pointer width"),
+        );
+        @cfg(ptr_bits == 64) { let x = 1; } else { let y = 1; }
+    )"};
+    // ptr_bits is 64 on every host I can test on
+    CHECK(run_cfg(src).codes.empty());
+}
+
+TEST_CASE("cfg: @compileError in a selected arm fires eagerly") {
+    constexpr std::string_view src{R"(
+        @cfg(ptr_bits >= 8) { @compileError("this target is not supported"); }
+        else                { let unused = 1; }
+    )"};
+    const auto                 out{run_cfg(src)};
+    CHECK(out.has_code(sema::error::COMPILE_ERROR_REACHED));
+    CHECK(out.any_message_contains("this target is not supported"));
+}
+
+TEST_CASE("cfg: @compileError in a pruned arm does nothing") {
+    constexpr std::string_view src{R"(
+        @cfg(ptr_bits >= 8) { let fine = 1; }
+        else                { @compileError("never reached"); }
+    )"};
+    CHECK(run_cfg(src).codes.empty());
+}
+
+TEST_CASE("cfg: @compileError needs a comptime-known message") {
+    constexpr std::string_view src{R"(
+        @cfg(ptr_bits >= 8) { @compileError(some_runtime_value); }
+        else                { let unused = 1; }
+    )"};
+    CHECK(run_cfg(src).has_code(sema::error::COMPILE_ERROR_NON_CONSTANT_MESSAGE));
+}
+
+} // namespace ghoti::tests

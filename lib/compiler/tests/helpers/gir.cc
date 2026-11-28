@@ -8,13 +8,13 @@
 
 #include "compiler/gir/dumper.hh"
 #include "compiler/gir/module.hh"
+#include "helpers/analysis.hh"
 #include "helpers/sema.hh"
-#include "helpers/uir_sema.hh"
 
 namespace ghoti::tests::helpers {
 
 auto program_gir(helpers::sema_test_context& ctx) -> gir::module_t& {
-    const auto& sema_ctx{ctx.analyzer.get_ctx()};
+    const auto& sema_ctx{ctx.sema_ctx};
     ctx.program.emplace(run_uir_sema_files(*ctx.loader,
                                            ctx.root_path,
                                            {.target_opts    = sema_ctx.target_opts,

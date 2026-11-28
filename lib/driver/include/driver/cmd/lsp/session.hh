@@ -12,14 +12,14 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
-#include "compiler/sema/analyzer.hh"
+#include "compiler/sema/context.hh"
 
 namespace ghoti::lsp {
 
 // One full parse+sema pass over an overlay-backed module graph rooted at an entry file.
 // Lenient: keep running sema over whatever parsed even with an unrelated syntax error
 //
-// Must be heap allocated since `analyzer` holds a reference to `manager`
+// Must be heap allocated since `ctx` holds a reference to `manager`
 // that is only valid as long as this object's address never changes.
 class analysis_session {
   public:
@@ -35,7 +35,7 @@ class analysis_session {
         -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic>;
 
     MAKE_DEDUCING_GETTER(manager);
-    MAKE_DEDUCING_GETTER(analyzer);
+    MAKE_DEDUCING_GETTER(ctx);
 
   private:
     // UIR Sema's analysis, recording names and types into each module's LSP tables
@@ -43,7 +43,7 @@ class analysis_session {
 
   private:
     mod::module_manager manager_;
-    sema::analyzer      analyzer_;
+    sema::context       ctx_;
 };
 
 } // namespace ghoti::lsp

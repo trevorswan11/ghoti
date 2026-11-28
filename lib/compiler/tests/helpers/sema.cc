@@ -39,7 +39,7 @@ sema_test_context::sema_test_context(const std::vector<mock_file>&  imports,
                                      std::ostream&                  error_stream,
                                      stdx::option<std::string_view> target_triple)
     : loader{stdx::make_box<mod::memory_loader>()}, manager{*loader},
-      analyzer{manager,
+      sema_ctx{manager,
                error_stream,
                false,
                codegen::target_options{.triple_str = target_triple.transform(

@@ -1,0 +1,1124 @@
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <gsl/util>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/gir/instruction.hh"
+#include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
+
+namespace ghoti::sema::analysis {
+
+namespace {
+
+using gir::instruction_kind;
+
+// A range's bounds as its record lists them
+struct range_bounds {
+    stdx::option<ref> lo;
+    stdx::option<ref> hi;
+    bool              inclusive;
+};
+
+[[nodiscard]] auto bounds_of(const module_t& m, inst_id range) -> range_bounds {
+    record_reader rec{m, m.data_of(range).pl.extra};
+    const auto    lo{rec.ref_field()};
+    const auto    hi{rec.ref_field()};
+    return {.lo = lo, .hi = hi, .inclusive = (rec.u32_field() & flags::INCLUSIVE) != 0};
+}
+
+} // namespace
+
+auto analyzer::analyze_range(inst_id inst) -> result<operand> {
+    // The `for` that iterates a range reads its bounds itself
+    auto rec{record(inst)};
+    rec.skip_ref().skip_ref();
+    if ((rec.u32_field() & flags::FOR_RANGE) != 0) { return void_value(); }
+
+    // Anywhere else a range is the array of the values it takes, typed by where it is used
+    return anon_init{inst};
+}
+
+auto analyzer::check_range_bounds(const range_operands& r, const source& src) -> result<void> {
+    for (const auto& bound : {r.lo, r.hi}) {
+        if (!bound) { continue; }
+        if (const auto known{comptime_value(*bound)}; known && comp_.constants().is_type(*known)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_USED_AS_VALUE,
+                                "A range bound must be a value, not a type");
+        }
+        auto& type{type_of(*bound)};
+        if (type.is_poison()) { return stdx::err{stop::POISON}; }
+        if (!is_int_like(type)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("A range's bounds must be integers; found '{}'",
+                                            comp_.ctx().type_display_name(type)));
+        }
+    }
+
+    return {};
+}
+
+auto analyzer::range_value(inst_id inst, stdx::option<sema::type&> elem, const source& src)
+    -> result<operand> {
+    const auto bounds{bounds_of(mod(), inst)};
+    if (!bounds.lo || !bounds.hi) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_OPEN_RANGE,
+                            "An open-ended range is only valid inside a subscript (`x[lo..]`, "
+                            "`x[..hi]`, `x[..]`) or a `for` loop paired with an array or slice");
+    }
+
+    // Both bounds are known at compile time
+    auto&      pool{comp_.constants()};
+    const auto bound{[&](ref r) -> result<operand> {
+        const auto value{[&] {
+            const auto scope{comptime_scope()};
+            return resolve_value(r, src);
+        }()};
+        if (!value && value.error() != stop::RUNTIME) { return stdx::err{value.error()}; }
+        if (value && comptime_value(*value) && pool.is_type(*comptime_value(*value))) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_USED_AS_VALUE,
+                                "A range bound must be a value, not a type");
+        }
+        if (!value || !comptime_value(*value) || !int_of(pool.value_at(*comptime_value(*value)))) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_OPEN_RANGE,
+                                "A range used as a value needs bounds known at compile time; only "
+                                "a `for` loop or a subscript takes runtime bounds");
+        }
+
+        return *value;
+    }};
+    const auto lo{TRY(bound(*bounds.lo))};
+    const auto hi{TRY(bound(*bounds.hi))};
+    const auto first{*int_of(pool.value_at(*comptime_value(lo)))};
+    const auto last{*int_of(pool.value_at(*comptime_value(hi)))};
+
+    // The element type is the one asked for, else a typed bound's, else an untyped one's default
+    auto& element{[&]() -> sema::type& {
+        if (elem) { return *elem; }
+        for (const auto& b : {lo, hi}) {
+            if (!sema::is_comptime_numeric(type_of(b).get_kind())) { return type_of(b); }
+        }
+
+        const bool negative{first.is_negative() || last.is_negative()};
+        return builtin(negative ? sema::type_kind::ISIZE : sema::type_kind::USIZE);
+    }()};
+
+    // A range whose start is past its end counts down
+    const bool                           down{first > last};
+    const big_int                        one{u128{1}};
+    std::vector<stdx::option<ip::index>> values;
+    for (auto at{first}; down ? (bounds.inclusive ? at >= last : at > last)
+                              : (bounds.inclusive ? at <= last : at < last);
+         at = down ? at - one : at + one) {
+        const auto untyped{intern_int(pool, at, builtin(sema::type_kind::COMPTIME_INT))};
+        const auto typed{
+            TRY(coerce_to(operand{untyped}, element, src, {.what = use_site::kind::STORE}))};
+        values.emplace_back(*comptime_value(typed));
+    }
+
+    auto& array{comp_.ctx().get_array(sema::types::mut::CONSTANT, false, values.size(), element)};
+    return operand{pool.intern(ip::aggregate_value{std::move(values)}, array)};
+}
+
+auto analyzer::analyze_bind(inst_id inst) -> result<operand> {
+    // What a construct binds is set before its body runs
+    if (const auto found{values_.find(inst)}; found != values_.end()) { return found->second; }
+    return comp_.unsupported(u_, src_of(inst), "a binding outside its construct");
+}
+
+auto analyzer::usize_bound(ref r, const source& src) -> result<gir::value> {
+    const auto value{TRY(resolve_value(r, src))};
+    const auto coerced{TRY(
+        coerce_to(value, builtin(sema::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
+    return as_runtime(coerced, src);
+}
+
+auto analyzer::comptime_slice(ref               object_ref,
+                              stdx::option<ref> lo_ref,
+                              stdx::option<ref> hi_ref,
+                              bool              inclusive,
+                              const source&     src) -> result<operand> {
+    auto& pool{comp_.constants()};
+    auto& ctx{comp_.ctx()};
+
+    const auto bound{[&](stdx::option<ref> r, usize fallback) -> result<usize> {
+        if (!r) { return fallback; }
+        const auto value{TRY(resolve_value(*r, src))};
+        const auto typed{TRY(coerce_to(
+            value, builtin(sema::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
+        const auto number{int_of(pool.value_at(TRY(require_comptime(typed, src))))};
+        const auto small{number ? number->to_u128() : stdx::none};
+        return small ? static_cast<usize>(*small) : usize{0};
+    }};
+    const auto range{[&](usize length) -> result<std::pair<usize, usize>> {
+        const auto lo{TRY(bound(lo_ref, 0))};
+        auto       hi{TRY(bound(hi_ref, length))};
+        if (hi_ref && inclusive) { ++hi; }
+        if (lo > hi || hi > length) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("slice range {}..{} is out of bounds for length {}", lo, hi, length));
+        }
+
+        return std::pair{lo, hi};
+    }};
+
+    // A runtime body's storage, folded again here, stays at runtime
+    const auto object_inst{as_inst(object_ref)};
+    const auto analyzed{object_inst ? values_.find(*object_inst) : values_.end()};
+    if (gir_fn_ && analyzed != values_.end() &&
+        (analyzed->second.is<place>() || analyzed->second.is<global_ref>() ||
+         analyzed->second.is<slot_value>())) {
+        return comp_.needs_runtime(u_, src);
+    }
+
+    // A slice of comptime memory views it, so writes through the slice reach the memory
+    if (const auto view{view_of(TRY(resolve(object_ref, src)))}) {
+        const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
+        return operand{memory_slice(*view, lo, hi)};
+    }
+
+    const auto object{TRY(resolve_value(object_ref, src))};
+    auto       known{comptime_referent(object)};
+    if (!known) { known = comptime_value(object); }
+    if (!known) {
+        if (gir_fn_) { return comp_.needs_runtime(u_, src); }
+        return comp_.unsupported(u_, src, "slicing a value unknown at compile time");
+    }
+
+    // Reading the object's parts before interning, which may move what the pool holds
+    auto&       type{pool.value_at(*known).type.value_or(builtin(sema::type_kind::VOID_))};
+    const auto& data{pool.value_at(*known).data};
+    stdx::option<std::string>            text;
+    std::vector<stdx::option<ip::index>> elements;
+    if (const auto s{data.as_opt<std::string>()}) {
+        text = *s;
+    } else if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
+        elements = agg->elements;
+    } else {
+        return comp_.unsupported(u_, src, "slicing this value at compile time");
+    }
+
+    const auto elem{[&] -> stdx::option<sema::type&> {
+        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+            return arr->underlying;
+        }
+        if (const auto s{type.get_data().as_opt<sema::types::slice>()}) { return s->underlying; }
+        return stdx::none;
+    }()};
+    if (!elem) { return unsliceable(type, src); }
+
+    // A copy of mutable elements would miss writes through the slice
+    if (!type.is_constant()) {
+        if (gir_fn_) { return comp_.needs_runtime(u_, src); }
+        return comp_.unsupported(u_, src, "a compile-time slice of mutable elements");
+    }
+
+    const auto length{text ? text->size() : elements.size()};
+    const auto [lo, hi]{TRY(range(length))};
+
+    auto& slice_type{ctx.get_slice(sema::types::mut::CONSTANT, false, *elem)};
+    if (text) { return operand{pool.intern(text->substr(lo, hi - lo), slice_type)}; }
+    return operand{pool.intern(ip::aggregate_value{std::vector<stdx::option<ip::index>>{
+                                   elements.begin() + static_cast<std::ptrdiff_t>(lo),
+                                   elements.begin() + static_cast<std::ptrdiff_t>(hi)}},
+                               slice_type)};
+}
+
+auto analyzer::indexed_pack_name(const source& src) const -> std::string_view {
+    // The pack's name, which the diagnostics spell, is the indexed expression's
+    const auto node{src.as_opt<ast::node_id>()};
+    const auto index{node ? u_.source->ast.get_as_opt<ast::index_expr>(*node) : stdx::none};
+    const auto ident{index ? u_.source->ast.get_as_opt<ast::identifier_expr>(index->array)
+                           : stdx::none};
+    return ident ? std::string_view{ident->name} : std::string_view{"pack"};
+}
+
+auto analyzer::pack_slice(pack_ref          pack,
+                          stdx::option<ref> lo_ref,
+                          stdx::option<ref> hi_ref,
+                          bool              inclusive,
+                          const source&     src) -> result<operand> {
+    const auto name{indexed_pack_name(src)};
+    const auto len{static_cast<i128>(packs_[pack.index].size())};
+    const auto bound{[&](stdx::option<ref> at, i128 fallback) -> result<i128> {
+        if (!at) { return fallback; }
+        const auto value{[&]() -> result<operand> {
+            const auto scope{comptime_scope()};
+            return resolve_value(*at, src);
+        }()};
+        if (!value && value.error() != stop::RUNTIME) { return stdx::err{value.error()}; }
+        const auto known{value ? comptime_value(*value) : stdx::none};
+        const auto exact{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+        const auto small{exact ? exact->to_i128() : stdx::none};
+        if (!small) {
+            return comp_.report(
+                u_,
+                as_inst(*at).transform([&](inst_id i) { return src_of(i); }).value_or(src),
+                sema::error::PACK_INDEX_NOT_CONST,
+                fmt::format("'{}[lo..hi]' requires compile-time constant bounds", name));
+        }
+
+        return *small;
+    }};
+
+    const auto lo{TRY(bound(lo_ref, 0))};
+    const auto hi{TRY(bound(hi_ref, len)) + (inclusive && hi_ref ? 1 : 0)};
+    if (lo < 0 || hi > len || lo > hi) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::PACK_INDEX_OUT_OF_RANGE,
+                            fmt::format("pack slice {}..{} out of range for '{}' (len {})",
+                                        static_cast<i64>(lo),
+                                        static_cast<i64>(hi),
+                                        name,
+                                        static_cast<i64>(len)));
+    }
+
+    const auto&          elements{packs_[pack.index]};
+    std::vector<operand> picked{elements.begin() + static_cast<std::ptrdiff_t>(lo),
+                                elements.begin() + static_cast<std::ptrdiff_t>(hi)};
+    packs_.emplace_back(std::move(picked));
+    return operand{pack_ref{.index = static_cast<u32>(packs_.size() - 1)}};
+}
+
+auto analyzer::unsliceable(sema::type& type, const source& src) -> result<operand> {
+    const auto name{comp_.ctx().type_display_name(type)};
+    if (type.get_kind() == sema::type_kind::VECTOR) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("A vector can't be sliced; convert '{}' to an array first", name));
+    }
+
+    return comp_.report(
+        u_,
+        src,
+        sema::error::TYPE_MISMATCH,
+        fmt::format("Can only index slices, arrays, and pointers; found '{}'", name));
+}
+
+auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  object_ref{*rec.ref_field()};
+    const auto  lo_ref{rec.ref_field()};
+    const auto  hi_ref{rec.ref_field()};
+    const bool  inclusive{(rec.u32_field() & flags::INCLUSIVE) != 0};
+
+    // A pack's slice is the pack of the elements its compile-time bounds select
+    const auto object{TRY(resolve(object_ref, src))};
+    if (const auto pack{object.as_opt<pack_ref>()}) {
+        return pack_slice(*pack, lo_ref, hi_ref, inclusive, src);
+    }
+
+    // Only a loop or a range value counts down, a subscript never does
+    if (lo_ref && hi_ref) {
+        const auto known_bound{[&](ref r) -> result<stdx::option<big_int>> {
+            const auto value{comptime_value(TRY(resolve_value(r, src)))};
+            if (!value || comp_.constants().is_type(*value)) { return stdx::option<big_int>{}; }
+            return int_of(comp_.constants().value_at(*value));
+        }};
+        const auto lo{TRY(known_bound(*lo_ref))};
+        const auto hi{TRY(known_bound(*hi_ref))};
+        if (lo && hi && *lo > (inclusive ? *hi + big_int{i128{1}} : *hi)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_OPEN_RANGE,
+                                fmt::format("A subscript range cannot count down ({} to {}); only "
+                                            "`for` loops and range values may",
+                                            lo->to_string(),
+                                            hi->to_string()));
+        }
+    }
+
+    if (is_comptime()) { return comptime_slice(object_ref, lo_ref, hi_ref, inclusive, src); }
+
+    auto&      ctx{comp_.ctx()};
+    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto lo{lo_ref ? TRY(usize_bound(*lo_ref, src)) : usize_constant(0)};
+
+    auto base{TRY(address_of(object_ref, src))};
+    if (const auto r{base.pointee->get_data().as_opt<sema::types::reference>()}) {
+        base = place{.address    = gir::value{load(base).data, r->underlying},
+                     .pointee    = &r->underlying,
+                     .is_mutable = false};
+    }
+
+    auto&      source_type{*base.pointee};
+    const auto elem{[&] -> stdx::option<sema::type&> {
+        if (const auto arr{source_type.get_data().as_opt<sema::types::array>()}) {
+            return arr->underlying;
+        }
+
+        if (const auto s{source_type.get_data().as_opt<sema::types::slice>()}) {
+            return s->underlying;
+        }
+
+        if (const auto p{source_type.get_data().as_opt<sema::types::pointer>()}) {
+            return p->underlying;
+        }
+
+        return stdx::none;
+    }()};
+    if (!elem) { return unsliceable(source_type, src); }
+    const bool from_pointer{source_type.get_kind() == sema::type_kind::POINTER};
+    if (from_pointer && (!hi_ref || !lo_ref)) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_OPEN_RANGE,
+                            "An open-ended range needs a known length; index a pointer with an "
+                            "explicit `lo..hi` range instead");
+    }
+    const auto mut{source_type.is_constant() ? sema::types::mut::CONSTANT
+                                             : sema::types::mut::MUTABLE};
+    auto&      result_type{ctx.get_slice(mut, false, *elem)};
+    auto&      ptr_type{ctx.get_pointer(mut, *elem)};
+
+    gir::value base_ptr;
+    gir::value length;
+    if (from_pointer) {
+        // A pointer has no length, so only its bounds' order is checked
+        base_ptr = load(base);
+        TRY(check_not_null(base_ptr, src));
+    } else if (const auto arr{source_type.get_data().as_opt<sema::types::array>()}) {
+        base_ptr = gir::value{
+            builder_.emit_get_element_ptr(base.address, {usize_constant(0)}, ptr_type), ptr_type};
+        length = usize_constant(arr->len);
+    } else {
+        const auto ptr_slot{builder_.emit_get_element_ptr(
+            base.address, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
+        base_ptr =
+            gir::value{builder_.emit_load(gir::value{ptr_slot, ptr_type}, ptr_type), ptr_type};
+        const auto len_slot{builder_.emit_get_element_ptr(
+            base.address, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
+        length = gir::value{builder_.emit_load(gir::value{len_slot, usize_type}, usize_type),
+                            usize_type};
+    }
+
+    // A constant end past a known length fails on every run, so it is reported now
+    const auto known_length{[&] -> stdx::option<u64> {
+        if (const auto arr{source_type.get_data().as_opt<sema::types::array>()}) {
+            return arr->len;
+        }
+        const auto sliced{as_inst(object_ref)};
+        const auto found{sliced ? known_slice_lengths_.find(*sliced) : known_slice_lengths_.end()};
+        if (found == known_slice_lengths_.end()) { return stdx::none; }
+        return found->second;
+    }()};
+    if (known_length && hi_ref) {
+        const auto known{TRY(speculated_value(*hi_ref, src))};
+        const auto end{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+        const auto small{end ? end->to_u128() : stdx::none};
+        if (small && *small + (inclusive ? 1U : 0U) > *known_length) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::SLICE_OUT_OF_BOUNDS,
+                                fmt::format("Slice end {} is out of bounds for a length of {}",
+                                            static_cast<u64>(*small + (inclusive ? 1U : 0U)),
+                                            *known_length));
+        }
+    }
+
+    auto hi{hi_ref ? TRY(usize_bound(*hi_ref, src)) : length};
+
+    // Constant bounds give the slice a constant length, which a range copy checks statically
+    const auto constant_of{[&](const gir::value& v) -> stdx::option<u64> {
+        if (!v.is_constant()) { return stdx::none; }
+        const auto n{int_of(comp_.constants().value_at(v.constant_index()))};
+        const auto small{n ? n->to_u128() : stdx::none};
+        if (!small) { return stdx::none; }
+        return static_cast<u64>(*small);
+    }};
+    const auto known_lo{constant_of(lo)};
+    const auto known_hi{
+        constant_of(hi).transform([&](u64 h) { return h + (inclusive ? 1U : 0U); })};
+    if (hi_ref && inclusive) {
+        hi = gir::value{
+            builder_.emit_binary(instruction_kind::ADD, hi, usize_constant(1), usize_type),
+            usize_type};
+    }
+
+    if (runtime_safety() && from_pointer) {
+        const auto lo_le_hi{builder_.emit_binary(instruction_kind::LE, lo, hi, bool_type)};
+        TRY(guard(gir::value{lo_le_hi, bool_type}, "slice range out of bounds", src));
+    } else if (runtime_safety()) {
+        const auto lo_le_hi{builder_.emit_binary(instruction_kind::LE, lo, hi, bool_type)};
+        const auto hi_le_len{builder_.emit_binary(instruction_kind::LE, hi, length, bool_type)};
+        const auto in_bounds{builder_.emit_binary(instruction_kind::AND,
+                                                  gir::value{lo_le_hi, bool_type},
+                                                  gir::value{hi_le_len, bool_type},
+                                                  bool_type)};
+        TRY(guard(gir::value{in_bounds, bool_type}, "slice range out of bounds", src));
+    }
+
+    const auto new_ptr{builder_.emit_get_element_ptr(base_ptr, {lo}, ptr_type)};
+    const bool known{known_lo && known_hi && *known_lo <= *known_hi};
+    if (known) { known_slice_lengths_.insert_or_assign(inst, *known_hi - *known_lo); }
+    const auto new_len{
+        known ? usize_constant(*known_hi - *known_lo)
+              : gir::value{builder_.emit_binary(instruction_kind::SUB, hi, lo, usize_type),
+                           usize_type}};
+    const auto slot{builder_.emit_alloca(result_type)};
+    const auto ptr_field{builder_.emit_get_element_ptr(
+        gir::value{slot, result_type}, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
+    builder_.emit_store(gir::value{ptr_field, ptr_type}, gir::value{new_ptr, ptr_type})
+        .is_initializer = true;
+    const auto len_field{builder_.emit_get_element_ptr(
+        gir::value{slot, result_type}, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
+    builder_.emit_store(gir::value{len_field, usize_type}, new_len).is_initializer = true;
+    return gir::value{builder_.emit_load(gir::value{slot, result_type}, result_type), result_type};
+}
+
+auto analyzer::known_range(const range_operands& r, bool inclusive) -> stdx::option<value_range> {
+    const auto known{[&](const stdx::option<operand>& bound) -> stdx::option<big_int> {
+        const auto index{bound ? comptime_value(*bound) : stdx::none};
+        return index ? int_of(comp_.constants().value_at(*index)) : stdx::none;
+    }};
+    const auto start{r.lo ? known(r.lo) : stdx::option<big_int>{big_int{i128{0}}}};
+    const auto end{known(r.hi)};
+    if (!start || !end) { return stdx::none; }
+    // The last value is the end itself only for `..=`
+    const auto one{big_int{i128{1}}};
+    if (*start > *end) { return value_range{.lo = inclusive ? *end : *end + one, .hi = *start}; }
+    if (*start == *end) { return value_range{.lo = *start, .hi = *start}; }
+    return value_range{.lo = *start, .hi = inclusive ? *end : *end - one};
+}
+
+auto analyzer::counter_type(const range_operands& r) -> sema::type& {
+    auto& usize_type{builtin(sema::type_kind::USIZE)};
+
+    // A bare literal bound counts in the other bound's type
+    sema::type* elem{r.lo ? &type_of(*r.lo) : &usize_type};
+    if (r.lo && r.hi && r.lo_is_literal && sema::is_integer(type_of(*r.hi).get_kind())) {
+        elem = &type_of(*r.hi);
+    }
+
+    // Untyped bounds count in `usize`, or in `isize` once one is negative
+    if (elem->get_kind() == sema::type_kind::COMPTIME_INT &&
+        (!r.hi || type_of(*r.hi).get_kind() == sema::type_kind::COMPTIME_INT)) {
+        const auto negative{[&](const stdx::option<operand>& bound) {
+            const auto index{bound ? comptime_value(*bound) : stdx::none};
+            const auto value{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
+            return value && value->is_negative();
+        }};
+        elem = &builtin(negative(r.lo) || negative(r.hi) ? sema::type_kind::ISIZE
+                                                         : sema::type_kind::USIZE);
+    }
+
+    return comp_.ctx().default_concrete(*elem);
+}
+
+auto analyzer::run_for(inst_id                  inst,
+                       gsl::span<const ref>     iterables,
+                       const for_captures&      captures,
+                       gsl::span<const inst_id> body,
+                       gsl::span<const inst_id> else_body) -> result<operand> {
+    const auto& binds{captures.binds};
+    const auto& src{src_of(inst)};
+    auto&       pool{comp_.constants()};
+    auto        loop_rec{record(inst)};
+    loop_rec.skip_str();
+    const bool unrolled{(loop_rec.u32_field() & flags::UNROLL) != 0};
+
+    // Each iterable's values: a range counts from its start, a container lists its elements
+    struct source_values {
+        stdx::option<big_int>      start;
+        bool                       descending{false};
+        gsl::not_null<sema::type*> elem;
+        std::vector<operand>       elements;
+    };
+    std::vector<source_values> sources;
+    stdx::option<usize>        length;
+    const auto                 not_static{[&](std::string_view why) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::UNROLLED_LOOP_COUNT_NOT_STATIC,
+                            fmt::format("`unroll for`'s {}", why));
+    }};
+
+    // An unrolled loop's drivers all run the same number of times
+    const auto bound_by{[&](usize n) -> result<void> {
+        if (unrolled && length && *length != n) {
+            return not_static(fmt::format(
+                "driving iterables must all have the same length ({} vs {})", *length, n));
+        }
+        length = length ? std::min(*length, n) : n;
+        return {};
+    }};
+    const auto known_int{[&](const operand& op) -> result<big_int> {
+        if (unrolled && !comptime_value(op)) {
+            return not_static("range bounds must be compile-time constant");
+        }
+        return *int_of(pool.value_at(TRY(require_comptime(op, src))));
+    }};
+    const auto aliased{[&](usize at) {
+        const auto modifier{captures.modifiers[at]};
+        return binds[at] && (modifier.is_ref() || modifier.is_ptr());
+    }};
+    for (const auto iterable_ref : iterables) {
+        const auto at{sources.size()};
+        const auto iterable_inst{as_inst(iterable_ref)};
+        if (iterable_inst && mod().tag_of(*iterable_inst) == tag::range) {
+            const auto     bounds{bounds_of(mod(), *iterable_inst)};
+            range_operands r{};
+            if (bounds.lo) {
+                r.lo.emplace(TRY(resolve_value(*bounds.lo, src)));
+                const auto lo_inst{as_inst(*bounds.lo)};
+                r.lo_is_literal = lo_inst && mod().tag_of(*lo_inst) == tag::int_value;
+            }
+
+            if (bounds.hi) { r.hi.emplace(TRY(resolve_value(*bounds.hi, src))); }
+            TRY(check_range_bounds(r, src));
+            // An unrolled range between untyped bounds counts in their default type
+            const auto untyped{[&](const stdx::option<operand>& bound) {
+                return bound && type_of(*bound).get_kind() == sema::type_kind::COMPTIME_INT;
+            }};
+            auto& elem{unrolled && untyped(r.lo) && untyped(r.hi)
+                           ? comp_.ctx().default_concrete(builtin(sema::type_kind::COMPTIME_INT))
+                           : counter_type(r)};
+            if (aliased(at)) {
+                DISCARD(TRY(for_capture_type(src, at, captures.modifiers[at], elem, true, false)));
+            }
+
+            const auto    start{r.lo ? TRY(known_int(*r.lo)) : big_int{i128{0}}};
+            source_values values{
+                .start = start, .descending = false, .elem = &elem, .elements = {}};
+            if (r.hi) {
+                const auto end{TRY(known_int(*r.hi))};
+                values.descending = start > end;
+                auto span{values.descending ? start - end : end - start};
+                if (bounds.inclusive) { span = span + big_int{i128{1}}; }
+                TRY(bound_by(static_cast<usize>(*span.to_u128())));
+            } else if (unrolled && sources.empty()) {
+                return not_static("driving range must have a compile-time-known upper bound");
+            }
+
+            sources.emplace_back(std::move(values));
+            continue;
+        }
+
+        // A `&v` or `^v` capture reaches each element where it lives in compile-time memory
+        if (aliased(at)) {
+            const bool reads{iterable_inst && mod().tag_of(*iterable_inst) == tag::load};
+            const auto held{
+                TRY(resolve(reads ? mod().data_of(*iterable_inst).un.operand : iterable_ref, src))};
+            const auto view{view_of(held)};
+            const auto elem{view ? stdx::option<sema::type&>{*view->elem}
+                                 : element_type_of(type_of(held))};
+            if (!elem) { return comp_.unsupported(u_, src, "a comptime `for` over this value"); }
+            auto& alias{*TRY(for_capture_type(src,
+                                              at,
+                                              captures.modifiers[at],
+                                              *elem,
+                                              !view || !view->is_mutable,
+                                              type_of(held).is_poly()))};
+            if (!view) {
+                return comp_.unsupported(
+                    u_, src, "a compile-time `for` capture by reference of this value");
+            }
+
+            source_values values{
+                .start = stdx::none, .descending = false, .elem = &alias, .elements = {}};
+            for (u64 i{0}; i < view->len; ++i) {
+                auto element{view->array};
+                element.path.emplace_back<comptime_step>(
+                    {.index = static_cast<u32>(view->offset + i), .type = view->elem});
+                values.elements.emplace_back<operand>({memory_address(element, alias)});
+            }
+
+            TRY(bound_by(values.elements.size()));
+            sources.emplace_back(std::move(values));
+            continue;
+        }
+
+        const auto given{TRY(resolve_value(iterable_ref, src))};
+
+        // A pack lists the values it was bound to, which may be runtime ones
+        if (const auto pack{given.as_opt<pack_ref>()}) {
+            source_values values{.start      = stdx::none,
+                                 .descending = false,
+                                 .elem       = &builtin(sema::type_kind::VOID_),
+                                 .elements   = packs_[pack->index]};
+            TRY(bound_by(values.elements.size()));
+            sources.emplace_back(std::move(values));
+            continue;
+        }
+
+        // A global aggregate is its value here
+        const auto global{given.as_opt<global_const>()};
+        auto       known{global ? stdx::option<ip::index>{global->value} : comptime_value(given)};
+
+        // A container a runtime body built, such as a `[_]type{ ... }` literal, may still fold
+        if (!is_comptime() && !known) {
+            const auto folded{[&] {
+                const auto scope{comptime_scope()};
+                return reevaluate(iterable_ref, src);
+            }()};
+            if (folded) { known = comptime_value(*folded); }
+        }
+
+        if (!is_comptime() && !known) {
+            return not_static("iterable must be a parameter pack, a compile-time-known range, or "
+                              "a compile-time-known array/slice value");
+        }
+
+        const auto container{known ? *known : TRY(require_comptime(given, src))};
+        // Copied out, since interning the elements below may move the pool's entries
+        const auto& value{pool.value_at(container)};
+        const auto  agg{value.data.as_opt<ip::aggregate_value>().transform(
+            [](const ip::aggregate_value& a) { return a; })};
+        const auto  text{
+            value.data.as_opt<std::string>().transform([](const std::string& t) { return t; })};
+        const auto elem{value.type ? element_type_of(*value.type) : stdx::none};
+        if ((!agg && !text) || !elem) {
+            return comp_.unsupported(u_, src, "a comptime `for` over this value");
+        }
+
+        source_values values{
+            .start = stdx::none, .descending = false, .elem = elem.get(), .elements = {}};
+        if (text) {
+            for (const auto byte : *text) {
+                values.elements.emplace_back(operand{
+                    intern_int(pool, big_int{static_cast<u128>(static_cast<u8>(byte))}, *elem)});
+            }
+        } else {
+            for (const auto element : agg->elements) {
+                values.elements.emplace_back(
+                    operand{element.value_or(pool.intern(ip::undefined_value{}, *elem))});
+            }
+        }
+
+        TRY(bound_by(values.elements.size()));
+        sources.emplace_back(std::move(values));
+    }
+
+    if (!length) {
+        if (unrolled) {
+            return not_static("driving range must have a compile-time-known upper bound");
+        }
+        return comp_.unsupported(u_, src, "a comptime `for` with no end");
+    }
+
+    const auto owns{
+        [&](jump::kind k) { return jump_ && jump_->what == k && jump_->target == inst; }};
+    for (usize i{0}; i < *length; ++i) {
+        const auto limit{comp_.limits().unroll};
+        if (i == limit) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::UNROLLED_LOOP_LIMIT,
+                                fmt::format("A compile-time loop exceeded its unroll limit of {}; "
+                                            "raise it with `@setEvalUnrollLimit`",
+                                            limit));
+        }
+
+        for (usize s{0}; s < sources.size(); ++s) {
+            if (!binds[s]) { continue; }
+            const auto& source{sources[s]};
+            if (source.start) {
+                const auto step{big_int{static_cast<i128>(i)}};
+                const auto current{source.descending ? *source.start - step : *source.start + step};
+                values_.insert_or_assign(*binds[s], intern_int(pool, current, *source.elem));
+            } else {
+                values_.insert_or_assign(*binds[s], source.elements[i]);
+            }
+        }
+
+        DISCARD(TRY(analyze_body(body)));
+        if (owns(jump::kind::REPEAT)) {
+            jump_.reset();
+        } else if (owns(jump::kind::BREAK)) {
+            auto value{std::move(*jump_->value)};
+            jump_.reset();
+            return value;
+        } else if (jump_) {
+            return void_value();
+        }
+    }
+
+    return run_block(inst, else_body);
+}
+
+auto analyzer::for_capture_type(const source&      src,
+                                usize              at,
+                                ast::type_modifier modifier,
+                                sema::type&        elem,
+                                bool               is_const,
+                                bool               is_poly) -> result<gsl::not_null<sema::type*>> {
+    const auto node{src.as_opt<ast::node_id>()};
+    if (!node) { return comp_.unsupported(u_, src, "a `for` capture by reference"); }
+
+    // Only a named place, field, element or pointee has storage to alias
+    const auto& loop{u_.source->ast.get_as<ast::for_loop_expr>(*node)};
+    const auto  iterable{loop.iterables[at]};
+    const bool  named{iterable.is<ast::identifier_expr>() || iterable.is<ast::dot_expr>() ||
+                      iterable.is<ast::index_expr>() || iterable.is<ast::dereference_expr>()};
+    return alias_type(modifier,
+                      *comp_.ctx().pool.with_const(elem, false),
+                      {.is_const = is_const, .is_addressable = named, .is_poly = is_poly},
+                      "array or slice",
+                      loop.captures[at].payload);
+}
+
+auto analyzer::analyze_for(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    rec.skip_str();
+    const auto loop_flags{rec.u32_field()};
+    const auto iterables{rec.refs_field()};
+    const auto body{rec.body_field()};
+    const auto else_body{rec.body_field()};
+    const bool unrolled{(loop_flags & flags::UNROLL) != 0};
+
+    // The names the body binds, by the iterable each comes from
+    std::vector<stdx::option<inst_id>> binds(iterables.size());
+    std::vector<ast::type_modifier>    modifiers(iterables.size());
+    for (const auto i : body) {
+        if (mod().tag_of(i) != tag::bind) { continue; }
+        record_reader b{record(i)};
+
+        // `|_|` binds nothing
+        if (b.str_field() == "_") { continue; }
+        const auto               slot{b.u32_field()};
+        const ast::type_modifier modifier{u64{b.u32_field()}};
+        if (slot >= binds.size()) { continue; }
+        binds[slot]     = i;
+        modifiers[slot] = modifier;
+    }
+
+    // An unrolled loop runs its body once per element where it stands, at runtime too
+    if (is_comptime()) {
+        return run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
+    }
+    if (unrolled) {
+        const auto unrolled_guard{unrolling(inst)};
+        return run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
+    }
+
+    const auto branch{runtime_branch()};
+
+    // A `&v` or `^v` capture's type, checked against where its element lives
+    std::vector<stdx::option<sema::type&>> alias_types(iterables.size());
+    const auto                             check_alias{
+        [&](usize at, sema::type& elem, bool is_const, bool is_poly) -> result<void> {
+            const auto modifier{modifiers[at]};
+            if (!binds[at] || (!modifier.is_ref() && !modifier.is_ptr())) { return {}; }
+            alias_types[at].emplace(
+                *TRY(for_capture_type(src, at, modifier, elem, is_const, is_poly)));
+            return {};
+        }};
+
+    auto&                 usize_type{builtin(sema::type_kind::USIZE)};
+    auto&                 bool_type{builtin(sema::type_kind::BOOL)};
+    auto&                 pool{comp_.constants()};
+    std::vector<iterable> infos;
+
+    // An open range only counts alongside something that bounds the loop
+    const bool unbounded{std::ranges::all_of(iterables, [&](ref r) {
+        const auto inst{as_inst(r)};
+        return inst && mod().tag_of(*inst) == tag::range && !bounds_of(mod(), *inst).hi;
+    })};
+    if (unbounded) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_OPEN_RANGE,
+                            "An open-ended range loop needs an array or slice iterable to bound "
+                            "it, e.g. `for (arr, 0..) |v, i|`");
+    }
+
+    // Open ranges' known starts, and the length of an array they run alongside
+    std::vector<std::pair<usize, big_int>> open_starts;
+    stdx::option<usize>                    array_len;
+    for (const auto iterable_ref : iterables) {
+        const auto iterable_inst{as_inst(iterable_ref)};
+        if (iterable_inst && mod().tag_of(*iterable_inst) == tag::range) {
+            const auto     bounds{bounds_of(mod(), *iterable_inst)};
+            range_operands r{};
+            if (bounds.lo) {
+                r.lo.emplace(TRY(resolve_value(*bounds.lo, src)));
+                const auto lo_inst{as_inst(*bounds.lo)};
+                r.lo_is_literal = lo_inst && mod().tag_of(*lo_inst) == tag::int_value;
+            }
+
+            if (bounds.hi) { r.hi.emplace(TRY(resolve_value(*bounds.hi, src))); }
+            TRY(check_range_bounds(r, src));
+            auto& elem{counter_type(r)};
+            TRY(check_alias(infos.size(), elem, true, false));
+            const auto convert{[&](const operand& bound) -> result<gir::value> {
+                const auto coerced{
+                    TRY(coerce_to(bound, elem, src, {.what = use_site::kind::STORE}))};
+                return as_runtime(coerced, src);
+            }};
+            const auto start{r.lo ? TRY(convert(*r.lo)) : usize_constant(0)};
+            const auto end{r.hi ? TRY(convert(*r.hi)) : usize_constant(0)};
+            const auto slot{builder_.emit_alloca(elem)};
+            builder_.emit_store(slot, start);
+            if (!r.hi) {
+                const auto lo_index{r.lo ? comptime_value(*r.lo) : stdx::none};
+                const auto lo{lo_index ? int_of(pool.value_at(*lo_index))
+                                       : stdx::option<big_int>{big_int{i128{0}}}};
+                if (lo) { open_starts.emplace_back(infos.size(), *lo); }
+            }
+
+            stdx::option<gir::value> descending;
+            if (r.hi) {
+                descending.emplace(
+                    builder_.emit_binary(instruction_kind::GT, start, end, bool_type), bool_type);
+            }
+
+            infos.emplace_back<iterable>({
+                .is_range   = true,
+                .inclusive  = bounds.inclusive,
+                .open_upper = !r.hi,
+                .counter    = gir::value{slot, elem},
+                .elem       = &elem,
+                .end        = end,
+                .descending = descending,
+                .container  = {},
+                .is_slice   = false,
+                .values     = known_range(r, bounds.inclusive),
+            });
+            continue;
+        }
+
+        auto  container{TRY(address_of(iterable_ref, src))};
+        auto& container_type{binding_view(iterable_ref, *container.pointee)};
+        container.address = gir::value{container.address.data, container_type};
+        const auto index_slot{builder_.emit_alloca(usize_type)};
+        builder_.emit_store(index_slot, usize_constant(0));
+        auto& ctx{comp_.ctx()};
+        if (const auto arr{container_type.get_data().as_opt<sema::types::array>()}) {
+            array_len.emplace(arr->len);
+            infos.emplace_back<iterable>({
+                .is_range   = false,
+                .inclusive  = false,
+                .open_upper = false,
+                .counter    = gir::value{index_slot, usize_type},
+                .elem       = &element_view(ctx, arr->underlying, container_type.is_constant()),
+                .end        = usize_constant(arr->len),
+                .descending = stdx::none,
+                .container  = container.address,
+                .is_slice   = false,
+            });
+        } else if (const auto s{container_type.get_data().as_opt<sema::types::slice>()}) {
+            const auto len_slot{builder_.emit_get_element_ptr(
+                container.address, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
+            const auto len{builder_.emit_load(gir::value{len_slot, usize_type}, usize_type)};
+            infos.emplace_back<iterable>({
+                .is_range   = false,
+                .inclusive  = false,
+                .open_upper = false,
+                .counter    = gir::value{index_slot, usize_type},
+                .elem       = &element_view(ctx, s->underlying, container_type.is_constant()),
+                .end        = gir::value{len, usize_type},
+                .descending = stdx::none,
+                .container  = container.address,
+                .is_slice   = true,
+            });
+        } else {
+            if (container_type.is_poison()) { return stdx::err{stop::POISON}; }
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("A `for` iterates over ranges, arrays and slices, not "
+                                            "a '{}'",
+                                            ctx.type_display_name(container_type)));
+        }
+
+        auto& elem{*infos.back().elem};
+        TRY(check_alias(infos.size() - 1, elem, elem.is_constant(), container_type.is_poly()));
+    }
+
+    // An open range alongside an array takes no more values than the array has
+    if (array_len && *array_len > 0) {
+        for (const auto& [at, lo] : open_starts) {
+            infos[at].values =
+                value_range{.lo = lo, .hi = lo + big_int{static_cast<i128>(*array_len - 1)}};
+        }
+    }
+
+    const auto cond_seg{new_segment()};
+    const auto body_seg{new_segment()};
+    const auto step_seg{new_segment()};
+    const auto else_seg{else_body.empty() ? stdx::none
+                                          : stdx::option<gir::segment_id>{new_segment()}};
+    const auto exit{new_segment()};
+    emit_goto(cond_seg);
+    targets_.emplace_back<target>({.inst = inst, .exit = exit, .repeat = step_seg, .arrivals = {}});
+    const auto pop{gsl::finally([this] { targets_.pop_back(); })};
+
+    // Each iterable with an end of its own has to stay within it
+    switch_to(cond_seg);
+    stdx::option<gir::value> cond;
+    for (const auto& info : infos) {
+        if (info.is_range && (info.open_upper || info.inclusive)) { continue; }
+        const auto current{builder_.emit_load(info.counter, *info.counter.type)};
+        const auto within{
+            builder_.emit_binary(info.is_range ? instruction_kind::NE : instruction_kind::LT,
+                                 gir::value{current, *info.counter.type},
+                                 info.end,
+                                 bool_type)};
+        cond = cond ? gir::value{builder_.emit_binary(instruction_kind::AND,
+                                                      *cond,
+                                                      gir::value{within, bool_type},
+                                                      bool_type),
+                                 bool_type}
+                    : gir::value{within, bool_type};
+    }
+
+    const auto done{else_seg.value_or(exit)};
+    builder_.emit_cond_goto(
+        cond.value_or(constant(pool.intern(true, bool_type), bool_type)), body_seg, done);
+
+    switch_to(body_seg);
+    for (usize i{0}; i < infos.size(); ++i) {
+        if (!binds[i]) { continue; }
+        const auto& info{infos[i]};
+        auto&       read_only{*comp_.ctx().pool.with_const(*info.elem, true)};
+        if (info.is_range) {
+            // The counter changes in the step, so the body reads a snapshot of it
+            const auto current{builder_.emit_load(info.counter, *info.elem)};
+            const auto snapshot{builder_.emit_alloca(*info.elem)};
+            builder_.emit_store(snapshot, gir::value{current, *info.elem}).is_initializer = true;
+            values_.insert_or_assign(*binds[i],
+                                     slot_value{.address    = gir::value{snapshot, read_only},
+                                                .type       = &read_only,
+                                                .is_mutable = false,
+                                                .range      = info.values});
+            continue;
+        }
+
+        const auto index{builder_.emit_load(info.counter, usize_type)};
+        gir::value base{info.container};
+        if (info.is_slice) {
+            const auto& s{info.container.type->get_data().as<sema::types::slice>()};
+            auto&       ptr_type{comp_.ctx().get_pointer(info.container.type->is_constant()
+                                                             ? sema::types::mut::CONSTANT
+                                                             : sema::types::mut::MUTABLE,
+                                                         s.underlying)};
+            const auto  ptr_slot{builder_.emit_get_element_ptr(
+                info.container, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
+            base =
+                gir::value{builder_.emit_load(gir::value{ptr_slot, ptr_type}, ptr_type), ptr_type};
+        }
+
+        const auto at{
+            builder_.emit_get_element_ptr(base, {gir::value{index, usize_type}}, read_only)};
+
+        // An alias holds the element's address, a value capture reads where it lives
+        if (const auto alias{alias_types[i]}) {
+            const auto slot{builder_.emit_alloca(*alias)};
+            builder_.emit_store(slot, gir::value{at, *alias}).is_initializer = true;
+            values_.insert_or_assign(
+                *binds[i], slot_value{.address = gir::value{slot, *alias}, .type = alias.get()});
+            continue;
+        }
+
+        values_.insert_or_assign(
+            *binds[i], slot_value{.address = gir::value{at, read_only}, .type = &read_only});
+    }
+
+    DISCARD(TRY(analyze_body(body)));
+    if (!terminated()) { emit_goto(step_seg); }
+
+    switch_to(step_seg);
+    for (const auto& info : infos) {
+        if (!info.is_range) {
+            const auto current{builder_.emit_load(info.counter, usize_type)};
+            const auto next{builder_.emit_binary(instruction_kind::ADD,
+                                                 gir::value{current, usize_type},
+                                                 usize_constant(1),
+                                                 usize_type)};
+            builder_.emit_store(info.counter, gir::value{next, usize_type});
+            continue;
+        }
+
+        auto&      elem{*info.elem};
+        const auto current{builder_.emit_load(info.counter, elem)};
+
+        // `lo..=hi` ends on `hi` itself, which may be its type's largest value
+        if (info.inclusive) {
+            const auto at_end{builder_.emit_binary(
+                instruction_kind::EQ, gir::value{current, elem}, info.end, bool_type)};
+            const auto step_on{new_segment()};
+            builder_.emit_cond_goto(gir::value{at_end, bool_type}, done, step_on);
+            switch_to(step_on);
+        }
+
+        const auto one{constant(pool.intern(i64{1}, elem), elem)};
+        const auto advance{[&](instruction_kind kind) {
+            const auto next{builder_.emit_binary(kind, gir::value{current, elem}, one, elem)};
+            builder_.emit_store(info.counter, gir::value{next, elem});
+        }};
+        if (!info.descending) {
+            advance(instruction_kind::ADD);
+            continue;
+        }
+
+        const auto down{new_segment()};
+        const auto up{new_segment()};
+        const auto stepped{new_segment()};
+        builder_.emit_cond_goto(*info.descending, down, up);
+        switch_to(down);
+        advance(instruction_kind::SUB);
+        emit_goto(stepped);
+        switch_to(up);
+        advance(instruction_kind::ADD);
+        emit_goto(stepped);
+        switch_to(stepped);
+    }
+
+    if (!terminated()) { emit_goto(cond_seg); }
+
+    stdx::option<incoming> normal;
+    if (else_seg) {
+        switch_to(*else_seg);
+        const auto out{TRY(analyze_body(else_body))};
+        if (out.yielded && !terminated()) {
+            normal.emplace(builder_.get_segment()->get_id(), *out.yielded, src);
+            emit_goto(exit);
+        }
+    }
+
+    auto arrivals{targets_.back().arrivals};
+    if (normal) { arrivals.emplace_back<incoming>(std::move(*normal)); }
+    if (arrivals.empty() && !else_seg) {
+        switch_to(exit);
+        return void_value();
+    }
+
+    return finish_merge(arrivals, exit, src);
+}
+
+} // namespace ghoti::sema::analysis

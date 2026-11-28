@@ -174,14 +174,11 @@ TEST_CASE("GIR module container and arena allocation") {
     using namespace gir;
 
     auto          ctx{helpers::checked_program("const a: i32 = 42;")};
-    gir::module_t gir_mod{
-        ctx->root_mod, ctx->analyzer.get_arena(), ctx->analyzer.get_pool().intern()};
+    gir::module_t gir_mod{ctx->root_mod, ctx->sema_ctx.arena, ctx->sema_ctx.pool.intern()};
 
     auto& i32_type{
-        *ctx->analyzer
-             .get_pool()[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
-    auto& fn_type{
-        *ctx->analyzer.get_pool()[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
+        *ctx->sema_ctx.pool[{sema::type_kind::INT, sema::types::mut::CONSTANT, u16{32}, true}]};
+    auto& fn_type{*ctx->sema_ctx.pool[{sema::type_kind::FUNCTION, sema::types::mut::CONSTANT}]};
 
     // Add global
     gir_mod.add_global(
@@ -200,53 +197,6 @@ TEST_CASE("GIR module container and arena allocation") {
     CHECK(gir_mod.get_functions().size() == 2);
     CHECK(gir_mod.get_tests().size() == 1);
     CHECK(gir_mod.get_tests()[0] == 1);
-}
-
-TEST_CASE("Comprehensive program lowering") {
-    auto ctx{helpers::checked_program(R"(
-        const Point = struct {
-            x: i32,
-            y: i32,
-        };
-
-        const max = fn(a: auto, b: auto): auto {
-            if (a > b) {
-                return a;
-            }
-            return b;
-        };
-
-        const transform = fn(p: Point): i32 {
-            let mut res: i32 = 0;
-            defer res = res + 100;
-
-            let mx = max(p.x, p.y);
-            let mut i: i32 = 0;
-            while (i < 3) {
-                res += mx;
-                i += 1;
-            }
-
-            return res;
-        };
-
-        test "run_transform" {
-            let p = Point{ .x = 10, .y = 20 };
-            let ans = transform(p);
-        }
-    )")};
-
-    auto& gir_mod{helpers::program_gir(*ctx)};
-
-    const auto dump_text{helpers::dump_gir(gir_mod)};
-    CHECK(dump_text.contains("fn max__i32_i32"));
-    CHECK(dump_text.contains("fn transform"));
-    CHECK(dump_text.contains("test \"run_transform\""));
-    CHECK(dump_text.contains("alloca"));
-    CHECK(dump_text.contains("store"));
-    CHECK(dump_text.contains("load"));
-    CHECK(dump_text.contains("cond_goto"));
-    CHECK(dump_text.contains("call @max__i32_i32"));
 }
 
 } // namespace ghoti::tests

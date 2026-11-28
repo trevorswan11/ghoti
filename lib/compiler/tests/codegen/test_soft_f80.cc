@@ -6,11 +6,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/TargetParser/Triple.h>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/analyzer.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"

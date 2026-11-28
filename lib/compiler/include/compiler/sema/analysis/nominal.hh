@@ -1,0 +1,157 @@
+#pragma once
+
+#include "compiler/sema/analysis/instance.hh"
+
+namespace ghoti::sema::analysis {
+
+enum class nominal_state : u8 {
+    DECLARED, // Identity and name, enough for a pointer or slice to it
+    FIELDS_RESOLVING,
+    RESOLVED,
+    LAYOUT_RESOLVING, // Inside an `@sizeOf` or `@alignOf` of itself
+    FAILED,
+};
+
+// A struct, union or enum type a `*_decl` instruction created
+struct nominal {
+    gsl::not_null<const unit*> owner;
+    inst_id                    inst;
+    gsl::not_null<sema::type*> type;
+    std::string                name;
+    nominal_state              state{nominal_state::DECLARED};
+    // Created inside a comptime call, whose instance its members would need
+    bool in_call{false};
+    // An enum's value for each variant, in declaration order
+    std::vector<i64> enum_values{};
+    // The comptime values its `capture`s read
+    std::vector<ip::index> captures{};
+    // The call instance's symbol, which its members are named under
+    std::string symbol_prefix{};
+    // A ctor instance's member declarations, each analyzed for this instance alone
+    ankerl::unordered_dense::map<decl_id, decl_state> members{};
+    // The ctor instance whose call created it
+    stdx::option<const instance&> creator{};
+    // The declaration whose value it is, which an interface's default methods are declared under
+    stdx::option<decl_id> declaring_decl{};
+    // Built by `@Struct`, `@Union`, `@Enum` or `||`, so `inst` is no aggregate declaration
+    bool synthesized{false};
+    // A built struct's field defaults, by field
+    std::vector<stdx::option<ip::index>> synthetic_defaults{};
+};
+
+// One field of a struct or union a builtin builds
+struct synthetic_field {
+    std::string                name;
+    gsl::not_null<sema::type*> type;
+    u64                        alignment{0};
+    bool                       is_public{true};
+    // The value a `@Struct` descriptor's `default_value` points at
+    stdx::option<ip::index> default_value{};
+};
+
+// How a `@Union` descriptor lays its union out
+struct synthetic_union {
+    bool tagged;
+    bool is_extern;
+    bool is_packed;
+    // The enum a union tagged by its own enum takes its tag from
+    stdx::option<sema::type&> tag_enum;
+};
+
+// Where a struct field's default comes from: a body its declaration gives, or a known value
+struct default_source {
+    gsl::span<const inst_id> body{};
+    stdx::option<ip::index>  known{};
+    [[nodiscard]] auto       present() const noexcept -> bool { return !body.empty() || known; }
+};
+
+// An `impl` block, registered before any analysis so member lookups can find it
+struct impl_entry {
+    gsl::not_null<const unit*> owner;
+    decl_id                    decl;
+    inst_id                    inst;
+};
+
+// An impl applied to one target type, with its parameters bound for that target
+struct impl_instance {
+    gsl::not_null<const impl_entry*> entry;
+    gsl::not_null<sema::type*>       target;
+    // One per impl parameter
+    std::vector<ip::index>    params;
+    stdx::option<sema::type&> interface;
+    // The prefix a parameterized impl's methods are named under
+    std::string prefix;
+    // Each member declaration's analysis for this target
+    ankerl::unordered_dense::map<decl_id, decl_state> members{};
+    // An interface default method's instance for this target, by method index
+    ankerl::unordered_dense::map<u32, operand> defaults{};
+    // The vtable a `dyn` of the interface uses for this target, once one was made
+    stdx::option<std::string> vtable{};
+};
+
+// One method an interface declares, in vtable order
+struct interface_method {
+    std::string_view name;
+    inst_id          func;
+    // The closure over the interface's associated items a method that reads them is lowered to
+    stdx::option<inst_id>    closure{};
+    gsl::span<const inst_id> attrs{};
+    // A method without `pub` is sealed, callable only in its interface's module
+    bool is_public{true};
+};
+
+struct impl_key {
+    gsl::not_null<const impl_entry*> entry;
+    gsl::not_null<const sema::type*> target;
+
+    [[nodiscard]] auto operator==(const impl_key&) const noexcept -> bool = default;
+};
+
+struct impl_key_hash {
+    using is_avalanching = void;
+    [[nodiscard]] auto operator()(const impl_key& key) const noexcept -> u64;
+};
+
+// The two enums an `A || B` merges, in order
+struct merge_key {
+    gsl::not_null<const sema::type*> lhs;
+    gsl::not_null<const sema::type*> rhs;
+
+    [[nodiscard]] auto operator==(const merge_key&) const noexcept -> bool = default;
+};
+
+struct merge_key_hash {
+    using is_avalanching = void;
+    [[nodiscard]] auto operator()(const merge_key& key) const noexcept -> u64;
+};
+
+// A nominal type's instruction and the comptime call it was created in
+struct nominal_key {
+    u32                    unit;
+    inst_id                inst;
+    std::vector<ip::index> args;
+
+    [[nodiscard]] auto operator==(const nominal_key&) const noexcept -> bool = default;
+};
+
+struct nominal_key_hash {
+    using is_avalanching = void;
+    [[nodiscard]] auto operator()(const nominal_key& key) const noexcept -> u64;
+};
+
+// A declaration that may claim a GIR symbol, which a same-named one in another scope qualifies
+struct name_candidate {
+    u32     unit;
+    decl_id decl;
+    // A function or `let mut`, which always has storage, rather than a `const` that may not
+    bool certain;
+};
+
+// Every name declared where it could claim a symbol, across the program
+struct scoped_names {
+    ankerl::unordered_dense::map<std::string, std::vector<name_candidate>> candidates;
+    // Names a `weak` declaration carries, whose override shares its symbol
+    ankerl::unordered_dense::set<std::string> weak;
+};
+
+} // namespace ghoti::sema::analysis

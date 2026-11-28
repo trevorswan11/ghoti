@@ -18,20 +18,20 @@
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/module/stdlib.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
-#include "compiler/uir/astgen.hh"
-#include "compiler/uir/sema/sema.hh"
+#include "compiler/sema/sema.hh"
 
 namespace ghoti::lsp {
 
 analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    std::ostream&                   error_stream,
                                    stdx::option<mod::parse_cache&> cache) noexcept
-    : manager_{loader}, analyzer_{manager_, error_stream, false} {
+    : manager_{loader}, ctx_{manager_, error_stream, false} {
     PROFILE_FUNCTION();
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
-    analyzer_.set_testing(true);
+    ctx_.testing = true;
     const auto stdlib_path{mod::find_stdlib()};
     if (!stdlib_path) {
         fmt::println(error_stream, "could not locate the ghoti standard library");
@@ -56,9 +56,9 @@ auto analysis_session::analyze(const std::filesystem::path& entry_path)
 
 auto analysis_session::analyze_uir(mod::module_t& root) -> void {
     PROFILE_FUNCTION();
-    auto&      ctx{analyzer_.get_ctx()};
-    const auto cfg{sema::cfg_context::from(ctx)};
-    auto lowered{uir::lower_reachable(root, {.cfg = cfg, .modules = manager_, .lenient = true})};
+    const auto cfg{sema::cfg_context::from(ctx_)};
+    auto       lowered{
+        sema::astgen::lower_reachable(root, {.cfg = cfg, .modules = manager_, .lenient = true})};
 
     // AstGen's errors are the module's own, and Sema still runs so the rest keeps its types
     for (auto& item : lowered) {
@@ -68,11 +68,11 @@ auto analysis_session::analyze_uir(mod::module_t& root) -> void {
 
     // Names are indexed once Sema typed what they declare, so each use reads that type
     const auto index{gsl::finally([&] {
-        for (auto& item : lowered) { uir::index_names(item); }
+        for (auto& item : lowered) { sema::astgen::index_names(item); }
     })};
 
-    auto       out{uir::sema::analyze(
-        ctx, {.root = &root, .modules = lowered}, {.check_all = true, .index = true})};
+    auto       out{sema::analyze(
+        ctx_, {.root = &root, .modules = lowered}, {.check_all = true, .index = true})};
     const auto owner_of{[&](const auto& d) -> mod::module_t& {
         return d.origin()
             .and_then([&](const mod::module_t& m) { return manager_.find_file_module(m.path); })

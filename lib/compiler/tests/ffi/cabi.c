@@ -1,5 +1,5 @@
 /*
- * The C side of the C ABI interop tests in tests/e2e/test_c_abi.cc. Every aggregate gets four entry points:
+ * The C side of the C ABI interop tests in tests/e2e/abi/test_c_abi.cc. Every aggregate gets four entry points:
  * - `check_T`: ghoti passes the canonical value
  * - `make_T`: C returns it
  * - `bump_T`: both directions at once
