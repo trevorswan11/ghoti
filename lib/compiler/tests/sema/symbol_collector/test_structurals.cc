@@ -15,8 +15,6 @@
 
 namespace ghoti::tests {
 
-namespace {} // namespace
-
 TEST_CASE("Shadowing member/field declarations") {
     const auto expected_diag = [](usize col) -> sema::diagnostic {
         return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
