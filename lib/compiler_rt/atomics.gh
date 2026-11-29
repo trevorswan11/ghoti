@@ -104,7 +104,6 @@ const SpinlockTable = struct {
     };
 };
 
-
 let mut spinlocks: SpinlockTable = .{};
 
 @cfg (supports_atomic_ops) {
