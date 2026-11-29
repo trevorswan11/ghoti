@@ -289,10 +289,9 @@ pub const Allocator = struct {
         let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut old_size);
         @assert(!overflowed, "Attempt to remap overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
-        return match (self.raw_remap(raw, .of(T), new_size, ret_addr)) {
-            .some => |new_ptr| .of(@sliceFromPtr(@ptrCast(^mut T, new_ptr), new_len)),
-            .none => .empty,
-        };
+        return self.raw_remap(raw, .of(T), new_size, ret_addr).map(fn(new_ptr: ^mut u8): []mut T {
+            return @sliceFromPtr(@ptrCast(^mut T, new_ptr), new_len);
+        });
     };
 
     /// Requests a new size for an existing allocation, which can be larger,

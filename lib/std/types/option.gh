@@ -19,6 +19,16 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
+        /// Applies `func` to the contained `some` value, keeping `none` as `none`
+        pub const map = fn(&self, func: impl Fn(val: T): auto): Option(
+            std.meta.return_type(@TypeOf(func))
+        ) {
+            return match (self) {
+                .some => |s| .{ .some = func(s) },
+                .none => .{ .none = {} },
+            };
+        };
+
         /// Checks that the option is equal to the passed T or Option(T)
         pub const eq = fn(&self, val: auto): bool {
             const Val = @TypeOf(val);
@@ -50,6 +60,58 @@ test "Option.unwrap_or returns the default when disengaged" {
     @expect(o.unwrap_or(20) == 1);
     o = .empty;
     @expect(o.unwrap_or(42) == 42);
+}
+
+test "Option.map transforms the some variant" {
+    let a: Option(i32) = .of(21);
+    let mapped = a.map(fn(val: i32): i64 {
+        return @as(i64, val) * 2;
+    });
+    @expect(match (mapped) {
+        .some => |v| v == 42i64,
+        .none => false,
+    });
+}
+
+test "Option.map keeps none as none" {
+    let a: Option(i32) = .empty;
+    let mapped = a.map(fn(val: i32): []u8 {
+        return "unreachable";
+    });
+    @expect(mapped == .none);
+}
+
+test "Option.map changes the payload type" {
+    let a: Option(i32) = .of(1);
+    let mapped = a.map(fn(val: i32): []u8 {
+        return "Hello, World!";
+    });
+    @expect(match (mapped) {
+        .some => |s| std.mem.eql(u8, s, "Hello, World!"),
+        .none => false,
+    });
+}
+
+test "Option.map takes a capturing closure" {
+    let offset: i64 = 40;
+    let a: Option(i32) = .of(2);
+    let mapped = a.map(fn(val: i32): i64 {
+        return @as(i64, val) + offset;
+    });
+    @expect(match (mapped) {
+        .some => |v| v == 42i64,
+        .none => false,
+    });
+}
+
+test "Option.map chains" {
+    let a: Option(u8) = .of(3u8);
+    let mapped = a.map(fn(val: u8): u32 {
+        return @as(u32, val) + 1u32;
+    }).map(fn(val: u32): bool {
+        return val == 4u32;
+    });
+    @expect(mapped.unwrap_or(false));
 }
 
 test "`?` unwraps an Option inside a capturing generic closure" {
