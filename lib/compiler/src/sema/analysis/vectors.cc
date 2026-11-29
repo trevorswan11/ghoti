@@ -59,6 +59,51 @@ auto analyzer::splat(const operand& scalar, sema::type& vector, const source& sr
         gir::value{builder_.emit_vector_op(gir::instruction_kind::SPLAT, {value}, vector), vector}};
 }
 
+auto analyzer::splat_array(const operand& scalar, sema::type& array, const source& src)
+    -> result<operand> {
+    const auto& arr{array.get_data().as<sema::types::array>()};
+    auto&       elem{arr.underlying};
+    const auto  value{TRY(coerce_to(scalar, elem, src, {.what = use_site::kind::STORE}))};
+    if (const auto known{comptime_value(value)}) {
+        return operand{comp_.constants().intern(
+            ip::aggregate_value{std::vector<stdx::option<ip::index>>(arr.len, *known)}, array)};
+    }
+
+    // A runtime value is stored into each element in turn
+    TRY(require_runtime(src));
+    const auto fill{TRY(as_runtime(value, src))};
+    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto slot{builder_.emit_alloca(array)};
+    const auto counter{builder_.emit_alloca(usize_type)};
+    builder_.emit_store(counter, usize_constant(0)).is_initializer = true;
+
+    const auto cond_seg{new_segment()};
+    const auto body_seg{new_segment()};
+    const auto exit{new_segment()};
+    emit_goto(cond_seg);
+    switch_to(cond_seg);
+    const auto current{builder_.emit_load(counter, usize_type)};
+    const auto within{builder_.emit_binary(gir::instruction_kind::LT,
+                                           gir::value{current, usize_type},
+                                           usize_constant(arr.len),
+                                           bool_type)};
+    builder_.emit_cond_goto(gir::value{within, bool_type}, body_seg, exit);
+
+    switch_to(body_seg);
+    const auto index{builder_.emit_load(counter, usize_type)};
+    const auto at{builder_.emit_get_element_ptr(
+        gir::value{slot, array}, {gir::value{index, usize_type}}, elem)};
+    builder_.emit_store(gir::value{at, elem}, fill);
+    const auto next{builder_.emit_binary(
+        gir::instruction_kind::ADD, gir::value{index, usize_type}, usize_constant(1), usize_type)};
+    builder_.emit_store(counter, gir::value{next, usize_type});
+    emit_goto(cond_seg);
+
+    switch_to(exit);
+    return operand{gir::value{builder_.emit_load(slot, array), array}};
+}
+
 auto analyzer::vector_operand(const operand& op, sema::type& lane, u32 len, const source& src)
     -> result<operand> {
     auto&      shape{comp_.ctx().get_vector(sema::types::mut::CONSTANT, len, lane)};

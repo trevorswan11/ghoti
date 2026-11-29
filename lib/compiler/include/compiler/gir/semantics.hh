@@ -57,6 +57,7 @@ enum class int_unary_op : u8 {
     CLZ,
     CTZ,
     POPCOUNT,
+    BYTE_SWAP,
 };
 
 enum class int_compare_op : u8 {
@@ -160,7 +161,7 @@ enum class float_op : u8 {
 [[nodiscard]] auto float_op_of(syntax::token_type_t token) noexcept -> stdx::option<float_op>;
 [[nodiscard]] auto float_op_of(syntax::builtin_t builtin) noexcept -> stdx::option<float_op>;
 
-// `@sqrt`, `@sin`, ... `@ceil`
+// `@sqrt`, `@sin`, ... `@ceil`, `@trunc`
 [[nodiscard]] auto math_function_of(syntax::builtin_t builtin) noexcept
     -> stdx::option<math_function>;
 

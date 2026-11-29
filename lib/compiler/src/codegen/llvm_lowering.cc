@@ -2615,6 +2615,27 @@ auto llvm_lowering::emit_vector_op(const gir::instruction& inst) -> llvm::Value*
     }
 }
 
+auto llvm_lowering::emit_byte_swap(llvm::Value* value) -> llvm::Value* {
+    auto*      type{value->getType()};
+    const auto bits{type->getScalarSizeInBits()};
+    if (bits == 8) { return value; }
+
+    // `llvm.bswap` takes an even number of bytes, so an odd count swaps in a byte wider and
+    // shifts the empty byte back out
+    if ((bits / 8) % 2 == 0) {
+        auto* fn{llvm::Intrinsic::getOrInsertDeclaration(
+            llvm_module_.get(), llvm::Intrinsic::bswap, {type})};
+        return builder_.CreateCall(fn, {value});
+    }
+
+    auto* wide{type->getWithNewBitWidth(bits + 8)};
+    auto* fn{llvm::Intrinsic::getOrInsertDeclaration(
+        llvm_module_.get(), llvm::Intrinsic::bswap, {wide})};
+    auto* swapped{builder_.CreateCall(fn, {builder_.CreateZExt(value, wide)})};
+    return builder_.CreateTrunc(builder_.CreateLShr(swapped, llvm::ConstantInt::get(wide, 8)),
+                                type);
+}
+
 auto llvm_lowering::fixup_bit_count_result(llvm::Value* res, stdx::option<sema::type&> target)
     -> llvm::Value* {
     if (!target) { return res; }
@@ -2700,6 +2721,7 @@ auto llvm_lowering::emit_math_call(math_function function, llvm::Value* operand)
         case math_function::SQRT:  return llvm::Intrinsic::sqrt;
         case math_function::FLOOR: return llvm::Intrinsic::floor;
         case math_function::CEIL:  return llvm::Intrinsic::ceil;
+        case math_function::TRUNC: return llvm::Intrinsic::trunc;
         default:                   return stdx::none;
         }
     }()};
@@ -3044,6 +3066,13 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             return nullptr;
         }
 
+        case syntax::builtin_t::BYTE_SWAP: {
+            VERIFY(!inst.operands.empty(), "Arity mismatch not verified during resolution");
+            auto* val{lower_value(inst.operands[0])};
+            if (!val) { return nullptr; }
+            return emit_byte_swap(val);
+        }
+
         // Fused multiply add
         case syntax::builtin_t::MUL_ADD: {
             VERIFY(inst.operands.size() >= 3, "Arity mismatch not verified during resolution");
@@ -3073,7 +3102,8 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
         case syntax::builtin_t::LOG2:
         case syntax::builtin_t::LOG10:
         case syntax::builtin_t::FLOOR:
-        case syntax::builtin_t::CEIL:  {
+        case syntax::builtin_t::CEIL:
+        case syntax::builtin_t::TRUNC: {
             VERIFY(!inst.operands.empty(), "Arity mismatch not verified during resolution");
             auto* operand{lower_value(inst.operands[0])};
             if (!operand || !operand->getType()->isFPOrFPVectorTy()) { return nullptr; }

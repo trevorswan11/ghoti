@@ -21,6 +21,7 @@ enum class math_function : u8 {
     LOG10,
     FLOOR,
     CEIL,
+    TRUNC,
 };
 
 [[nodiscard]] auto math_function_name(math_function function) noexcept -> std::string_view;

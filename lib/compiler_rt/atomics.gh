@@ -94,8 +94,7 @@ const Spinlock = struct {
 const max_spinlocks = 64;
 
 const SpinlockTable = struct {
-    // TODO(tcs) #458: Use a splat if possible
-    pub list: [max_spinlocks]mut Spinlock = unlocked_list(),
+    pub list: [max_spinlocks]mut Spinlock = @splat(.{}),
 
     /// Acquires the lock guarding `address`
     pub const get = fn(&mut self, address: usize): &mut Spinlock {
@@ -103,14 +102,6 @@ const SpinlockTable = struct {
         sl.acquire();
         return sl;
     };
-};
-
-const unlocked_list = fn(): [max_spinlocks]mut Spinlock {
-    let mut list: [max_spinlocks]mut Spinlock = undefined;
-    for (0..max_spinlocks) |i| {
-        list[i] = .{};
-    }
-    return list;
 };
 
 let mut spinlocks: SpinlockTable = .{};

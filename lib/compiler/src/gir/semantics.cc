@@ -427,6 +427,13 @@ auto fold_int_unary(int_unary_op op, int_domain domain, u128 value) -> int_resul
     case int_unary_op::POPCOUNT:
         return u128{static_cast<u64>(std::popcount(static_cast<u64>(v)) +
                                      std::popcount(static_cast<u64>(v >> 64)))};
+    case int_unary_op::BYTE_SWAP: {
+        u128 swapped{0};
+        for (u32 byte{0}; byte < domain.bits / 8; ++byte) {
+            swapped = (swapped << 8) | ((v >> (byte * 8)) & 0xFF);
+        }
+        return swapped;
+    }
     }
     return v;
 }
@@ -523,6 +530,7 @@ auto math_function_of(syntax::builtin_t builtin) noexcept -> stdx::option<math_f
     case LOG10: return math_function::LOG10;
     case FLOOR: return math_function::FLOOR;
     case CEIL:  return math_function::CEIL;
+    case TRUNC: return math_function::TRUNC;
     default:    return stdx::none;
     }
 }
@@ -717,6 +725,17 @@ auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
         u64 count{0};
         for (const auto word : pattern()) { count += static_cast<u64>(std::popcount(word)); }
         return big_int{u128{count}};
+    }
+    case int_unary_op::BYTE_SWAP: {
+        const auto       words{pattern()};
+        const u64        bytes{static_cast<u64>(domain.bits) / 8};
+        std::vector<u64> swapped(words.size(), 0);
+        for (u64 byte{0}; byte < bytes; ++byte) {
+            const u64 from{(words[byte / 8] >> (byte % 8 * 8)) & 0xFF};
+            const u64 to{bytes - 1 - byte};
+            swapped[to / 8] |= from << (to % 8 * 8);
+        }
+        return big_int::from_words(swapped, domain.bits, domain.is_signed);
     }
     }
     return v;

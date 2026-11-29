@@ -193,25 +193,20 @@ const f = fn(): void {
                                                  std::pair{2UZ, 28UZ}});
 }
 
-TEST_CASE("builtin operands that round to infinity in their float type are rejected") {
-    const auto out_of_range = [](std::string_view value, std::pair<usize, usize> at) {
-        return sema::diagnostic{fmt::format("float value {} is out of range for type 'f16'", value),
-                                sema::error::LITERAL_OUT_OF_RANGE,
-                                at};
-    };
+TEST_CASE("builtin operands past their float type's range") {
+    SECTION("a float operand of @mulAdd rounds to infinity") {
+        CHECK(helpers::compile_and_run(R"(
+pub const main = fn(): i32 {
+    let x = @mulAdd(f16, 1.0, 70000.0, 1.0);
+    return if (@bitCast(u16, x) == 0x7c00) 0 else 1;
+};
+)") == 0);
+    }
     // An integer literal past the float type is reported as a literal, with no value to print
     const auto integer_out_of_range = [](std::pair<usize, usize> at) {
         return sema::diagnostic{
             "literal is out of range for type 'f16'", sema::error::LITERAL_OUT_OF_RANGE, at};
     };
-    SECTION("a float operand of @mulAdd") {
-        helpers::expect_diagnostics(R"(
-const f = fn(): void {
-    let x = @mulAdd(f16, 1.0, 70000.0, 1.0);
-};
-)",
-                                    out_of_range("70000", {2, 30}));
-    }
     SECTION("an integer operand of @mulAdd") {
         helpers::expect_diagnostics(R"(
 const f = fn(): void {
@@ -228,18 +223,6 @@ const f = fn(): void {
 )",
                                     integer_out_of_range({2, 21}));
     }
-}
-
-TEST_CASE("a nonzero literal that rounds to zero in its type is rejected") {
-    helpers::expect_diagnostics(
-        R"(
-const f = fn(): void {
-    let tiny: f32 = 1e-50;
-};
-)",
-        sema::diagnostic{"literal is too small for type 'f32' and would round to zero",
-                         sema::error::LITERAL_OUT_OF_RANGE,
-                         std::pair{2UZ, 20UZ}});
 }
 
 TEST_CASE("A NaN compares unequal to everything, itself included, folded and at runtime") {

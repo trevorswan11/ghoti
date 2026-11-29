@@ -65,6 +65,7 @@ namespace {
     case builtin_t::CLZ:
     case builtin_t::CTZ:
     case builtin_t::POPCOUNT:
+    case builtin_t::BYTE_SWAP:
     case builtin_t::SQRT:
     case builtin_t::SIN:
     case builtin_t::COS:
@@ -76,6 +77,7 @@ namespace {
     case builtin_t::LOG10:
     case builtin_t::FLOOR:
     case builtin_t::CEIL:
+    case builtin_t::TRUNC:
     case builtin_t::ABS:
     case builtin_t::MIN:
     case builtin_t::MAX:
@@ -184,7 +186,8 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::INT:                      return builtin_int_type(args, src);
     case builtin_t::CLZ:
     case builtin_t::CTZ:
-    case builtin_t::POPCOUNT:                 return builtin_bit_count(which, args, src);
+    case builtin_t::POPCOUNT:
+    case builtin_t::BYTE_SWAP:                return builtin_bit_count(which, args, src);
     case builtin_t::ABS:                      return builtin_abs(args, src);
     case builtin_t::MUL_ADD:                  return builtin_mul_add(args, src);
     case builtin_t::ATOMIC_LOAD:
@@ -221,7 +224,8 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::LOG2:
     case builtin_t::LOG10:
     case builtin_t::FLOOR:
-    case builtin_t::CEIL:              return builtin_float_math(which, args, src);
+    case builtin_t::CEIL:
+    case builtin_t::TRUNC:             return builtin_float_math(which, args, src);
     case builtin_t::VECTOR:            return builtin_vector_type(args, src);
     case builtin_t::ENUM:              return builtin_enum(inst, args, src);
     case builtin_t::STRUCT:            return builtin_struct(inst, args, src);

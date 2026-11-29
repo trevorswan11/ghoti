@@ -391,6 +391,29 @@ TEST_CASE("A signature's vector length can come from a compile-time parameter") 
     CHECK(array_mismatch.message_contains("in call to 'pick'"));
 }
 
+TEST_CASE("@splat fills an array, with an explicit type or the one it is used as") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32 = 4, b: bool = true };
+        const known: [3]i32 = @splat(7);
+        const structs: [2]S = @splat(.{});
+        pub const main = fn(): i32 {
+            let mut x: i32 = 5;
+            x += 1;
+            let filled: [100]i32 = @splat(x);
+            let typed = @splat([4]u8, 9);
+            let vec = @splat(@Vector(4, i32), x);
+            let mut total: i32 = 0;
+            for (filled) |v| { total += v; }
+            if (total != 600) { return 1; }
+            if (known[0] + known[2] != 14) { return 2; }
+            if (structs[1].a != 4 or !structs[0].b) { return 3; }
+            if (typed.len != 4 or typed[3] != 9) { return 4; }
+            if (@reduce(.add, vec) != 24) { return 5; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("@splat, @reduce, @shuffle, and @select work on lanes") {
     CHECK(helpers::compile_and_run(R"(
         const V = @Vector(4, i32);
@@ -457,7 +480,7 @@ TEST_CASE("Lane builtins reject operands that don't fit") {
                         body))};
         CHECK(diags.message_contains(needle));
     }};
-    check("let s = @splat(1);", "'@splat': needs a vector result type");
+    check("let s = @splat(1);", "'@splat': needs a vector or array result type");
     check("let r = @reduce(.@\"and\", fl);", "'.and' does not reduce 'f32' lanes");
     check("let s = @shuffle(a, a, .{ 0, 4 });", "selects lane 4 of '@Vector(4, i32)', which has 4");
     check("let s = @shuffle(a, fl, .{ 0, -1 });", "expects a vector of 'i32' lanes");

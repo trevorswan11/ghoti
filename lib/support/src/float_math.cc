@@ -621,6 +621,7 @@ auto math_function_name(math_function function) noexcept -> std::string_view {
     case math_function::LOG10: return "log10";
     case math_function::FLOOR: return "floor";
     case math_function::CEIL:  return "ceil";
+    case math_function::TRUNC: return "trunc";
     }
     std::unreachable();
 }
@@ -630,6 +631,7 @@ auto evaluate_traced(math_function function, f128 x, float_format format) -> mat
     switch (function) {
     case math_function::FLOOR: return {floor_of(x).round_to(format)};
     case math_function::CEIL:  return {(-floor_of(-x)).round_to(format)};
+    case math_function::TRUNC: return {(x.is_finite() ? x.trunc() : x).round_to(format)};
     case math_function::SQRT:  return {sqrt_of(x, format)};
     default:                   break;
     }

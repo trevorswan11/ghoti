@@ -779,10 +779,6 @@ comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexce
 [[nodiscard]] auto
 fit_float(f128 value, const type& t, stdx::option<math_origin> origin = stdx::none) -> f128;
 
-// Whether the compile-time float `value` stays finite once rounded to `target`; a value that is
-// already infinite or NaN, or a target that is not a concrete float, always fits
-[[nodiscard]] auto comptime_float_fits(f128 value, const type& target) -> bool;
-
 // Bit width of `t` when used as a field of a bit-packed `packed struct`/`packed union`, or
 // none when `t` is not packed-eligible. `ptr_bits` sizes pointer-like fields.
 [[nodiscard]] auto packed_field_bits(const type& t, u32 ptr_bits) noexcept -> stdx::option<u32>;

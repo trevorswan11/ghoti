@@ -94,6 +94,9 @@ const __truncx = fn(x: u80) callconv(.c): u80 {
 };
 
 @[inline(.always)] const trunc_f80 = fn(x: f80): f80 {
+    // An f80 whose integer bit disagrees with a nonzero exponent is an invalid operand
+    let u = @bitCast(u80, x);
+    if (u >> 64 & 0x7fff != 0 and u >> 63 & 1 == 0) return math.nan(f80);
     // TODO: more efficient implementation
     return @floatCast(f80, trunc_f128(x));
 };
@@ -109,6 +112,7 @@ test "trunc_f80" {
     @expect(math.is_negative_inf(trunc_f80(-math.inf(f80))));
     @expect(math.is_nan(trunc_f80(math.nan(f80))));
     @expect(math.is_nan(trunc_f80(@bitCast(@as(u80, 0x3251_1dac0c5cd99e87ca)))));
+    @expect(math.is_nan(trunc_f80(@bitCast(@as(u80, 0xeaa5_68ef680240bbcdc5)))));
 }
 
 const truncq = fn(x: f128) callconv(.c): f128 {

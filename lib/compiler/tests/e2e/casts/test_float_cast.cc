@@ -76,15 +76,16 @@ TEST_CASE("@floatCast folds at compile time, rounding once") {
 }
 
 TEST_CASE("@floatCast sema validation") {
-    SECTION("A compile-time finite value that overflows the target is rejected") {
-        const auto [ctx, idx]{helpers::expect_compile_error(R"(
+    SECTION("A compile-time finite value that overflows the target is an infinity") {
+        CHECK(helpers::compile_and_run(R"(
             const huge: f64 = 1.0e300;
-            const bad = @floatCast(f32, huge);
-        )")};
-        const auto& diags{ctx->root_mod.diagnostics.as<sema::diagnostics>()};
-        CHECK(std::ranges::any_of(diags, [](const auto& diag) {
-            return diag.get_error() == sema::error::LITERAL_OUT_OF_RANGE;
-        }));
+            const folded = @floatCast(f32, huge);
+            const untyped = @floatCast(f32, 1e39);
+            pub const main = fn(): i32 {
+                if (@bitCast(u32, folded) != 0x7f800000) { return 1; }
+                return if (@bitCast(u32, untyped) == 0x7f800000) 0 else 2;
+            };
+        )") == 0);
     }
 
     SECTION("The target must be a float type") {

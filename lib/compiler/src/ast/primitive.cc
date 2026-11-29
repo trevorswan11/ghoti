@@ -297,11 +297,10 @@ auto float_literal_expr::parse(syntax::parser& parser)
 
     const auto parsed{f128::parse(without_separators(mantissa))};
     switch (parsed.status) {
-    case float_parse_status::OK: break;
+    // A literal past quad's range keeps its rounded infinity or zero
+    case float_parse_status::OK:
     case float_parse_status::TOO_SMALL:
-        return make_syntax_err(
-            "Float literal is too small to represent", syntax::error::DOUBLE_OVERFLOW, start_token);
-    case float_parse_status::TOO_LARGE:
+    case float_parse_status::TOO_LARGE: break;
     case float_parse_status::MALFORMED:
         return make_syntax_err("Overflow of literal", syntax::error::DOUBLE_OVERFLOW, start_token);
     }

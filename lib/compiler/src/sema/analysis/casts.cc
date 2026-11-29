@@ -162,8 +162,8 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
-                                "'@splat': needs a vector result type, as in "
-                                "'let v: @Vector(4, f32) = @splat(x)'");
+                                "'@splat': needs a vector or array result type, as in "
+                                "'let v: @Vector(4, f32) = @splat(x)' or '@splat([4]f32, x)'");
         }
 
         return comp_.report(
@@ -242,13 +242,14 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         return vector_cast(which, value, target, src, cast_operand_src(inst, operand_ref));
     }
 
-    // `@splat` puts its operand in every lane of the vector it is used as
+    // `@splat` puts its operand in every lane of the vector/element of the array it is used as
     if (which == builtin_t::SPLAT) {
+        if (target.get_data().is<sema::types::array>()) { return splat_array(value, target, src); }
         if (!sema::is_vector(target)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
-                                fmt::format("'@splat' needs a vector result; found '{}'",
+                                fmt::format("'@splat' needs a vector or array result; found '{}'",
                                             comp_.ctx().type_display_name(target)));
         }
 
@@ -957,17 +958,8 @@ auto analyzer::fold_cast(builtin_t         which,
     }
     case builtin_t::FLOAT_FROM_INT: {
         if (!exact) { return comp_.unsupported(u_, src, "a `@floatFromInt` of this value"); }
-        const auto as_float{float_of_int(*exact, format_of(target))};
-        // A typed integer past the range is an infinity, as the conversion gives at runtime
-        if (as_float.is_infinite() && from.get_kind() == sema::type_kind::COMPTIME_INT) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::LITERAL_OUT_OF_RANGE,
-                                fmt::format("float value {} is out of range for type '{}'",
-                                            exact->to_string(),
-                                            comp_.ctx().type_display_name(target)));
-        }
-        return gir::value::constant(pool, as_float, target).constant_index();
+        return gir::value::constant(pool, float_of_int(*exact, format_of(target)), target)
+            .constant_index();
     }
     case builtin_t::FLOAT_CAST: {
         if (exact) {
@@ -975,16 +967,7 @@ auto analyzer::fold_cast(builtin_t         which,
                 .constant_index();
         }
 
-        // A finite value past the target's range has no value there
-        if (!sema::comptime_float_fits(*number, target)) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::LITERAL_OUT_OF_RANGE,
-                                fmt::format("float value {} is out of range for type '{}'",
-                                            *number,
-                                            comp_.ctx().type_display_name(target)));
-        }
-
+        // A value past the target's range rounds to infinity
         return gir::value::constant(pool, number->round_to(format_of(target)), target)
             .constant_index();
     }

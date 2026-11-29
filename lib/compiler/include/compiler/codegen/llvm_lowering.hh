@@ -169,6 +169,8 @@ class llvm_lowering {
     // Widens or narrows a `@clz`/`@ctz`/`@popCount` intrinsic result to the builtin's sema return
     // type
     auto fixup_bit_count_result(llvm::Value* res, stdx::option<sema::type&> target) -> llvm::Value*;
+    // `@byteSwap` of an integer or integer vector, widened a byte first when its byte count is odd
+    auto emit_byte_swap(llvm::Value* value) -> llvm::Value*;
 
     auto emit_ret(const gir::instruction& inst) -> void;
     auto emit_goto(const gir::instruction& inst) -> void;
