@@ -1,4 +1,3 @@
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
@@ -72,7 +71,6 @@ TEST_CASE("an erased `fn(...)` is returned and called later") {
 
 TEST_CASE("returning a capturing closure as an erased `fn(...)` is rejected") {
     for (const auto* kw : {"fn", "move fn"}) {
-        CAPTURE(kw);
         CHECK(helpers::raised(fmt::format(R"(
         const IntFn = fn(n: i32): i32;
         const make = fn(base: i32): IntFn {{

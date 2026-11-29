@@ -1,6 +1,5 @@
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
@@ -18,7 +17,6 @@ auto check_clean_in_mode(std::string_view source, sema::optimize_mode mode) -> v
                               {.runtime_safety = mode == sema::optimize_mode::DEBUG ||
                                                  mode == sema::optimize_mode::RELEASE_SAFE,
                                .build_mode     = mode})};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

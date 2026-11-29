@@ -8,7 +8,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -76,7 +75,6 @@ TEST_CASE("compile-time math matches the mpmath oracle in every format") {
                                                       expected));
         }
     }
-    INFO(fmt::format("{}", fmt::join(first_mismatches, "\n")));
     CHECK(mismatches == 0);
     // Even the hardest roundings and the largest arguments settle far below the limit
     CHECK(most_working_bits <= MAX_MATH_WORKING_BITS / 8);

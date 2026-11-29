@@ -26,7 +26,6 @@ TEST_CASE("A load or store through an under-aligned pointer or slice says so") {
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
 
     const auto ir{helpers::ir_text(*llvm_mod)};
-    INFO(ir);
     CHECK(ir.contains("load i32, ptr %"));
     CHECK(ir.contains(", align 1"));
     CHECK(ir.contains("store i32 %"));

@@ -1,14 +1,11 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {
@@ -39,7 +36,6 @@ namespace {
 
 TEST_CASE("C types are sized and signed as the target's C ABI says") {
     const auto check_layout{[](const std::string& source, std::string_view triple) {
-        INFO(triple);
         helpers::expect_accepted(source, {}, triple);
     }};
     check_layout(layout_assertions(64, true, 80), "x86_64-unknown-linux-gnu");

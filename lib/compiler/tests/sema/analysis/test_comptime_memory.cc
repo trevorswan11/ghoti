@@ -2,7 +2,6 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -36,7 +35,6 @@ TEST_CASE("`@TypeOf` of a `let mut` global asks only its type") {
         const same = @TypeOf(a, b) == i64;
         pub const main = fn(): i32 { return if comptime (same) 1 else 2; };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -52,7 +50,6 @@ TEST_CASE("A runtime body writes and reads the fields and elements of comptime m
             return p.x + p.y + arr[0] + arr[1];
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -82,7 +79,6 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names") {
         const folded = t();
         pub const main = fn(): i32 { return folded; };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto run{helpers::analyze_accepted(R"(
@@ -109,7 +105,6 @@ TEST_CASE("A match capture of a compile-time aggregate is read at runtime") {
             };
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -122,7 +117,6 @@ TEST_CASE("A function in a constant struct's `^fn` field is called through it") 
         pub const main = fn(): i32 { return HOOK.f(5); };
     )"};
     const auto                 outcome{built_source(source)};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto  run{helpers::analyze_accepted(source)};
@@ -157,7 +151,6 @@ TEST_CASE("A method on comptime memory runs at compile time and writes it") {
             return last + c.n;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -176,7 +169,6 @@ TEST_CASE("An `if comptime` reads a compile-time-only value's elements") {
         };
         pub const main = fn(): i32 { return shape(U); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -218,7 +210,6 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
         const folded = t();
         pub const main = fn(): i32 { return folded + t(); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto run{helpers::analyze_accepted(R"(
@@ -254,7 +245,6 @@ TEST_CASE("Comptime memory holds union fields and vector lanes") {
             return AT;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -272,7 +262,6 @@ TEST_CASE("A compile-time dereference reads a known slice or undefined pointer")
             return r - 200;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -311,7 +300,6 @@ TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced rang
             return @as(i32, a[0]) + @as(i32, a[3]);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -420,7 +408,6 @@ TEST_CASE("`@field(x, name) = v` stores into the field a compile-time name picks
             return s.x;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 

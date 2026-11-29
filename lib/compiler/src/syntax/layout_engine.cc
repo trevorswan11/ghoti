@@ -7,6 +7,7 @@
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>

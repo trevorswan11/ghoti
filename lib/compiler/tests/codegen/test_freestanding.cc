@@ -4,7 +4,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/Object/Binary.h>
@@ -73,7 +72,6 @@ TEST_CASE("objects reference only compiler_rt, even after the optimizer forms me
                                           "riscv32-unknown-linux-gnu",
                                           "wasm32-unknown-unknown"}) {
         for (const auto level : {codegen::opt_level::O0, codegen::opt_level::O2}) {
-            INFO(triple << (level == codegen::opt_level::O0 ? " -O0" : " -O2"));
             codegen::llvm_scope scope;
             llvm::LLVMContext   context;
             auto                ctx{helpers::checked_program(source)};
@@ -84,7 +82,6 @@ TEST_CASE("objects reference only compiler_rt, even after the optimizer forms me
             REQUIRE(helpers::emit_object(*ctx, context, obj_file, target_opts, opt_opts));
             const auto triple_obj{codegen::resolve_target_triple(target_opts.triple_str)};
             for (const auto& name : runtime_dependencies(obj_file.path)) {
-                INFO(name);
                 CHECK(codegen::is_compiler_rt_symbol(
                     triple_obj, codegen::strip_global_prefix(triple_obj, name)));
             }

@@ -4,6 +4,8 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -73,34 +75,31 @@ TEST_CASE("@TypeOf of two numbers is the type the lattice says both widen into")
         named_type{"f128", ctx.get_type(sema::type_kind::F128)},
     };
 
-    for (const auto& lhs : types) {
-        for (const auto& rhs : types) {
-            // No type is invented: the peer is whichever operand the other widens into
-            std::string_view expected;
-            if (lhs.name == rhs.name || sema::is_implicit_widenable(rhs.type, lhs.type)) {
-                expected = lhs.name;
-            } else if (sema::is_implicit_widenable(lhs.type, rhs.type)) {
-                expected = rhs.name;
-            }
+    const auto lhs{GENERATE_COPY(from_range(types))};
+    const auto rhs{GENERATE_COPY(from_range(types))};
 
-            const auto source{fmt::format(R"(
+    // No type is invented: the peer is whichever operand the other widens into
+    std::string_view expected;
+    if (lhs.name == rhs.name || sema::is_implicit_widenable(rhs.type, lhs.type)) {
+        expected = lhs.name;
+    } else if (sema::is_implicit_widenable(lhs.type, rhs.type)) {
+        expected = rhs.name;
+    }
+
+    const auto source{fmt::format(R"(
                 let mut a: {0} = undefined;
                 let mut b: {1} = undefined;
                 const same = @TypeOf(a, b) == {2};
                 const checked = if comptime (same) 1 else @compileError("wrong peer");
             )",
-                                          lhs.name,
-                                          rhs.name,
-                                          expected.empty() ? "void" : expected)};
-            const auto result{helpers::resolve_diags(source)};
-            INFO(lhs.name << " with " << rhs.name << " expects "
-                          << (expected.empty() ? "no peer" : expected));
-            if (expected.empty()) {
-                CHECK(std::ranges::contains(result.codes, sema::error::NO_PEER_TYPE));
-            } else {
-                CHECK(result.codes.empty());
-            }
-        }
+                                  lhs.name,
+                                  rhs.name,
+                                  expected.empty() ? "void" : expected)};
+    const auto result{helpers::resolve_diags(source)};
+    if (expected.empty()) {
+        CHECK(std::ranges::contains(result.codes, sema::error::NO_PEER_TYPE));
+    } else {
+        CHECK(result.codes.empty());
     }
 }
 

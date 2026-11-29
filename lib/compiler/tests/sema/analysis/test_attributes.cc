@@ -1,9 +1,7 @@
-#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <llvm/IR/Function.h>
@@ -11,14 +9,10 @@
 #include <llvm/IR/Module.h>
 #include <stdx/utility.hh>
 
-#include "compiler/module/memory_loader.hh"
-#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
-#include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
-#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

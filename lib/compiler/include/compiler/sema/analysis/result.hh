@@ -6,7 +6,6 @@
 #include <stdx/types.hh>
 
 #include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
 

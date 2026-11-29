@@ -2,7 +2,6 @@
 #include <string_view>
 #include <utility>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <llvm/TargetParser/Triple.h>
@@ -11,7 +10,6 @@
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -56,7 +54,6 @@ TEST_CASE("f128 floor, ceil, trunc, sqrt and % call the f128 routines on every t
     const auto asm_text{emit_for(exact_math, triple, codegen::opt_level::O2, true)};
     for (const std::string_view name :
          {"floorf128", "ceilf128", "truncf128", "sqrtf128", "fmodf128"}) {
-        INFO(name);
         CHECK(asm_text.contains(name));
     }
     CHECK_FALSE(asm_text.contains("sqrtl"));
@@ -79,7 +76,6 @@ TEST_CASE("f80 floor, ceil, trunc and % use their own names where long double is
 
     const auto msvc_triple{codegen::resolve_target_triple("x86_64-pc-windows-msvc")};
     for (const std::string_view name : {"floorf128", "fmodf128", "sinf128", "fmodf64x"}) {
-        INFO(name);
         CHECK(codegen::is_compiler_rt_symbol(msvc_triple, name));
     }
     CHECK_FALSE(codegen::is_compiler_rt_symbol(msvc_triple, "fmodf129"));
@@ -93,7 +89,6 @@ TEST_CASE("128-bit atomics are native on x86-64") {
     )"};
     for (const std::string_view triple :
          {"x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-apple-macos"}) {
-        INFO(triple);
         const auto asm_text{emit_for(source, triple, codegen::opt_level::O2, true)};
         CHECK(asm_text.contains("cmpxchg16b"));
         CHECK_FALSE(asm_text.contains("__atomic"));
@@ -108,7 +103,6 @@ TEST_CASE("64-bit atomics on i686 stay instructions where the ABI aligns u64 to 
         };
     )"};
     for (const std::string_view triple : {"i686-unknown-linux-gnu", "i686-pc-windows-msvc"}) {
-        INFO(triple);
         const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
         CHECK(ir.contains("load atomic i64, ptr %"));
         CHECK(ir.contains("acquire, align 8"));

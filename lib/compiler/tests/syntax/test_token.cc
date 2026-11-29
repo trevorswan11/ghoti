@@ -51,7 +51,6 @@ TEST_CASE("Promotion of multiline literals with indented continuation markers") 
 TEST_CASE("every token kind has a readable diagnostic description") {
     for (const auto tt : magic_enum::enum_values<syntax::token_type_t>()) {
         const auto described{syntax::token_type::describe(tt)};
-        INFO(magic_enum::enum_name(tt));
         CHECK(described != magic_enum::enum_name(tt));
     }
 }

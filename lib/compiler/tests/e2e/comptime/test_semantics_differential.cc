@@ -39,7 +39,6 @@ auto expect_agreement(const std::vector<diff::expr_template>& templates,
                                              fmt::join(rep.waiting_on, ", ")));
         }
         if (rep.mismatches.empty() && rep.not_foldable.empty()) { continue; }
-        INFO(diff::describe(templates[i], rep));
         CHECK(rep.mismatches.empty());
         CHECK(rep.not_foldable.empty());
     }
@@ -449,7 +448,6 @@ TEST_CASE("Every operation folds on the other tier-1 targets") {
             families.emplace_back(math_functions());
         }
         for (auto templates : families) {
-            INFO(triple);
             expect_agreement(templates, {.run = false, .triple = std::string{triple}});
         }
     }
@@ -498,7 +496,6 @@ TEST_CASE("Semantics fuzz", "[.fuzz-semantics]") {
     while (replay ? rounds < families.size() : std::chrono::steady_clock::now() < deadline) {
         const auto& fam{families[rounds % families.size()]};
         const u64   seed{replay ? *replay : (u64{entropy()} << 32) | entropy()};
-        INFO(fmt::format("round {} ({}), GHOTI_DIFF_FUZZ_SEED={}", rounds, fam.name, seed));
         expect_agreement(fam.templates, {.run = fam.run, .seed = seed, .random_only = true});
         ++rounds;
     }

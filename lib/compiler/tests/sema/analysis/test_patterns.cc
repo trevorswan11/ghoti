@@ -2,7 +2,6 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -43,7 +42,6 @@ TEST_CASE("Nested patterns and guards build") {
         std::string_view{"return match (s) { \"ab\" => 1, .{ .len = 0 } => 2, _ => 3 };"},
         std::string_view{"return match (n) { lo..=hi => 1, 0 => 2, _ => 3 };"},
         std::string_view{"return match (p.x) { 0.. |v| => v, _ => 0 };"})};
-    INFO(body);
     const auto outcome{built_source(fmt::format(R"(
         const P = struct {{ pub x: i32, pub y: i32 }};
         const U = union(enum) {{ a: i32, b: i32 }};
@@ -54,7 +52,6 @@ TEST_CASE("Nested patterns and guards build") {
         }};
     )",
                                                 body))};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -64,7 +61,6 @@ TEST_CASE("A destructuring checks its pattern and binds its names") {
             const P = struct { pub x: i32, pub y: i32 };
             pub const f = fn(p: P): i32 { let .{ .x = |a|, .y = |b| } = p; return a + b; };
         )")};
-        INFO(outcome.detail);
         CHECK(builds(outcome));
     }
 
@@ -91,7 +87,6 @@ TEST_CASE("A match on a type picks its arm in a runtime body") {
             const T = i64;
             pub const f = fn(): i32 { return match (T) { i32 => 1, i64 => 2, _ => 9 }; };
         )")};
-        INFO(outcome.detail);
         CHECK(builds(outcome));
     }
 
@@ -99,7 +94,6 @@ TEST_CASE("A match on a type picks its arm in a runtime body") {
         const auto body{GENERATE(std::string_view{"i32 => 1, bool => 2"},
                                  std::string_view{"5 => 1, _ => 0"},
                                  std::string_view{"i32 => |x| 1, _ => 0"})};
-        INFO(body);
         const auto run{helpers::analyze_rejected(fmt::format(
             "const T = i32; pub const f = fn(): i32 {{ return match (T) {{ {} }}; }};", body))};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
@@ -112,7 +106,6 @@ TEST_CASE("A union tagged by an enum converts to that enum") {
         const U = union(K) { c: bool, a: i32, b: u8 };
         pub const f = fn(u: U): K { let k: K = u; return k; };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto run{
@@ -126,7 +119,6 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches") {
                              std::string_view{"for (arr) |^mut e| { *e += 1; }"},
                              std::string_view{"for (s, 0..) |&mut e, i| { if (i > 0) { e = 7; } }"},
                              std::string_view{"for (arr) |&e| { total += e; }"})};
-    INFO(body);
     const auto outcome{built_source(fmt::format(R"(
         pub const f = fn(s: []mut i32): i32 {{
             let mut arr = [3]mut i32{{1, 2, 3}};
@@ -136,7 +128,6 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches") {
         }};
     )",
                                                 body))};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -151,7 +142,6 @@ TEST_CASE("A capture by reference writes compile-time memory") {
         std::string_view{"let mut p: P = .{ .x = 1, .y = 2 }; match (p) { .{ .y = |&mut y| } "
                          "=> { y = 5; } } return p.y;"},
         std::string_view{"const v: i32 = 3; return match (v) { 3 => |&x| x + 1, _ => 0 };"})};
-    INFO(body);
     const auto outcome{built_source(fmt::format(R"(
         const U = union(enum) {{ a: i32, b: void }};
         const P = struct {{ x: i32, y: i32 }};
@@ -160,14 +150,12 @@ TEST_CASE("A capture by reference writes compile-time memory") {
         pub const f = fn(): i32 {{ return r; }};
     )",
                                                 body))};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
 TEST_CASE("A `for` capture by reference needs storage it may alias") {
     SECTION("a temporary") {
         const auto iterable{GENERATE(std::string_view{"0..3"}, std::string_view{"[_]i32{1, 2}"})};
-        INFO(iterable);
         const auto run{helpers::analyze_rejected(
             fmt::format("pub const f = fn(): void {{ for ({}) |&e| {{ _ = e; }} }};", iterable))};
         CHECK(only(run, sema::error::ILLEGAL_RVALUE_CAPTURE));

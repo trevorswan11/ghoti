@@ -2,14 +2,12 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
 
@@ -179,7 +177,6 @@ TEST_CASE("an interface cannot be a field, parameter, return, or element type by
                             "const g = fn(w: W): void { _ = w; };",
                             "const g = fn(): W { return undefined; };",
                             "const g = fn(ws: []W): void { _ = ws; };"}) {
-        CAPTURE(use);
         CHECK(
             helpers::raised(fmt::format("{}\n{}", iface, use), sema::error::INTERFACE_NOT_A_VALUE));
     }
@@ -358,7 +355,6 @@ TEST_CASE("a `comptime` parameterized-impl param resolves as a value and an arra
 TEST_CASE("a parameterized impl may target a ctor through its aliases") {
     const auto target{
         GENERATE(Catch::Generators::as<std::string_view>{}, "alias.Bag", "alias.Again")};
-    CAPTURE(target);
     helpers::expect_accepted(
         fmt::format(R"(
         import "alias.gh" as alias;
@@ -435,7 +431,6 @@ TEST_CASE("an aliased bare `dyn I` is still unsized by value") {
                             "const g = fn(w: &Bound): Bound { return undefined; };",
                             "const g = fn(): void { let mut w: Bound = undefined; _ = w; };",
                             "const g = fn(ws: []Bound): void { _ = ws; };"}) {
-        CAPTURE(use);
         CHECK(helpers::raised(fmt::format("{}\n{}", prelude, use),
                               sema::error::ILLEGAL_UNSIZED_TYPE));
     }

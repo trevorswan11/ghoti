@@ -23,15 +23,16 @@
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/token_type.hh"
-#include "stdx/utility.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::sema {

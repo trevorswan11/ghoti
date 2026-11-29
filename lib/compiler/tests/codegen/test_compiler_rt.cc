@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,7 +16,6 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "catch2/catch_message.hpp"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
 #include "compiler/codegen/runtime_libcalls.hh"
@@ -178,7 +178,6 @@ TEST_CASE("A compiler_rt that fails to compile is reported against its own file"
 TEST_CASE("A builtin compiled into a call to itself trips the recursion guard") {
     const fixture_root rt{self_calling_rt};
     for (const std::string_view triple : tier_one_triples) {
-        INFO(triple);
         const auto message{
             link_error(f128_program, {.triple_str = std::string{triple}}, rt.linker_options())};
         CHECK(message.contains("call themselves"));
@@ -188,7 +187,6 @@ TEST_CASE("A builtin compiled into a call to itself trips the recursion guard") 
 
 TEST_CASE("The shipped compiler_rt builds for every tier-1 target") {
     for (const std::string_view triple : tier_one_triples) {
-        INFO(triple);
         const codegen::target_options target_opts{.triple_str = std::string{triple}};
         const tempfile                object{"shipped_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
@@ -209,7 +207,6 @@ TEST_CASE("A compiler_rt that uses std builds for every tier-1 target") {
         };
     )"};
     for (const std::string_view triple : tier_one_triples) {
-        INFO(triple);
         const codegen::target_options target_opts{.triple_str = std::string{triple}};
         const tempfile                object{"std_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
@@ -360,7 +357,6 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
 #if GHOTI_WINDOWS
     // MSVC also needs compiler_rt's `_fltused` once compiler_rt is linked
     for (const std::string_view triple : {"x86_64-pc-windows-msvc", "x86_64-w64-windows-gnu"}) {
-        INFO(triple);
         auto              ctx{helpers::checked_program(source)};
         llvm::LLVMContext context;
         tempfile          exe{std::in_place,

@@ -1,3 +1,6 @@
+#include <string>
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/CallingConv.h>
@@ -15,7 +18,6 @@
 #include "compiler/codegen/backend.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"

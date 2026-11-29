@@ -1,7 +1,6 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -63,7 +62,6 @@ TEST_CASE("A call modifier its call can't honor is rejected") {
             pub const g = fn(x: i32): i32 { return @call(.always_tail, f, @intCast(i64, x)); };
         )",
                           .message = "needs the same parameters, result, and calling convention"})};
-    INFO(source);
 
     const auto run{helpers::analyze_source(source)};
     REQUIRE_FALSE(run->out->stopped_at);

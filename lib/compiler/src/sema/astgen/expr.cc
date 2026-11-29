@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -16,6 +15,7 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/astgen/internal.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/uir/uir.hh"
@@ -24,6 +24,7 @@
 #include "compiler/syntax/token_type.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
+#include "support/float128.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::astgen {

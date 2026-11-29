@@ -4,7 +4,6 @@
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
@@ -44,7 +43,6 @@ namespace {
         const auto at{m.ast.location_of(id)};
         return std::pair{at.line, at.column};
     });
-    INFO("identifier '" << name << "'");
     REQUIRE(nth < found.size());
     return found[nth];
 }

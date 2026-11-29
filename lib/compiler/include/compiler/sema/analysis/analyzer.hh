@@ -1,6 +1,46 @@
 #pragma once
 
+#include <functional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <gsl/util>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/ast/attributes.hh"
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/gir/builder.hh"
+#include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
+#include "compiler/gir/segment.hh"
+#include "compiler/gir/semantics.hh"
+#include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
+#include "compiler/module/module.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/pattern.hh"
+#include "compiler/sema/side_tables.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "compiler/syntax/builtins.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 

@@ -1,15 +1,13 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
-#include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/utility.hh>
 
-#include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
 #include "helpers/analysis.hh"
@@ -59,7 +57,6 @@ TEST_CASE("A dropped value is an error unless it is void or a discardable call's
                                  std::string_view{"5;"},
                                  std::string_view{"if (m > 0) make();"},
                                  std::string_view{"match (m) { 0 => m + 1, _ => m = 2, };"})};
-        INFO(body);
         const auto run{helpers::analyze_rejected(with_body(body))};
         CHECK(only(run, sema::error::UNUSED_RESULT));
     }
@@ -72,7 +69,6 @@ TEST_CASE("A dropped value is an error unless it is void or a discardable call's
                                  std::string_view{"if (m > 0) m -= 1 else m += 1;"},
                                  std::string_view{"match (m) { 0 => { noop(); }, _ => noop(), }"},
                                  std::string_view{"@assert(true);"})};
-        INFO(body);
         DISCARD(helpers::analyze_accepted(with_body(body)));
     }
 }
@@ -89,7 +85,6 @@ TEST_CASE("A match statement's arms need no common type") {
         }
     )",
                                     TESTING)};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -101,9 +96,7 @@ TEST_CASE("A top-level statement is checked but never run") {
         const twice = fn(a: i32): i32 { return a * 2; };
         _ = twice(3) + 1;
     )"})};
-    INFO(source);
     const auto outcome{built_source(source)};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -193,9 +186,7 @@ TEST_CASE("A test build's tests, skips and source locations") {
         @[testing] const later = fn(): void { @skip(); };
         test "helper skips" { later(); @expect(true); }
     )"})};
-    INFO(source);
     const auto outcome{built_source(source, TESTING)};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -209,7 +200,6 @@ TEST_CASE("A call to a `noreturn` function ends its path") {
             return x;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -234,7 +224,6 @@ TEST_CASE("An aligned local gets an aligned slot") {
         };
         pub const g = fn(): usize { return f(i32) + f(i64); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -245,7 +234,6 @@ TEST_CASE("An extern declaration takes its attributes") {
         pub const use = fn(): i32 { logged(); return imported(); };
     )",
                                     {.target_opts = {.triple_str = "x86_64-unknown-linux-gnu"}})};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -268,7 +256,6 @@ TEST_CASE("An impl gives a builtin type methods") {
         };
         pub const f = fn(x: i32): i32 { return x.doubled(); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 

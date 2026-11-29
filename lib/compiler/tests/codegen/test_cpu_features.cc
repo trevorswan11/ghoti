@@ -7,7 +7,6 @@
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 
-#include "catch2/catch_message.hpp"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/target.hh"
 #include "support/test.hh"
@@ -29,7 +28,6 @@ namespace {
 TEST_CASE("CPU feature families come from LLVM's tables, named as ghoti spells them") {
     const auto families{codegen::cpu_feature_families()};
     for (const std::string_view name : {"x86", "aarch64", "arm", "riscv", "wasm"}) {
-        INFO(name);
         CHECK(std::ranges::any_of(families, [&](const auto f) { return f->name == name; }));
     }
 
@@ -71,10 +69,7 @@ TEST_CASE("The target CPU's features follow --cpu, --features, and ghoti's basel
 
     SECTION("RISC-V Linux is RV64GC") {
         const auto features{enabled({.triple_str = "riscv64-unknown-linux-gnu"})};
-        for (const std::string_view f : {"m", "a", "f", "d", "c"}) {
-            INFO(f);
-            CHECK(has(features, f));
-        }
+        for (const std::string_view f : {"m", "a", "f", "d", "c"}) { CHECK(has(features, f)); }
     }
 
     SECTION("a hard-float ARM ABI has the VFP it passes floats in") {

@@ -1,12 +1,10 @@
 #pragma once
 
-#include <atomic>
 #include <filesystem>
 #include <ostream>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
@@ -20,10 +18,9 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/traits.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "support/diagnostic.hh"

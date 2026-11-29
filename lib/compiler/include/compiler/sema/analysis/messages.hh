@@ -3,7 +3,8 @@
 #include <string>
 #include <string_view>
 
-#include "compiler/sema/analysis/result.hh"
+#include <stdx/types.hh>
+
 #include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
 #include "support/big_int.hh"

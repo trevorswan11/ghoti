@@ -1,11 +1,9 @@
 #include <concepts>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
@@ -14,18 +12,12 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/statement.hh"
-#include "compiler/gir/dumper.hh"
-#include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/sema.hh"
-#include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
-#include "support/int128.hh"
+#include "stdx/utility.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

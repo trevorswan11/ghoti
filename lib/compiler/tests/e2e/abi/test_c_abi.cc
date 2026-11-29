@@ -1,10 +1,13 @@
+#include <array>
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <fmt/base.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/types.hh>
@@ -98,7 +101,7 @@ constexpr std::string_view FLOATS3_EQ_B{
     "{0}.b[0] == {1}.b[0] and {0}.b[1] == {1}.b[1] and {0}.b[2] == {1}.b[2]"};
 
 // clang-format off
-const std::vector<aggregate_case> AGGREGATES{
+constexpr auto AGGREGATES{std::to_array<aggregate_case>({
     {"S1", "extern struct { a: u8 }", ".{ .a = 11 }", ".{ .a = 12 }", ".{ .a = v.a + 1 }",
      "{0}.a == {1}.a"},
     {"S2", "extern struct { a: u8, b: u8 }", ".{ .a = 11, .b = 22 }", ".{ .a = 12, .b = 23 }",
@@ -177,34 +180,28 @@ const std::vector<aggregate_case> AGGREGATES{
      ".{ .u = .{ .d = v.u.d + 1.0 }, .y = v.y + 1.0 }", "{0}.u.d == {1}.u.d and {0}.y == {1}.y"},
     {"SI", "struct { x: i128 }", ".{ .x = 0x0123456789ABCDEF0011223344556677 }",
      ".{ .x = 0x0123456789ABCDEF0011223344556678 }", ".{ .x = v.x + 1 }", "{0}.x == {1}.x"},
-};
+})};
 
 // The fixture only defines these where C's `long double` is ghoti's `f80`
-const std::vector<aggregate_case> F80_AGGREGATES{
+constexpr auto F80_AGGREGATES{std::to_array<aggregate_case>({
     {"SL", "extern struct { x: f80 }", ".{ .x = 1.5 }", ".{ .x = 2.5 }", ".{ .x = v.x + 1.0 }",
      "{0}.x == {1}.x"},
     {"ULI", "extern union { a: f80, b: i64 }", ".{ .a = -2.25 }", ".{ .a = -1.25 }",
      ".{ .a = v.a + 1.0 }", "{0}.a == {1}.a"},
-};
+})};
 // clang-format on
 
 } // namespace
 
 TEST_CASE("Aggregates cross the C ABI by value in both directions") {
-    for (const auto& c : AGGREGATES) {
-        INFO(c.name << ": bit 1 = ghoti->C arg, 2 = C->ghoti return, 4 = round trip through C, "
-                       "8 = C calling a ghoti callback");
-        CHECK(run_against_c(suite_program(c)) == 0);
-    }
+    const auto c{GENERATE(from_range(AGGREGATES))};
+    CHECK(run_against_c(suite_program(c)) == 0);
 }
 
 #if defined(__x86_64__) || defined(_M_X64)
 TEST_CASE("f80 aggregates cross the C ABI by value in both directions") {
-    for (const auto& c : F80_AGGREGATES) {
-        INFO(c.name << ": bit 1 = ghoti->C arg, 2 = C->ghoti return, 4 = round trip through C, "
-                       "8 = C calling a ghoti callback");
-        CHECK(run_against_c(suite_program(c)) == 0);
-    }
+    const auto c{GENERATE(from_range(F80_AGGREGATES))};
+    CHECK(run_against_c(suite_program(c)) == 0);
 }
 #endif
 

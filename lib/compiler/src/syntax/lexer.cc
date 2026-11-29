@@ -9,6 +9,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"

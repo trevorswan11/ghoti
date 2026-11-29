@@ -21,6 +21,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"

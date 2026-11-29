@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -9,10 +10,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"

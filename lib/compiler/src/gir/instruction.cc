@@ -8,10 +8,12 @@
 #include <stdx/enum.hh>
 #include <stdx/fixed/enum_map.hh>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/type.hh"
 #include "support/float128.hh"
+#include "support/float_math.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::gir {

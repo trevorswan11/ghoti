@@ -4,7 +4,6 @@
 #include <string_view>
 #include <utility>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
@@ -105,7 +104,6 @@ TEST_CASE("Protected visibility is rejected outside ELF") {
                                           "x86_64-pc-windows-msvc",
                                           "arm64-apple-macos",
                                           "wasm32-unknown-unknown"}) {
-        INFO(triple);
         const std::vector<sema::diagnostic> expected{
             sema::diagnostic{fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
                                          "protected symbols",
@@ -123,7 +121,6 @@ TEST_CASE("A hidden symbol stays out of a shared library's exports") {
                                           "x86_64-w64-windows-gnu",
                                           "x86_64-pc-windows-msvc",
                                           "arm64-apple-macos"}) {
-        INFO(triple);
         const codegen::target_options target_opts{.triple_str = std::string{triple}};
         auto                          ctx{helpers::checked_program(visible_library, {}, triple)};
         llvm::LLVMContext             context;

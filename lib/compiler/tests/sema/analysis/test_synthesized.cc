@@ -2,7 +2,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -41,7 +40,6 @@ TEST_CASE("`A || B` merges two enums, the left keeping its values") {
         };
         pub const known = fn(): Both { return .full; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -54,7 +52,6 @@ TEST_CASE("A source enum widens into its merge, moved tags rewritten") {
         pub const from_own = fn(e: Own): Both { return e; };
         pub const known = fn(): Both { const e: Own = .denied; return e; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -84,7 +81,6 @@ TEST_CASE("`@Enum` builds an enum from its descriptor") {
         };
         pub const green = fn(): Color { return .green; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -115,7 +111,6 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
         };
         pub const size = fn(): usize { return @sizeOf(Pair); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -126,7 +121,6 @@ TEST_CASE("A global's initializer takes another global's address") {
         pub let mut boxed: Box = .{ .v = ^mut count };
         pub const read = fn(): i32 { return *boxed.v + 1; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -142,7 +136,6 @@ TEST_CASE("A global's initializer holds a `dyn` of another global") {
         pub let mut held: Holder = .{ .shape = ^mut square };
         pub const area = fn(): i32 { return held.shape.area(); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -155,7 +148,6 @@ TEST_CASE("An extern function is declared for the linker and called by name") {
             return 0;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -167,7 +159,6 @@ TEST_CASE("A pointer built from an integer at compile time is that address") {
         pub const is_bad = fn(h: Handle): bool { return h == BAD; };
         pub const is_nul = fn(h: Handle): bool { return h == NUL; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -178,7 +169,6 @@ TEST_CASE("An extern function from a library keeps its link name and convention"
         pub const last = fn(): u32 { return GetLastError(); };
         pub const shut = fn(h: ^opaque): bool { return close(h) != 0; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -195,7 +185,6 @@ TEST_CASE("`.name(args)` calls the member of the type it is used as") {
             return .of(x * 2);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -204,7 +193,6 @@ TEST_CASE("`!p` tests a pointer against null") {
         pub const isnull = fn(h: ^opaque): bool { return !h; };
         pub const some = fn(h: ^opaque): i32 { return if (!h) 1 else 2; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -220,7 +208,6 @@ TEST_CASE("Memory builtins take each buffer apart where it is evaluated") {
             return buf[3];
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -230,7 +217,6 @@ TEST_CASE("A global constant holding another global's address") {
         pub const q: ^i32 = ^p;
         pub const read = fn(): i32 { return *q; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -245,7 +231,6 @@ TEST_CASE("A typed local `const` takes a `.name(args)` call's value") {
             return p.x;
         };
     )")};
-    INFO(outcome.detail);
     // The call folds at compile time
     CHECK(outcome.built);
 }
@@ -275,14 +260,12 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
         pub const hi = fn(b: Bits): u5 { return b.hi; };
         pub const tag = fn(u: U): K { let k: K = u; return k; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
 TEST_CASE("`@Union` checks the enum its tag comes from") {
     const auto field{GENERATE(std::string_view{".{ .name = \"c\", .@\"type\" = u8 }"},
                               std::string_view{".{ .name = \"a\", .@\"type\" = u8 }"})};
-    INFO(field);
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const K = enum {{ a, b }};
         const U = @Union(.{{
