@@ -1596,6 +1596,12 @@ class analyzer {
     // `@expect` / `@require`, a test check whose failure calls a weak handler
     [[nodiscard]] auto builtin_expect(gsl::span<const ref> args, const source& src, bool require)
         -> result<operand>;
+    // `@fail`, a `@require` that always fails, which nothing after it follows
+    [[nodiscard]] auto builtin_fail(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // A test check's operands: its condition, where it is written, and its message
+    [[nodiscard]] auto check_operands(gir::value checked, gir::value message, const source& src)
+        -> std::vector<gir::value>;
     [[nodiscard]] auto runtime_assert(gsl::span<const ref> args, const source& src, bool verify)
         -> result<operand>;
     [[nodiscard]] auto builtin_trap(const source& src) -> result<operand>;

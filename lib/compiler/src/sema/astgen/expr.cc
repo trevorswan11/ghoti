@@ -621,10 +621,11 @@ auto generator::builtin_call(source                src,
                              ast::node_id          callee,
                              syntax::builtin_t     builtin,
                              const ast::call_expr& node) -> ref {
-    // `@expect`, `@require`, and `@skip` only make sense in a test or a `@[testing]` helper
+    // `@expect`, `@require`, `@fail` and `@skip` only make sense in a test or a `@[testing]`
+    // helper
     using syntax::builtin_t;
     const bool test_only{builtin == builtin_t::EXPECT || builtin == builtin_t::REQUIRE ||
-                         builtin == builtin_t::SKIP};
+                         builtin == builtin_t::FAIL || builtin == builtin_t::SKIP};
     const bool testing{!functions_.empty() && functions_.back().testing};
     if (test_only && !testing && !in_test()) {
         report(location_of(callee),

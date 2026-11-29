@@ -109,6 +109,7 @@ enum class builtin_t : u8 {
     SRC,
     EXPECT,
     REQUIRE,
+    FAIL,
     SKIP,
     IMPLEMENTS,
     ASSERT,
@@ -260,6 +261,7 @@ constexpr builtin_def SRC{"@src", builtin_t::SRC};
 constexpr builtin_def IMPLEMENTS{"@implements", builtin_t::IMPLEMENTS};
 constexpr builtin_def EXPECT{"@expect", builtin_t::EXPECT};
 constexpr builtin_def REQUIRE{"@require", builtin_t::REQUIRE};
+constexpr builtin_def FAIL{"@fail", builtin_t::FAIL};
 constexpr builtin_def SKIP{"@skip", builtin_t::SKIP};
 
 constexpr builtin_def ASSERT{"@assert", builtin_t::ASSERT};
@@ -395,6 +397,7 @@ constexpr std::array ALL_BUILTINS{
     builtins::IMPLEMENTS,
     builtins::EXPECT,
     builtins::REQUIRE,
+    builtins::FAIL,
     builtins::SKIP,
     builtins::ASSERT,
     builtins::VERIFY,
