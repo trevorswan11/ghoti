@@ -185,10 +185,6 @@ auto fit_float(f128 value, const type& t, stdx::option<math_origin> origin) -> f
     return value.round_to(*format);
 }
 
-auto comptime_float_fits(f128 value, const type& target) -> bool {
-    return !value.is_finite() || fit_float(value, target).is_finite();
-}
-
 auto comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexcept -> bool {
     switch (target.get_kind()) {
     case type_kind::INT: {

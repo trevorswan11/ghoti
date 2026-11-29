@@ -427,31 +427,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             f && sema::is_float(target.get_kind()) &&
             (from.get_kind() == sema::type_kind::COMPTIME_FLOAT ||
              sema::is_implicit_widenable(from, target))) {
-            // A finite value that rounds to infinity has no value in the target, while a pole
-            // is already infinite
-            if (const auto format{sema::float_format_of(target)};
-                format && from.get_kind() == sema::type_kind::COMPTIME_FLOAT && f->is_finite() &&
-                f->round_to(*format).is_infinite()) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::LITERAL_OUT_OF_RANGE,
-                                    fmt::format("float value {} is out of range for type '{}'",
-                                                *f,
-                                                ctx.type_display_name(target)));
-            }
-
-            // A nonzero literal too small for the target would silently become zero
-            if (const auto format{sema::float_format_of(target)};
-                format && from.get_kind() == sema::type_kind::COMPTIME_FLOAT && !f->is_zero() &&
-                f->round_to(*format).is_zero()) {
-                return comp_.report(
-                    u_,
-                    src,
-                    sema::error::LITERAL_OUT_OF_RANGE,
-                    fmt::format("literal is too small for type '{}' and would round "
-                                "to zero",
-                                ctx.type_display_name(target)));
-            }
+            // An untyped float past the target's range rounds to infinity or zero, as in Zig
 
             // An untyped math result is computed again in the float it becomes, rounding once
             const auto known{comptime_value(op)};

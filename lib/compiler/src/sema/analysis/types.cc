@@ -166,16 +166,7 @@ auto analyzer::analyze_float_lit(inst_id inst) -> result<operand> {
         default:  return builtin(sema::type_kind::COMPTIME_FLOAT);
         }
     }()};
-    // A suffixed literal past its type's range has no value in it
-    if (const auto format{sema::float_format_of(type)};
-        width != 0 && format && (bits.is_infinite() || bits.round_to(*format).is_infinite())) {
-        return comp_.report(u_,
-                            src_of(inst),
-                            sema::error::LITERAL_OUT_OF_RANGE,
-                            fmt::format("literal is out of range for type '{}'",
-                                        comp_.ctx().type_display_name(type)));
-    }
-
+    // A suffixed literal past its type's range is an infinity, as an untyped one becomes
     const auto index{gir::value::constant(comp_.constants(), bits, type).constant_index()};
     if (lit) {
         comp_.note_literal_digits(

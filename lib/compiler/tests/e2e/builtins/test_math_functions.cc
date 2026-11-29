@@ -113,17 +113,14 @@ TEST_CASE("math builtins reject integers, types, and results past the range") {
     helpers::expect_compile_error("pub const main = fn(): i32 { let x = @sin(f32); return 0; };");
     helpers::expect_compile_error("pub const main = fn(): i32 { let b = @exp(true); return 0; };");
 
-    const auto [ctx, idx]{helpers::expect_compile_error(R"(
-        const big: f64 = @exp(1000.0);
-    )")};
-    const auto& diags{ctx->root_mod.diagnostics.as<sema::diagnostics>()};
-    CHECK(std::ranges::any_of(diags, [](const auto& diag) {
-        return diag.get_error() == sema::error::LITERAL_OUT_OF_RANGE;
-    }));
-    // A pole is a value, not an error
+    // An untyped result past the binding's range and a pole are both values
     CHECK(helpers::compile_and_run(R"(
+        const big: f64 = @exp(1000.0);
         const pole: f64 = @log(0.0);
-        pub const main = fn(): i32 { return if (pole < -1.0e308) 0 else 1; };
+        pub const main = fn(): i32 {
+            if (@bitCast(u64, big) != 0x7ff0000000000000) { return 1; }
+            return if (pole < -1.0e308) 0 else 2;
+        };
     )") == 0);
 }
 

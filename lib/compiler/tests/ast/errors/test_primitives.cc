@@ -9,14 +9,6 @@
 
 namespace ghoti::tests {
 
-namespace {
-
-[[nodiscard]] constexpr auto overflow_error(syntax::error error) -> syntax::diagnostic {
-    return syntax::diagnostic{"Overflow of literal", error, 0, 0};
-}
-
-} // namespace
-
 TEST_CASE("Removed and malformed literal suffixes are rejected") {
     const auto err = [](std::string_view msg, syntax::error e) {
         return syntax::diagnostic{std::string{msg}, e, 0, 0};
@@ -39,16 +31,15 @@ TEST_CASE("Character escape errors") {
             "Unknown escape sequence '\\f'", syntax::error::UNKNOWN_CHARACTER_ESCAPE, 0, 1});
 }
 
-TEST_CASE("Floating point overflow") {
-    helpers::test_parser_fail("1023.234612e234000f64;",
-                              overflow_error(syntax::error::DOUBLE_OVERFLOW));
-    helpers::test_parser_fail("1023.234612e234000;",
-                              overflow_error(syntax::error::DOUBLE_OVERFLOW));
-    helpers::test_parser_fail("0x1p20000;", overflow_error(syntax::error::DOUBLE_OVERFLOW));
-    helpers::test_parser_fail(
-        "0x1p-20000;",
-        syntax::diagnostic{
-            "Float literal is too small to represent", syntax::error::DOUBLE_OVERFLOW, 0, 0});
+TEST_CASE("Float literals past quad's range parse") {
+    ghoti::arena arena;
+    for (const auto source : {"1023.234612e234000f64;",
+                              "1023.234612e234000;",
+                              "0x1p20000;",
+                              "0x1p-20000;",
+                              "1e-999999;"}) {
+        CHECK_FALSE(helpers::parse(source, arena).empty());
+    }
 }
 
 TEST_CASE("An integer literal of any length parses exactly") {

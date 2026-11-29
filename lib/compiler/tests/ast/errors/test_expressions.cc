@@ -107,14 +107,6 @@ TEST_CASE("Literal and comment edge cases report targeted diagnostics") {
                                                  "comments",
                                                  syntax::error::MISSING_PREFIX_PARSER,
                                                  std::pair{0UZ, 0UZ}});
-    helpers::test_parser_fail("1e-999999;",
-                              syntax::diagnostic{"Float literal is too small to represent",
-                                                 syntax::error::DOUBLE_OVERFLOW,
-                                                 std::pair{0UZ, 0UZ}});
-    helpers::test_parser_fail(std::string(1, '1') + "." + std::string(3'000, '1') + "e99999;",
-                              syntax::diagnostic{"Overflow of literal",
-                                                 syntax::error::DOUBLE_OVERFLOW,
-                                                 std::pair{0UZ, 0UZ}});
 }
 
 TEST_CASE("Illegal tokens report a specific diagnostic instead of a generic prefix-parser one") {
