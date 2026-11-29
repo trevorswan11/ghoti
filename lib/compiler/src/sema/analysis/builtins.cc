@@ -843,7 +843,7 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
-    // A range counter converts to any integer that holds every value it takes (#504)
+    // A range counter converts to any integer that holds every value it takes
     if (const auto slot{value.as_opt<slot_value>()};
         slot && slot->range && sema::is_integer(target.get_kind())) {
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
