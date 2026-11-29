@@ -416,7 +416,6 @@ TEST_CASE("A pointer to an array does not coerce to a slice") {
 }
 
 TEST_CASE("A `for` captures a `let` slice's mutable elements by `&mut`") {
-    // The binding is `let`, but the elements are the slice's own to give
     CHECK(helpers::compile_and_run(R"(
         const fill = fn(x: []mut i32): i32 {
             let s = x;
@@ -433,11 +432,9 @@ TEST_CASE("A `for` captures a `let` slice's mutable elements by `&mut`") {
 }
 
 TEST_CASE("A `for` can't capture a constant slice's elements by `&mut`") {
-    // Neither a parameter nor a `let mut` binding makes `[]u8`'s elements writable
     const auto body{GENERATE(std::string_view{"for (y) |&mut v| { v = 1; }"},
                              std::string_view{"let mut x = y; for (x) |&mut v| { v = 1; }"},
                              std::string_view{"let x = y; for (x, 0..) |&mut v, i| { v = 1; }"})};
-    INFO(body);
     helpers::expect_compile_error(fmt::format(R"(
         const f = fn(y: []u8): void {{ {} }};
         pub const main = fn(): i32 {{
