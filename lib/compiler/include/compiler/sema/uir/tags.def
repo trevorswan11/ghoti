@@ -47,8 +47,10 @@ UIR_TAG(bit_not, UN)
 // Type expressions
 UIR_TAG(int_type, PL)             // `iN` / `uN` outside the well-known widths
 UIR_TAG(ptr_type, PL)
+UIR_TAG(ptr_type_aligned, PL)   // `^align(n) T`
 UIR_TAG(ref_type, PL)
 UIR_TAG(slice_type, PL)
+UIR_TAG(slice_type_aligned, PL) // `[]align(n) T`
 UIR_TAG(array_type, PL)
 UIR_TAG(fn_type, PL)
 UIR_TAG(dyn_type, PL)
