@@ -1067,4 +1067,37 @@ TEST_CASE("Omits the guard when the value is a known-good constant") {
     CHECK_FALSE(dump_text.contains("panic_handler"));
 }
 
+TEST_CASE("Compile-time casts of known values fold") {
+    const auto run{helpers::analyze_accepted(R"(
+        const P = packed struct { a: u4, b: u4 };
+        const g: i32 = 1;
+        const packed_bits = @backingInt(P{ .a = 1, .b = 2 });
+        const not_null: i32 = if (@boolFromInt(^g)) 1 else 0;
+        const undefined_lanes = fn(): i32 {
+            const v: @Vector(2, i32) = undefined;
+            const w: @Vector(2, i64) = @intCast(v);
+            const x: u64 = @bitCast(@as(@Vector(2, u32), undefined));
+            return 1;
+        };
+        const lanes_ok = undefined_lanes();
+        const through_const = fn(): i32 {
+            const x: i32 = 7;
+            const p = @constCast(^x);
+            return *p;
+        };
+        const read_back = through_const();
+    )")};
+    CHECK(run.int_value("packed_bits") == 33);
+    CHECK(run.int_value("not_null") == 1);
+    CHECK(run.int_value("lanes_ok") == 1);
+    CHECK(run.int_value("read_back") == 7);
+}
+
+TEST_CASE("A cast around an inferred `@as` and a slice literal by field names are rejected") {
+    CHECK(helpers::raised("const f = fn(x: i32): u8 { return @intCast(@as(x)); };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(): void { const s: []i32 = ^.{ .x = 1 }; };",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

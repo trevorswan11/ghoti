@@ -621,7 +621,11 @@ auto analyzer::comptime_slice_of(ip::index array, sema::type& from, sema::type& 
 auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const source& src)
     -> result<operand> {
     if (mod().tag_of(lit.init) != tag::init_array) {
-        return comp_.unsupported(u_, src, "a `^.{ ... }` with named fields");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "A `^.{ ... }` slice lists its elements by position, not by field "
+                            "names");
     }
 
     auto rec{record(lit.init)};
