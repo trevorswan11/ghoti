@@ -132,7 +132,6 @@ TEST_CASE("compiler_rt builds once per target, however many programs link it") {
 }
 
 TEST_CASE("A later process reuses the compiler_rt an earlier one cached") {
-    // Forgetting the archives in memory is what a new process starts with (#451)
     const tempdir cache{"compiler_rt_cache"};
     const auto    outer{std::string{get_env("GHOTI_CACHE_DIR").value_or("")}};
     set_env("GHOTI_CACHE_DIR", cache.path.string());
