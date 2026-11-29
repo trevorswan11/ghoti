@@ -110,7 +110,6 @@ TEST_CASE("The LSP index resolves fields and module members to their declaration
 }
 
 TEST_CASE("A field default from another module is indexed in the module that declares it") {
-    // The root holds more nodes than `dep.gh`, so a root node id read in `dep.gh` is out of range
     std::string root{"import \"dep.gh\" as dep;\n"};
     for (usize i{0}; i < 64; ++i) { root += fmt::format("const pad_{0} = {0} + {0};\n", i); }
     root += "pub const f = fn(): i32 { const o: dep.Outer = .{}; return o.inner.n; };\n";
