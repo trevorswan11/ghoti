@@ -15,7 +15,6 @@
 namespace ghoti::tests {
 
 TEST_CASE("A load or store through an under-aligned pointer or slice says so") {
-    // `^align(1) u32` and `[]align(1) u32` don't promise `u32`'s own alignment (#430)
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(R"(
         pub const read = fn(p: ^align(1) u32): u32 { return *p; };
@@ -70,7 +69,6 @@ TEST_CASE("@alignCast guards a runtime address only when it promises more alignm
         pub const tighten = fn(p: ^align(1) u32): ^u32 { return @alignCast(^u32, p); };
     )")
                            .gir()};
-    INFO(tighten);
     CHECK(tighten.contains("incorrect alignment"));
     CHECK_FALSE(helpers::analyze_accepted(R"(
         pub const same = fn(p: ^align(8) u32): ^u32 { return @alignCast(^u32, p); };
@@ -80,7 +78,6 @@ TEST_CASE("@alignCast guards a runtime address only when it promises more alignm
 }
 
 TEST_CASE("@alignCast of a runtime address that isn't aligned panics", "[.panic]") {
-    // Without the check the misaligned pointer would come back as 42
     const auto code{helpers::compile_and_run(R"(
         let mut words: [2]mut u32 = .{ 0, 0 };
         pub const main = fn(): i32 {

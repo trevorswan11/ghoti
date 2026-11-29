@@ -270,8 +270,8 @@ pub const PointerInfo = struct {
     pub child: type,
     pub is_mut: bool,
     pub is_volatile: bool,
-    /// The pointer's `align(n)`, or 0 when it keeps the pointee's natural alignment. A reference
-    /// is always 0.
+    /// The pointer's `align(n)`, or 0 when it keeps the pointee's natural alignment
+    /// A reference is always 0.
     pub alignment: usize = 0,
 };
 

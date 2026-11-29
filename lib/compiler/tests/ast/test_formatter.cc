@@ -883,10 +883,8 @@ TEST_CASE("formatter round trip: raw identifiers") {
 }
 
 TEST_CASE("formatter round trip: under-aligned pointers and slices") {
-    // `^align(n) T`, `^align(n) mut T` and `[]align(n) T` (#430)
     round_trips(
         "const f = fn(p: ^align(1) u32, q: ^align(2) mut u16, s: []align(1) mut u32): void {};");
-    // As values, the same types written where an expression goes
     round_trips("const T = []align(1) u32;");
     round_trips("const T = [:0]align(2) mut u16;");
     round_trips("const n = @sizeOf([]align(4) u8);");

@@ -299,7 +299,6 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
         parser.advance();
     }
 
-    // `^align(n) T` / `^align(n) mut T`: a pointer whose pointee is only `n`-byte aligned (#430)
     if (modifier_token.type == syntax::token_type_t::CARET && parse_alignment_ahead(parser)) {
         return parse_aligned_pointer(parser, modifier_token, allow_trailing_brace);
     }
