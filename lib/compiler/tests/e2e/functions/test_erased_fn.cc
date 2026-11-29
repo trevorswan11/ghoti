@@ -71,7 +71,7 @@ TEST_CASE("an erased `fn(...)` is returned and called later") {
 
 TEST_CASE("returning a capturing closure as an erased `fn(...)` is rejected") {
     for (const auto* kw : {"fn", "move fn"}) {
-                CHECK(helpers::raised(fmt::format(R"(
+        CHECK(helpers::raised(fmt::format(R"(
         const IntFn = fn(n: i32): i32;
         const make = fn(base: i32): IntFn {{
             return {}(n: i32): i32 {{ return n + base; }};
