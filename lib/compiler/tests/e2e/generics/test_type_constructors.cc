@@ -3,7 +3,10 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/string.hh>
 
 #include "helpers/codegen.hh"
@@ -71,6 +74,71 @@ TEST_CASE("A later parameter and the return type depend on an earlier parameter'
             return pick(x, 2);
         };
     )") == 9);
+}
+
+TEST_CASE("A return type that reads a runtime parameter's element or field keeps the call") {
+    // Each call counts, so a call dropped for its signature shows in the result
+    const auto spelled{GENERATE(std::string_view{"@TypeOf(mem[0])"},
+                                std::string_view{"@TypeOf(mem.ptr[0])"},
+                                std::string_view{"@TypeOf(*mem.ptr)"})};
+    INFO(spelled);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        let mut calls: i32 = 0;
+        const first = fn(mem: []auto): {0} {{
+            calls += 1;
+            return mem[0];
+        }};
+        const first_u8 = fn(mem: []u8): {0} {{
+            calls += 1;
+            return mem[0];
+        }};
+        pub const main = fn(): i32 {{
+            let buf = [_]u8{{ 5, 6 }};
+            let x = first(buf[0..2]) + first_u8(buf[0..2]);
+            return calls * 100 + @as(i32, x);
+        }};
+    )",
+                                               spelled)) == 210);
+}
+
+TEST_CASE("A type-constructor return type over a runtime parameter's element type keeps the call") {
+    CHECK(helpers::compile_and_run(R"(
+        const Opt = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
+        let mut calls: i32 = 0;
+        const grow = fn(mem: []mut auto): Opt([]mut @TypeOf(mem[0])) {
+            calls += 1;
+            return .{ .some = mem };
+        };
+        pub const main = fn(): i32 {
+            let s: []mut u8 = [_]mut u8{ 5, 6 };
+            let n: i32 = match (grow(s)) {
+                .some => |v| @as(i32, v[1]),
+                .none => 0,
+            };
+            return calls * 10 + n;
+        };
+    )") == 16);
+}
+
+TEST_CASE("Instantiations over a mutable and a constant slice are distinct types") {
+    // Whichever instance is made first used to stand in for both
+    const auto order{GENERATE(0, 1)};
+    INFO(order);
+    const std::string_view read{"_ = read(.{ .v = x });"};
+    const std::string_view write{"write(.{ .v = x });"};
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const Opt = fn(comptime T: type): type {{ return struct {{ v: T }}; }};
+        const read = fn(o: Opt([]u8)): usize {{ return o.v.len; }};
+        const write = fn(o: Opt([]mut u8)): void {{ o.v[0] = 9; }};
+        pub const main = fn(): i32 {{
+            let x: []mut u8 = [_]mut u8{{ 1, 2 }};
+            {}
+            {}
+            return @as(i32, x[0]) + @intCast(i32, read(.{{ .v = x }}));
+        }};
+    )",
+                                               order == 0 ? read : write,
+                                               order == 0 ? write : read)) == 9 + 2);
 }
 
 TEST_CASE("A later parameter's type is a type-constructor call over an earlier parameter") {

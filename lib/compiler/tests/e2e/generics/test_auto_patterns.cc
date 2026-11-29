@@ -1,10 +1,12 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -104,6 +106,27 @@ TEST_CASE("a slice `auto` pattern takes an array or a reference to one, as a `[]
             return sum(a) + sum(&a) + sum(&b) + @as(i64, @intCast(i64, zlen(&z)));
         };
     )") == 6 + 6 + 15 + 2);
+}
+
+TEST_CASE("a slice `auto` pattern keeps the argument's sentinel") {
+    const auto outcome{helpers::check_source(R"(
+        const kept = fn(xs: []mut auto): void {
+            if comptime (!@typeInfo(@TypeOf(xs)).slice.sentinel) { @compileError("lost"); }
+        };
+        const kept_const = fn(xs: []auto): void {
+            if comptime (!@typeInfo(@TypeOf(xs)).slice.sentinel) { @compileError("lost"); }
+        };
+        const none = fn(xs: []mut auto): void {
+            if comptime (@typeInfo(@TypeOf(xs)).slice.sentinel) { @compileError("gained"); }
+        };
+        pub const f = fn(z: [:0]mut u8, plain: []mut u8): void {
+            kept(z);
+            kept_const(z);
+            none(plain);
+        };
+    )")};
+    INFO(outcome.detail);
+    CHECK(outcome.built);
 }
 
 TEST_CASE("an array behind a reference matches a sized array `auto` pattern") {
