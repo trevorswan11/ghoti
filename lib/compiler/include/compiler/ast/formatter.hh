@@ -1,10 +1,10 @@
 #pragma once
 
-#include <limits>
 #include <ostream>
 #include <string_view>
 #include <vector>
 
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
