@@ -207,7 +207,7 @@ pub const free = fn(ptr: ^mut u8, len: usize): R(void) {
 pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
     @assert(
         std.mem.is_aligned(@intFromPtr(ptr), page_size()),
-        "darwin.is_mapped: ptr must be page-aligned",
+        "ptr must be page-aligned",
     );
     return sys_msync(@ptrCast(^mut opaque, ptr), len, MS_ASYNC) == 0i32;
 };

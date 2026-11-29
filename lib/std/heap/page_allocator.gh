@@ -10,7 +10,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         alignment: std.mem.Alignment,
         _: usize,
     ): std.Option(^mut u8) {
-        @assert(len > 0uz, "PageAllocator.alloc: len must be greater than zero");
+        @assert(len > 0uz, "len must be greater than zero");
         return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
             .ok => |p| .of(p),
             .err => .empty,
@@ -24,7 +24,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         new_len: usize,
         _: usize,
     ): bool {
-        @assert(new_len > 0uz, "PageAllocator.resize: new_len must be greater than zero");
+        @assert(new_len > 0uz, "new_len must be greater than zero");
         let ps = std.os.page_size();
         if (new_len > std.math.max_int(usize) - ps) {
             return false;

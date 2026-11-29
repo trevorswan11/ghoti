@@ -61,7 +61,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const alloc_aligned = fn(len: usize, alignment: usize): std.Result(^mut u8, Errno) {
         @assert(
             std.mem.is_valid_align(alignment),
-            "os.alloc_aligned: alignment must be a power of two",
+            "alignment must be a power of two",
         );
         let ps = page_size();
         if (len > std.math.max_int(usize) - ps) return .fail(.ENOMEM);
@@ -99,10 +99,10 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     /// `new_len < old_len`. The region is then freed with `free(ptr, new_len)`.
     pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): std.Result(void, Errno) {
         let ps = page_size();
-        @assert(std.mem.is_aligned(@intFromPtr(ptr), ps), "os.shrink: ptr must be page-aligned");
-        @assert(std.mem.is_aligned(old_len, ps), "os.shrink: old_len must be whole pages");
-        @assert(std.mem.is_aligned(new_len, ps), "os.shrink: new_len must be whole pages");
-        @assert(new_len < old_len, "os.shrink: new_len must be less than old_len");
+        @assert(std.mem.is_aligned(@intFromPtr(ptr), ps), "ptr must be page-aligned");
+        @assert(std.mem.is_aligned(old_len, ps), "old_len must be whole pages");
+        @assert(std.mem.is_aligned(new_len, ps), "new_len must be whole pages");
+        @assert(new_len < old_len, "new_len must be less than old_len");
         return backend.free(@ptrFromInt(^mut u8, @intFromPtr(ptr) + new_len), old_len - new_len);
     };
 

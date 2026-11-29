@@ -339,7 +339,7 @@ const ALIGNED_ALLOC_ATTEMPTS: usize = 16uz;
 pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
     @assert(
         std.mem.is_valid_align(alignment),
-        "win32.alloc_aligned: alignment must be a power of two",
+        "alignment must be a power of two",
     );
     if (alignment <= allocation_granularity()) return alloc(len);
     let mut probe_len: usize = undefined;
@@ -366,10 +366,10 @@ pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
 /// pages, with `new_len < old_len`.
 pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): R(void) {
     let ps = page_size();
-    @assert(std.mem.is_aligned(@intFromPtr(ptr), ps), "win32.shrink: ptr must be page-aligned");
-    @assert(std.mem.is_aligned(old_len, ps), "win32.shrink: old_len must be whole pages");
-    @assert(std.mem.is_aligned(new_len, ps), "win32.shrink: new_len must be whole pages");
-    @assert(new_len < old_len, "win32.shrink: new_len must be less than old_len");
+    @assert(std.mem.is_aligned(@intFromPtr(ptr), ps), "ptr must be page-aligned");
+    @assert(std.mem.is_aligned(old_len, ps), "old_len must be whole pages");
+    @assert(std.mem.is_aligned(new_len, ps), "new_len must be whole pages");
+    @assert(new_len < old_len, "new_len must be less than old_len");
     let tail = @ptrFromInt(^mut opaque, @intFromPtr(ptr) + new_len);
     let ok = VirtualFree(tail, old_len - new_len, MEM_DECOMMIT);
     return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
@@ -379,7 +379,7 @@ pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): R(void) {
 pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
     @assert(
         std.mem.is_aligned(@intFromPtr(ptr), page_size()),
-        "win32.is_mapped: ptr must be page-aligned",
+        "ptr must be page-aligned",
     );
     let mut addr = @intFromPtr(ptr);
     let end = addr + len;

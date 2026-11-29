@@ -68,7 +68,7 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
         alignment: Alignment,
         _: usize,
     ): std.Option(^mut u8) {
-        @assert(len > 0uz, "FixedBufferAllocator.alloc: len must be greater than zero");
+        @assert(len > 0uz, "len must be greater than zero");
         // Align the address, not the index: the buffer itself may be unaligned.
         let base = @intFromPtr(self.buffer.ptr);
         let mask = alignment.to_byte_units() - 1uz;
@@ -87,10 +87,10 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
         new_len: usize,
         _: usize,
     ): bool {
-        @assert(new_len > 0uz, "FixedBufferAllocator.resize: new_len must be greater than zero");
+        @assert(new_len > 0uz, "new_len must be greater than zero");
         @assert(
             self.owns_slice(memory),
-            "FixedBufferAllocator.resize: memory is not from this allocator",
+            "memory is not from this allocator",
         );
 
         // Earlier allocations can't move the end
@@ -125,7 +125,7 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
     ): void {
         @assert(
             self.owns_slice(memory),
-            "FixedBufferAllocator.free: memory is not from this allocator",
+            "memory is not from this allocator",
         );
         if (self.is_last_allocation(memory)) {
             self.end_index -= memory.len;
@@ -154,8 +154,7 @@ test "FixedBufferAllocator: every alignment fits inside the buffer" {
             let p = match (fba.allocator().raw_alloc(len, alignment, 0uz)) {
                 .some => |p| p,
                 .none => {
-                    @require(false, "aligned allocation should fit");
-                    unreachable;
+                    @fail("aligned allocation should fit");
                 },
             };
             @expect(alignment.check(@intFromPtr(p)), "result is aligned");

@@ -168,8 +168,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
             .some => |s| s,
             .none => {
                 a.free(slice);
-                @require(false, "first remap should succeed");
-                unreachable;
+                @fail("first remap should succeed");
             },
         };
         defer a.free(resized);

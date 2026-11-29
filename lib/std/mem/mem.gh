@@ -68,7 +68,7 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
     /// `address + to_byte_units() - 1` must not overflow `usize`.
     pub const forward = fn(self, address: usize): usize {
         let mask = self.to_byte_units() - 1uz;
-        @assert(address <= std.math.max_int(usize) - mask, "Alignment.forward: address overflows");
+        @assert(address <= std.math.max_int(usize) - mask, "address overflows");
         return (address + mask) & ~mask;
     };
 
@@ -195,9 +195,9 @@ pub const is_valid_align_generic = fn(comptime T: type, alignment: T): bool {
 pub const align_forward = fn(comptime T: type, address: T, alignment: T): T {
     @assert(
         is_valid_align_generic(T, alignment),
-        "align_forward: alignment must be a power of two",
+        "alignment must be a power of two",
     );
-    @assert(address <= std.math.max_int(T) - (alignment - 1), "align_forward: address overflows");
+    @assert(address <= std.math.max_int(T) - (alignment - 1), "address overflows");
     return align_backward(T, address + (alignment - 1), alignment);
 };
 
@@ -205,7 +205,7 @@ pub const align_forward = fn(comptime T: type, address: T, alignment: T): T {
 pub const align_backward = fn(comptime T: type, address: T, alignment: T): T {
     @assert(
         is_valid_align_generic(T, alignment),
-        "align_backward: alignment must be a power of two",
+        "alignment must be a power of two",
     );
     return address & ~(alignment - 1);
 };
@@ -215,7 +215,7 @@ pub const align_backward = fn(comptime T: type, address: T, alignment: T): T {
 pub const align_forward_log2 = fn(address: usize, log2_alignment: u8): usize {
     @assert(
         @as(usize, log2_alignment) < @bitSizeOf(usize),
-        "align_forward_log2: alignment exceeds usize",
+        "alignment exceeds usize",
     );
     let alignment = 1uz << @intCast(std.math.Log2Int(usize), log2_alignment);
     return align_forward(usize, address, alignment);
@@ -376,7 +376,7 @@ pub const read_packed_int = fn(
 
     @assert(
         bit_offset <= bytes.len * 8 and bytes.len * 8 - bit_offset >= bit_count,
-        "read_packed_int: bytes too short",
+        "bytes too short",
     );
     let bit_shift = @truncate(u3, bit_offset);
     let byte_offset = bit_offset / 8;
