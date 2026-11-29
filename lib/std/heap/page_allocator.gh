@@ -8,6 +8,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         &mut self,
         len: usize,
         alignment: std.mem.Alignment,
+        _: usize,
     ): std.Option(^mut u8) {
         let ps = std.os.page_size();
         @assert(
@@ -28,6 +29,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         memory: []mut u8,
         alignment: std.mem.Alignment,
         new_len: usize,
+        _: usize,
     ): bool {
         let ps = std.os.page_size();
         if (new_len > std.math.max_int(usize) - ps) {
@@ -41,8 +43,9 @@ impl std.mem.AllocatorVTable for PageAllocator {
         memory: []mut u8,
         alignment: std.mem.Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): std.Option(^mut u8) {
-        if (self.resize(memory, alignment, new_len)) {
+        if (self.resize(memory, alignment, new_len, ret_addr)) {
             return .of(memory.ptr);
         }
         return .empty;
@@ -52,6 +55,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         &mut self,
         memory: []mut u8,
         _: std.mem.Alignment,
+        _: usize,
     ): void {
         if (memory.len == 0uz) return;
         if (std.os.free(memory.ptr, memory.len) == .err) {

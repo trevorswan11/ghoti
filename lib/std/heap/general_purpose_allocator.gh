@@ -12,6 +12,7 @@ impl mem.AllocatorVTable for GeneralPurposeAllocator {
         &mut self,
         len: usize,
         alignment: std.mem.Alignment,
+        ret_addr: usize,
     ): std.Option(^mut u8) {
         unreachable;
     };
@@ -21,6 +22,7 @@ impl mem.AllocatorVTable for GeneralPurposeAllocator {
         memory: []mut u8,
         alignment: std.mem.Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): bool {
         unreachable;
     };
@@ -30,6 +32,7 @@ impl mem.AllocatorVTable for GeneralPurposeAllocator {
         memory: []mut u8,
         alignment: std.mem.Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): std.Option(^mut u8) {
         unreachable;
     };
@@ -37,7 +40,8 @@ impl mem.AllocatorVTable for GeneralPurposeAllocator {
     pub const free = fn(
         &mut self,
         memory: []mut u8,
-        _: std.mem.Alignment,
+        alignment: std.mem.Alignment,
+        ret_addr: usize,
     ): void {
         unreachable;
     };
