@@ -558,16 +558,19 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
     }
     return data_.visit(
         [this, names](types::pointer ptr) {
-            return fmt::format(
-                "^{}{}", container_qualifier(*this), ptr.underlying.to_string(names));
+            return fmt::format("^{}{}{}",
+                               ptr.alignment ? fmt::format("align({}) ", ptr.alignment) : "",
+                               container_qualifier(*this),
+                               ptr.underlying.to_string(names));
         },
         [this, names](types::reference ref) {
             return fmt::format(
                 "&{}{}", container_qualifier(*this), ref.underlying.to_string(names));
         },
         [this, names](types::slice slice) {
-            return fmt::format("[{}]{}{}",
+            return fmt::format("[{}]{}{}{}",
                                slice.null_terminated ? ":0" : "",
+                               slice.alignment ? fmt::format("align({}) ", slice.alignment) : "",
                                container_qualifier(*this),
                                slice.underlying.to_string(names));
         },
@@ -859,7 +862,7 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
     case type_kind::POINTER: {
         const auto p_a{a.get_data().as_opt<types::pointer>()};
         const auto p_b{b.get_data().as_opt<types::pointer>()};
-        if (!p_a || !p_b) { return false; }
+        if (!p_a || !p_b || p_a->alignment != p_b->alignment) { return false; }
         return is_same_unqualified(p_a->underlying, p_b->underlying);
     }
     case type_kind::REFERENCE: {
@@ -872,7 +875,7 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
         const auto s_a{a.get_data().as_opt<types::slice>()};
         const auto s_b{b.get_data().as_opt<types::slice>()};
         if (!s_a || !s_b) { return false; }
-        return s_a->null_terminated == s_b->null_terminated &&
+        return s_a->null_terminated == s_b->null_terminated && s_a->alignment == s_b->alignment &&
                is_same_unqualified(s_a->underlying, s_b->underlying);
     }
     case type_kind::ARRAY: {
@@ -1023,6 +1026,7 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
             if (p_dest->underlying.get_kind() == type_kind::DYN) {
                 return is_aggregate(p_src->underlying.get_kind());
             }
+            if (p_src->alignment != p_dest->alignment) { return false; }
             if (p_dest->underlying.get_kind() == type_kind::FUNCTION) {
                 return is_fn_assignable(p_src->underlying, p_dest->underlying);
             }
@@ -1052,6 +1056,7 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
             const auto s_dest{dest.get_data().as_opt<types::slice>()};
             if (!s_src || !s_dest) { return false; }
             if (s_dest->null_terminated && !s_src->null_terminated) { return false; }
+            if (s_src->alignment != s_dest->alignment) { return false; }
             if (s_src->underlying.is_constant() && !s_dest->underlying.is_constant()) {
                 return false;
             }

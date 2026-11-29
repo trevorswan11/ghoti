@@ -237,6 +237,13 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
 
     auto&      ctx{comp_.ctx()};
     const auto mut{container_mutability(bits)};
+    u32        alignment{0};
+    if (mod().tag_of(inst) == tag::ptr_type_aligned ||
+        mod().tag_of(inst) == tag::slice_type_aligned) {
+        auto aligned{record(inst)};
+        aligned.skip_ref().skip_u32();
+        alignment = TRY(alignment_of(*aligned.ref_field(), src));
+    }
 
     // `&fn(...)` borrows the same callable that a bare `fn(...)` already is
     const auto elem_inst{as_inst(*record(inst).ref_field())};
@@ -245,10 +252,25 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 
     switch (t) {
-    case tag::ptr_type: return interned_type(ctx.get_pointer(mut, elem));
+    case tag::ptr_type: return interned_type(ctx.get_pointer(mut, elem, alignment));
     case tag::ref_type: return interned_type(ctx.get_reference(mut, elem));
-    default: return interned_type(ctx.get_slice(mut, (bits & flags::SENTINEL) != 0, elem));
+    default:
+        return interned_type(ctx.get_slice(mut, (bits & flags::SENTINEL) != 0, elem, alignment));
     }
+}
+
+auto analyzer::alignment_of(ref value_ref, const source& src) -> result<u32> {
+    const auto value{TRY(resolve_value(value_ref, src))};
+    const auto known{comptime_value(value)};
+    const auto number{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+    const auto small{number ? number->to_i128() : stdx::none};
+    if (!small || *small <= 0 || *small > (i128{1} << 29) || (*small & (*small - 1)) != 0) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "An `align(n)` takes a power of two known at compile time");
+    }
+    return static_cast<u32>(*small);
 }
 
 auto analyzer::analyze_fn_type(inst_id inst) -> result<operand> {

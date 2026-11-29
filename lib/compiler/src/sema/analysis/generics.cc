@@ -354,14 +354,18 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
     }
     case sema::type_kind::SLICE: {
         const auto& sl{data.as<sema::types::slice>()};
-        return fmt::format("slice{}_{}{}",
+        return fmt::format("slice{}{}_{}{}",
                            sl.null_terminated ? "z" : "",
+                           sl.alignment ? fmt::format("a{}", sl.alignment) : "",
                            mut_prefix(t),
                            mangle_type(sl.underlying));
     }
     case sema::type_kind::POINTER: {
         const auto& p{data.as<sema::types::pointer>()};
-        return fmt::format("ptr_{}{}", mut_prefix(t), mangle_type(p.underlying));
+        return fmt::format("ptr_{}{}{}",
+                           p.alignment ? fmt::format("a{}_", p.alignment) : "",
+                           mut_prefix(t),
+                           mangle_type(p.underlying));
     }
     case sema::type_kind::REFERENCE: {
         const auto& r{data.as<sema::types::reference>()};

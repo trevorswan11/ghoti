@@ -388,13 +388,13 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     if (t == tag::failure_residual) { return analyze_failure_residual(inst); }
 
     switch (t) {
-    case tag::int_value:       return analyze_int_value(inst);
-    case tag::int_lit:         return analyze_int_lit(inst);
-    case tag::float_lit:       return analyze_float_lit(inst);
-    case tag::int_type:        return analyze_int_type(inst);
-    case tag::func:            return analyze_func(inst);
-    case tag::capture:         return analyze_capture(inst);
-    case tag::closure:         return analyze_closure(inst);
+    case tag::int_value:          return analyze_int_value(inst);
+    case tag::int_lit:            return analyze_int_lit(inst);
+    case tag::float_lit:          return analyze_float_lit(inst);
+    case tag::int_type:           return analyze_int_type(inst);
+    case tag::func:               return analyze_func(inst);
+    case tag::capture:            return analyze_capture(inst);
+    case tag::closure:            return analyze_closure(inst);
 
     case tag::add:
     case tag::sub:
@@ -419,63 +419,65 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::cmp_lt:
     case tag::cmp_le:
     case tag::cmp_gt:
-    case tag::cmp_ge:          return analyze_binary(inst, t);
-    case tag::bool_and:        return analyze_bool_op(inst, true);
-    case tag::bool_or:         return analyze_bool_op(inst, false);
+    case tag::cmp_ge:             return analyze_binary(inst, t);
+    case tag::bool_and:           return analyze_bool_op(inst, true);
+    case tag::bool_or:            return analyze_bool_op(inst, false);
     case tag::neg:
     case tag::neg_wrap:
     case tag::pos:
     case tag::bool_not:
-    case tag::bit_not:         return analyze_unary(inst, t);
-    case tag::int_only:        return analyze_int_only(inst);
+    case tag::bit_not:            return analyze_unary(inst, t);
+    case tag::int_only:           return analyze_int_only(inst);
 
-    case tag::decl_val:        return analyze_decl_val(inst, false);
-    case tag::decl_ref:        return analyze_decl_val(inst, true);
-    case tag::import:          return analyze_import(inst);
-    case tag::alloc_mut:       return analyze_alloc_mut(inst, false);
-    case tag::alloc_comptime:  return analyze_alloc_mut(inst, true);
-    case tag::let_value:       return analyze_let_value(inst);
-    case tag::const_local:     return analyze_const_local(inst);
-    case tag::store:           return analyze_store(inst);
-    case tag::load:            return analyze_load(inst);
-    case tag::discard:         return analyze_discard(inst);
-    case tag::unused:          return analyze_unused(inst);
+    case tag::decl_val:           return analyze_decl_val(inst, false);
+    case tag::decl_ref:           return analyze_decl_val(inst, true);
+    case tag::import:             return analyze_import(inst);
+    case tag::alloc_mut:          return analyze_alloc_mut(inst, false);
+    case tag::alloc_comptime:     return analyze_alloc_mut(inst, true);
+    case tag::let_value:          return analyze_let_value(inst);
+    case tag::const_local:        return analyze_const_local(inst);
+    case tag::store:              return analyze_store(inst);
+    case tag::load:               return analyze_load(inst);
+    case tag::discard:            return analyze_discard(inst);
+    case tag::unused:             return analyze_unused(inst);
 
-    case tag::block:           return analyze_block(inst);
-    case tag::block_comptime:  return analyze_block_comptime(inst);
-    case tag::condbr_comptime: return analyze_condbr_comptime(inst);
-    case tag::eval_branch:     return analyze_eval_branch(inst);
-    case tag::unreachable:     return analyze_unreachable(inst);
-    case tag::builtin:         return analyze_builtin(inst);
-    case tag::type_of:         return analyze_type_of(inst);
-    case tag::loop:            return analyze_loop(inst);
-    case tag::condbr:          return analyze_condbr(inst);
-    case tag::break_to:        return analyze_break(inst);
-    case tag::repeat:          return analyze_repeat(inst);
-    case tag::ret:             return analyze_ret(inst);
-    case tag::ret_value:       return analyze_ret_value(inst);
-    case tag::mem_view:        return analyze_mem_view(inst);
-    case tag::concat:          return analyze_concat(inst);
-    case tag::unwrap:          return analyze_unwrap(inst);
-    case tag::merge_enums:     return analyze_merge_enums(inst);
-    case tag::unwrap_branch:   return analyze_unwrap_branch(inst);
-    case tag::residual:        return analyze_residual(inst);
-    case tag::ret_residual:    return analyze_ret_residual(inst);
-    case tag::call:            return analyze_call(inst);
-    case tag::field_call:      return analyze_field_call(inst);
+    case tag::block:              return analyze_block(inst);
+    case tag::block_comptime:     return analyze_block_comptime(inst);
+    case tag::condbr_comptime:    return analyze_condbr_comptime(inst);
+    case tag::eval_branch:        return analyze_eval_branch(inst);
+    case tag::unreachable:        return analyze_unreachable(inst);
+    case tag::builtin:            return analyze_builtin(inst);
+    case tag::type_of:            return analyze_type_of(inst);
+    case tag::loop:               return analyze_loop(inst);
+    case tag::condbr:             return analyze_condbr(inst);
+    case tag::break_to:           return analyze_break(inst);
+    case tag::repeat:             return analyze_repeat(inst);
+    case tag::ret:                return analyze_ret(inst);
+    case tag::ret_value:          return analyze_ret_value(inst);
+    case tag::mem_view:           return analyze_mem_view(inst);
+    case tag::concat:             return analyze_concat(inst);
+    case tag::unwrap:             return analyze_unwrap(inst);
+    case tag::merge_enums:        return analyze_merge_enums(inst);
+    case tag::unwrap_branch:      return analyze_unwrap_branch(inst);
+    case tag::residual:           return analyze_residual(inst);
+    case tag::ret_residual:       return analyze_ret_residual(inst);
+    case tag::call:               return analyze_call(inst);
+    case tag::field_call:         return analyze_field_call(inst);
 
     case tag::ptr_type:
     case tag::ref_type:
-    case tag::slice_type:      return analyze_elem_type(inst, t);
-    case tag::array_type:      return analyze_array_type(inst);
-    case tag::fn_type:         return analyze_fn_type(inst);
-    case tag::struct_decl:     return analyze_nominal_decl(inst, sema::type_kind::STRUCT);
-    case tag::union_decl:      return analyze_nominal_decl(inst, sema::type_kind::UNION);
-    case tag::enum_decl:       return analyze_nominal_decl(inst, sema::type_kind::ENUM);
-    case tag::interface_decl:  return analyze_interface_decl(inst);
-    case tag::dyn_type:        return analyze_dyn_type(inst);
+    case tag::slice_type:         return analyze_elem_type(inst, t);
+    case tag::ptr_type_aligned:   return analyze_elem_type(inst, tag::ptr_type);
+    case tag::slice_type_aligned: return analyze_elem_type(inst, tag::slice_type);
+    case tag::array_type:         return analyze_array_type(inst);
+    case tag::fn_type:            return analyze_fn_type(inst);
+    case tag::struct_decl:        return analyze_nominal_decl(inst, sema::type_kind::STRUCT);
+    case tag::union_decl:         return analyze_nominal_decl(inst, sema::type_kind::UNION);
+    case tag::enum_decl:          return analyze_nominal_decl(inst, sema::type_kind::ENUM);
+    case tag::interface_decl:     return analyze_interface_decl(inst);
+    case tag::dyn_type:           return analyze_dyn_type(inst);
 
-    case tag::implicit_access: return enum_literal{inst};
+    case tag::implicit_access:    return enum_literal{inst};
     case tag::undeclared:
         return comp_.report(u_,
                             src_of(inst),

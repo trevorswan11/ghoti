@@ -102,16 +102,17 @@ auto builder::emit_load(local_id src, sema::type& type) -> local_id {
     return dest;
 }
 
-auto builder::emit_load(value src, sema::type& type) -> local_id {
+auto builder::emit_load(value src, sema::type& type, u32 align) -> local_id {
     PROFILE_FUNCTION();
     ASSERT(function_, "Cannot emit load without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
     emit_instruction({
-        .kind     = instruction_kind::LOAD,
-        .type     = type,
-        .result   = dest,
-        .operands = {std::move(src)},
-    });
+                         .kind     = instruction_kind::LOAD,
+                         .type     = type,
+                         .result   = dest,
+                         .operands = {std::move(src)},
+                     })
+        .align = align;
     return dest;
 }
 

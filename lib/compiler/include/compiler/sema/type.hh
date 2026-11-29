@@ -281,6 +281,8 @@ struct integer {
 struct slice {
     type& underlying;
     bool  null_terminated;
+    // `[]align(n) T`'s `n`, or 0 for the element's own alignment
+    u32 alignment{0};
 };
 
 struct array {
@@ -297,6 +299,8 @@ struct vector {
 
 struct pointer {
     type& underlying;
+    // `^align(n) T`'s `n`, or 0 for the pointee's own alignment
+    u32 alignment{0};
 };
 
 struct reference {

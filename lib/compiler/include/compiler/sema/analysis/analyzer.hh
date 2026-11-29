@@ -432,6 +432,8 @@ class analyzer {
     [[nodiscard]] auto analyze_elem_type(inst_id inst, tag t) -> result<operand>;
     [[nodiscard]] auto analyze_array_type(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_fn_type(inst_id inst) -> result<operand>;
+    // An `align(n)`'s `n`, a power of two known at compile time
+    [[nodiscard]] auto alignment_of(ref value_ref, const source& src) -> result<u32>;
     // An array length, which must be known at compile time
     [[nodiscard]] auto array_length(ref len_ref, const source& src) -> result<usize>;
 
@@ -1688,6 +1690,10 @@ class analyzer {
     [[nodiscard]] auto builtin_this(const source& src) -> result<operand>;
     // Resolves what `@sizeOf(type)` needs, reporting a layout that depends on itself
     [[nodiscard]] auto layout_ready(sema::type& type, const source& src) -> result<void>;
+    // `op` as `target`, a pointer or slice like it at a smaller alignment, none otherwise
+    [[nodiscard]] auto
+    lowered_alignment(const operand& op, sema::type& from, sema::type& target, const source& src)
+        -> result<stdx::option<operand>>;
 
     // Comptime knownness
     // The operand's comptime value, or the runtime need when it has none
