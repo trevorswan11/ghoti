@@ -146,6 +146,8 @@ struct enum_expr {
     bool                           enumerations_force_break{false}; // trailing comma before `}`
     member_list                    members;
     std::vector<member_cfg_group>  member_cfg_groups;
+    // The `test` blocks written among the members
+    std::vector<stmt_handle> tests{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;
@@ -520,6 +522,8 @@ struct struct_expr {
     bool                          is_extern{false};
     bool                          is_packed{false};
     bool                          fields_force_break{false}; // trailing comma in the field list
+    // The `test` blocks written among the members
+    std::vector<stmt_handle> tests{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {
@@ -559,6 +563,8 @@ struct union_expr {
     bool                           fields_force_break{false}; // trailing comma in the field list
     tag_kind                       tag{tag_kind::NONE};
     stdx::option<explicit_type_id> tag_type; // set for `tag_kind::EXPLICIT`
+    // The `test` blocks written among the members
+    std::vector<stmt_handle> tests{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {

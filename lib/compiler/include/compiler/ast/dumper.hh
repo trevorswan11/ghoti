@@ -181,6 +181,15 @@ class dumper {
             const indent::guard g{indent_, true};
             dump_cfg_groups(node.member_cfg_groups);
         }
+        dump_aggregate_tests(node.tests);
+    }
+
+    // An aggregate's `test` blocks, when it has any
+    auto dump_aggregate_tests(const std::vector<stmt_handle>& tests) -> void {
+        if (tests.empty()) { return; }
+        const indent::guard g{indent_, true};
+        fmt::println(out_, "{}Tests:", indent_.current_branch());
+        dump_node_list(tests);
     }
 
     // Compact dump of an aggregate's `@cfg` groups; Only enough for AST comparison.

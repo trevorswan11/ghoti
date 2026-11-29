@@ -643,6 +643,18 @@ auto test_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     PROFILE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
+    // The identifier under test, spelled as a name and its members
+    stdx::option<expr_handle> subject;
+    if (parser.peek_token_is(syntax::token_type_t::IDENT)) {
+        parser.advance();
+        expr_handle path{TRY(identifier_expr::parse(parser))};
+        while (parser.peek_token_is(syntax::token_type_t::DOT)) {
+            parser.advance(); // current == .
+            path = TRY(dot_expr::parse(parser, path));
+        }
+        subject.emplace(path);
+    }
+
     stdx::option<string_handle> description;
     if (parser.peek_token_is(syntax::token_type_t::STRING)) {
         parser.advance();
@@ -659,7 +671,7 @@ auto test_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     const auto         test_block_guard{parser.enter_test_block()};
     const block_handle block{TRY(block_stmt::parse(parser))};
-    return parser.add_stmt<test_stmt>(start_token, description, block);
+    return parser.add_stmt<test_stmt>(start_token, subject, description, block);
 }
 
 namespace {

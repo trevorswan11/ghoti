@@ -182,6 +182,8 @@ struct return_stmt {
 };
 
 struct test_stmt {
+    // `test Allocator.free`: the identifier under test, a name or a chain of `.member`s
+    stdx::option<expr_handle>   subject;
     stdx::option<string_handle> description;
     block_handle                block;
 

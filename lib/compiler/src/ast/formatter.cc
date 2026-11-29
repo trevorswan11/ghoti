@@ -629,8 +629,27 @@ auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& gro
 
 auto formatter::format_members(std::vector<syntax::doc_id>&                      entries,
                                const member_list&                                members,
-                               const std::vector<cfg_item_group<member_handle>>& cfg_groups)
-    -> void {
+                               const std::vector<cfg_item_group<member_handle>>& cfg_groups,
+                               gsl::span<const stmt_handle>                      tests) -> void {
+    // A `test` block keeps its place among the members, by where it is written
+    usize      next_test{0};
+    const auto emit_tests_before{[&](stdx::option<usize> line) -> void {
+        for (; next_test < tests.size(); ++next_test) {
+            const auto test{tests[next_test]};
+            const auto start{ast_.location_of(test).line};
+            if (line && start >= *line) { return; }
+            const bool after{!entries.empty()};
+            auto       leading{consume_leading_comments(start, after)};
+            auto       test_doc{format(test)};
+            if (leading != doc_manager_.nil()) {
+                test_doc = doc_manager_.concat({leading, test_doc});
+            } else if (after) {
+                test_doc = doc_manager_.concat({doc_manager_.hard_line(), test_doc});
+            }
+            entries.emplace_back(test_doc);
+        }
+    }};
+
     const auto flush_cfg{[&](usize position) -> void {
         for (const auto& group : cfg_groups) {
             if (group.position == position) {
@@ -658,6 +677,7 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
             continue;
         }
 
+        emit_tests_before(member_start_line(i));
         const auto& member{members[i]};
         // i != 0 only: the field->first-member gap already gets a blank from aggregate_body.
         auto leading{consume_leading_comments(ast_.location_of(member).line, i != 0)};
@@ -676,6 +696,7 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
         entries.emplace_back(member_doc);
         flush_cfg(i + 1);
     }
+    emit_tests_before(stdx::none);
 }
 
 template <typename Node, typename FieldItem, typename FieldEndLine>
@@ -701,7 +722,8 @@ auto formatter::format_field_aggregate(const Node&    node,
         }
     }};
 
-    bool force_break{node.fields_force_break || !node.members.empty() || !node.cfg_groups.empty()};
+    bool force_break{node.fields_force_break || (!node.members.empty() || !node.tests.empty()) ||
+                     !node.cfg_groups.empty()};
 
     const auto field_start_line{
         [&](usize i) { return ast_.location_of(node.fields[i].name).line; }};
@@ -726,7 +748,8 @@ auto formatter::format_field_aggregate(const Node&    node,
         const auto& field{node.fields[i]};
         auto leading{consume_leading_comments(ast_.location_of(field.name).line, !entries.empty())};
 
-        const auto more_follows{i + 1 < node.fields.size() || !node.members.empty() ||
+        const auto more_follows{i + 1 < node.fields.size() ||
+                                (!node.members.empty() || !node.tests.empty()) ||
                                 !node.cfg_groups.empty()};
         auto       field_doc{field_item(field)};
         auto       trailing{consume_trailing_comment(field_end_line(field))};
@@ -749,7 +772,7 @@ auto formatter::format_field_aggregate(const Node&    node,
     }
 
     const auto field_count{entries.size()};
-    format_members(entries, node.members, node.member_cfg_groups);
+    format_members(entries, node.members, node.member_cfg_groups, node.tests);
 
     head.emplace_back(aggregate_body(std::move(entries), field_count, force_break));
     return doc_manager_.concat(std::move(head));
@@ -829,8 +852,8 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         }
     }};
 
-    bool force_break{node.enumerations_force_break || !node.members.empty() ||
-                     !node.cfg_groups.empty()};
+    bool force_break{node.enumerations_force_break ||
+                     (!node.members.empty() || !node.tests.empty()) || !node.cfg_groups.empty()};
 
     const auto& variants{node.enumerations};
     const auto variant_start_line{[&](usize i) { return ast_.location_of(variants[i].name).line; }};
@@ -861,7 +884,8 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
 
         auto       enum_doc{variant_item(enumeration)};
         const auto end_line{variant_end_line(i)};
-        const auto more_follows{i + 1 < total_enums || !node.members.empty() ||
+        const auto more_follows{i + 1 < total_enums ||
+                                (!node.members.empty() || !node.tests.empty()) ||
                                 !node.cfg_groups.empty()};
         auto       trailing{consume_trailing_comment(end_line)};
         if (more_follows || trailing != doc_manager_.nil()) {
@@ -883,7 +907,7 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
     }
     if (node.non_exhaustive) {
         auto non_ex{doc_manager_.text("_")};
-        if (!node.members.empty()) {
+        if ((!node.members.empty() || !node.tests.empty())) {
             non_ex = doc_manager_.concat({non_ex, doc_manager_.text(",")});
         } else {
             non_ex = doc_manager_.concat(
@@ -892,7 +916,7 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         entries.emplace_back(non_ex);
     }
     const auto value_count{entries.size()};
-    format_members(entries, node.members, node.member_cfg_groups);
+    format_members(entries, node.members, node.member_cfg_groups, node.tests);
 
     if (node.underlying) {
         head.emplace_back(doc_manager_.text(": "));
@@ -2107,6 +2131,8 @@ auto formatter::visit(node_id, const return_stmt& node) -> syntax::doc_id {
 auto formatter::visit(node_id, const test_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text("test "),
+        node.subject ? doc_manager_.concat({format(*node.subject), doc_manager_.text(" ")})
+                     : doc_manager_.nil(),
         node.description ? doc_manager_.concat({format(*node.description), doc_manager_.text(" ")})
                          : doc_manager_.nil(),
         format(node.block),
@@ -2162,7 +2188,7 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
 
     std::vector<syntax::doc_id>                entries;
     std::vector<cfg_item_group<member_handle>> no_cfg;
-    format_members(entries, node.members, no_cfg);
+    format_members(entries, node.members, no_cfg, {});
     head.emplace_back(force_broken_body(doc_manager_, std::move(entries)));
 
     return doc_manager_.concat(std::move(head));

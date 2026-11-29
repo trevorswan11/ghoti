@@ -624,11 +624,25 @@ using member_cfg_group = cfg_item_group<member_handle>;
     return parser.get_peek_token().is_member_token();
 }
 
-[[nodiscard]] auto parse_members(syntax::parser& parser, std::vector<member_cfg_group>& cfg_groups)
+// The members of an aggregate, and its `test` blocks where `tests` takes them
+[[nodiscard]] auto parse_members(syntax::parser&                parser,
+                                 std::vector<member_cfg_group>& cfg_groups,
+                                 std::vector<stmt_handle>*      tests)
     -> stdx::result<member_list, syntax::diagnostic> {
     member_list members;
     while (!parser.peek_token_is(syntax::token_type_t::RBRACE) &&
            !parser.peek_token_is(syntax::token_type_t::END)) {
+        if (parser.peek_token_is(syntax::token_type_t::TEST)) {
+            parser.advance(); // current == test
+            if (!tests) {
+                return make_syntax_err(
+                    "A `test` block belongs at the top level or in a struct, union or enum",
+                    syntax::error::UNEXPECTED_TOKEN,
+                    parser.get_current_token());
+            }
+            tests->emplace_back(TRY(test_stmt::parse(parser)));
+            continue;
+        }
         if (parser.peek_token_is(syntax::token_type_t::BUILTIN_CFG)) {
             parser.advance(); // current == @cfg
             cfg_groups.emplace_back(TRY(parse_aggregate_cfg_group<member_handle>(
@@ -786,7 +800,8 @@ auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
     }
 
     std::vector<member_cfg_group> member_cfg_groups;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups))};
+    std::vector<stmt_handle>      tests;
+    auto                          members{TRY(parse_members(parser, member_cfg_groups, &tests))};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
 
     // Validate here so that there aren't 3 errors spawning from an empty enum with decls
@@ -802,7 +817,8 @@ auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
                                       non_exhaustive,
                                       force_break,
                                       std::move(members),
-                                      std::move(member_cfg_groups));
+                                      std::move(member_cfg_groups),
+                                      std::move(tests));
 }
 
 namespace {
@@ -2672,7 +2688,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     }
 
     std::vector<member_cfg_group> member_cfg_groups;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups))};
+    std::vector<stmt_handle>      tests;
+    auto                          members{TRY(parse_members(parser, member_cfg_groups, &tests))};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
     return parser.add_expr<struct_expr>(start_token,
                                         std::move(fields),
@@ -2681,7 +2698,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                         std::move(member_cfg_groups),
                                         is_extern,
                                         is_packed,
-                                        fields_force_break);
+                                        fields_force_break,
+                                        std::move(tests));
 }
 
 auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
@@ -2765,7 +2783,8 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     }
 
     std::vector<member_cfg_group> member_cfg_groups;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups))};
+    std::vector<stmt_handle>      tests;
+    auto                          members{TRY(parse_members(parser, member_cfg_groups, &tests))};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
 
     // Validate here so that there aren't 3 errors spawning from an empty union with decls
@@ -2783,7 +2802,8 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                        is_packed,
                                        fields_force_break,
                                        tag,
-                                       tag_type);
+                                       tag_type,
+                                       std::move(tests));
 }
 
 auto parse_modified_struct_or_union(syntax::parser& parser)
@@ -2908,7 +2928,7 @@ auto parse_member_block(syntax::parser& parser) -> stdx::result<member_list, syn
     TRY(parser.expect_peek(tt::LBRACE));
 
     std::vector<member_cfg_group> member_cfg_groups;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups))};
+    auto                          members{TRY(parse_members(parser, member_cfg_groups, nullptr))};
     TRY(parser.expect_peek(tt::RBRACE));
 
     if (!member_cfg_groups.empty()) {
