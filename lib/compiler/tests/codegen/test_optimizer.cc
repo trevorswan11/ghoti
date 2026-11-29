@@ -219,29 +219,4 @@ TEST_CASE("Optimizer with debug and timing flags") {
     CHECK_FALSE(llvm::verifyModule(*result));
 }
 
-TEST_CASE("Optimization level parsing") {
-    using codegen::opt_level;
-
-    CHECK(codegen::parse_opt_level("0") == opt_level::O0);
-    CHECK(codegen::parse_opt_level("O0") == opt_level::O0);
-    CHECK(codegen::parse_opt_level("-O0") == opt_level::O0);
-
-    CHECK(codegen::parse_opt_level("1") == opt_level::O1);
-    CHECK(codegen::parse_opt_level("O1") == opt_level::O1);
-
-    CHECK(codegen::parse_opt_level("2") == opt_level::O2);
-    CHECK(codegen::parse_opt_level("O2") == opt_level::O2);
-
-    CHECK(codegen::parse_opt_level("3") == opt_level::O3);
-    CHECK(codegen::parse_opt_level("O3") == opt_level::O3);
-
-    CHECK(codegen::parse_opt_level("s") == opt_level::Os);
-    CHECK(codegen::parse_opt_level("Os") == opt_level::Os);
-
-    CHECK(codegen::parse_opt_level("z") == opt_level::Oz);
-    CHECK(codegen::parse_opt_level("Oz") == opt_level::Oz);
-
-    CHECK_FALSE(codegen::parse_opt_level("invalid"));
-}
-
 } // namespace ghoti::tests

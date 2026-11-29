@@ -1,7 +1,6 @@
 #pragma once
 
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include <stdx/option.hh>
@@ -19,8 +18,6 @@ enum class opt_level : u8 {
     Os, // Size optimization
     Oz, // Aggressive size optimization
 };
-
-[[nodiscard]] auto parse_opt_level(std::string_view str) noexcept -> stdx::option<opt_level>;
 
 struct optimizer_options {
     llvm::TargetMachine*     target_machine{nullptr};

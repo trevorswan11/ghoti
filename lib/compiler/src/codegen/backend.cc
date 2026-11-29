@@ -38,8 +38,6 @@
 #include "compiler/gir/module.hh"
 #include "compiler/module/module.hh"
 #include "compiler/runtime/compiler_rt.hh"
-#include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 

@@ -11,12 +11,15 @@
 #include <llvm/IR/Type.h>
 #include <llvm/Support/MathExtras.h>
 #include <stdx/assert.hh>
+#include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/c_abi.hh"
 #include "compiler/codegen/soft_f80.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/layout.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::codegen {
