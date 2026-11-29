@@ -10,6 +10,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::gir {

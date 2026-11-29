@@ -169,7 +169,7 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
     for (usize i{0}; i < import_boundary_fn_ && i < functions_.size(); ++i) {
         if (!is_extern(functions_[i]->get_linkage())) { enqueue_fn(functions_[i]->get_name()); }
     }
-    // A `&dyn I` vtable references its impl methods only through a synthesised global; keep them.
+    // A `&dyn I` vtable references its impl methods only through a synthesized global; keep them.
     for (const auto& vt : ast_module_.dyn_vtables) {
         for (const auto& slot : vt.slots) { enqueue_fn(slot); }
     }
@@ -194,9 +194,7 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
         }
     }
 
-    // Candidates for removal: any `extern` decl, plus any imported (non-root) decl.
-    // Everything else -- the root module's own definitions -- is always retained;
-    // trimming unused non-extern `pub` code is left to P4.2 (InternalizePass/GlobalDCE).
+    // Candidates for removal: any `extern` decl, plus any imported (non-root) decl
     std::vector<gsl::not_null<function*>> kept_fns;
     kept_fns.reserve(functions_.size());
     for (usize i{0}; i < functions_.size(); ++i) {

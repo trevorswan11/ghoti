@@ -14,7 +14,6 @@
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/gir/segment.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::gir {
