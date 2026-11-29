@@ -49,6 +49,7 @@
 #include "ghoti/config.h"
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
+#include "support/env.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -64,6 +65,13 @@ namespace ghoti::tests::helpers {
 auto ir_text(llvm::Module& mod) -> std::string { return codegen::llvm_lowering::to_ir_string(mod); }
 
 namespace {
+
+// A test process keeps the compiler_rt it builds in a cache of its own
+struct isolated_cache {
+    tempdir dir{"ghoti_cache"};
+    isolated_cache() { set_env("GHOTI_CACHE_DIR", dir.path.string()); }
+};
+const isolated_cache ISOLATED_CACHE;
 
 // The context's program, analyzed as the driver builds it
 [[nodiscard]] auto analyze_program(helpers::sema_test_context& test_ctx,

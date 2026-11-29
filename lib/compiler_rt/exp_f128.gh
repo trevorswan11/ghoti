@@ -152,43 +152,28 @@ const exp_finalize = fn(pr: f128, j: usize, m: i32): f128 {
     return math.ldexp(x, m);
 };
 
-// TODO(tcs) #446: Switch to mirroring Zig
-const proc1_exp = fn(x: f128): f128 {
-    const inv_log_size = 92.33248261689365807103517958412109;
-    const log_size_hi = 1.0830424696249145459644251897780967e-2;
-    const neg_log_size_lo = -3.0422579568449217993561868333332404e-33;
-
-    let n = math.round(x * inv_log_size);
-    let ni: i32 = @intFromFloat(n);
-    let n2 = @mod(ni, size);
-    let n1 = ni - n2;
-    let m = @divExact(n1, size);
-    let j: usize = @intCast(n2);
-
-    let r_hi = x - n * log_size_hi;
-    let r_lo = n * neg_log_size_lo;
-
-    let pr = exp_poly(r_hi, r_lo);
-
-    return exp_finalize(pr, j, m);
+/// What `proc1` computes `exp` or `exp2` with:
+/// - `x` is split into a multiple of `1 / inv_log_size`
+/// - A remainder `r_hi + r_lo` the polynomial takes
+const Proc1 = struct {
+    pub inv_log_size: f128,
+    pub log_size_hi: f128,
+    pub neg_log_size_lo: f128,
+    pub base2: bool, // TODO(tcs) #446: Pass function here directly
 };
 
-const proc1_exp2 = fn(x: f128): f128 {
-    const inv_log_size = 64.0;
-    const log_size_hi = 1.5625e-2;
-    const neg_log_size_lo = 0.0;
-
-    let n = math.round(x * inv_log_size);
+const proc1 = fn(comptime p: Proc1, x: f128): f128 {
+    let n = math.round(x * p.inv_log_size);
     let ni: i32 = @intFromFloat(n);
     let n2 = @mod(ni, size);
     let n1 = ni - n2;
     let m = @divExact(n1, size);
     let j: usize = @intCast(n2);
 
-    let r_hi = x - n * log_size_hi;
-    let r_lo = n * neg_log_size_lo;
+    let r_hi = x - n * p.log_size_hi;
+    let r_lo = n * p.neg_log_size_lo;
 
-    let pr = exp2_poly(r_hi, r_lo);
+    let pr = if comptime (p.base2) exp2_poly(r_hi, r_lo) else exp_poly(r_hi, r_lo);
 
     return exp_finalize(pr, j, m);
 };
@@ -219,7 +204,15 @@ pub const exp = fn(x: f128): f128 {
 
     if (@abs(x) < 0x1p-114) return 1 + x;
 
-    return proc1_exp(x);
+    return proc1(
+        .{
+            .inv_log_size = 92.33248261689365807103517958412109,
+            .log_size_hi = 1.0830424696249145459644251897780967e-2,
+            .neg_log_size_lo = -3.0422579568449217993561868333332404e-33,
+            .base2 = false,
+        },
+        x,
+    );
 };
 
 /// Computes 2^x
@@ -248,7 +241,15 @@ pub const exp2 = fn(x: f128): f128 {
     }
     if (@abs(x) < 0x1p-114 * math.log2e) return 1 + x;
 
-    return proc1_exp2(x);
+    return proc1(
+        .{
+            .inv_log_size = 64.0,
+            .log_size_hi = 1.5625e-2,
+            .neg_log_size_lo = 0.0,
+            .base2 = true,
+        },
+        x,
+    );
 };
 
 test "expq() special" {

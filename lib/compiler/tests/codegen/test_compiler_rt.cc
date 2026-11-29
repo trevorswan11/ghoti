@@ -8,6 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <gsl/util>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
@@ -23,6 +24,7 @@
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "support/env.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -127,6 +129,31 @@ TEST_CASE("compiler_rt builds once per target, however many programs link it") {
     CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
     CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
     CHECK(runtime::compiler_rt_builds() == before + 1);
+}
+
+TEST_CASE("A later process reuses the compiler_rt an earlier one cached") {
+    const tempdir cache{"compiler_rt_cache"};
+    const auto    outer{std::string{get_env("GHOTI_CACHE_DIR").value_or("")}};
+    set_env("GHOTI_CACHE_DIR", cache.path.string());
+    const auto restore{gsl::finally([&] { set_env("GHOTI_CACHE_DIR", outer); })};
+
+    fixture_root rt{second_operand_rt};
+    runtime::forget_compiler_rt_archives();
+    const auto before{runtime::compiler_rt_builds()};
+    CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
+    CHECK(runtime::compiler_rt_builds() == before + 1);
+    CHECK(std::ranges::distance(std::filesystem::directory_iterator{cache.path / "compiler_rt"}) ==
+          1);
+
+    runtime::forget_compiler_rt_archives();
+    CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
+    CHECK(runtime::compiler_rt_builds() == before + 1);
+
+    // Changing a source names a different archive, so it's built again
+    rt.dir.write("compiler_rt.gh", std::string{second_operand_rt} + "\n");
+    runtime::forget_compiler_rt_archives();
+    CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
+    CHECK(runtime::compiler_rt_builds() == before + 2);
 }
 
 TEST_CASE("compiler_rt isn't built for a program that calls no runtime libcall") {
