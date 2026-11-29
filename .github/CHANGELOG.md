@@ -1087,3 +1087,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `&`, `^`, and `|` bind looser than shifts, each a level of its own in that order, so `a & b + c` is `a & (b + c)` and `a | b ^ c` is `a | (b ^ c)`
     - Unlike C, all three still bind tighter than comparisons, so `u & m == 0` is `(u & m) == 0`
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)
+
+## Builtins
+- `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
+    - `std.mem.read_int` loads its bytes in one go and swaps them only when the byte order isn't the target's
+- `@trunc(x)` rounds a float, or each lane of a float vector, toward zero (#435)
+    - It folds at compile time, and compiler_rt's `trunc` routines back it where the target has no instruction
+- `@splat` fills an array as well as a vector, and takes its type as a first argument too: `@splat([4]u8, 0)` (#458)
+    - A known value folds to a constant array, and a runtime one is stored into each element
+- A math builtin whose folded result is past its type's range gives an infinity, as the arithmetic operators and the runtime call do, instead of an error (#432)
+    - A value that doesn't fit the type it's converted to, like `let x: f32 = 1e39`, is still an error
