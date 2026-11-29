@@ -162,8 +162,8 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<sema::type&> tar
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
-                                "'@splat': needs a vector result type, as in "
-                                "'let v: @Vector(4, f32) = @splat(x)'");
+                                "'@splat': needs a vector or array result type, as in "
+                                "'let v: @Vector(4, f32) = @splat(x)' or '@splat([4]f32, x)'");
         }
 
         return comp_.report(
@@ -242,13 +242,14 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         return vector_cast(which, value, target, src, cast_operand_src(inst, operand_ref));
     }
 
-    // `@splat` puts its operand in every lane of the vector it is used as
+    // `@splat` puts its operand in every lane of the vector, or element of the array, it is used as
     if (which == builtin_t::SPLAT) {
+        if (target.get_data().is<sema::types::array>()) { return splat_array(value, target, src); }
         if (!sema::is_vector(target)) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
-                                fmt::format("'@splat' needs a vector result; found '{}'",
+                                fmt::format("'@splat' needs a vector or array result; found '{}'",
                                             comp_.ctx().type_display_name(target)));
         }
 
