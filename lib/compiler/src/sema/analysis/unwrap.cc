@@ -75,7 +75,7 @@ auto analyzer::call_impl_method(impl_instance&       applied,
         }
     }
 
-    return comp_.unsupported(u_, src, fmt::format("an impl's `{}` that isn't a function", name));
+    UNREACHABLE("an impl's members are checked against the interface's functions");
 }
 
 auto analyzer::is_rewrappable(sema::type& type, const source& src) -> result<bool> {
@@ -198,7 +198,7 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     }
 
     if (!from) { from = TRY(associated_type(*rewrap, "From", src)); }
-    if (!from) { return comp_.unsupported(u_, src, "a `Rewrappable` impl with no `From`"); }
+    if (!from) { UNREACHABLE("a `Rewrappable` impl is checked to give `From`"); }
 
     auto& residual{*shape.residual};
     if (!sema::is_same_unqualified(residual, *from) && !sema::is_assignable(residual, *from) &&

@@ -132,7 +132,11 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
     const auto op{TRY(resolve(r, src))};
     if (const auto p{op.as_opt<place>()}) {
         if (!p->pending && !p->address.type) {
-            return comp_.unsupported(u_, src, "an untyped `let mut`'s address");
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                "A `let mut` with no type has no storage until a store gives it "
+                                "one; write its type to take its address");
         }
 
         return settle(*p);
@@ -158,7 +162,8 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
                             "`const e: E = .a;`");
     }
 
-    if (op.is<comptime_place>() || op.is<function_ref>() || op.is<anon_init>()) {
+    if (op.is<anon_init>()) { return untyped_address(src); }
+    if (op.is<comptime_place>() || op.is<function_ref>()) {
         return comp_.unsupported(u_, src, "the address of a value with no runtime storage");
     }
 
@@ -439,6 +444,14 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     // A field through a compile-time address reads the memory it names
     if (const auto field{memory_field(object, name)}) { return *field; }
     if (const auto memory{memory_target(object)}) {
+        // A pointer or reference to a stored slice reads the slice's own fields
+        const auto held{load_comptime(*memory)};
+        if (type_of(held).get_kind() == sema::type_kind::SLICE) {
+            if (const auto field{memory_field(held, name)}) { return *field; }
+            if (const auto known{comptime_value(held)}) {
+                return comptime_field(*known, name, src);
+            }
+        }
         const auto field{TRY(comptime_field_place(*memory, name, src))};
         return load_comptime(field.as<comptime_place>());
     }
@@ -446,6 +459,8 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     // A known address's field at compile time is the field of the value it holds
     if (is_comptime() && sema::pointee_of(type_of(object))) {
         if (const auto referent{comptime_referent(object)}) {
+            // A referent slice viewing comptime memory reads its view
+            if (const auto field{memory_field(operand{*referent}, name)}) { return *field; }
             return comptime_field(*referent, name, src);
         }
     }
@@ -813,8 +828,12 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return load_comptime(*element);
     }
 
-    // An array kept in comptime memory reads its element there
+    // An array kept in comptime memory, or reached through a pointer to it, reads its element there
     if (const auto memory{object.as_opt<comptime_place>()}) {
+        const auto element{TRY(comptime_elem_place(*memory, d.bin.rhs, src))};
+        return load_comptime(element.as<comptime_place>());
+    }
+    if (const auto memory{memory_target(object)}) {
         const auto element{TRY(comptime_elem_place(*memory, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());
     }
@@ -1042,6 +1061,7 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
         return comp_.needs_runtime(u_, src);
     }
 
+    if (target.is<anon_init>()) { return untyped_address(src); }
     if (is_comptime()) { return comp_.unsupported(u_, src, "an address at compile time"); }
 
     auto& target_type{type_of(target)};
@@ -1218,7 +1238,13 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     // `*p` of a `^fn` is the callable it holds, which a call goes through
     if (sema::is_fat_callable(type)) {
-        if (as_place) { return comp_.unsupported(u_, src, "dereferencing a callable as a place"); }
+        if (as_place) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ASSIGNMENT_TO_CONST,
+                                "A `^fn` points at code, which can't be written; assign the `^fn` "
+                                "itself to call something else");
+        }
         return ptr;
     }
 
@@ -1436,6 +1462,14 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
     return comp_.unsupported(u_, src, fmt::format("a field of a comptime `{}`", type.to_string()));
 }
 
+auto analyzer::untyped_address(const source& src) -> stdx::err<stop> {
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        "an untyped `.{ ... }` has no address; give it a type first, as in "
+                        "`const v: T = .{ ... };`");
+}
+
 auto analyzer::no_field(sema::type& type, std::string_view name, const source& src)
     -> stdx::err<stop> {
     auto& ctx{comp_.ctx()};
@@ -1541,6 +1575,11 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
     const auto pointer{value.type ? value.type->get_data().as_opt<sema::types::pointer>()
                                   : stdx::none};
     if (address && pointer && address->symbol.empty() && index) {
+        // A pointer to an array indexes the array it points at
+        if (pointer->underlying.get_kind() == sema::type_kind::ARRAY && !address->pointee.empty()) {
+            return comptime_elem(address->pointee.front(), at, src);
+        }
+
         const auto small{index->to_i128()};
         if (!small || *small < 0 || *small >= static_cast<i128>(address->pointee.size())) {
             return comp_.report(

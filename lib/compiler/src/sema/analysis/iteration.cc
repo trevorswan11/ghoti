@@ -201,9 +201,21 @@ auto analyzer::comptime_slice(ref               object_ref,
     }
 
     // A slice of comptime memory views it, so writes through the slice reach the memory
-    if (const auto view{view_of(TRY(resolve(object_ref, src)))}) {
+    const auto viewed{TRY(resolve(object_ref, src))};
+    if (const auto view{view_of(viewed)}) {
         const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
         return operand{memory_slice(*view, lo, hi)};
+    }
+
+    // An element pointer slices the elements from where it points
+    const auto held{held_address(viewed)};
+    const auto pointee{sema::pointee_of(type_of(held))};
+    if (type_of(held).get_kind() == sema::type_kind::POINTER && pointee &&
+        !pointee->get_data().is<sema::types::array>()) {
+        if (const auto view{pointed_view(held)}) {
+            const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
+            return operand{memory_slice(*view, lo, hi)};
+        }
     }
 
     const auto object{TRY(resolve_value(object_ref, src))};
@@ -223,6 +235,11 @@ auto analyzer::comptime_slice(ref               object_ref,
         text = *s;
     } else if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
         elements = agg->elements;
+    } else if (data.is<ip::undefined_value>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "slicing an undefined value at compile time");
     } else {
         return comp_.unsupported(u_, src, "slicing this value at compile time");
     }
@@ -727,7 +744,13 @@ auto analyzer::run_for(inst_id                  inst,
         if (unrolled) {
             return not_static("driving range must have a compile-time-known upper bound");
         }
-        return comp_.unsupported(u_, src, "a comptime `for` with no end");
+
+        // An open range only counts alongside something that bounds the loop
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_OPEN_RANGE,
+                            "An open-ended range loop needs an array or slice iterable to bound "
+                            "it, e.g. `for (arr, 0..) |v, i|`");
     }
 
     const auto owns{
