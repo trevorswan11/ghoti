@@ -107,7 +107,6 @@ enum class builtin_t : u8 {
     EXPORT,
     PANIC,
     TRAP,
-    FN_CTX,
     SRC,
     EXPECT,
     REQUIRE,
@@ -258,9 +257,6 @@ constexpr builtin_def EXPORT{"@export", builtin_t::EXPORT};
 constexpr builtin_def PANIC{"@panic", builtin_t::PANIC};
 constexpr builtin_def TRAP{"@trap", builtin_t::TRAP};
 
-// The innermost enclosing function as a callable value, for self-recursion
-constexpr builtin_def FN_CTX{"@fnCtx", builtin_t::FN_CTX};
-
 constexpr builtin_def SRC{"@src", builtin_t::SRC};
 constexpr builtin_def IMPLEMENTS{"@implements", builtin_t::IMPLEMENTS};
 constexpr builtin_def EXPECT{"@expect", builtin_t::EXPECT};
@@ -398,7 +394,6 @@ constexpr std::array ALL_BUILTINS{
     builtins::EXPORT,
     builtins::PANIC,
     builtins::TRAP,
-    builtins::FN_CTX,
     builtins::SRC,
     builtins::IMPLEMENTS,
     builtins::EXPECT,

@@ -124,14 +124,14 @@ TEST_CASE("A local generic of each generic instance is its own") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("`@fnCtx()` is the closure itself and `.thunk` its body") {
+TEST_CASE("A closure's own name is the closure itself and `.thunk` its body") {
     const auto outcome{built_source(R"(
         pub const main = fn(): i32 {
             let mut calls: i32 = 0;
             let fact = fn(n: i32): i32 {
                 calls = calls + 1;
                 if (n <= 1) { return 1; }
-                return n * @fnCtx()(n - 1);
+                return n * fact(n - 1);
             };
             let mut offset: i32 = 7;
             let add = fn(x: i32): i32 { return x + offset; };

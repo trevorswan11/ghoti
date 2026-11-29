@@ -427,7 +427,9 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
             ret.get_kind() == sema::type_kind::TYPE || sema::is_comptime_numeric(ret.get_kind()),
         .bindings      = std::move(binding.bindings),
         .infers_return = binding.infers_return,
-        .source_name   = std::string{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)},
+        .source_name   = g.local_name.empty()
+                             ? std::string{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)}
+                             : std::string{g.local_name},
         .captures      = g.captures,
         .self_type     = g.self_type,
         .self_modifier = binding.self_modifier,
@@ -435,6 +437,10 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
 
     fn.comptime_env = g.comptime_env;
     fn.env_frame    = g.env_frame;
+    if (g.self_capture) {
+        fn.self_capture = g.self_capture;
+        fn.self_generic.emplace(g);
+    }
 
     // A local generic's instances take the environment its binding holds first
     if (g.env) {
@@ -904,7 +910,16 @@ auto analyzer::call_generic(generic_fn&              g,
                                         args.size()));
     }
 
-    auto  binding{TRY(bind_generic(g, args, src))};
+    auto binding{TRY(bind_generic(g, args, src))};
+
+    // An arm a known condition skips runs no call, so it makes no new instance, which a
+    // recursion ending on a compile-time argument would otherwise keep making
+    auto& returned{*binding.return_type};
+    if (untaken_ > 0 && returned.get_kind() != sema::type_kind::AUTO &&
+        !comp_.has_instance(binding.key)) {
+        return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
+    }
+
     auto& target{*TRY(comp_.instance_for(g, std::move(binding)))};
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined

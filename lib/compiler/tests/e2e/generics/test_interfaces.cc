@@ -1,7 +1,9 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -964,6 +966,65 @@ TEST_CASE("an impl written for one instance of a type constructor is called by i
             return @intCast(i32, s.put(4));
         };
     )") == 43);
+}
+
+TEST_CASE("A `dyn` built at compile time dispatches to its impl, and runtime code reads it") {
+    constexpr std::string_view SHOW{R"(
+        const I = interface { const f = fn(&self): i32; };
+        const S = struct { x: i32 };
+        impl I for S { pub const f = fn(&self): i32 { return self.x; }; }
+    )"};
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        const id = fn(o: &dyn I): &dyn I {{ return o; }};
+        const t = fn(): i32 {{
+            const s: S = .{{ .x = 2 }};
+            const d: &dyn I = &s;
+            return d.f() + id(d).f();
+        }};
+        const v = t();
+        pub const main = fn(): i32 {{ return v; }};
+    )",
+                                               SHOW)) == 4);
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        const call = fn(o: &dyn I): i32 {{ return o.f(); }};
+        const s: S = .{{ .x = 4 }};
+        const d: &dyn I = &s;
+        pub const main = fn(): i32 {{ return call(d) + d.f(); }};
+    )",
+                                               SHOW)) == 8);
+}
+
+TEST_CASE("An impl target's fixed arguments pick the instances it covers") {
+    constexpr std::string_view PAIR{R"(
+        const I = interface { const f = fn(&self): i32; };
+        const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+    )"};
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        impl(T: type) I for Pair(T, i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+        impl(U: type) I for Pair(u8, U) {{ pub const f = fn(&self): i32 {{ return 2; }}; }}
+        impl(T: type) I for Pair(T, []u8) {{ pub const f = fn(&self): i32 {{ return 3; }}; }}
+        pub const main = fn(): i32 {{
+            const p: Pair(u16, i32) = .{{ .a = 1, .b = 2 }};
+            const q: Pair(u8, i64) = .{{ .a = 1, .b = 2 }};
+            const r: Pair(u16, []u8) = .{{ .a = 1, .b = "x" }};
+            return p.f() + q.f() * 10 + r.f() * 40;
+        }};
+    )",
+                                               PAIR)) == 141);
+
+    CHECK(helpers::raised(fmt::format(R"({}
+        impl(T: type) I for Pair(T, i32) {{ pub const f = fn(&self): i32 {{ return self.b; }}; }}
+        const g = fn(): i32 {{ const p: Pair(u8, i64) = .{{ .a = 1, .b = 2 }}; return p.f(); }};
+    )",
+                                      PAIR),
+                          sema::error::UNDECLARED_IDENTIFIER));
+    CHECK(helpers::raised(fmt::format(R"({}
+        impl(T: type) I for Pair(T, i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+        impl(U: type) I for Pair(u8, U) {{ pub const f = fn(&self): i32 {{ return 2; }}; }}
+        const g = fn(): i32 {{ const p: Pair(u8, i32) = .{{ .a = 1, .b = 2 }}; return p.f(); }};
+    )",
+                                      PAIR),
+                          sema::error::DUPLICATE_IMPL));
 }
 
 } // namespace ghoti::tests

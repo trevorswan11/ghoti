@@ -309,13 +309,13 @@ TEST_CASE("A local function recurses by calling its own name") {
     )") == 120);
 }
 
-TEST_CASE("A non-capturing function recurses through @fnCtx()") {
+TEST_CASE("A non-capturing function recurses by its own name") {
     CHECK(helpers::compile_and_run(R"(
         const fib = fn(n: i32): i32 {
             if (n <= 1) {
                 return n;
             }
-            return @fnCtx()(n - 1) + @fnCtx()(n - 2);
+            return fib(n - 1) + fib(n - 2);
         };
 
         pub const main = fn(): i32 {
@@ -324,7 +324,7 @@ TEST_CASE("A non-capturing function recurses through @fnCtx()") {
     )") == 55);
 }
 
-TEST_CASE("A capturing closure recurses through @fnCtx()") {
+TEST_CASE("A capturing closure recurses by its own name") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut calls: i32 = 0;
@@ -333,7 +333,7 @@ TEST_CASE("A capturing closure recurses through @fnCtx()") {
                 if (n <= 1) {
                     return 1;
                 }
-                return n * @fnCtx()(n - 1);
+                return n * fact(n - 1);
             };
             let result = fact(5);
             return result + calls;
@@ -341,19 +341,20 @@ TEST_CASE("A capturing closure recurses through @fnCtx()") {
     )") == 125);
 }
 
-TEST_CASE("A closure cannot recurse by calling its own name") {
-    helpers::expect_compile_error(R"(
+TEST_CASE("A closure recurses by its own name, reading the captures it was made with") {
+    CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut offset: i32 = 1;
-            const fact = fn(n: i32): i32 {
+            let fact = fn(n: i32): i32 {
                 if (n <= 1) {
                     return offset;
                 }
                 return n * fact(n - 1);
             };
+            offset = 2;
             return fact(5);
         };
-    )");
+    )") == 120);
 }
 
 TEST_CASE("A function taking a function pointer executes passed functions directly") {
@@ -529,6 +530,32 @@ TEST_CASE("Distinct closures sharing a signature each get their own generic inst
             return x + y + z + w;
         };
     )") == 11 + 40 + 5 + 5);
+}
+
+TEST_CASE("A closure's inferred return type is its first `return`'s") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut k: i32 = 2;
+            let f = fn(x: i32): auto {
+                k += 1;
+                if (x > 0) { return x * k; }
+                return 0;
+            };
+            return f(3) + f(1);
+        };
+    )") == 13);
+}
+
+TEST_CASE("A `move fn` copies the environment of a capturing generic it calls") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let k: i32 = 1;
+            const g = fn(x: auto): auto { return x + k; };
+            let h = move fn(): i32 { return g(2); };
+            let borrowed = fn(): i32 { return g(4); };
+            return h() * 10 + borrowed();
+        };
+    )") == 35);
 }
 
 } // namespace ghoti::tests

@@ -198,15 +198,37 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
         return stdx::option<std::vector<ip::index>>{};
     }
 
-    std::vector<ip::index> values(shape.params.size(), ip::index{});
+    // An argument naming a parameter binds it, and any other is fixed
+    std::vector<stdx::option<ip::index>> bound(shape.params.size());
+    bool                                 fixed{false};
     for (usize j{0}; j < args.size() && j < creator.bindings.size(); ++j) {
         const auto arg{as_inst(args[j])};
         const auto param{arg ? std::ranges::find(shape.params, *arg) : shape.params.end()};
-        if (param == shape.params.end() || !creator.bindings[j].value) {
-            return unsupported(*entry.owner, src, "an impl target with fixed ctor arguments");
+        if (param == shape.params.end()) {
+            fixed = true;
+            continue;
         }
 
-        values[static_cast<usize>(param - shape.params.begin())] = *creator.bindings[j].value;
+        if (!creator.bindings[j].value) {
+            return unsupported(*entry.owner, src, "an impl target with fixed ctor arguments");
+        }
+        bound[static_cast<usize>(param - shape.params.begin())] = *creator.bindings[j].value;
+    }
+
+    std::vector<ip::index> values;
+    for (const auto value : bound) {
+        if (!value) {
+            return unsupported(*entry.owner, src, "an impl parameter only a fixed argument holds");
+        }
+        values.emplace_back(*value);
+    }
+
+    // Fixed arguments match when the target, built from the bound parameters, is this instance
+    if (fixed) {
+        analyzer a{*this, *entry.owner};
+        for (usize k{0}; k < shape.params.size(); ++k) { a.bind(shape.params[k], values[k]); }
+        const auto built{TRY(a.eval_type(shape.target, src))};
+        if (built.get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
     }
 
     return stdx::option<std::vector<ip::index>>{std::move(values)};

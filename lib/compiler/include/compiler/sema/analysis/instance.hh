@@ -83,6 +83,8 @@ struct instance {
     stdx::option<u32>                  env_frame{};
     // The capture slot of a local function's own name
     stdx::option<u32> self_capture{};
+    // The local generic an instance's own name reads as, rather than the instance
+    stdx::option<generic_fn&> self_generic{};
     // Packs captured only for their length, by slot, as `undefined` values of their types
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
     // A `test` block's body, which may call `@[testing]` functions
@@ -134,6 +136,10 @@ struct generic_fn {
     u32                       value_id{0};
     // The attributes no parameter decides, once `@typeInfo` asks
     stdx::option<sema::resolved_attributes> attributes{};
+    // The capture slot of a local generic's own name, which its instances read as the generic
+    stdx::option<u32> self_capture{};
+    // A local generic's binding, which its instances are reported by
+    std::string_view local_name{};
 };
 
 // What a function declared inside a type sees of it

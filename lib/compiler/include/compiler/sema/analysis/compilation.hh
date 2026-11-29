@@ -250,6 +250,10 @@ class compilation {
     [[nodiscard]] auto
     declare_generic(const unit& u, decl_id decl, inst_id func, const member_context& member)
         -> result<operand>;
+    // Whether a generic already has the instance a binding names
+    [[nodiscard]] auto has_instance(const instance_key& key) const -> bool {
+        return instances_by_key_.contains(key);
+    }
     // The instance a binding names, created on first use
     [[nodiscard]] auto instance_for(generic_fn& g, generic_binding binding)
         -> result<gsl::not_null<instance*>>;

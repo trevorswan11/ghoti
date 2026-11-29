@@ -401,8 +401,4 @@ TEST_CASE("@panic reached while evaluating at compile time is an error") {
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
-TEST_CASE("@fnCtx outside a function is an error") {
-    CHECK(helpers::raised("const x = @fnCtx();", sema::error::ILLEGAL_FN_CTX_USAGE));
-}
-
 } // namespace ghoti::tests

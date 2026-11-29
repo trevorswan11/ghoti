@@ -161,11 +161,11 @@ TEST_CASE("A returned generic function can't keep a reference into the returning
                           sema::error::ILLEGAL_CLOSURE_ESCAPE));
 }
 
-TEST_CASE("`@fnCtx()` in a generic body names the generic itself") {
+TEST_CASE("A generic body names the generic itself by its own name") {
     CHECK(helpers::compile_and_run(R"(
         const sum_to = fn(x: auto): @TypeOf(x) {
             if (x == 0) { return 0; }
-            return x + @fnCtx()(x - 1);
+            return x + sum_to(x - 1);
         };
         pub const main = fn(): i32 { return sum_to(@as(i32, 4)); };
     )") == 10);
@@ -175,7 +175,7 @@ TEST_CASE("`@fnCtx()` in a generic body names the generic itself") {
             let f = fn(x: auto): i32 {
                 total += 1;
                 if (x == 0) { return 0; }
-                return @intCast(x + @fnCtx()(x - 1));
+                return @intCast(x + f(x - 1));
             };
             return f(@as(i32, 4)) + total;
         };

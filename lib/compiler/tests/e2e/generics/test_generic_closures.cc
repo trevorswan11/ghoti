@@ -327,4 +327,39 @@ TEST_CASE("A generic local function can't capture a binding declared after it") 
                           sema::error::ILLEGAL_FIELD_ORDER_DEPENDENCY));
 }
 
+TEST_CASE("A local generic that captures nothing calls itself by name") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const g = fn(x: auto): i32 {
+                if (x > 0) { return g(x - 1) + 1; }
+                return 0;
+            };
+            return g(3) + g(@as(i32, 4)) * 10;
+        };
+    )") == 43);
+}
+
+TEST_CASE("A recursion on a compile-time argument makes no instance for the arm it skips") {
+    CHECK(helpers::compile_and_run(R"(
+        const g = fn(comptime x: i32): i32 {
+            if (x > 0) { return g(x - 1) + 1; }
+            return 0;
+        };
+        pub const main = fn(): i32 { return g(5); };
+    )") == 5);
+}
+
+TEST_CASE("A self-calling local generic with an inferred return is reported by its own name") {
+    const auto outcome{helpers::resolve_diags(R"(
+        pub const main = fn(): i32 {
+            const g = fn(x: auto): auto { if (x > 0) { return g(x - 1) + 2; } return x; };
+            let k: i32 = 1;
+            let h = fn(x: auto): auto { if (x > 0) { return h(x - 1) + k; } return x; };
+            return g(@as(i32, 4)) + h(@as(i32, 3));
+        };
+    )")};
+    CHECK(outcome.message_contains("'g' calls itself with the same arguments"));
+    CHECK(outcome.message_contains("'h' calls itself with the same arguments"));
+}
+
 } // namespace ghoti::tests

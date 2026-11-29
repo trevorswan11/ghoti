@@ -94,6 +94,7 @@ class key_writer {
     auto write(const dyn_value& v) -> void {
         text(v.data_symbol);
         text(v.vtable_symbol);
+        element(v.object);
     }
     template <typename Marker> auto write(const Marker&) -> void {}
 

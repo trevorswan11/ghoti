@@ -324,6 +324,21 @@ class analyzer {
     };
 
   private:
+    // Names a local generic for the binding that holds it, which its instances are reported by
+    auto name_local_generic(const operand& value, std::string_view name) -> void;
+    // The object a `dyn` built at compile time keeps, none for any other value
+    [[nodiscard]] auto comptime_dyn_object(const operand& op) -> stdx::option<ip::index>;
+    // A compile-time `dyn`'s object and vtable as the runtime fat pointer
+    [[nodiscard]] auto runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
+        -> result<gir::value>;
+    // `{ data, vtable }` as a value of the `dyn` reference or pointer `target`
+    [[nodiscard]] auto fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
+        -> gir::value;
+    // A compile-time `[]mut` view of the array in compile-time memory a coerced read came from
+    [[nodiscard]] auto memory_array_slice(const operand&  op,
+                                          sema::type&     target,
+                                          const use_site& site,
+                                          const source&   src) -> result<stdx::option<operand>>;
     // Instructions
     [[nodiscard]] auto analyze_body(gsl::span<const inst_id> body) -> result<flow>;
     [[nodiscard]] auto tested_call(inst_id inst) -> result<operand>;
@@ -379,7 +394,6 @@ class analyzer {
     auto bind_environment(const closure_env& env, const gir::value& self) -> void;
     // Whether a binding declared `declared` may name the function `fn` itself
     [[nodiscard]] auto names_function(const function_ref& fn, sema::type& declared) -> bool;
-    [[nodiscard]] auto builtin_fn_ctx(const source& src) -> result<operand>;
     // Runs `call` the way a `@call` modifier asks
     [[nodiscard]] auto with_modifier(stdx::option<ref>                       modifier,
                                      const source&                           src,
@@ -1852,8 +1866,6 @@ class analyzer {
     std::vector<stdx::option<operand>> env_values_;
     // The environment the next call of a local generic's instance takes first
     stdx::option<gir::value> call_env_;
-    // A closure body's own environment parameter
-    stdx::option<gir::value> env_self_;
     // The frame whose compile-time memory a compile-time closure's body may store to
     stdx::option<u32> env_frame_;
     // The call instruction being analyzed, and the function each call reached
