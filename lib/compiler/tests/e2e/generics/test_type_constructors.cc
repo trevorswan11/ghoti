@@ -119,7 +119,7 @@ TEST_CASE("A type-constructor return type over a runtime parameter's element typ
 }
 
 TEST_CASE("Instantiations over a mutable and a constant slice are distinct types") {
-    const auto order{GENERATE(0, 1)};
+    const auto             order{GENERATE(0, 1)};
     const std::string_view read{"_ = read(.{ .v = x });"};
     const std::string_view write{"write(.{ .v = x });"};
     CHECK(helpers::compile_and_run(fmt::format(R"(
