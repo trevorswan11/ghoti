@@ -223,10 +223,7 @@ auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::inde
     TRY(comp_.require_fields(u_, src, type));
     const auto& en{type.get_data().as<sema::types::enum_t>()};
     const auto  n{comp_.nominal_of(type)};
-    if (!n) {
-        return comp_.unsupported(
-            u_, src, "the `@typeInfo` of an enum this analysis didn't declare");
-    }
+    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
 
     std::vector<ip::index> fields;
     for (usize i{0}; i < en.variant_names.size(); ++i) {
@@ -311,7 +308,7 @@ auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::ind
 auto analyzer::field_default_value(sema::type& type, usize index, const source& src)
     -> result<stdx::option<ip::index>> {
     // A default that can't be folded reports none
-    const auto defaults{TRY(field_defaults(type, src))};
+    const auto defaults{TRY(field_defaults(type))};
     if (index >= defaults.size() || !defaults[index].present()) { return stdx::none; }
     const auto scope{comptime_scope()};
     const auto value{field_default(type, index, defaults[index], src)};
@@ -363,7 +360,7 @@ auto analyzer::generic_attributes(generic_fn& g, const source& src)
 }
 
 auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a `@typeInfo` of this arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto value{TRY(resolve_value(args.front(), src))};
 
     // A function passed by name reflects its declaration's attributes too

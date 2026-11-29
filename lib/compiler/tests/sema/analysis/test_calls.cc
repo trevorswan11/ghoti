@@ -444,4 +444,20 @@ TEST_CASE("`.c` is accepted on any target") {
         "const f = fn() callconv(.c): void {};", {}, "aarch64-unknown-linux-gnu");
 }
 
+TEST_CASE("Calling a static function through a value is rejected") {
+    CHECK(helpers::raised(R"(
+        const S = struct { x: i32, pub const f = fn(): i32 { return 1; }; };
+        const g = fn(): i32 { const s: S = .{ .x = 1 }; return s.f(); };
+    )",
+                          sema::error::NOT_A_METHOD));
+}
+
+TEST_CASE("Calling a field that holds no function is rejected") {
+    CHECK(helpers::raised(R"(
+        const S = struct { x: i32 };
+        const g = fn(): i32 { let s: S = .{ .x = 1 }; return s.x(); };
+    )",
+                          sema::error::NON_CALLABLE_EXPRESSION));
+}
+
 } // namespace ghoti::tests

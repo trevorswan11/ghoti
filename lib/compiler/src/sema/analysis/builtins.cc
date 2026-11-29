@@ -420,7 +420,7 @@ auto analyzer::apply_branch_hints(gir::instruction&        branch,
 
 auto analyzer::builtin_branch_hint(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a `@branchHint` of this arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto arg_at{arg_src(src, 0).value_or(src)};
     auto&      hint_type{*TRY(comp_.prelude_type("BranchHint", u_, src))};
     const auto given{TRY(resolve_value(args[0], src))};
@@ -469,9 +469,7 @@ auto analyzer::runtime_safety() const -> bool {
 
 auto analyzer::builtin_set_runtime_safety(gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    if (args.size() != 1) {
-        return comp_.unsupported(u_, src, "a `@setRuntimeSafety` of this arity");
-    }
+    TRY(expect_arity(args, 1, src));
 
     if (!gir_fn_ || !fn_ || safety_scopes_.empty()) {
         return comp_.report(u_,
@@ -556,6 +554,17 @@ auto analyzer::expect_arity(gsl::span<const ref> args, usize wanted, const sourc
                         fmt::format("Builtin expects {} arguments, found {}", wanted, args.size()));
 }
 
+auto analyzer::expect_arity(gsl::span<const ref> args, usize least, usize most, const source& src)
+    -> result<void> {
+    if (args.size() >= least && args.size() <= most) { return {}; }
+    const auto wanted{most == least + 1 ? fmt::format("{} or {}", least, most)
+                                        : fmt::format("{} to {}", least, most)};
+    return comp_.report(u_,
+                        src,
+                        sema::error::ARITY_MISMATCH,
+                        fmt::format("Builtin expects {} arguments, found {}", wanted, args.size()));
+}
+
 auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool size)
     -> result<operand> {
     TRY(expect_arity(args, 1, src));
@@ -598,7 +607,7 @@ auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) ->
 }
 
 auto analyzer::builtin_type_name(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a `@typeName` of this arity"); }
+    TRY(expect_arity(args, 1, src));
     auto&       type{*TRY(resolve_type(args.front(), src))};
     auto&       ctx{comp_.ctx()};
     std::string name{ctx.type_display_name(type)};
@@ -608,7 +617,7 @@ auto analyzer::builtin_type_name(gsl::span<const ref> args, const source& src) -
 }
 
 auto analyzer::builtin_embed(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "an `@embed` of this arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto arg_at{arg_src(src, 0).value_or(src)};
     const auto path{[&]() -> result<stdx::option<std::string>> {
         const auto scope{comptime_scope()};
@@ -638,7 +647,7 @@ auto analyzer::builtin_embed(gsl::span<const ref> args, const source& src) -> re
 }
 
 auto analyzer::builtin_tag_name(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a `@tagName` of this arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto value{TRY(resolve_value(args.front(), src))};
     auto&      ctx{comp_.ctx()};
     auto&      name_type{ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false))};
@@ -760,8 +769,8 @@ auto analyzer::layout_ready(sema::type& type, const source& src) -> result<void>
 auto analyzer::builtin_as(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     // `@as(x)` converts to the type it is used as
+    TRY(expect_arity(args, 1, 2, src));
     if (args.size() == 1) { return cast_ref{inst}; }
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "an `@as` of this arity"); }
     return as_to(*TRY(resolve_type(args[0], src)), args[1], src);
 }
 
@@ -1089,7 +1098,7 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
 }
 
 auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "a `@field` of this arity"); }
+    TRY(expect_arity(args, 2, src));
 
     // The name is a compile-time string, read like `object.name`
     auto name_value{TRY(resolve_value(args[1], src))};
@@ -1150,7 +1159,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
                                    const source&        src) -> result<operand> {
     using syntax::builtin_t;
     const auto prefix{syntax::builtin_name(which)};
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "a field builtin's arity"); }
+    TRY(expect_arity(args, 2, src));
     const auto name_at{arg_src(src, 1).value_or(src)};
     auto&      pool{comp_.constants()};
 
@@ -1196,7 +1205,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
     // `@fieldDefault` is the field's own default, of the field's type
     const auto defaults{type.get_data().is<sema::types::struct_t>()
-                            ? TRY(field_defaults(type, src))
+                            ? TRY(field_defaults(type))
                             : std::vector<default_source>{}};
     if (field->index >= defaults.size() || !defaults[field->index].present()) {
         return comp_.report(u_,
@@ -1210,9 +1219,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
 auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    if (args.size() != 3) {
-        return comp_.unsupported(u_, src, "a `@fieldParentPtr` of this arity");
-    }
+    TRY(expect_arity(args, 3, src));
     auto&      ctx{comp_.ctx()};
     auto&      parent{*TRY(resolve_type(args[0], src))};
     const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
@@ -1290,9 +1297,7 @@ auto analyzer::builtin_name_location(const source& src) -> source_location {
 
 auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool require)
     -> result<operand> {
-    if (args.empty() || args.size() > 2) {
-        return comp_.unsupported(u_, src, "an `@expect` of this arity");
-    }
+    TRY(expect_arity(args, 1, 2, src));
 
     if (is_comptime()) { return comptime_expect(args, src, require); }
 
@@ -1385,7 +1390,10 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     if (!verify && !runtime_safety()) { return void_value(); }
     const auto text{string_literal(mod(), args, 1)};
     if (args.size() > 1 && !text) {
-        return comp_.unsupported(u_, src, "an `@assert` message that isn't a literal");
+        return comp_.report(u_,
+                            src,
+                            sema::error::ASSERT_NON_LITERAL_MESSAGE,
+                            "An assertion's message must be a string literal");
     }
 
     // The handler is emitted for the call codegen lowers the builtin to
@@ -1413,7 +1421,7 @@ auto analyzer::descriptor(gsl::span<const ref> args,
                           std::string_view     builtin_name,
                           std::string_view     info_name,
                           const source&        src) -> result<ip::index> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a type builtin's arity"); }
+    TRY(expect_arity(args, 1, src));
     auto&      info{*TRY(comp_.prelude_type(info_name, u_, src))};
     const auto arg{TRY(resolve_value(args.front(), src))};
 
@@ -1677,6 +1685,7 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
 
     stdx::option<big_int>     len;
     stdx::option<sema::type&> lane;
+    TRY(expect_arity(args, 1, 2, src));
     if (args.size() == 1) {
         const auto desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
         const auto len_index{TRY(known_field(desc, "len", src))};
@@ -1685,14 +1694,12 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
         if (!len) { return unknown(0, "'len' field"); }
         if (!child_index || !pool.is_type(*child_index)) { return unknown(0, "'child' field"); }
         lane.emplace(pool.type_at(*child_index));
-    } else if (args.size() == 2) {
+    } else {
         const auto count{TRY(resolve_value(args[0], src))};
         const auto count_index{comptime_value(count)};
         if (count_index) { len = int_of(pool.value_at(*count_index)); }
         if (!len) { return unknown(0, "lane count"); }
         lane.emplace(*TRY(resolve_type(args[1], arg_src(1))));
-    } else {
-        return comp_.unsupported(u_, src, "a `@Vector` arity");
     }
 
     const auto count{len->to_i128()};
@@ -1722,7 +1729,12 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
 }
 
 auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (is_comptime()) { return comp_.unsupported(u_, src, "a `@panic` at compile time"); }
+    if (is_comptime()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "Reached `@panic` while evaluating at compile time");
+    }
 
     // The message is a string known at compile time, a literal or a value
     std::string message{"panic"};
@@ -1747,7 +1759,7 @@ auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> re
 }
 
 auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "an `@implements` arity"); }
+    TRY(expect_arity(args, 2, src));
     auto& target{*TRY(resolve_type(args[0], src))};
     auto& iface{*TRY(resolve_type(args[1], src))};
     auto& bool_type{builtin(sema::type_kind::BOOL)};

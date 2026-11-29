@@ -228,7 +228,7 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     const bool entry{u.source.get() == prog_.root.get() && !d.owner && name == ctx_.user_main_name};
     naming_.emplace_back(u.index, decl);
     const auto named{gsl::finally([this] { naming_.pop_back(); })};
-    auto       symbol{!fixed && !entry && TRY(collides(name, u, src, function))
+    auto       symbol{!fixed && !entry && TRY(collides(name, function))
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
@@ -242,11 +242,9 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
 
 auto compilation::scoped_symbol(const unit&           scope,
                                 stdx::option<inst_id> owner,
-                                std::string_view      name,
-                                const unit&           user,
-                                const source&         use) -> result<std::string> {
+                                std::string_view      name) -> result<std::string> {
     const std::string plain{name};
-    if (!TRY(collides(plain, user, use, true))) { return plain; }
+    if (!TRY(collides(plain, true))) { return plain; }
     return fmt::format("m{}.{}", scope_number(scope, owner), name);
 }
 
@@ -258,11 +256,8 @@ auto compilation::scope_number(const unit& u, stdx::option<inst_id> owner) -> u3
     return scope_numbers_.try_emplace(key, next).first->second;
 }
 
-auto compilation::collides(const std::string& name,
-                           const unit&        user,
-                           const source&      use,
-                           bool               function) -> result<bool> {
-    auto&      names{*TRY(declared_names(user, use))};
+auto compilation::collides(const std::string& name, bool function) -> result<bool> {
+    auto&      names{*TRY(declared_names())};
     const auto found{names.candidates.find(name)};
     if (found == names.candidates.end() || names.weak.contains(name)) { return false; }
 
@@ -308,8 +303,7 @@ auto compilation::collides(const std::string& name,
     return count > 1;
 }
 
-auto compilation::declared_names(const unit& user, const source& use)
-    -> result<gsl::not_null<scoped_names*>> {
+auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
     if (declared_names_) { return &declared_names_.value(); }
     auto&      names{declared_names_.emplace()};
     const auto note{[&](const unit& u, decl_id decl, bool certain) {
@@ -355,10 +349,7 @@ auto compilation::declared_names(const unit& user, const source& use)
         if (!implemented) { continue; }
         if (const auto iface{*implemented}) {
             const auto n{nominal_of(*iface)};
-            if (!n) {
-                return unsupported(
-                    user, use, "an impl of an interface this analysis didn't declare");
-            }
+            if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
             for (const auto& method : interface_methods(*n)) {
                 names.candidates[std::string{method.name}].emplace_back(
                     name_candidate{.unit = u.index, .decl = entry->decl, .certain = true});
@@ -869,7 +860,13 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
 
     // A module alias has no storage
     if (value->is<module_ref>()) {
-        if (declared) { return comp_.unsupported(u_, src, "a module stored in a typed global"); }
+        if (declared) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                "A module has no type to annotate; write `const m = ...` without one");
+        }
         return *value;
     }
 

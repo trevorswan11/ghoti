@@ -145,6 +145,10 @@ enum class error : u8 {
     ILLEGAL_VECTOR_LANE_ADDRESS,
     ILLEGAL_EXTERN_VECTOR,
     STEPPED_VARIABLE_REUSED,
+    ASSERT_NON_LITERAL_MESSAGE,
+    TYPE_CAPTURES_RUNTIME_VALUE,
+    ILLEGAL_FN_CTX_USAGE,
+    NOT_A_METHOD,
 };
 
 using diagnostic  = diagnostic<error>;

@@ -54,7 +54,7 @@ namespace {
 auto analyzer::builtin_bit_count(syntax::builtin_t    which,
                                  gsl::span<const ref> args,
                                  const source&        src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a math builtin's arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto given{TRY(resolve_value(args.front(), src))};
     const auto arg{TRY(read_through_reference(given, src))};
     if (sema::is_vector(type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
@@ -168,7 +168,7 @@ auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const s
 }
 
 auto analyzer::builtin_abs(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a math builtin's arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto given{TRY(resolve_value(args.front(), src))};
     const auto arg{TRY(read_through_reference(given, src))};
     if (sema::is_vector(type_of(arg))) {
@@ -182,7 +182,11 @@ auto analyzer::abs_of(const operand& arg, const source& src) -> result<operand> 
     auto& type{type_of(arg)};
     auto& pool{comp_.constants()};
     if (!sema::is_numeric(type.get_kind())) {
-        return comp_.unsupported(u_, src, "`@abs` of something other than a number");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'@abs' operand must be a number; found '{}'",
+                                        comp_.ctx().type_display_name(type)));
     }
 
     if (const auto known{comptime_value(arg)}) {
@@ -240,7 +244,7 @@ auto analyzer::abs_of(const operand& arg, const source& src) -> result<operand> 
 auto analyzer::builtin_binary_math(syntax::builtin_t    which,
                                    gsl::span<const ref> args,
                                    const source&        src) -> result<operand> {
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "a math builtin's arity"); }
+    TRY(expect_arity(args, 2, src));
     const auto lhs_given{TRY(resolve_value(args[0], src))};
     const auto rhs_given{TRY(resolve_value(args[1], src))};
     const auto lhs{TRY(read_through_reference(lhs_given, src))};
@@ -399,7 +403,7 @@ auto analyzer::untyped_division(syntax::builtin_t which,
 auto analyzer::builtin_float_math(syntax::builtin_t    which,
                                   gsl::span<const ref> args,
                                   const source&        src) -> result<operand> {
-    if (args.size() != 1) { return comp_.unsupported(u_, src, "a math builtin's arity"); }
+    TRY(expect_arity(args, 1, src));
     const auto given{TRY(resolve_value(args.front(), src))};
     const auto arg{TRY(read_through_reference(given, src))};
     if (sema::is_vector(type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
@@ -487,7 +491,7 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
 }
 
 auto analyzer::builtin_mul_add(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 4) { return comp_.unsupported(u_, src, "a math builtin's arity"); }
+    TRY(expect_arity(args, 4, src));
     auto&                type{*TRY(resolve_type(args[0], src))};
     std::vector<operand> values;
     for (const auto arg : args.subspan(1)) {
@@ -509,7 +513,11 @@ auto analyzer::mul_add_of(sema::type& type, gsl::span<const operand> values, con
     auto& ctx{comp_.ctx()};
     auto& pool{comp_.constants()};
     if (!sema::is_numeric(type.get_kind()) || sema::is_comptime_numeric(type.get_kind())) {
-        return comp_.unsupported(u_, src, "a `@mulAdd` of this type");
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'@mulAdd' needs a number type; found '{}'", ctx.type_display_name(type)));
     }
 
     // Every operand is a `T`
@@ -726,7 +734,7 @@ auto analyzer::builtin_overflow(syntax::builtin_t    which,
                                 gsl::span<const ref> args,
                                 const source&        src) -> result<operand> {
     const auto name{syntax::builtin_name(which)};
-    if (args.size() != 3) { return comp_.unsupported(u_, src, "an overflow builtin's arity"); }
+    TRY(expect_arity(args, 3, src));
     auto&      ctx{comp_.ctx()};
     const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
     const auto lhs_given{TRY(resolve_value(args[0], src))};
@@ -889,7 +897,15 @@ auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const so
     }
 
     const auto slice{type.get_data().as_opt<sema::types::slice>()};
-    if (!slice) { return comp_.unsupported(u_, src, "a memory builtin's buffer of this type"); }
+    if (!slice) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'{}' needs a slice or an array; found '{}'",
+                                        syntax::builtin_name(static_cast<syntax::builtin_t>(
+                                            role - MEM_VIEW_BUILTIN)),
+                                        comp_.ctx().type_display_name(type)));
+    }
     if (is_dest && type.is_constant()) { return immutable(); }
     const auto value{TRY(as_runtime(given, src))};
     const auto slot{spill(value, type, false).address};
@@ -913,7 +929,7 @@ auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const so
 auto analyzer::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     const auto name{syntax::builtin_name(which)};
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "a memory builtin's arity"); }
+    TRY(expect_arity(args, 2, src));
     if (is_comptime()) {
         const auto dest{TRY(resolve_value(args[0], src))};
         const auto from{TRY(resolve_value(args[1], src))};

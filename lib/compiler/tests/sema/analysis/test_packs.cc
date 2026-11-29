@@ -147,4 +147,12 @@ TEST_CASE("An untyped literal in a pack takes its own default type, not the call
     CHECK(run.codes() == std::vector{sema::error::RETURN_TYPE_MISMATCH});
 }
 
+TEST_CASE("A pack has no field but `len`") {
+    CHECK(helpers::raised(R"(
+        const f = fn(rest...): usize { return rest.foo; };
+        pub const main = fn(): i32 { _ = f(1, 2); return 0; };
+    )",
+                          sema::error::MALFORMED_PACK_USE));
+}
+
 } // namespace ghoti::tests

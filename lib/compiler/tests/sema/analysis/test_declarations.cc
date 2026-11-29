@@ -202,4 +202,18 @@ TEST_CASE("Method requiring mutable self on rvalue is rejected") {
                          std::pair{6UZ, 20UZ}});
 }
 
+TEST_CASE("A module can't be given a type") {
+    CHECK(helpers::raised(R"(import "other.gh" as o; const m: type = o;)",
+                          sema::error::TYPE_MISMATCH,
+                          {helpers::mock_file{.path = "other.gh", .source = "pub const y = 1;"}}));
+}
+
+TEST_CASE("A local function is bound only at its own signature") {
+    CHECK(helpers::raised(R"(
+        const g = fn(x: i32): i32 { return x; };
+        const h = fn(): void { const f: fn(x: u8): u8 = g; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

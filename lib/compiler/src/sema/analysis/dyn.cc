@@ -250,9 +250,7 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
     }
 
     const auto n{comp_.nominal_of(iface)};
-    if (!n) {
-        return comp_.unsupported(u_, src, "a `dyn` of an interface this analysis didn't declare");
-    }
+    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
     const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
     const auto  iface_name{ctx.type_display_name(iface)};
     for (const auto& [name, type] : bound) {
@@ -384,9 +382,7 @@ auto analyzer::call_dyn(inst_id              call,
 
     auto&      iface_type{dyn->get_data().as<sema::types::dyn_t>().interface};
     const auto iface{comp_.nominal_of(iface_type)};
-    if (!iface) {
-        return comp_.unsupported(u_, src, "a `dyn` of an interface this analysis didn't declare");
-    }
+    if (!iface) { UNREACHABLE("Sema declares every nominal type it reaches"); }
 
     // A call leaving defaulted arguments off goes through the wrapper's slot
     const auto methods{comp_.interface_methods(*iface)};
@@ -547,7 +543,7 @@ auto analyzer::spill_dyn(const operand& object, sema::type& dyn, const source& s
 }
 
 auto analyzer::builtin_dyn_cast(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "a `@dynCast` of this arity"); }
+    TRY(expect_arity(args, 2, src));
     const auto target_at{arg_src(src, 0).value_or(src)};
     auto&      target{*TRY(resolve_type(args[0], target_at))};
     if (target.get_kind() != sema::type_kind::POINTER &&

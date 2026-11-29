@@ -823,7 +823,12 @@ auto analyzer::names_function(const function_ref& fn, sema::type& declared) -> b
 }
 
 auto analyzer::builtin_fn_ctx(const source& src) -> result<operand> {
-    if (!fn_) { return comp_.unsupported(u_, src, "an `@fnCtx()` outside a function"); }
+    if (!fn_) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_FN_CTX_USAGE,
+                            "@fnCtx() may only be used inside of a function");
+    }
     if (!env_self_) { return function_ref{&*fn_}; }
 
     // In a closure it is the closure itself, called through its own environment

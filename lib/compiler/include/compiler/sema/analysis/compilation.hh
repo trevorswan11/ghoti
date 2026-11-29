@@ -301,9 +301,7 @@ class compilation {
     // `name` declared in `owner`'s scope of `scope`, qualified when another scope shares it
     [[nodiscard]] auto        scoped_symbol(const unit&           scope,
                                             stdx::option<inst_id> owner,
-                                            std::string_view      name,
-                                            const unit&           user,
-                                            const source&         use) -> result<std::string>;
+                                            std::string_view      name) -> result<std::string>;
     [[nodiscard]] static auto linkage_of(const decl& d) noexcept -> gir::linkage;
     [[nodiscard]] static auto
     member_linkage(const unit& u, const decl& d, const member_context& member) -> gir::linkage;
@@ -449,12 +447,9 @@ class compilation {
     [[nodiscard]] auto default_method(impl_instance& applied, std::string_view name)
         -> result<stdx::option<operand>>;
     // The declarations of every module, module-level type and impl that may claim each name
-    [[nodiscard]] auto declared_names(const unit& user, const source& use)
-        -> result<gsl::not_null<scoped_names*>>;
+    [[nodiscard]] auto declared_names() -> result<gsl::not_null<scoped_names*>>;
     // Whether more than one declaration with storage carries `name`
-    [[nodiscard]] auto
-    collides(const std::string& name, const unit& user, const source& use, bool function)
-        -> result<bool>;
+    [[nodiscard]] auto collides(const std::string& name, bool function) -> result<bool>;
     // The number a qualified symbol names its declaring scope by: a module, type or impl
     [[nodiscard]] auto        scope_number(const unit& u, stdx::option<inst_id> owner) -> u32;
     [[nodiscard]] static auto declares_function(const unit& u, const decl& d) -> bool;

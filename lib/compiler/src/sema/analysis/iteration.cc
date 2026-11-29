@@ -149,7 +149,7 @@ auto analyzer::range_value(inst_id inst, stdx::option<sema::type&> elem, const s
 auto analyzer::analyze_bind(inst_id inst) -> result<operand> {
     // What a construct binds is set before its body runs
     if (const auto found{values_.find(inst)}; found != values_.end()) { return found->second; }
-    return comp_.unsupported(u_, src_of(inst), "a binding outside its construct");
+    UNREACHABLE("AstGen only places a binding inside its construct");
 }
 
 auto analyzer::usize_bound(ref r, const source& src) -> result<gir::value> {

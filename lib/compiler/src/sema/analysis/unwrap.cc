@@ -560,7 +560,7 @@ auto analyzer::analyze_unwrap_branch(inst_id inst) -> result<operand> {
 
 auto analyzer::analyze_residual(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    if (propagations_.empty()) { return comp_.unsupported(u_, src, "a residual outside a `?`"); }
+    if (propagations_.empty()) { UNREACHABLE("AstGen only places a residual inside a `?`"); }
     auto& p{propagations_.back()};
     auto& residual_type{*p.shape.residual};
 
@@ -612,10 +612,9 @@ auto analyzer::analyze_ret_failure(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::analyze_failure_is_set(inst_id inst) -> result<operand> {
-    const auto& src{src_of(inst)};
-    const auto  of{as_inst(mod().data_of(inst).un.operand)};
-    const auto  found{of ? failures_.find(*of) : failures_.end()};
-    if (found == failures_.end()) { return comp_.unsupported(u_, src, "a failure of no return"); }
+    const auto of{as_inst(mod().data_of(inst).un.operand)};
+    const auto found{of ? failures_.find(*of) : failures_.end()};
+    if (found == failures_.end()) { UNREACHABLE("AstGen checks a failure after its return"); }
     const auto& failure{found->second};
     if (!failure || failure->flow.known) {
         const bool failed{failure && failure->flow.known->is_break};
@@ -626,11 +625,10 @@ auto analyzer::analyze_failure_is_set(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::analyze_failure_residual(inst_id inst) -> result<operand> {
-    const auto& src{src_of(inst)};
-    const auto  of{as_inst(mod().data_of(inst).un.operand)};
-    const auto  found{of ? failures_.find(*of) : failures_.end()};
+    const auto of{as_inst(mod().data_of(inst).un.operand)};
+    const auto found{of ? failures_.find(*of) : failures_.end()};
     if (found == failures_.end() || !found->second) {
-        return comp_.unsupported(u_, src, "a residual of no failure");
+        UNREACHABLE("AstGen reads a residual only after a failure");
     }
 
     const auto& failure{*found->second};
@@ -643,7 +641,7 @@ auto analyzer::analyze_failure_residual(inst_id inst) -> result<operand> {
 auto analyzer::analyze_ret_residual(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (propagations_.empty() || !propagations_.back().rewrapped) {
-        return comp_.unsupported(u_, src, "a residual return outside a `?`");
+        UNREACHABLE("AstGen only returns a residual inside a rewrapping `?`");
     }
 
     const auto& rewrapped{*propagations_.back().rewrapped};

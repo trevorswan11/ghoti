@@ -314,7 +314,7 @@ auto analyzer::call_method(sema::type&          owner,
         const auto how{self_modifier_of(*g.owner, g.func)};
         const auto self{how ? comp_.self_param_type({.self_type = g.self_type}, *how)
                             : stdx::option<sema::type&>{}};
-        if (!self) { return comp_.unsupported(u_, src, "a call of a member that isn't a method"); }
+        if (!self) { return not_a_method(owner, name, src); }
 
         std::vector<call_arg> values;
         values.emplace_back(call_arg{.value = TRY(receiver(*how, *self, object_ref, src)).value});
@@ -331,9 +331,7 @@ auto analyzer::call_method(sema::type&          owner,
     }
 
     const auto fn{member.as_opt<function_ref>()};
-    if (!fn || !fn->fn->self_modifier) {
-        return comp_.unsupported(u_, src, "a call of a member that isn't a method");
-    }
+    if (!fn || !fn->fn->self_modifier) { return not_a_method(owner, name, src); }
 
     // A call leaving trailing defaulted arguments off goes to the method's wrapper for them
     auto* chosen{fn->fn.get()};

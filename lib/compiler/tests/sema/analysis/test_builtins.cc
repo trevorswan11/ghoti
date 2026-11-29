@@ -356,4 +356,53 @@ TEST_CASE("A failing @assert in the live arm is still an error") {
                           sema::error::STATIC_ASSERTION_FAILED));
 }
 
+TEST_CASE("Every builtin rejects a call with the wrong number of arguments") {
+    const std::string_view call{
+        GENERATE("const n = @typeName(u8, u8);",
+                 "const e = @embed();",
+                 "const t = @tagName();",
+                 "const x = @as(u8, 1, 2);",
+                 "const i = @typeInfo(u8, u8);",
+                 "const v = @Vector(4, i32, 1);",
+                 "const r = @reduce(.add);",
+                 "const a = @abs(1, 2);",
+                 "const m = @min(1);",
+                 "const s = @sqrt();",
+                 "const f = fn(): void { @branchHint(); };",
+                 "const f = fn(): void { @setRuntimeSafety(); };",
+                 "const f = fn(x: ^mut u32): u32 { return @atomicLoad(u32, x); };",
+                 "const f = fn(d: []mut u8): void { @memset(d); };",
+                 "const f = fn(): void { @export(); };",
+                 "test { @skip(\"a\", \"b\"); }",
+                 "test { @expect(); }")};
+    CAPTURE(call);
+    CHECK(helpers::raised(call, sema::error::ARITY_MISMATCH));
+}
+
+TEST_CASE("A builtin that takes one or two arguments says so") {
+    helpers::expect_diagnostics("const x = @as(u8, 1, 2);",
+                                sema::diagnostic{"Builtin expects 1 or 2 arguments, found 3",
+                                                 sema::error::ARITY_MISMATCH,
+                                                 std::pair{0UZ, 10UZ}});
+}
+
+TEST_CASE("Math and memory builtins reject operands of the wrong kind") {
+    CHECK(helpers::raised("const b = @abs(true);", sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(b: bool): bool { return @abs(b); };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(
+        helpers::raised("const b = @mulAdd(bool, true, true, true);", sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(): void { let mut x: i32 = 0; @memset(x, 0); };",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("@panic reached while evaluating at compile time is an error") {
+    CHECK(helpers::raised(R"(const x = comptime { @panic("boom"); };)",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("@fnCtx outside a function is an error") {
+    CHECK(helpers::raised("const x = @fnCtx();", sema::error::ILLEGAL_FN_CTX_USAGE));
+}
+
 } // namespace ghoti::tests

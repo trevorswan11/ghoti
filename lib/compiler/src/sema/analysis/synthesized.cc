@@ -173,9 +173,7 @@ auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
 
     const auto lhs_n{comp_.nominal_of(lhs)};
     const auto rhs_n{comp_.nominal_of(rhs)};
-    if (!lhs_n || !rhs_n) {
-        return comp_.unsupported(u_, src, "a merge of an enum this analysis didn't declare");
-    }
+    if (!lhs_n || !rhs_n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
 
     // The left enum keeps its values, so widening from it changes no bits
     const auto&              lhs_en{lhs.get_data().as<sema::types::enum_t>()};
@@ -252,9 +250,7 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
 
     const auto from_n{comp_.nominal_of(from)};
     const auto to_n{comp_.nominal_of(target)};
-    if (!from_n || !to_n) {
-        return comp_.unsupported(u_, src, "a widening of an enum this analysis didn't declare");
-    }
+    if (!from_n || !to_n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
 
     // Each tag whose value moved, from its old value to its new one
     std::vector<std::pair<i64, i64>> remaps;

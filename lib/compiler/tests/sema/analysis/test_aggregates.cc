@@ -503,4 +503,24 @@ TEST_CASE("Illegal circular module-based access resolution") {
     for (const auto& d : found.errors) { CHECK(d.get_error() == sema::error::CYCLIC_DEPENDENCY); }
 }
 
+TEST_CASE("A type in a function can't use the function's runtime values") {
+    CHECK(helpers::raised(R"(
+        const f = fn(x: i32): i32 {
+            const T = struct { pub const g = fn(): i32 { return x; }; };
+            return T.g();
+        };
+        pub const main = fn(): i32 { return f(1); };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+}
+
+TEST_CASE("An array can't be initialized by field names") {
+    CHECK(helpers::raised("const a: [2]i32 = .{ .x = 1, .y = 2 };", sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("A field of a known scalar is rejected") {
+    CHECK(helpers::raised("const x: i32 = 5; const y = x.foo;", sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const x = true; const y = x.foo;", sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests
