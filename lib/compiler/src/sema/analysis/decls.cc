@@ -962,6 +962,13 @@ auto analyzer::analyze_global(decl_id                          decl,
             // A constant enum literal has no storage and takes its type where it is read
             const bool is_mut{d.has(decl_flags::LET) || d.has(decl_flags::MUT)};
             if (!declared && value.is<enum_literal>() && !is_mut) { return value; }
+            if (!declared && value.is<anon_init>()) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::TYPE_MISMATCH,
+                                    "A module-level declaration of an untyped `.{ ... }` needs a "
+                                    "type written, as in `const x: T = .{ ... };`");
+            }
             if (!declared) {
                 return comp_.unsupported(u_, src, "an untyped literal as a global's value");
             }

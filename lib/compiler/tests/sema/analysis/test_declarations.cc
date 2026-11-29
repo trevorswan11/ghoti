@@ -216,4 +216,10 @@ TEST_CASE("A local function is bound only at its own signature") {
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A module-level untyped `.{ ... }` needs a type once it is used") {
+    CHECK(helpers::raised(
+        "const x = .{ 1, 2 }; pub const main = fn(): i32 { const y: [2]i32 = x; return y[0]; };",
+        sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

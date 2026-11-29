@@ -1070,6 +1070,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Also a `&mut self` method called on a known constant at compile time, as at runtime, and `s.k()` of a member constant, which now says it isn't a function
     - Also an `auto` return of an untyped `.{ ... }` or `.name`, and `break` or `continue` out of a `comptime` block into a runtime loop
     - Also a cast around a one-argument `@as`, which gives it no type to take, and a `^.{ .x = ... }` slice literal with field names
+    - Also a module-level declaration of an untyped `.{ ... }` used where it needs a type
 - An untyped `.{ ... }` passed to an `auto` parameter says it has no type to take, instead of comparing two `undefined` types
 
 ## Testing
