@@ -89,7 +89,8 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
 
     // Nothing hovers over a generic, or a value still waiting for its type
     if (value.is<generic_ref>() || value.is<anon_init>() || value.is<cast_ref>() ||
-        value.is<implicit_call>() || value.is<slice_literal>() || value.is<pack_ref>()) {
+        value.is<implicit_call>() || value.is<implicit_unwrap>() || value.is<slice_literal>() ||
+        value.is<pack_ref>()) {
         return;
     }
 

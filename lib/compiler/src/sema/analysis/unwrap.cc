@@ -233,12 +233,23 @@ auto analyzer::analyze_unwrap(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
     const auto  operand_ref{*rec.ref_field()};
+    const auto  op{TRY(resolve_value(operand_ref, src))};
+
+    // `.name(args)?` waits for the payload type whose member it calls
+    if (const auto call{op.as_opt<implicit_call>()}) {
+        return implicit_unwrap{.inst = inst, .call = call->inst};
+    }
+    return unwrap_value(inst, op);
+}
+
+auto analyzer::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  operand_ref{*rec.ref_field()};
     const auto  kind{static_cast<unwrap_kind>(rec.u32_field())};
     const auto  failure{rec.body_field()};
     const bool  propagates{kind == unwrap_kind::PROPAGATE};
-
-    const auto op{TRY(resolve_value(operand_ref, src))};
-    auto&      operand_type{type_of(op)};
+    auto&       operand_type{type_of(op)};
     if (operand_type.is_poison()) { return stdx::err{stop::POISON}; }
 
     auto&      ctx{comp_.ctx()};

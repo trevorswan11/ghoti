@@ -836,6 +836,8 @@ class analyzer {
 
     // Unwrapping (unwrap.cc)
     [[nodiscard]] auto analyze_unwrap(inst_id inst) -> result<operand>;
+    // Unwraps `op`, the value of `inst`'s operand
+    [[nodiscard]] auto unwrap_value(inst_id inst, const operand& op) -> result<operand>;
     // `if (x) |v| a else |e| b`
     [[nodiscard]] auto analyze_unwrap_branch(inst_id inst) -> result<operand>;
     // The shape an `if` or `while` capture unwraps, its `else` capture checked
@@ -1033,7 +1035,7 @@ class analyzer {
     [[nodiscard]] auto        merge_holds_literals(merge_ref m) const -> bool;
     [[nodiscard]] static auto is_untyped_literal(const operand& op) -> bool {
         return op.is<anon_init>() || op.is<enum_literal>() || op.is<cast_ref>() ||
-               op.is<implicit_call>() || op.is<slice_literal>();
+               op.is<implicit_call>() || op.is<implicit_unwrap>() || op.is<slice_literal>();
     }
     [[nodiscard]] auto slice_literal_as(slice_literal lit, sema::type& target, const source& src)
         -> result<operand>;
