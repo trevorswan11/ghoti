@@ -374,7 +374,6 @@ auto parser::plus_plus_ends_expression() -> bool {
 }
 
 auto parser::peek_binding_precedence() -> bind_precedence {
-    // `x++;` and `a[i++]` increment, while `a ++ b` concatenates (#488)
     if (plus_plus_ends_expression()) { return bind_precedence::GROUP_CALL_IDX; }
     return get_peek_precedence().first;
 }

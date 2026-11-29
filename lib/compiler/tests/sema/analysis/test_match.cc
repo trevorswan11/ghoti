@@ -418,7 +418,6 @@ TEST_CASE("Illegal match arms with primitives") {
 
 TEST_CASE("Illegal resolved builtin matcher type") {
     SECTION("A float without a `_` arm") {
-        // No set of values covers every float, NaN among them (#490)
         helpers::expect_diagnostics(
             "_ = match (2.3f32) { 3 => 5 };",
             sema::diagnostic{"A match on a float needs a `_` arm, since no set of values covers "

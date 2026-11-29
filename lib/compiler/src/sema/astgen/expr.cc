@@ -1266,8 +1266,6 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
 }
 
 auto generator::lower_node(ast::node_id id, const ast::step_expr& node) -> ref {
-    // Exactly `x += 1` or `x -= 1`, checked like them, yielding the new value before the
-    // operand and the old one after it
     const bool increment{node.is_increment(id.get_token_type())};
     if (const auto ident{ast_.get_as_opt<ast::identifier_expr>(ast::node_id{node.operand})};
         ident && !step_frames_.empty()) {

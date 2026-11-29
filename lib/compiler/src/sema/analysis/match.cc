@@ -275,8 +275,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
             }
         }
 
-        // A float arm matches when the subject `==` its literal, rounded to the subject's type
-        // first, so `-0.0` matches `0.0` and NaN matches no arm (#490)
+        // A float arm matches when the subject `==` its literal, rounded first
         if (sema::is_float(type.get_kind()) || type.get_kind() == sema::type_kind::COMPTIME_FLOAT) {
             const auto known{TRY(known_pattern(body, type, src))};
             if (known && !float_arms_.empty() && !float_arms_.back().insert(*known).second) {

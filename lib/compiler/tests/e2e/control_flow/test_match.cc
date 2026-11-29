@@ -736,7 +736,6 @@ TEST_CASE("A match arm may yield an `extern struct` type") {
 }
 
 TEST_CASE("A float match compares each arm's rounded literal, and ranges, at runtime") {
-    // `-0.0` matches `0.0`, NaN matches no arm, and `0.1` is rounded to the subject's type (#490)
     CHECK(helpers::compile_and_run(R"(
         const classify = fn(x: f32): i32 {
             return match (x) {
@@ -769,7 +768,7 @@ TEST_CASE("A float match needs a `_` arm and rejects arms that round to the same
             return match (x) { 1.0 => 1, 2.0 => 2 };
         };
     )");
-    // `0.1` and `0.10000000149` are one `f32`
+
     helpers::expect_compile_error(R"(
         pub const main = fn(): i32 {
             let mut x: f32 = 1.0;

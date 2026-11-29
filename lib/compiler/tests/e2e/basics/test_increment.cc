@@ -13,7 +13,6 @@
 namespace ghoti::tests {
 
 TEST_CASE("`++` and `--` step a variable, yielding the new value before it and the old after") {
-    // Each is exactly `x += 1` or `x -= 1` (#488)
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut i: i32 = 5;

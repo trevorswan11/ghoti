@@ -473,8 +473,7 @@ struct unwrap_expr {
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
-// `x++`, `++x`, `x--` or `--x`, its token `++` or `--`: `x += 1` or `x -= 1`, yielding the old
-// value after the operand and the new one before it
+// `x++`, `++x`, `x--` or `--x`
 struct step_expr {
     expr_handle operand;
     bool        is_prefix;
