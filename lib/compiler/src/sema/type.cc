@@ -15,17 +15,21 @@
 #include <stdx/assert.hh>
 #include <stdx/enum.hh>
 #include <stdx/fixed/enum_map.hh>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/primitive.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
+#include "compiler/syntax/token_type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
+#include "support/float_math.hh"
 #include "support/int128.hh"
 #include "support/string_utils.hh"
 
