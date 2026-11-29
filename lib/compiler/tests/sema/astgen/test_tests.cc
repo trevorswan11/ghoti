@@ -42,6 +42,12 @@ TEST_CASE("Test-only builtins are rejected outside a test block") {
             sema::error::TEST_BUILTIN_OUTSIDE_TEST,
             std::pair{0UZ, 23UZ}});
     helpers::expect_diagnostics(
+        "const a = fn(): void { @fail(); };",
+        sema::diagnostic{
+            "'@fail' may only be used inside a 'test' block or a `@[testing]` function",
+            sema::error::TEST_BUILTIN_OUTSIDE_TEST,
+            std::pair{0UZ, 23UZ}});
+    helpers::expect_diagnostics(
         "const a = fn(): void { @skip(\"x\"); };",
         sema::diagnostic{
             "'@skip' may only be used inside a 'test' block or a `@[testing]` function",

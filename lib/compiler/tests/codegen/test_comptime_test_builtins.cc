@@ -63,6 +63,19 @@ TEST_CASE("A failing comptime @require stops evaluating without a second diagnos
     CHECK(diags.messages[1] == "Compile-time requirement failed");
 }
 
+TEST_CASE("A comptime @fail reports its message") {
+    const auto diags{helpers::type_check_diags(R"(
+        test "t" {
+            comptime @fail("stop here");
+            comptime @fail();
+        }
+    )")};
+    REQUIRE(diags.codes.size() == 2);
+    CHECK(diags.codes[0] == sema::error::STATIC_ASSERTION_FAILED);
+    CHECK(diags.messages[0] == "stop here");
+    CHECK(diags.messages[1] == "Compile-time test failure");
+}
+
 TEST_CASE("A runtime `let` initializer's @expect stays a runtime check") {
     CHECK(helpers::compile_and_run_tests(R"(
         const add = fn(a: i32, b: i32): i32 { return a + b; };
