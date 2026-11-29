@@ -232,8 +232,11 @@ class generator {
     // Loads an imported module, reporting a path or name that doesn't load, and records it
     auto add_import(ast::node_id node, const ast::import_stmt& import) -> import_id;
     auto lower_test(decl_id id, const ast::test_stmt& test) -> void;
-    auto lower_impl(decl_id id, const ast::impl_stmt& impl) -> void;
-    auto check_top_level_statement(ast::node_id id) -> bool;
+    // A test's reported name: its subject qualified by the module and the aggregates it's in,
+    // then its description, or none for a bare `test { }` at the top level
+    [[nodiscard]] auto test_name(const ast::test_stmt& test) -> stdx::option<std::string>;
+    auto               lower_impl(decl_id id, const ast::impl_stmt& impl) -> void;
+    auto               check_top_level_statement(ast::node_id id) -> bool;
     auto check_decl_modifiers(ast::node_id id, const ast::decl_stmt& decl, bool function_local)
         -> void;
     [[nodiscard]] auto decl_flags_of(const ast::decl_stmt& decl) const -> decl_flags;
@@ -389,7 +392,10 @@ class generator {
     [[nodiscard]] auto enum_decl(source src, const ast::enum_expr& node) -> ref;
     [[nodiscard]] auto interface_decl(source src, const ast::interface_expr& node) -> ref;
     // Declares and lowers an aggregate's members into the namespace owned by `inst`
-    [[nodiscard]] auto namespace_members(inst_id inst, const ast::member_list& members)
+    // An aggregate's `tests` are root `test` decls lowered in its scope
+    [[nodiscard]] auto namespace_members(inst_id                           inst,
+                                         const ast::member_list&           members,
+                                         gsl::span<const ast::stmt_handle> tests = {})
         -> std::vector<decl_id>;
     auto lower_function(ast::node_id                        id,
                         const ast::function_expr&           fn,
@@ -448,8 +454,10 @@ class generator {
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;
     // Each named test block's location, which a second test of the name points back at
-    ankerl::unordered_dense::map<std::string_view, source_location> test_names_;
-    bool                                                            statement_arms_{
+    ankerl::unordered_dense::map<std::string, source_location> test_names_;
+    // The declarations whose values are being lowered to qualify test names
+    std::vector<std::string_view> decl_path_;
+    bool                          statement_arms_{
         false};                // the next `if` or `match` is a statement, whose arms have no value
     usize prunable_depth_{0};  // inside arms `comptime` may prune
     bool  reading_len_{false}; // lowering the object of a `.len`

@@ -67,11 +67,11 @@ impl std.mem.AllocatorVTable for PageAllocator {
     };
 }
 
-test "PageAllocator: allocator test framework happy paths" {
+test PageAllocator "allocator test framework happy paths" {
     std.heap.test_allocator(std.heap.page_allocator);
 }
 
-test "PageAllocator: allocator test framework sad paths" {
+test PageAllocator "allocator test framework sad paths" {
     std.heap.test_allocator_errors(std.heap.page_allocator);
 }
 
@@ -85,7 +85,7 @@ const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
     };
 };
 
-test "PageAllocator: every alignment up to 1 MiB" {
+test PageAllocator "every alignment up to 1 MiB" {
     let ps = std.os.page_size();
     let sizes = [6uz]usize{ 1uz, 64uz, ps - 1uz, ps, ps + 1uz, 3uz * ps + 1uz };
     for (0uz..21uz) |log2| {
@@ -105,7 +105,7 @@ test "PageAllocator: every alignment up to 1 MiB" {
     }
 }
 
-test "PageAllocator: alignment slack is unmapped" {
+test PageAllocator "alignment slack is unmapped" {
     let ps = std.os.page_size();
     let alignment = Alignment.from_byte_units(1uz << 20);
     for (0uz..32uz) |_| {
@@ -120,7 +120,7 @@ test "PageAllocator: alignment slack is unmapped" {
     }
 }
 
-test "PageAllocator: shrinking releases the tail pages" {
+test PageAllocator "shrinking releases the tail pages" {
     let ps = std.os.page_size();
     let a = std.heap.page_allocator;
     let buf = a.alloc(u8, 4uz * ps)!;
@@ -146,7 +146,7 @@ test "PageAllocator: shrinking releases the tail pages" {
     a.free(buf[0uz..2uz * ps - 7uz]);
 }
 
-test "PageAllocator: shrinking an over-aligned allocation" {
+test PageAllocator "shrinking an over-aligned allocation" {
     let ps = std.os.page_size();
     let alignment = Alignment.from_byte_units(1uz << 20);
     let p = raw_alloc(8uz * ps, alignment);
@@ -157,7 +157,7 @@ test "PageAllocator: shrinking an over-aligned allocation" {
     std.heap.page_allocator.raw_free(@sliceFromPtr(p, ps), alignment, 0uz);
 }
 
-test "PageAllocator: free unmaps the allocation" {
+test PageAllocator "free unmaps the allocation" {
     let ps = std.os.page_size();
     let a = std.heap.page_allocator;
     let buf = a.alloc(u8, 3uz * ps)!;
@@ -166,7 +166,7 @@ test "PageAllocator: free unmaps the allocation" {
     @expect(!std.os.is_mapped(ptr, 3uz * ps));
 }
 
-test "PageAllocator: oversized and overflowing requests fail cleanly" {
+test PageAllocator "oversized and overflowing requests fail cleanly" {
     let huge = Alignment.from_byte_units(1uz << 62);
     @expect(
         std.heap.page_allocator.raw_alloc(16uz, huge, 0uz) == .none,

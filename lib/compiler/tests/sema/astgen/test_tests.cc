@@ -22,10 +22,28 @@ TEST_CASE("Test shadowing") {
 }
 
 TEST_CASE("Illegal test location") {
-    helpers::expect_diagnostics("const a = fn(&self): void { test {} };",
-                                sema::diagnostic{"Tests must be at the topmost level of a file",
-                                                 sema::error::ILLEGAL_TEST_LOCATION,
-                                                 std::pair{0UZ, 28UZ}});
+    helpers::expect_diagnostics(
+        "const a = fn(&self): void { test {} };",
+        sema::diagnostic{
+            "Tests must be at the top level of a file or in a struct, union or enum declared there",
+            sema::error::ILLEGAL_TEST_LOCATION,
+            std::pair{0UZ, 28UZ}});
+}
+
+TEST_CASE("A test's subject must name something") {
+    helpers::expect_diagnostics("const free = fn(): void {}; test fre \"releases\" { }",
+                                sema::diagnostic{"Use of undeclared identifier 'fre'",
+                                                 sema::error::UNDECLARED_IDENTIFIER,
+                                                 std::pair{0UZ, 33UZ}});
+}
+
+TEST_CASE("A test in an aggregate inside a function is rejected") {
+    helpers::expect_diagnostics(
+        "const Box = fn(comptime T: type): type { return struct { v: T, test { } }; };",
+        sema::diagnostic{"A `test` can't be declared in an aggregate inside a function or test, "
+                         "like a type constructor's; move it to a type declared at the top level",
+                         sema::error::ILLEGAL_TEST_LOCATION,
+                         std::pair{0UZ, 63UZ}});
 }
 
 TEST_CASE("Test-only builtins are rejected outside a test block") {

@@ -163,21 +163,7 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
     }
     case ast::node_kind::TEST_STATEMENT: {
         if (!cx_.cfg.testing) { break; }
-        const auto& test{ast_.get_as<ast::test_stmt>(id)};
-        decl_info   d{.kind = decl_kind::TEST, .node = id};
-        if (test.description) {
-            const auto name{ast_.get_as<ast::string_expr>(*test.description).value};
-            d.name = out_.intern(name);
-            const auto [seen, fresh]{test_names_.try_emplace(name, location_of(id))};
-            if (!fresh) {
-                report(location_of(*test.description),
-                       sema::error::DUPLICATE_TEST_NAME,
-                       "Duplicate test block named '{}'; previous declaration here: {}",
-                       name,
-                       seen->second);
-            }
-        }
-        DISCARD(add_root_decl(d, id, pending));
+        DISCARD(add_root_decl({.kind = decl_kind::TEST, .node = id}, id, pending));
         break;
     }
     case ast::node_kind::IMPL_STATEMENT:
@@ -260,6 +246,8 @@ auto generator::lower_pending(const pending_decl& item) -> void {
 
 auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> void {
     functions_.emplace_back();
+    decl_path_.emplace_back(name_of(decl.name));
+    const auto pop_path{gsl::finally([this] { decl_path_.pop_back(); })};
     const bool outer_deprecated{
         std::exchange(deprecated_scope_, out_.decl_at(id).has(decl_flags::QUIET_DEPRECATION))};
     const auto pop_state{gsl::finally([this, outer_deprecated] {
@@ -378,13 +366,72 @@ auto generator::add_import(ast::node_id node, const ast::import_stmt& import) ->
     return out_.add_import(std::move(info));
 }
 
+auto generator::test_name(const ast::test_stmt& test) -> stdx::option<std::string> {
+    const auto description{test.description.transform(
+        [&](ast::string_handle d) { return std::string{ast_.get_as<ast::string_expr>(d).value}; })};
+    if (!test.subject && decl_path_.empty()) { return description; }
+
+    // Qualified as written, its names outermost first
+    std::vector<std::string_view> path;
+    if (test.subject) {
+        ast::expr_handle at{*test.subject};
+        while (const auto dot{ast_.get_as_opt<ast::dot_expr>(ast::node_id{at})}) {
+            path.emplace_back(name_of(dot->member));
+            at = dot->object;
+        }
+        path.emplace_back(ast_.get_as<ast::identifier_expr>(ast::node_id{at}).name);
+        std::ranges::reverse(path);
+    }
+
+    // A subject reached through an import is already qualified by it
+    const auto               found{path.empty() ? lookup_result{} : lookup(path.front())};
+    const auto               hit{found.as_opt<lookup_hit>()};
+    const bool               imported{hit && hit->found.decl &&
+                                      out_.decl_at(*hit->found.decl).kind == decl_kind::IMPORT};
+    std::vector<std::string> parts;
+    if (!imported) {
+        parts.emplace_back(mod_.path.stem().string());
+        for (const auto name : decl_path_) { parts.emplace_back(name); }
+    }
+    for (const auto name : path) { parts.emplace_back(name); }
+
+    auto qualified{fmt::format("{}", fmt::join(parts, "."))};
+    if (description) { qualified = fmt::format("{}: {}", qualified, *description); }
+    return qualified;
+}
+
 auto generator::lower_test(decl_id id, const ast::test_stmt& test) -> void {
+    // Two tests may not report the same name
+    if (auto name{test_name(test)}) {
+        const ast::node_id node{*out_.decl_at(id).node};
+        out_.decl_at_mut(id).name = out_.intern(*name);
+        const auto at{test.description ? location_of(*test.description) : location_of(node)};
+        const auto [seen, fresh]{test_names_.try_emplace(std::move(*name), location_of(node))};
+        if (!fresh) {
+            report(at,
+                   sema::error::DUPLICATE_TEST_NAME,
+                   "Duplicate test block named '{}'; previous declaration here: {}",
+                   seen->first,
+                   seen->second);
+        }
+    }
+
     functions_.emplace_back<function_state>({.allows_defer = true, .testing = true});
     const auto           pop_state{gsl::finally([this] { functions_.pop_back(); })};
     std::vector<inst_id> instructions;
     {
         const body_guard guard{*this, instructions};
-        auto             body{scoped_block(test.block, scope_kind::TEST)};
+        // The subject is only named, so it lowers as `@TypeOf`'s operand does
+        if (test.subject) {
+            std::vector<inst_id> operand;
+            {
+                const body_guard subject_guard{*this, operand};
+                yields(expr(*test.subject), *test.subject);
+            }
+            DISCARD(
+                add_pl(tag::type_of, writer().count(1).body_field(operand), source{*test.subject}));
+        }
+        auto body{scoped_block(test.block, scope_kind::TEST)};
         yields(add_pl(tag::block, writer().str_field({}).body_field(body), test.block), test.block);
     }
     out_.decl_at_mut(id).value_body = out_.add_body(instructions);

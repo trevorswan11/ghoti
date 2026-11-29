@@ -65,7 +65,8 @@ auto generator::stmt(ast::stmt_handle h) -> bool {
     case node_kind::TEST_STATEMENT:
         report(location_of(id),
                sema::error::ILLEGAL_TEST_LOCATION,
-               "Tests must be at the topmost level of a file");
+               "Tests must be at the top level of a file or in a struct, union or enum declared "
+               "there");
         return false;
     case node_kind::IMPL_STATEMENT: {
         // An impl is a module-level item wherever it's written

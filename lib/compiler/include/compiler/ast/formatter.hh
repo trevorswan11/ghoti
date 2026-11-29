@@ -95,9 +95,11 @@ class formatter {
     [[nodiscard]] auto format_enum(const enum_expr& node) -> syntax::doc_id;
     [[nodiscard]] auto format_interface(const interface_expr& node) -> syntax::doc_id;
 
+    // The members, with the aggregate's `test` blocks placed among them by line
     auto format_members(std::vector<syntax::doc_id>&                      entries,
                         const member_list&                                members,
-                        const std::vector<cfg_item_group<member_handle>>& cfg_groups) -> void;
+                        const std::vector<cfg_item_group<member_handle>>& cfg_groups,
+                        gsl::span<const stmt_handle>                      tests) -> void;
 
     [[nodiscard]] auto format_member_cfg_group(const cfg_item_group<member_handle>& group,
                                                bool allow_leading_blank) -> syntax::doc_id;

@@ -111,6 +111,26 @@ TEST_CASE("document_store finds references in a file that imports the queried de
     CHECK(refs[0].span.start.column == 21);
 }
 
+TEST_CASE("document_store resolves a test's subject to the declaration it names") {
+    lsp::document_store         store{std::cerr};
+    const std::filesystem::path path{"test_ds_test_subject.gh"};
+    CHECK(!store
+               .update(path,
+                       "pub const free = fn(): void {};\n"
+                       "pub const S = struct { pub const get = fn(): i32 { return 1; }; };\n"
+                       "test free \"releases\" { free(); }\n"
+                       "test S.get { _ = S.get(); }\n")
+               .empty());
+
+    const auto module{UNWRAP(store.analyze(path))};
+    const auto freed{UNWRAP(lsp::definition_location_at(*module, {2, 6}))};
+    CHECK(freed.span.start.line == 0);
+    CHECK(freed.span.start.column == 10);
+    const auto got{UNWRAP(lsp::definition_location_at(*module, {3, 8}))};
+    CHECK(got.span.start.line == 1);
+    CHECK(got.span.start.column == 33);
+}
+
 TEST_CASE("document_store finds the upstream reference regardless of which file was opened first") {
     lsp::document_store         store{std::cerr};
     const std::filesystem::path helper_path{"test_ds_xmod_order_helper.gh"};

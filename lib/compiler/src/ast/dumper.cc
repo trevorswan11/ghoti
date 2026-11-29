@@ -259,6 +259,7 @@ auto dumper::visit(stdx::option<node_id>, const enum_expr& enum_expr) -> void {
         const indent::guard g{indent_, true};
         dump_cfg_groups(enum_expr.member_cfg_groups);
     }
+    dump_aggregate_tests(enum_expr.tests);
 }
 
 auto dumper::visit(node_id, const for_loop_expr& for_loop) -> void {
@@ -1201,6 +1202,11 @@ auto dumper::visit(node_id, const return_stmt& return_stmt) -> void {
 auto dumper::visit(node_id, const test_stmt& test) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "TestStatement");
+    if (test.subject) {
+        const indent::guard g{indent_, false};
+        fmt::print(out_, "{}Subject: ", indent_.current_branch());
+        dump(*test.subject);
+    }
     if (test.description) {
         const indent::guard g{indent_, false};
         const auto&         string{ast_.get_as<string_expr>(**test.description)};

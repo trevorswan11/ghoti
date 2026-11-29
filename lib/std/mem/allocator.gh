@@ -380,7 +380,7 @@ pub const Allocator = struct {
     const FailingAllocator = std.testing.FailingAllocator;
     const RecordingAllocator = std.testing.RecordingAllocator;
 
-    test "Allocator: methods pass the user call site as ret_addr" {
+    test Allocator "methods pass the user call site as ret_addr" {
         let mut rec: RecordingAllocator = .{};
         let x = rec.exercise(0uz);
         let y = rec.exercise(1uz);
@@ -400,7 +400,7 @@ pub const Allocator = struct {
         @expect(x.realloc_free == x.realloc_remap, "realloc free");
     }
 
-    test "Allocator: free of a sentinel slice releases the terminator" {
+    test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
         let a = state.allocator();
         let z = a.dupeZ(u8, "abc")!;
@@ -417,7 +417,7 @@ pub const Allocator = struct {
         );
     }
 
-    test "Allocator: zero-byte requests never reach the implementation" {
+    test Allocator "zero-byte requests never reach the implementation" {
         // Every request that reaches this allocator fails, so success here
         // means `Allocator` answered it without the vtable.
         let mut state: FailingAllocator(

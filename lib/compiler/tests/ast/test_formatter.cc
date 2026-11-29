@@ -1115,6 +1115,19 @@ TEST_CASE("formatter round trip: control flow") {
     round_trips("match comptime (n) { 1, 2 => |v| v, _ => 0 };");
     round_trips("a: { continue :a; };");
     round_trips(R"(test "dump" { import other; @expect(a == true); })");
+    round_trips(R"(test Allocator.free "releases the terminator" { @expect(true); })");
+    round_trips(R"(test free { @expect(true); })");
+    round_trips(R"(const S = struct {
+    v: i32,
+    const get = fn(self): i32 { return self.v; };
+
+    test get "reads the field" {
+        @expect(true);
+    }
+
+    const other = 1;
+};)");
+    round_trips(R"(const E = enum { a, b, test "inside an enum" { @expect(true); } };)");
 }
 
 TEST_CASE("formatter round trip: parameter packs") {

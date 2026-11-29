@@ -130,7 +130,6 @@ TEST_CASE("@fail fails the test, and nothing after it runs") {
     CHECK(helpers::compile_and_run_tests(R"(
         test "always fails" { @fail("never meant to pass"); }
     )") != 0);
-    // As a `noreturn` it ends a path, so no `unreachable` has to follow (#499)
     CHECK(helpers::compile_and_run_tests(R"(
         @[testing] const positive = fn(x: i32): i32 {
             if (x > 0) return x;
@@ -139,6 +138,37 @@ TEST_CASE("@fail fails the test, and nothing after it runs") {
         test "only the passing path runs" { @expect(positive(3) == 3); }
     )") == 0);
     helpers::expect_compile_error("pub const main = fn(): i32 { @fail(); return 0; };");
+}
+
+TEST_CASE("A test named by what it tests reports the qualified name") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        const tail_is = fn(a: []u8, b: []u8): bool {
+            if (b.len > a.len) return false;
+            for (b, 0..) |c, i| { if (a[a.len - b.len + i] != c) return false; }
+            return true;
+        };
+        const S = struct {
+            v: i32,
+            const hidden = fn(): i32 { return 7; };
+            pub const get = fn(self): i32 { return self.v; };
+
+            test get "reads the field" { @expect(get(.{ .v = 3 }) == 3); }
+            test "sees private members" { @expect(hidden() == 7); }
+        };
+        test S.get "through the type" { @expect(S.get(.{ .v = 4 }) == 4); }
+
+        pub const test_runner = fn(args: [][:0]u8, tests: []builtin.Test): i32 {
+            _ = args;
+            let mut named: i32 = 0;
+            for (tests) |t| {
+                if (tail_is(t.name, ".S.get: reads the field")) { named += 1; }
+                if (tail_is(t.name, ".S: sees private members")) { named += 10; }
+                if (tail_is(t.name, ".S.get: through the type")) { named += 100; }
+                if (!t.func()) { return 1; }
+            }
+            return named;
+        };
+    )") == 111);
 }
 
 TEST_CASE("The program's own `test_runner` runs instead of the default") {
