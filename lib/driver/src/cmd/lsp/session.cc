@@ -1,5 +1,6 @@
 #include "driver/cmd/lsp/session.hh"
 
+#include <atomic>
 #include <filesystem>
 #include <ostream>
 #include <utility>
@@ -8,6 +9,7 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <gsl/util>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -20,6 +22,7 @@
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 
 namespace ghoti::lsp {

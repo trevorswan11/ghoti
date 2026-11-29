@@ -3,6 +3,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
+#include "compiler/codegen/backend.hh"
 #include "compiler/codegen/error.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
