@@ -36,8 +36,7 @@ auto aggregate_copier::copy_bytes(llvm::IRBuilder<>& builder,
                                   llvm::Value*       dest,
                                   llvm::Value*       src,
                                   llvm::Type*        ty) -> void {
-    // A small copy is inlined, so a program copying only small aggregates needs no `memcpy`,
-    // as `SourceLocation`'s 40 bytes would otherwise make every program's startup code
+    // A small copy is inlined, so a program copying only small aggregates needs no `memcpy`
     constexpr u64 INLINE_COPY_LIMIT{64};
     const u64     size{layout_.getTypeAllocSize(ty).getFixedValue()};
     if (size <= INLINE_COPY_LIMIT) {

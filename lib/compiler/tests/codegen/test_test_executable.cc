@@ -96,7 +96,6 @@ constexpr std::string_view TEXT_HELPERS{R"(
 } // namespace
 
 TEST_CASE("@src names the function it is in") {
-    // `module.Type.name`, and empty outside any function (#506)
     CHECK(helpers::compile_and_run_tests(std::string{TEXT_HELPERS} + R"(
         const outside = @src();
         const where = fn(): builtin.SourceLocation { return @src(); };

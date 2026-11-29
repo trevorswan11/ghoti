@@ -622,7 +622,6 @@ auto generator::builtin_call(source                src,
                              syntax::builtin_t     builtin,
                              const ast::call_expr& node) -> ref {
     // `@expect`, `@require`, `@fail` and `@skip` only make sense in a test or a `@[testing]`
-    // helper
     using syntax::builtin_t;
     const bool test_only{builtin == builtin_t::EXPECT || builtin == builtin_t::REQUIRE ||
                          builtin == builtin_t::FAIL || builtin == builtin_t::SKIP};
