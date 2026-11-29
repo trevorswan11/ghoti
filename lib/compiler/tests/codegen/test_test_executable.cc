@@ -1,6 +1,10 @@
+#include <string>
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -72,6 +76,69 @@ TEST_CASE("@src reports the 1-based line and column of the builtin") {
             @require(loc.column == 23);
         }
     )") == 0);
+}
+
+namespace {
+
+// Byte comparisons for the test programs, which don't import std
+constexpr std::string_view TEXT_HELPERS{R"(
+    const same = fn(a: []u8, b: []u8): bool {
+        if (a.len != b.len) return false;
+        for (a, 0..) |c, i| { if (c != b[i]) return false; }
+        return true;
+    };
+    const ends_with = fn(a: []u8, b: []u8): bool {
+        if (b.len > a.len) return false;
+        return same(a[a.len - b.len..a.len], b);
+    };
+)"};
+
+} // namespace
+
+TEST_CASE("@src names the function it is in") {
+    CHECK(helpers::compile_and_run_tests(std::string{TEXT_HELPERS} + R"(
+        const outside = @src();
+        const where = fn(): builtin.SourceLocation { return @src(); };
+        const S = struct {
+            pub const at = fn(): builtin.SourceLocation { return @src(); };
+        };
+        test "src names its function" {
+            @require(ends_with(where().function, ".where"));
+            @require(ends_with(S.at().function, ".S.at"));
+            @require(outside.function.len == 0);
+        }
+    )") == 0);
+}
+
+TEST_CASE("A failed check's handler receives the function it failed in") {
+    CHECK(helpers::compile_and_run(std::string{TEXT_HELPERS} + R"(
+        let mut seen: i32 = 0;
+        pub const assert_handler = fn(_: []u8, loc: builtin.SourceLocation): void {
+            if (ends_with(loc.function, ".check")) { seen = 1; }
+        };
+        const check = fn(x: i32): void { @assert(x > 0, "x must be positive"); };
+        pub const main = fn(): i32 {
+            let mut v: i32 = -1;
+            v += 0;
+            check(v);
+            return seen;
+        };
+    )") == 1);
+}
+
+TEST_CASE("@fail fails the test, and nothing after it runs") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        test "always fails" { @fail("never meant to pass"); }
+    )") != 0);
+    // As a `noreturn` it ends a path, so no `unreachable` has to follow (#499)
+    CHECK(helpers::compile_and_run_tests(R"(
+        @[testing] const positive = fn(x: i32): i32 {
+            if (x > 0) return x;
+            @fail("not positive");
+        };
+        test "only the passing path runs" { @expect(positive(3) == 3); }
+    )") == 0);
+    helpers::expect_compile_error("pub const main = fn(): i32 { @fail(); return 0; };");
 }
 
 TEST_CASE("The program's own `test_runner` runs instead of the default") {

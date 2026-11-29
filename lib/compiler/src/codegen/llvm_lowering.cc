@@ -547,9 +547,9 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
         return builder_.CreateLoad(slice_ty, table, "tests.slice");
     }
 
-    // Mirrors `builtin.SourceLocation { file: []u8, line: u32, column: u32 }`
-    auto* loc_struct_ty{
-        llvm::StructType::get(context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty()})};
+    // Mirrors `builtin.SourceLocation { file: []u8, line: u32, column: u32, function: []u8 }`
+    auto* loc_struct_ty{llvm::StructType::get(
+        context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), slice_ty})};
     // Mirrors `builtin.Test { name: []u8, loc: SourceLocation, func: extern fn(): bool }`
     auto* test_struct_ty{
         llvm::StructType::get(context_, {slice_ty, loc_struct_ty, types_.get_ptr_ty()})};
@@ -578,7 +578,11 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
         auto*       line{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_line())};
         auto*       col{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_column())};
         auto*       loc{llvm::ConstantStruct::get(
-            loc_struct_ty, {string_slice(file, fmt::format("str.test_file.{}", i)), line, col})};
+            loc_struct_ty,
+            {string_slice(file, fmt::format("str.test_file.{}", i)),
+             line,
+             col,
+             string_slice(fn->get_qualified_name(), fmt::format("str.test_fn.{}", i))})};
         descriptors.emplace_back(llvm::ConstantStruct::get(
             test_struct_ty,
             {string_slice(desc, fmt::format("str.test_name.{}", i)), loc, test_llvm_fn}));
@@ -759,8 +763,26 @@ auto llvm_lowering::emit_context_handler_call(const gir::instruction& inst,
     loc_arg = builder_.CreateInsertValue(loc_arg, file_arg, {0U});
     loc_arg = builder_.CreateInsertValue(loc_arg, line_v, {1U});
     loc_arg = builder_.CreateInsertValue(loc_arg, col_v, {2U});
+    loc_arg = with_function(loc_arg, loc_ty);
 
     builder_.CreateCall(handler_fn, {msg_arg, loc_arg});
+}
+
+auto llvm_lowering::text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value* {
+    auto*        gstr{builder_.CreateGlobalString(std::string{text}, "loc.str")};
+    llvm::Value* slice{llvm::UndefValue::get(slice_ty)};
+    slice = builder_.CreateInsertValue(slice, gstr, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
+    return builder_.CreateInsertValue(
+        slice, usize_const(text.size()), {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
+}
+
+auto llvm_lowering::with_function(llvm::Value* location, llvm::StructType* location_ty)
+    -> llvm::Value* {
+    constexpr u32 FUNCTION_FIELD{3};
+    if (location_ty->getNumElements() <= FUNCTION_FIELD) { return location; }
+    const auto name{lowering_fn_ ? lowering_fn_->get_qualified_name() : std::string_view{}};
+    return builder_.CreateInsertValue(
+        location, text_slice(name, location_ty->getElementType(FUNCTION_FIELD)), {FUNCTION_FIELD});
 }
 
 auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::instruction& inst)
@@ -795,6 +817,7 @@ auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::inst
         builder_.CreateInsertValue(loc_arg, builder_.getInt32(static_cast<u32>(loc.line)), {1U});
     loc_arg =
         builder_.CreateInsertValue(loc_arg, builder_.getInt32(static_cast<u32>(loc.column)), {2U});
+    loc_arg = with_function(loc_arg, loc_ty);
 
     builder_.CreateCall(panic_fn, {make_slice(message, msg_ty), loc_arg});
 }
@@ -2910,7 +2933,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             agg = builder_.CreateInsertValue(agg, file_slice, {0U});
             if (line_v) { agg = builder_.CreateInsertValue(agg, line_v, {1U}); }
             if (col_v) { agg = builder_.CreateInsertValue(agg, col_v, {2U}); }
-            return agg;
+            return with_function(agg, struct_ty);
         }
         case syntax::builtin_t::TARGET_OS: {
             const llvm::Triple triple{llvm_module_->getTargetTriple()};

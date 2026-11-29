@@ -346,7 +346,11 @@ auto analyzer::builtin_src(const source& src) -> result<operand> {
     const auto line{pool.intern(u64{at.line}, u32_type)};
     const auto column{pool.intern(u64{at.column}, u32_type)};
     if (is_comptime()) {
-        return operand{pool.intern(ip::aggregate_value{{file, line, column}}, location_type)};
+        // At runtime codegen fills in the function, which a fold has to know now
+        const auto function{
+            pool.intern(fn_ ? comp_.qualified_name(*fn_) : std::string{}, path_type)};
+        return operand{
+            pool.intern(ip::aggregate_value{{file, line, column, function}}, location_type)};
     }
 
     std::vector<gir::value> args;

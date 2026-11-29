@@ -48,28 +48,23 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         return if (entry.name.len > 0) entry.name else entry.loc.file;
     };
 
-    /// Reports a failed check as `<prefix> file:line:column: (<label>) message`
+    /// Reports a failed check as `<prefix> function (file:line:column): (<label>) message`
     @[inline(.always)] const report = fn(
         comptime prefix: []u8,
         comptime label: []u8,
         msg: []u8,
         loc: builtin.SourceLocation,
     ): void {
-        if (msg.len > 0) {
-            std.io.eprintln(
-                prefix ++ " {}:{}:{}: (" ++ label ++ ") {}",
-                loc.file,
-                loc.line,
-                loc.column,
-                msg,
-            )!;
+        std.io.eprint(prefix ++ " ")!;
+        if (loc.function.len > 0) {
+            std.io.eprint("{} ({}:{}:{}):", loc.function, loc.file, loc.line, loc.column)!;
         } else {
-            std.io.eprintln(
-                prefix ++ " {}:{}:{}: (" ++ label ++ ")",
-                loc.file,
-                loc.line,
-                loc.column,
-            )!;
+            std.io.eprint("{}:{}:{}:", loc.file, loc.line, loc.column)!;
+        }
+        if (msg.len > 0) {
+            std.io.eprintln(" (" ++ label ++ ") {}", msg)!;
+        } else {
+            std.io.eprintln(" (" ++ label ++ ")")!;
         }
     };
 

@@ -472,7 +472,7 @@ pub const free = fn(ptr: ^mut u8, len: usize): R(void) {
 pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
     @assert(
         std.mem.is_aligned(@intFromPtr(ptr), page_size()),
-        "linux.is_mapped: ptr must be page-aligned",
+        "ptr must be page-aligned",
     );
     return !failed(syscall3(NR_msync, @intFromPtr(ptr), len, MS_ASYNC));
 };

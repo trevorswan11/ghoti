@@ -34,8 +34,8 @@ pub const RecordingAllocator = struct {
         let shrunk = match (a.remap(buf[0uz..8uz], 4uz)) {
             .some => |s| s,
             .none => {
-                @require(false, "shrinking remap should succeed");
-                unreachable;
+                a.free(buf);
+                @fail("shrinking remap should succeed");
             },
         };
         sites.remap = self.last_remap;

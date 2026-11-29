@@ -172,6 +172,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::SKIP:                     return builtin_skip(args, src);
     case builtin_t::EXPECT:                   return builtin_expect(args, src, false);
     case builtin_t::REQUIRE:                  return builtin_expect(args, src, true);
+    case builtin_t::FAIL:                     return builtin_fail(args, src);
     case builtin_t::ASSERT:                   return builtin_assert(args, src, false);
     case builtin_t::VERIFY:                   return builtin_assert(args, src, true);
     case builtin_t::TRAP:                     return builtin_trap(src);
@@ -1293,7 +1294,6 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
     const auto cond{TRY(resolve_value(args.front(), src))};
     const auto checked{TRY(condition(cond, src))};
     auto&      pool{comp_.constants()};
-    auto&      u32_type{ctx.get_int(32, false)};
     auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
     gir::value message{constant(pool.intern(std::string{}, text_type), text_type)};
     if (args.size() > 1) {
@@ -1303,19 +1303,63 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
 
     // The failure branch calls a weak handler a test runner may replace
     DISCARD(TRY(comp_.prelude_function(require ? "require_handler" : "expect_handler", u_, src)));
-    const auto              at{builtin_name_location(src)};
+    auto&      result_type{builtin(require ? sema::type_kind::VOID_ : sema::type_kind::BOOL)};
+    const auto result{builder_.emit_builtin_call(
+        require ? "@require" : "@expect", check_operands(checked, message, src), result_type)};
+    if (require || !result) { return void_value(); }
+    return gir::value{*result, result_type};
+}
+
+auto analyzer::check_operands(gir::value checked, gir::value message, const source& src)
+    -> std::vector<gir::value> {
+    auto&      ctx{comp_.ctx()};
+    auto&      pool{comp_.constants()};
+    auto&      u32_type{ctx.get_int(32, false)};
+    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    const auto at{builtin_name_location(src)};
     std::vector<gir::value> call_args;
     call_args.emplace_back(checked);
     call_args.emplace_back(constant(pool.intern(u_.source->path.string(), text_type), text_type));
     call_args.emplace_back(constant(pool.intern(u64{at.line}, u32_type), u32_type));
     call_args.emplace_back(constant(pool.intern(u64{at.column}, u32_type), u32_type));
     call_args.emplace_back(message);
+    return call_args;
+}
 
-    auto&      result_type{builtin(require ? sema::type_kind::VOID_ : sema::type_kind::BOOL)};
-    const auto result{builder_.emit_builtin_call(
-        require ? "@require" : "@expect", std::move(call_args), result_type)};
-    if (require || !result) { return void_value(); }
-    return gir::value{*result, result_type};
+auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> result<operand> {
+    if (args.size() > 1) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ARITY_MISMATCH,
+            fmt::format("'@fail' expects at most 1 argument, found {}", args.size()));
+    }
+
+    auto&      ctx{comp_.ctx()};
+    auto&      pool{comp_.constants()};
+    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    gir::value message{constant(pool.intern(std::string{}, text_type), text_type)};
+    stdx::option<operand> given;
+    if (!args.empty()) { given.emplace(TRY(resolve_value(args.front(), src))); }
+
+    // At compile time the test fails as a failed `@require` does
+    if (is_comptime()) {
+        const auto text{given ? comptime_value(*given) : stdx::none};
+        const auto known_message{text ? known_text(*text) : stdx::none};
+        return comp_.report(u_,
+                            src,
+                            sema::error::STATIC_ASSERTION_FAILED,
+                            known_message.value_or("Compile-time test failure"));
+    }
+
+    if (given) { message = TRY(as_runtime(*given, src)); }
+    DISCARD(TRY(comp_.prelude_function("require_handler", u_, src)));
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto never{constant(pool.intern(false, bool_type), bool_type)};
+    DISCARD(builder_.emit_builtin_call(
+        "@require", check_operands(never, message, src), builtin(sema::type_kind::VOID_)));
+    builder_.emit_unreachable();
+    return void_value();
 }
 
 auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool verify)

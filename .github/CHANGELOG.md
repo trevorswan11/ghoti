@@ -1066,6 +1066,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `--error-limit N` on `build-*`, `run`, and `test` stops after `N` errors and says how many more weren't shown; there is no limit by default
 - LSP diagnostics can carry related locations (`relatedInformation`) and notes
 
+## Testing
+- `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)
+- `builtin.SourceLocation` has a `function` field naming the function it's in, as `module.Type.name`, so the panic, assert and test handlers report where a check failed without the message spelling it (#506)
+    - std's handlers print `function (file:line:column): message`, and its assertion messages drop their hand-written `"os.shrink: "` prefixes
+    - `@src()` fills it in too, and leaves it empty outside a function
+
 ## Tooling
 - `ghoti analyze <file>` checks a program through semantic analysis without generating code, and writes the `--emit-gir` / `--emit-uir` dumps if asked
     - `--test` analyzes the file as the root of a test build, without running the tests

@@ -14,6 +14,7 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
+#include <stdx/types.hh>
 
 namespace ghoti::codegen {
 
@@ -35,11 +36,15 @@ auto aggregate_copier::copy_bytes(llvm::IRBuilder<>& builder,
                                   llvm::Value*       dest,
                                   llvm::Value*       src,
                                   llvm::Type*        ty) -> void {
-    builder.CreateMemCpy(dest,
-                         llvm::MaybeAlign(),
-                         src,
-                         llvm::MaybeAlign(),
-                         layout_.getTypeAllocSize(ty).getFixedValue());
+    // A small copy is inlined, so a program copying only small aggregates needs no `memcpy`
+    constexpr u64 INLINE_COPY_LIMIT{64};
+    const u64     size{layout_.getTypeAllocSize(ty).getFixedValue()};
+    if (size <= INLINE_COPY_LIMIT) {
+        builder.CreateMemCpyInline(
+            dest, llvm::MaybeAlign(), src, llvm::MaybeAlign(), builder.getInt64(size));
+        return;
+    }
+    builder.CreateMemCpy(dest, llvm::MaybeAlign(), src, llvm::MaybeAlign(), size);
     memcpy_used_ = true;
 }
 
