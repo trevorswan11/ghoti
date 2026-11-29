@@ -1090,6 +1090,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 
 ## Language
+- A test can be named by what it tests: `test Allocator.free "releases the terminator" { }`, or just `test Allocator.free { }` (#503)
+    - The name is resolved like any use, so a misspelling is an error, and the LSP's go-to-definition and rename reach it
+    - A failure reports the qualified name, then the description: `allocator.Allocator.free: releases the terminator`
+- `test` blocks can be written among a struct's, union's or enum's members, where they see the aggregate's names (#502)
+    - An aggregate inside a function, like a type constructor's, can't hold one
 - **Breaking:** binary operator precedence follows C's more closely (#421)
     - Shifts bind looser than `+` and `-`, so `u >> bits - 1` is `u >> (bits - 1)`; they used to share `*`'s precedence
     - `&`, `^`, and `|` bind looser than shifts, each a level of its own in that order, so `a & b + c` is `a & (b + c)` and `a | b ^ c` is `a | (b ^ c)`
