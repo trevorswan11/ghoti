@@ -221,7 +221,12 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     const auto  name{syntax::builtin_name(which)};
     const auto  value{TRY(cast_operand(operand_ref, src))};
     if (value.is<cast_ref>()) {
-        return comp_.unsupported(u_, src, "a cast whose operand's target is inferred");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'{}' gives its operand no type to take; write the inner "
+                                        "cast's type, as in `@as(T, x)`",
+                                        name));
     }
     if (const auto known{comptime_value(value)};
         which == builtin_t::SPLAT && known && comp_.constants().is_type(*known)) {
@@ -521,12 +526,20 @@ auto analyzer::vector_cast(builtin_t      which,
     const auto known{comptime_value(value)};
     const auto built{built_value(value)};
     const auto fold_lanes{[&](ip::index whole) -> result<operand> {
+        if (pool.value_at(whole).data.is<ip::undefined_value>()) {
+            return operand{pool.intern(ip::undefined_value{}, target)};
+        }
+
         const auto agg{pool.value_at(whole).data.as_opt<ip::aggregate_value>()};
         if (!agg) { return comp_.unsupported(u_, src, fmt::format("a `{}` of this vector", name)); }
         const std::vector<stdx::option<ip::index>> lanes{agg->elements};
         std::vector<stdx::option<ip::index>>       out;
         for (const auto element : lanes) {
-            if (!element) { return comp_.unsupported(u_, src, "a cast of an undefined lane"); }
+            // An undefined lane stays undefined
+            if (!element) {
+                out.emplace_back(stdx::none);
+                continue;
+            }
             const auto folded{TRY(fold_cast(which, *element, lane, to, src, operand_src))};
             const auto index{comptime_value(folded)};
             if (!index) { return comp_.unsupported(u_, src, "a cast of a lane that doesn't fold"); }
@@ -842,6 +855,9 @@ auto analyzer::fold_cast(builtin_t         which,
                                                                : *sema::float_format_of(t);
     }};
 
+    // An undefined value converts to an undefined one
+    if (v.data.is<ip::undefined_value>()) { return pool.intern(ip::undefined_value{}, target); }
+
     switch (which) {
     case builtin_t::INT_CAST:
         if (!fits(*exact)) {
@@ -1075,6 +1091,11 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             }
 
             if (v.data.is<ip::nullptr_value>()) { return pool.intern(false, bool_type); }
+
+            // A known address names a declaration or comptime memory, so it is never null
+            if (v.data.is<ip::address_value>() || v.data.is<ip::memory_value>()) {
+                return pool.intern(true, bool_type);
+            }
             return comp_.unsupported(u_, src, "a `@boolFromInt` of a known pointer");
         }
 
@@ -1143,6 +1164,12 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                 return intern_int(pool, big_int{tag}, *backing);
             }
 
+            // A bit-packed value's backing integer is its bits
+            if (is_bit_packed(from) && !v.data.is<ip::undefined_value>()) {
+                const auto bits{TRY(bits_of(*folded, from, src))};
+                return intern_int(pool, big_int{bits}, *backing);
+            }
+
             return comp_.unsupported(u_, src, "a `@backingInt` of this value at compile time");
         }
 
@@ -1172,8 +1199,10 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
 
         auto& target{which == builtin_t::CONST_CAST ? *ctx.pool.with_const(from, false)
                                                     : *ctx.pool.strip_volatile(from)};
+        // A known value keeps what it holds under the qualified type
         if (known && is_comptime()) {
-            return comp_.unsupported(u_, src, "a qualifier cast at compile time");
+            ip::value_data data{pool.value_at(*known).data};
+            return operand{pool.intern(std::move(data), target)};
         }
 
         TRY(require_runtime(src));
