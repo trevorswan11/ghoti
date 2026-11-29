@@ -26,12 +26,60 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
         return @fromBackingInt(@intCast(std.math.Log2Int(usize), @ctz(n)));
     };
 
-    pub const to_byte_units = fn(a: Alignment): usize {
-        return 1uz << @backingInt(a);
+    /// `from_byte_units` over an optional byte count; `none` stays `none`
+    pub const from_byte_units_optional = fn(maybe_n: std.Option(usize)): std.Option(Alignment) {
+        return maybe_n.map(from_byte_units);
+    };
+
+    pub const to_byte_units = fn(self): usize {
+        return 1uz << @backingInt(self);
     };
 
     pub const of = fn(comptime T: type): Alignment {
         return from_byte_units(@alignOf(T));
+    };
+
+    /// How `self` orders against `other`
+    ///
+    /// Larger alignments are stricter
+    pub const order = fn(self, other: Alignment): std.math.Order {
+        return std.math.order(@backingInt(self), @backingInt(other));
+    };
+
+    /// Applies `op` to the two alignments.
+    ///
+    /// `a.compare(.gte, b)` is "`a` is at least as strict as `b`"
+    pub const compare = fn(self, op: std.math.CompareOperator, other: Alignment): bool {
+        return std.math.compare(@backingInt(self), op, @backingInt(other));
+    };
+
+    /// The stricter of the two alignments
+    pub const max = fn(self, other: Alignment): Alignment {
+        return if (@backingInt(self) >= @backingInt(other)) self else other;
+    };
+
+    /// The looser of the two alignments
+    pub const min = fn(self, other: Alignment): Alignment {
+        return if (@backingInt(self) <= @backingInt(other)) self else other;
+    };
+
+    /// The smallest address `>= address` with this alignment.
+    ///
+    /// `address + to_byte_units() - 1` must not overflow `usize`.
+    pub const forward = fn(self, address: usize): usize {
+        let mask = self.to_byte_units() - 1uz;
+        return (address + mask) & ~mask;
+    };
+
+    /// The largest address `<= address` with this alignment
+    pub const backward = fn(self, address: usize): usize {
+        let mask = self.to_byte_units() - 1uz;
+        return address & ~mask;
+    };
+
+    /// Whether `address` has this alignment. Address `0` has every alignment.
+    pub const check = fn(self, address: usize): bool {
+        return @as(usize, @ctz(address)) >= @as(usize, @backingInt(self));
     };
 };
 
@@ -62,10 +110,174 @@ test "Alignment.of" {
     }) == .@"8");
 }
 
+test "Alignment.from_byte_units_optional" {
+    @expect(Alignment.from_byte_units_optional(.of(16uz)).eq(Alignment.@"16"));
+    @expect(Alignment.from_byte_units_optional(.empty) == .none);
+}
+
+test "Alignment.order, compare, max, min" {
+    const a1: Alignment = .@"1";
+    const a8: Alignment = .@"8";
+    @expect(a1.order(a8) == .lt);
+    @expect(a8.order(a1) == .gt);
+    @expect(a8.order(.@"8") == .eq);
+
+    @expect(a8.compare(.gt, a1));
+    @expect(a8.compare(.gte, a8));
+    @expect(!a1.compare(.gte, a8));
+    @expect(a1.compare(.neq, a8));
+
+    @expect(a1.max(a8) == .@"8");
+    @expect(a8.max(a1) == .@"8");
+    @expect(a1.min(a8) == .@"1");
+    @expect(a8.min(a1) == .@"1");
+    @expect(a8.max(a8) == .@"8");
+
+    // Alignments past the named tags are valid too.
+    let big = Alignment.from_byte_units(1uz << 20);
+    @expect(big.max(a8) == big and big.min(a8) == a8);
+    @expect(big.to_byte_units() == 1uz << 20);
+}
+
+/// The answer `forward` must give, computed by division instead of masking
+const ref_forward = fn(address: usize, bytes: usize): usize {
+    return ((address + bytes - 1uz) / bytes) * bytes;
+};
+
+test "Alignment.forward, backward, check against division" {
+    for (0uz..13uz) |log2| {
+        let a = Alignment.from_byte_units(1uz << log2);
+        let bytes = a.to_byte_units();
+        for (0uz..600uz) |address| {
+            let fwd = a.forward(address);
+            let bwd = a.backward(address);
+            @expect(fwd == ref_forward(address, bytes));
+            @expect(bwd == (address / bytes) * bytes);
+            @expect(a.check(address) == (address % bytes == 0uz));
+            @expect(a.check(fwd) and a.check(bwd));
+            @expect(bwd <= address and address <= fwd);
+            @expect(fwd - bwd == (if (a.check(address)) 0uz else bytes));
+        }
+    }
+}
+
+test "Alignment.forward, backward, check at the top of the address space" {
+    const top = std.math.max_int(usize);
+    const a: Alignment = .@"64";
+    @expect(a.backward(top) == top - 63uz);
+    @expect(a.check(top - 63uz));
+    @expect(!a.check(top));
+    @expect(a.forward(top - 63uz) == top - 63uz);
+    @expect(a.forward(top - 127uz) == top - 127uz); // 2^64 - 128 is already aligned
+    @expect(a.forward(top - 126uz) == top - 63uz);
+    // 0 is aligned to everything, including the largest alignment.
+    let huge = Alignment.from_byte_units(1uz << 63);
+    @expect(huge.check(0uz));
+    @expect(huge.check(1uz << 63));
+    @expect(!huge.check(1uz << 62));
+    @expect(huge.backward(top) == 1uz << 63);
+}
+
+/// Whether `alignment` is a valid alignment: a nonzero power of two
+pub const is_valid_align = fn(alignment: usize): bool {
+    return is_valid_align_generic(usize, alignment);
+};
+
+/// Whether `alignment` is a valid alignment: a nonzero power of two
+pub const is_valid_align_generic = fn(comptime T: type, alignment: T): bool {
+    return alignment > 0 and std.math.is_power_of_two(alignment);
+};
+
+/// Rounds `address` up to the next multiple of `alignment`, a power of two.
+///
+/// `address + alignment - 1` must not overflow `T`.
+pub const align_forward = fn(comptime T: type, address: T, alignment: T): T {
+    @assert(
+        is_valid_align_generic(T, alignment),
+        "align_forward: alignment must be a power of two",
+    );
+    return align_backward(T, address + (alignment - 1), alignment);
+};
+
+/// Rounds `address` down to the previous multiple of `alignment`, a power of two
+pub const align_backward = fn(comptime T: type, address: T, alignment: T): T {
+    @assert(
+        is_valid_align_generic(T, alignment),
+        "align_backward: alignment must be a power of two",
+    );
+    return address & ~(alignment - 1);
+};
+
+/// `align_forward` with the alignment given as its base-2 logarithm
+pub const align_forward_log2 = fn(address: usize, log2_alignment: u8): usize {
+    let alignment = 1uz << @intCast(std.math.Log2Int(usize), log2_alignment);
+    return align_forward(usize, address, alignment);
+};
+
+/// Whether `address` is a multiple of `alignment`, a power of two
+pub const is_aligned = fn(address: usize, alignment: usize): bool {
+    return is_aligned_generic(usize, address, alignment);
+};
+
+/// Whether `address` is a multiple of `alignment`, a power of two
+pub const is_aligned_generic = fn(comptime T: type, address: T, alignment: T): bool {
+    return align_backward(T, address, alignment) == address;
+};
+
+/// `is_aligned` with the alignment given as its base-2 logarithm
+pub const is_aligned_log2 = fn(address: usize, log2_alignment: u8): bool {
+    return @as(usize, @ctz(address)) >= @as(usize, log2_alignment);
+};
+
+test "is_valid_align" {
+    @expect(!is_valid_align(0uz));
+    @expect(is_valid_align(1uz));
+    @expect(is_valid_align(2uz));
+    @expect(!is_valid_align(3uz));
+    @expect(is_valid_align(4096uz));
+    @expect(!is_valid_align(4095uz));
+    @expect(is_valid_align(1uz << 63));
+    @expect(is_valid_align_generic(u8, 128u8));
+    @expect(!is_valid_align_generic(u8, 0u8));
+    @expect(!is_valid_align_generic(u8, 255u8));
+}
+
+test "align_forward and align_backward" {
+    @expect(align_forward(usize, 0uz, 8uz) == 0uz);
+    @expect(align_forward(usize, 1uz, 8uz) == 8uz);
+    @expect(align_forward(usize, 8uz, 8uz) == 8uz);
+    @expect(align_forward(usize, 9uz, 8uz) == 16uz);
+    @expect(align_forward(usize, 17uz, 1uz) == 17uz);
+    @expect(align_forward(u8, 200u8, 32u8) == 224u8);
+
+    @expect(align_backward(usize, 0uz, 8uz) == 0uz);
+    @expect(align_backward(usize, 7uz, 8uz) == 0uz);
+    @expect(align_backward(usize, 8uz, 8uz) == 8uz);
+    @expect(align_backward(usize, 15uz, 8uz) == 8uz);
+    @expect(align_backward(u8, 255u8, 32u8) == 224u8);
+
+    @expect(align_forward_log2(9uz, 3u8) == 16uz);
+    @expect(align_forward_log2(9uz, 0u8) == 9uz);
+}
+
+test "free functions agree with Alignment methods" {
+    for (0uz..13uz) |log2| {
+        let a = Alignment.from_byte_units(1uz << log2);
+        let bytes = a.to_byte_units();
+        for (0uz..600uz) |address| {
+            @expect(align_forward(usize, address, bytes) == a.forward(address));
+            @expect(align_backward(usize, address, bytes) == a.backward(address));
+            @expect(align_forward_log2(address, @intCast(u8, log2)) == a.forward(address));
+            @expect(is_aligned(address, bytes) == a.check(address));
+            @expect(is_aligned_log2(address, @intCast(u8, log2)) == a.check(address));
+        }
+    }
+}
+
 @cfg (std.os.HAS_BACKEND) {
+    /// Rounds `len` up to a whole number of OS pages
     pub const round_up_page = fn(len: usize): usize {
-        let ps = std.os.page_size();
-        return (len + ps - 1uz) & ~(ps - 1uz);
+        return align_forward(usize, len, std.os.page_size());
     };
 }
 

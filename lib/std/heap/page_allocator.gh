@@ -12,7 +12,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
     ): std.Option(^mut u8) {
         let ps = std.os.page_size();
         @assert(
-            1uz << @as(usize, @backingInt(alignment)) <= ps,
+            alignment.to_byte_units() <= ps,
             "PageAllocator: alignment above the page size is not supported",
         );
         if (len > std.math.max_int(usize) - ps) {
