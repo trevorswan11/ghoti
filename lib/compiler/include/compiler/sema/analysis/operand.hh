@@ -1,8 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
-#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,33 +17,18 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/gir/builder.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/gir/module.hh"
-#include "compiler/gir/semantics.hh"
 #include "compiler/ip/index.hh"
-#include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/analysis/result.hh"
-#include "compiler/sema/astgen/astgen.hh"
-#include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
+#include "compiler/sema/alignment.hh"
+#include "compiler/sema/analysis/result.hh" // IWYU pragma: keep
 #include "compiler/sema/pattern.hh"
-#include "compiler/sema/sema.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
-#include "compiler/syntax/builtins.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
-#include "support/float128.hh"
-#include "support/float_math.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 

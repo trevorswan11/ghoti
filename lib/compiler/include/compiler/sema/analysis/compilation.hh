@@ -1,6 +1,43 @@
 #pragma once
 
+#include <array>
+#include <atomic>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/arena.hh"
+#include "compiler/ast/attributes.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/gir/function.hh"
+#include "compiler/gir/instruction.hh"
+#include "compiler/gir/module.hh"
+#include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
+#include "compiler/module/module.hh"
+#include "compiler/sema/analysis/comptime.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/context.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/sema.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "support/diagnostic.hh"
+#include "support/float128.hh"
+#include "support/float_math.hh"
 
 namespace ghoti::sema::analysis {
 

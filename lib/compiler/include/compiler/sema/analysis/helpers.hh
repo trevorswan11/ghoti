@@ -1,6 +1,22 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "compiler/ast/id.hh"
+#include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/context.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
 

@@ -1,6 +1,16 @@
 #pragma once
 
+#include <string_view>
+#include <vector>
+
+#include <gsl/pointers>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
 
