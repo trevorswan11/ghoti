@@ -273,4 +273,24 @@ TEST_CASE("an unchanged import keeps its diagnostics across rebuilds and reflect
     CHECK(UNWRAP(find(fixed, root)).empty());
 }
 
+TEST_CASE("A known root another root already analyzed keeps its tests' diagnostics") {
+    tempdir dir{"covered_root"};
+    dir.write("dep.gh", R"(
+        pub const used = fn(): i32 { return 1; };
+        test "t" { const x: i32 = true; }
+    )");
+    dir.write("root.gh", R"(
+        import "dep.gh" as dep;
+        pub const f = fn(): i32 { return dep.used(); };
+    )");
+    const auto dep{dir.path / "dep.gh"};
+    const auto root{dir.path / "root.gh"};
+
+    // `root.gh` comes first, so its analysis checks `dep.gh` and `dep.gh` isn't analyzed again
+    lsp::document_store store{std::cerr};
+    const auto          touched{store.seed_known_roots({root, dep})};
+    CHECK(UNWRAP(find(touched, dep)).size() == 1);
+    CHECK(UNWRAP(find(touched, root)).empty());
+}
+
 } // namespace ghoti::tests

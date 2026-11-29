@@ -1,8 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <ostream>
 
+#include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -30,8 +32,10 @@ class analysis_session {
     ~analysis_session() = default;
     MAKE_MOVE_CONSTRUCTABLE_ONLY(analysis_session)
 
-    // Runs the pipeline for `entry_path` and returns its module regardless of errors
-    [[nodiscard]] auto analyze(const std::filesystem::path& entry_path)
+    // Runs the pipeline for `entry_path` and returns its module regardless of errors. A root an
+    // earlier call checked in full is skipped, and `cancel` stops the analysis partway
+    [[nodiscard]] auto analyze(const std::filesystem::path&           entry_path,
+                               stdx::option<const std::atomic<bool>&> cancel = stdx::none)
         -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic>;
 
     MAKE_DEDUCING_GETTER(manager);
@@ -39,11 +43,13 @@ class analysis_session {
 
   private:
     // Sema's analysis, recording names and types into each module's LSP tables
-    auto run_sema(mod::module_t& root) -> void;
+    auto run_sema(mod::module_t& root, stdx::option<const std::atomic<bool>&> cancel) -> void;
 
   private:
     mod::module_manager manager_;
     sema::context       ctx_;
+    // Every module an analysis checked in full, which later roots only analyze where reached
+    ankerl::unordered_dense::set<const mod::module_t*> checked_;
 };
 
 } // namespace ghoti::lsp
