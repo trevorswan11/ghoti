@@ -1438,7 +1438,7 @@ auto formatter::visit(node_id id, const identifier_expr& node) -> syntax::doc_id
     if (id.get_token_type() == syntax::token_type_t::BUILTIN && !node.name.starts_with('@')) {
         return doc_manager_.owned(fmt::format("@{}", node.name));
     }
-    // A `pub` member's name carries `PUBLIC` in place of `IDENT`, so `pub @"type"` is quoted too
+    // A `pub` member's name carries `PUBLIC` in place of `IDENT`
     const auto tt{id.get_token_type()};
     if ((tt == syntax::token_type_t::IDENT || tt == syntax::token_type_t::PUBLIC) &&
         syntax::identifier_needs_raw(node.name)) {
