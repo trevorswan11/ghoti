@@ -93,6 +93,12 @@ class function {
     }
     auto set_source_name(std::string name) -> void { source_name_ = std::move(name); }
 
+    // `module.Type.name`, which a check's or panic's `SourceLocation` reports
+    [[nodiscard]] auto get_qualified_name() const noexcept -> std::string_view {
+        return qualified_name_.empty() ? get_source_name() : std::string_view{qualified_name_};
+    }
+    auto set_qualified_name(std::string name) -> void { qualified_name_ = std::move(name); }
+
     [[nodiscard]] auto get_aliases() const noexcept -> gsl::span<const alias> { return aliases_; }
     auto               add_alias(alias entry) -> void { aliases_.emplace_back(std::move(entry)); }
 
@@ -144,6 +150,7 @@ class function {
     ghoti::arena&                          arena_;
     const ip::pool&                        constants_;
     std::string                            name_;
+    std::string                            qualified_name_;
     std::string                            source_name_;
     gsl::not_null<sema::type*>             type_;
     std::vector<gsl::not_null<parameter*>> params_;

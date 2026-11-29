@@ -67,6 +67,8 @@ pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
+    /// The function it's in, as `module.Type.name`, or empty outside one.
+    pub function: []u8 = "",
 };
 
 pub const Test = struct {

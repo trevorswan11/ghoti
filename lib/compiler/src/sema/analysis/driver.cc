@@ -433,6 +433,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
         gir_fn.set_link_name(std::string{fn.owner->uir->string(d.link_name)});
     }
     if (!fn.source_name.empty()) { gir_fn.set_source_name(fn.source_name); }
+    gir_fn.set_qualified_name(qualified_name(fn));
     analyzer   a{*this, *fn.owner, fn, gir_fn};
     const auto analyzed{a.analyze_function()};
     if (fn.infers_return) {
@@ -495,6 +496,19 @@ auto compilation::mark_root_items() -> void {
     gir_.mark_import_boundary(
         [&](const gir::function& fn) { return root_fns.contains(fn.get_name()); },
         [&](const gir::global_decl& g) { return root_globals_.contains(g.name); });
+}
+
+auto compilation::qualified_name(const instance& fn) const -> std::string {
+    const auto& owner{*fn.owner};
+    const auto  path{owner.source->path};
+    // The compiler's own module has no file to be named after
+    const auto module{path.has_stem() && path.string() != "<builtin>" ? path.stem().string()
+                                                                      : std::string{"builtin"}};
+    const auto name{fn.source_name.empty()
+                        ? std::string{owner.uir->string(owner.uir->decl_at(fn.decl).name)}
+                        : fn.source_name};
+    if (fn.scope) { return fmt::format("{}.{}.{}", module, fn.scope->name, name); }
+    return fmt::format("{}.{}", module, name);
 }
 
 auto compilation::function_named(std::string_view symbol) -> stdx::option<instance&> {

@@ -287,6 +287,8 @@ class compilation {
     auto mark_root_items() -> void;
     // The function instance emitted under `symbol`
     [[nodiscard]] auto function_named(std::string_view symbol) -> stdx::option<instance&>;
+    // `module.Type.name` for a function, as a failed check reports where it is
+    [[nodiscard]] auto qualified_name(const instance& fn) const -> std::string;
     // A use of a deprecated name, a warning or an error by the deprecation policy, once a site
     auto report_deprecated(const unit& u, const source& src, std::string message) -> void;
 

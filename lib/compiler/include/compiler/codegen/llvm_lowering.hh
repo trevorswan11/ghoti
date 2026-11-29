@@ -210,6 +210,10 @@ class llvm_lowering {
                                    usize                   loc_idx) -> void;
 
     auto emit_lowered_panic(std::string_view message, const gir::instruction& inst) -> void;
+    // `text` as a `[]u8` of type `slice_ty`
+    auto text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value*;
+    // Fills a `SourceLocation`'s `function` with the function being lowered, when it has one
+    auto with_function(llvm::Value* location, llvm::StructType* location_ty) -> llvm::Value*;
     // `@sqrt`, `@sin`, ... on a runtime float
     // A float `%`, by name where LLVM's `fmodl` would be another type's
     auto emit_frem(llvm::Value* lhs, llvm::Value* rhs) -> llvm::Value*;
