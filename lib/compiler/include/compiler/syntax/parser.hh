@@ -255,6 +255,10 @@ class parser {
 
     [[nodiscard]] auto get_current_precedence() const noexcept
         -> std::pair<bind_precedence, stdx::option<binding>>;
+    // The peek token's precedence, where a `++` nothing can follow is a postfix increment
+    [[nodiscard]] auto peek_binding_precedence() -> bind_precedence;
+    // Whether the `++` at the peek token has no expression after it, so it increments
+    [[nodiscard]] auto plus_plus_ends_expression() -> bool;
     [[nodiscard]] auto get_peek_precedence() const noexcept
         -> std::pair<bind_precedence, stdx::option<binding>>;
 

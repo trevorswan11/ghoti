@@ -40,6 +40,7 @@ UIR_TAG(bool_or, PL)
 UIR_TAG(neg, UN)
 UIR_TAG(neg_wrap, UN)
 UIR_TAG(pos, UN)                  // unary `+`
+UIR_TAG(int_only, UN)             // `++`/`--`'s value, which must be an integer
 UIR_TAG(bool_not, UN)
 UIR_TAG(bit_not, UN)
 

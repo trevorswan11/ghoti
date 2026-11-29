@@ -2162,6 +2162,31 @@ auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
     return parser.add_expr<unwrap_expr>(lhs_start, op_token, lhs);
 }
 
+auto step_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FUNCTION();
+    const auto op_token{parser.get_current_token()};
+    parser.advance();
+    const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
+    return parser.add_expr<step_expr>(op_token, operand, true);
+}
+
+auto step_expr::parse_postfix(syntax::parser& parser, expr_handle lhs)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FUNCTION();
+    const auto op_token{parser.get_current_token()};
+    const auto lhs_start{parser.get_location_of(*lhs)};
+    return parser.add_expr<step_expr>(lhs_start, op_token, lhs, false);
+}
+
+auto step_expr::parse_plus_plus(syntax::parser& parser, expr_handle lhs)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FUNCTION();
+    if (syntax::parser::get_prefix_fn_opt(parser.get_peek_token().type)) {
+        return binary_expr::parse(parser, lhs);
+    }
+    return parse_postfix(parser, lhs);
+}
+
 auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> object)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();

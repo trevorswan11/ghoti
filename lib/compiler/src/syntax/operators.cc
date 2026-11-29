@@ -27,6 +27,7 @@ constexpr auto ALL_OPERATORS{
                                                    operators::PLUS_PIPE,
                                                    operators::PLUS_PIPE_ASSIGN,
                                                    operators::MINUS,
+                                                   operators::MINUS_MINUS,
                                                    operators::MINUS_ASSIGN,
                                                    operators::MINUS_PERCENT,
                                                    operators::MINUS_PERCENT_ASSIGN,

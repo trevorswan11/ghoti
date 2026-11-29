@@ -24,6 +24,7 @@ constexpr operator_t PLUS_PERCENT_ASSIGN{"+%=", token_type_t::PLUS_PERCENT_ASSIG
 constexpr operator_t PLUS_PIPE{"+|", token_type_t::PLUS_PIPE};
 constexpr operator_t PLUS_PIPE_ASSIGN{"+|=", token_type_t::PLUS_PIPE_ASSIGN};
 constexpr operator_t MINUS{"-", token_type_t::MINUS};
+constexpr operator_t MINUS_MINUS{"--", token_type_t::MINUS_MINUS};
 constexpr operator_t MINUS_ASSIGN{"-=", token_type_t::MINUS_ASSIGN};
 constexpr operator_t MINUS_PERCENT{"-%", token_type_t::MINUS_PERCENT};
 constexpr operator_t MINUS_PERCENT_ASSIGN{"-%=", token_type_t::MINUS_PERCENT_ASSIGN};

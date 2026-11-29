@@ -473,6 +473,27 @@ struct unwrap_expr {
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
+// `x++`, `++x`, `x--` or `--x`, its token `++` or `--`: `x += 1` or `x -= 1`, yielding the old
+// value after the operand and the new one before it
+struct step_expr {
+    expr_handle operand;
+    bool        is_prefix;
+
+    [[nodiscard]] auto is_increment(syntax::token_type_t token) const noexcept -> bool {
+        return token == syntax::token_type_t::PLUS_PLUS;
+    }
+
+    // `++x` / `--x`
+    [[nodiscard]] static auto parse(syntax::parser& parser)
+        -> stdx::result<expr_handle, syntax::diagnostic>;
+    // `x--`
+    [[nodiscard]] static auto parse_postfix(syntax::parser& parser, expr_handle lhs)
+        -> stdx::result<expr_handle, syntax::diagnostic>;
+    // `x++` where nothing can follow it, and `a ++ b` concatenation otherwise
+    [[nodiscard]] static auto parse_plus_plus(syntax::parser& parser, expr_handle lhs)
+        -> stdx::result<expr_handle, syntax::diagnostic>;
+};
+
 #define DECLARE_PREFIX_EXPRESSION(Type)                         \
     struct Type {                                               \
         expr_handle               rhs;                          \

@@ -172,6 +172,7 @@ class formatter {
     auto visit(node_id, const comptime_expr&) -> syntax::doc_id;
     auto visit(node_id, const unary_expr&) -> syntax::doc_id;
     auto visit(node_id, const unwrap_expr&) -> syntax::doc_id;
+    auto visit(node_id, const step_expr&) -> syntax::doc_id;
     auto visit(node_id, const capture_pattern_expr&) -> syntax::doc_id;
     auto visit(node_id, const bound_pattern_expr&) -> syntax::doc_id;
     auto visit(node_id, const implicit_access_expr&) -> syntax::doc_id;

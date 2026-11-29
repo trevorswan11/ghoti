@@ -427,6 +427,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::pos:
     case tag::bool_not:
     case tag::bit_not:         return analyze_unary(inst, t);
+    case tag::int_only:        return analyze_int_only(inst);
 
     case tag::decl_val:        return analyze_decl_val(inst, false);
     case tag::decl_ref:        return analyze_decl_val(inst, true);
