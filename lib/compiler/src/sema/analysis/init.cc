@@ -142,7 +142,7 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
                                         fmt::join(duplicates, ", ")));
     }
 
-    const auto                    defaults{TRY(field_defaults(type, src))};
+    const auto                    defaults{TRY(field_defaults(type))};
     std::vector<std::string_view> missing;
     for (usize i{0}; i < st.field_names.size(); ++i) {
         if (!seen.contains(st.field_names[i]) && !defaults[i].present()) {
@@ -235,12 +235,9 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
     return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
 }
 
-auto analyzer::field_defaults(sema::type& type, const source& src)
-    -> result<std::vector<default_source>> {
+auto analyzer::field_defaults(sema::type& type) -> result<std::vector<default_source>> {
     const auto n{comp_.nominal_of(type)};
-    if (!n) {
-        return comp_.unsupported(u_, src, "an initializer of a type this analysis didn't declare");
-    }
+    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
 
     // A built type's defaults are the values its descriptor gave
     if (n->synthesized) {
@@ -371,7 +368,13 @@ auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> 
         default:              return stdx::none;
         }
     }()};
-    if (!values) { return comp_.unsupported(u_, src, "an array initialized by field names"); }
+    if (!values) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "An array is initialized by position, as in `.{ a, b }`, not by field "
+                            "names");
+    }
     const auto& arr{type.get_data().as<sema::types::array>()};
     auto&       elem{arr.underlying};
     if (values->size() != arr.len) {

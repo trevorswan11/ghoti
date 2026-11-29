@@ -295,7 +295,13 @@ auto analyzer::at_comptime_boundary(result<operand> value, const source& src) ->
         auto& ctx{comp_.ctx()};
         auto& text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
         const auto message{comp_.constants().intern(comp_.take_skip(), text_type)};
-        if (!gir_fn_) { return comp_.unsupported(u_, src, "a `@skip` outside a test"); }
+        if (!gir_fn_) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TEST_BUILTIN_OUTSIDE_TEST,
+                                "'@skip' may only be used inside a 'test' block or a `@[testing]` "
+                                "function");
+        }
         return emit_skip(constant(message, text_type), src);
     }
 

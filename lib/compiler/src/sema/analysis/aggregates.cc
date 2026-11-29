@@ -263,7 +263,13 @@ auto analyzer::captured_values(inst_id inst, sema::type_kind kind)
         rec.skip_u32().skip_str();
         const auto value{TRY(resolve_value(value_ref, src))};
         const auto index{comptime_value(value)};
-        if (!index) { return comp_.unsupported(u_, src, "a type that captures a runtime value"); }
+        if (!index) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
+                                "A type can only use values known at compile time, and this one "
+                                "is only known at runtime");
+        }
         values.emplace_back(*index);
     }
 
@@ -605,9 +611,7 @@ auto analyzer::enum_constant(sema::type& enum_type, std::string_view name, const
     const auto  n{comp_.nominal_of(enum_type)};
     for (usize i{0}; i < en.variant_names.size(); ++i) {
         if (en.variant_names[i] != name) { continue; }
-        if (!n) {
-            return comp_.unsupported(u_, src, "a variant of an enum this analysis didn't declare");
-        }
+        if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
         return comp_.constants().intern(n->enum_values[i], enum_type);
     }
 

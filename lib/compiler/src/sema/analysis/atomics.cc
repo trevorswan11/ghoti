@@ -99,7 +99,7 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
         default:                        return 3;
         }
     }()};
-    if (args.size() != arity) { return comp_.unsupported(u_, src, "an atomic builtin's arity"); }
+    TRY(expect_arity(args, arity, src));
     auto&      void_type{builtin(sema::type_kind::VOID_)};
     const auto order_arg{[&](usize i, std::string_view what) {
         return atomic_enum_arg(which, args, i, "MemoryOrder", what, src);

@@ -371,7 +371,23 @@ auto analyzer::vector_unary(tag t, const operand& value, const source& src) -> r
         default:            return false;
         }
     }()};
-    if (!fits) { return comp_.unsupported(u_, src, "this unary operator on this vector"); }
+    if (!fits) {
+        const auto op{[&] -> std::string_view {
+            switch (t) {
+            case tag::pos:      return "+";
+            case tag::neg:      return "-";
+            case tag::neg_wrap: return "-%";
+            case tag::bit_not:  return "~";
+            default:            return "!";
+            }
+        }()};
+        return comp_.report(u_,
+                            src,
+                            sema::error::OPERATOR_TYPE_MISMATCH,
+                            fmt::format("Operator '{}' cannot be applied to type '{}'",
+                                        op,
+                                        comp_.ctx().type_display_name(type)));
+    }
     if (t == tag::pos) { return read; }
 
     // Known lanes fold one at a time, any that doesn't leaving the whole vector to runtime
@@ -469,7 +485,7 @@ auto analyzer::vector_lane(const operand& vector, ref index_ref, const source& s
 }
 
 auto analyzer::builtin_reduce(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "a `@reduce` of this arity"); }
+    TRY(expect_arity(args, 2, src));
     auto&      op_type{*TRY(comp_.prelude_type("ReduceOp", u_, src))};
     const auto op_given{TRY(resolve_value(args[0], src))};
     const auto op{TRY(coerce_to(op_given, op_type, src, {.what = use_site::kind::STORE}))};
@@ -571,7 +587,7 @@ auto analyzer::lane_error(syntax::builtin_t which, std::string message, const so
 }
 
 auto analyzer::builtin_shuffle(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 3) { return comp_.unsupported(u_, src, "a `@shuffle` of this arity"); }
+    TRY(expect_arity(args, 3, src));
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
     const auto display{[&](const operand& op) { return ctx.type_display_name(type_of(op)); }};
@@ -700,7 +716,7 @@ auto analyzer::builtin_shuffle(gsl::span<const ref> args, const source& src) -> 
 auto analyzer::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     using syntax::builtin_t;
-    if (args.size() != 3) { return comp_.unsupported(u_, src, "a masked builtin of this arity"); }
+    TRY(expect_arity(args, 3, src));
     TRY(require_runtime(src));
     auto&      ctx{comp_.ctx()};
     auto&      pool{comp_.constants()};
@@ -816,7 +832,7 @@ auto analyzer::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args
 }
 
 auto analyzer::builtin_select(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 3) { return comp_.unsupported(u_, src, "a `@select` of this arity"); }
+    TRY(expect_arity(args, 3, src));
     const auto pred_given{TRY(resolve_value(args[0], src))};
     const auto pred{TRY(read_through_reference(pred_given, src))};
     const auto pred_vec{sema::vector_of(type_of(pred))};

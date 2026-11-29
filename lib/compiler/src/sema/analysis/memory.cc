@@ -879,7 +879,13 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
             return yielded;
         }
 
-        return comp_.unsupported(u_, src, "a local function of another type");
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("A local function's type is its signature '{}', not '{}'",
+                        comp_.ctx().type_display_name(*fn->fn->type),
+                        comp_.ctx().type_display_name(*TRY(resolve_type(*type_ref, src)))));
     }
 
     // An untyped literal takes the declared type before it can be known

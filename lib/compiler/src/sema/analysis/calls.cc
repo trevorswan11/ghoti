@@ -341,7 +341,13 @@ auto analyzer::call_through_field(ref                  object_ref,
     const auto pointer{field_type.get_data().as_opt<sema::types::pointer>()};
     const auto fn{
         (pointer ? pointer->underlying : field_type).get_data().as_opt<sema::types::function>()};
-    if (!fn) { return comp_.unsupported(u_, src, "a call through a field"); }
+    if (!fn) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("Expression of type '{}' is not callable",
+                                        comp_.ctx().type_display_name(field_type)));
+    }
     return call_value(TRY(read(field, src)), *fn, args, src);
 }
 

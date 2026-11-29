@@ -87,7 +87,7 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
 auto compilation::prelude_function(std::string_view name, const unit& user, const source& use)
     -> result<gsl::not_null<instance*>> {
     // A program's own module-level function of the name overrides the `weak` default
-    auto& names{*TRY(declared_names(user, use))};
+    auto& names{*TRY(declared_names())};
     if (const auto found{names.candidates.find(std::string{name})};
         found != names.candidates.end()) {
         for (const auto& candidate : found->second) {

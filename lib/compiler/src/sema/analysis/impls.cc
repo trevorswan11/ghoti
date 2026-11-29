@@ -348,10 +348,9 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
         auto member{impl_context(applied)};
         member.captures = std::move(captures);
         const auto&       impl_unit{*applied.entry->owner};
-        const std::string symbol{
-            applied.prefix.empty()
-                ? TRY(scoped_symbol(impl_unit, applied.entry->inst, method, u, m.src_of(*func)))
-                : fmt::format("{}.{}", applied.prefix, method)};
+        const std::string symbol{applied.prefix.empty()
+                                     ? TRY(scoped_symbol(impl_unit, applied.entry->inst, method))
+                                     : fmt::format("{}.{}", applied.prefix, method)};
         member.symbol = symbol;
         const auto owner_decl{*iface->declaring_decl};
         const auto value{TRY(declare_function(u, owner_decl, *func, member))};

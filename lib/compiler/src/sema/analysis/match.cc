@@ -323,10 +323,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         if (!number) { return opaque_pattern(pat, type, true); }
         if (type.get_kind() == sema::type_kind::ENUM) {
             const auto n{comp_.nominal_of(type)};
-            if (!n) {
-                return comp_.unsupported(
-                    u_, src, "a variant of an enum this analysis didn't declare");
-            }
+            if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
 
             const auto at{std::ranges::find(n->enum_values, static_cast<i64>(*number->to_i128()))};
             if (at == n->enum_values.end()) { return opaque_pattern(pat, type, true); }

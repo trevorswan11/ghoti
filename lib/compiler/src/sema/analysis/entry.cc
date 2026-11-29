@@ -102,7 +102,7 @@ auto analyzer::export_target(ref arg, const source& src) -> result<stdx::option<
 }
 
 auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() != 2) { return comp_.unsupported(u_, src, "an `@export` of this arity"); }
+    TRY(expect_arity(args, 2, src));
 
     const auto& target_src{attribute_arg_src(args[0], src)};
     if (const auto generic{resolve_value(args[0], target_src)};
@@ -362,7 +362,7 @@ auto analyzer::builtin_src(const source& src) -> result<operand> {
 }
 
 auto analyzer::builtin_skip(gsl::span<const ref> args, const source& src) -> result<operand> {
-    if (args.size() > 1) { return comp_.unsupported(u_, src, "a `@skip` of this arity"); }
+    TRY(expect_arity(args, 0, 1, src));
     auto&       ctx{comp_.ctx()};
     auto&       pool{comp_.constants()};
     auto&       text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};

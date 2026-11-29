@@ -263,4 +263,19 @@ TEST_CASE("`++` on a non-foldable operand is a compile error") {
                           sema::error::CONCAT_NOT_FOLDABLE));
 }
 
+TEST_CASE("A unary operator a vector's lanes don't take is rejected") {
+    CHECK(helpers::raised(R"(
+        const f = fn(): void { let v: @Vector(4, i32) = @splat(1); const w = !v; };
+    )",
+                          sema::error::OPERATOR_TYPE_MISMATCH));
+}
+
+TEST_CASE("Indexing a value that isn't a slice, array or pointer is rejected") {
+    CHECK(helpers::raised(R"(
+        const S = struct { x: i32 };
+        const f = fn(): void { let mut s: S = .{ .x = 1 }; s[0] = 2; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

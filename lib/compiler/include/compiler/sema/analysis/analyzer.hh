@@ -661,6 +661,9 @@ class analyzer {
     // Reports `name` read from a value of `type`, which has no such field
     [[nodiscard]] auto no_field(sema::type& type, std::string_view name, const source& src)
         -> stdx::err<stop>;
+    // Reports `x.name()` where `owner`'s `name` takes no `self`
+    [[nodiscard]] auto not_a_method(sema::type& owner, std::string_view name, const source& src)
+        -> stdx::err<stop>;
     // The value of a pack at a compile-time index
     [[nodiscard]] auto pack_elem(pack_ref pack, ref at_ref, const source& src) -> result<operand>;
     // The name of the pack an `x[...]` source indexes, or "pack"
@@ -918,8 +921,7 @@ class analyzer {
     [[nodiscard]] auto init_array(inst_id inst, sema::type& type, const source& src)
         -> result<operand>;
     // Each field's default, none for a field without one
-    [[nodiscard]] auto field_defaults(sema::type& type, const source& src)
-        -> result<std::vector<default_source>>;
+    [[nodiscard]] auto field_defaults(sema::type& type) -> result<std::vector<default_source>>;
     [[nodiscard]] auto
     field_default(sema::type& type, usize index, const default_source& from, const source& src)
         -> result<operand>;
@@ -1416,6 +1418,10 @@ class analyzer {
         -> result<operand>;
     // Reports a builtin call given other than `wanted` arguments
     [[nodiscard]] auto expect_arity(gsl::span<const ref> args, usize wanted, const source& src)
+        -> result<void>;
+    // Reports a builtin call given fewer than `least` or more than `most` arguments
+    [[nodiscard]] auto
+    expect_arity(gsl::span<const ref> args, usize least, usize most, const source& src)
         -> result<void>;
     [[nodiscard]] auto builtin_layout(gsl::span<const ref> args, const source& src, bool size)
         -> result<operand>;

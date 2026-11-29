@@ -425,7 +425,13 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     }
 
     if (const auto pack{object.as_opt<pack_ref>()}) {
-        if (name != "len") { return comp_.unsupported(u_, src, "a field of a pack"); }
+        if (name != "len") {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::MALFORMED_PACK_USE,
+                fmt::format("A parameter pack's only field is 'len', not '{}'", name));
+        }
         return operand{comp_.constants().intern(u64{packs_[pack->index].size()},
                                                 builtin(sema::type_kind::USIZE))};
     }
@@ -791,7 +797,11 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
                      .alignment  = s->alignment};
     }
 
-    return comp_.unsupported(u_, src, fmt::format("indexing a `{}`", type.to_string()));
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        fmt::format("Can only index slices, arrays, and pointers; found '{}'",
+                                    ctx.type_display_name(type)));
 }
 
 auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
@@ -1417,8 +1427,10 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
                            ptr_type);
     }
 
-    if (type.get_kind() == sema::type_kind::ENUM || type.get_kind() == sema::type_kind::ARRAY ||
-        type.get_kind() == sema::type_kind::SLICE) {
+    // Only an aggregate or what a pointer reaches has fields
+    const auto kind{type.get_kind()};
+    if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
+        kind != sema::type_kind::POINTER && kind != sema::type_kind::REFERENCE) {
         return no_field(type, name, src);
     }
     return comp_.unsupported(u_, src, fmt::format("a field of a comptime `{}`", type.to_string()));
@@ -1448,6 +1460,17 @@ auto analyzer::no_field(sema::type& type, std::string_view name, const source& s
                         fmt::format("A value of type '{}' has no field named '{}'",
                                     ctx.type_display_name(type),
                                     name));
+}
+
+auto analyzer::not_a_method(sema::type& owner, std::string_view name, const source& src)
+    -> stdx::err<stop> {
+    const auto shown{comp_.ctx().type_display_name(owner)};
+    return comp_.report(
+        u_,
+        src,
+        sema::error::NOT_A_METHOD,
+        fmt::format(
+            "'{}.{}' takes no `self`, so call it as '{}.{}(...)'", shown, name, shown, name));
 }
 
 auto element_type_of(sema::type& t) -> stdx::option<sema::type&> {

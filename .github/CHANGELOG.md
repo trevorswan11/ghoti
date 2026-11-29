@@ -1065,6 +1065,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Errors are printed sorted by file, then position, so the order no longer depends on the order modules were analyzed in; the LSP publishes them in the same order
 - `--error-limit N` on `build-*`, `run`, and `test` stops after `N` errors and says how many more weren't shown; there is no limit by default
 - LSP diagnostics can carry related locations (`relatedInformation`) and notes
+- Mistakes that stopped with "Sema doesn't analyze ... yet" are now errors with codes: a builtin given the wrong number of arguments, `rest.foo` on a pack, indexing or reading a field of a value that has none, a type in a function using the function's runtime values, `@panic` reached at compile time, `@fnCtx()` outside a function, `s.f()` of a function without `self`, calling a field that holds no function, an array initialized by field names, a typed module alias, and a unary operator a vector's lanes don't take
 
 ## Testing
 - `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)
