@@ -145,6 +145,14 @@ auto analyzer::call_expanding(const operand&       callee,
         return comp_.unsupported(u_, src, "a pack expansion into this callee");
     }
 
+    auto values{TRY(expanded_args(args, pack_mask, src))};
+    if (generic) { return call_generic(*generic->fn, std::move(values), src, callee_src); }
+    return call_expanded(*function->fn, std::move(values), src, callee_src);
+}
+
+auto analyzer::expanded_args(gsl::span<const ref> args,
+                             gsl::span<const u32> pack_mask,
+                             const source&        src) -> result<std::vector<call_arg>> {
     std::vector<call_arg> values;
     for (usize i{0}; i < args.size(); ++i) {
         const auto value{TRY(resolve_value(args[i], src))};
@@ -166,10 +174,14 @@ auto analyzer::call_expanding(const operand&       callee,
         }
     }
 
-    if (generic) { return call_generic(*generic->fn, std::move(values), src, callee_src); }
+    return values;
+}
 
+auto analyzer::call_expanded(instance&             target,
+                             std::vector<call_arg> values,
+                             const source&         src,
+                             const source&         callee_src) -> result<operand> {
     // A plain function's fixed parameters take the expanded values in order
-    auto& target{*function->fn};
     if (values.size() != target.params.size() ||
         target.type->get_data().as<sema::types::function>().is_variadic) {
         return comp_.report(
@@ -286,10 +298,7 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         return call_expanding(member, args, pack_mask, src, src);
     }
 
-    for (const auto word : pack_mask) {
-        if (word != 0) { return comp_.unsupported(u_, src, "a pack expansion into a method"); }
-    }
-
+    const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
     const auto index{comptime_value(object)};
     if (!index || !comp_.constants().is_type(*index)) {
         if (const auto through_vtable{TRY(call_dyn(inst, object, name, args, src))}) {
@@ -307,7 +316,14 @@ auto analyzer::field_call_unmodified(inst_id              inst,
             return call_through_field(object_ref, name, args, src);
         }
 
-        return call_method(*owner, object_ref, name, args, src);
+        return call_method(*owner, object_ref, name, args, pack_mask, src);
+    }
+
+    // A type's own function is called like any other, packs spread into its arguments
+    if (expands) {
+        auto&      owner{comp_.constants().type_at(*index)};
+        const auto member{TRY(member_of(owner, name, src))};
+        return call_expanding(member, args, pack_mask, src, src);
     }
 
     auto&      owner{comp_.constants().type_at(*index)};

@@ -424,7 +424,12 @@ class analyzer {
                                    ref                  object_ref,
                                    std::string_view     name,
                                    gsl::span<const ref> args,
+                                   gsl::span<const u32> pack_mask,
                                    const source&        src) -> result<operand>;
+    // A call's arguments with each `rest...` spread into the pack's values
+    [[nodiscard]] auto expanded_args(gsl::span<const ref> args,
+                                     gsl::span<const u32> pack_mask,
+                                     const source&        src) -> result<std::vector<call_arg>>;
     // The interface wrapper an impl inherits for a call of `name` leaving defaults off
     [[nodiscard]] auto
     interface_wrapper(sema::type& owner, std::string_view name, usize written, const source& src)
@@ -1225,6 +1230,11 @@ class analyzer {
     // Calls (calls.cc)
     [[nodiscard]] auto analyze_call(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_field_call(inst_id inst) -> result<operand>;
+    // A plain function called with arguments a pack was spread into
+    [[nodiscard]] auto call_expanded(instance&             target,
+                                     std::vector<call_arg> values,
+                                     const source&         src,
+                                     const source&         callee_src) -> result<operand>;
     // A call whose arguments may expand packs, `f(rest...)`
     [[nodiscard]] auto call_expanding(const operand&       callee,
                                       gsl::span<const ref> args,

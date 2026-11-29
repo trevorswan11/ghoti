@@ -13,6 +13,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 
@@ -458,6 +459,60 @@ TEST_CASE("Calling a field that holds no function is rejected") {
         const g = fn(): i32 { let s: S = .{ .x = 1 }; return s.x(); };
     )",
                           sema::error::NON_CALLABLE_EXPRESSION));
+}
+
+TEST_CASE("A pack spreads into a method's or a type function's arguments") {
+    const auto run{helpers::analyze_accepted(R"(
+        const S = struct {
+            base: i32,
+            pub const add = fn(&self, a: i32, b: i32): i32 { return self.base + a + b; };
+            pub const sum = fn(a: i32, b: i32): i32 { return a + b; };
+        };
+        const through_method = fn(xs...): i32 {
+            const s: S = .{ .base = 10 };
+            return s.add(xs...);
+        };
+        const through_type = fn(xs...): i32 { return S.sum(xs...); };
+        const method = through_method(1, 2);
+        const static = through_type(3, 4);
+    )")};
+    CHECK(run.int_value("method") == 13);
+    CHECK(run.int_value("static") == 7);
+}
+
+TEST_CASE("A spread pack must match a method's parameters") {
+    CHECK(helpers::raised(R"(
+        const S = struct { pub const add = fn(&self, a: i32): i32 { return a; }; };
+        const g = fn(xs...): i32 { const s: S = .{}; return s.add(xs...); };
+        const x = g(1, 2);
+    )",
+                          sema::error::ARITY_MISMATCH));
+}
+
+TEST_CASE("Calling a member constant through a value says it isn't a function") {
+    CHECK(helpers::raised(R"(
+        const S = struct { pub const k: i32 = 3; };
+        const f = fn(): i32 { const s: S = .{}; return s.k(); };
+    )",
+                          sema::error::NON_CALLABLE_EXPRESSION));
+}
+
+TEST_CASE("A `&mut self` method on a known constant at compile time is rejected as at runtime") {
+    CHECK(helpers::raised(R"(
+        const S = struct { x: i32, pub const bump = fn(&mut self): void { self.x += 1; }; };
+        const t = fn(): i32 { const s: S = .{ .x = 1 }; s.bump(); return s.x; };
+        const v = t();
+    )",
+                          sema::error::ILLEGAL_RVALUE_CAPTURE));
+}
+
+TEST_CASE("An untyped `.{ ... }` gives an `auto` parameter no type") {
+    helpers::expect_diagnostics(
+        "const g = fn(x: auto): i32 { return 1; }; const y = g(.{ 1, 2 });",
+        sema::diagnostic{"an untyped `.{ ... }` gives an `auto` parameter no type to take; write "
+                         "its type, as in `T{ ... }`",
+                         sema::error::TYPE_MISMATCH,
+                         std::pair{0UZ, 53UZ}});
 }
 
 } // namespace ghoti::tests
