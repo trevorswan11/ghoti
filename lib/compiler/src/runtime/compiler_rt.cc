@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <mutex>
 #include <ostream>
+#include <random>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -40,6 +41,8 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
 #include "support/env.hh"
+#include "support/path_utils.hh"
+#include "support/subprocess.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::runtime {
@@ -77,6 +80,86 @@ struct archive_memo {
                        reloc,
                        code,
                        root.string());
+}
+
+// Where built builtins are kept across builds: `GHOTI_CACHE_DIR`, else the platform's per-user
+// cache, none when neither is known
+[[nodiscard]] auto cache_root() -> stdx::option<std::filesystem::path> {
+    if (const auto set{get_env_path("GHOTI_CACHE_DIR")}) { return *set; }
+#if defined(_WIN32)
+    if (const auto local{get_env_path("LOCALAPPDATA")}) { return *local / "ghoti" / "cache"; }
+#elif defined(__APPLE__)
+    if (const auto home{get_env_path("HOME")}) { return *home / "Library" / "Caches" / "ghoti"; }
+#else
+    if (const auto xdg{get_env_path("XDG_CACHE_HOME")}) { return *xdg / "ghoti"; }
+    if (const auto home{get_env_path("HOME")}) { return *home / ".cache" / "ghoti"; }
+#endif
+    return stdx::none;
+}
+
+// FNV-1a, which names a cached archive the same in every run and every build of the compiler
+class digest {
+  public:
+    auto add(std::string_view bytes) noexcept -> void {
+        for (const char c : bytes) {
+            state_ ^= static_cast<u8>(c);
+            state_ *= 0x100000001b3ULL;
+        }
+        // A separator, so `ab` + `c` and `a` + `bc` differ
+        state_ ^= 0xffU;
+        state_ *= 0x100000001b3ULL;
+    }
+    [[nodiscard]] auto value() const noexcept -> u64 { return state_; }
+
+  private:
+    u64 state_{0xcbf29ce484222325ULL};
+};
+
+// Every `.gh` file under `dir`, by its path there and its bytes, in a stable order
+auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
+    std::error_code                    ec;
+    std::vector<std::filesystem::path> files;
+    for (auto it{std::filesystem::recursive_directory_iterator{dir, ec}};
+         !ec && it != std::filesystem::recursive_directory_iterator{};
+         it.increment(ec)) {
+        if (it->is_regular_file(ec) && it->path().extension() == ".gh") {
+            files.emplace_back(it->path());
+        }
+    }
+    std::ranges::sort(files);
+    for (const auto& file : files) {
+        d.add(file.lexically_relative(dir).generic_string());
+        d.add(path_utils::read_file(file));
+    }
+}
+
+// A cached archive's name: the compiler that built it, its setup, and every source it reads
+[[nodiscard]] auto cached_name(const std::string& key, const std::filesystem::path& root)
+    -> std::string {
+    digest d;
+    d.add(key);
+    std::error_code ec;
+    const auto      exe{self_exe_path()};
+    const auto      size{std::filesystem::file_size(exe, ec)};
+    const auto      stamp{std::filesystem::last_write_time(exe, ec).time_since_epoch().count()};
+    d.add(fmt::format("{}|{}|{}", exe.string(), ec ? 0 : size, ec ? 0 : stamp));
+    add_sources(d, root.parent_path());
+    if (const auto stdlib{mod::find_stdlib()}) { add_sources(d, stdlib->parent_path()); }
+    return fmt::format("compiler_rt-{:016x}.a", d.value());
+}
+
+// Keeps `built` where `cached` names it, through a name of its own so a reader never sees a
+// partial archive; a cache that can't be written is only slower
+auto store_cached(const std::filesystem::path& built, const std::filesystem::path& cached) -> void {
+    std::error_code ec;
+    std::filesystem::create_directories(cached.parent_path(), ec);
+    if (ec) { return; }
+    auto partial{cached};
+    partial += fmt::format(".{:08x}.partial", std::random_device{}());
+    std::filesystem::copy_file(
+        built, partial, std::filesystem::copy_options::overwrite_existing, ec);
+    if (!ec) { std::filesystem::rename(partial, cached, ec); }
+    if (ec) { std::filesystem::remove(partial, ec); }
 }
 
 [[nodiscard]] auto build_failed(const llvm::Triple& triple, std::string_view details)
@@ -332,19 +415,35 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
         return it->second.archive;
     }
 
+    // An archive an earlier run built from the same sources is reused as is (#451)
+    archive_entry entry;
+    const auto    cached{cache_root().transform([&](const std::filesystem::path& dir) {
+        return dir / "compiler_rt" / cached_name(key, *root);
+    })};
+    if (cached && path_utils::is_file(*cached)) {
+        entry.archive = *cached;
+        return state.entries.emplace(key, std::move(entry)).first->second.archive;
+    }
+
     if (!state.dir) { state.dir = stdx::make_nullable_box<tempdir>("compiler_rt"); }
     const auto archive{state.dir->path / fmt::format("compiler_rt_{}.a", state.entries.size())};
 
     ++state.builds;
-    archive_entry entry;
     if (auto built{build_archive(*root, target_opts, triple, archive)}; built) {
         entry.archive = archive;
+        if (cached) { store_cached(archive, *cached); }
     } else {
         entry.error = std::move(built.error());
     }
     const auto& stored{state.entries.emplace(key, std::move(entry)).first->second};
     if (stored.error) { return stdx::err{*stored.error}; }
     return stored.archive;
+}
+
+auto forget_compiler_rt_archives() -> void {
+    auto&                  state{memo()};
+    const std::scoped_lock lock{state.mutex};
+    state.entries.clear();
 }
 
 auto compiler_rt_builds() noexcept -> usize {

@@ -39,4 +39,7 @@ namespace ghoti::runtime {
 // How many archives this process has built, for tests
 [[nodiscard]] auto compiler_rt_builds() noexcept -> usize;
 
+// Forgets the archives this process built or found, as a new process would; for tests
+auto forget_compiler_rt_archives() -> void;
+
 } // namespace ghoti::runtime
