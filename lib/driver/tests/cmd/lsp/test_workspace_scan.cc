@@ -54,10 +54,9 @@ TEST_CASE("discover_workspace_files skips excluded directories") {
 }
 
 TEST_CASE("discover_workspace_files skips hidden directories") {
-    // A worktree under `.claude` holds a whole second copy of std
     tempdir dir{"scan_hidden"};
     dir.write("real.gh", "pub const a = 1;\n");
-    dir.write(".claude/worktrees/copy/lib/std/start.gh", "pub const fake = 1;\n");
+    dir.write(".worktrees/copy/lib/std/start.gh", "pub const fake = 1;\n");
     dir.write(".vscode/x.gh", "pub const fake = 1;\n");
 
     const auto files{lsp::discover_workspace_files({dir.path})};
