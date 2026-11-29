@@ -83,9 +83,11 @@ struct memory_value {
 
 // A `dyn` object's data and vtable symbols, either of which may be empty for a null pointer
 struct dyn_value {
-    std::string        data_symbol;
-    std::string        vtable_symbol;
-    [[nodiscard]] auto operator==(const dyn_value&) const noexcept -> bool = default;
+    std::string data_symbol;
+    std::string vtable_symbol;
+    // The known address a `dyn` built at compile time wraps, which a call reaches directly
+    stdx::option<index> object{};
+    [[nodiscard]] auto  operator==(const dyn_value&) const noexcept -> bool = default;
 };
 
 // An integer keeps the width it was written with, so it reads back exactly as it went in

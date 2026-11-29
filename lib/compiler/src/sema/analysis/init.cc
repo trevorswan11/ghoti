@@ -70,7 +70,13 @@ auto analyzer::analyze_array_lit(inst_id inst) -> result<operand> {
     auto&       elem{*TRY(resolve_type(*rec.ref_field(), src))};
     const auto  bits{rec.u32_field()};
     const auto  items{rec.refs_field()};
-    if ((bits & flags::POLY) != 0) { return comp_.unsupported(u_, src, "a `mut?` type"); }
+    if ((bits & flags::POLY) != 0) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_POLY_MUTABILITY,
+                            "An array literal's elements have a mutability of their own, so its "
+                            "type can't be `mut?`; write `mut` or leave it out");
+    }
     const usize len{len_ref ? TRY(array_length(*len_ref, src)) : items.size()};
     const auto  mut{(bits & flags::MUT) != 0 ? sema::types::mut::MUTABLE
                                              : sema::types::mut::CONSTANT};

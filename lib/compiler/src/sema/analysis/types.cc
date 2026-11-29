@@ -337,7 +337,6 @@ auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
     const auto  elem_ref{*rec.ref_field()};
     auto&       elem{*TRY(resolve_type(elem_ref, src))};
     const auto  bits{rec.u32_field()};
-    if ((bits & flags::POLY) != 0) { return comp_.unsupported(u_, src, "a `mut?` type"); }
     if (!len_ref) { return comp_.unsupported(u_, src, "an array type sized by its items"); }
     const auto len{TRY(array_length(*len_ref, src))};
     TRY(check_storable(elem, src));

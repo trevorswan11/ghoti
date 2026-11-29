@@ -102,7 +102,10 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
         packs_.emplace_back(std::move(elements));
         return operand{pack_ref{static_cast<u32>(packs_.size() - 1)}};
     }
-    if (fn_ && fn_->self_capture == index) { return function_ref{&*fn_}; }
+    if (fn_ && fn_->self_capture == index) {
+        if (fn_->self_generic) { return generic_ref{&*fn_->self_generic}; }
+        return function_ref{&*fn_};
+    }
     if (index >= captures_.size()) {
         return comp_.unsupported(u_, src_of(inst), "a capture of a runtime value");
     }

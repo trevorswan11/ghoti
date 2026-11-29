@@ -130,10 +130,8 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
         .fn         = declared,
     });
     if (!is_closure) {
-        if (decl.self_slot && generic) {
-            return unsupported(u, src, "a generic that names itself and captures nothing");
-        }
-
+        // A generic that names itself reads its name as the generic in each instance
+        if (const auto g{declared.as_opt<generic_ref>()}) { g->fn->self_capture = decl.self_slot; }
         if (const auto fn{declared.as_opt<function_ref>()}) {
             fn->fn->self_capture = decl.self_slot;
         }
@@ -173,14 +171,22 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     }
 
     auto& fn{*declared.as<function_ref>().fn};
-    if (fn.infers_return) { return unsupported(u, src, "a closure whose return type is inferred"); }
-
     auto& signature{*fn.type};
     auto& impl{with_environment(signature, env_type)};
     env_type.resolve<sema::types::closure_t>(captures, signature, impl);
     fn.type = &impl;
     fn.env.emplace(env);
     closure_bodies_.emplace(&env_type, &fn);
+
+    // An inferred return is the body's, so the body is analyzed now and the type rebuilt with it
+    if (fn.infers_return) {
+        TRY(infer_return(fn, u, src));
+        auto params{ctx_.pool.get_many_unsafe(fn.params.size())};
+        for (usize i{0}; i < fn.params.size(); ++i) { params[i] = fn.params[i]; }
+        auto& inferred{
+            ctx_.get_function(params, *fn.return_type, false, ast::calling_convention::C, false)};
+        env_type.resolve<sema::types::closure_t>(captures, inferred, *fn.type);
+    }
     return declared;
 }
 
@@ -614,9 +620,13 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
 
         const bool is_const{from && (mod().tag_of(*from) == tag::const_local ||
                                      (mod().tag_of(*from) == tag::param && index))};
-        const bool runtime{!is_const && !value.is<function_ref>() && !value.is<generic_ref>() &&
-                           !value.is<module_ref>() &&
-                           !(index && comp_.constants().is_type(*index))};
+        // A capturing generic's binding holds its environment, which is captured like a value
+        const auto generic{value.is<slot_value>() ? comp_.closure_generic(type_of(value))
+                                                  : stdx::none};
+        const bool holds_env{generic && generic->env};
+        const bool runtime{holds_env || (!is_const && !value.is<function_ref>() &&
+                                         !value.is<generic_ref>() && !value.is<module_ref>() &&
+                                         !(index && comp_.constants().is_type(*index)))};
         if (!runtime) {
             if (!index) { return comp_.unsupported(u_, src, "a capture of this value"); }
             fields.emplace_back(stdx::none);

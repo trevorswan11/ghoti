@@ -978,8 +978,12 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     }
 
     if (type_ref) {
-        auto& type{*TRY(resolve_type(*type_ref, src))};
-        yielded = TRY(coerce_to(yielded, type, init_src, {.what = use_site::kind::STORE}));
+        auto&      type{*TRY(resolve_type(*type_ref, src))};
+        const auto yield_ref{!body.empty() && mod().tag_of(body.back()) == tag::yield
+                                 ? stdx::option<ref>{mod().data_of(body.back()).un.operand}
+                                 : stdx::none};
+        yielded = TRY(
+            coerce_to(yielded, type, init_src, {.what = use_site::kind::STORE, .from = yield_ref}));
     }
 
     // A known vector in a runtime body is built where it is declared

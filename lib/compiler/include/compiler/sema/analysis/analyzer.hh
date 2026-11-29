@@ -324,6 +324,19 @@ class analyzer {
     };
 
   private:
+    // The object a `dyn` built at compile time keeps, none for any other value
+    [[nodiscard]] auto comptime_dyn_object(const operand& op) -> stdx::option<ip::index>;
+    // A compile-time `dyn`'s object and vtable as the runtime fat pointer
+    [[nodiscard]] auto runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
+        -> result<gir::value>;
+    // `{ data, vtable }` as a value of the `dyn` reference or pointer `target`
+    [[nodiscard]] auto fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
+        -> gir::value;
+    // A compile-time `[]mut` view of the array in compile-time memory a coerced read came from
+    [[nodiscard]] auto memory_array_slice(const operand&  op,
+                                          sema::type&     target,
+                                          const use_site& site,
+                                          const source&   src) -> result<stdx::option<operand>>;
     // Instructions
     [[nodiscard]] auto analyze_body(gsl::span<const inst_id> body) -> result<flow>;
     [[nodiscard]] auto tested_call(inst_id inst) -> result<operand>;

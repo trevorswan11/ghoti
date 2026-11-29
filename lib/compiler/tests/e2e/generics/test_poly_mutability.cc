@@ -164,4 +164,21 @@ TEST_CASE("a generic function's `mut?` result takes the call's mutability") {
                2);
 }
 
+TEST_CASE("A `mut?` array takes its mutability from the argument, like a `mut?` slice") {
+    CHECK(helpers::compile_and_run(R"(
+        const first = fn(a: &mut? [2]mut? i32): &mut? i32 { return &mut? a[0]; };
+        pub const main = fn(): i32 {
+            let mut x: [2]mut i32 = .{ 1, 2 };
+            let r = first(&mut x);
+            r = 9;
+            const y: [2]i32 = .{ 3, 4 };
+            return x[0] + first(&y);
+        };
+    )") == 12);
+    CHECK(helpers::raised("const g: [2]mut? i32 = .{ 1, 2 }; const h = g[0];",
+                          sema::error::ILLEGAL_POLY_MUTABILITY));
+    CHECK(helpers::raised("const f = fn(): void { const a = [2]mut? i32{ 1, 2 }; };",
+                          sema::error::ILLEGAL_POLY_MUTABILITY));
+}
+
 } // namespace ghoti::tests

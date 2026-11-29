@@ -738,11 +738,35 @@ auto analyzer::reject_runtime_to_comptime(const operand& op, sema::type& target,
                                     comp_.ctx().type_display_name(target)));
 }
 
+auto analyzer::memory_array_slice(const operand&  op,
+                                  sema::type&     target,
+                                  const use_site& site,
+                                  const source&   src) -> result<stdx::option<operand>> {
+    const auto slice{target.get_data().as_opt<sema::types::slice>()};
+    const auto inst{site.from ? as_inst(*site.from) : stdx::none};
+    if (!slice || target.is_constant() || !is_comptime() ||
+        type_of(op).get_kind() != sema::type_kind::ARRAY || !inst ||
+        mod().tag_of(*inst) != tag::load) {
+        return stdx::option<operand>{};
+    }
+
+    const auto held{TRY(resolve(mod().data_of(*inst).un.operand, src))};
+    const auto view{view_of(held)};
+    if (!view || !view->is_mutable || !sema::is_same_unqualified(*view->elem, slice->underlying)) {
+        return stdx::option<operand>{};
+    }
+
+    return stdx::option<operand>{operand{memory_slice(*view, 0, view->len)}};
+}
+
 auto analyzer::coerce_to(const operand&  op,
                          sema::type&     target,
                          const source&   src,
                          const use_site& site) -> result<operand> {
     TRY(reject_runtime_to_comptime(op, target, src));
+
+    // A `[]mut` of an array in compile-time memory views it there, so writes through it reach it
+    if (const auto viewed{TRY(memory_array_slice(op, target, site, src))}) { return *viewed; }
 
     // A runtime integer converted to another integer type folds when it is known at compile time
     if (const auto value{op.as_opt<gir::value>()};
@@ -986,6 +1010,15 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         }
 
         const auto& data{comp_.constants().value_at(*index).data};
+
+        // A compile-time `dyn` reaches runtime code as the fat pointer it stands for
+        if (const auto dyn{data.as_opt<ip::dyn_value>()};
+            dyn && (dyn->object || !dyn->data_symbol.empty())) {
+            TRY(require_runtime(src));
+            const ip::dyn_value copy{*dyn};
+            return runtime_dyn(copy, type_of(typed), src);
+        }
+
         if (data.is<ip::memory_value>()) {
             return comp_.unsupported(u_, src, "a compile-time address used at runtime");
         }

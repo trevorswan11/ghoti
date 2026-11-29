@@ -1103,6 +1103,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
 - A pack spreads into a method's or a type function's arguments: `s.add(xs...)`, `S.sum(xs...)`
 - An `and` / `or` whose right side returns or traps, as in `a or unreachable`, keeps the short-circuit result
+- A closure's return type can be `auto`, inferred from its first `return` like a function's
+- A local generic that captures nothing can call itself by name, and a recursion that ends on a compile-time argument, like `g(comptime x)` checking `x > 0`, no longer instantiates the arm it skips forever
+- A `move fn` can capture a local generic that captures values, copying its environment
+- A `dyn` made at compile time calls its impl's methods directly, and a module-level `const d: &dyn I = &s` works at runtime
+- An impl target can fix some of its constructor's arguments, as in `impl(T: type) I for Pair(T, i32)`, which covers only the instances whose fixed arguments match; two impls covering one instance are `DUPLICATE_IMPL`
+- `[n]mut? T` arrays work wherever `[]mut? T` slices do, as in `fn(a: &mut? [2]mut? i32): &mut? i32`
+- At compile time, a `[]mut` coercion of a `let mut` array views it, so writes through the slice reach the array
 - At compile time, a cast of an `undefined` value or lane gives an `undefined` result, `@boolFromInt` of a known address is `true`, `@backingInt` of a packed value is its bits, and `@constCast` / `@volatileCast` keep the value they're given
 - At compile time, `@memset` fills wider integer elements with the byte repeated, a pointer to an array indexes it, and an element pointer can be sliced
 - A test can be named by what it tests: `test Allocator.free "releases the terminator" { }`, or just `test Allocator.free { }` (#503)

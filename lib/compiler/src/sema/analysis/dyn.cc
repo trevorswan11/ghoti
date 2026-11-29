@@ -318,6 +318,28 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
     return interned_type(ctx.get_dyn(iface, bindings));
 }
 
+auto analyzer::comptime_dyn_object(const operand& op) -> stdx::option<ip::index> {
+    const auto known{comptime_value(op)};
+    if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
+    const auto dyn{comp_.constants().value_at(*known).data.as_opt<ip::dyn_value>()};
+    return dyn ? dyn->object : stdx::none;
+}
+
+auto analyzer::runtime_dyn(const ip::dyn_value& dyn, sema::type& type, const source& src)
+    -> result<gir::value> {
+    if (dyn.object) {
+        const auto built{TRY(coerce_to_dyn(operand{*dyn.object}, type, src))};
+        return as_runtime(*built, src);
+    }
+
+    // A global's `dyn` reads the global where it lives
+    auto&      ctx{comp_.ctx()};
+    auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
+                                          ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
+    const auto data{builder_.emit_global_addr(dyn.data_symbol, opaque_ptr, true)};
+    return fat_dyn(gir::value{data, opaque_ptr}, dyn.vtable_symbol, type);
+}
+
 auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
     const auto dyn{dyn_behind(target)};
@@ -337,38 +359,45 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
         const auto address{known
                                ? comp_.constants().value_at(*known).data.as_opt<ip::address_value>()
                                : stdx::none};
-        if (!address || !address->pointee.empty()) {
+        const bool memory{known && comp_.constants().value_at(*known).data.is<ip::memory_value>()};
+        if (!memory && !address) {
             return comp_.unsupported(u_, src, "a `dyn` value at compile time");
         }
 
-        std::string data_symbol{address->symbol};
+        // A value with no symbol of its own is kept whole, its calls dispatched to the impl
         const auto  vtable{TRY(comp_.vtable_for(**applied))};
-        return stdx::option<operand>{
-            comp_.constants().intern(ip::dyn_value{.data_symbol   = std::move(data_symbol),
-                                                   .vtable_symbol = std::string{vtable}},
-                                     target)};
+        const bool  symbolic{address && !address->symbol.empty()};
+        std::string data_symbol{symbolic ? address->symbol : std::string{}};
+        return stdx::option<operand>{comp_.constants().intern(
+            ip::dyn_value{.data_symbol   = std::move(data_symbol),
+                          .vtable_symbol = std::string{vtable},
+                          .object        = symbolic ? stdx::none : stdx::option<ip::index>{*known}},
+            target)};
     }
 
     const auto vtable{TRY(comp_.vtable_for(**applied))};
     TRY(require_runtime(src));
+    return stdx::option<operand>{operand{fat_dyn(TRY(as_runtime(op, src)), vtable, target)}};
+}
 
+auto analyzer::fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
+    -> gir::value {
     // `{ data, vtable }` is built in a slot typed by the bare `dyn`, then read out
+    auto&      dyn{*dyn_behind(target)};
     auto&      ctx{comp_.ctx()};
     auto&      opaque_ptr{ctx.get_pointer(sema::types::mut::CONSTANT,
                                           ctx.get_builtin_resolved_type(sema::type_kind::OPAQUE))};
-    const auto data{TRY(as_runtime(op, src))};
     const auto table{builder_.emit_global_addr(std::string{vtable}, opaque_ptr, true)};
-    const auto slot{builder_.emit_alloca(*dyn)};
+    const auto slot{builder_.emit_alloca(dyn)};
     const auto data_at{builder_.emit_get_element_ptr(
-        gir::value{slot, *dyn}, {usize_constant(DYN_DATA_FIELD)}, opaque_ptr)};
+        gir::value{slot, dyn}, {usize_constant(DYN_DATA_FIELD)}, opaque_ptr)};
     builder_.emit_store(gir::value{data_at, opaque_ptr}, gir::value{data.data, opaque_ptr})
         .is_initializer = true;
     const auto table_at{builder_.emit_get_element_ptr(
-        gir::value{slot, *dyn}, {usize_constant(DYN_VTABLE_FIELD)}, opaque_ptr)};
+        gir::value{slot, dyn}, {usize_constant(DYN_VTABLE_FIELD)}, opaque_ptr)};
     builder_.emit_store(gir::value{table_at, opaque_ptr}, gir::value{table, opaque_ptr})
         .is_initializer = true;
-    return stdx::option<operand>{
-        operand{gir::value{builder_.emit_load(gir::value{slot, *dyn}, target), target}}};
+    return gir::value{builder_.emit_load(gir::value{slot, dyn}, target), target};
 }
 
 auto analyzer::call_dyn(inst_id              call,
@@ -404,6 +433,21 @@ auto analyzer::call_dyn(inst_id              call,
             src,
             sema::error::SEALED_METHOD,
             fmt::format("`{}` is a sealed interface method and is not callable here", name));
+    }
+
+    // A `dyn` built at compile time keeps its object, so the call goes straight to the impl
+    if (const auto held{comptime_dyn_object(object)}) {
+        auto&      pool{comp_.constants()};
+        auto&      concrete{*sema::pointee_of(*pool.value_at(*held).type)};
+        const auto impls{TRY(comp_.impls_of(concrete))};
+        const auto applied{std::ranges::find_if(
+            impls, [&](const auto impl) { return impl->interface == iface_type; })};
+        if (applied == impls.end()) { UNREACHABLE("a compile-time `dyn` was built from its impl"); }
+        std::vector<operand> values;
+        values.emplace_back(*held);
+        for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
+        return stdx::option<operand>{
+            TRY(call_impl_method(**applied, name, std::move(values), src))};
     }
 
     // The method's parameter and return types come from the interface's own signature

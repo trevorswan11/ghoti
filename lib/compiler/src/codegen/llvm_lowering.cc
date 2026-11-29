@@ -1264,6 +1264,12 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
         if (const auto fn_symbol{g.init_value->literal_opt<std::string>(constants())}) {
             init = const_callable(*fn_symbol, g.init_value->type, g_type);
         }
+
+        // A `dyn` is a pair of symbols, built as a constant struct
+        if (const auto at{g.init_value->data.as_opt<ip::index>()};
+            at && !constants().is_type(*at) && constants().value_at(*at).data.is<ip::dyn_value>()) {
+            init = const_to_llvm(*at, g_type);
+        }
         auto* init_v{init ? nullptr : lower_value(*g.init_value, g.type)};
         if (init_v && llvm::isa<llvm::Constant>(init_v)) {
             init = llvm::cast<llvm::Constant>(init_v);

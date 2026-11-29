@@ -435,6 +435,10 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
 
     fn.comptime_env = g.comptime_env;
     fn.env_frame    = g.env_frame;
+    if (g.self_capture) {
+        fn.self_capture = g.self_capture;
+        fn.self_generic.emplace(g);
+    }
 
     // A local generic's instances take the environment its binding holds first
     if (g.env) {
@@ -904,7 +908,16 @@ auto analyzer::call_generic(generic_fn&              g,
                                         args.size()));
     }
 
-    auto  binding{TRY(bind_generic(g, args, src))};
+    auto binding{TRY(bind_generic(g, args, src))};
+
+    // An arm a known condition skips runs no call, so it makes no new instance, which a
+    // recursion ending on a compile-time argument would otherwise keep making
+    auto& returned{*binding.return_type};
+    if (untaken_ > 0 && returned.get_kind() != sema::type_kind::AUTO &&
+        !comp_.has_instance(binding.key)) {
+        return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
+    }
+
     auto& target{*TRY(comp_.instance_for(g, std::move(binding)))};
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined

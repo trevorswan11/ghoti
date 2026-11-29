@@ -463,4 +463,17 @@ TEST_CASE("Compile-time memory mistakes are errors") {
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("A compile-time `[]mut` coercion of a stored array writes the array") {
+    const auto run{helpers::analyze_accepted(R"(
+        const t = fn(): i32 {
+            let mut a: [2]mut i32 = .{ 1, 2 };
+            let s: []mut i32 = a;
+            s[1] = 7;
+            return a[1];
+        };
+        const written = t();
+    )")};
+    CHECK(run.int_value("written") == 7);
+}
+
 } // namespace ghoti::tests

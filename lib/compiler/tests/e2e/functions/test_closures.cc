@@ -531,4 +531,30 @@ TEST_CASE("Distinct closures sharing a signature each get their own generic inst
     )") == 11 + 40 + 5 + 5);
 }
 
+TEST_CASE("A closure's inferred return type is its first `return`'s") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut k: i32 = 2;
+            let f = fn(x: i32): auto {
+                k += 1;
+                if (x > 0) { return x * k; }
+                return 0;
+            };
+            return f(3) + f(1);
+        };
+    )") == 13);
+}
+
+TEST_CASE("A `move fn` copies the environment of a capturing generic it calls") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let k: i32 = 1;
+            const g = fn(x: auto): auto { return x + k; };
+            let h = move fn(): i32 { return g(2); };
+            let borrowed = fn(): i32 { return g(4); };
+            return h() * 10 + borrowed();
+        };
+    )") == 35);
+}
+
 } // namespace ghoti::tests
