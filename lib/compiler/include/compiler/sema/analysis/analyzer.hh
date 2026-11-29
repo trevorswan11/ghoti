@@ -392,7 +392,6 @@ class analyzer {
     auto bind_environment(const closure_env& env, const gir::value& self) -> void;
     // Whether a binding declared `declared` may name the function `fn` itself
     [[nodiscard]] auto names_function(const function_ref& fn, sema::type& declared) -> bool;
-    [[nodiscard]] auto builtin_fn_ctx(const source& src) -> result<operand>;
     // Runs `call` the way a `@call` modifier asks
     [[nodiscard]] auto with_modifier(stdx::option<ref>                       modifier,
                                      const source&                           src,
@@ -1865,8 +1864,6 @@ class analyzer {
     std::vector<stdx::option<operand>> env_values_;
     // The environment the next call of a local generic's instance takes first
     stdx::option<gir::value> call_env_;
-    // A closure body's own environment parameter
-    stdx::option<gir::value> env_self_;
     // The frame whose compile-time memory a compile-time closure's body may store to
     stdx::option<u32> env_frame_;
     // The call instruction being analyzed, and the function each call reached

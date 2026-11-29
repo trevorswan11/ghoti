@@ -189,10 +189,7 @@ auto analyzer::analyze_function() -> result<void> {
         }
     }
 
-    if (env_self) {
-        env_self_ = env_self;
-        bind_environment(*fn_->env, *env_self);
-    }
+    if (env_self) { bind_environment(*fn_->env, *env_self); }
 
     // Attribute arguments may read the comptime parameters bound above
     if (!fn_->attributes) {

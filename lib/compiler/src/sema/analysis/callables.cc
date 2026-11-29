@@ -90,13 +90,6 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     const bool  is_closure{!decl.env_captures.empty()};
     const bool  generic{is_generic(u, decl.func)};
     const auto& src{u.uir->src_of(decl.func)};
-    if (decl.self_slot && !generic && is_closure) {
-        return report(u,
-                      src,
-                      sema::error::ILLEGAL_RECURSIVE_CLOSURE,
-                      "A closure cannot call itself by name; use @fnCtx() instead");
-    }
-
     // A generic is named for its binding, which its instances' symbols start with
     const auto        id{local_count_++};
     const std::string symbol{generic      ? std::string{decl.name}
@@ -830,19 +823,6 @@ auto analyzer::names_function(const function_ref& fn, sema::type& declared) -> b
     auto& thin{*fn.fn->type};
     return &declared == &thin || (declared.get_data().is<sema::types::function>() &&
                                   &comp_.ctx().with_erasure(thin, true) == &declared);
-}
-
-auto analyzer::builtin_fn_ctx(const source& src) -> result<operand> {
-    if (!fn_) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_FN_CTX_USAGE,
-                            "@fnCtx() may only be used inside of a function");
-    }
-    if (!env_self_) { return function_ref{&*fn_}; }
-
-    // In a closure it is the closure itself, called through its own environment
-    return slot_value{.address = *env_self_, .type = fn_->env->type, .is_mutable = true};
 }
 
 auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const source& src)
