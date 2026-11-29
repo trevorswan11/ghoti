@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -16,7 +18,9 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
 #include "compiler/sema/astgen/internal.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/syntax/token_type.hh"
 
 namespace ghoti::sema::astgen {
 
