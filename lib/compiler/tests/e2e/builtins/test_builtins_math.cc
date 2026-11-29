@@ -97,4 +97,36 @@ TEST_CASE("math builtins still constant-fold") {
     )") == 8 + 36 + 1 + 3);
 }
 
+TEST_CASE("@byteSwap reverses the bytes of integers and integer vectors") {
+    // Folded and at runtime, odd byte counts and wide integers included
+    CHECK(helpers::compile_and_run(R"(
+        const folded = @byteSwap(@as(u32, 0x11223344));
+        pub const main = fn(): i32 {
+            let mut a: u32 = 0x11223344;
+            let mut b: i16 = -2;
+            let mut c: u24 = 0x123456;
+            let mut d: u8 = 0xab;
+            let mut e: u128 = 0x0102030405060708090a0b0c0d0e0f10;
+            let mut v: @Vector(2, u16) = .{ 0x1234, 0xabcd };
+            if (folded != 0x44332211 or @byteSwap(a) != 0x44332211) { return 1; }
+            if (@byteSwap(b) != @bitCast(i16, @as(u16, 0xfeff))) { return 2; }
+            if (@byteSwap(c) != 0x563412 or @byteSwap(@as(u24, 0x123456)) != 0x563412) { return 3; }
+            if (@byteSwap(d) != 0xab) { return 4; }
+            if (@byteSwap(e) != 0x100f0e0d0c0b0a090807060504030201) { return 5; }
+            let s = @byteSwap(v);
+            if (s[0] != 0x3412 or s[1] != 0xcdab) { return 6; }
+            if (@byteSwap(@byteSwap(a)) != a) { return 7; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("@byteSwap rejects operands without whole bytes") {
+    helpers::expect_compile_error(
+        "pub const main = fn(): i32 { let mut x: u12 = 1; _ = @byteSwap(x); return 0; };");
+    helpers::expect_compile_error("pub const main = fn(): i32 { _ = @byteSwap(1); return 0; };");
+    helpers::expect_compile_error(
+        "pub const main = fn(): i32 { let mut x: f32 = 1.0; _ = @byteSwap(x); return 0; };");
+}
+
 } // namespace ghoti::tests

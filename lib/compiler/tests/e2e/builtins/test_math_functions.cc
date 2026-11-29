@@ -44,6 +44,28 @@ TEST_CASE("math builtins fold at compile time, correctly rounded") {
             }
             if (@floor(-2.5) != -3.0 or @ceil(-2.5) != -2.0 or @floor(7.0) != 7.0) { return 6; }
             if (@cos(0.0) != 1.0 or @tan(0.0) != 0.0) { return 7; }
+            if (@trunc(-2.5) != -2.0 or @trunc(2.7) != 2.0 or @trunc(-0.5) != 0.0) { return 8; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("`@trunc` rounds toward zero at runtime, in scalars and vectors") {
+    CHECK(helpers::compile_and_run(R"(
+        let mut neg: f64 = -2.75;
+        let mut pos: f32 = 9.99f32;
+        let mut tiny: f64 = -0.25;
+        let mut huge: f64 = 1.0e300;
+        let mut v: @Vector(4, f32) = .{ -1.5f32, 1.5f32, -0.0f32, 3.0f32 };
+        pub const main = fn(): i32 {
+            if (@trunc(neg) != -2.0) { return 1; }
+            if (@trunc(pos) != 9.0f32) { return 2; }
+            // Toward zero keeps the sign, so `-0.25` becomes `-0.0`
+            let z = @trunc(tiny);
+            if (z != 0.0 or @bitCast(u64, z) != 0x8000000000000000u64) { return 3; }
+            if (@trunc(huge) != huge) { return 4; }
+            let t = @trunc(v);
+            if (t[0] != -1.0f32 or t[1] != 1.0f32 or t[3] != 3.0f32) { return 5; }
             return 0;
         };
     )") == 0);
@@ -102,6 +124,23 @@ TEST_CASE("math builtins reject integers, types, and results past the range") {
     CHECK(helpers::compile_and_run(R"(
         const pole: f64 = @log(0.0);
         pub const main = fn(): i32 { return if (pole < -1.0e308) 0 else 1; };
+    )") == 0);
+}
+
+TEST_CASE("a folded math result past its type's range is an infinity") {
+    // As the arithmetic operators and the runtime call give (#432)
+    CHECK(helpers::compile_and_run(R"(
+        const untyped = @exp(1.0e5);
+        const as_f64: f64 = untyped;
+        const typed = @exp(@as(f32, 100.0));
+        const product = @as(f64, 1e300) * 1e300;
+        pub const main = fn(): i32 {
+            if (@bitCast(u64, as_f64) != 0x7ff0000000000000u64) { return 1; }
+            if (@bitCast(u32, typed) != 0x7f800000u32) { return 2; }
+            if (@bitCast(u64, product) != 0x7ff0000000000000u64) { return 3; }
+            if (@exp2(@as(f64, -2000.0)) != 0.0) { return 4; }
+            return 0;
+        };
     )") == 0);
 }
 

@@ -173,6 +173,8 @@ auto int_builtins() -> std::vector<diff::expr_template> {
         if (type.kind == diff::scalar_kind::SIGNED) {
             templates.emplace_back(call("@abs", type, 1));
         }
+        // A byte swap needs whole bytes
+        if (type.bits % 8 == 0) { templates.emplace_back(call("@byteSwap", type, 1)); }
         for (const std::string_view builtin : {"@clz", "@ctz", "@popCount"}) {
             templates.emplace_back<diff::expr_template>({
                 .text     = fmt::format("{}({{0}})", builtin),
@@ -317,7 +319,8 @@ auto math_functions() -> std::vector<diff::expr_template> {
                                             "@log2",
                                             "@log10",
                                             "@floor",
-                                            "@ceil"}) {
+                                            "@ceil",
+                                            "@trunc"}) {
             if (awaits_456(name, type.name)) {
                 skipped.emplace_back(fmt::format("{} -> {}", name, type.name));
                 continue;

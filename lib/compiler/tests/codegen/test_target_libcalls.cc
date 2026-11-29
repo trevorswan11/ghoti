@@ -34,16 +34,16 @@ namespace {
 
 constexpr std::string_view exact_math{R"(
     export const quad = fn(a: f128, b: f128): f128 {
-        return @floor(a) + @ceil(b) + @sqrt(a) + a % b;
+        return @floor(a) + @ceil(b) + @trunc(a) + @sqrt(a) + a % b;
     };
     export const extended = fn(a: f80, b: f80): f80 {
-        return @floor(a) + @ceil(b) + @sqrt(a) + a % b;
+        return @floor(a) + @ceil(b) + @trunc(a) + @sqrt(a) + a % b;
     };
 )"};
 
 } // namespace
 
-TEST_CASE("f128 floor, ceil, sqrt and % call the f128 routines on every target") {
+TEST_CASE("f128 floor, ceil, trunc, sqrt and % call the f128 routines on every target") {
     const auto triple{GENERATE("x86_64-unknown-linux-gnu",
                                "x86_64-pc-windows-msvc",
                                "x86_64-apple-macos",
@@ -54,17 +54,19 @@ TEST_CASE("f128 floor, ceil, sqrt and % call the f128 routines on every target")
                                "wasm32-unknown-unknown")};
     // `floorl` and friends are `long double`'s, which is f128 on only some of these
     const auto asm_text{emit_for(exact_math, triple, codegen::opt_level::O2, true)};
-    for (const std::string_view name : {"floorf128", "ceilf128", "sqrtf128", "fmodf128"}) {
+    for (const std::string_view name :
+         {"floorf128", "ceilf128", "truncf128", "sqrtf128", "fmodf128"}) {
         INFO(name);
         CHECK(asm_text.contains(name));
     }
     CHECK_FALSE(asm_text.contains("sqrtl"));
 }
 
-TEST_CASE("f80 floor, ceil and % use their own names where long double is double") {
+TEST_CASE("f80 floor, ceil, trunc and % use their own names where long double is double") {
     const auto msvc{emit_for(exact_math, "x86_64-pc-windows-msvc", codegen::opt_level::O0, false)};
     CHECK(msvc.contains("call x86_fp80 @floorf64x("));
     CHECK(msvc.contains("call x86_fp80 @ceilf64x("));
+    CHECK(msvc.contains("call x86_fp80 @truncf64x("));
     CHECK(msvc.contains("call x86_fp80 @fmodf64x("));
     // x87's `fsqrt` needs no routine
     CHECK(msvc.contains("@llvm.sqrt.f80"));
