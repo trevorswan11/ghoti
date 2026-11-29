@@ -1128,6 +1128,8 @@ TEST_CASE("formatter round trip: control flow") {
     const other = 1;
 };)");
     round_trips(R"(const E = enum { a, b, test "inside an enum" { @expect(true); } };)");
+    round_trips("const f = fn(): void { i++; ++i; i--; --j; a[i++] = - -x; b = c ++ d; };");
+    CHECK(format_source("const v = - -x;") == "const v = - -x;\n");
 }
 
 TEST_CASE("formatter round trip: parameter packs") {
