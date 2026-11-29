@@ -1081,7 +1081,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed `GHOTI_STDLIB`, `GHOTI_START`, and `GHOTI_COMPILER_RT` being ignored when their value is quoted, as cmd.exe's `set VAR="..."` leaves it, which silently fell back to the `lib` next to the executable (#420)
     - Relative values are resolved against the working directory
 - Fixed: `ghoti fmt` refused to format a file with a raw name that is a word operator, like `@"and"`, or a `pub` member whose name needs the raw form, like `pub @"type": type` (#500)
-- Fixed: the LSP analyzed `.gh` files in hidden directories such as `.claude`'s worktrees, whose second copy of std reported false errors (#501)
+- Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 
 ## Language
 - **Breaking:** binary operator precedence follows C's more closely (#421)
