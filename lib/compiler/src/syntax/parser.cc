@@ -366,6 +366,18 @@ auto parser::get_current_precedence() const noexcept
         .value_or(std::pair{bind_precedence::LOWEST, stdx::none});
 }
 
+auto parser::plus_plus_ends_expression() -> bool {
+    if (!peek_token_is(token_type_t::PLUS_PLUS)) { return false; }
+    const transaction tx{*this};
+    advance(); // current == ++
+    return !get_prefix_fn_opt(peek_token_.type);
+}
+
+auto parser::peek_binding_precedence() -> bind_precedence {
+    if (plus_plus_ends_expression()) { return bind_precedence::GROUP_CALL_IDX; }
+    return get_peek_precedence().first;
+}
+
 auto parser::get_peek_precedence() const noexcept
     -> std::pair<bind_precedence, stdx::option<binding>> {
     return binding::try_get_from(peek_token_.type)
@@ -469,7 +481,7 @@ auto parser::parse_expression(bind_precedence precedence)
 
     // Each chained operator deepens the (left-leaning) tree the later passes recurse through
     usize chain_length{0};
-    while (!peek_token_is(token_type_t::SEMICOLON) && precedence < get_peek_precedence().first) {
+    while (!peek_token_is(token_type_t::SEMICOLON) && precedence < peek_binding_precedence()) {
         // In a pattern, `|` opens a capture and `:` a destructuring's type
         const bool ends_pattern{in_pattern_ && (peek_token_is(token_type_t::BW_OR) ||
                                                 peek_token_is(token_type_t::COLON))};
@@ -581,6 +593,8 @@ constexpr auto PREFIX_FNS = [] -> auto {
     fns[token_type_t::DO]               = ast::do_while_loop_expr::parse;
     fns[token_type_t::LOOP]             = ast::infinite_loop_expr::parse;
     fns[token_type_t::UNROLL]           = ast::parse_unrolled_loop;
+    fns[token_type_t::PLUS_PLUS]        = ast::step_expr::parse;
+    fns[token_type_t::MINUS_MINUS]      = ast::step_expr::parse;
 
     for (const auto tt : stdx::enum_range<token_type_t::INT_2, token_type_t::INT_16>()) {
         fns[tt] = ast::int_literal_expr::parse;
@@ -605,7 +619,8 @@ constexpr auto INFIX_FNS = [] -> auto {
     stdx::fixed::enum_map<token_type_t, parser::infix_fn> fns;
 
     fns[token_type_t::PLUS]                 = ast::binary_expr::parse;
-    fns[token_type_t::PLUS_PLUS]            = ast::binary_expr::parse;
+    fns[token_type_t::PLUS_PLUS]            = ast::step_expr::parse_plus_plus;
+    fns[token_type_t::MINUS_MINUS]          = ast::step_expr::parse_postfix;
     fns[token_type_t::PIPE_PIPE]            = ast::binary_expr::parse;
     fns[token_type_t::PLUS_PERCENT]         = ast::binary_expr::parse;
     fns[token_type_t::PLUS_PIPE]            = ast::binary_expr::parse;

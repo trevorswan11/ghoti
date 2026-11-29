@@ -945,6 +945,8 @@ class analyzer {
     [[nodiscard]] auto reading_binary(gsl::span<const inst_id> body, inst_id call) const
         -> stdx::option<inst_id>;
     [[nodiscard]] auto analyze_unary(inst_id inst, tag t) -> result<operand>;
+    // `++`/`--`'s value, which must be an integer
+    [[nodiscard]] auto analyze_int_only(inst_id inst) -> result<operand>;
     // A unary operator of an inferred cast, once the type it is used as is known
     [[nodiscard]] auto unary_as(inst_id inst, sema::type& target, const source& src)
         -> result<operand>;
@@ -1795,6 +1797,8 @@ class analyzer {
     bool only_types_{false};
     // A signature with a runtime parameter bound, whose `@TypeOf` operands run in a scratch body
     bool binds_runtime_{false};
+    // The rounded values each float match's arms have taken so far, innermost match last
+    std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
     // The values `capture` instructions read, and the type whose namespace holds the body
     std::vector<ip::index> captures_;
     // A closure body's captures read from its environment, by capture slot

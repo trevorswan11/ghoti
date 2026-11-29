@@ -144,6 +144,7 @@ enum class error : u8 {
     GENERIC_CLOSURE_CAPTURE,
     ILLEGAL_VECTOR_LANE_ADDRESS,
     ILLEGAL_EXTERN_VECTOR,
+    STEPPED_VARIABLE_REUSED,
 };
 
 using diagnostic  = diagnostic<error>;

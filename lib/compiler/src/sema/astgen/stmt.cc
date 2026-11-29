@@ -19,6 +19,24 @@
 namespace ghoti::sema::astgen {
 
 auto generator::stmt(ast::stmt_handle h) -> bool {
+    const step_scope scope{*this};
+    return stmt_inner(h);
+}
+
+auto generator::close_step_frame() -> void {
+    auto frame{std::move(step_frames_.back())};
+    step_frames_.pop_back();
+    for (const auto& [name, at] : frame.stepped) {
+        if (frame.uses[name] <= 1) { continue; }
+        report(at,
+               sema::error::STEPPED_VARIABLE_REUSED,
+               "'{}' is stepped here and also used elsewhere in the same expression, which has "
+               "no order to rely on; split it into separate statements",
+               name);
+    }
+}
+
+auto generator::stmt_inner(ast::stmt_handle h) -> bool {
     const ast::node_id id{h};
     using ast::node_kind;
     switch (id.get_kind()) {
@@ -299,6 +317,7 @@ namespace {
 
     switch (expr.get_kind()) {
     case ast::node_kind::ASSIGNMENT_EXPRESSION:
+    case ast::node_kind::STEP_EXPRESSION:
     case ast::node_kind::IF_EXPRESSION:
     case ast::node_kind::MATCH_EXPRESSION:
     case ast::node_kind::WHILE_LOOP_EXPRESSION:

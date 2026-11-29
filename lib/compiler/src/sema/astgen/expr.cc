@@ -256,6 +256,7 @@ auto generator::identifier(source src, source_location at, std::string_view name
     if (const auto hit{found.as_opt<lookup_hit>()}) {
         const auto& b{hit->found};
         note_name(src, b);
+        if (!step_frames_.empty()) { ++step_frames_.back().uses[name]; }
         switch (b.kind) {
         case binding_kind::DECL:
             if (u != use::VALUE && b.mutable_decl) {
@@ -1139,6 +1140,7 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
     std::vector<inst_id> cond;
     {
         const body_guard guard{*this, cond};
+        const step_scope clause{*this};
         yields(expr(node.condition), id);
     }
     const auto inst{begin_loop(id, true)};
@@ -1155,6 +1157,7 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
         }
         if (node.continuation) {
             const body_guard guard{*this, cont};
+            const step_scope clause{*this};
             DISCARD(expr(*node.continuation));
         }
         auto statements{block_in_current_scope(node.block)};
@@ -1260,6 +1263,23 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
         writer().str_field(label).u32_field(bits).refs_field(iterables).body_field(body).body_field(
             otherwise));
     return inst_ref(inst);
+}
+
+auto generator::lower_node(ast::node_id id, const ast::step_expr& node) -> ref {
+    const bool increment{node.is_increment(id.get_token_type())};
+    if (const auto ident{ast_.get_as_opt<ast::identifier_expr>(ast::node_id{node.operand})};
+        ident && !step_frames_.empty()) {
+        step_frames_.back().stepped.emplace_back(ident->name, location_of(id));
+    }
+    const auto target{place(node.operand, use::MUTATE, true)};
+    const auto current{target.is_place ? add_un(tag::load, target.value, 0, id) : target.value};
+    const auto old{add_un(tag::int_only, current, 0, id)};
+    data       d{};
+    d.int_value = 1;
+    const auto one{add(tag::int_value, d, id)};
+    const auto next{add_bin(increment ? tag::add : tag::sub, old, one, id)};
+    DISCARD(add_bin(tag::store, target.value, next, id));
+    return node.is_prefix ? next : old;
 }
 
 auto generator::lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref {

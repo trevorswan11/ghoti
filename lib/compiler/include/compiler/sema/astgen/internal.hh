@@ -213,6 +213,19 @@ class generator {
         generator& gen_;
     };
 
+    struct step_frame {
+        ankerl::unordered_dense::map<std::string_view, u32>       uses;
+        std::vector<std::pair<std::string_view, source_location>> stepped;
+    };
+
+    struct step_scope {
+        generator& gen;
+        explicit step_scope(generator& g) : gen{g} { gen.step_frames_.emplace_back(); }
+        ~step_scope() { gen.close_step_frame(); }
+        step_scope(const step_scope&)                    = delete;
+        auto operator=(const step_scope&) -> step_scope& = delete;
+    };
+
   private:
     // astgen.cc: modules, declarations, namespaces
     auto lower_roots() -> void;
@@ -320,6 +333,7 @@ class generator {
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::infinite_loop_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::for_loop_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref;
+    [[nodiscard]] auto lower_node(ast::node_id id, const ast::step_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::asm_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::cfg_value_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::function_expr& node) -> ref;
@@ -433,6 +447,11 @@ class generator {
     [[nodiscard]] auto import_location(ast::node_id id, const ast::import_stmt& import) const
         -> source_location;
 
+    // Reports a stepped variable its frame also used elsewhere, and drops the frame
+    auto close_step_frame() -> void;
+    // One statement, its expressions checked for stepped variables used twice
+    auto stmt_inner(ast::stmt_handle h) -> bool;
+
   private:
     const mod::module_t& mod_;
     const ast::AST&      ast_;
@@ -457,11 +476,13 @@ class generator {
     ankerl::unordered_dense::map<std::string, source_location> test_names_;
     // The declarations whose values are being lowered to qualify test names
     std::vector<std::string_view> decl_path_;
-    bool                          statement_arms_{
-        false};                // the next `if` or `match` is a statement, whose arms have no value
-    usize prunable_depth_{0};  // inside arms `comptime` may prune
-    bool  reading_len_{false}; // lowering the object of a `.len`
-    u32   param_reads_{0};     // reads of the current function's own parameters
+    // The names one statement or loop clause uses
+    std::vector<step_frame> step_frames_;
+    // the next `if` or `match` is a statement, whose arms have no value
+    bool  statement_arms_{false};
+    usize prunable_depth_{0};       // inside arms `comptime` may prune
+    bool  reading_len_{false};      // lowering the object of a `.len`
+    u32   param_reads_{0};          // reads of the current function's own parameters
     bool  deprecated_scope_{false}; // lowering a deprecated declaration or one inside it
     std::vector<name_use> names_;   // what each resolved name refers to, for the LSP
 };

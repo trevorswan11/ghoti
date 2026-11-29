@@ -342,6 +342,7 @@ namespace {
     case tag::neg:
     case tag::neg_wrap:
     case tag::pos:
+    case tag::int_only:
     case tag::bool_not:
     case tag::bit_not:   return std::vector{d.un.operand};
     case tag::let_value: {

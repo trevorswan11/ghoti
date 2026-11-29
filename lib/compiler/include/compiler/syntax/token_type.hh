@@ -35,6 +35,7 @@ enum class token_type_t : u8 {
     PLUS_PLUS,
     PIPE_PIPE,
     MINUS,
+    MINUS_MINUS,
     STAR,
     SLASH,
     PERCENT,

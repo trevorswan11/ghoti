@@ -1744,13 +1744,29 @@ auto formatter::visit(node_id, const comptime_expr& node) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id id, const unary_expr& node) -> syntax::doc_id {
-    return doc_manager_.concat(
-        {doc_manager_.text(operator_spelling(id.get_token_type())), format(node.rhs)});
+    // `- -x` keeps its space, since `--x` decrements; `-(-x)` stays as written in parens
+    const auto op{id.get_token_type()};
+    const auto rhs{ast::node_id{node.rhs}};
+    const auto rhs_op{rhs.get_token_type()};
+    const bool doubled{(op == syntax::token_type_t::MINUS || op == syntax::token_type_t::PLUS) &&
+                       (rhs.get_kind() == node_kind::UNARY_EXPRESSION ||
+                        rhs.get_kind() == node_kind::STEP_EXPRESSION) &&
+                       (rhs_op == op || rhs_op == syntax::token_type_t::MINUS_MINUS ||
+                        rhs_op == syntax::token_type_t::PLUS_PLUS)};
+    return doc_manager_.concat({doc_manager_.text(operator_spelling(op)),
+                                doubled ? doc_manager_.text(" ") : doc_manager_.nil(),
+                                format(node.rhs)});
 }
 
 auto formatter::visit(node_id id, const unwrap_expr& node) -> syntax::doc_id {
     return doc_manager_.concat(
         {format(node.operand), doc_manager_.text(operator_spelling(id.get_token_type()))});
+}
+
+auto formatter::visit(node_id id, const step_expr& node) -> syntax::doc_id {
+    const auto op{doc_manager_.text(operator_spelling(id.get_token_type()))};
+    if (node.is_prefix) { return doc_manager_.concat({op, format(node.operand)}); }
+    return doc_manager_.concat({format(node.operand), op});
 }
 
 auto formatter::visit(node_id, const implicit_access_expr& node) -> syntax::doc_id {

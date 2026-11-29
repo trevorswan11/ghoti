@@ -1108,6 +1108,21 @@ auto analyzer::fold_unary(tag t, const operand& value, sema::type& type) -> stdx
     return operand{intern_int(pool, out, type)};
 }
 
+auto analyzer::analyze_int_only(inst_id inst) -> result<operand> {
+    const auto& src{src_of(inst)};
+    const auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    auto&       type{type_of(value)};
+    if (type.is_poison()) { return stdx::err{stop::POISON}; }
+    if (!sema::is_integer(type.get_kind()) && type.get_kind() != sema::type_kind::COMPTIME_INT) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::OPERATOR_TYPE_MISMATCH,
+                            fmt::format("`++` and `--` work on integers only; found '{}'",
+                                        comp_.ctx().type_display_name(type)));
+    }
+    return value;
+}
+
 auto analyzer::analyze_unary(inst_id inst, tag t) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto  operand_value{TRY(resolve_value(d.un.operand, src_of(inst)))};

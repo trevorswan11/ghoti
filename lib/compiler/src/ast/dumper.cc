@@ -682,6 +682,17 @@ auto dumper::visit(node_id id, const unwrap_expr& node) -> void {
     dump(node.operand);
 }
 
+auto dumper::visit(node_id id, const step_expr& node) -> void {
+    PROFILE_FUNCTION();
+    fmt::println(out_,
+                 "StepExpression ({}, {})",
+                 magic_enum::enum_name(id.get_token_type()),
+                 node.is_prefix ? "prefix" : "postfix");
+    const indent::guard g{indent_, true};
+    fmt::print(out_, "{}Operand: ", indent_.current_branch());
+    dump(node.operand);
+}
+
 auto dumper::visit(node_id, const implicit_access_expr& implicit_access) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "ImplicitAccessExpression");

@@ -417,18 +417,13 @@ TEST_CASE("Illegal match arms with primitives") {
 }
 
 TEST_CASE("Illegal resolved builtin matcher type") {
-    SECTION("Floats") {
-        const auto expected_diag = [] -> sema::diagnostic {
-            return {
-                "Cannot match on floats due to precision; use an if statement with explicit "
-                "precision handling",
-                sema::error::TYPE_MISMATCH,
-                std::pair{0UZ, 11UZ},
-            };
-        };
-
-        helpers::expect_diagnostics("_ = match (2.3f32) { 3 => 5 };", expected_diag());
-        helpers::expect_diagnostics("_ = match (2.3) { 3 => 5 };", expected_diag());
+    SECTION("A float without a `_` arm") {
+        helpers::expect_diagnostics(
+            "_ = match (2.3f32) { 3 => 5 };",
+            sema::diagnostic{"A match on a float needs a `_` arm, since no set of values covers "
+                             "every float",
+                             sema::error::ILLEGAL_MATCH_PATTERN,
+                             std::pair{0UZ, 11UZ}});
     }
 
     SECTION("Empty types") {
@@ -507,7 +502,8 @@ TEST_CASE("Arm patterns may partly overlap, taking the first") {
 TEST_CASE("Illegal range match arms") {
     helpers::expect_diagnostics(
         "let mut b = true; _ = match (b) { 0..1 => 1, _ => 0 };",
-        sema::diagnostic{"Range patterns are only valid when matching on an integer or byte value",
+        sema::diagnostic{"Range patterns are only valid when matching on an integer, byte or float "
+                         "value",
                          sema::error::ILLEGAL_MATCH_PATTERN,
                          std::pair{0UZ, 34UZ}});
     helpers::expect_diagnostics(
