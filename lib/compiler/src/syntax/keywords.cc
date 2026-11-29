@@ -69,7 +69,6 @@ auto identifier_needs_raw(std::string_view name) noexcept -> bool {
     if (!token_type::is_valid_identifier_name(name)) { return true; }
     if (name == "_") { return true; }
     if (get_keyword_opt(name)) { return true; }
-    // `and` and `or` lex as operators, so a member spelled `@"and"` keeps its quotes too
     if (get_operator_opt(name)) { return true; }
     return token_type::is_int_type_lexeme(name);
 }
