@@ -1311,7 +1311,7 @@ auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
     // An address made from an integer is checked here, any other only once it runs
     if (const auto address{known ? comp_.constants().value_at(*known).data.as_opt<u64>()
                                  : stdx::none}) {
-        if (*address % alignment == 0) { return {}; }
+        if (*address % sema::to_bytes(alignment) == 0) { return {}; }
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
@@ -1327,10 +1327,11 @@ auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto address{gir::value{
         builder_.emit_cast(instruction_kind::INT_FROM_PTR, *ptr, usize_type), usize_type}};
-    const auto low{
-        gir::value{builder_.emit_binary(
-                       instruction_kind::AND, address, usize_constant(alignment - 1), usize_type),
-                   usize_type}};
+    const auto low{gir::value{builder_.emit_binary(instruction_kind::AND,
+                                                   address,
+                                                   usize_constant(sema::to_bytes(alignment) - 1),
+                                                   usize_type),
+                              usize_type}};
     const auto ok{gir::value{
         builder_.emit_binary(instruction_kind::EQ, low, usize_constant(0), bool_type), bool_type}};
     return guard(ok, "incorrect alignment", src);

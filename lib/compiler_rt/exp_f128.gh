@@ -159,7 +159,7 @@ const Proc1 = struct {
     pub inv_log_size: f128,
     pub log_size_hi: f128,
     pub neg_log_size_lo: f128,
-    pub base2: bool, // TODO(tcs) #446: Pass function here directly
+    pub poly: fn(r_hi: f128, r_lo: f128): f128,
 };
 
 const proc1 = fn(comptime p: Proc1, x: f128): f128 {
@@ -173,7 +173,7 @@ const proc1 = fn(comptime p: Proc1, x: f128): f128 {
     let r_hi = x - n * p.log_size_hi;
     let r_lo = n * p.neg_log_size_lo;
 
-    let pr = if comptime (p.base2) exp2_poly(r_hi, r_lo) else exp_poly(r_hi, r_lo);
+    let pr = p.poly(r_hi, r_lo);
 
     return exp_finalize(pr, j, m);
 };
@@ -209,7 +209,7 @@ pub const exp = fn(x: f128): f128 {
             .inv_log_size = 92.33248261689365807103517958412109,
             .log_size_hi = 1.0830424696249145459644251897780967e-2,
             .neg_log_size_lo = -3.0422579568449217993561868333332404e-33,
-            .base2 = false,
+            .poly = exp_poly,
         },
         x,
     );
@@ -246,7 +246,7 @@ pub const exp2 = fn(x: f128): f128 {
             .inv_log_size = 64.0,
             .log_size_hi = 1.5625e-2,
             .neg_log_size_lo = 0.0,
-            .base2 = true,
+            .poly = exp2_poly,
         },
         x,
     );

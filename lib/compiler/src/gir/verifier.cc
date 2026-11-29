@@ -220,14 +220,14 @@ class function_verifier {
         }
 
         // `order` is a postorder, so its reverse visits a segment's dominators first
-        rpo_index_.assign(count, NONE);
+        rpo_index_.assign(count, stdx::none);
         for (usize k{0}; k < order.size(); ++k) { rpo_index_[order[k]] = order.size() - 1 - k; }
         std::vector<std::vector<usize>> preds(count);
         for (const auto s : order) {
             for (const auto to : successors(s)) { preds[to].emplace_back(s); }
         }
 
-        idom_.assign(count, NONE);
+        idom_.assign(count, stdx::none);
         idom_[0] = 0;
         bool changed{true};
         while (changed) {
@@ -235,10 +235,10 @@ class function_verifier {
             for (auto it{order.rbegin()}; it != order.rend(); ++it) {
                 const auto s{*it};
                 if (s == 0) { continue; }
-                usize dom{NONE};
+                stdx::opt_size dom;
                 for (const auto p : preds[s]) {
-                    if (idom_[p] == NONE) { continue; }
-                    dom = dom == NONE ? p : intersect(p, dom);
+                    if (!idom_[p]) { continue; }
+                    dom = dom ? intersect(p, *dom) : p;
                 }
                 if (dom != idom_[s]) {
                     idom_[s] = dom;
@@ -250,17 +250,17 @@ class function_verifier {
 
     [[nodiscard]] auto intersect(usize a, usize b) const -> usize {
         while (a != b) {
-            while (rpo_index_[a] > rpo_index_[b]) { a = idom_[a]; }
-            while (rpo_index_[b] > rpo_index_[a]) { b = idom_[b]; }
+            while (*rpo_index_[a] > *rpo_index_[b]) { a = *idom_[a]; }
+            while (*rpo_index_[b] > *rpo_index_[a]) { b = *idom_[b]; }
         }
         return a;
     }
 
     [[nodiscard]] auto dominates(usize a, usize b) const -> bool {
-        if (idom_[b] == NONE) { return false; }
+        if (!idom_[b]) { return false; }
         while (b != a) {
             if (b == 0) { return false; }
-            b = idom_[b];
+            b = *idom_[b];
         }
         return true;
     }
@@ -420,8 +420,6 @@ class function_verifier {
     }
 
   private:
-    static constexpr usize NONE{static_cast<usize>(-1)};
-
     const module_t&                                       mod_;
     const function&                                       fn_;
     const ankerl::unordered_dense::set<std::string_view>& symbols_;
@@ -429,8 +427,9 @@ class function_verifier {
     std::vector<bool>                                     reachable_;
     ankerl::unordered_dense::set<usize>                   params_;
     ankerl::unordered_dense::map<local_id, definition>    defs_;
-    std::vector<usize>                                    rpo_index_;
-    std::vector<usize>                                    idom_;
+    // Unreached segments have neither
+    std::vector<stdx::opt_size> rpo_index_;
+    std::vector<stdx::opt_size> idom_;
 };
 
 } // namespace

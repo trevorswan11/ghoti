@@ -359,14 +359,14 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
         const auto& sl{data.as<sema::types::slice>()};
         return fmt::format("slice{}{}_{}{}",
                            sl.null_terminated ? "z" : "",
-                           sl.alignment ? fmt::format("a{}", sl.alignment) : "",
+                           sl.alignment ? fmt::format("a{}", *sl.alignment) : "",
                            mut_prefix(t),
                            mangle_type(sl.underlying));
     }
     case sema::type_kind::POINTER: {
         const auto& p{data.as<sema::types::pointer>()};
         return fmt::format("ptr_{}{}{}",
-                           p.alignment ? fmt::format("a{}_", p.alignment) : "",
+                           p.alignment ? fmt::format("a{}_", *p.alignment) : "",
                            mut_prefix(t),
                            mangle_type(p.underlying));
     }

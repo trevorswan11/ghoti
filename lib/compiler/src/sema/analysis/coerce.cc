@@ -520,18 +520,21 @@ auto analyzer::lowered_alignment(const operand& op,
                                  const source&  src) -> result<stdx::option<operand>> {
     // The pointee and alignment of a pointer or slice, and the same view at its own alignment
     auto&      ctx{comp_.ctx()};
-    const auto view{[&](sema::type& t) -> stdx::option<std::tuple<sema::type*, u32, sema::type*>> {
-        const auto mut{t.get_key().get_mut()};
-        if (const auto p{t.get_data().as_opt<sema::types::pointer>()}) {
-            return std::tuple{&p->underlying, p->alignment, &ctx.get_pointer(mut, p->underlying)};
-        }
-        if (const auto s{t.get_data().as_opt<sema::types::slice>()}) {
-            return std::tuple{&s->underlying,
-                              s->alignment,
-                              &ctx.get_slice(mut, s->null_terminated, s->underlying)};
-        }
-        return stdx::none;
-    }};
+    const auto view{
+        [&](sema::type& t)
+            -> stdx::option<std::tuple<sema::type*, stdx::option<sema::alignment>, sema::type*>> {
+            const auto mut{t.get_key().get_mut()};
+            if (const auto p{t.get_data().as_opt<sema::types::pointer>()}) {
+                return std::tuple{
+                    &p->underlying, p->alignment, &ctx.get_pointer(mut, p->underlying)};
+            }
+            if (const auto s{t.get_data().as_opt<sema::types::slice>()}) {
+                return std::tuple{&s->underlying,
+                                  s->alignment,
+                                  &ctx.get_slice(mut, s->null_terminated, s->underlying)};
+            }
+            return stdx::none;
+        }};
     const auto have{view(from)};
     const auto want{view(target)};
     if (!have || !want || from.get_kind() != target.get_kind()) { return stdx::none; }
@@ -554,13 +557,14 @@ auto analyzer::lowered_alignment(const operand& op,
     return stdx::option<operand>{operand{gir::value{runtime.data, target}}};
 }
 
-auto analyzer::effective_alignment(sema::type& pointee, u32 alignment, const source& src)
-    -> result<usize> {
-    // An alignment of 0 is the pointee's own, which only a sized pointee has
-    if (alignment != 0) { return usize{alignment}; }
+auto analyzer::effective_alignment(sema::type&                   pointee,
+                                   stdx::option<sema::alignment> alignment,
+                                   const source&                 src) -> result<sema::alignment> {
+    // Without one it is the pointee's own, which only a sized pointee has
+    if (alignment) { return *alignment; }
     TRY(layout_ready(pointee, src));
-    return gir::align_of(pointee,
-                         codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str));
+    return sema::make_alignment(
+        gir::align_of(pointee, codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)));
 }
 
 auto analyzer::array_as_slice(const gir::value& address, sema::type& from, sema::type& target)

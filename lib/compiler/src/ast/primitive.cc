@@ -78,9 +78,9 @@ namespace {
 }
 
 struct int_suffix {
-    u16  width{0};
-    bool is_signed{false};
-    bool is_size{false};
+    stdx::option<u16> width{};
+    bool              is_signed{false};
+    bool              is_size{false};
 };
 
 [[nodiscard]] auto classify_int_suffix(std::string_view suffix) noexcept
@@ -210,7 +210,7 @@ auto int_literal_expr::parse(syntax::parser& parser)
         return parser.add_expr<int_literal_expr>(start_token,
                                                  int_literal_expr{
                                                      .value     = value,
-                                                     .width     = 0,
+                                                     .width     = stdx::none,
                                                      .is_signed = false,
                                                      .is_size   = false,
                                                      .base      = syntax::numeric_base::DECIMAL,
@@ -273,8 +273,8 @@ auto float_literal_expr::parse(syntax::parser& parser)
     const auto suffix_search{hex ? slice.find_first_of("pP") : 0};
 
     // Trailing `f<width>` suffix, if any.
-    std::string_view mantissa{slice};
-    u8               width{0};
+    std::string_view           mantissa{slice};
+    stdx::option<float_format> format;
     if (const auto pos{slice.find_last_of("fF")}; pos != std::string_view::npos &&
                                                   suffix_search != std::string_view::npos &&
                                                   pos > suffix_search) {
@@ -291,7 +291,15 @@ auto float_literal_expr::parse(syntax::parser& parser)
                                    syntax::error::FLOAT_OVERFLOW,
                                    start_token);
         }
-        width    = static_cast<u8>(parse_width(ws));
+        format = [&] {
+            switch (parse_width(ws)) {
+            case 16: return float_format::HALF;
+            case 32: return float_format::SINGLE;
+            case 64: return float_format::DOUBLE;
+            case 80: return float_format::X87;
+            default: return float_format::QUAD;
+            }
+        }();
         mantissa = stdx::string::substr(slice, 0, pos);
     }
 
@@ -308,7 +316,7 @@ auto float_literal_expr::parse(syntax::parser& parser)
     return parser.add_expr<float_literal_expr>(start_token,
                                                float_literal_expr{
                                                    .value    = parsed.value,
-                                                   .width    = width,
+                                                   .suffix   = format,
                                                    .spelling = slice,
                                                    .mantissa = mantissa,
                                                });

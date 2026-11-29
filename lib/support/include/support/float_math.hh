@@ -31,8 +31,8 @@ constexpr u32 MAX_MATH_WORKING_BITS{1U << 15};
 
 struct math_result {
     f128 value;
-    // The precision the result was decided at; zero when no approximation was needed
-    u32 working_bits{0};
+    // The precision an approximation decided the result at
+    stdx::option<u32> working_bits{};
     // A finite input whose finite result is past the format's range
     bool overflowed{false};
 };

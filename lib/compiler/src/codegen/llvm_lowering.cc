@@ -197,7 +197,9 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
         llvm_fn.addFnAttr("ghoti-target-features",
                           fmt::format("{}", fmt::join(attributes.target_features, ",")));
     }
-    if (attributes.alignment) { llvm_fn.setAlignment(llvm::Align{*attributes.alignment}); }
+    if (attributes.alignment) {
+        llvm_fn.setAlignment(llvm::Align{sema::to_bytes(*attributes.alignment)});
+    }
     if (!attributes.inlining) { return; }
     switch (*attributes.inlining) {
     case ast::inline_mode::ALWAYS:  llvm_fn.addFnAttr(llvm::Attribute::AlwaysInline); break;
@@ -1232,11 +1234,9 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
         gvar->setThreadLocalMode(is_executable_ ? llvm::GlobalValue::LocalExecTLSModel
                                                 : llvm::GlobalValue::GeneralDynamicTLSModel);
     }
-    const auto wanted_alignment{
-        std::max(g.alignment.value_or(0), types_.explicit_alignment_of(g.type).value_or(0))};
-    if (wanted_alignment > 0) {
+    if (const auto wanted{sema::stricter(g.alignment, types_.explicit_alignment_of(g.type))}) {
         const auto natural{llvm_module_->getDataLayout().getPrefTypeAlign(g_type)};
-        gvar->setAlignment(std::max(natural, llvm::Align{wanted_alignment}));
+        gvar->setAlignment(std::max(natural, llvm::Align{sema::to_bytes(*wanted)}));
     }
     apply_visibility(*gvar, g.visibility);
     globals_[g.name] = gvar;
@@ -1704,9 +1704,10 @@ auto llvm_lowering::emit_alloca(const gir::instruction& inst) -> llvm::Value* {
     auto&             entry{builder_.GetInsertBlock()->getParent()->getEntryBlock()};
     llvm::IRBuilder<> entry_builder{&entry, entry.getFirstInsertionPt()};
     auto*             slot{entry_builder.CreateAlloca(elem_ty, nullptr, "slot")};
-    const auto        wanted{
-        std::max(inst.alignment.value_or(0), types_.explicit_alignment_of(*inst.type).value_or(0))};
-    if (wanted > slot->getAlign().value()) { slot->setAlignment(llvm::Align{wanted}); }
+    const auto wanted{sema::stricter(inst.alignment, types_.explicit_alignment_of(*inst.type))};
+    if (wanted && sema::to_bytes(*wanted) > slot->getAlign().value()) {
+        slot->setAlignment(llvm::Align{sema::to_bytes(*wanted)});
+    }
     if (inst.result) { set_local(*inst.result, slot); }
     return slot;
 }
@@ -1733,7 +1734,7 @@ auto llvm_lowering::emit_load(const gir::instruction& inst) -> llvm::Value* {
     }
 
     auto* loaded{builder_.CreateLoad(elem_ty, ptr, inst.is_volatile(), "loadtmp")};
-    if (inst.align != 0) { loaded->setAlignment(llvm::Align{inst.align}); }
+    if (inst.align) { loaded->setAlignment(llvm::Align{sema::to_bytes(*inst.align)}); }
     if (inst.result) { set_local(*inst.result, loaded); }
     return loaded;
 }
@@ -1751,7 +1752,7 @@ auto llvm_lowering::emit_store(const gir::instruction& inst) -> void {
         return;
     }
     auto* stored{builder_.CreateStore(val, dest_ptr, inst.is_volatile())};
-    if (inst.align != 0) { stored->setAlignment(llvm::Align{inst.align}); }
+    if (inst.align) { stored->setAlignment(llvm::Align{sema::to_bytes(*inst.align)}); }
 }
 
 auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::Value* {

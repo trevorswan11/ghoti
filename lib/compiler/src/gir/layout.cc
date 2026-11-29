@@ -72,7 +72,8 @@ auto struct_field_align(const sema::types::struct_t& st,
                         usize                        idx,
                         const codegen::type_layout&  layout) -> usize {
     const auto natural{align_of(*st.fields[idx], layout)};
-    return std::max(natural, static_cast<usize>(st.explicit_field_alignment(idx)));
+    return std::max(natural,
+                    static_cast<usize>(sema::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
 auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usize {

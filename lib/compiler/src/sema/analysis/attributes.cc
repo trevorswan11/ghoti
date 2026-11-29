@@ -97,14 +97,14 @@ auto analyzer::attribute_variant(const attribute_item& item, ref arg, std::strin
     return stdx::none;
 }
 
-auto analyzer::attribute_alignment(const attribute_item& item) -> stdx::option<u64> {
+auto analyzer::attribute_alignment(const attribute_item& item) -> stdx::option<sema::alignment> {
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
     const auto  index{attribute_value(item.args.front(), stdx::none, src)};
     const auto  exact{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
     const auto  small{exact ? exact->to_i128() : stdx::none};
     if (small && *small > 0 && (*small & (*small - 1)) == 0 &&
         *small <= std::numeric_limits<u32>::max()) {
-        return static_cast<u64>(*small);
+        return sema::make_alignment(static_cast<u64>(*small));
     }
 
     DISCARD(comp_.report(u_,

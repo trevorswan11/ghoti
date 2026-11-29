@@ -41,10 +41,10 @@ struct nominal {
 
 // One field of a struct or union a builtin builds
 struct synthetic_field {
-    std::string                name;
-    gsl::not_null<sema::type*> type;
-    u64                        alignment{0};
-    bool                       is_public{true};
+    std::string                   name;
+    gsl::not_null<sema::type*>    type;
+    stdx::option<sema::alignment> alignment{};
+    bool                          is_public{true};
     // The value a `@Struct` descriptor's `default_value` points at
     stdx::option<ip::index> default_value{};
 };

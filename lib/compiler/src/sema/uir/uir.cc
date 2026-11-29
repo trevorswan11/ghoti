@@ -104,7 +104,7 @@ constexpr std::array IMPL_BOUND_ITEMS{field{U32, "param"}, field{REFS, "interfac
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
 constexpr std::array FLOAT_LIT{field{WORDS, "bits"}, field{U32, "width"}};
-constexpr std::array BOOL_OP{field{REF, "lhs"}, field{BODY, "rhs"}, field{U32, "lhs_start"}};
+constexpr std::array BOOL_OP{field{REF, "lhs"}, field{BODY, "rhs"}, field{INST, "lhs_start"}};
 constexpr std::array INT_TYPE{field{U32, "bits"}, field{U32, "flags", {}, SIGNED_FLAGS}};
 constexpr std::array ELEM_TYPE{field{REF, "elem"}, field{U32, "flags", {}, PTR_FLAGS}};
 constexpr std::array ALIGNED_ELEM_TYPE{
@@ -173,7 +173,7 @@ constexpr std::array FIELD_CALL{field{REF, "object"},
                                 field{REF, "modifier"},
                                 field{REFS, "args"},
                                 field{WORDS, "pack_mask"},
-                                field{U32, "args_start"}};
+                                field{INST, "args_start"}};
 constexpr std::array BUILTIN{field{U32, "builtin", {}, {}, describe_builtin}, field{REFS, "args"}};
 constexpr std::array TYPE_OF{field{LIST, "operands", OPERAND_BODY_ITEMS}};
 constexpr std::array ASM{field{STR, "template"},
@@ -239,7 +239,8 @@ constexpr u32 ABSENT_INDEX{~u32{0}};
         case REF:
         case U32:
         case DECL:
-        case INDEX: at += 1; break;
+        case INDEX:
+        case INST:  at += 1; break;
         case STR:   at += 2; break;
         case BODY:
         case REFS:

@@ -87,8 +87,8 @@ struct value_plan {
     std::vector<llvm::Type*> parts;
     // Where each part sits in the original, when that is not the parts laid out in order
     std::vector<u64> offsets;
-    u64              stack_align{0}; // an HFA's stack slot alignment, if any
-    u64              byval_align{0}; // a `byval` copy's alignment, when not the default
+    llvm::MaybeAlign stack_align{}; // an HFA's stack slot alignment, if any
+    llvm::MaybeAlign byval_align{}; // a `byval` copy's alignment, when not the default
 };
 
 struct signature_plan {
@@ -410,7 +410,7 @@ class classifier {
     // A stack copy aligned to at least an eightbyte
     [[nodiscard]] auto sysv_byval(llvm::Type* ty) const -> value_plan {
         auto plan{memory(ty, pass_kind::BYVAL)};
-        plan.byval_align = std::max<u64>(abi_align(ty), 8);
+        plan.byval_align = llvm::Align{std::max<u64>(abi_align(ty), 8)};
         return plan;
     }
 
@@ -687,7 +687,7 @@ class classifier {
         if (const auto hfa{homogeneous_member(ty, false)}) {
             auto plan{coerced(ty, {llvm::ArrayType::get(hfa->base, hfa->members)})};
             // Linux keeps an HFA's stack slot at 8 bytes, or 16 for a 16-byte aligned one
-            if (!darwin) { plan.stack_align = abi_align(ty) >= 16 ? 16 : 8; }
+            if (!darwin) { plan.stack_align = llvm::Align{abi_align(ty) >= 16 ? 16U : 8U}; }
             return plan;
         }
         const auto size{alloc_size(ty)};
@@ -720,7 +720,7 @@ class classifier {
             return plan;
         }
         auto plan{memory(ty, pass_kind::BYVAL)};
-        plan.byval_align = 4;
+        plan.byval_align = llvm::Align{4};
         return plan;
     }
 
@@ -799,7 +799,7 @@ class classifier {
         const auto align{abi_align(ty)};
         if (size > 64) {
             auto plan{memory(ty, pass_kind::BYVAL)};
-            plan.byval_align = std::clamp<u64>(align, 4, 8);
+            plan.byval_align = llvm::Align{std::clamp<u64>(align, 4, 8)};
             return plan;
         }
         const u64 word{align <= 4 ? 4U : 8U};
@@ -810,7 +810,7 @@ class classifier {
     [[nodiscard]] auto arm_hfa_param(llvm::Type* ty, const hfa_shape& hfa) const -> value_plan {
         if (abi_align(ty) <= abi_align(hfa.base) || abi_align(ty) < 8) { return direct(ty); }
         auto plan{coerced(ty, {ty})};
-        plan.stack_align = 8;
+        plan.stack_align = llvm::Align{8};
         return plan;
     }
 
@@ -1102,10 +1102,10 @@ class abi_rewriter {
         llvm::AttrBuilder attrs{context_};
         if (plan.kind == pass_kind::BYVAL) {
             attrs.addByValAttr(plan.original);
-            attrs.addAlignmentAttr(plan.byval_align > 0 ? llvm::Align{plan.byval_align}
-                                                        : memory_align(plan.original));
+            attrs.addAlignmentAttr(plan.byval_align ? *plan.byval_align
+                                                    : memory_align(plan.original));
         }
-        if (plan.stack_align > 0) { attrs.addStackAlignmentAttr(llvm::Align{plan.stack_align}); }
+        if (plan.stack_align) { attrs.addStackAlignmentAttr(*plan.stack_align); }
         return llvm::AttributeSet::get(context_, attrs);
     }
 
@@ -1164,9 +1164,7 @@ class abi_rewriter {
                 auto* pointer{new_fn.getArg(next++)};
                 pointer->takeName(&old_arg);
                 copier_.redirect_indirect_param(old_arg, *pointer, param.original);
-                if (param.byval_align > 0) {
-                    clamp_reads(*pointer, llvm::Align{param.byval_align});
-                }
+                if (param.byval_align) { clamp_reads(*pointer, *param.byval_align); }
                 break;
             }
             }

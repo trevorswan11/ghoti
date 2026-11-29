@@ -64,7 +64,7 @@ TEST_CASE("compile-time math matches the mpmath oracle in every format") {
         const auto input{quad(vector.input_high, vector.input_low)};
         const auto expected{quad(vector.expected_high, vector.expected_low)};
         const auto result{evaluate_traced(vector.function, input, vector.format)};
-        most_working_bits = std::max(most_working_bits, result.working_bits);
+        most_working_bits = std::max(most_working_bits, result.working_bits.value_or(0));
         if (same_bits(result.value, expected)) { continue; }
         ++mismatches;
         if (first_mismatches.size() < 10) {
@@ -144,19 +144,19 @@ TEST_CASE("compile-time math returns exact results without approximating") {
             const auto power{evaluate(F::EXP2, f128::from_int(k), format)};
             const auto back{evaluate_traced(F::LOG2, power, format)};
             CHECK(same_bits(back.value, f128::from_int(k)));
-            CHECK(back.working_bits == 0);
+            CHECK_FALSE(back.working_bits);
         }
         auto power_of_ten{f128::from_int(1)};
         for (i64 k{0}; k <= 4; ++k) {
             const auto log{evaluate_traced(F::LOG10, power_of_ten, format)};
             CHECK(same_bits(log.value, f128::from_int(k)));
-            CHECK(log.working_bits == 0);
+            CHECK_FALSE(log.working_bits);
             power_of_ten = power_of_ten * f128::from_int(10);
         }
     }
     // The largest power of ten a quad holds exactly
     CHECK(same_bits(evaluate(F::LOG10, parsed("1e48")), f128::from_int(48)));
-    CHECK(evaluate_traced(F::LOG10, parsed("1e49"), M::QUAD).working_bits != 0);
+    CHECK(evaluate_traced(F::LOG10, parsed("1e49"), M::QUAD).working_bits);
 
     CHECK(same_bits(evaluate(F::SQRT, f128::from_int(144)), f128::from_int(12)));
     CHECK(same_bits(evaluate(F::SQRT, parsed("0.25")), parsed("0.5")));
@@ -200,7 +200,7 @@ TEST_CASE("compile-time math settles arguments at the edge of the exponent range
     for (const auto function : {F::SIN, F::COS, F::TAN}) {
         const auto result{evaluate_traced(function, largest, M::QUAD)};
         CHECK(result.value.is_finite());
-        CHECK(result.working_bits <= MAX_MATH_WORKING_BITS / 8);
+        CHECK(result.working_bits.value_or(0) <= MAX_MATH_WORKING_BITS / 8);
     }
     // sin^2 + cos^2 of a huge argument is one to within rounding
     const auto sine{evaluate(F::SIN, largest)};

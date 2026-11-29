@@ -127,7 +127,7 @@ struct context {
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_pointer(types::mut::mutability_modifiers mutability,
                                    type&                            underlying,
-                                   u32                              alignment = 0) -> type&;
+                                   stdx::option<alignment>          align = stdx::none) -> type&;
 
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_reference(types::mut::mutability_modifiers mutability, type& underlying)
@@ -169,7 +169,7 @@ struct context {
     [[nodiscard]] auto get_slice(types::mut::mutability_modifiers mutability,
                                  bool                             null_terminated,
                                  type&                            underlying,
-                                 u32                              alignment = 0) -> type&;
+                                 stdx::option<alignment>          align = stdx::none) -> type&;
 
     // The unsized `dyn I` view with `assoc_bindings` in interface order; calls resolve_if
     [[nodiscard]] auto get_dyn(type& interface, type_span assoc_bindings) -> type&;

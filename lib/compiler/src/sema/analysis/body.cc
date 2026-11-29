@@ -290,10 +290,8 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             auto rec{record(inst)};
             rec.skip_ref().skip_str().skip_u32().skip_ref().skip_refs();
             DISCARD(rec.words_field());
-            const auto start{rec.u32_field()};
-            const auto first{static_cast<inst_id>(start - 1)};
-            if (start != 0 && std::ranges::contains(body, first)) {
-                dyn_receivers_.insert_or_assign(first, inst);
+            if (const auto first{rec.inst_field()}; first && std::ranges::contains(body, *first)) {
+                dyn_receivers_.insert_or_assign(*first, inst);
             }
         }
     }

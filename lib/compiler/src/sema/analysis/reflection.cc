@@ -101,16 +101,17 @@ auto analyzer::type_info(sema::type&                                    type,
         };
         return info_union("int", TRY(info_struct("IntInfo", fields, src)), src);
     }};
-    const auto pointer_info{
-        [&](std::string_view tag, sema::type& child, u32 alignment) -> result<ip::index> {
-            const std::array fields{
-                info_field{"child", interned_type(child)},
-                info_field{"is_mut", info_bool(!type.is_constant())},
-                info_field{"is_volatile", info_bool(type.is_volatile())},
-                info_field{"alignment", info_int(alignment, usize_type)},
-            };
-            return info_union(tag, TRY(info_struct("PointerInfo", fields, src)), src);
-        }};
+    const auto pointer_info{[&](std::string_view              tag,
+                                sema::type&                   child,
+                                stdx::option<sema::alignment> alignment) -> result<ip::index> {
+        const std::array fields{
+            info_field{"child", interned_type(child)},
+            info_field{"is_mut", info_bool(!type.is_constant())},
+            info_field{"is_volatile", info_bool(type.is_volatile())},
+            info_field{"alignment", info_int(sema::to_bytes_or_zero(alignment), usize_type)},
+        };
+        return info_union(tag, TRY(info_struct("PointerInfo", fields, src)), src);
+    }};
 
     switch (type.get_kind()) {
     case sema::type_kind::INT:
@@ -140,7 +141,7 @@ auto analyzer::type_info(sema::type&                                    type,
     }
     case sema::type_kind::REFERENCE:
         return pointer_info(
-            "reference", type.get_data().as<sema::types::reference>().underlying, 0);
+            "reference", type.get_data().as<sema::types::reference>().underlying, stdx::none);
     case sema::type_kind::SLICE: {
         const auto&      slice{type.get_data().as<sema::types::slice>()};
         const std::array fields{
@@ -148,7 +149,7 @@ auto analyzer::type_info(sema::type&                                    type,
             info_field{"sentinel", info_bool(slice.null_terminated)},
             info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
-            info_field{"alignment", info_int(slice.alignment, usize_type)},
+            info_field{"alignment", info_int(sema::to_bytes_or_zero(slice.alignment), usize_type)},
         };
         return info_union("slice", TRY(info_struct("SliceInfo", fields, src)), src);
     }
@@ -209,8 +210,9 @@ auto analyzer::function_info(sema::type&                                    type
         info_field{"no_builtins", info_bool(attrs.no_builtins)},
         info_field{"discardable", info_bool(attrs.discardable)},
         info_field{"cold", info_bool(attrs.cold)},
-        info_field{"alignment",
-                   info_int(attrs.alignment.value_or(0), builtin(sema::type_kind::USIZE))},
+        info_field{
+            "alignment",
+            info_int(sema::to_bytes_or_zero(attrs.alignment), builtin(sema::type_kind::USIZE))},
         info_field{"visibility",
                    TRY(info_variant("Visibility", ast::symbol_visibility_name(visibility), src))},
     };
@@ -265,7 +267,8 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
                                                    opaque_ptr)
                                      : pool.intern(ip::nullptr_value{}, opaque_ptr)},
             info_field{"alignment",
-                       info_int(st.explicit_field_alignment(i), builtin(sema::type_kind::USIZE))},
+                       info_int(sema::to_bytes_or_zero(st.explicit_field_alignment(i)),
+                                builtin(sema::type_kind::USIZE))},
             info_field{"is_pub", info_bool(st.is_field_public(i))},
         };
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));

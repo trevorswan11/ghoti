@@ -54,12 +54,13 @@ constexpr u64 ALIGNMENT_MARKER{0x414c49474e00000};
 
 auto context::get_pointer(types::mut::mutability_modifiers mutability,
                           type&                            underlying,
-                          u32                              alignment) -> type& {
+                          stdx::option<alignment>          align) -> type& {
     auto& type{
-        alignment == 0
-            ? *pool[{type_kind::POINTER, mutability, underlying}]
-            : *pool[{type_kind::POINTER, mutability, underlying, ALIGNMENT_MARKER + alignment}]};
-    type.resolve_if<types::pointer>(underlying, alignment);
+        align
+            ? *pool[{
+                  type_kind::POINTER, mutability, underlying, ALIGNMENT_MARKER + to_bytes(*align)}]
+            : *pool[{type_kind::POINTER, mutability, underlying}]};
+    type.resolve_if<types::pointer>(underlying, align);
     return type;
 }
 
@@ -142,14 +143,14 @@ auto context::with_lane(const type& t, type& lane) -> type& {
 auto context::get_slice(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
                         type&                            underlying,
-                        u32                              alignment) -> type& {
-    auto& type{alignment == 0 ? *pool[{type_kind::SLICE, mutability, null_terminated, underlying}]
-                              : *pool[{type_kind::SLICE,
-                                       mutability,
-                                       null_terminated,
-                                       underlying,
-                                       ALIGNMENT_MARKER + alignment}]};
-    type.resolve_if<types::slice>(underlying, null_terminated, alignment);
+                        stdx::option<alignment>          align) -> type& {
+    auto& type{align ? *pool[{type_kind::SLICE,
+                              mutability,
+                              null_terminated,
+                              underlying,
+                              ALIGNMENT_MARKER + to_bytes(*align)}]
+                     : *pool[{type_kind::SLICE, mutability, null_terminated, underlying}]};
+    type.resolve_if<types::slice>(underlying, null_terminated, align);
     return type;
 }
 

@@ -223,13 +223,16 @@ auto formatter::consume_trailing_comment(usize line) -> syntax::doc_id {
     return doc_manager_.nil();
 }
 
-auto formatter::consume_dangling_comments(usize brace_line, usize brace_col) -> syntax::doc_id {
+auto formatter::consume_dangling_comments(usize brace_line, stdx::opt_size brace_col)
+    -> syntax::doc_id {
     if (comment_idx_ >= comments_.size()) { return doc_manager_.nil(); }
 
     std::vector<syntax::doc_id> docs;
     while (comment_idx_ < comments_.size()) {
         const auto& c{comments_[comment_idx_]};
-        if (c.line > brace_line || (c.line == brace_line && c.col > brace_col)) { break; }
+        if (c.line > brace_line || (c.line == brace_line && brace_col && c.col > *brace_col)) {
+            break;
+        }
         if (!c.consumed) {
             comments_[comment_idx_].consumed = true;
             if (!docs.empty()) {

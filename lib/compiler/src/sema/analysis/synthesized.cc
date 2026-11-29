@@ -61,10 +61,10 @@ namespace {
 
 // Each field's type, alignment and name, in the arena so the type outlives the analysis
 struct field_spans {
-    gsl::span<stdx::option<sema::type&>> types;
-    gsl::span<u64>                       alignments;
-    gsl::span<const std::string_view>    names;
-    gsl::span<const bool>                publics;
+    gsl::span<stdx::option<sema::type&>>     types;
+    gsl::span<stdx::option<sema::alignment>> alignments;
+    gsl::span<const std::string_view>        names;
+    gsl::span<const bool>                    publics;
 };
 
 } // namespace
@@ -75,7 +75,7 @@ auto compilation::synthesize_struct(nominal&                         n,
                                     bool                             is_packed) -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
     auto field_types{ctx_.pool.get_many_pending(fields.size())};
-    auto alignments{ctx_.arena.make_span<u64>(fields.size())};
+    auto alignments{ctx_.arena.make_span<stdx::option<sema::alignment>>(fields.size())};
     auto names{make_uninit_span<std::string_view>(ctx_.arena, fields.size())};
     auto publics{make_uninit_span<bool>(ctx_.arena, fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
@@ -430,7 +430,7 @@ auto analyzer::descriptor_fields(ip::index        desc,
 
         const auto pub_index{TRY(known_field(*element, "is_pub", src))};
         const auto is_pub{pub_index ? pool.value_at(*pub_index).data.as_opt<bool>() : stdx::none};
-        field.alignment = static_cast<u64>(alignment);
+        if (alignment != 0) { field.alignment = sema::make_alignment(static_cast<u64>(alignment)); }
         field.is_public = is_pub && *is_pub;
         out.emplace_back(std::move(field));
     }

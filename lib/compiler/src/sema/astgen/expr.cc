@@ -321,18 +321,12 @@ auto generator::expr(ast::expr_handle h) -> ref {
     case node_kind::FLOAT_LITERAL_EXPRESSION: {
         // A suffixed literal rounds once into its own format, straight from its digits
         const auto& lit{ast_.get_as<ast::float_literal_expr>(id)};
-        const auto  format{[&] {
-            switch (lit.width) {
-            case 16: return float_format::HALF;
-            case 32: return float_format::SINGLE;
-            case 64: return float_format::DOUBLE;
-            case 80: return float_format::X87;
-            default: return float_format::QUAD;
-            }
-        }()};
+        const auto  format{lit.suffix.value_or(float_format::QUAD)};
+        const auto  suffix{
+            lit.suffix.transform([](float_format f) -> u32 { return std::to_underlying(f); })};
         return add_pl(
             tag::float_lit,
-            writer().words_field(limbs_of(lit.value_in(format).bits())).u32_field(lit.width),
+            writer().words_field(limbs_of(lit.value_in(format).bits())).index_field(suffix),
             id);
     }
     case node_kind::BOOL_EXPRESSION:
@@ -399,8 +393,8 @@ auto generator::expr(ast::expr_handle h) -> ref {
 
 auto generator::int_literal(ast::node_id id) -> ref {
     const auto& lit{ast_.get_as<ast::int_literal_expr>(id)};
-    const bool  plain{!lit.is_big && lit.width == 0 && !lit.is_signed && !lit.is_size &&
-                      !lit.is_char && lit.value <= u128{~u64{0}}};
+    const bool  plain{!lit.is_big && !lit.width && !lit.is_signed && !lit.is_size && !lit.is_char &&
+                      lit.value <= u128{~u64{0}}};
     if (plain) {
         data d{};
         d.int_value = static_cast<u64>(lit.value);
@@ -412,8 +406,8 @@ auto generator::int_literal(ast::node_id id) -> ref {
     if (lit.is_char) { bits |= flags::INT_CHAR; }
     if (lit.is_big) { bits |= flags::INT_BIG; }
     const auto limbs{lit.is_big ? limbs_of(lit.exact_value()) : limbs_of(lit.value)};
-    return add_pl(
-        tag::int_lit, writer().words_field(limbs).u32_field(lit.width).u32_field(bits), id);
+    const auto width{lit.width.transform([](u16 w) -> u32 { return w; })};
+    return add_pl(tag::int_lit, writer().words_field(limbs).index_field(width).u32_field(bits), id);
 }
 
 auto generator::optional_expr(stdx::option<ast::expr_handle> h) -> stdx::option<ref> {
@@ -487,13 +481,15 @@ auto generator::place(ast::expr_handle h, use u, bool assigned) -> place_result 
 auto generator::lower_node(ast::node_id id, const ast::binary_expr& node) -> ref {
     const auto op{id.get_token_type()};
     if (op == token_type_t::BOOLEAN_AND || op == token_type_t::BOOLEAN_OR) {
-        // The first instruction the left side adds to this body, offset by one so zero means none
+        // The first instruction the left side adds to this body
         const auto before{body_->size()};
         const auto lhs{expr(node.lhs)};
-        const u32  lhs_start{body_->size() > before ? std::to_underlying((*body_)[before]) + 1 : 0};
-        return add_pl(op == token_type_t::BOOLEAN_AND ? tag::bool_and : tag::bool_or,
-                      writer().ref_field(lhs).body_field(value_body(node.rhs)).u32_field(lhs_start),
-                      id);
+        const auto lhs_start{body_->size() > before ? stdx::option<inst_id>{(*body_)[before]}
+                                                    : stdx::none};
+        return add_pl(
+            op == token_type_t::BOOLEAN_AND ? tag::bool_and : tag::bool_or,
+            writer().ref_field(lhs).body_field(value_body(node.rhs)).inst_field(lhs_start),
+            id);
     }
     const auto lhs{expr(node.lhs)};
     const auto rhs{expr(node.rhs)};
@@ -566,10 +562,12 @@ auto generator::call(source src, source_location, const ast::call_expr& node) ->
     const auto modifier{optional_expr(node.modifier)};
     if (const auto dot{ast_.get_as_opt<ast::dot_expr>(callee)}) {
         const auto object{place(dot->object, use::PLACE)};
-        // The first instruction the arguments lower to, offset by one so zero means none
+        // The first instruction the arguments lower to
         const auto before{out_.instruction_count()};
         auto [args, mask]{call_args(node)};
-        const u32 args_start{out_.instruction_count() > before ? before + 1 : 0};
+        const auto args_start{out_.instruction_count() > before
+                                  ? stdx::option<inst_id>{inst_id{before}}
+                                  : stdx::none};
         return add_pl(tag::field_call,
                       writer()
                           .ref_field(object.value)
@@ -578,7 +576,7 @@ auto generator::call(source src, source_location, const ast::call_expr& node) ->
                           .ref_field(modifier)
                           .refs_field(args)
                           .words_field(mask)
-                          .u32_field(args_start),
+                          .inst_field(args_start),
                       src);
     }
     // A call leaving a local function's defaults off goes to the wrapper declared beside it

@@ -1117,6 +1117,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Arithmetic of a range counter and an untyped constant keeps the counter's range, so `for (0..8) |i|` lets `@as(u64, i * 8)` through without a cast (#504)
     - `+`, `-` and `*` by a constant are tracked, and a value that goes negative is computed in `isize`
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)
+- Fixed: a function in a compile-time struct, array or union, like a `comptime` parameter's `.{ .poly = exp_poly }`, was called through an unset code pointer at runtime and crashed (#446)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
