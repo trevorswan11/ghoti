@@ -134,7 +134,6 @@ TEST_CASE("a module-scope erased `fn(...)` global is initialized from a function
 }
 
 TEST_CASE("A compile-time struct, array or union of functions keeps them callable at runtime") {
-    // Each field used to be stored as a bare code pointer, leaving its trampoline unset (#446)
     CHECK(helpers::compile_and_run(R"(
         const Proc = struct { scale: u8, poly: fn(x: i32): i32, finalize: fn(x: i32): i32 };
         const Pick = union(enum) { one: fn(x: i32): i32, none: void };
