@@ -664,6 +664,14 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             g.name));
         }
 
+        if (is_auto && arg.is<anon_init>()) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                "an untyped `.{ ... }` gives an `auto` parameter no type to take; "
+                                "write its type, as in `T{ ... }`");
+        }
+
         if (is_auto && arg.is<enum_literal>()) {
             return comp_.report(u_,
                                 src,

@@ -194,7 +194,13 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
 
         const auto object{TRY(resolve_value(object_ref, src))};
         const auto known{comptime_value(object)};
-        if (!reads_only || !known) {
+        if (!reads_only && known) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_RVALUE_CAPTURE,
+                                "Cannot call method requiring mutable 'self' on a temporary value");
+        }
+        if (!known) {
             return comp_.unsupported(
                 u_, src, "a method taking its object's address at compile time");
         }
@@ -307,8 +313,27 @@ auto analyzer::call_method(sema::type&          owner,
                            ref                  object_ref,
                            std::string_view     name,
                            gsl::span<const ref> args,
+                           gsl::span<const u32> pack_mask,
                            const source&        src) -> result<operand> {
     const auto member{TRY(member_of(owner, name, src))};
+    if (!member.is<generic_ref>() && !member.is<function_ref>()) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::NON_CALLABLE_EXPRESSION,
+            fmt::format("'{}.{}' is not a function", comp_.ctx().type_display_name(owner), name));
+    }
+
+    // `rest...` spreads a pack's values, read once the receiver is
+    const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
+    const auto spread{[&] -> result<std::vector<call_arg>> {
+        if (expands) { return expanded_args(args, pack_mask, src); }
+        std::vector<call_arg> values;
+        for (const auto arg : args) {
+            values.emplace_back(call_arg{.value = TRY(resolve_value(arg, src)), .written = arg});
+        }
+        return values;
+    }};
     if (const auto generic{member.as_opt<generic_ref>()}) {
         auto&      g{*generic->fn};
         const auto how{self_modifier_of(*g.owner, g.func)};
@@ -318,9 +343,7 @@ auto analyzer::call_method(sema::type&          owner,
 
         std::vector<call_arg> values;
         values.emplace_back(call_arg{.value = TRY(receiver(*how, *self, object_ref, src)).value});
-        for (const auto arg : args) {
-            values.emplace_back(call_arg{.value = TRY(resolve_value(arg, src)), .written = arg});
-        }
+        for (auto& arg : TRY(spread())) { values.emplace_back(std::move(arg)); }
 
         if (!memory_place(values.front().value) || is_comptime()) {
             return call_generic(g, std::move(values), src, src);
@@ -333,11 +356,15 @@ auto analyzer::call_method(sema::type&          owner,
     const auto fn{member.as_opt<function_ref>()};
     if (!fn || !fn->fn->self_modifier) { return not_a_method(owner, name, src); }
 
+    // A spread pack's values are counted before the method is chosen
+    stdx::option<std::vector<call_arg>> given;
+    if (expands) { given.emplace(TRY(spread())); }
+    const auto count{given ? given->size() : args.size()};
+
     // A call leaving trailing defaulted arguments off goes to the method's wrapper for them
     auto* chosen{fn->fn.get()};
-    if (args.size() + 1 < chosen->params.size()) {
-        if (const auto wrapper{
-                TRY(default_wrapper(*chosen->owner, chosen->decl, args.size(), src))}) {
+    if (count + 1 < chosen->params.size()) {
+        if (const auto wrapper{TRY(default_wrapper(*chosen->owner, chosen->decl, count, src))}) {
             if (const auto other{wrapper->as_opt<function_ref>()};
                 other && other->fn->self_modifier) {
                 chosen = other->fn.get();
@@ -346,26 +373,28 @@ auto analyzer::call_method(sema::type&          owner,
     }
 
     // An impl's method takes its defaults from the interface, whose wrapper the impl inherits
-    if (args.size() + 1 < chosen->params.size()) {
-        if (const auto other{TRY(interface_wrapper(owner, name, args.size(), src))}) {
-            chosen = &*other;
-        }
+    if (count + 1 < chosen->params.size()) {
+        if (const auto other{TRY(interface_wrapper(owner, name, count, src))}) { chosen = &*other; }
     }
 
     auto& method{*chosen};
-    if (args.size() + 1 != method.params.size()) {
+    if (count + 1 != method.params.size()) {
         return comp_.report(
             u_,
             src,
             sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", method.params.size() - 1, args.size()));
+            fmt::format("Expected {} arguments, found {}", method.params.size() - 1, count));
     }
 
     const auto self{TRY(receiver(*method.self_modifier, *method.params.front(), object_ref, src))};
     std::vector<operand> values;
     values.reserve(method.params.size());
     values.emplace_back(self.value);
-    for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
+    if (given) {
+        for (auto& arg : *given) { values.emplace_back(std::move(arg.value)); }
+    } else {
+        for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
+    }
 
     // A method given compile-time memory runs at compile time, where alone it may write it
     const auto result{TRY([&] {
