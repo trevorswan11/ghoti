@@ -294,7 +294,6 @@ TEST_CASE("A known root another root already analyzed keeps its tests' diagnosti
 }
 
 TEST_CASE("Known roots sharing a session don't get each other's declared types") {
-    // Each root's first struct used to key the same pooled type, so `W` read `Meta`'s fields
     tempdir dir{"shared_types"};
     dir.write("a.gh", R"(
         const Meta = struct { t: type };
