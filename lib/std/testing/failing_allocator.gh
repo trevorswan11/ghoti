@@ -125,7 +125,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    test "FailingAllocator: passes the allocator suite when never failing" {
+    test FailingAllocator "passes the allocator suite when never failing" {
         let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
         let a = state.allocator();
         std.heap.test_allocator(a);
@@ -135,7 +135,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         @expect(state.allocated_bytes == state.freed_bytes);
     }
 
-    test "FailingAllocator: fails on the configured allocation" {
+    test FailingAllocator "fails on the configured allocation" {
         let mut state: FailingAllocator(
             .{ .fail_index = .of(2uz) }
         ) = .init(std.heap.page_allocator);
@@ -157,7 +157,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         @expect(a.alloc(u8, 1uz) == .err);
     }
 
-    test "FailingAllocator: fails on the configured resize" {
+    test FailingAllocator "fails on the configured resize" {
         let mut state: FailingAllocator(
             .{ .resize_fail_index = .of(1uz) }
         ) = .init(std.heap.page_allocator);
@@ -180,7 +180,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         @expect(state.resize_index == 1uz);
     }
 
-    test "FailingAllocator: realloc failure preserves the original allocation" {
+    test FailingAllocator "realloc failure preserves the original allocation" {
         let mut state: FailingAllocator(
             .{ .fail_index = .of(1uz), .resize_fail_index = .of(0uz) }
         ) = .init(std.heap.page_allocator);
@@ -203,7 +203,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         }
     }
 
-    test "FailingAllocator: tracks bytes and calls" {
+    test FailingAllocator "tracks bytes and calls" {
         let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
         let a = state.allocator();
 
