@@ -1097,16 +1097,14 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
     return gir::value{*result, result_type};
 }
 
-auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 2, src));
-
+auto analyzer::field_name_of(ref name_ref, const source& src) -> result<std::string_view> {
     // The name is a compile-time string, read like `object.name`
-    auto name_value{TRY(resolve_value(args[1], src))};
+    auto name_value{TRY(resolve_value(name_ref, src))};
     if (!comptime_value(name_value) && !is_comptime()) {
         // A runtime name, such as a call's result, may still fold
         auto folded{[&] {
             const auto scope{comptime_scope()};
-            return reevaluate(args[1], src);
+            return reevaluate(name_ref, src);
         }()};
         if (folded) { name_value = std::move(*folded); }
     }
@@ -1121,8 +1119,14 @@ auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> re
                             "'@field' needs a field name known at compile time");
     }
 
+    return comp_.lasting_name(*name);
+}
+
+auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> result<operand> {
+    TRY(expect_arity(args, 2, src));
+
     // `@field` reads a field through a pointer without checking it for null
-    const auto field_name{comp_.lasting_name(*name)};
+    const auto field_name{TRY(field_name_of(args[1], src))};
     const auto value{TRY(field_value(args[0], field_name, src, false))};
 
     // On a type it reads only static data, never a method to bind

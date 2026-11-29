@@ -12,6 +12,7 @@
 #include "compiler/module/memory_loader.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -320,6 +321,146 @@ TEST_CASE("A global reads a module-level `comptime let mut` as what it holds") {
         const seen = counter;
     )")};
     CHECK(run.int_value("seen") == 3);
+}
+
+TEST_CASE("A compile-time pointer or reference reaches a stored array and a stored slice") {
+    const auto run{helpers::analyze_accepted(R"(
+        const through_mut = fn(): i32 {
+            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let p = ^mut a;
+            return p[1];
+        };
+        const through_const = fn(): i32 {
+            const a: [3]i32 = .{ 4, 5, 6 };
+            const p = ^a;
+            return p[2];
+        };
+        const slice_len = fn(): usize {
+            let mut a: [3]mut i32 = .{ 1, 2, 3 };
+            let s: []mut i32 = a[1..];
+            let r = &s;
+            return r.len;
+        };
+        const mut_elem = through_mut();
+        const const_elem = through_const();
+        const len: i32 = @intCast(slice_len());
+    )")};
+    CHECK(run.int_value("mut_elem") == 2);
+    CHECK(run.int_value("const_elem") == 6);
+    CHECK(run.int_value("len") == 2);
+}
+
+TEST_CASE("A compile-time `@memset` fills wide elements with the byte repeated") {
+    const auto run{helpers::analyze_accepted(R"(
+        const fill = fn(): u16 {
+            let mut a: [2]mut u16 = undefined;
+            @memset(a[0..], 1);
+            return a[1];
+        };
+        const signed = fn(): i32 {
+            let mut a: [2]mut i32 = undefined;
+            @memset(a[0..], 255);
+            return a[0];
+        };
+        const wide: i32 = fill();
+        const all_ones = signed();
+    )")};
+    CHECK(run.int_value("wide") == 257);
+    CHECK(run.int_value("all_ones") == -1);
+}
+
+TEST_CASE("A compile-time `for` over only an open range is rejected as at runtime") {
+    CHECK(helpers::raised(R"(
+        const count = fn(): i32 {
+            let mut n: i32 = 0;
+            for (0..) |i| {
+                if (i == 4) { break; }
+                n += 1;
+            }
+            return n;
+        };
+        const counted = count();
+    )",
+                          sema::error::ILLEGAL_OPEN_RANGE));
+}
+
+TEST_CASE("A compile-time element pointer slices the elements from where it points") {
+    const auto run{helpers::analyze_accepted(R"(
+        const t = fn(): i32 {
+            let mut a: [4]mut i32 = .{ 1, 2, 3, 4 };
+            let p: ^mut i32 = ^mut a[1];
+            let s = p[0..2];
+            s[1] = 30;
+            return a[2] + @as(i32, @intCast(s.len));
+        };
+        const sliced = t();
+    )")};
+    CHECK(run.int_value("sliced") == 32);
+}
+
+TEST_CASE("`@field(x, name) = v` stores into the field a compile-time name picks") {
+    const auto run{helpers::analyze_accepted(R"(
+        const S = struct { x: i32, y: i32 };
+        const n = "y";
+        const t = fn(): i32 {
+            let mut s: S = .{ .x = 1, .y = 2 };
+            @field(s, n) = 7;
+            return s.y;
+        };
+        const stored = t();
+    )")};
+    CHECK(run.int_value("stored") == 7);
+
+    const auto outcome{built_source(R"(
+        const S = struct { x: i32, y: i32 };
+        const n = "x";
+        pub const main = fn(): i32 {
+            let mut s: S = .{ .x = 1, .y = 2 };
+            @field(s, n) = 5;
+            return s.x;
+        };
+    )")};
+    INFO(outcome.detail);
+    CHECK(builds(outcome));
+}
+
+TEST_CASE("Compile-time memory mistakes are errors") {
+    CHECK(helpers::raised("const f = fn(): void { let x = .{ 1, 2 }; };",
+                          sema::error::MUTABLE_TYPE_BINDING));
+    CHECK(helpers::raised("const f = fn(): void { @[align(8)] let mut x = undefined; x = 1; };",
+                          sema::error::ILLEGAL_ATTRIBUTE));
+    CHECK(helpers::raised("const f = fn(): i32 { @[align(8)] const x: i32 = 1; return x; };",
+                          sema::error::ILLEGAL_ATTRIBUTE));
+    CHECK(helpers::raised("const f = fn(): i32 { const x: i32 = blk: { if (true) return 1; break "
+                          ":blk 2; }; return x; };",
+                          sema::error::ILLEGAL_CONTROL_FLOW));
+    CHECK(helpers::raised(R"(
+        const t = fn(): i32 { let mut x = undefined; let p = &mut x; x = 3; return 0; };
+        const folded = t();
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(): void { const p = &.{ 1, 2 }; };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const g = fn(): i32 { return 1; };
+        const f = fn(): void { let mut h: fn(): i32 = g; let p = ^mut h; *p = g; };
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+    CHECK(helpers::raised(R"(
+        const t = fn(): i32 { let mut x: i32 = 0; @memset(x, 0); return x; };
+        const folded = t();
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const t = fn(): u8 { let mut a: [2]mut u8 = undefined; let v: i32 = 5; @memcpy(a[0..], v); return a[0]; };
+        const folded = t();
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const t = fn(): usize { const p: ^i32 = undefined; const s = p[0..2]; return s.len; };
+        const folded = t();
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 } // namespace ghoti::tests

@@ -118,7 +118,13 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
     }
 
     if (!type) {
-        if (alignment) { return comp_.unsupported(u_, src, "an aligned `let mut` with no type"); }
+        if (alignment) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_ATTRIBUTE,
+                                "An aligned `let mut` needs a written type, since the alignment "
+                                "applies to its storage");
+        }
 
         // The first store gives an untyped `let mut` its type
         return place{
@@ -192,8 +198,17 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
     return {};
 }
 
-auto analyzer::comptime_range(const operand& dest, const source& src) -> result<memory_view> {
+auto analyzer::comptime_range(const operand& dest, std::string_view what, const source& src)
+    -> result<memory_view> {
     const auto into{view_of(dest)};
+    if (!into && !element_type_of(sema::pointee_of(type_of(dest)).value_or(type_of(dest)))) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("{} needs a slice or an array to write; found '{}'",
+                                        what,
+                                        comp_.ctx().type_display_name(type_of(dest))));
+    }
     if (!into) { return comp_.unsupported(u_, src, "a copy into this range at compile time"); }
     if (!into->is_mutable) {
         return comp_.report(
@@ -207,7 +222,7 @@ auto analyzer::comptime_range_copy(const operand&   dest,
                                    const operand&   from,
                                    std::string_view what,
                                    const source&    src) -> result<void> {
-    const auto into{TRY(comptime_range(dest, src))};
+    const auto into{TRY(comptime_range(dest, what, src))};
     auto&      pool{comp_.constants()};
 
     // The source is read whole before any element is written, so the two may overlap
@@ -236,6 +251,13 @@ auto analyzer::comptime_range_copy(const operand&   dest,
             for (const char c : *text) {
                 elements.emplace_back(pool.intern(u64{static_cast<u8>(c)}, *into.elem));
             }
+        } else if (!element_type_of(type_of(source_value))) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("{} needs a slice or an array to read; found '{}'",
+                                            what,
+                                            comp_.ctx().type_display_name(type_of(source_value))));
         } else {
             return comp_.unsupported(u_, src, "a copy from this value at compile time");
         }
@@ -259,19 +281,32 @@ auto analyzer::comptime_range_copy(const operand&   dest,
 
 auto analyzer::comptime_fill(const operand& dest, const operand& value, const source& src)
     -> result<void> {
-    const auto into{TRY(comptime_range(dest, src))};
+    const auto into{TRY(comptime_range(dest, "@memset", src))};
     auto&      ctx{comp_.ctx()};
-    if (!sema::is_same_unqualified(*into.elem, ctx.get_int(8, false)) &&
-        !sema::is_same_unqualified(*into.elem, ctx.get_int(8, true))) {
-        return comp_.unsupported(u_, src, "a `@memset` of wide elements at compile time");
+    auto&      pool{comp_.constants()};
+    const auto byte{
+        TRY(coerce_to(value, ctx.get_int(8, false), src, {.what = use_site::kind::STORE}))};
+
+    // Each element is the byte repeated through its width, as the runtime fill writes it
+    operand    filled{byte};
+    const auto domain{domain_of(*into.elem)};
+    if (!sema::is_same_unqualified(*into.elem, ctx.get_int(8, false))) {
+        if (!sema::is_integer(into.elem->get_kind()) || domain.bits % 8 != 0 || domain.bits > 128) {
+            return comp_.unsupported(u_, src, "a `@memset` of wide elements at compile time");
+        }
+
+        const auto known{int_of(pool.value_at(TRY(require_comptime(byte, src))))};
+        const auto low{static_cast<u128>(*known->to_u128())};
+        u128       pattern{0};
+        for (u64 k{0}; k < domain.bits / 8; ++k) { pattern |= low << (k * 8); }
+        filled = operand{intern_int(
+            pool, wrap_int(big_int{pattern}, domain.bits, domain.is_signed), *into.elem)};
     }
 
-    const auto byte{
-        TRY(coerce_to(value, comp_.ctx().get_int(8, false), src, {.what = use_site::kind::STORE}))};
     for (u64 i{0}; i < into.len; ++i) {
         auto element{into.array};
         element.path.emplace_back(comptime_step{static_cast<u32>(into.offset + i), into.elem});
-        TRY(store_comptime(element, byte, src));
+        TRY(store_comptime(element, filled, src));
     }
 
     return {};
@@ -415,6 +450,18 @@ auto analyzer::memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::inde
                                     slice_type);
 }
 
+auto analyzer::pointed_view(const operand& held) -> stdx::option<memory_view> {
+    const auto at{memory_place(held)};
+    if (!at || at->path.empty()) { return stdx::none; }
+    auto parent{*at};
+    parent.path.pop_back();
+    auto view{view_of(operand{parent})};
+    if (!view) { return stdx::none; }
+    view->offset = at->path.back().index;
+    view->len    = view->len - view->offset;
+    return view;
+}
+
 auto analyzer::memory_element(const operand& object, ref index_ref, const source& src)
     -> result<stdx::option<comptime_place>> {
     const auto held{held_address(object)};
@@ -426,18 +473,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     if (!slice && !element_pointer) { return stdx::option<comptime_place>{}; }
 
     // A slice indexes the array it views, an element pointer the elements around it
-    stdx::option<memory_view> view;
-    if (slice) {
-        view = view_of(held);
-    } else if (const auto at{memory_place(held)}; at && !at->path.empty()) {
-        auto parent{*at};
-        parent.path.pop_back();
-        if (auto v{view_of(operand{parent})}) {
-            v->offset = at->path.back().index;
-            v->len    = v->len - v->offset;
-            view      = v;
-        }
-    }
+    const auto view{slice ? view_of(held) : pointed_view(held)};
     if (!view) { return stdx::option<comptime_place>{}; }
 
     const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
@@ -730,8 +766,12 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
             "E = .name;`) or use 'const' instead");
     }
 
-    if (!type_ref && (init.is<anon_init>() || init.is<enum_literal>())) {
-        return comp_.unsupported(u_, src, "an untyped literal bound with no type");
+    if (!type_ref && init.is<anon_init>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::MUTABLE_TYPE_BINDING,
+                            "an untyped `.{ ... }` has no type of its own, so a 'let' or 'let mut' "
+                            "binding needs one written, as in `let x: T = .{ ... };`");
     }
 
     auto                      value{init};
@@ -828,7 +868,13 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     const auto  name{rec.str_field()};
     const auto  type_ref{written_type_of(rec.ref_field())};
     const auto  body{rec.body_field()};
-    if (!rec.body_field().empty()) { return comp_.unsupported(u_, src, "a local's attributes"); }
+    if (TRY(local_alignment(rec.body_field()))) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            "A local `const` has no storage to align; use `let` for an aligned "
+                            "local");
+    }
     const auto& init_src{body.empty() ? src : src_of(body.back())};
 
     // A function literal declares a local function, which a runtime body analyzes like a `let`
@@ -868,8 +914,14 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     }
 
     const auto out{TRY(std::move(value))};
-    if (jump_) { return comp_.unsupported(u_, src, "a jump out of a `const` initializer"); }
-    if (!out.yielded) { return comp_.unsupported(u_, src, "a `const` body that doesn't yield"); }
+    if (jump_ || !out.yielded) {
+        jump_.reset();
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_CONTROL_FLOW,
+                            "A `const` initializer runs at compile time, so it must produce a "
+                            "value rather than return or jump out of the function");
+    }
 
     // A local function is its own name
     auto yielded{*out.yielded};
@@ -1029,19 +1081,34 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
     return {};
 }
 
+auto analyzer::store_target(ref lhs_ref, const source& src) -> result<operand> {
+    const auto lhs{as_inst(lhs_ref)};
+    if (!lhs || mod().tag_of(*lhs) != tag::builtin) { return resolve(lhs_ref, src); }
+    auto rec{record(*lhs)};
+    if (static_cast<syntax::builtin_t>(rec.u32_field()) != syntax::builtin_t::FIELD) {
+        return resolve(lhs_ref, src);
+    }
+
+    // `@field(x, name)` lowers as a read, so the field's place is found here
+    const auto args{rec.refs_field()};
+    TRY(expect_arity(args, 2, src));
+    const auto name{TRY(field_name_of(args[1], src))};
+    if (const auto object{as_inst(args[0])}; object && mod().tag_of(*object) == tag::load) {
+        const auto held{TRY(resolve(mod().data_of(*object).un.operand, src))};
+        if (const auto memory{held.as_opt<comptime_place>()}) {
+            return comptime_field_place(*memory, name, src);
+        }
+    }
+
+    const auto base{TRY(address_of(args[0], src))};
+    return operand{TRY(field_place(base, name, src))};
+}
+
 auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
 
-    // `@field(x, name) = v` lowers to a read today, so it names no place to store into
-    if (const auto lhs{as_inst(d.bin.lhs)}; lhs && mod().tag_of(*lhs) == tag::builtin) {
-        auto rec{record(*lhs)};
-        if (static_cast<syntax::builtin_t>(rec.u32_field()) == syntax::builtin_t::FIELD) {
-            return comp_.unsupported(u_, src, "an assignment through `@field`");
-        }
-    }
-
-    const auto target{TRY(resolve(d.bin.lhs, src))};
+    const auto target{TRY(store_target(d.bin.lhs, src))};
 
     // `a[i..j] = v` moves the source's elements into the range, whose length matches statically
     if (const auto lhs{as_inst(d.bin.lhs)}; lhs && mod().tag_of(*lhs) == tag::mem_view) {

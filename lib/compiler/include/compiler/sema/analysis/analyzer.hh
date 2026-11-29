@@ -661,6 +661,8 @@ class analyzer {
     // Reports `name` read from a value of `type`, which has no such field
     [[nodiscard]] auto no_field(sema::type& type, std::string_view name, const source& src)
         -> stdx::err<stop>;
+    // Reports the address of an untyped `.{ ... }`
+    [[nodiscard]] auto untyped_address(const source& src) -> stdx::err<stop>;
     // Reports `x.name()` where `owner`'s `name` takes no `self`
     [[nodiscard]] auto not_a_method(sema::type& owner, std::string_view name, const source& src)
         -> stdx::err<stop>;
@@ -1071,7 +1073,7 @@ class analyzer {
                                       const source&         src) -> result<void>;
     [[nodiscard]] auto load_comptime(const comptime_place& p) -> operand;
     // The writable run of compile-time memory a range copy or `@memset` fills
-    [[nodiscard]] auto comptime_range(const operand& dest, const source& src)
+    [[nodiscard]] auto comptime_range(const operand& dest, std::string_view what, const source& src)
         -> result<memory_view>;
     // `a[i..j] = v`, `@memcpy` and `@memmove` into compile-time memory
     [[nodiscard]] auto comptime_range_copy(const operand&   dest,
@@ -1094,6 +1096,8 @@ class analyzer {
     [[nodiscard]] auto view_of(const operand& object) -> stdx::option<memory_view>;
     // A compile-time slice of a view's elements from `lo` up to `hi`
     [[nodiscard]] auto memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::index;
+    // The elements from where a compile-time element pointer points to the end of its array
+    [[nodiscard]] auto pointed_view(const operand& held) -> stdx::option<memory_view>;
     // The element a compile-time slice or element pointer reaches at an index
     [[nodiscard]] auto memory_element(const operand& object, ref index_ref, const source& src)
         -> result<stdx::option<comptime_place>>;
@@ -1120,6 +1124,8 @@ class analyzer {
     [[nodiscard]] auto analyze_let_value(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_const_local(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_store(inst_id inst) -> result<operand>;
+    // What a store writes, which for `@field(x, name)` is the field its name picks
+    [[nodiscard]] auto store_target(ref lhs_ref, const source& src) -> result<operand>;
     // Where a store to `target` writes: a place, a written parameter, or what a pointer points at
     [[nodiscard]] auto store_destination(const operand& target, const source& src) -> result<place>;
     [[nodiscard]] auto analyze_load(inst_id inst) -> result<operand>;
@@ -1613,6 +1619,8 @@ class analyzer {
     [[nodiscard]] auto builtin_return_address(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_entry_main(const source& src) -> result<operand>;
+    // The field name a `@field` argument holds, known at compile time
+    [[nodiscard]] auto field_name_of(ref name_ref, const source& src) -> result<std::string_view>;
     [[nodiscard]] auto builtin_field(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     // `@tagName` of a value known only at runtime, tested against each name in turn
