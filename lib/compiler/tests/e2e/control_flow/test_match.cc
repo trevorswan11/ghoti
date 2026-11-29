@@ -735,4 +735,47 @@ TEST_CASE("A match arm may yield an `extern struct` type") {
     )") == 42);
 }
 
+TEST_CASE("A float match compares each arm's rounded literal, and ranges, at runtime") {
+    // `-0.0` matches `0.0`, NaN matches no arm, and `0.1` is rounded to the subject's type (#490)
+    CHECK(helpers::compile_and_run(R"(
+        const classify = fn(x: f32): i32 {
+            return match (x) {
+                0.0 => 1,
+                0.1 => 2,
+                0.25..1.0 => 3,
+                1.0..=2.0 => 4,
+                _ => 5,
+            };
+        };
+        pub const main = fn(): i32 {
+            let mut neg_zero: f32 = -0.0;
+            let mut tenth: f32 = 0.1;
+            let mut half: f32 = 0.5;
+            let mut two: f32 = 2.0;
+            let mut big: f32 = 9.0;
+            let mut zero: f32 = 0.0;
+            let nan = zero / zero;
+            let total = classify(neg_zero) + classify(tenth) * 10 + classify(half) * 100 +
+                        classify(two) * 1000 + classify(big) * 10000;
+            return if (total == 1 + 20 + 300 + 4000 + 50000 and classify(nan) == 5) 0 else 1;
+        };
+    )") == 0);
+}
+
+TEST_CASE("A float match needs a `_` arm and rejects arms that round to the same value") {
+    helpers::expect_compile_error(R"(
+        pub const main = fn(): i32 {
+            let mut x: f64 = 1.0;
+            return match (x) { 1.0 => 1, 2.0 => 2 };
+        };
+    )");
+    // `0.1` and `0.10000000149` are one `f32`
+    helpers::expect_compile_error(R"(
+        pub const main = fn(): i32 {
+            let mut x: f32 = 1.0;
+            return match (x) { 0.1 => 1, 0.10000000149 => 2, _ => 3 };
+        };
+    )");
+}
+
 } // namespace ghoti::tests

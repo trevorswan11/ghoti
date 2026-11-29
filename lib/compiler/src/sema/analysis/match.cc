@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -274,12 +275,19 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
             }
         }
 
+        // A float arm matches when the subject `==` its literal, rounded to the subject's type
+        // first, so `-0.0` matches `0.0` and NaN matches no arm (#490)
         if (sema::is_float(type.get_kind()) || type.get_kind() == sema::type_kind::COMPTIME_FLOAT) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                "Cannot match on floats due to precision; use an if statement "
-                                "with explicit precision handling");
+            const auto known{TRY(known_pattern(body, type, src))};
+            if (known && !float_arms_.empty() && !float_arms_.back().insert(*known).second) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::ILLEGAL_MATCH_PATTERN,
+                                    fmt::format("This match arm pattern can never match; an "
+                                                "earlier arm has its value once rounded to '{}'",
+                                                comp_.ctx().type_display_name(type)));
+            }
+            return opaque_pattern(pat, type, top_level);
         }
 
         if (type.get_data().is<sema::types::struct_t>() || bytes) {
@@ -339,12 +347,14 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         return out;
     }
     case tag::pat_range: {
+        // A float range is compared at runtime, like a float value
+        if (sema::is_float(type.get_kind())) { return opaque_pattern(pat, type, top_level); }
         if (!sema::is_integer(type.get_kind())) {
             return comp_.report(
                 u_,
                 src,
                 sema::error::ILLEGAL_MATCH_PATTERN,
-                "Range patterns are only valid when matching on an integer or byte value");
+                "Range patterns are only valid when matching on an integer, byte or float value");
         }
 
         auto       rec{record(pat)};
@@ -787,13 +797,6 @@ auto analyzer::variant_pattern(inst_id pat, sema::type& type, bool place_is_cons
 
 auto analyzer::check_match_subject(const sema::type& type, const source& src) -> result<void> {
     const auto kind{type.get_kind()};
-    if (sema::is_float(kind) || kind == sema::type_kind::COMPTIME_FLOAT) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "Cannot match on floats due to precision; use an if statement with "
-                            "explicit precision handling");
-    }
 
     if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && ut->is_untagged) {
         return comp_.report(u_,
@@ -868,6 +871,20 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
 
     auto& type{through_ref ? *sema::pointee_of(matched_type) : matched_type};
     TRY(check_match_subject(type, src));
+
+    // No set of arms covers every float, NaN among them, so a float match needs a `_` arm
+    const bool on_float{sema::is_float(type.get_kind())};
+    if (on_float && !catch_all) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "A match on a float needs a `_` arm, since no set of values covers "
+                            "every float");
+    }
+    if (on_float) { float_arms_.emplace_back(); }
+    const auto pop_float_arms{gsl::finally([&] {
+        if (on_float) { float_arms_.pop_back(); }
+    })};
 
     // A type or an untyped number is only matched at compile time, by each pattern's value
     const bool by_value{type.get_kind() == sema::type_kind::TYPE ||

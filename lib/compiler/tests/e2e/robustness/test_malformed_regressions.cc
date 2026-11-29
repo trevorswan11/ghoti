@@ -306,24 +306,25 @@ TEST_CASE("A folded call checks a number passed for an array parameter") {
     )");
 }
 
-TEST_CASE("A match on an enum literal or a wide float is reported, not a crash") {
+TEST_CASE("A match on an enum literal is reported, and one on a wide float runs, not a crash") {
     helpers::expect_compile_error(R"(
         const K = enum { a, b };
         const g = fn(k: impl K, x: match (k) { .a => u8, .b => u64 }): usize { _ = x; return 1; };
         pub const main = fn(): i32 { return @intCast(g(.a, 1)); };
     )");
-    helpers::expect_compile_error(R"(
+    // A float match with a `_` arm is valid since #490
+    CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const x: f16 = 1.0;
             return match (x) { _ => 0 };
         };
-    )");
-    helpers::expect_compile_error(R"(
+    )") == 0);
+    CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const x: f128 = 1.0;
             return match (x) { _ => 0 };
         };
-    )");
+    )") == 0);
 }
 
 TEST_CASE("A @cfg block in a function signature is spliced before symbol collection") {

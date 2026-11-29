@@ -1262,10 +1262,10 @@ TEST_CASE("Malformed nested patterns are rejected with a reason") {
                     ILLEGAL));
     }
 
-    SECTION("floats stay unmatchable at every depth") {
+    SECTION("a float is matched only at the top level, where its arm compares at runtime") {
         CHECK(rejects("const Q = struct { pub v: f32 }; let q = Q{ .v = 1.0 };"
                       " return match (q) { .{ .v = 1.0 } => 1, _ => 2 };",
-                      sema::error::TYPE_MISMATCH));
+                      ILLEGAL));
     }
 
     SECTION("a struct value has no equality to test") {
