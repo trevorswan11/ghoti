@@ -185,7 +185,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
         std::vector<inst_id> attrs{};
     };
     std::vector<field_record> lowered_fields;
-    const auto                decls{namespace_members(inst, members)};
+    const auto                decls{namespace_members(inst, members, node.tests)};
     for (const auto& field : fields) {
         field_record record{
             .name = name_of(field.name),
@@ -239,7 +239,7 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
         std::vector<inst_id> attrs{};
     };
     std::vector<field_record> lowered_fields;
-    const auto                decls{namespace_members(inst, members)};
+    const auto                decls{namespace_members(inst, members, node.tests)};
     for (const auto& field : fields) {
         field_record record{.name = name_of(field.name)};
         functions_.emplace_back();
@@ -279,7 +279,7 @@ auto generator::enum_decl(source src, const ast::enum_expr& node) -> ref {
     }
 
     std::vector<std::pair<std::string_view, std::vector<inst_id>>> lowered_values;
-    const auto decls{namespace_members(inst, members)};
+    const auto decls{namespace_members(inst, members, node.tests)};
     for (const auto& value : values) {
         functions_.emplace_back();
         lowered_values.emplace_back(
@@ -384,8 +384,9 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
     return inst_ref(inst);
 }
 
-auto generator::namespace_members(inst_id inst, const ast::member_list& members)
-    -> std::vector<decl_id> {
+auto generator::namespace_members(inst_id                           inst,
+                                  const ast::member_list&           members,
+                                  gsl::span<const ast::stmt_handle> tests) -> std::vector<decl_id> {
     std::vector<decl_id>                                   decls;
     std::vector<std::pair<decl_id, const ast::decl_stmt*>> bodies;
     for (const auto member : members) {
@@ -415,6 +416,24 @@ auto generator::namespace_members(inst_id inst, const ast::member_list& members)
         }
     }
     for (const auto& [index, decl] : bodies) { lower_decl_bodies(index, *decl); }
+
+    // A test in an aggregate runs like one at the top level, and sees the aggregate's names
+    const bool in_body{std::ranges::any_of(
+        functions_, [](const function_state& f) { return f.allows_return || f.testing; })};
+    for (const auto test : tests) {
+        const ast::node_id id{test};
+        if (in_body) {
+            report(location_of(id),
+                   sema::error::ILLEGAL_TEST_LOCATION,
+                   "A `test` can't be declared in an aggregate inside a function or test, like "
+                   "a type constructor's; move it to a type declared at the top level");
+            continue;
+        }
+        if (!cx_.cfg.testing) { continue; }
+        const auto index{out_.add_decl({.kind = decl_kind::TEST, .node = id})};
+        out_.root_namespace_mut().decls.emplace_back(index);
+        lower_test(index, ast_.get_as<ast::test_stmt>(id));
+    }
     out_.add_namespace({.owner = inst, .decls = decls});
     return decls;
 }
