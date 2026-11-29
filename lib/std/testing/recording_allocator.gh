@@ -4,120 +4,117 @@ import std;
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 
-@cfg (std.os.HAS_BACKEND) {
-    /// Forwards to `std.heap.page_allocator`, so this must be os-gated.
-    pub const RecordingAllocator = struct {
-        pub last_alloc: usize = 0uz,
-        pub last_resize: usize = 0uz,
-        pub last_remap: usize = 0uz,
-        pub last_free: usize = 0uz,
+pub const RecordingAllocator = struct {
+    pub last_alloc: usize = 0uz,
+    pub last_resize: usize = 0uz,
+    pub last_remap: usize = 0uz,
+    pub last_free: usize = 0uz,
 
-        pub const allocator = fn(&mut self): Allocator {
-            return .{ .vtable = self };
-        };
-
-        /// Runs every typed method once and records what the implementation saw.
-        @[inline(.never), testing] pub const exercise = fn(
-            &mut self,
-            comptime variant: usize,
-        ): Sites {
-            let a = self.allocator();
-            let mut sites: Sites = undefined;
-
-            let p = a.create(u64)!;
-            sites.create = self.last_alloc;
-            a.destroy(p);
-            sites.destroy = self.last_free;
-
-            let buf = a.alloc(u32, 16uz + variant)!;
-            sites.alloc = self.last_alloc;
-            @expect(a.resize(buf, 8uz));
-            sites.resize = self.last_resize;
-            let shrunk = match (a.remap(buf[0uz..8uz], 4uz)) {
-                .some => |s| s,
-                .none => {
-                    @require(false, "shrinking remap should succeed");
-                    unreachable;
-                },
-            };
-            sites.remap = self.last_remap;
-
-            // Growing remap is refused, so realloc allocates, copies and frees.
-            let grown = a.realloc(shrunk, 64uz)!;
-            sites.realloc_remap = self.last_remap;
-            sites.realloc_alloc = self.last_alloc;
-            sites.realloc_free = self.last_free;
-            a.free(grown);
-            sites.free = self.last_free;
-
-            let d = a.dupe(u8, "ghoti")!;
-            sites.dupe = self.last_alloc;
-            a.free(d);
-            let z = a.dupeZ(u8, "ghoti")!;
-            sites.dupeZ = self.last_alloc;
-            a.free(z);
-            return sites;
-        };
+    pub const allocator = fn(&mut self): Allocator {
+        return .{ .vtable = self };
     };
 
-    impl std.mem.AllocatorVTable for RecordingAllocator {
-        pub const alloc = fn(
-            &mut self,
-            len: usize,
-            alignment: Alignment,
-            ret_addr: usize,
-        ): std.Option(^mut u8) {
-            self.last_alloc = ret_addr;
-            return std.heap.page_allocator.raw_alloc(len, alignment, ret_addr);
-        };
+    /// Runs every typed method once and records what the implementation saw.
+    @[inline(.never), testing] pub const exercise = fn(
+        &mut self,
+        comptime variant: usize,
+    ): Sites {
+        let a = self.allocator();
+        let mut sites: Sites = undefined;
 
-        pub const resize = fn(
-            &mut self,
-            memory: []mut u8,
-            alignment: Alignment,
-            new_len: usize,
-            ret_addr: usize,
-        ): bool {
-            self.last_resize = ret_addr;
-            return std.heap.page_allocator.raw_resize(memory, alignment, new_len, ret_addr);
-        };
+        let p = a.create(u64)!;
+        sites.create = self.last_alloc;
+        a.destroy(p);
+        sites.destroy = self.last_free;
 
-        pub const remap = fn(
-            &mut self,
-            memory: []mut u8,
-            alignment: Alignment,
-            new_len: usize,
-            ret_addr: usize,
-        ): std.Option(^mut u8) {
-            self.last_remap = ret_addr;
-            // Refuse, so `realloc` exercises its alloc + copy + free fallback.
-            if (new_len > memory.len) return .empty;
-            return std.heap.page_allocator.raw_remap(memory, alignment, new_len, ret_addr);
+        let buf = a.alloc(u32, 16uz + variant)!;
+        sites.alloc = self.last_alloc;
+        @expect(a.resize(buf, 8uz));
+        sites.resize = self.last_resize;
+        let shrunk = match (a.remap(buf[0uz..8uz], 4uz)) {
+            .some => |s| s,
+            .none => {
+                @require(false, "shrinking remap should succeed");
+                unreachable;
+            },
         };
+        sites.remap = self.last_remap;
 
-        pub const free = fn(
-            &mut self,
-            memory: []mut u8,
-            alignment: Alignment,
-            ret_addr: usize,
-        ): void {
-            self.last_free = ret_addr;
-            std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
-        };
-    }
+        // Growing remap is refused, so realloc allocates, copies and frees.
+        let grown = a.realloc(shrunk, 64uz)!;
+        sites.realloc_remap = self.last_remap;
+        sites.realloc_alloc = self.last_alloc;
+        sites.realloc_free = self.last_free;
+        a.free(grown);
+        sites.free = self.last_free;
 
-    /// The `ret_addr` each typed `Allocator` method reported, per operation.
-    pub const Sites = struct {
-        pub create: usize,
-        pub destroy: usize,
-        pub alloc: usize,
-        pub resize: usize,
-        pub remap: usize,
-        pub realloc_remap: usize,
-        pub realloc_alloc: usize,
-        pub realloc_free: usize,
-        pub free: usize,
-        pub dupe: usize,
-        pub dupeZ: usize,
+        let d = a.dupe(u8, "ghoti")!;
+        sites.dupe = self.last_alloc;
+        a.free(d);
+        let z = a.dupeZ(u8, "ghoti")!;
+        sites.dupeZ = self.last_alloc;
+        a.free(z);
+        return sites;
+    };
+};
+
+impl std.mem.AllocatorVTable for RecordingAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        self.last_alloc = ret_addr;
+        return std.heap.page_allocator.raw_alloc(len, alignment, ret_addr);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        self.last_resize = ret_addr;
+        return std.heap.page_allocator.raw_resize(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        self.last_remap = ret_addr;
+        // Refuse, so `realloc` exercises its alloc + copy + free fallback.
+        if (new_len > memory.len) return .empty;
+        return std.heap.page_allocator.raw_remap(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): void {
+        self.last_free = ret_addr;
+        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
     };
 }
+
+/// The `ret_addr` each typed `Allocator` method reported, per operation.
+pub const Sites = struct {
+    pub create: usize,
+    pub destroy: usize,
+    pub alloc: usize,
+    pub resize: usize,
+    pub remap: usize,
+    pub realloc_remap: usize,
+    pub realloc_alloc: usize,
+    pub realloc_free: usize,
+    pub free: usize,
+    pub dupe: usize,
+    pub dupeZ: usize,
+};
