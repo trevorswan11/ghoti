@@ -44,6 +44,7 @@ pub const PROT_READ: usize = 0x1uz; /// pages can be read
 pub const PROT_WRITE: usize = 0x2uz; /// pages can be written
 pub const MAP_PRIVATE: usize = 0x02uz; /// changes are private (copy-on-write)
 pub const MAP_ANONYMOUS: usize = 0x20uz; /// the mapping is not backed by any file
+const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the mapping check matters here
 
 @cfg (arch == .x86_64) {
     // <asm/unistd_64.h>
@@ -53,6 +54,7 @@ pub const MAP_ANONYMOUS: usize = 0x20uz; /// the mapping is not backed by any fi
     let NR_lseek: usize = 8uz;
     let NR_mmap: usize = 9uz;
     let NR_munmap: usize = 11uz;
+    let NR_msync: usize = 26uz;
     let NR_openat: usize = 257uz;
     let NR_mkdirat: usize = 258uz;
     let NR_statx: usize = 332uz;
@@ -175,6 +177,7 @@ pub const MAP_ANONYMOUS: usize = 0x20uz; /// the mapping is not backed by any fi
     let NR_lseek: usize = 62uz;
     let NR_mmap: usize = 222uz;
     let NR_munmap: usize = 215uz;
+    let NR_msync: usize = 227uz;
     let NR_openat: usize = 56uz;
     let NR_mkdirat: usize = 34uz;
     let NR_statx: usize = 291uz;
@@ -461,6 +464,17 @@ pub const alloc = fn(len: usize): R(^mut u8) {
 pub const free = fn(ptr: ^mut u8, len: usize): R(void) {
     let ret = syscall2(NR_munmap, @intFromPtr(ptr), len);
     return if (failed(ret)) .fail(to_errno(ret)) else .done;
+};
+
+/// Whether every page in `[ptr, ptr + len)` is mapped. `ptr` must be page-aligned.
+///
+/// `msync` fails with `ENOMEM` when any part of the range is unmapped.
+pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
+    @assert(
+        std.mem.is_aligned(@intFromPtr(ptr), page_size()),
+        "linux.is_mapped: ptr must be page-aligned",
+    );
+    return !failed(syscall3(NR_msync, @intFromPtr(ptr), len, MS_ASYNC));
 };
 
 pub const AT_PAGESZ: u64 = 6u64;
