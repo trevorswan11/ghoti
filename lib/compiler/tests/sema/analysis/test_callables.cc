@@ -3,7 +3,6 @@
 #include <string_view>
 #include <utility>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -11,19 +10,12 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/module/memory_loader.hh"
-#include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
-#include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
 
@@ -54,7 +46,6 @@ TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it dir
             return apply(g, 1) + g(2) + h(3) + apply(h, 4) + m(5);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -74,7 +65,6 @@ TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`") {
             return apply(add, 1) + add(2) + total + sum();
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -90,7 +80,6 @@ TEST_CASE("A local function captures only `const`s and is called by its own name
             return twice(3) + apply(twice, 4) + fn(x: i32): i32 { return x * 3; }(v);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -106,7 +95,6 @@ TEST_CASE("A capturing generic local function takes its environment and recurses
             return f(@as(i32, 3)) + twice(@as(i32, 4)) + f(@as(u8, 2));
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -120,7 +108,6 @@ TEST_CASE("A local generic of each generic instance is its own") {
             return outer(i32, 10) + @as(i32, @intCast(outer(i64, 20)));
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -139,7 +126,6 @@ TEST_CASE("A closure's own name is the closure itself and `.thunk` its body") {
             return fact(5) + calls + thunk(&mut add, 5);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -157,7 +143,6 @@ TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself
             return apply(double_it, 5) + fptr(42) + apply(r, 1) + fold(add, 1, 2);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -170,7 +155,6 @@ TEST_CASE("A function passed to a `comptime` parameter is a copy of it the insta
             return apply(inc, 40) + apply(fn(x: i32): i32 { return x + step; }, 36);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -181,7 +165,6 @@ TEST_CASE("A generic function is a value of its own type") {
         const doubled = apply(twice, 21);
         pub const main = fn(): i32 { return apply(twice, 1) + doubled; };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -214,7 +197,6 @@ TEST_CASE("`@call` modifiers mark the call or run it at compile time") {
             return out + folded + count(10, 0);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -251,7 +233,6 @@ TEST_CASE("A returned failure runs the errdefers in scope with its residual") {
             return log;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -262,7 +243,6 @@ TEST_CASE("A function in a constant struct is called through its field") {
         const C = Config{ .poly = inc, .scale = 2 };
         pub const main = fn(): i32 { return C.poly(3) * C.scale; };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     // The global holds the function itself, which codegen pairs with its trampoline
@@ -291,7 +271,6 @@ TEST_CASE("A call leaving defaulted arguments off goes to the declaration's wrap
         const pick = fn(comptime T: type, x: T, y: T = 7): T { return if (x > y) x; else y; };
         pub const f = fn(): i32 { return add(1) + add(1, 5) + pick(i32, 3); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -309,7 +288,6 @@ TEST_CASE("A method's defaults reach calls through a value and through its type"
             return c.get() + Counter.get(&c);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -328,7 +306,6 @@ TEST_CASE("`^r` of a reference is the address the reference holds") {
             return *p + *q;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -351,7 +328,6 @@ TEST_CASE("Generics, closures and references to them become erased `fn`s") {
                    apply_ptr(twice, 8) + fixed(twice, 21);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -366,7 +342,6 @@ TEST_CASE("`.name` as a function names the member of the type it returns") {
             return f().x;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -382,7 +357,6 @@ TEST_CASE("A null `^fn` is zeroed, and `*p` calls what it holds") {
             return score + p(4) + (*p)(5) + (*q)(6);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -400,7 +374,6 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
         };
         pub const main = fn(): i32 { return sum(3, 1, 2, 4); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto outside{helpers::analyze_rejected(R"(
@@ -423,7 +396,6 @@ TEST_CASE("A function literal a top-level statement discards is still checked") 
         };
         pub const main = fn(): i32 { return 3; };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto bad{helpers::analyze_rejected("_ = fn(): i32 { return true; };")};
@@ -460,7 +432,6 @@ TEST_CASE("Local functions and interface methods take their defaults") {
             return sq.scaled() + through_dyn(&sq) + through_bound(&sq) + twice(4);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -473,7 +444,6 @@ TEST_CASE("A closure copies the pack it captures, or only its length") {
         };
         pub const main = fn(): i32 { return outer(5, 6, 7) + outer(@as(i64, 9)); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -482,7 +452,6 @@ TEST_CASE("A parameter's type may ask an earlier parameter's type") {
         const a = fn(b: i32, c: ^@TypeOf(b)): i32 { return b + *c; };
         pub const main = fn(): i32 { let x: i32 = 1; return a(2, ^x); };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 

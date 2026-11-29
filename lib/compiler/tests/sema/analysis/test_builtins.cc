@@ -1,4 +1,3 @@
-#include <fstream>
 #include <string_view>
 #include <utility>
 
@@ -7,18 +6,10 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/statement.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
-#include "compiler/syntax/builtins.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
-#include "support/tempfile.hh"
 
 namespace ghoti::tests {
-
-namespace bis = syntax::builtins;
 
 TEST_CASE("@memcpy rejects a non-contiguous or immutable destination") {
     helpers::expect_diagnostics(
@@ -375,7 +366,6 @@ TEST_CASE("Every builtin rejects a call with the wrong number of arguments") {
                  "const f = fn(): void { @export(); };",
                  "test { @skip(\"a\", \"b\"); }",
                  "test { @expect(); }")};
-    CAPTURE(call);
     CHECK(helpers::raised(call, sema::error::ARITY_MISMATCH));
 }
 

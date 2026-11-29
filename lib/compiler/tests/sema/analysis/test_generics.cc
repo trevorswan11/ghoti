@@ -9,8 +9,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/statement.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "helpers/analysis_run.hh"

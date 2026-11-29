@@ -1,28 +1,17 @@
-#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/statement.hh"
-#include "compiler/ast/type.hh"
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "helpers/analysis.hh"
-#include "helpers/analysis_run.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::tests {
 
@@ -161,8 +150,6 @@ TEST_CASE("Copying into a slice range is checked statically") {
 
 namespace {
 
-using sema::error;
-
 [[nodiscard]] auto built_source(std::string_view text) -> helpers::build_check {
     mod::memory_loader loader;
     loader.add("main.gh", std::string{text});
@@ -171,7 +158,6 @@ using sema::error;
 
 auto check_match(std::string_view text) -> void {
     const auto outcome{built_source(text)};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

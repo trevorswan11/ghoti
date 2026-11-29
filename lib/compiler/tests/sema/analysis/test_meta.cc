@@ -1,7 +1,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/memory_loader.hh"
@@ -35,7 +34,6 @@ TEST_CASE("Function attributes reach the GIR function") {
         const plain = fn(): void {};
         pub const main = fn(): i32 { plain(); return slow(1) + fast(2); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -50,7 +48,6 @@ TEST_CASE("A global's alignment and an over-aligned field are laid out as declar
             return @sizeOf(S);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -92,7 +89,6 @@ TEST_CASE("A compile-time slice used at runtime is backed by a stack array") {
         const view: []u8 = items;
         pub const main = fn(): i32 { let s: []u8 = view; return s[2]; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -108,7 +104,6 @@ TEST_CASE("@TypeOf names its operand's type without running it") {
             return sum + calls;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -130,7 +125,6 @@ TEST_CASE("@typeName, @tagName and @bitSizeOf fold at compile time") {
             return @intCast(total);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -180,7 +174,6 @@ TEST_CASE("A pack parameter is a parameter per value, unrolled over") {
         const second = fn(values...): i32 { return values[1]; };
         pub const main = fn(): i32 { return sum(1, 2, 3) + sum(4) + forward(5, 6) + second(7, 8); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -194,7 +187,6 @@ TEST_CASE("An `unroll for` repeats its body per element at runtime") {
             return total;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -218,7 +210,6 @@ TEST_CASE("A runtime `@assert` and `@verify` call their handlers") {
             return x;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -231,7 +222,6 @@ TEST_CASE("`@Int` and `@Float` build the types their descriptors name") {
             return z + @floatFromInt(x) + @floatFromInt(y);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -252,7 +242,6 @@ TEST_CASE("The target builtins name the prelude's enums") {
         pub const is_windows = fn(): bool { return @targetOs() == .windows; };
         pub const family = fn(): builtin.Family { return @targetFamily(); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -266,7 +255,6 @@ TEST_CASE("Math builtins fold known operands and call the builtin otherwise") {
         pub const roots = fn(x: f64): f64 { return @sqrt(x) + @floor(x) + @ceil(x) + @log2(x); };
         pub const known = fn(): i32 { return @max(2, 5) + @abs(-3); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -281,7 +269,6 @@ TEST_CASE("`++` joins compile-time strings and `@panic` calls the handler") {
             return x;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -298,7 +285,6 @@ TEST_CASE("`unroll while` copies its body per iteration under compile-time contr
             return total;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

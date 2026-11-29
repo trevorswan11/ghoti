@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -60,7 +59,6 @@ TEST_CASE("`++` and `--` on something other than an integer variable are rejecte
     const auto body{GENERATE(std::string_view{"let mut f: f32 = 1.0; f++;"},
                              std::string_view{"let x: i32 = 1; x++;"},
                              std::string_view{"5++;"})};
-    INFO(body);
     helpers::expect_compile_error(
         fmt::format("pub const main = fn(): i32 {{ {} return 0; }};", body));
 }
@@ -70,7 +68,6 @@ TEST_CASE("A stepped variable can't also be used elsewhere in the same expressio
     const auto body{GENERATE(std::string_view{"xs[i++] = i;"},
                              std::string_view{"_ = add(i++, i);"},
                              std::string_view{"i = i++;"})};
-    INFO(body);
     const auto [ctx, idx]{helpers::expect_compile_error(fmt::format(R"(
         const add = fn(a: usize, b: usize): usize {{ return a + b; }};
         pub const main = fn(): i32 {{

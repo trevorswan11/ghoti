@@ -5,16 +5,10 @@
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+#include <vector>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/handle.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/statement.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/sema/type.hh"
 #include "helpers/analysis_run.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

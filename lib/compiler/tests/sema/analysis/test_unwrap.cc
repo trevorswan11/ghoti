@@ -3,7 +3,6 @@
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/memory_loader.hh"
@@ -129,7 +128,6 @@ TEST_CASE("A match through a reference captures by reference") {
             };
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -160,7 +158,6 @@ TEST_CASE("`?` and `!` lower to branch, a tag test and the residual path") {
         };
         pub const force_res = fn(r: Res): i32 { return r!; };
     )"))};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -173,7 +170,6 @@ TEST_CASE("`?` runs the defers above it before returning") {
             return .{ .ok = v };
         };
     )"))};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -190,7 +186,6 @@ TEST_CASE("An unwrapping `if` captures the payload and the residual") {
             if (r) |&mut v| { v += 1; }
         };
     )"))};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -213,7 +208,6 @@ TEST_CASE("An unwrapping `while` runs branch on every iteration") {
             return sum;
         };
     )"))};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -223,7 +217,6 @@ TEST_CASE("A reference a method returns is read before the other operand") {
         const g = fn(): i32 { return 3; };
         pub const main = fn(): i32 { let p: P = .{ .a = 2 }; return p.get() + g(); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -282,7 +275,6 @@ TEST_CASE("A `dyn` of an interface with a defaulted associated type") {
             return twice(&mut c) + c.n;
         };
     )")};
-    INFO(outcome.detail);
     // The default method's `e: Error` keeps its error type
     CHECK(outcome.built);
 }
@@ -307,7 +299,6 @@ TEST_CASE("A `dyn` names its associated types' defaults") {
             return run(&mut c) + c.n;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -321,7 +312,6 @@ TEST_CASE("A match on a call's aggregate result takes it apart in a copy") {
             };
         };
     )"))};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

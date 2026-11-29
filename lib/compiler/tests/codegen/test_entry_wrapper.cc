@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,11 +20,11 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "catch2/catch_message.hpp"
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
@@ -212,8 +211,7 @@ TEST_CASE("std/start.gh rejects a main it can't call") {
         {"pub const main = fn(a: [][:0]u8, b: i32): void {};",
          "'main' must take no parameters or one of type '[][:0]u8'"},
     }))};
-    CAPTURE(source);
-    const auto error{entry_error(source)};
+        const auto error{entry_error(source)};
     CHECK(error.line == 0);
     CHECK(error.message.starts_with(message));
 }
@@ -231,8 +229,7 @@ TEST_CASE("main returns anything implementing builtin.ExitCode") {
         )",
          11},
     }))};
-    CAPTURE(source);
-    CHECK(helpers::compile_and_run(source) == code);
+        CHECK(helpers::compile_and_run(source) == code);
 }
 
 TEST_CASE("main returns a Result that exits with its value's or its error's code") {
@@ -244,8 +241,7 @@ TEST_CASE("main returns a Result that exits with its value's or its error's code
         {"pub const main = fn(): Res(i32, u8) { return .{ .err = 14 }; };", 14},
         {"pub const main = fn(): Res(void, u8) { return .{ .err = 0 }; };", 0},
     }))};
-    CAPTURE(main_fn);
-    CHECK(helpers::compile_and_run(fmt::format("{}\n{}", result_type, main_fn)) == code);
+        CHECK(helpers::compile_and_run(fmt::format("{}\n{}", result_type, main_fn)) == code);
 }
 
 TEST_CASE("main may never return") {
@@ -271,8 +267,7 @@ TEST_CASE("std/start.gh rejects a Result main can't exit with") {
          "the value 'main' returns in a 'Result' must be 'void' or implement "
          "'builtin.ExitCode'"},
     }))};
-    CAPTURE(main_fn);
-    const auto source{fmt::format("{}\n{}", result_type, main_fn)};
+        const auto source{fmt::format("{}\n{}", result_type, main_fn)};
     const auto error{entry_error(source)};
     CHECK(error.line == main_line(source));
     CHECK(error.message.starts_with(message));
@@ -403,8 +398,7 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
                   "$$zero, 94",
                   "syscall 0"})};
 
-    CAPTURE(tc.triple);
-    constexpr std::string_view source{R"(
+        constexpr std::string_view source{R"(
         pub const main = fn(): i32 {
             return 1;
         };
@@ -414,8 +408,7 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
     CHECK(start_fn.hasFnAttribute(llvm::Attribute::Naked));
 
     const auto text{start_asm_text(start_fn)};
-    CAPTURE(text);
-    CHECK(text.find(tc.argc_load) != std::string::npos);
+        CHECK(text.find(tc.argc_load) != std::string::npos);
     CHECK(text.find(tc.call_main) != std::string::npos);
     CHECK(text.find(tc.exit_nr) != std::string::npos);
     CHECK(text.find(tc.syscall_insn) != std::string::npos);

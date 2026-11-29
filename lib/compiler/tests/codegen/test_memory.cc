@@ -8,6 +8,7 @@
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 

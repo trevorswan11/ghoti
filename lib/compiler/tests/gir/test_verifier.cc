@@ -2,7 +2,6 @@
 #include <string_view>
 #include <utility>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/option.hh>
 
@@ -52,7 +51,6 @@ struct found {
 
 [[nodiscard]] auto reported(const gir::module_t& mod, std::string_view text) -> bool {
     const auto report{gir::format_violations(gir::verify(mod))};
-    INFO(report);
     return report.contains(text);
 }
 
@@ -62,7 +60,6 @@ TEST_CASE("The GIR verifier accepts what Sema builds") {
     const auto run{helpers::analyze_source(PROGRAM)};
     REQUIRE(run->out->succeeded());
     const auto found{gir::verify(*run->out->gir)};
-    INFO(gir::format_violations(found));
     CHECK(found.empty());
 }
 

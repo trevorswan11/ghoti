@@ -1,17 +1,14 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
-
 #include <stdx/arena.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/syntax/parser.hh"
-
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -586,7 +583,6 @@ TEST_CASE("A rich match folds to what it runs") {
                               "S{ .tag = 3, .o = O{ .none = {} }, .arr = [2]i32{ 9, 9 } }",
                               "S{ .tag = 9, .o = O{ .some = 1 }, .arr = [2]i32{ 9, 8 } }",
                               "S{ .tag = -1, .o = O{ .some = 1 }, .arr = [2]i32{ 1, 1 } }")};
-    CAPTURE(input);
     CHECK(helpers::compile_and_run(fmt::format(R"(
         const O = union(enum) {{ some: i32, none: void }};
         const S = struct {{ pub tag: i32, pub o: O, pub arr: [2]i32 }};
@@ -1316,7 +1312,6 @@ TEST_CASE("A guard can't write through an alias capture") {
 
 TEST_CASE("A matched place is evaluated once however its arms capture") {
     const std::string_view arm{GENERATE("|v| => v", "|&v| => v", "1.. |v| => v, _ => 0")};
-    CAPTURE(arm);
     CHECK(helpers::compile_and_run(fmt::format(R"(
         pub const main = fn(): i32 {{
             let a = [3]i32{{ 10, 20, 30 }};

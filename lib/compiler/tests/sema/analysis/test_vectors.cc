@@ -2,7 +2,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/memory_loader.hh"
@@ -31,7 +30,6 @@ TEST_CASE("A runtime vector operator splats a known scalar") {
             return @select(c, v, 0.5);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -45,7 +43,6 @@ TEST_CASE("A known vector binding is built where it is bound and folds where it 
             return first(a) + c[3] + (-b)[1];
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -59,7 +56,6 @@ TEST_CASE("A vector's lanes are written through the whole vector") {
             return a[0] + a[i];
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -83,7 +79,6 @@ TEST_CASE("Unary operators, `and` and `or` apply lane by lane") {
             return (n > m) and !(w == b) or a == .{ 1, 2, 3, 4 };
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -110,7 +105,6 @@ TEST_CASE("Numeric casts convert a vector lane by lane") {
         };
         pub const widen = fn(v: @Vector(2, f32)): @Vector(2, f64) { return @floatCast(v); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -139,7 +133,6 @@ TEST_CASE("`@shuffle` picks lanes of either operand by a known mask") {
             return @shuffle(a, undefined, .{ 3, 0 });
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

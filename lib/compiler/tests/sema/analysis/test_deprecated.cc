@@ -5,7 +5,6 @@
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/utility.hh>
@@ -66,7 +65,6 @@ using sema::error;
     -> std::vector<std::string> {
     const helpers::analysis_run run{source, {.deprecated_policy = policy}};
     if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
-    INFO(fmt::format("{}", run.out().diagnostics));
     REQUIRE(run.out().succeeded());
     for (const auto& w : run.out().warnings) {
         CHECK(w.get_error() == error::DEPRECATED_USE);

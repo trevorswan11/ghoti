@@ -2,7 +2,6 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -44,7 +43,6 @@ TEST_CASE("Bit-packed fields read, write and initialize their bits") {
         std::string_view{"let w: Word = .{ .whole = 0x1234 }; return @as(i32, w.low);"},
         std::string_view{
             "const p: Pair = .{ .a = 5, .b = 5 }; return @as(i32, @bitCast(u8, p));"})};
-    INFO(body);
     const auto outcome{built_source(fmt::format(R"(
         const Pair = packed struct {{ a: u3, b: u5 }};
         const Inner = packed struct {{ x: u2, y: u2 }};
@@ -53,7 +51,6 @@ TEST_CASE("Bit-packed fields read, write and initialize their bits") {
         pub const f = fn(n: u3): i32 {{ {} }};
     )",
                                                 body))};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -90,7 +87,6 @@ TEST_CASE("A packed aggregate rejects what it can't lay out as bits") {
 
     SECTION("a field's address") {
         const auto op{GENERATE(std::string_view{"^p.a"}, std::string_view{"&p.a"})};
-        INFO(op);
         const auto run{helpers::analyze_rejected(
             fmt::format("const P = packed struct {{ a: u8 }}; pub const f = fn(): void {{ "
                         "let mut p: P = .{{ .a = 1 }}; _ = {}; }};",
@@ -121,9 +117,7 @@ TEST_CASE("`@cfg`-gated fields and C types resolve") {
                 return @as(c_longlong, a) + @as(c_longlong, b);
             };
         )"})};
-    INFO(program);
     const auto outcome{built_source(program)};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -144,7 +138,6 @@ TEST_CASE("Volatile memory is read and written") {
             return *p + regs.a + copy + @intCast(i32, i);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 

@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 
+#include <fmt/format.h>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -15,7 +16,6 @@
 #include <stdx/string.hh>
 #include <stdx/type_traits.hh>
 #include <stdx/types.hh>
-#include <fmt/format.h>
 
 #include "compiler/ast/handle.hh"
 #include "compiler/syntax/error.hh"

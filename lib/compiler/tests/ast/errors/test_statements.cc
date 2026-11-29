@@ -1,4 +1,3 @@
-#include <array>
 #include <initializer_list>
 #include <sstream>
 #include <string_view>
@@ -12,7 +11,6 @@
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/keywords.hh"
 #include "helpers/ast.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {

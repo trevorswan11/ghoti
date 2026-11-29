@@ -2,7 +2,6 @@
 #include <string_view>
 #include <utility>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/TargetParser/Triple.h>
 
@@ -90,7 +89,6 @@ emit_for(std::string_view source, std::string_view triple, codegen::opt_level le
 TEST_CASE("f80 is accepted on every target") {
     for (const std::string_view triple :
          {"aarch64-unknown-linux-gnu", "riscv64-unknown-linux-gnu", "wasm32-unknown-unknown"}) {
-        INFO(triple);
         helpers::expect_accepted(operations, {}, triple);
     }
 }
@@ -134,7 +132,6 @@ TEST_CASE("f80 operations off x86 lower to compiler_rt calls") {
              "call i80 @__log2x(",
              "call i80 @__fmax(",
          }) {
-        INFO(call);
         CHECK(ir.contains(call));
     }
     // A sign-bit operation needs no routine, and a constant keeps its bits
@@ -148,7 +145,6 @@ TEST_CASE("f80 compiles to native code on targets without x87") {
                                           "arm-unknown-linux-gnueabihf",
                                           "wasm32-unknown-unknown"}) {
         for (const auto level : {codegen::opt_level::O0, codegen::opt_level::O2}) {
-            INFO(triple << (level == codegen::opt_level::O0 ? " -O0" : " -O2"));
             const auto assembly{emit_for(operations, triple, level, true)};
             CHECK(assembly.contains("__addxf3"));
             CHECK(assembly.contains("__ltxf2"));
@@ -179,7 +175,6 @@ TEST_CASE("a conversion between any float and an integer wider than 128 bits com
              "call void @__fixdfei(ptr",
              "call void @__fixunstfei(ptr",
          }) {
-        INFO(call);
         CHECK(ir.contains(call));
     }
 
@@ -187,7 +182,6 @@ TEST_CASE("a conversion between any float and an integer wider than 128 bits com
                                           "riscv32-unknown-linux-gnu",
                                           "arm-unknown-linux-gnueabihf",
                                           "wasm32-unknown-unknown"}) {
-        INFO(triple);
         CHECK(emit_for(source, triple, codegen::opt_level::O2, true).contains("__fixdfei"));
     }
     CHECK(codegen::is_compiler_rt_symbol(
@@ -213,7 +207,6 @@ TEST_CASE("an aggregate holding an f80 keeps its layout off x86") {
          {std::pair{"arm-unknown-linux-gnueabihf", padded},
           std::pair{"riscv32-unknown-linux-gnu", padded},
           std::pair{"aarch64-unknown-linux-gnu", std::string_view{"{ i8, i80, i8 }"}}}) {
-        INFO(triple);
         const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
         CHECK(ir.contains(layout));
         CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).empty());

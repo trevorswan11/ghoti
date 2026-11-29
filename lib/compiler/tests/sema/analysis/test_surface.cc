@@ -2,7 +2,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -37,7 +36,6 @@ TEST_CASE("`^.{ ... }` backs a slice with a known global or a runtime slot") {
             return s[2];
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -57,7 +55,6 @@ TEST_CASE("A slice range assignment moves the source's elements in") {
             return buf[buf.len - 1];
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -71,7 +68,6 @@ TEST_CASE("A field holding an `extern fn` is called through its value") {
             return ok;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -84,7 +80,6 @@ TEST_CASE("`@expect` and `@require` check at runtime through their handlers") {
             @require(x != 0);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -104,7 +99,6 @@ TEST_CASE("A union compares to a variant name before its fields are needed") {
         };
         pub const g = fn(v: u4): bool { return f(u4, v) == .none; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -116,7 +110,6 @@ TEST_CASE("An inline `@Int` descriptor in a runtime body is known") {
         };
         pub const g = fn(v: u4): u8 { return promote(u4, v); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -139,7 +132,6 @@ TEST_CASE("Inline `asm` lists outputs, inputs and clobbers") {
             return asm u64 { template: "rdtsc", outputs: ("=r" = _) };
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -148,7 +140,6 @@ TEST_CASE("`@llvmIntrinsic` and `@returnAddress` lower to builtin calls") {
         pub const pop = fn(x: u32): u32 { return @llvmIntrinsic("llvm.ctpop.i32", u32, x); };
         pub const caller = fn(): usize { return @returnAddress(); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -173,7 +164,6 @@ TEST_CASE("An untyped merge stays untyped through arithmetic on a known value") 
             };
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -186,7 +176,6 @@ TEST_CASE("`@TypeOf` of a generic in its own body is the instance's function typ
         };
         pub const g = fn(v: u8): u9 { return widen(u8, v); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -198,7 +187,6 @@ TEST_CASE("An operator with an untyped side computes in the wider type it is use
         pub const k = fn(d: u7): u128 { return 100 - (d + 1); };
         pub const m = fn(a: u64, b: u64): u128 { return @as(u128, a) * (b - 1); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -209,7 +197,6 @@ TEST_CASE("A runtime `unreachable` panics with safety checks") {
         };
         pub const g = fn(d: u8): u8 { if (d > 3) { unreachable; } return d; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -224,7 +211,6 @@ TEST_CASE("A tagged union in storage has its tag read where it lives") {
             return match (s.k) { .some => |v| v, .none => 0 };
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -238,7 +224,6 @@ TEST_CASE("A `dyn` call reads its receiver's vtable entry before its arguments")
             w.put(text[0..i]);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -247,7 +232,6 @@ TEST_CASE("A C-variadic extern takes extra arguments in their own types") {
         extern("c", "printf") const printf: fn(format: ^u8, ...): i32;
         pub const show = fn(fmt: [:0]u8, n: i64): i32 { return printf(fmt.ptr, n, 3); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -264,7 +248,6 @@ TEST_CASE("A `const` and its alias in another module are both qualified") {
         pub const f = fn(): u32 { return b.g() + X; };
     )"});
     const auto outcome{helpers::check_program(loader, "main.gh")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -273,7 +256,6 @@ TEST_CASE("A known byte array used as a slice at runtime reads one string consta
         const take = fn(comptime text: []u8, i: usize): u8 { return text[i]; };
         pub const f = fn(i: usize): u8 { return take("ab" ++ "cd", i); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -286,7 +268,6 @@ TEST_CASE("A runtime `@tagName` tests each variant's name in turn") {
         pub const open = fn(o: Open): []u8 { return @tagName(o); };
         pub const shape = fn(s: Shape): []u8 { return @tagName(s); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -299,7 +280,6 @@ TEST_CASE("Exported, weak and thread-local globals keep their linkage") {
         pub const bump = fn(): i32 { counter += 1; fallback += 1; return counter + @intCast(i32, limit); };
         pub const tick = fn(): u64 { tls += 1; return tls; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -332,7 +312,6 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
             return p.x + p.y + p.z + p.w;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -359,7 +338,6 @@ TEST_CASE("Enums of the same shape in different modules make distinct instances"
         pub const theirs = fn(x: u8): u32 { return @backingInt(m.make(x).e); };
     )"});
     const auto outcome{helpers::check_program(loader, "main.gh")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -380,7 +358,6 @@ TEST_CASE("A parameterized impl targets a ctor another module declares") {
         };
     )"});
     const auto outcome{helpers::check_program(loader, "main.gh")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -440,7 +417,6 @@ TEST_CASE("`@bitCast` compares bit widths, not padded sizes") {
         pub const main = fn(): i32 { return 0; };
     )",
                                     settings};
-    INFO(fmt::format("{}", run.out().diagnostics));
     REQUIRE_FALSE(run.out().stopped_at);
     REQUIRE(run.out().succeeded());
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("const one: u80"));
@@ -489,7 +465,6 @@ TEST_CASE("A `while (true)` that only leaves by returning returns on every path"
             while (true) { return x; }
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

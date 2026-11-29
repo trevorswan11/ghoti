@@ -1,17 +1,16 @@
 #include <filesystem>
 #include <initializer_list>
+#include <iterator>
 #include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/gir/dumper.hh"
 #include "compiler/module/memory_loader.hh"
 #include "helpers/analysis.hh"
-#include "helpers/analysis_run.hh"
 
 namespace ghoti::tests {
 
@@ -57,7 +56,6 @@ TEST_CASE("An import's declarations are reached through its module") {
             pub const Point = struct { x: i32, pub const get = fn(self): i32 { return self.x; }; };
         )"},
     })};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -77,7 +75,6 @@ TEST_CASE("A name declared with storage in two scopes is qualified by each") {
         )"},
     };
     const auto outcome{built_files(files)};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 
     // Two scopes, two qualified symbols each, while the type aliases claim none
@@ -102,7 +99,6 @@ TEST_CASE("Same-named generics of two modules number their instances apart") {
         {"lib.gh", "pub const id = fn(x: auto): auto { return x + 1; };"},
     };
     const auto outcome{built_files(files)};
-    INFO(outcome.detail);
     CHECK(outcome.built);
     const auto gir{files_gir(files)};
     CHECK(gir.contains("fn id__i32("));
@@ -136,7 +132,6 @@ TEST_CASE("Each impl's inherited default methods are qualified by the impl") {
             impl iface.Base for B { pub const base = fn(&self): i32 { return self.v * 2; }; }
         )"},
     })};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 

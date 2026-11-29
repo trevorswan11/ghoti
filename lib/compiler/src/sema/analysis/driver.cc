@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <fmt/base.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <stdx/memory.hh>
@@ -15,7 +16,6 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
-#include <fmt/base.h>
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/statement.hh"

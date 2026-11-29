@@ -1,5 +1,7 @@
 #include <array>
 #include <filesystem>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +12,7 @@
 #include <stdx/enum.hh>
 #include <stdx/harness/hooks.hh>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/result.hh>
 
 #include "compiler/codegen/linker.hh"

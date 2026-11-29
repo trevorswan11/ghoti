@@ -1,7 +1,6 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -45,9 +44,6 @@ TEST_CASE("An executable's entry code calls `main`, whatever it returns") {
                                std::string_view{"pub const main = fn(): noreturn { @trap(); };"})};
     const auto settings{on_each_os(EXECUTABLE)};
     const auto outcome{built_source(source, settings)};
-    INFO(source);
-    INFO(*settings.target_opts.triple_str);
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -57,7 +53,6 @@ TEST_CASE("A function exported as `main` is the entry point") {
         @export(start_here, .{ .name = "main" });
     )",
                                     EXECUTABLE)};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -75,9 +70,6 @@ TEST_CASE("A test executable's entry code runs the tests through the runner") {
     )"})};
     const auto settings{on_each_os(TESTS)};
     const auto outcome{built_source(source, settings)};
-    INFO(source);
-    INFO(*settings.target_opts.triple_str);
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 

@@ -3,7 +3,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -63,7 +62,6 @@ TEST_CASE("A lazy build skips the errors of declarations nothing reaches") {
         }
         pub const main = fn(): i32 { return 0; };
     )"})};
-    INFO(source);
 
     const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
     REQUIRE_FALSE(lazy->out->stopped_at);
@@ -93,7 +91,6 @@ TEST_CASE("A lazy build reports the errors of what its roots reach") {
         comptime { const bad: i32 = true; }
         pub const main = fn(): i32 { return 0; };
     )"})};
-    INFO(source);
     const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
     REQUIRE_FALSE(lazy->out->stopped_at);
     CHECK_FALSE(lazy->out->succeeded());
@@ -221,7 +218,6 @@ TEST_CASE("A module an earlier analysis checked is analyzed only where something
     CHECK_FALSE(fresh->out->succeeded());
 
     const auto again{helpers::analyze_files(loader, "main.gh", {.checked_before = {"dep.gh"}})};
-    INFO(fmt::format("{}", again->out->diagnostics));
     CHECK(again->out->succeeded());
 }
 

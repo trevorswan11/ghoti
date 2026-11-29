@@ -5,7 +5,6 @@
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -28,7 +27,6 @@
 #include "compiler/codegen/c_abi.hh"
 #include "compiler/codegen/opt_level.hh"
 #include "compiler/codegen/target.hh"
-#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -322,7 +320,6 @@ struct expectation {
 auto check_signatures(std::string_view triple, const std::vector<expectation>& expected) -> void {
     const auto ir{ir_for(triple)};
     for (const auto& [function, signature] : expected) {
-        INFO(triple << " @" << function);
         CHECK(signature_of(ir, function) == signature);
     }
 }
@@ -409,7 +406,6 @@ auto check_raw_signatures(std::string_view triple, const std::vector<expectation
     -> void {
     const auto ir{raw_ir_for(triple)};
     for (const auto& [function, signature] : expected) {
-        INFO(triple << " @" << function);
         CHECK(signature_of(ir, function) == signature);
     }
 }
@@ -432,7 +428,6 @@ auto check_flagged_signatures(std::string_view                triple,
     }};
     const auto                     ir{lowered_take_and_give(*module, shapes)};
     for (const auto& [function, signature] : expected) {
-        INFO(triple << " " << abi << " @" << function);
         CHECK(signature_of(ir, function) == signature);
     }
 }
@@ -747,7 +742,6 @@ TEST_CASE("Struct layout aligns f64, i64, and f80 as the target's C does") {
              layout{"i686-pc-windows-msvc", "16", "8", "16", "8", "16", "32", "16"},
              layout{"x86_64-unknown-linux-gnu", "16", "8", "16", "8", "16", "32", "16"},
          }) {
-        INFO(want.triple);
         const auto ir{ir_for_source(source, want.triple)};
         CHECK(returned_constant(ir, "size_FD") == want.fd_size);
         CHECK(returned_constant(ir, "align_FD") == want.fd_align);
@@ -829,7 +823,6 @@ TEST_CASE("AAPCS-VFP passes HFAs as themselves, except to variadic calls") {
              {"late_D2",
               "i32(double, double, double, double, double, double, double, { double, double })"},
          }) {
-        INFO("@" << function);
         CHECK(expand_named_types(ir, signature_of(ir, function)) == signature);
     }
     CHECK(call_args_of(ir, "va_F2") == "i32, [2 x i32], [2 x i64]");

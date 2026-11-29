@@ -2,7 +2,6 @@
 #include <string_view>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/memory_loader.hh"
@@ -39,7 +38,6 @@ TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences") {
             return if (swapped) old + now; else out;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -83,7 +81,6 @@ TEST_CASE("Overflow builtins write the wrapped result and return whether it over
             return @mulWithOverflow(v, 3, &mut out);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -104,7 +101,6 @@ TEST_CASE("A `@branchHint(.cold)` body makes its function cold") {
             return y;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -133,7 +129,6 @@ TEST_CASE("`@setRuntimeSafety` scopes runtime checks to its body") {
         };
         pub const on = fn(): bool { return @runtimeSafety(); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -168,7 +163,6 @@ TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types") 
         };
         pub const literal = fn(): bool { return @TypeOf(.x) == @EnumLiteral(); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -180,7 +174,6 @@ TEST_CASE("Field queries read a struct's fields by name") {
         pub const fallback = fn(): u8 { return @fieldDefault(S, "b"); };
         pub const parent = fn(p: ^mut u8): ^mut S { return @fieldParentPtr(S, "b", p); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -194,7 +187,6 @@ TEST_CASE("A pack's slice is a pack of the elements its bounds select") {
         const forward = fn(rest...): i32 { return digits(rest[1..]...); };
         pub const f = fn(): i32 { return forward(1, 2, 3); };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -218,7 +210,6 @@ TEST_CASE("Assigning a `let mut` reference writes its referent") {
             return w;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -228,7 +219,6 @@ TEST_CASE("A chain of `or`s starting with a name stores each default before its 
             return a or !b or n != 0;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -246,7 +236,6 @@ TEST_CASE("A `dyn` binds an interface's associated types by name") {
             return take(&b);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -259,7 +248,6 @@ TEST_CASE("A range value takes the element type it is used as") {
             return sum(10..=12) + y[3] + @intCast(u32, d[0]);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -270,7 +258,6 @@ TEST_CASE("A pointer is sliced with its bounds' order checked") {
         };
         pub const g = fn(p: ^mut u8, n: usize): []mut u8 { return p[2..=n]; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -283,7 +270,6 @@ TEST_CASE("An inferred cast meeting an untyped value takes the type it is used a
             return low + top + both;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -300,7 +286,6 @@ TEST_CASE("A by-value method reads a `let mut` receiver where it lives") {
             return dst.get();
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -313,7 +298,6 @@ TEST_CASE("A sentinel slice passes where a plain slice is wanted") {
             return take(@tagName(e)) + take(z) + pass(z) + pass(@tagName(e));
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -339,7 +323,6 @@ TEST_CASE("Closures in two modules are told apart in instance names") {
         };
     )");
     const auto outcome{helpers::check_program(loader, "main.gh")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -351,7 +334,6 @@ TEST_CASE("A generic function's type is its open signature") {
         pub const name2 = @typeName(@TypeOf(id));
         pub const ret_is_type = @typeInfo(@TypeOf(rt)).function.return_type == type;
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -367,7 +349,6 @@ TEST_CASE("`void`, `undefined` and wide untyped values pass as runtime arguments
             return pick(x, 340282366920938463463374607431768211455);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -377,7 +358,6 @@ TEST_CASE("Known string arms meet as a sentinel slice") {
         pub const f = fn(b: bool): usize { return take(if (b) "true" else "false"); };
         pub const g = fn(b: bool): usize { let s: []u8 = if (b) "yes" else "no"; return s.len; };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -394,7 +374,6 @@ TEST_CASE("A type declared in a runtime body is one type per set of captures") {
             return @sizeOf(P) + @intCast(usize, p.a) + wrap(u8, 3) + wrap(u64, 4);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(outcome.built);
 }
 
@@ -442,7 +421,6 @@ TEST_CASE("An untyped value shifted by a runtime amount takes the type it is use
             return d + @intCast(e);
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
@@ -490,7 +468,6 @@ TEST_CASE("Enum literals bind to untyped globals and comptime parameters") {
             return pick(.small) + pick(.other) * 10 + @intCast(i32, name_len(.abc));
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 
     const auto run{helpers::analyze_accepted(R"(
@@ -517,7 +494,6 @@ TEST_CASE("An inferred return of an untyped comptime parameter takes its default
             return e + c;
         };
     )")};
-    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 

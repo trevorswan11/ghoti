@@ -7,7 +7,6 @@
 #include <string>
 #include <string_view>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
@@ -70,7 +69,6 @@ TEST_CASE("f128 round-trips every double exactly") {
     double_source source;
     for (i32 i{0}; i < 20'000; ++i) {
         const auto value{source.next()};
-        INFO(value);
         CHECK(same_double(value, f128::from_f64(value).to_f64()));
     }
     for (const f64 special : {0.0,
@@ -93,7 +91,6 @@ TEST_CASE("f128 arithmetic rounded to double matches hardware doubles") {
         const auto x{f128::from_f64(a)};
         const auto y{f128::from_f64(b)};
         const auto z{f128::from_f64(c)};
-        INFO(fmt::format("{:a} {:a} {:a}", a, b, c));
         CHECK(same_double(a + b, add(x, y, float_format::DOUBLE).to_f64()));
         CHECK(same_double(a - b, subtract(x, y, float_format::DOUBLE).to_f64()));
         CHECK(same_double(a * b, multiply(x, y, float_format::DOUBLE).to_f64()));
@@ -113,7 +110,6 @@ TEST_CASE("f128 arithmetic near one exercises the rounding boundaries") {
         const auto b{std::ldexp(1.0 + (offset(engine) * 0x1p-52), offset(engine) - 53)};
         const auto x{f128::from_f64(a)};
         const auto y{f128::from_f64(b)};
-        INFO(fmt::format("{:a} {:a}", a, b));
         CHECK(same_double(a + b, add(x, y, float_format::DOUBLE).to_f64()));
         CHECK(same_double(a - b, subtract(x, y, float_format::DOUBLE).to_f64()));
         CHECK(same_double(a * b, multiply(x, y, float_format::DOUBLE).to_f64()));
@@ -128,7 +124,6 @@ TEST_CASE("f128 arithmetic rounded to single matches hardware floats") {
         const auto b{source.next_float()};
         const auto x{from_float(a)};
         const auto y{from_float(b)};
-        INFO(fmt::format("{:a} {:a}", a, b));
         CHECK(same_float(a + b, add(x, y, float_format::SINGLE)));
         CHECK(same_float(a * b, multiply(x, y, float_format::SINGLE)));
         CHECK(same_float(a / b, divide(x, y, float_format::SINGLE)));
@@ -146,7 +141,6 @@ TEST_CASE("f128 parses decimal text exactly like from_chars") {
         const auto text{fmt::format("{:.25e}", value)};
         f64        expected{};
         std::from_chars(text.data(), text.data() + text.size(), expected);
-        INFO(text);
         CHECK(same_double(expected, parse_value(text, float_format::DOUBLE).to_f64()));
     }
 
@@ -205,7 +199,6 @@ TEST_CASE("f128 prints the shortest text that reads back") {
         const auto value{add(f128::from_f64(source.next()),
                              f128::from_f64(0x1p-60).round_to(float_format::QUAD))};
         const auto text{value.to_string()};
-        INFO(text);
         CHECK(parse_value(text).bits() == value.bits());
     }
     CHECK(f128::parse("0.1").value.to_string() == "0.1");

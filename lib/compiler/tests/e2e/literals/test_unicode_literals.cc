@@ -7,7 +7,6 @@
 #include <llvm/IR/Module.h>
 #include <stdx/types.hh>
 
-#include "catch2/catch_message.hpp"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/keywords.hh"
 #include "helpers/ast.hh"
@@ -132,7 +131,6 @@ TEST_CASE("a non-ASCII export links under its UTF-8 name on every object format"
                                           "x86_64-pc-windows-msvc",
                                           "aarch64-apple-macos",
                                           "wasm32-unknown-unknown"}) {
-        INFO(triple);
         llvm::LLVMContext context;
         auto              ctx{helpers::program(R"(
             pub const @"😀" = fn(): i32 { return 1; };

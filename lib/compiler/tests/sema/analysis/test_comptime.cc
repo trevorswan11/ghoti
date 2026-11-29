@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
@@ -15,11 +14,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/statement.hh"
 #include "compiler/gir/dumper.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
-#include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
@@ -175,7 +172,6 @@ TEST_CASE("Integer arithmetic and bitwise folding constant eval") {
              {"bxor", 6},
              {"bnot", -1},
          }) {
-        INFO(name);
         CHECK(run.int_value(name) == expected);
     }
 }
@@ -199,7 +195,6 @@ TEST_CASE("Boolean logic and comparisons constant eval") {
              {"t_eq", true},
              {"t_neq", true},
          }) {
-        INFO(name);
         CHECK(run.bool_value(name) == expected);
     }
 }
@@ -466,7 +461,6 @@ TEST_CASE("Const eval string concatenation and comparison folding") {
     CHECK(run.text_value("greeting") == "Hello, world!");
     CHECK(run.value_type_name("greeting") == "[13:0]u8");
     for (const auto name : {"is_same", "is_diff", "is_less", "is_greater"}) {
-        INFO(name);
         CHECK(run.bool_value(name));
     }
 }
