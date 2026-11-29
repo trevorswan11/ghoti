@@ -242,7 +242,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         return vector_cast(which, value, target, src, cast_operand_src(inst, operand_ref));
     }
 
-    // `@splat` puts its operand in every lane of the vector, or element of the array, it is used as
+    // `@splat` puts its operand in every lane of the vector/element of the array it is used as
     if (which == builtin_t::SPLAT) {
         if (target.get_data().is<sema::types::array>()) { return splat_array(value, target, src); }
         if (!sema::is_vector(target)) {
@@ -958,7 +958,6 @@ auto analyzer::fold_cast(builtin_t         which,
     }
     case builtin_t::FLOAT_FROM_INT: {
         if (!exact) { return comp_.unsupported(u_, src, "a `@floatFromInt` of this value"); }
-        // An integer past the range is an infinity, as the conversion gives at runtime
         return gir::value::constant(pool, float_of_int(*exact, format_of(target)), target)
             .constant_index();
     }

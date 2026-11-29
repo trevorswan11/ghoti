@@ -426,7 +426,7 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
                                                                  static_cast<u128>(*small),
                                                                  float_format::QUAD)};
         const auto function{*semantics::math_function_of(which)};
-        // A result past f128's range is an infinity, as the arithmetic operators give (#432)
+        // A result past f128's range is an infinity
         const auto folded{evaluate_traced(function, input, float_format::QUAD)};
 
         auto&      untyped{builtin(sema::type_kind::COMPTIME_FLOAT)};

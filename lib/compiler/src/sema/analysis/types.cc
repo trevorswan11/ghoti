@@ -166,7 +166,7 @@ auto analyzer::analyze_float_lit(inst_id inst) -> result<operand> {
         default:  return builtin(sema::type_kind::COMPTIME_FLOAT);
         }
     }()};
-    // A suffixed literal past its type's range is an infinity, as an untyped one becomes
+    // A suffixed literal past its type's range is an infinity
     const auto index{gir::value::constant(comp_.constants(), bits, type).constant_index()};
     if (lit) {
         comp_.note_literal_digits(

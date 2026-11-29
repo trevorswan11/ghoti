@@ -392,7 +392,6 @@ TEST_CASE("A signature's vector length can come from a compile-time parameter") 
 }
 
 TEST_CASE("@splat fills an array, with an explicit type or the one it is used as") {
-    // A known value folds to a constant, and a runtime one is stored into each element (#458)
     CHECK(helpers::compile_and_run(R"(
         const S = struct { a: i32 = 4, b: bool = true };
         const known: [3]i32 = @splat(7);

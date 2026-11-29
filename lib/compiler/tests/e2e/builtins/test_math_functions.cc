@@ -125,7 +125,6 @@ TEST_CASE("math builtins reject integers, types, and results past the range") {
 }
 
 TEST_CASE("a folded math result past its type's range is an infinity") {
-    // As the arithmetic operators and the runtime call give (#432)
     CHECK(helpers::compile_and_run(R"(
         const untyped = @exp(1.0e5);
         const as_f64: f64 = untyped;

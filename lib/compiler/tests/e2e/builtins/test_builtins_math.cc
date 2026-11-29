@@ -98,7 +98,6 @@ TEST_CASE("math builtins still constant-fold") {
 }
 
 TEST_CASE("@byteSwap reverses the bytes of integers and integer vectors") {
-    // Folded and at runtime, odd byte counts and wide integers included
     CHECK(helpers::compile_and_run(R"(
         const folded = @byteSwap(@as(u32, 0x11223344));
         pub const main = fn(): i32 {

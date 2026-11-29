@@ -444,10 +444,10 @@ class analyzer {
     [[nodiscard]] auto vector_read(sema::type& type) -> stdx::option<sema::type&>;
     // A known vector's lanes, none when it isn't known
     [[nodiscard]] auto lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<ip::index>>;
-    // `scalar` in every lane of `vector`
     // `@splat` into an array, every element a copy of `scalar`
     [[nodiscard]] auto splat_array(const operand& scalar, sema::type& array, const source& src)
         -> result<operand>;
+    // `scalar` in every lane of `vector`
     [[nodiscard]] auto splat(const operand& scalar, sema::type& vector, const source& src)
         -> result<operand>;
     // An operand of a lane operator, a scalar taking every lane

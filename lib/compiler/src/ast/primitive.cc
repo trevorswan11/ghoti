@@ -297,7 +297,7 @@ auto float_literal_expr::parse(syntax::parser& parser)
 
     const auto parsed{f128::parse(without_separators(mantissa))};
     switch (parsed.status) {
-    // A literal past quad's range keeps its rounded infinity or zero, as in Zig
+    // A literal past quad's range keeps its rounded infinity or zero
     case float_parse_status::OK:
     case float_parse_status::TOO_SMALL:
     case float_parse_status::TOO_LARGE: break;

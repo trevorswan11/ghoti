@@ -427,7 +427,6 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             f && sema::is_float(target.get_kind()) &&
             (from.get_kind() == sema::type_kind::COMPTIME_FLOAT ||
              sema::is_implicit_widenable(from, target))) {
-            // An untyped float past the target's range rounds to infinity or zero, as in Zig
 
             // An untyped math result is computed again in the float it becomes, rounding once
             const auto known{comptime_value(op)};
