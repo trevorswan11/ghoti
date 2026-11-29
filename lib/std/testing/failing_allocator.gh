@@ -1,0 +1,218 @@
+//! Allocator that fails after N allocations, useful for making sure out of
+//! memory conditions are handled correctly by code that allocates.
+//!
+//! Based on MIT licensed implementations:
+//! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/testing/FailingAllocator.zig
+import std;
+
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const Alignment = mem.Alignment;
+const max_int = std.math.max_int;
+
+pub const Config = struct {
+    /// The number of successful allocations you can expect from this
+    /// allocator. The next allocation will fail.
+    fail_index: std.Option(usize) = .empty,
+
+    /// Number of successful resizes to expect from this allocator. The
+    /// next resize (or remap) will fail.
+    resize_fail_index: std.Option(usize) = .empty,
+};
+
+pub const FailingAllocator = fn(comptime config: Config): type {
+    return struct {
+        pub internal_allocator: Allocator,
+
+        /// Number of allocations that have succeeded so far.
+        pub alloc_index: usize = 0uz,
+        /// Number of resizes/remaps that have succeeded so far.
+        pub resize_index: usize = 0uz,
+        pub allocated_bytes: usize = 0uz,
+        pub freed_bytes: usize = 0uz,
+        pub allocations: usize = 0uz,
+        pub deallocations: usize = 0uz,
+
+        /// Set once an allocation has been made to fail.
+        pub has_induced_failure: bool = false,
+        /// Return address of the first allocation that was made to fail. Only
+        /// meaningful once `has_induced_failure` is true.
+        pub induced_failure_ret_addr: usize = 0uz,
+
+        pub const init = fn(backing: Allocator): @This() {
+            return .{
+                .internal_allocator = backing,
+            };
+        };
+
+        /// The `Allocator` view of this instance. `self` must outlive it.
+        pub const allocator = fn(&mut self): Allocator {
+            return .{ .vtable = self };
+        };
+
+        const track_resize = fn(&mut self, old_len: usize, new_len: usize): void {
+            if (new_len < old_len) {
+                self.freed_bytes += old_len - new_len;
+            } else {
+                self.allocated_bytes += new_len - old_len;
+            }
+            self.resize_index += 1uz;
+        };
+    };
+};
+
+impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        if (config.fail_index.eq(self.alloc_index)) {
+            if (!self.has_induced_failure) {
+                self.induced_failure_ret_addr = ret_addr;
+                self.has_induced_failure = true;
+            }
+            return .empty;
+        }
+        let result = self.internal_allocator.raw_alloc(len, alignment, ret_addr);
+        if (result == .none) return .empty;
+        self.allocated_bytes += len;
+        self.allocations += 1uz;
+        self.alloc_index += 1uz;
+        return result;
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        if (config.resize_fail_index.eq(self.resize_index)) return false;
+        if (!self.internal_allocator.raw_resize(memory, alignment, new_len, ret_addr)) {
+            return false;
+        }
+        self.track_resize(memory.len, new_len);
+        return true;
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        if (config.resize_fail_index.eq(self.resize_index)) return .empty;
+        let result = self.internal_allocator.raw_remap(memory, alignment, new_len, ret_addr);
+        if (result == .none) return .empty;
+        self.track_resize(memory.len, new_len);
+        return result;
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): void {
+        self.internal_allocator.raw_free(memory, alignment, ret_addr);
+        self.deallocations += 1uz;
+        self.freed_bytes += memory.len;
+    };
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    test "FailingAllocator: passes the allocator suite when never failing" {
+        let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+        std.heap.test_allocator(a);
+        std.heap.test_allocator_errors(a);
+        @expect(!state.has_induced_failure);
+        @expect(state.allocations == state.deallocations);
+        @expect(state.allocated_bytes == state.freed_bytes);
+    }
+
+    test "FailingAllocator: fails on the configured allocation" {
+        let mut state: FailingAllocator(
+            .{ .fail_index = .of(2uz) }
+        ) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+
+        let first = a.create(i32)!;
+        defer a.destroy(first);
+        let second = a.create(i32)!;
+        defer a.destroy(second);
+
+        match (a.create(i32)) {
+            .ok => @expect(false, "third create should fail"),
+            .err => |e| @expect(e == .out_of_memory),
+        }
+        @expect(state.has_induced_failure);
+        @expect(state.induced_failure_ret_addr != 0uz);
+        @expect(state.allocations == 2uz);
+        // Every later allocation keeps failing.
+        @expect(a.alloc(u8, 1uz) == .err);
+    }
+
+    test "FailingAllocator: fails on the configured resize" {
+        let mut state: FailingAllocator(
+            .{ .resize_fail_index = .of(1uz) }
+        ) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+
+        let slice = a.alloc(u8, 8uz)!;
+        let resized = match (a.remap(slice, 6uz)) {
+            .some => |s| s,
+            .none => {
+                a.free(slice);
+                @require(false, "first remap should succeed");
+                unreachable;
+            },
+        };
+        defer a.free(resized);
+        @expect(resized.len == 6uz);
+
+        // Remap and resize fail from here on.
+        @expect(a.remap(resized, 4uz) == .none);
+        @expect(!a.resize(resized, 4uz));
+        @expect(state.resize_index == 1uz);
+    }
+
+    test "FailingAllocator: realloc failure preserves the original allocation" {
+        let mut state: FailingAllocator(
+            .{ .fail_index = .of(1uz), .resize_fail_index = .of(0uz) }
+        ) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+
+        let orig = a.alloc(u32, 4uz)!;
+        defer a.free(orig);
+        for (0uz..orig.len) |i| {
+            orig[i] = @intCast(u32, i + 7uz);
+        }
+
+        // remap refused, fallback alloc refused: realloc must report OOM and
+        // leave the old allocation untouched.
+        match (a.realloc(orig, 64uz)) {
+            .ok => @expect(false, "realloc should fail"),
+            .err => |e| @expect(e == .out_of_memory),
+        }
+        for (orig, 0..) |v, i| {
+            @expect(v == @intCast(u32, i + 7uz));
+        }
+    }
+
+    test "FailingAllocator: tracks bytes and calls" {
+        let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+
+        let buf = a.alloc(u64, 4uz)!;
+        @expect(state.allocated_bytes == 32uz);
+        @expect(state.allocations == 1uz);
+        a.free(buf);
+        @expect(state.freed_bytes == 32uz);
+        @expect(state.deallocations == 1uz);
+    }
+}

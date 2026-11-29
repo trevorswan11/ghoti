@@ -1,5 +1,13 @@
 import std;
 
+import "failing_allocator.gh" as failing_allocator;
+
+pub const FailingAllocator = failing_allocator.FailingAllocator;
+
+test {
+    import "failing_allocator.gh";
+}
+
 const Test = builtin.Test;
 
 extern const __ghoti_test_take_skipped: fn(): bool;
