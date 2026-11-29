@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 
@@ -28,6 +29,12 @@ struct analyze_options {
     bool check_all{true};
     // Records each name's type and what each member access reaches into the modules' LSP tables
     bool index{false};
+    // Under `check_all`, a test build also analyzes the tests of every module it checks in full
+    bool test_all{false};
+    // Modules an earlier analysis already checked, analyzed only where something reaches them
+    ankerl::unordered_dense::set<const mod::module_t*> checked_before{};
+    // Stops the analysis at its next declaration once set, leaving it incomplete
+    stdx::option<const std::atomic<bool>&> cancel{};
 };
 
 // A construct Sema doesn't analyze yet, which stops the analysis
@@ -46,6 +53,8 @@ struct outcome {
     sema::diagnostics warnings{};
     // The comptime value of each root-module declaration that resolved to one, by name
     ankerl::unordered_dense::map<std::string, ip::index> root_values{};
+    // Stopped by `analyze_options::cancel`, so nothing else here is complete
+    bool cancelled{false};
 
     [[nodiscard]] auto succeeded() const noexcept -> bool { return gir.has_value(); }
 };

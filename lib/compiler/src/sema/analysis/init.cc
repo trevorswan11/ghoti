@@ -291,9 +291,9 @@ auto analyzer::field_default(sema::type&           type,
 
         // Coerced where the default is written, since `src` is in this module's AST
         const auto& at{owner.src_of(body.back())};
-        const auto  typed{TRY(owner.coerce_to(
-            *out.yielded, st.type_at(index), at, {.what = use_site::kind::STORE}))};
-        const auto known{owner.comptime_value(typed)};
+        const auto  typed{TRY(
+            owner.coerce_to(*out.yielded, st.type_at(index), at, {.what = use_site::kind::STORE}))};
+        const auto  known{owner.comptime_value(typed)};
         if (!known) {
             return comp_.unsupported(u_, src, "a runtime field default declared in another module");
         }

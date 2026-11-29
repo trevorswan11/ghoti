@@ -129,6 +129,12 @@ auto compilation::run() -> outcome {
     PROFILE_FUNCTION();
     analyze_roots();
     if (!stopped_at_) { drain_queue(); }
+    if (cancelled()) {
+        return outcome{.gir         = stdx::none,
+                       .diagnostics = sema::diagnostics{},
+                       .stopped_at  = stdx::none,
+                       .cancelled   = true};
+    }
     if (!stopped_at_) {
         check_main_visibility();
         check_call_modifiers();
@@ -171,12 +177,14 @@ auto compilation::analyze_roots() -> void {
     const auto tested{ctx_.testing ? test_units() : std::vector<bool>(units_.size(), false)};
     for (const auto& u : units_) {
         if (prelude_unit_ && u.index == *prelude_unit_) { continue; }
+        // A module an earlier analysis checked is analyzed only where something reaches it
+        const bool checked{opts_.check_all && !opts_.checked_before.contains(u.source.get())};
         for (const auto decl : u.uir->root_namespace().decls) {
             const auto& d{u.uir->decl_at(decl)};
             switch (d.kind) {
             case decl_kind::VALUE: {
                 // A declaration that is only `@compileError(...)` reports where it is used
-                if (is_deferred_error(u, d) || (!opts_.check_all && !is_lazy_root(u, d))) { break; }
+                if (is_deferred_error(u, d) || (!checked && !is_lazy_root(u, d))) { break; }
 
                 const auto value{analyze_decl(u, decl, *d.node)};
                 // A generic function has no one symbol to export
@@ -188,7 +196,7 @@ auto compilation::analyze_roots() -> void {
                                    "non-generic wrapper that calls one instantiation"));
                     break;
                 }
-                if (!value || !opts_.check_all) { break; }
+                if (!value || !checked) { break; }
                 if (const auto type{declared_type(u, d.value_body, *value)}) {
                     analyze_members(u, *type);
                 }
@@ -197,10 +205,12 @@ auto compilation::analyze_roots() -> void {
             }
             case decl_kind::IMPORT: break;
             case decl_kind::TEST:
-                if (ctx_.testing && tested[u.index]) { analyze_test(u, decl); }
+                if (ctx_.testing && (tested[u.index] || (opts_.test_all && checked))) {
+                    analyze_test(u, decl);
+                }
                 break;
             case decl_kind::IMPL:
-                if (opts_.check_all) { analyze_impl_roots(u, decl); }
+                if (checked) { analyze_impl_roots(u, decl); }
                 break;
             case decl_kind::COMPTIME: {
                 // A top-level statement is checked but never run
@@ -217,7 +227,7 @@ auto compilation::analyze_roots() -> void {
             }
             }
 
-            if (stopped_at_) { return; }
+            if (stopped_at_ || cancelled()) { return; }
         }
     }
 }
@@ -261,7 +271,7 @@ auto compilation::user_main_decl() const -> stdx::option<const decl&> {
 
 auto compilation::drain_queue() -> void {
     PROFILE_FUNCTION();
-    while (!queue_.empty() && !stopped_at_) {
+    while (!queue_.empty() && !stopped_at_ && !cancelled()) {
         const auto fn{queue_.back()};
         queue_.pop_back();
         if (fn->analyzed) { continue; }

@@ -1,12 +1,16 @@
 #include <algorithm>
+#include <atomic>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include "compiler/gir/module.hh"
+#include "compiler/module/memory_loader.hh"
 #include "helpers/analysis.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
@@ -199,6 +203,56 @@ TEST_CASE("A referenced root-module extern is retained") {
 
     CHECK(gir_mod.has_function("GetLastError"));
     REQUIRE(gir_mod.get_required_libraries().size() == 1);
+}
+
+TEST_CASE("A module an earlier analysis checked is analyzed only where something reaches it") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        import "dep.gh" as dep;
+        pub const f = fn(): i32 { return dep.used(); };
+    )");
+    loader.add("dep.gh", R"(
+        pub const used = fn(): i32 { return 1; };
+        const broken: i32 = true;
+    )");
+
+    // Checked in full, the unused `broken` is an error
+    const auto fresh{helpers::analyze_files(loader, "main.gh")};
+    CHECK_FALSE(fresh->out->succeeded());
+
+    const auto again{helpers::analyze_files(loader, "main.gh", {.checked_before = {"dep.gh"}})};
+    INFO(fmt::format("{}", again->out->diagnostics));
+    CHECK(again->out->succeeded());
+}
+
+TEST_CASE("A test build with `test_all` analyzes the tests of every module it checks") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        import "dep.gh" as dep;
+        pub const f = fn(): i32 { return dep.used(); };
+    )");
+    loader.add("dep.gh", R"(
+        pub const used = fn(): i32 { return 1; };
+        test "t" { const x: i32 = true; }
+    )");
+
+    // Only the root's tests, and what they import, run in a plain test build
+    const auto root_only{helpers::analyze_files(loader, "main.gh", {.testing = true})};
+    CHECK(root_only->out->succeeded());
+
+    const auto every{
+        helpers::analyze_files(loader, "main.gh", {.testing = true, .test_all = true})};
+    CHECK_FALSE(every->out->succeeded());
+}
+
+TEST_CASE("A set cancel flag stops the analysis") {
+    mod::memory_loader loader;
+    loader.add("main.gh", "pub const f = fn(): i32 { return 1; };");
+    const std::atomic<bool> cancel{true};
+    const auto              run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
+    CHECK(run->out->cancelled);
+    CHECK(run->out->diagnostics.empty());
+    CHECK_FALSE(run->out->succeeded());
 }
 
 } // namespace ghoti::tests
