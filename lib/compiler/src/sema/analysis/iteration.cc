@@ -745,7 +745,7 @@ auto analyzer::run_for(inst_id                  inst,
             return not_static("driving range must have a compile-time-known upper bound");
         }
 
-        // An open range only counts alongside something that bounds the loop, as at runtime
+        // An open range only counts alongside something that bounds the loop
         return comp_.report(u_,
                             src,
                             sema::error::ILLEGAL_OPEN_RANGE,
