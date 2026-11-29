@@ -324,6 +324,8 @@ class analyzer {
     };
 
   private:
+    // Names a local generic for the binding that holds it, which its instances are reported by
+    auto name_local_generic(const operand& value, std::string_view name) -> void;
     // The object a `dyn` built at compile time keeps, none for any other value
     [[nodiscard]] auto comptime_dyn_object(const operand& op) -> stdx::option<ip::index>;
     // A compile-time `dyn`'s object and vtable as the runtime fat pointer

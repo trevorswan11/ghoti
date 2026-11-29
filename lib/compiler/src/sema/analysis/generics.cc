@@ -427,7 +427,9 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
             ret.get_kind() == sema::type_kind::TYPE || sema::is_comptime_numeric(ret.get_kind()),
         .bindings      = std::move(binding.bindings),
         .infers_return = binding.infers_return,
-        .source_name   = std::string{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)},
+        .source_name   = g.local_name.empty()
+                             ? std::string{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)}
+                             : std::string{g.local_name},
         .captures      = g.captures,
         .self_type     = g.self_type,
         .self_modifier = binding.self_modifier,

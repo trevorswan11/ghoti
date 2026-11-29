@@ -649,15 +649,23 @@ auto analyzer::comptime_field_place(const comptime_place& p,
     return operand{std::move(inner)};
 }
 
+auto analyzer::name_local_generic(const operand& value, std::string_view name) -> void {
+    const auto generic{value.as_opt<generic_ref>().transform(
+        [](const generic_ref& g) -> generic_fn& { return *g.fn; })};
+    const auto local{generic ? generic : comp_.closure_generic(type_of(value))};
+    if (local && local->local_name.empty()) { local->local_name = comp_.lasting_name(name); }
+}
+
 auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
-    rec.skip_str();
-    const auto type_ref{written_type_of(rec.ref_field())};
-    const auto init_ref{*rec.ref_field()};
-    const auto alignment{TRY(local_alignment(rec.body_field()))};
+    const auto  name{rec.str_field()};
+    const auto  type_ref{written_type_of(rec.ref_field())};
+    const auto  init_ref{*rec.ref_field()};
+    const auto  alignment{TRY(local_alignment(rec.body_field()))};
     TRY(reject_unlabeled_loop(init_ref, src));
     auto init{TRY(resolve_value(init_ref, src))};
+    name_local_generic(init, name);
 
     // A pack is only ever expanded or indexed, so no binding holds one
     if (init.is<pack_ref>()) {
@@ -885,6 +893,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         (mod().tag_of(*literal) == tag::func || mod().tag_of(*literal) == tag::closure)) {
         const auto out{TRY(analyze_body(body))};
         if (out.yielded) {
+            name_local_generic(*out.yielded, name);
             const auto value{out.yielded->as_opt<gir::value>()};
             if (!value || !value->type) { return *out.yielded; }
             auto&      type{*value->type};
@@ -925,6 +934,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
     // A local function is its own name
     auto yielded{*out.yielded};
+    name_local_generic(yielded, name);
     if (yielded.is<generic_ref>() && !type_ref) { return yielded; }
     if (const auto fn{yielded.as_opt<function_ref>()}) {
         if (!type_ref || names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {

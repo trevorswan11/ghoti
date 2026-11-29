@@ -349,4 +349,17 @@ TEST_CASE("A recursion on a compile-time argument makes no instance for the arm 
     )") == 5);
 }
 
+TEST_CASE("A self-calling local generic with an inferred return is reported by its own name") {
+    const auto outcome{helpers::resolve_diags(R"(
+        pub const main = fn(): i32 {
+            const g = fn(x: auto): auto { if (x > 0) { return g(x - 1) + 2; } return x; };
+            let k: i32 = 1;
+            let h = fn(x: auto): auto { if (x > 0) { return h(x - 1) + k; } return x; };
+            return g(@as(i32, 4)) + h(@as(i32, 3));
+        };
+    )")};
+    CHECK(outcome.message_contains("'g' calls itself with the same arguments"));
+    CHECK(outcome.message_contains("'h' calls itself with the same arguments"));
+}
+
 } // namespace ghoti::tests
