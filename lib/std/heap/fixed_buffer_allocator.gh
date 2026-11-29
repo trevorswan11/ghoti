@@ -36,8 +36,7 @@ pub const FixedBufferAllocator = struct {
     };
 
     /// Whether `ptr` points into `buffer`
-    // TODO(tcs) #507: Accept an opaque pointer instead
-    pub const owns_ptr = fn(&self, ptr: ^u8): bool {
+    pub const owns_ptr = fn(&self, ptr: ^opaque): bool {
         let base = @intFromPtr(self.buffer.ptr);
         let addr = @intFromPtr(ptr);
         return addr >= base and addr - base < self.buffer.len;

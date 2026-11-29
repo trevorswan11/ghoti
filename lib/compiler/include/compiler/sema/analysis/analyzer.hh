@@ -468,6 +468,11 @@ class analyzer {
     [[nodiscard]] auto
     coerce_vector(const operand& op, const sema::type& from, sema::type& target, const source& src)
         -> result<stdx::option<operand>>;
+    // `+`, `-` or `*` of a range capture and an untyped constant, which keeps a range of its own
+    [[nodiscard]] auto ranged_arithmetic(const binary_info& info,
+                                         const operand&     lhs,
+                                         const operand&     rhs,
+                                         const source&      src) -> result<stdx::option<operand>>;
     // An operator applied lane by lane
     [[nodiscard]] auto vector_binary(const binary_info& info,
                                      const operand&     lhs,

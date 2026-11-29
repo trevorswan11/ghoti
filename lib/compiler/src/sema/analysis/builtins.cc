@@ -848,6 +848,12 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
         return coerce_to(value, target, src, {.what = use_site::kind::STORE});
     }
 
+    // A range counter converts to any integer that holds every value it takes
+    if (const auto slot{value.as_opt<slot_value>()};
+        slot && slot->range && sema::is_integer(target.get_kind())) {
+        return coerce_to(value, target, src, {.what = use_site::kind::STORE});
+    }
+
     // A known value may narrow when it fits, and is still cast where it is used
     if (!sema::is_same_unqualified(from, target) && !sema::is_implicit_widenable(from, target)) {
         if (!comptime_value(value)) {

@@ -178,6 +178,75 @@ auto analyzer::reading_binary(gsl::span<const inst_id> body, inst_id call) const
     return stdx::none;
 }
 
+auto analyzer::ranged_arithmetic(const binary_info& info,
+                                 const operand&     lhs,
+                                 const operand&     rhs,
+                                 const source&      src) -> result<stdx::option<operand>> {
+    const auto kind{info.kind};
+    if (info.wrapping || info.saturating ||
+        (kind != instruction_kind::ADD && kind != instruction_kind::SUB &&
+         kind != instruction_kind::MUL)) {
+        return stdx::none;
+    }
+
+    // Exactly one side is a range capture, and the other an untyped constant
+    const auto ranged_slot{[](const operand& op) {
+        const auto slot{op.as_opt<slot_value>()};
+        return slot && slot->range ? slot : stdx::none;
+    }};
+    const auto lhs_slot{ranged_slot(lhs)};
+    const auto rhs_slot{ranged_slot(rhs)};
+    if (lhs_slot.has_value() == rhs_slot.has_value()) { return stdx::none; }
+    const auto& slot{lhs_slot ? *lhs_slot : *rhs_slot};
+    const auto& other{lhs_slot ? rhs : lhs};
+    if (type_of(other).get_kind() != sema::type_kind::COMPTIME_INT) { return stdx::none; }
+    const auto known{comptime_value(other)};
+    const auto constant_value{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+    if (!constant_value) { return stdx::none; }
+
+    const auto& c{*constant_value};
+    const auto& range{*slot.range};
+    value_range out{range};
+    if (kind == instruction_kind::ADD) {
+        out = {.lo = range.lo + c, .hi = range.hi + c};
+    } else if (kind == instruction_kind::SUB) {
+        out = lhs_slot ? value_range{.lo = range.lo - c, .hi = range.hi - c}
+                       : value_range{.lo = c - range.hi, .hi = c - range.lo};
+    } else {
+        const auto a{range.lo * c};
+        const auto b{range.hi * c};
+        out = a < b ? value_range{.lo = a, .hi = b} : value_range{.lo = b, .hi = a};
+    }
+
+    // Computed in the counter's type
+    const auto holds{[&](const value_range& r, const sema::type& t) {
+        return sema::comptime_int_fits(r.lo, t, comp_.ptr_bits()) &&
+               sema::comptime_int_fits(r.hi, t, comp_.ptr_bits());
+    }};
+    auto&      counter{*slot.type};
+    auto&      signed_size{builtin(sema::type_kind::ISIZE)};
+    auto*      work{&counter};
+    if (!holds(out, counter)) {
+        if (!holds(out, signed_size) || !holds(range, signed_size)) { return stdx::none; }
+        work = &signed_size;
+    }
+
+    TRY(require_runtime(src));
+    auto value{load(place{.address = slot.address, .pointee = slot.type, .is_mutable = false})};
+    if (work != &counter) {
+        value = gir::value{builder_.emit_cast(instruction_kind::INT_CAST, value, *work), *work};
+    }
+    const auto by{constant(intern_int(comp_.constants(), c, *work), *work)};
+    const auto result{
+        builder_.emit_binary(kind, lhs_slot ? value : by, lhs_slot ? by : value, *work)};
+    const auto spilled{builder_.emit_alloca(*work)};
+    builder_.emit_store(spilled, gir::value{result, *work}).is_initializer = true;
+    return operand{slot_value{.address    = gir::value{spilled, *work},
+                              .type       = work,
+                              .is_mutable = false,
+                              .range      = std::move(out)}};
+}
+
 auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
@@ -323,6 +392,9 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     } else if (narrows_to(rhs, lhs)) {
         rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
+
+    // See issue #504 for motivation
+    if (const auto ranged{TRY(ranged_arithmetic(info, lhs, rhs, src))}) { return *ranged; }
 
     auto& lhs_type{type_of(lhs)};
     auto& rhs_type{type_of(rhs)};
