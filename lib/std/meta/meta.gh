@@ -14,6 +14,22 @@ pub const return_type = fn(comptime T: type): type {
     return info.function.return_type;
 };
 
+/// The element type of a slice or array type
+pub const Elem = fn(comptime T: type): type {
+    const info = @typeInfo(T);
+    if comptime (info == .slice) {
+        return info.slice.child;
+    }
+    @assert(info == .array, "Elem expects a slice or array type");
+    return info.array.child;
+};
+
+test "Elem of slices and arrays" {
+    @expect(Elem([]u8) == u8);
+    @expect(Elem([]mut i32) == i32);
+    @expect(Elem([4uz]u64) == u64);
+}
+
 test "Return type of global functions" {
     @expect(return_type(@TypeOf(return_type)) == type);
     @expect(return_type(@TypeOf(std.panic_handler)) == noreturn);
