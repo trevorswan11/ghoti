@@ -137,4 +137,20 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
     )");
 }
 
+TEST_CASE("An auto pattern under an aligned pointer or slice keeps the alignment") {
+    CHECK(helpers::compile_and_run(R"(
+        const first = fn(p: ^align(1) auto): @TypeOf(p) { return p; };
+        const items = fn(s: []align(1) auto): @TypeOf(s) { return s; };
+        pub const main = fn(): i32 {
+            let word: u32 = 7;
+            let words: [2]u16 = .{ 3, 4 };
+            let p = first(^word);
+            let s = items(words[0..]);
+            if (@TypeOf(p) != ^align(1) u32) { return 1; }
+            if (@TypeOf(s) != []align(1) u16) { return 2; }
+            return if (*p == 7 and s[1] == 4) 0 else 3;
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests
