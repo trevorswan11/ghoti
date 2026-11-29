@@ -1071,6 +1071,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `--test` analyzes the file as the root of a test build, without running the tests
     - Takes the analysis options `build-*` does (`-m`, `--target`, `--mode`, `--deprecated`, `--error-limit`), but no output, linking, or LLVM flags
 - Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
+- compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
+    - The cache is `%LOCALAPPDATA%\ghoti\cache` on Windows, `~/Library/Caches/ghoti` on macOS, and `$XDG_CACHE_HOME/ghoti` or `~/.cache/ghoti` elsewhere; `GHOTI_CACHE_DIR` moves it
+    - An archive is named by the compiler that built it, its target and CPU features, and the bytes of compiler_rt's and std's sources, so a changed source or compiler builds a new one
 - **Breaking:** builds are lazy. `build-exe`, `build-obj`, `build-lib`, `run`, and `test` analyze only what `main`, `@export`, `panic_handler`, the entry code, and the tests reach
     - An error in a declaration nothing uses no longer fails the build; `--check-all` analyzes every declaration, as `ghoti analyze` and the LSP always do
     - A `pub` function no root reaches isn't compiled into an object or library; `@export` it to keep its symbol
