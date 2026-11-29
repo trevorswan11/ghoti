@@ -882,6 +882,12 @@ TEST_CASE("formatter round trip: raw identifiers") {
     CHECK(format_source(R"(const @"type" = 0;)") == "const @\"type\" = 0;\n");
 }
 
+TEST_CASE("formatter round trip: under-aligned pointers and slices") {
+    // `^align(n) T`, `^align(n) mut T` and `[]align(n) T` (#430)
+    round_trips(
+        "const f = fn(p: ^align(1) u32, q: ^align(2) mut u16, s: []align(1) mut u32): void {};");
+}
+
 TEST_CASE("formatter round trip: aggregates") {
     round_trips(
         "struct { let mut a: Foo = bar; const b = fn(^mut this, a: A, b: ^B): C { c; }; };");
