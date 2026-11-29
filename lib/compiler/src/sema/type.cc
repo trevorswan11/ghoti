@@ -559,7 +559,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
     return data_.visit(
         [this, names](types::pointer ptr) {
             return fmt::format("^{}{}{}",
-                               ptr.alignment ? fmt::format("align({}) ", ptr.alignment) : "",
+                               ptr.alignment ? fmt::format("align({}) ", *ptr.alignment) : "",
                                container_qualifier(*this),
                                ptr.underlying.to_string(names));
         },
@@ -570,7 +570,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
         [this, names](types::slice slice) {
             return fmt::format("[{}]{}{}{}",
                                slice.null_terminated ? ":0" : "",
-                               slice.alignment ? fmt::format("align({}) ", slice.alignment) : "",
+                               slice.alignment ? fmt::format("align({}) ", *slice.alignment) : "",
                                container_qualifier(*this),
                                slice.underlying.to_string(names));
         },

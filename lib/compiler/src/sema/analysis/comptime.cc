@@ -168,9 +168,7 @@ auto compilation::bool_ops_starting_at(const unit& u, inst_id inst) -> gsl::span
             if (t != tag::bool_and && t != tag::bool_or) { continue; }
             record_reader rec{m, m.data_of(at).pl.extra};
             rec.skip_ref().skip_body();
-            if (const auto start{rec.u32_field()}; start != 0) {
-                built[inst_id{start - 1}].emplace_back(at);
-            }
+            if (const auto start{rec.inst_field()}) { built[*start].emplace_back(at); }
         }
 
         // An enclosing `and` / `or` is lowered after the ones its left side holds

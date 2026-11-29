@@ -38,7 +38,7 @@ struct global_decl {
     bool                                 is_thread_local{false};
     bool                                 is_weak{false};
     stdx::option<ast::symbol_visibility> visibility{};
-    stdx::option<u64>                    alignment{};
+    stdx::option<sema::alignment>        alignment{};
 };
 
 struct type_decl {

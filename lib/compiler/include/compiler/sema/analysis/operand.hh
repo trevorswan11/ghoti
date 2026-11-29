@@ -118,7 +118,7 @@ struct place {
     // A vector's lane, read and written through its whole vector
     stdx::option<vector_lane_at> lane{};
     // Reached through a `^align(n)` pointer or `[]align(n)` slice, read and written as `n`-aligned
-    u32 alignment{0};
+    stdx::option<sema::alignment> alignment{};
 };
 
 // The index of the field `name` among `names`, none when there is no such field

@@ -43,7 +43,8 @@ constexpr std::string_view STORE_UNDER_RUNTIME{
 
 } // namespace
 
-auto analyzer::local_alignment(gsl::span<const inst_id> attrs) -> result<stdx::option<u64>> {
+auto analyzer::local_alignment(gsl::span<const inst_id> attrs)
+    -> result<stdx::option<sema::alignment>> {
     if (attrs.empty()) { return stdx::none; }
     const auto resolved{TRY(fold_attributes(
         attrs, {.target = ast::attribute_target::DECL, .returns_void = false, .declared_by = {}}))};

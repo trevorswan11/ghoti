@@ -239,6 +239,14 @@ class dumper {
                 fmt::format_to(std::back_inserter(out_), "{}={}", f.name, *index);
                 break;
             }
+            case field_kind::INST: {
+                const auto inst{reader.inst_field()};
+                if (!inst) { break; }
+                separate();
+                fmt::format_to(
+                    std::back_inserter(out_), "{}=%{}", f.name, std::to_underlying(*inst));
+                break;
+            }
             case field_kind::STR: {
                 const auto text{reader.str_field()};
                 if (text.empty()) { break; }

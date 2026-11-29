@@ -76,8 +76,8 @@ auto format_value(const ip::pool& constants, const value& val) -> std::string {
 }
 
 // The symbol-level flags codegen reads, each led by a comma
-auto symbol_flags(stdx::option<ast::symbol_visibility> visibility, stdx::option<u64> alignment)
-    -> std::string {
+auto symbol_flags(stdx::option<ast::symbol_visibility> visibility,
+                  stdx::option<sema::alignment>        alignment) -> std::string {
     std::string out;
     if (visibility) {
         out += fmt::format(", visibility({})", ast::symbol_visibility_name(*visibility));

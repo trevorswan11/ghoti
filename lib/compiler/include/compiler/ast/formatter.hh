@@ -224,8 +224,7 @@ class formatter {
         -> syntax::doc_id;
     auto consume_trailing_comment(usize line) -> syntax::doc_id;
     // Comments before the closing brace at (`brace_line`, `brace_col`); one after it is trailing
-    auto consume_dangling_comments(usize brace_line,
-                                   usize brace_col = std::numeric_limits<usize>::max())
+    auto consume_dangling_comments(usize brace_line, stdx::opt_size brace_col = stdx::none)
         -> syntax::doc_id;
     auto consume_remaining_comments() -> syntax::doc_id;
     // The comment ending `operator_line` when the operand `rhs` starts below it, as in `a + // c`

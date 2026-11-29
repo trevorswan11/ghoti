@@ -1453,7 +1453,7 @@ make_path_access(syntax::parser& parser, ast::node_id root, const bound_name& na
                                                   tag,
                                                   int_literal_expr{
                                                       .value     = static_cast<u128>(*step.element),
-                                                      .width     = 0,
+                                                      .width     = stdx::none,
                                                       .is_signed = false,
                                                       .is_size   = false,
                                                       .base      = syntax::numeric_base::DECIMAL,

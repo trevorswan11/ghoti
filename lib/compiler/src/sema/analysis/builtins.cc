@@ -1524,10 +1524,10 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     if (TRY(flag("is_volatile"))) { mods |= sema::types::mut::VOLATILE; }
 
     // A nonzero `alignment` is an `align(n)`, which a reference can't take
-    const auto alignment{[&] -> result<u32> {
+    const auto alignment{[&] -> result<stdx::option<sema::alignment>> {
         const auto known{TRY(known_field(desc, "alignment", src))};
         const auto value{known ? int_of(pool.value_at(*known)) : stdx::none};
-        if (!value || value->is_zero()) { return u32{0}; }
+        if (!value || value->is_zero()) { return stdx::none; }
         if (which == builtin_t::REFERENCE) {
             return comp_.report(u_,
                                 src,
@@ -1536,7 +1536,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
                                             "alignment must be 0",
                                             name));
         }
-        return checked_alignment(value, src);
+        return stdx::option<sema::alignment>{TRY(checked_alignment(value, src))};
     }};
     switch (which) {
     case builtin_t::POINTER: return interned_type(ctx.get_pointer(mods, child, TRY(alignment())));

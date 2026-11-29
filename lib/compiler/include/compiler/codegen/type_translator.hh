@@ -46,7 +46,8 @@ class type_translator {
     // The LLVM element index of ghoti field `field` in `struct_ty`, past any inserted padding
     [[nodiscard]] auto struct_field_index(llvm::Type* struct_ty, u32 field) const -> u32;
     // A struct (or array of them) whose `@[align(n)]` fields raise its alignment past LLVM's
-    [[nodiscard]] auto explicit_alignment_of(const sema::type& type) -> stdx::option<u64>;
+    [[nodiscard]] auto explicit_alignment_of(const sema::type& type)
+        -> stdx::option<sema::alignment>;
     [[nodiscard]] auto union_members() const noexcept -> const union_member_map& {
         return union_members_;
     }

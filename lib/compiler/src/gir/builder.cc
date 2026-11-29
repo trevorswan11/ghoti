@@ -41,8 +41,8 @@ auto builder::mark_last_call(ast::call_modifier modifier) -> stdx::option<instru
 
 auto builder::emit_alloca(sema::type& type,
                           std::string_view,
-                          bool              is_const,
-                          stdx::option<u64> alignment) -> local_id {
+                          bool                          is_const,
+                          stdx::option<sema::alignment> alignment) -> local_id {
     PROFILE_FUNCTION();
     ASSERT(function_, "Cannot emit alloca without an active function");
     const auto slot{function_->next_local_id(local_kind::ALLOCA)};
@@ -102,7 +102,8 @@ auto builder::emit_load(local_id src, sema::type& type) -> local_id {
     return dest;
 }
 
-auto builder::emit_load(value src, sema::type& type, u32 align) -> local_id {
+auto builder::emit_load(value src, sema::type& type, stdx::option<sema::alignment> align)
+    -> local_id {
     PROFILE_FUNCTION();
     ASSERT(function_, "Cannot emit load without an active function");
     const auto dest{function_->next_local_id(local_kind::TEMPORARY)};

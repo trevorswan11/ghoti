@@ -221,7 +221,7 @@ auto type_translator::set_struct_body(llvm::StructType*            struct_ty,
     std::vector<u64> wanted;
     wanted.reserve(element_types.size());
     for (usize i{0}; i < element_types.size(); ++i) {
-        wanted.emplace_back(s.is_packed ? s.explicit_field_alignment(i)
+        wanted.emplace_back(s.is_packed ? sema::to_bytes_or_zero(s.explicit_field_alignment(i))
                                         : gir::struct_field_align(s, i, layout));
     }
     set_padded_body(struct_ty, element_types, wanted, s.is_packed);
@@ -279,14 +279,15 @@ auto type_translator::struct_field_index(llvm::Type* struct_ty, u32 field) const
     return it == padded_structs_.end() ? field : it->second.field_indices[field];
 }
 
-auto type_translator::explicit_alignment_of(const sema::type& type) -> stdx::option<u64> {
+auto type_translator::explicit_alignment_of(const sema::type& type)
+    -> stdx::option<sema::alignment> {
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         return explicit_alignment_of(arr->underlying);
     }
     if (type.get_kind() != sema::type_kind::STRUCT) { return stdx::none; }
     const auto it{padded_structs_.find(translate(type))};
     if (it == padded_structs_.end()) { return stdx::none; }
-    return it->second.alignment;
+    return sema::make_alignment(it->second.alignment);
 }
 
 auto type_translator::translate_union(const sema::types::union_t& u, const sema::type& original)

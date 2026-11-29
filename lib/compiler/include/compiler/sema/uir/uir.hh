@@ -208,7 +208,8 @@ enum class field_kind : u8 {
     REFS,  // a length, then that many refs
     WORDS, // a length, then that many raw words
     DECL,  // a declaration index
-    INDEX, // an optional position, such as a match's catch-all arm
+    INDEX, // an optional number, such as a match's catch-all arm or a literal's suffix
+    INST,  // an optional instruction, such as the first an operand lowers to
     LIST,  // a length, then that many records of `items`
 };
 
@@ -458,6 +459,9 @@ class record_reader {
     [[nodiscard]] auto u32_field() noexcept -> u32 { return word(); }
     [[nodiscard]] auto decl_field() noexcept -> decl_id { return decl_id{word()}; }
     [[nodiscard]] auto index_field() noexcept -> stdx::option<u32>;
+    [[nodiscard]] auto inst_field() noexcept -> stdx::option<inst_id> {
+        return stdx::option<inst_id>{inst_id{word()}};
+    }
     [[nodiscard]] auto str_field() noexcept -> std::string_view;
     [[nodiscard]] auto body_field() noexcept -> gsl::span<const inst_id>;
     [[nodiscard]] auto refs_field() noexcept -> gsl::span<const ref>;
@@ -469,6 +473,7 @@ class record_reader {
     auto skip_ref() noexcept -> record_reader& { return skip(ref_field()); }
     auto skip_u32() noexcept -> record_reader& { return skip(u32_field()); }
     auto skip_index() noexcept -> record_reader& { return skip(index_field()); }
+    auto skip_inst() noexcept -> record_reader& { return skip(inst_field()); }
     auto skip_str() noexcept -> record_reader& { return skip(str_field()); }
     auto skip_body() noexcept -> record_reader& { return skip(body_field()); }
     auto skip_refs() noexcept -> record_reader& { return skip(refs_field()); }
@@ -493,6 +498,10 @@ class record_writer {
     auto u32_field(u32 value) -> record_writer& { return word(value); }
     auto decl_field(decl_id id) -> record_writer& { return word(std::to_underlying(id)); }
     auto index_field(stdx::option<u32> index) -> record_writer&;
+    // Stores none as the id `stdx::option` keeps for it
+    auto inst_field(stdx::option<inst_id> inst) -> record_writer& {
+        return word(std::to_underlying(*inst.raw()));
+    }
     auto str_field(std::string_view text) -> record_writer&;
     auto body_field(gsl::span<const inst_id> instructions) -> record_writer&;
     auto refs_field(gsl::span<const ref> refs) -> record_writer&;

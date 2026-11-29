@@ -28,6 +28,7 @@
 #include "compiler/ast/type.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/instance_id.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
@@ -281,8 +282,8 @@ struct integer {
 struct slice {
     type& underlying;
     bool  null_terminated;
-    // `[]align(n) T`'s `n`, or 0 for the element's own alignment
-    u32 alignment{0};
+    // `[]align(n) T`'s `n`, none for the element's own alignment
+    stdx::option<sema::alignment> alignment{};
 };
 
 struct array {
@@ -299,8 +300,8 @@ struct vector {
 
 struct pointer {
     type& underlying;
-    // `^align(n) T`'s `n`, or 0 for the pointee's own alignment
-    u32 alignment{0};
+    // `^align(n) T`'s `n`, none for the pointee's own alignment
+    stdx::option<sema::alignment> alignment{};
 };
 
 struct reference {
@@ -375,7 +376,7 @@ struct struct_t {
     mod::module_t&                           enclosing;
     bool                                     is_c_abi{false};
     bool                                     is_packed{false};
-    gsl::span<u64>                           field_alignments;
+    gsl::span<stdx::option<alignment>>       field_alignments;
     // Each field's declared name, in declaration order
     gsl::span<const std::string_view> field_names{};
     // Whether each field is `pub`, for a struct with no declaration in any AST
@@ -390,9 +391,10 @@ struct struct_t {
         return idx < field_public.size() && field_public[idx];
     }
 
-    // The `@[align(n)]` requested for field `idx`, or 0 when it keeps its natural alignment
-    [[nodiscard]] constexpr auto explicit_field_alignment(usize idx) const noexcept -> u64 {
-        return idx < field_alignments.size() ? field_alignments[idx] : 0;
+    // The `@[align(n)]` requested for field `idx`
+    [[nodiscard]] constexpr auto explicit_field_alignment(usize idx) const noexcept
+        -> stdx::option<alignment> {
+        return idx < field_alignments.size() ? field_alignments[idx] : stdx::none;
     }
 
     // The index location entirely depends on the number of fields which always come first

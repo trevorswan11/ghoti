@@ -47,10 +47,10 @@ class builder {
     auto emit_instruction(instruction inst) -> instruction&;
     // Tags the most recent `CALL` in the active segment with `@call`'s modifier and returns it
     auto mark_last_call(ast::call_modifier modifier) -> stdx::option<instruction&>;
-    auto emit_alloca(sema::type&       type,
-                     std::string_view  name      = {},
-                     bool              is_const  = false,
-                     stdx::option<u64> alignment = stdx::none) -> local_id;
+    auto emit_alloca(sema::type&                   type,
+                     std::string_view              name      = {},
+                     bool                          is_const  = false,
+                     stdx::option<sema::alignment> alignment = stdx::none) -> local_id;
 
     // An alloca hoisted into the function's entry segment (before its terminator) so it dominates
     // every use, no matter which segment is currently being built.
@@ -60,7 +60,8 @@ class builder {
     // hoisted slot from an entry-live value (a parameter or a compile-time constant).
     auto emit_store_in_entry(local_id dest, value val, bool is_volatile = false) -> void;
     auto emit_load(local_id src, sema::type& type) -> local_id;
-    auto emit_load(value src, sema::type& type, u32 align = 0) -> local_id;
+    auto emit_load(value src, sema::type& type, stdx::option<sema::alignment> align = stdx::none)
+        -> local_id;
     auto emit_store(local_id dest, value val, bool is_volatile = false) -> instruction&;
     auto emit_store(value dest, value val) -> instruction&;
     // Produces a temporary holding the address of a module-level / static-member global.

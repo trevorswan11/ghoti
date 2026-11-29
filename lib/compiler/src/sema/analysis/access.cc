@@ -1128,7 +1128,7 @@ auto analyzer::pointer_place(const operand& ptr, const source& src) -> result<pl
     return place{.address    = gir::value{value.data, *referent},
                  .pointee    = referent.get(),
                  .is_mutable = writable_through(type),
-                 .alignment  = aligned ? aligned->alignment : 0U};
+                 .alignment  = aligned ? aligned->alignment : stdx::none};
 }
 
 auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {

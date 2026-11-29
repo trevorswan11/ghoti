@@ -306,15 +306,15 @@ struct instruction {
     bool                          is_initializer{false};
     bool                          is_checked{false};
     bool                          is_saturating{false}; // `+| -| *| <<|` clamp instead of wrap
-    // A load's or store's alignment where it's less than its type's, 0 for the type's own
-    u32  align{0};
-    bool explicit_volatile{false};
+    // A load's or store's alignment where it's less than its type's
+    stdx::option<sema::alignment> align{};
+    bool                          explicit_volatile{false};
 
-    stdx::option<u8>  atomic_op{stdx::none};         // `@atomicRmw`'s op
-    stdx::option<u8>  atomic_order{stdx::none};      // `atomic_order` is the memory order
-    stdx::option<u8>  atomic_fail_order{stdx::none}; // `@cmpxchgWeak`/`Strong`'s failure order
-    stdx::option<u64> alignment{stdx::none};         // an `@[align(n)]` stack slot
-    stdx::option<u8>  lane_op{stdx::none};           // `REDUCE`'s `builtin.ReduceOp`
+    stdx::option<u8> atomic_op{stdx::none};               // `@atomicRmw`'s op
+    stdx::option<u8> atomic_order{stdx::none};            // `atomic_order` is the memory order
+    stdx::option<u8> atomic_fail_order{stdx::none};       // `@cmpxchgWeak`/`Strong`'s failure order
+    stdx::option<sema::alignment>    alignment{};         // an `@[align(n)]` stack slot
+    stdx::option<u8>                 lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
     stdx::option<ast::call_modifier> call_modifier{stdx::none}; // `@call(modifier, ...)`
 
     // A `@branchHint`ed `COND_GOTO`: relative weights of its true and false targets

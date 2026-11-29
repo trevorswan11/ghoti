@@ -353,7 +353,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     auto&      ctx{comp_.ctx()};
     const auto count{rec.count()};
     auto       field_types{ctx.pool.get_many_pending(count)};
-    auto       alignments{ctx.arena.make_span<u64>(count)};
+    auto       alignments{ctx.arena.make_span<stdx::option<sema::alignment>>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
         rec.skip_u32();
@@ -362,7 +362,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         const auto  attrs{rec.body_field()};
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
         const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
-        alignments[i]  = resolved.alignment.value_or(0);
+        alignments[i]  = resolved.alignment;
         field_types[i] = *TRY(field_type_of(type_body, default_body, name, field_src));
         TRY(check_storable(*field_types[i], field_src));
         TRY(check_inhabited(*field_types[i], field_src));

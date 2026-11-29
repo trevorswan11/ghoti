@@ -12,6 +12,7 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/traits.hh"
+#include "compiler/sema/alignment.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
@@ -57,7 +58,7 @@ struct resolved_attributes {
     // An attribute whose argument names a parameter so only folds per instantiation
     stdx::option<ast::attribute_kind>    dependent{};
     stdx::option<ast::symbol_visibility> visibility{};
-    stdx::option<u64>                    alignment{};
+    stdx::option<sema::alignment>        alignment{};
 
     [[nodiscard]] auto operator==(const resolved_attributes&) const noexcept -> bool = default;
 };

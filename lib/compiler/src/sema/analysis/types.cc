@@ -110,7 +110,7 @@ auto analyzer::negated_to_fit(inst_id inst, const big_int& value, const sema::ty
 auto analyzer::analyze_int_lit(inst_id inst) -> result<operand> {
     auto          rec{record(inst)};
     const auto    limbs{rec.words_field()};
-    const auto    width{rec.u32_field()};
+    const auto    width{rec.index_field()};
     const auto    bits{rec.u32_field()};
     const auto&   src{src_of(inst)};
     const big_int value{(bits & flags::INT_BIG) != 0 ? wide_limbs_value(limbs)
@@ -120,14 +120,14 @@ auto analyzer::analyze_int_lit(inst_id inst) -> result<operand> {
     const bool    sized{(bits & flags::INT_SIZE) != 0};
 
     // An unsuffixed character is an untyped integer that defaults to a code point's width
-    if (!sized && width == 0) {
+    if (!sized && !width) {
         auto& untyped{(bits & flags::INT_CHAR) != 0 ? ctx.get_char_constant()
                                                     : builtin(sema::type_kind::COMPTIME_INT)};
         return intern_int(comp_.constants(), value, untyped);
     }
 
     auto& type{sized ? builtin(is_signed ? sema::type_kind::ISIZE : sema::type_kind::USIZE)
-                     : ctx.get_int(static_cast<u16>(width), is_signed)};
+                     : ctx.get_int(static_cast<u16>(*width), is_signed)};
     if (!sema::comptime_int_fits(value, type, comp_.ptr_bits()) &&
         !negated_to_fit(inst, value, type)) {
         return comp_.report(
@@ -140,12 +140,13 @@ auto analyzer::analyze_int_lit(inst_id inst) -> result<operand> {
 auto analyzer::analyze_float_lit(inst_id inst) -> result<operand> {
     auto       rec{record(inst)};
     const auto bits{f128::from_bits(limbs_value(rec.words_field()))};
-    const auto width{rec.u32_field()};
+    const auto suffix{
+        rec.index_field().transform([](u32 f) { return static_cast<float_format>(f); })};
 
     // An untyped literal is kept in quad precision
     const auto node{src_of(inst).as_opt<ast::node_id>()};
-    const auto lit{width == 0 && node ? u_.source->ast.get_as_opt<ast::float_literal_expr>(*node)
-                                      : stdx::none};
+    const auto lit{!suffix && node ? u_.source->ast.get_as_opt<ast::float_literal_expr>(*node)
+                                   : stdx::none};
     std::array<f128, 4> narrowed{};
     bool                rounds_twice{false};
     if (lit) {
@@ -157,14 +158,15 @@ auto analyzer::analyze_float_lit(inst_id inst) -> result<operand> {
     }
 
     auto& type{[&] -> sema::type& {
-        switch (width) {
-        case 16:  return builtin(sema::type_kind::F16);
-        case 32:  return builtin(sema::type_kind::F32);
-        case 64:  return builtin(sema::type_kind::F64);
-        case 80:  return builtin(sema::type_kind::F80);
-        case 128: return builtin(sema::type_kind::F128);
-        default:  return builtin(sema::type_kind::COMPTIME_FLOAT);
+        if (!suffix) { return builtin(sema::type_kind::COMPTIME_FLOAT); }
+        switch (*suffix) {
+        case float_format::HALF:   return builtin(sema::type_kind::F16);
+        case float_format::SINGLE: return builtin(sema::type_kind::F32);
+        case float_format::DOUBLE: return builtin(sema::type_kind::F64);
+        case float_format::X87:    return builtin(sema::type_kind::F80);
+        case float_format::QUAD:   return builtin(sema::type_kind::F128);
         }
+        UNREACHABLE("Every float format names a type");
     }()};
     // A suffixed literal past its type's range is an infinity
     const auto index{gir::value::constant(comp_.constants(), bits, type).constant_index()};
@@ -235,9 +237,9 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
         TRY(check_element(elem, src));
     }
 
-    auto&      ctx{comp_.ctx()};
-    const auto mut{container_mutability(bits)};
-    u32        alignment{0};
+    auto&                         ctx{comp_.ctx()};
+    const auto                    mut{container_mutability(bits)};
+    stdx::option<sema::alignment> alignment;
     if (mod().tag_of(inst) == tag::ptr_type_aligned ||
         mod().tag_of(inst) == tag::slice_type_aligned) {
         auto aligned{record(inst)};
@@ -259,13 +261,14 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 }
 
-auto analyzer::alignment_of(ref value_ref, const source& src) -> result<u32> {
+auto analyzer::alignment_of(ref value_ref, const source& src) -> result<sema::alignment> {
     const auto value{TRY(resolve_value(value_ref, src))};
     const auto known{comptime_value(value)};
     return checked_alignment(known ? int_of(comp_.constants().value_at(*known)) : stdx::none, src);
 }
 
-auto analyzer::checked_alignment(stdx::option<big_int> number, const source& src) -> result<u32> {
+auto analyzer::checked_alignment(stdx::option<big_int> number, const source& src)
+    -> result<sema::alignment> {
     const auto small{number ? number->to_i128() : stdx::none};
     if (!small || *small <= 0 || *small > (i128{1} << 29) || (*small & (*small - 1)) != 0) {
         return comp_.report(u_,
@@ -273,7 +276,7 @@ auto analyzer::checked_alignment(stdx::option<big_int> number, const source& src
                             sema::error::TYPE_MISMATCH,
                             "An `align(n)` takes a power of two known at compile time");
     }
-    return static_cast<u32>(*small);
+    return sema::make_alignment(static_cast<u64>(*small));
 }
 
 auto analyzer::analyze_fn_type(inst_id inst) -> result<operand> {

@@ -118,7 +118,8 @@ class analyzer {
     // A module-level `comptime let mut`, a compile-time allocation of its own
     [[nodiscard]] auto comptime_global(const decl& d, const source& src) -> result<operand>;
     // The alignment a local's attributes give its slot
-    [[nodiscard]] auto local_alignment(gsl::span<const inst_id> attrs) -> result<stdx::option<u64>>;
+    [[nodiscard]] auto local_alignment(gsl::span<const inst_id> attrs)
+        -> result<stdx::option<sema::alignment>>;
     // A global the linker provides, declared with its type alone
     [[nodiscard]] auto declare_extern_global(decl_id decl, sema::type& type) -> result<operand>;
     // Resolves a nominal type's fields, or an enum's values
@@ -433,9 +434,9 @@ class analyzer {
     [[nodiscard]] auto analyze_array_type(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_fn_type(inst_id inst) -> result<operand>;
     // An `align(n)`'s `n`, a power of two known at compile time
-    [[nodiscard]] auto alignment_of(ref value_ref, const source& src) -> result<u32>;
+    [[nodiscard]] auto alignment_of(ref value_ref, const source& src) -> result<sema::alignment>;
     [[nodiscard]] auto checked_alignment(stdx::option<big_int> value, const source& src)
-        -> result<u32>;
+        -> result<sema::alignment>;
     // An array length, which must be known at compile time
     [[nodiscard]] auto array_length(ref len_ref, const source& src) -> result<usize>;
 
@@ -1300,7 +1301,8 @@ class analyzer {
     [[nodiscard]] auto attribute_variant(const attribute_item& item,
                                          ref                   arg,
                                          std::string_view enum_name) -> stdx::option<std::string>;
-    [[nodiscard]] auto attribute_alignment(const attribute_item& item) -> stdx::option<u64>;
+    [[nodiscard]] auto attribute_alignment(const attribute_item& item)
+        -> stdx::option<sema::alignment>;
     [[nodiscard]] auto attribute_visibility(const attribute_item& item)
         -> stdx::option<ast::symbol_visibility>;
     [[nodiscard]] auto attribute_features(const attribute_item& item) -> std::vector<std::string>;
@@ -1699,9 +1701,10 @@ class analyzer {
     [[nodiscard]] auto
     lowered_alignment(const operand& op, sema::type& from, sema::type& target, const source& src)
         -> result<stdx::option<operand>>;
-    // An `align(n)`'s `n`, or the pointee's own alignment for 0
-    [[nodiscard]] auto effective_alignment(sema::type& pointee, u32 alignment, const source& src)
-        -> result<usize>;
+    // An `align(n)`'s `n`, or the pointee's own alignment without one
+    [[nodiscard]] auto effective_alignment(sema::type&                   pointee,
+                                           stdx::option<sema::alignment> alignment,
+                                           const source& src) -> result<sema::alignment>;
     // Rejects a known address, or panics on a runtime one, not aligned for `target`'s pointee
     [[nodiscard]] auto align_cast_guard(stdx::option<gir::value> ptr,
                                         stdx::option<ip::index>  known,
