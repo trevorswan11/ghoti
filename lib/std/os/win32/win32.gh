@@ -129,7 +129,9 @@ extern("kernel32") const GetLastError: extern fn() callconv(.winapi): DWORD;
 // VirtualAlloc / VirtualFree (memoryapi.h)
 pub const MEM_COMMIT: u32 = 0x00001000u32;
 pub const MEM_RESERVE: u32 = 0x00002000u32;
+pub const MEM_DECOMMIT: u32 = 0x00004000u32;
 pub const MEM_RELEASE: u32 = 0x00008000u32;
+pub const PAGE_NOACCESS: u32 = 0x01u32;
 pub const PAGE_READWRITE: u32 = 0x04u32;
 
 extern("kernel32") const VirtualAlloc: extern fn(
@@ -143,6 +145,24 @@ extern("kernel32") const VirtualFree: extern fn(
     size: usize,
     free_type: u32
 ) callconv(.winapi): BOOL;
+
+/// `MEMORY_BASIC_INFORMATION`: one run of pages that share a state and protection
+const MemoryBasicInformation = extern struct {
+    base_address: ^mut opaque,
+    allocation_base: ^mut opaque,
+    allocation_protect: u32,
+    partition_id: u16,
+    region_size: usize,
+    state: u32,
+    protect: u32,
+    kind: u32,
+};
+
+extern("kernel32") const VirtualQuery: extern fn(
+    addr: ^mut opaque,
+    info: ^mut MemoryBasicInformation,
+    len: usize
+) callconv(.winapi): usize;
 
 extern("kernel32") const CreateDirectoryW: extern fn(
     path: ^u16,
@@ -298,11 +318,82 @@ pub const alloc = fn(len: usize): R(^mut u8) {
     return if (!p) .fail(@fromBackingInt(GetLastError())) else .of(@ptrCast(^mut u8, p));
 };
 
-/// Release a region previously returned by `alloc`
+/// Release a region previously returned by `alloc` or `alloc_aligned`
 pub const free = fn(ptr: ^mut u8, _: usize): R(void) {
     // `MEM_RELEASE` frees the whole original reservation and requires the size argument to be zero
     let ok = VirtualFree(@ptrCast(^mut opaque, ptr), 0uz, MEM_RELEASE);
     return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
+};
+
+/// How many times `alloc_aligned` retries when another allocation takes its
+/// aligned range between the probe and the real reservation
+const ALIGNED_ALLOC_ATTEMPTS: usize = 16uz;
+
+/// Like `alloc`, but the result is aligned to `alignment` bytes, a power of two.
+///
+/// Reservations already start on the allocation granularity (64 KiB), so
+/// smaller alignments are a plain `alloc`. For larger ones, `VirtualFree`
+/// can't release part of a reservation, so this reserves a range with room to
+/// align inside it, releases it, and reserves again at the aligned address.
+/// Another thread can take that address in between; that case retries.
+pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
+    @assert(
+        std.mem.is_valid_align(alignment),
+        "win32.alloc_aligned: alignment must be a power of two",
+    );
+    if (alignment <= allocation_granularity()) return alloc(len);
+    let mut probe_len: usize = undefined;
+    if (@addWithOverflow(len, alignment, ^mut probe_len)) return .fail(.ERROR_NOT_ENOUGH_MEMORY);
+    for (0uz..ALIGNED_ALLOC_ATTEMPTS) |_| {
+        let probe = VirtualAlloc(nullptr, probe_len, MEM_RESERVE, PAGE_NOACCESS);
+        if (!probe) return .fail(@fromBackingInt(GetLastError()));
+        let addr = std.mem.align_forward(usize, @intFromPtr(probe), alignment);
+        _ = VirtualFree(probe, 0uz, MEM_RELEASE);
+        let p = VirtualAlloc(
+            @ptrFromInt(^mut opaque, addr),
+            len,
+            MEM_RESERVE | MEM_COMMIT,
+            PAGE_READWRITE,
+        );
+        if (!p) continue;
+        return .of(@ptrCast(^mut u8, p));
+    }
+    return .fail(.ERROR_NOT_ENOUGH_MEMORY);
+};
+
+/// Decommit the pages of `[ptr + new_len, ptr + old_len)`, keeping them reserved
+/// so `free` still releases the whole reservation. Both lengths must be whole
+/// pages, with `new_len < old_len`.
+pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): R(void) {
+    let ps = page_size();
+    @assert(std.mem.is_aligned(@intFromPtr(ptr), ps), "win32.shrink: ptr must be page-aligned");
+    @assert(std.mem.is_aligned(old_len, ps), "win32.shrink: old_len must be whole pages");
+    @assert(std.mem.is_aligned(new_len, ps), "win32.shrink: new_len must be whole pages");
+    @assert(new_len < old_len, "win32.shrink: new_len must be less than old_len");
+    let tail = @ptrFromInt(^mut opaque, @intFromPtr(ptr) + new_len);
+    let ok = VirtualFree(tail, old_len - new_len, MEM_DECOMMIT);
+    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
+};
+
+/// Whether every page in `[ptr, ptr + len)` is committed. `ptr` must be page-aligned.
+pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
+    @assert(
+        std.mem.is_aligned(@intFromPtr(ptr), page_size()),
+        "win32.is_mapped: ptr must be page-aligned",
+    );
+    let mut addr = @intFromPtr(ptr);
+    let end = addr + len;
+    while (addr < end) {
+        let mut info: MemoryBasicInformation = undefined;
+        let got = VirtualQuery(
+            @ptrFromInt(^mut opaque, addr),
+            ^mut info,
+            @sizeOf(MemoryBasicInformation),
+        );
+        if (got == 0uz or info.state != MEM_COMMIT) return false;
+        addr = @intFromPtr(info.base_address) + info.region_size;
+    }
+    return true;
 };
 
 const std_handle = fn(which: u32): R(Handle) {
@@ -418,6 +509,24 @@ pub const page_size = fn(): usize {
         };
     };
     return cached_page_size.some;
+};
+
+let mut cached_allocation_granularity: std.Option(usize) = .{ .none = {} };
+
+/// The alignment every `VirtualAlloc` reservation starts on, in bytes (64 KiB in practice).
+/// Queries `GetSystemInfo` once and caches the result.
+pub const allocation_granularity = fn(): usize {
+    if (cached_allocation_granularity == .none) {
+        let mut info: SystemInfo = undefined;
+        GetSystemInfo(^mut info);
+        if (info.allocation_granularity > 0u32) {
+            cached_allocation_granularity =
+                .{ .some = @intCast(usize, info.allocation_granularity) };
+        } else {
+            cached_allocation_granularity = .{ .some = 65536uz };
+        };
+    };
+    return cached_allocation_granularity.some;
 };
 
 test "win32: page_size returns non-zero power of two page size" {
