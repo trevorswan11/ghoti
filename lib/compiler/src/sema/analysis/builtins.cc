@@ -317,8 +317,7 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::unevaluated(gsl::span<const inst_id> body, const source& src) -> result<operand> {
-    // Outside a function the operand is read for its type alone, unless it may read a signature's
-    // runtime parameter (`mem[0]`), which needs the scratch function a runtime body gets
+    // Outside a function, read only the type unless it uses a signature parameter
     if (!gir_fn_ && !binds_runtime_) {
         const auto outer{std::exchange(only_types_, true)};
         const auto restore{gsl::finally([&] { only_types_ = outer; })};

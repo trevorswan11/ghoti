@@ -145,7 +145,7 @@ namespace {
         const auto elem{match_auto(ctx, leaf, *held)};
         if (!elem) { return stdx::none; }
 
-        // The pattern takes the argument's sentinel too, so `[]mut auto` keeps a `[:0]mut u8`'s
+        // The pattern takes the argument's sentinel too
         const bool given_sentinel{given_slice ? given_slice->null_terminated
                                               : array->null_terminated};
         return ctx.get_slice(mut, slice->null_terminated || given_sentinel, *elem);

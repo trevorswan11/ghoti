@@ -77,11 +77,9 @@ TEST_CASE("A later parameter and the return type depend on an earlier parameter'
 }
 
 TEST_CASE("A return type that reads a runtime parameter's element or field keeps the call") {
-    // Each call counts, so a call dropped for its signature shows in the result
     const auto spelled{GENERATE(std::string_view{"@TypeOf(mem[0])"},
                                 std::string_view{"@TypeOf(mem.ptr[0])"},
                                 std::string_view{"@TypeOf(*mem.ptr)"})};
-    INFO(spelled);
     CHECK(helpers::compile_and_run(fmt::format(R"(
         let mut calls: i32 = 0;
         const first = fn(mem: []auto): {0} {{
@@ -121,9 +119,7 @@ TEST_CASE("A type-constructor return type over a runtime parameter's element typ
 }
 
 TEST_CASE("Instantiations over a mutable and a constant slice are distinct types") {
-    // Whichever instance is made first used to stand in for both
     const auto order{GENERATE(0, 1)};
-    INFO(order);
     const std::string_view read{"_ = read(.{ .v = x });"};
     const std::string_view write{"write(.{ .v = x });"};
     CHECK(helpers::compile_and_run(fmt::format(R"(
