@@ -76,4 +76,12 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     pub const skip_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
         report("Test skipped:", "SKIPPED", msg, loc);
     };
+
+    import "recording_allocator.gh" as recording_allocator;
+
+    pub const RecordingAllocator = recording_allocator.RecordingAllocator;
+
+    test {
+        import "recording_allocator.gh";
+    }
 }
