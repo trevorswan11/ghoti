@@ -1095,6 +1095,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A failure reports the qualified name, then the description: `allocator.Allocator.free: releases the terminator`
 - `test` blocks can be written among a struct's, union's or enum's members, where they see the aggregate's names (#502)
     - An aggregate inside a function, like a type constructor's, can't hold one
+- `x++` / `++x` and `x--` / `--x` step an integer, exactly as `x += 1` and `x -= 1` with their overflow checks; a prefix step yields the new value and a postfix one the old (#488)
+    - `++` after an operand increments where no expression follows it (`x++;`, `a[i++]`, `f(x++, y)`), and concatenates otherwise
+    - **Breaking:** `--x` decrements instead of negating twice; write `- -x`
+    - A variable an expression steps can't be read or written elsewhere in it, as in `a[i++] = i`
+- `match` takes a float: an arm matches when the subject `==` its literal, rounded to the subject's type, and ranges work too (#490)
+    - `-0.0` matches `0.0`, NaN matches no arm, a float match needs a `_` arm, and two arms that round to the same value are an error
 - **Breaking:** binary operator precedence follows C's more closely (#421)
     - Shifts bind looser than `+` and `-`, so `u >> bits - 1` is `u >> (bits - 1)`; they used to share `*`'s precedence
     - `&`, `^`, and `|` bind looser than shifts, each a level of its own in that order, so `a & b + c` is `a & (b + c)` and `a | b ^ c` is `a | (b ^ c)`
