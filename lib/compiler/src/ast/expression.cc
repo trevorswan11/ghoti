@@ -2582,6 +2582,14 @@ template <NodeData Expr>
                                syntax::error::PREFIX_MISSING_OPERAND,
                                prefix_token);
     }
+    // `^align(n) T` as a value is the pointer type, since nothing takes an address that way
+    if constexpr (std::same_as<Expr, address_of_expr>) {
+        if (prefix_token.type == syntax::token_type_t::CARET &&
+            explicit_type::alignment_ahead(parser)) {
+            const auto type{TRY(explicit_type::parse_aligned_pointer(parser, prefix_token, false))};
+            return parser.add_expr<type_expr>(prefix_token, type);
+        }
+    }
     parser.advance();
 
     const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};

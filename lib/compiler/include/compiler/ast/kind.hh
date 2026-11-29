@@ -151,6 +151,7 @@ enum class explicit_type_kind : u8 {
     ARRAY,
     DYN,
     EXPR,
+    ALIGNED,
 };
 
 #define FOREACH_AST_TYPE(X)   \
@@ -165,12 +166,14 @@ enum class explicit_type_kind : u8 {
     X(interface_expr)         \
     X(explicit_array_type)    \
     X(explicit_dyn_type)      \
-    X(explicit_expr_type)
+    X(explicit_expr_type)     \
+    X(explicit_aligned_type)
 
 class explicit_type_id;
 struct explicit_array_type;
 struct explicit_function_type;
 struct explicit_dyn_type;
+struct explicit_aligned_type;
 struct explicit_expr_type;
 
 template <typename T> struct node_kind_of;
@@ -272,6 +275,7 @@ KIND_OF_TRAIT(union_expr, UNION)
 KIND_OF_TRAIT(interface_expr, INTERFACE)
 KIND_OF_TRAIT(explicit_array_type, ARRAY)
 KIND_OF_TRAIT(explicit_dyn_type, DYN)
+KIND_OF_TRAIT(explicit_aligned_type, ALIGNED)
 KIND_OF_TRAIT(explicit_expr_type, EXPR)
 
 #undef KIND_OF_TRAIT

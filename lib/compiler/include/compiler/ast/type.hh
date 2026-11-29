@@ -25,6 +25,14 @@ struct explicit_array_type {
     bool                      mut_elements;
     explicit_type_id          inner_explicit_type;
     bool                      poly_elements{false}; // `[]mut? T`: the function's `mut?`
+    // `[]align(n) T`: a slice whose elements are only `n`-byte aligned
+    stdx::option<expr_handle> alignment{};
+};
+
+// `^align(n) T` or `^align(n) mut T`, its modifier the pointer's: `T` only `n`-byte aligned
+struct explicit_aligned_type {
+    expr_handle      alignment;
+    explicit_type_id pointee;
 };
 
 struct explicit_function_type {
@@ -74,6 +82,14 @@ struct explicit_dyn_type {
 
 struct explicit_type {
     [[nodiscard]] static auto parse(syntax::parser& parser, bool allow_trailing_brace = false)
+        -> stdx::result<explicit_type_id, syntax::diagnostic>;
+
+    // Whether `align(` comes next, which only a pointer's or slice's alignment starts
+    [[nodiscard]] static auto alignment_ahead(syntax::parser& parser) -> bool;
+    // `^align(n) [mut] T`, the current token its `^`, in a type or an expression
+    [[nodiscard]] static auto parse_aligned_pointer(syntax::parser&        parser,
+                                                    const syntax::token_t& caret,
+                                                    bool                   allow_trailing_brace)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
 
     // Parses an optionally present type and checks/advances for value initialization

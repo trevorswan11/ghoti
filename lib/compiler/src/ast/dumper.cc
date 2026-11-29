@@ -1325,12 +1325,30 @@ auto dumper::visit(explicit_type_id, const explicit_array_type& array) -> void {
         fmt::println(
             out_, "{}Null terminated: {}", indent_.current_branch(), array.null_terminated);
     }
+    if (array.alignment) {
+        const indent::guard g{indent_, false};
+        fmt::print(out_, "{}Alignment: ", indent_.current_branch());
+        dump(*array.alignment);
+    }
 
     {
         const indent::guard g{indent_, true};
         fmt::print(out_, "{}", indent_.current_branch());
         dump(array.inner_explicit_type);
     }
+}
+
+auto dumper::visit(explicit_type_id id, const explicit_aligned_type& type) -> void {
+    PROFILE_FUNCTION();
+    fmt::println(out_, "{}AlignedPointerType ({})", indent_.current_branch(), id.get_modifier());
+    {
+        const indent::guard g{indent_, false};
+        fmt::print(out_, "{}Alignment: ", indent_.current_branch());
+        dump(type.alignment);
+    }
+    const indent::guard g{indent_, true};
+    fmt::print(out_, "{}", indent_.current_branch());
+    dump(type.pointee);
 }
 
 auto dumper::visit(explicit_type_id, const explicit_expr_type& type) -> void {
