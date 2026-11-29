@@ -11,6 +11,14 @@ import "allocator_test_suite.gh" as allocator_test_suite;
     allocator_test_suite.test_allocator_errors(allocator);
 };
 
+import "fixed_buffer_allocator.gh" as fixed_buffer_alloc;
+
+pub const FixedBufferAllocator = fixed_buffer_alloc.FixedBufferAllocator;
+
+test {
+    import "fixed_buffer_allocator.gh";
+}
+
 @cfg (std.os.HAS_BACKEND) {
     import "page_allocator.gh" as page_alloc;
 
