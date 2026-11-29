@@ -57,7 +57,7 @@ TEST_CASE("Bit-packed fields read, write and initialize their bits") {
     CHECK(builds(outcome));
 }
 
-TEST_CASE("A bit-packed field written through a pointer keeps its neighbours") {
+TEST_CASE("A bit-packed field written through a pointer keeps its neighbors") {
     const auto run{helpers::analyze_accepted(R"(
         const Pair = packed struct { a: u3, b: u5 };
         pub const f = fn(p: ^mut Pair): void { p.b = 3; };

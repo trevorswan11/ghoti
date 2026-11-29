@@ -6,6 +6,12 @@ pub const AllocError = enum : u8 {
 
 const Alignment = std.mem.Alignment;
 
+/// The address handed out for zero-byte allocations: aligned for `T`, never
+/// null, and never dereferenced. These never reach an implementation.
+const dangling = fn(comptime T: type): ^mut T {
+    return @ptrFromInt(^mut T, Alignment.of(T).backward(std.math.max_int(usize)));
+};
+
 pub const AllocatorVTable = interface {
     /// Return a pointer to `len` bytes with specified `alignment`, or return
     /// `none` indicating the allocation failed.
@@ -15,6 +21,7 @@ pub const AllocatorVTable = interface {
         &mut self,
         len: usize,
         alignment: Alignment,
+        ret_addr: usize,
     ): std.Option(^mut u8);
 
     /// Attempt to expand or shrink memory in place.
@@ -35,6 +42,7 @@ pub const AllocatorVTable = interface {
         memory: []mut u8,
         alignment: Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): bool;
 
     /// Attempt to expand or shrink memory, allowing relocation.
@@ -57,6 +65,7 @@ pub const AllocatorVTable = interface {
         memory: []mut u8,
         alignment: Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): std.Option(^mut u8);
 
     /// Free and invalidate a region of memory.
@@ -69,9 +78,17 @@ pub const AllocatorVTable = interface {
         &mut self,
         memory: []mut u8,
         alignment: Alignment,
+        ret_addr: usize,
     ): void;
 };
 
+// TODO(tcs) #497: Return types spell the element type as `std.meta.Elem(@TypeOf(mem))`
+// rather than `@TypeOf(mem[0])`: Sema currently drops calls whose return
+// type indexes a runtime parameter, so every use of the result is lost.
+
+/// The standard memory allocation interface.
+///
+/// Frees instead of resizing to zero.
 pub const Allocator = struct {
     pub vtable: ^dyn AllocatorVTable,
 
@@ -81,8 +98,9 @@ pub const Allocator = struct {
         self,
         len: usize,
         alignment: Alignment,
+        ret_addr: usize,
     ): std.Option(^mut u8) {
-        return self.vtable.alloc(len, alignment);
+        return self.vtable.alloc(len, alignment, ret_addr);
     };
 
     /// This function is not intended to be called except from within the
@@ -92,8 +110,9 @@ pub const Allocator = struct {
         memory: []mut u8,
         alignment: Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): bool {
-        return self.vtable.resize(memory, alignment, new_len);
+        return self.vtable.resize(memory, alignment, new_len, ret_addr);
     };
 
     /// This function is not intended to be called except from within the
@@ -103,8 +122,9 @@ pub const Allocator = struct {
         memory: []mut u8,
         alignment: Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): std.Option(^mut u8) {
-        return self.vtable.remap(memory, alignment, new_len);
+        return self.vtable.remap(memory, alignment, new_len, ret_addr);
     };
 
     /// This function is not intended to be called except from within the
@@ -113,14 +133,27 @@ pub const Allocator = struct {
         self,
         memory: []mut u8,
         alignment: Alignment,
+        ret_addr: usize,
     ): void {
-        return self.vtable.free(memory, alignment);
+        return self.vtable.free(memory, alignment, ret_addr);
     };
 
     /// Returns a pointer to undefined memory.
     /// Call `destroy` with the result to free the memory.
     pub const create = fn(self, comptime T: type): std.Result(^mut T, AllocError) {
-        return match (self.raw_alloc(@sizeOf(T), .of(T))) {
+        return self.create_with_ret_addr(T, @returnAddress());
+    };
+
+    /// `create`, reporting `ret_addr` to the implementation as the caller.
+    pub const create_with_ret_addr = fn(
+        self,
+        comptime T: type,
+        ret_addr: usize,
+    ): std.Result(^mut T, AllocError) {
+        if comptime (@sizeOf(T) == 0) {
+            return .of(dangling(T));
+        }
+        return match (self.raw_alloc(@sizeOf(T), .of(T), ret_addr)) {
             .some => |raw| .of(@ptrCast(^mut T, raw)),
             .none => .fail(.out_of_memory),
         };
@@ -130,8 +163,9 @@ pub const Allocator = struct {
     /// have the same address and alignment property.
     pub const destroy = fn(self, ptr: ^mut auto): void {
         const T = @TypeOf(*ptr);
+        if comptime (@sizeOf(T) == 0) return;
         let raw = @sliceFromPtr(@ptrCast(^mut u8, ptr), @sizeOf(T));
-        return self.raw_free(raw, .of(T));
+        return self.raw_free(raw, .of(T), @returnAddress());
     };
 
     /// Allocates an array of `n` items of type `T` and sets all the
@@ -142,13 +176,30 @@ pub const Allocator = struct {
     /// call `free` when done.
     ///
     /// For allocating a single item, see `create`.
+    ///
+    /// A request for zero bytes (`len == 0`, or a zero-sized `T`) succeeds
+    /// without calling the implementation. The slice points at an aligned
+    /// address that must not be dereferenced.
     pub const alloc = fn(self, comptime T: type, len: usize): std.Result([]mut T, AllocError) {
+        return self.alloc_with_ret_addr(T, len, @returnAddress());
+    };
+
+    /// `alloc`, reporting `ret_addr` to the implementation as the caller.
+    pub const alloc_with_ret_addr = fn(
+        self,
+        comptime T: type,
+        len: usize,
+        ret_addr: usize,
+    ): std.Result([]mut T, AllocError) {
         // Guard the byte-count multiply against overflow before it reaches the allocator.
         let mut size: usize = undefined;
         if (@mulWithOverflow(@sizeOf(T), len, ^mut size)) {
             return .fail(.out_of_memory);
         }
-        return match (self.raw_alloc(size, .of(T))) {
+        if (size == 0uz) {
+            return .of(@sliceFromPtr(dangling(T), len));
+        }
+        return match (self.raw_alloc(size, .of(T), ret_addr)) {
             .some => |raw| .of(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
             .none => .fail(.out_of_memory),
         };
@@ -157,14 +208,31 @@ pub const Allocator = struct {
     /// Free an array allocated with `alloc`.
     /// If memory has length 0, free is a no-op.
     /// To free a single item, see `destroy`.
-    pub const free = fn(self, mem: []mut auto): void {
-        if (mem.len == 0uz) return;
-        const T = @TypeOf(mem[0]);
+    pub const free = fn(self, mem: auto): void {
+        return self.free_with_ret_addr(mem, @returnAddress());
+    };
+
+    /// `free`, reporting `ret_addr` to the implementation as the caller.
+    ///
+    /// A sentinel-terminated slice (from `dupeZ`) frees its terminator too, so
+    /// the implementation sees the same length that was allocated.
+    pub const free_with_ret_addr = fn(self, mem: auto, ret_addr: usize): void {
+        // TODO(tcs) #498: Takes `auto` rather than `[]mut auto` because binding to a `[]mut auto`
+        // pattern drops the sentinel from the parameter's type.
+        const info = @typeInfo(@TypeOf(mem));
+        if comptime (info != .slice or !info.slice.is_mut) {
+            @compileError("Allocator.free expects a mutable slice");
+        }
+        const T = info.slice.child;
+        const sentinel_len: usize = if comptime (info.slice.sentinel) 1uz else 0uz;
+        let len = mem.len + sentinel_len;
+        if (len == 0uz) return;
         let mut size: usize = undefined;
-        let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut size);
+        let overflowed = @mulWithOverflow(@sizeOf(T), len, ^mut size);
         @assert(!overflowed, "Attempt to free overflowed allocation");
+        if (size == 0uz) return; // zero-sized elements were never allocated
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), size);
-        return self.raw_free(raw, .of(T));
+        return self.raw_free(raw, .of(T), ret_addr);
     };
 
     /// Request to modify the size of an allocation in place.
@@ -177,14 +245,15 @@ pub const Allocator = struct {
     ///
     /// `new_len` may be 0, in which case the allocation is freed.
     pub const resize = fn(self, mem: []mut auto, new_len: usize): bool {
+        let ret_addr = @returnAddress();
         if (new_len == 0uz) {
-            self.free(mem);
+            self.free_with_ret_addr(mem, ret_addr);
             return true;
         }
         if (mem.len == 0uz) {
             return false;
         }
-        const T = @TypeOf(mem[0]);
+        const T = std.meta.Elem(@TypeOf(mem));
         if comptime (@sizeOf(T) == 0) {
             return true;
         }
@@ -196,7 +265,7 @@ pub const Allocator = struct {
         let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut old_size);
         @assert(!overflowed, "Attempt to resize overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
-        return self.raw_resize(raw, .of(T), new_size);
+        return self.raw_resize(raw, .of(T), new_size, ret_addr);
     };
 
     /// Attempt to expand or shrink memory, allowing relocation.
@@ -209,10 +278,22 @@ pub const Allocator = struct {
     /// In such case, it is more efficient for the caller to perform the copy.
     ///
     /// `new_len` may be 0, in which case the allocation is freed.
-    pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option([]mut @TypeOf(mem[0])) {
-        const T = @TypeOf(mem[0]);
+    pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option(
+        []mut std.meta.Elem(@TypeOf(mem))
+    ) {
+        return self.remap_with_ret_addr(mem, new_len, @returnAddress());
+    };
+
+    /// `remap`, reporting `ret_addr` to the implementation as the caller.
+    pub const remap_with_ret_addr = fn(
+        self,
+        mem: []mut auto,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
+        const T = std.meta.Elem(@TypeOf(mem));
         if (new_len == 0uz) {
-            self.free(mem);
+            self.free_with_ret_addr(mem, ret_addr);
             return .of(@sliceFromPtr(mem.ptr, 0uz));
         }
         if (mem.len == 0uz) {
@@ -229,10 +310,9 @@ pub const Allocator = struct {
         let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut old_size);
         @assert(!overflowed, "Attempt to remap overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
-        return match (self.raw_remap(raw, .of(T), new_size)) {
-            .some => |new_ptr| .of(@sliceFromPtr(@ptrCast(^mut T, new_ptr), new_len)),
-            .none => .empty,
-        };
+        return self.raw_remap(raw, .of(T), new_size, ret_addr).map(fn(new_ptr: ^mut u8): []mut T {
+            return @sliceFromPtr(@ptrCast(^mut T, new_ptr), new_len);
+        });
     };
 
     /// Requests a new size for an existing allocation, which can be larger,
@@ -243,34 +323,45 @@ pub const Allocator = struct {
     ///
     /// This function only fails on out-of-memory conditions.
     pub const realloc = fn(self, mem: []mut auto, new_len: usize): std.Result(
-        []mut @TypeOf(mem[0]),
+        []mut std.meta.Elem(@TypeOf(mem)),
         AllocError
     ) {
-        const T = @TypeOf(mem[0]);
+        return self.realloc_with_ret_addr(mem, new_len, @returnAddress());
+    };
+
+    /// `realloc`, reporting `ret_addr` to the implementation as the caller of
+    /// every underlying remap, alloc, and free.
+    pub const realloc_with_ret_addr = fn(
+        self,
+        mem: []mut auto,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
+        const T = std.meta.Elem(@TypeOf(mem));
         if (mem.len == 0uz) {
-            return self.alloc(T, new_len);
+            return self.alloc_with_ret_addr(T, new_len, ret_addr);
         }
         if (new_len == 0uz) {
-            self.free(mem);
+            self.free_with_ret_addr(mem, ret_addr);
             return .of(@sliceFromPtr(mem.ptr, 0uz));
         }
         if comptime (@sizeOf(T) == 0) {
             return .of(@sliceFromPtr(mem.ptr, new_len));
         }
-        match (self.remap(mem, new_len)) {
+        match (self.remap_with_ret_addr(mem, new_len, ret_addr)) {
             .some => |remapped| return .of(remapped),
             .none => {},
         }
-        let new_mem = self.alloc(T, new_len)?;
+        let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = if (new_len < mem.len) new_len else mem.len;
         @memcpy(new_mem[0uz..copy_len], mem[0uz..copy_len]);
-        self.free(mem);
+        self.free_with_ret_addr(mem, ret_addr);
         return .of(new_mem);
     };
 
     /// Copies `slice` to newly allocated memory. Caller owns the memory.
     pub const dupe = fn(self, comptime T: type, slice: []T): std.Result([]mut T, AllocError) {
-        let new_buf = self.alloc(T, slice.len)?;
+        let new_buf = self.alloc_with_ret_addr(T, slice.len, @returnAddress())?;
         @memcpy(new_buf, slice);
         return .of(new_buf);
     };
@@ -281,7 +372,7 @@ pub const Allocator = struct {
         if (@addWithOverflow(slice.len, 1uz, ^mut len_with_null)) {
             return .fail(.out_of_memory);
         }
-        let new_buf = self.alloc(T, len_with_null)?;
+        let new_buf = self.alloc_with_ret_addr(T, len_with_null, @returnAddress())?;
         @memcpy(new_buf[0uz..slice.len], slice);
         new_buf[slice.len] = @bitCast(0);
 
@@ -295,3 +386,85 @@ pub const Allocator = struct {
         return .of(z_slice);
     };
 };
+
+@cfg (std.os.HAS_BACKEND) {
+    const FailingAllocator = std.testing.FailingAllocator;
+    const RecordingAllocator = std.testing.RecordingAllocator;
+
+    test "Allocator: methods pass the user call site as ret_addr" {
+        let mut rec: RecordingAllocator = .{};
+        let x = rec.exercise(0uz);
+        let y = rec.exercise(1uz);
+
+        @expect(x.create != 0uz and x.create != y.create, "create");
+        @expect(x.destroy != 0uz and x.destroy != y.destroy, "destroy");
+        @expect(x.alloc != 0uz and x.alloc != y.alloc, "alloc");
+        @expect(x.resize != 0uz and x.resize != y.resize, "resize");
+        @expect(x.remap != 0uz and x.remap != y.remap, "remap");
+        @expect(x.realloc_remap != 0uz and x.realloc_remap != y.realloc_remap, "realloc remap");
+        @expect(x.free != 0uz and x.free != y.free, "free");
+        @expect(x.dupe != 0uz and x.dupe != y.dupe, "dupe");
+        @expect(x.dupeZ != 0uz and x.dupeZ != y.dupeZ, "dupeZ");
+
+        // realloc's remap, fallback alloc, and free all come from one call site.
+        @expect(x.realloc_alloc == x.realloc_remap, "realloc alloc");
+        @expect(x.realloc_free == x.realloc_remap, "realloc free");
+    }
+
+    test "Allocator: free of a sentinel slice releases the terminator" {
+        let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+        let z = a.dupeZ(u8, "abc")!;
+        @expect(state.allocated_bytes == 4uz);
+        a.free(z);
+        @expect(state.freed_bytes == 4uz);
+
+        let empty = a.dupeZ(u8, "")!;
+        @expect(empty.len == 0uz);
+        a.free(empty);
+        @expect(
+            state.allocated_bytes == state.freed_bytes,
+            "empty dupeZ still owns its terminator",
+        );
+    }
+
+    test "Allocator: zero-byte requests never reach the implementation" {
+        // Every request that reaches this allocator fails, so success here
+        // means `Allocator` answered it without the vtable.
+        let mut state: FailingAllocator(
+            .{ .fail_index = .of(0uz) }
+        ) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+        const Empty = struct {};
+
+        let none = a.alloc(u64, 0uz)!;
+        @expect(none.len == 0uz);
+        @expect(Alignment.of(u64).check(@intFromPtr(none.ptr)));
+        @expect(@intFromPtr(none.ptr) != 0uz);
+        a.free(none);
+
+        let zsts = a.alloc(Empty, 5uz)!;
+        @expect(zsts.len == 5uz);
+        a.free(zsts);
+
+        let e = a.create(Empty)!;
+        a.destroy(e);
+
+        let empty: []u8 = "";
+        let d = a.dupe(u8, empty)!;
+        @expect(d.len == 0uz);
+        a.free(d);
+
+        // TODO(tcs) #505: Not `d`: a `[]mut u8` here would instantiate `Result([]mut u8, _)`,
+        // which Sema currently conflates with `Result([]u8, _)` from elsewhere.
+        let r = a.realloc(none, 0uz)!;
+        @expect(r.len == 0uz);
+
+        @expect(!state.has_induced_failure, "nothing reached the implementation");
+        @expect(state.allocations == 0uz and state.deallocations == 0uz);
+
+        // A real request still does.
+        @expect(a.alloc(u8, 1uz) == .err);
+        @expect(state.has_induced_failure);
+    }
+}

@@ -1,0 +1,292 @@
+//! A bump allocator that is entirely based off of a backing buffer rather than the OS.
+//!
+//! Based on MIT licensed implementations:
+//! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/FixedBufferAllocator.zig
+import std;
+
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const Alignment = mem.Alignment;
+
+/// An allocator backed by a provided buffer that tracks allocations via
+/// an index. It never calls the OS, so it works on every target and makes
+/// allocation behavior fully deterministic.
+///
+/// Only the most recent allocation can be grown, shrunk, or reclaimed by
+/// `free`; freeing anything else is a no-op until `reset`. Not thread safe.
+pub const FixedBufferAllocator = struct {
+    /// The memory allocations are carved from. It must outlive the allocator.
+    pub buffer: []mut u8,
+    /// Offset into `buffer` of the first byte not yet handed out.
+    pub end_index: usize = 0uz,
+
+    pub const init = fn(memory: []mut u8): FixedBufferAllocator {
+        return .{ .buffer = memory };
+    };
+
+    /// The `Allocator` view of this instance. `self` must outlive it.
+    pub const allocator = fn(&mut self): Allocator {
+        return .{ .vtable = self };
+    };
+
+    /// Forgets every allocation, making the whole buffer available again.
+    /// Invalidates all pointers handed out by this allocator in the past.
+    pub const reset = fn(&mut self): void {
+        self.end_index = 0uz;
+    };
+
+    /// Whether `ptr` points into `buffer`
+    // TODO(tcs) #507: Accept an opaque pointer instead
+    pub const owns_ptr = fn(&self, ptr: ^u8): bool {
+        let base = @intFromPtr(self.buffer.ptr);
+        let addr = @intFromPtr(ptr);
+        return addr >= base and addr - base < self.buffer.len;
+    };
+
+    /// Whether all of `slice` lies inside `buffer`
+    pub const owns_slice = fn(&self, slice: []auto): bool {
+        let base = @intFromPtr(self.buffer.ptr);
+        let addr = @intFromPtr(slice.ptr);
+        return addr >= base and addr - base <= self.buffer.len and
+            slice.len <= self.buffer.len - (addr - base);
+    };
+
+    /// Whether `slice` ends exactly where the next allocation would start, so
+    /// it can still be resized or reclaimed.
+    ///
+    /// This has false negatives when padding for alignment was inserted before
+    /// the last allocation and `slice` covers that padding.
+    pub const is_last_allocation = fn(&self, slice: []auto): bool {
+        return @intFromPtr(slice.ptr) + slice.len == @intFromPtr(self.buffer.ptr) + self.end_index;
+    };
+};
+
+impl mem.AllocatorVTable for FixedBufferAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        _: usize,
+    ): std.Option(^mut u8) {
+        @assert(len > 0uz, "FixedBufferAllocator.alloc: len must be greater than zero");
+        // Align the address, not the index: the buffer itself may be unaligned.
+        let base = @intFromPtr(self.buffer.ptr);
+        let mask = alignment.to_byte_units() - 1uz;
+        let mut bumped: usize = undefined;
+        if (@addWithOverflow(base + self.end_index, mask, ^mut bumped)) return .empty;
+        let start = (bumped & ~mask) - base;
+        if (start > self.buffer.len or len > self.buffer.len - start) return .empty;
+        self.end_index = start + len;
+        return .of(^mut self.buffer[start]);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        _: Alignment,
+        new_len: usize,
+        _: usize,
+    ): bool {
+        @assert(new_len > 0uz, "FixedBufferAllocator.resize: new_len must be greater than zero");
+        @assert(
+            self.owns_slice(memory),
+            "FixedBufferAllocator.resize: memory is not from this allocator",
+        );
+
+        // Earlier allocations can't move the end
+        if (!self.is_last_allocation(memory)) {
+            // Shrinking in place just leaves the tail unused
+            return new_len <= memory.len;
+        }
+        let start = self.end_index - memory.len;
+        if (new_len > self.buffer.len - start) return false;
+        self.end_index = start + new_len;
+        return true;
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        if (self.resize(memory, alignment, new_len, ret_addr)) {
+            return .of(memory.ptr);
+        }
+        return .empty;
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        _: Alignment,
+        _: usize,
+    ): void {
+        @assert(
+            self.owns_slice(memory),
+            "FixedBufferAllocator.free: memory is not from this allocator",
+        );
+        if (self.is_last_allocation(memory)) {
+            self.end_index -= memory.len;
+        }
+    };
+}
+
+test "FixedBufferAllocator: allocator test framework happy paths" {
+    let mut buf: [65536uz]mut u8 = undefined;
+    let mut fba: FixedBufferAllocator = .init(buf);
+    std.heap.test_allocator(fba.allocator());
+}
+
+test "FixedBufferAllocator: allocator test framework sad paths" {
+    let mut buf: [65536uz]mut u8 = undefined;
+    let mut fba: FixedBufferAllocator = .init(buf);
+    std.heap.test_allocator_errors(fba.allocator());
+}
+
+test "FixedBufferAllocator: every alignment fits inside the buffer" {
+    let mut buf: [65536uz]mut u8 = undefined;
+    let mut fba: FixedBufferAllocator = .init(buf);
+    for (0uz..13uz) |log2| {
+        let alignment = Alignment.from_byte_units(1uz << log2);
+        for (1uz..4uz) |len| {
+            let p = match (fba.allocator().raw_alloc(len, alignment, 0uz)) {
+                .some => |p| p,
+                .none => {
+                    @require(false, "aligned allocation should fit");
+                    unreachable;
+                },
+            };
+            @expect(alignment.check(@intFromPtr(p)), "result is aligned");
+            @expect(fba.owns_slice(@sliceFromPtr(p, len)), "result is inside the buffer");
+        }
+    }
+
+    // An alignment the buffer can never satisfy fails instead of overrunning.
+    let huge = Alignment.from_byte_units(1uz << 40);
+    @expect(fba.allocator().raw_alloc(1uz, huge, 0uz) == .none);
+}
+
+test "FixedBufferAllocator: unaligned buffers are aligned by address" {
+    let mut words = [4uz]mut u64{ 0u64, 0u64, 0u64, 0u64 };
+    let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 32uz);
+
+    // Start one byte in, so index 0 is misaligned for u64.
+    let mut fba = FixedBufferAllocator.init(bytes[1uz..]);
+    let a = fba.allocator();
+    let p = a.create(u64)!;
+    @expect(Alignment.of(u64).check(@intFromPtr(p)));
+    @expect(@intFromPtr(p) == @intFromPtr(bytes.ptr) + 8uz, "skips to the next aligned address");
+    @expect(fba.end_index == 15uz);
+}
+
+test "FixedBufferAllocator: running out fails cleanly" {
+    let mut words = [1uz]mut u64{ 0u64 };
+    let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 8uz);
+    let mut fba = FixedBufferAllocator.init(bytes);
+    let a = fba.allocator();
+
+    let x = a.create(u64)!;
+    *x = 0xEEEEEEEEEEEEEEEEu64;
+    @expect(a.create(u64) == .err);
+    @expect(a.alloc(u8, 1uz) == .err);
+    @expect(fba.end_index == 8uz);
+}
+
+test "FixedBufferAllocator: reset reuses the buffer" {
+    let mut words = [1uz]mut u64{ 0u64 };
+    let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 8uz);
+    let mut fba = FixedBufferAllocator.init(bytes);
+    let a = fba.allocator();
+
+    let x = a.create(u64)!;
+    *x = 0xEEEEEEEEEEEEEEEEu64;
+    fba.reset();
+    let y = a.create(u64)!;
+    *y = 0xFFFFFFFFFFFFFFFFu64;
+    @expect(x == y, "the same memory is handed out again");
+    @expect(*x == 0xFFFFFFFFFFFFFFFFu64);
+}
+
+// TODO(tcs) `realloc` on a `[]mut u8` makes a `Result([]mut u8, _)`
+test "FixedBufferAllocator: realloc grows the last allocation in place" {
+    let mut words = [5uz]mut u16{ 0u16, 0u16, 0u16, 0u16, 0u16 };
+    let mut fba = FixedBufferAllocator.init(@sliceFromPtr(@ptrCast(^mut u8, ^mut words), 10uz));
+    let a = fba.allocator();
+
+    let first = a.alloc(u16, 2uz)!;
+    let grown = a.realloc(first, 5uz)!;
+    @expect(grown.ptr == first.ptr and grown.len == 5uz);
+    match (a.realloc(grown, 6uz)) {
+        .ok => @expect(false, "the buffer only holds 10 bytes"),
+        .err => |e| @expect(e == .out_of_memory),
+    }
+}
+
+test "FixedBufferAllocator: realloc moves an earlier allocation" {
+    let mut words = [10uz]mut u16{ 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16 };
+    let mut fba = FixedBufferAllocator.init(@sliceFromPtr(@ptrCast(^mut u8, ^mut words), 20uz));
+    let a = fba.allocator();
+
+    let first = a.alloc(u16, 2uz)!;
+    first[0] = 1u16;
+    first[1] = 2u16;
+    let second = a.alloc(u16, 2uz)!;
+    let moved = a.realloc(first, 4uz)!;
+    @expect(moved.ptr != first.ptr and moved.ptr != second.ptr);
+    @expect(moved[0] == 1u16 and moved[1] == 2u16, "contents are copied");
+}
+
+test "FixedBufferAllocator: only the last allocation is reclaimed" {
+    let mut storage = [16uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut fba = FixedBufferAllocator.init(storage[0uz..]);
+    let a = fba.allocator();
+
+    let first = a.alloc(u8, 4uz)!;
+    let second = a.alloc(u8, 4uz)!;
+    @expect(fba.is_last_allocation(second) and !fba.is_last_allocation(first));
+
+    a.free(first);
+    @expect(fba.end_index == 8uz, "freeing an earlier allocation is a no-op");
+    @expect(a.resize(first, 2uz), "earlier allocations can still shrink in place");
+    @expect(!a.resize(first, 5uz), "but not grow");
+    @expect(fba.end_index == 8uz);
+
+    @expect(a.resize(second, 2uz));
+    @expect(fba.end_index == 6uz, "shrinking the last allocation returns its tail");
+    a.free(second[0uz..2uz]);
+    @expect(fba.end_index == 4uz, "freeing the last allocation reclaims it");
+}
+
+test "FixedBufferAllocator: ownership checks" {
+    let mut storage = [8uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut other = [8uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0 };
+    let fba = FixedBufferAllocator.init(storage[0uz..4uz]);
+    @expect(fba.owns_ptr(^mut storage[0uz]));
+    @expect(fba.owns_ptr(^mut storage[3uz]));
+    @expect(!fba.owns_ptr(^mut storage[4uz]), "one past the end is not owned");
+    @expect(!fba.owns_ptr(^mut other[0uz]));
+    @expect(fba.owns_slice(storage[0uz..4uz]));
+    @expect(fba.owns_slice(storage[4uz..4uz]), "an empty slice at the end is inside");
+    @expect(!fba.owns_slice(storage[2uz..6uz]), "overhangs the end");
+    @expect(!fba.owns_slice(other[0uz..1uz]));
+}
+
+test "FixedBufferAllocator: as a backing allocator" {
+    let mut words = [8uz]mut u64{ 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64 };
+    let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 64uz);
+    let mut fba = FixedBufferAllocator.init(bytes);
+    let mut failing: std.testing.FailingAllocator(
+        .{ .fail_index = .of(2uz) }
+    ) = .init(fba.allocator());
+    let a = failing.allocator();
+
+    let x = a.alloc(u32, 4uz)!;
+    let y = a.alloc(u32, 4uz)!;
+    @expect(a.alloc(u32, 1uz) == .err, "the wrapper fails the third allocation");
+    a.free(y);
+    a.free(x);
+    @expect(fba.end_index == 0uz, "frees in LIFO order reclaim everything");
+    @expect(failing.allocated_bytes == failing.freed_bytes);
+}

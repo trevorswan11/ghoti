@@ -409,6 +409,76 @@ test "order" {
     @expect(order(-1, 0) == .lt);
 }
 
+/// A comparison operator, for code that picks the comparison at runtime or
+/// passes it around as a value. See `compare`.
+pub const CompareOperator = enum {
+    /// Less than (`<`)
+    lt,
+
+    /// Less than or equal (`<=`)
+    lte,
+
+    /// Equal (`==`)
+    eq,
+
+    /// Greater than or equal (`>=`)
+    gte,
+
+    /// Greater than (`>`)
+    gt,
+
+    /// Not equal (`!=`)
+    neq,
+
+    /// The operator that gives the same result with the operands swapped:
+    /// `compare(a, op, b) == compare(b, op.reverse(), a)`
+    pub const reverse = fn(self): CompareOperator {
+        return match (self) {
+            .lt => .gt,
+            .lte => .gte,
+            .eq => .eq,
+            .gte => .lte,
+            .gt => .lt,
+            .neq => .neq,
+        };
+    };
+};
+
+/// Applies `op` to `a` and `b`: `compare(a, .lt, b)` is `a < b`
+pub const compare = fn(a: auto, op: CompareOperator, b: auto): bool {
+    return match (op) {
+        .lt => a < b,
+        .lte => a <= b,
+        .eq => a == b,
+        .gte => a >= b,
+        .gt => a > b,
+        .neq => a != b,
+    };
+};
+
+test "compare" {
+    @expect(compare(1, .lt, 2));
+    @expect(!compare(2, .lt, 2));
+    @expect(compare(2, .lte, 2));
+    @expect(compare(3u8, .eq, 3u8));
+    @expect(compare(-1i32, .gte, -1i32));
+    @expect(compare(5uz, .gt, 4uz));
+    @expect(compare(1.5f64, .neq, 2.5f64));
+    @expect(!compare(7, .neq, 7));
+}
+
+test "CompareOperator.reverse" {
+    const ops = [6uz]CompareOperator{ .lt, .lte, .eq, .gte, .gt, .neq };
+    for (ops) |op| {
+        @expect(op.reverse().reverse() == op);
+        for (0..3uz) |a| {
+            for (0..3uz) |b| {
+                @expect(compare(a, op, b) == compare(b, op.reverse(), a));
+            }
+        }
+    }
+}
+
 /// Whether a `V` compares against a `T` payload by value
 pub const compares_numerically = fn(comptime T: type, comptime V: type): bool {
     return (is_integer(V) and (@typeInfo(T) == .int or @typeInfo(T) == .float)) or

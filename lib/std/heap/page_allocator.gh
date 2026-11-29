@@ -1,6 +1,6 @@
 import std;
 
-/// A horribly inefficient allocator that allocates full OS pages at a time
+/// A horribly inefficient allocator that allocates full OS pages at a time.
 pub const PageAllocator = struct {};
 
 impl std.mem.AllocatorVTable for PageAllocator {
@@ -8,16 +8,10 @@ impl std.mem.AllocatorVTable for PageAllocator {
         &mut self,
         len: usize,
         alignment: std.mem.Alignment,
+        _: usize,
     ): std.Option(^mut u8) {
-        let ps = std.os.page_size();
-        @assert(
-            1uz << @as(usize, @backingInt(alignment)) <= ps,
-            "PageAllocator: alignment above the page size is not supported",
-        );
-        if (len > std.math.max_int(usize) - ps) {
-            return .empty;
-        }
-        return match (std.os.alloc(len)) {
+        @assert(len > 0uz, "PageAllocator.alloc: len must be greater than zero");
+        return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
             .ok => |p| .of(p),
             .err => .empty,
         };
@@ -28,12 +22,23 @@ impl std.mem.AllocatorVTable for PageAllocator {
         memory: []mut u8,
         alignment: std.mem.Alignment,
         new_len: usize,
+        _: usize,
     ): bool {
+        @assert(new_len > 0uz, "PageAllocator.resize: new_len must be greater than zero");
         let ps = std.os.page_size();
         if (new_len > std.math.max_int(usize) - ps) {
             return false;
         }
-        return std.mem.round_up_page(new_len) <= std.mem.round_up_page(memory.len);
+        let old_pages_len = std.mem.round_up_page(memory.len);
+        let new_pages_len = std.mem.round_up_page(new_len);
+        if (new_pages_len > old_pages_len) return false;
+        // `free` will only see `new_len`, so pages past it must go back now
+        if (new_pages_len < old_pages_len) {
+            if (std.os.shrink(memory.ptr, old_pages_len, new_pages_len) == .err) {
+                @panic("PageAllocator.resize: releasing the shrunk tail failed");
+            }
+        }
+        return true;
     };
 
     pub const remap = fn(
@@ -41,8 +46,9 @@ impl std.mem.AllocatorVTable for PageAllocator {
         memory: []mut u8,
         alignment: std.mem.Alignment,
         new_len: usize,
+        ret_addr: usize,
     ): std.Option(^mut u8) {
-        if (self.resize(memory, alignment, new_len)) {
+        if (self.resize(memory, alignment, new_len, ret_addr)) {
             return .of(memory.ptr);
         }
         return .empty;
@@ -52,6 +58,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         &mut self,
         memory: []mut u8,
         _: std.mem.Alignment,
+        _: usize,
     ): void {
         if (memory.len == 0uz) return;
         if (std.os.free(memory.ptr, memory.len) == .err) {
@@ -66,4 +73,105 @@ test "PageAllocator: allocator test framework happy paths" {
 
 test "PageAllocator: allocator test framework sad paths" {
     std.heap.test_allocator_errors(std.heap.page_allocator);
+}
+
+const Alignment = std.mem.Alignment;
+
+/// Allocates through the raw interface so tests choose the alignment at runtime
+const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
+    return match (std.heap.page_allocator.raw_alloc(len, alignment, 0uz)) {
+        .some => |p| p,
+        .none => @panic("PageAllocator test: allocation failed"),
+    };
+};
+
+test "PageAllocator: every alignment up to 1 MiB" {
+    let ps = std.os.page_size();
+    let sizes = [6uz]usize{ 1uz, 64uz, ps - 1uz, ps, ps + 1uz, 3uz * ps + 1uz };
+    for (0uz..21uz) |log2| {
+        let alignment = Alignment.from_byte_units(1uz << log2);
+        for (sizes) |len| {
+            let p = raw_alloc(len, alignment);
+            @expect(alignment.check(@intFromPtr(p)), "result is aligned");
+            let bytes = @sliceFromPtr(p, len);
+            @expect(bytes[0] == 0u8 and bytes[len - 1uz] == 0u8, "fresh pages are zeroed");
+            bytes[0] = 0xA5u8;
+            bytes[len - 1uz] = 0x5Au8;
+            @expect(bytes[len - 1uz] == 0x5Au8);
+            @expect(len == 1uz or bytes[0] == 0xA5u8);
+            @expect(std.os.is_mapped(p, std.mem.round_up_page(len)));
+            std.heap.page_allocator.raw_free(bytes, alignment, 0uz);
+        }
+    }
+}
+
+test "PageAllocator: alignment slack is unmapped" {
+    let ps = std.os.page_size();
+    let alignment = Alignment.from_byte_units(1uz << 20);
+    for (0uz..32uz) |_| {
+        let p = raw_alloc(ps, alignment);
+        let addr = @intFromPtr(p);
+        @expect(std.os.is_mapped(p, ps));
+
+        let before = std.os.is_mapped(@ptrFromInt(^mut u8, addr - ps), ps);
+        let after = std.os.is_mapped(@ptrFromInt(^mut u8, addr + ps), ps);
+        @expect(!before or !after, "slack around the aligned page was released");
+        std.heap.page_allocator.raw_free(@sliceFromPtr(p, ps), alignment, 0uz);
+    }
+}
+
+test "PageAllocator: shrinking releases the tail pages" {
+    let ps = std.os.page_size();
+    let a = std.heap.page_allocator;
+    let buf = a.alloc(u8, 4uz * ps)!;
+    buf[0] = 1u8;
+    @expect(std.os.is_mapped(buf.ptr, 4uz * ps));
+
+    @expect(a.resize(buf, ps + 1uz), "shrink to two pages");
+    @expect(std.os.is_mapped(buf.ptr, 2uz * ps), "kept pages stay mapped");
+    @expect(!std.os.is_mapped(@ptrFromInt(^mut u8, @intFromPtr(buf.ptr) + 2uz * ps), 2uz * ps));
+    @expect(buf[0] == 1u8, "contents survive the shrink");
+
+    // Growing within the kept pages works
+    let shrunk = buf[0uz..ps + 1uz];
+    @expect(a.resize(shrunk, 2uz * ps));
+
+    // Growing into released pages doesn't work
+    let grown = buf[0uz..2uz * ps];
+    @expect(!a.resize(grown, 3uz * ps));
+
+    // Same page count so there's nothing to release
+    @expect(a.resize(grown, 2uz * ps - 7uz));
+    @expect(std.os.is_mapped(buf.ptr, 2uz * ps));
+    a.free(buf[0uz..2uz * ps - 7uz]);
+}
+
+test "PageAllocator: shrinking an over-aligned allocation" {
+    let ps = std.os.page_size();
+    let alignment = Alignment.from_byte_units(1uz << 20);
+    let p = raw_alloc(8uz * ps, alignment);
+    let bytes = @sliceFromPtr(p, 8uz * ps);
+    @expect(std.heap.page_allocator.raw_resize(bytes, alignment, ps, 0uz));
+    @expect(std.os.is_mapped(p, ps));
+    @expect(!std.os.is_mapped(@ptrFromInt(^mut u8, @intFromPtr(p) + ps), 7uz * ps));
+    std.heap.page_allocator.raw_free(@sliceFromPtr(p, ps), alignment, 0uz);
+}
+
+test "PageAllocator: free unmaps the allocation" {
+    let ps = std.os.page_size();
+    let a = std.heap.page_allocator;
+    let buf = a.alloc(u8, 3uz * ps)!;
+    let ptr = buf.ptr;
+    a.free(buf);
+    @expect(!std.os.is_mapped(ptr, 3uz * ps));
+}
+
+test "PageAllocator: oversized and overflowing requests fail cleanly" {
+    let huge = Alignment.from_byte_units(1uz << 62);
+    @expect(
+        std.heap.page_allocator.raw_alloc(16uz, huge, 0uz) == .none,
+        "alignment beyond the address space",
+    );
+    let top = std.math.max_int(usize);
+    @expect(std.heap.page_allocator.raw_alloc(top - 1uz, .@"1", 0uz) == .none, "length overflow");
 }

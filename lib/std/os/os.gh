@@ -1,5 +1,7 @@
 //! Raw OS primitives for the target platform with a defined backend implementation
 
+import std;
+
 /// Whether std has an OS backend for the target; the OS-dependent parts of std are gated on it
 pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     (os == .linux and (arch == .x86_64 or arch == .aarch64)));
@@ -42,6 +44,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const alloc = backend.alloc;
     pub const free = backend.free;
     pub const page_size = backend.page_size;
+    pub const is_mapped = backend.is_mapped;
 
     pub const SEEK_SET = backend.SEEK_SET;
     pub const SEEK_CUR = backend.SEEK_CUR;
@@ -49,6 +52,60 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 }
 
 @cfg (HAS_BACKEND and (os == .macos or os == .linux)) {
+    /// Map `len` bytes, rounded up to whole pages, of zero-filled read-write
+    /// memory aligned to `alignment` bytes, a power of two. Release it with
+    /// `free(ptr, len)`.
+    ///
+    /// Alignments above the page size over-map by `alignment - page_size`,
+    /// then unmap the slack before and after the aligned range.
+    pub const alloc_aligned = fn(len: usize, alignment: usize): std.Result(^mut u8, Errno) {
+        @assert(
+            std.mem.is_valid_align(alignment),
+            "os.alloc_aligned: alignment must be a power of two",
+        );
+        let ps = page_size();
+        if (len > std.math.max_int(usize) - ps) return .fail(.ENOMEM);
+        let page_len = std.mem.align_forward(usize, len, ps);
+        if (alignment <= ps) return backend.alloc(page_len);
+
+        // mmap results are page-aligned, so aligning skips at most this much.
+        let slack = alignment - ps;
+        let mut map_len: usize = undefined;
+        if (@addWithOverflow(page_len, slack, ^mut map_len)) return .fail(.ENOMEM);
+        let base = backend.alloc(map_len)?;
+
+        let base_addr = @intFromPtr(base);
+        let addr = std.mem.align_forward(usize, base_addr, alignment);
+        let head = addr - base_addr;
+
+        const unmap_slack = fn(ptr: ^mut u8, length: usize): void {
+            if (backend.free(ptr, length) == .err) {
+                @panic("os.alloc_aligned: munmap of alignment slack failed");
+            }
+        };
+
+        if (head > 0uz) {
+            unmap_slack(base, head);
+        }
+        let tail = slack - head;
+        if (tail > 0uz) {
+            unmap_slack(@ptrFromInt(^mut u8, addr + page_len), tail);
+        }
+        return .of(@ptrFromInt(^mut u8, addr));
+    };
+
+    /// Release the pages of `[ptr + new_len, ptr + old_len)` from a region made
+    /// by `alloc` or `alloc_aligned`. Both lengths must be whole pages, with
+    /// `new_len < old_len`. The region is then freed with `free(ptr, new_len)`.
+    pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): std.Result(void, Errno) {
+        let ps = page_size();
+        @assert(std.mem.is_aligned(@intFromPtr(ptr), ps), "os.shrink: ptr must be page-aligned");
+        @assert(std.mem.is_aligned(old_len, ps), "os.shrink: old_len must be whole pages");
+        @assert(std.mem.is_aligned(new_len, ps), "os.shrink: new_len must be whole pages");
+        @assert(new_len < old_len, "os.shrink: new_len must be less than old_len");
+        return backend.free(@ptrFromInt(^mut u8, @intFromPtr(ptr) + new_len), old_len - new_len);
+    };
+
     pub const mode_t = backend.mode_t;
     pub const O_RDONLY = backend.O_RDONLY;
     pub const O_WRONLY = backend.O_WRONLY;
@@ -62,6 +119,9 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const O_CLOEXEC = backend.O_CLOEXEC;
     pub const O_DIRECTORY = backend.O_DIRECTORY;
 } else @cfg (os == .windows) {
+    pub const alloc_aligned = backend.alloc_aligned;
+    pub const shrink = backend.shrink;
+
     pub const GENERIC_READ = backend.GENERIC_READ;
     pub const GENERIC_WRITE = backend.GENERIC_WRITE;
     pub const FILE_APPEND_DATA = backend.FILE_APPEND_DATA;
