@@ -6,6 +6,8 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include "compiler/sema/error.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -61,6 +63,78 @@ TEST_CASE("Under-aligned pointers read unaligned memory and convert only to smal
         };
     )") == 9);
     helpers::expect_compile_error("pub const f = fn(p: ^align(3) u32): void {};");
+}
+
+TEST_CASE("@alignCast guards a runtime address only when it promises more alignment") {
+    const auto tighten{helpers::analyze_accepted(R"(
+        pub const tighten = fn(p: ^align(1) u32): ^u32 { return @alignCast(^u32, p); };
+    )")
+                           .gir()};
+    INFO(tighten);
+    CHECK(tighten.contains("incorrect alignment"));
+    CHECK_FALSE(helpers::analyze_accepted(R"(
+        pub const same = fn(p: ^align(8) u32): ^u32 { return @alignCast(^u32, p); };
+    )")
+                    .gir()
+                    .contains("incorrect alignment"));
+}
+
+TEST_CASE("@alignCast of a runtime address that isn't aligned panics", "[.panic]") {
+    // Without the check the misaligned pointer would come back as 42
+    const auto code{helpers::compile_and_run(R"(
+        let mut words: [2]mut u32 = .{ 0, 0 };
+        pub const main = fn(): i32 {
+            let base = @intFromPtr(^mut words[0]);
+            let odd = @ptrFromInt(^align(1) u32, base + 1);
+            let tight = @alignCast(^u32, odd);
+            return if (@intFromPtr(tight) & 1 == 1) 42 else 0;
+        };
+    )")};
+    CHECK(code != 0);
+    CHECK(code != 42);
+}
+
+TEST_CASE("@alignCast of an address known at compile time is checked there") {
+    helpers::expect_diagnostics(
+        "const p = @alignCast(^u32, @ptrFromInt(^align(1) u32, 0x1001));",
+        sema::diagnostic{"'@alignCast' of address 0x1001, which is not 4-byte aligned for '^u32'",
+                         sema::error::COMPTIME_EVALUATION_FAILED,
+                         std::pair{0UZ, 27UZ}});
+    CHECK(helpers::compile_and_run(R"(
+        const at = @alignCast(^u32, @ptrFromInt(^align(1) u32, 0x1000));
+        pub const main = fn(): i32 { return if (@intFromPtr(at) == 0x1000) 0 else 1; };
+    )") == 0);
+}
+
+TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
+    CHECK(helpers::compile_and_run(R"(
+        const Bytes = []align(1) u32;
+        const Exact = [:0]align(2) mut u16;
+        const Loose = ^align(1) u32;
+        const Built = @Pointer(.{ .child = u32, .is_mut = true, .is_volatile = false, .alignment = 2 });
+        const Plain = @Slice(.{ .child = u8, .sentinel = false, .is_mut = false, .is_volatile = false });
+        pub const main = fn(): i32 {
+            if (@typeInfo(Bytes).slice.alignment != 1) { return 1; }
+            if (@typeInfo(Exact).slice.alignment != 2 or !@typeInfo(Exact).slice.sentinel) {
+                return 2;
+            }
+            if (@typeInfo(Loose).pointer.alignment != 1) { return 3; }
+            if (@typeInfo(^u32).pointer.alignment != 0) { return 4; }
+            if (@typeInfo(&u32).reference.alignment != 0) { return 5; }
+            if (Built != ^align(2) mut u32) { return 6; }
+            if (Plain != []u8) { return 7; }
+            if (@sizeOf([]align(1) u32) != @sizeOf([]u32)) { return 8; }
+            return 0;
+        };
+    )") == 0);
+    helpers::expect_compile_error(R"(
+        const Bad = @Pointer(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = 3 });
+        pub const main = fn(): i32 { let p: Bad = @ptrFromInt(Bad, 4); return 0; };
+    )");
+    helpers::expect_compile_error(R"(
+        const Bad = @Reference(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = 4 });
+        pub const main = fn(): i32 { let x: u32 = 1; let r: Bad = &x; return 0; };
+    )");
 }
 
 } // namespace ghoti::tests
