@@ -329,20 +329,15 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): 
 
     if comptime (bits == 0) return 0;
 
-    let mut result: U = 0;
-    for (0..byte_count) |i| {
-        let byte = match (endian) {
-            .little => bytes[byte_count - 1 - i],
-            .big => bytes[i],
-        };
-        if comptime (bits > 8) {
-            result = (result << 8) | byte;
-        } else {
-            result = @truncate(byte);
-        }
-    }
-    return @bitCast(T, result);
+    // The bytes load whole into an integer of their own width, swapped when the order differs
+    const Load = @Int(.{ .signedness = .unsigned, .bits = byte_count * 8 });
+    let mut raw: Load = 0;
+    @memcpy(@sliceFromPtr(@ptrCast(^mut u8, ^mut raw), byte_count), bytes[0..byte_count]);
+    let native = if (endian == native_endian) raw else @byteSwap(raw);
+    return @bitCast(T, @truncate(U, native));
 };
+
+const native_endian: builtin.Endian = if comptime (@cfgValue(endian == .little)) .little else .big;
 
 test "read_int" {
     @expect(read_int(u0, "", .little) == 0);
@@ -354,6 +349,10 @@ test "read_int" {
     @expect(read_int(i16, "\xff\xfe", .big) == -2);
     @expect(read_int(i16, "\xfe\xff", .little) == -2);
     @expect(read_int(u24, "\x12\x34\x56", .big) == 0x123456);
+    @expect(read_int(u24, "\x12\x34\x56", .little) == 0x563412);
+    @expect(read_int(u12, "\x01\x23", .big) == 0x123);
+    @expect(read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .little) == 0x0807060504030201);
+    @expect(read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .big) == 0x0102030405060708);
 }
 
 /// Loads an integer from packed memory starting `bit_offset` bits in, in the given byte order.
