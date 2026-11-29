@@ -601,7 +601,11 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         if (sema::is_comptime_numeric(type_of(value).get_kind())) {
             fn_->return_type = &comp_.ctx().default_concrete(type_of(value));
         } else if (is_untyped_literal(value)) {
-            return comp_.unsupported(u_, src, "an untyped value as an inferred return");
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_AUTO_USAGE,
+                                "An untyped `.{ ... }` or `.name` gives an inferred return no type "
+                                "to take; write the function's return type");
         } else {
             fn_->return_type = &inferred_type(value);
         }
@@ -908,7 +912,11 @@ auto analyzer::analyze_block_comptime(inst_id inst) -> result<operand> {
 
     if (jump_) {
         jump_.reset();
-        return comp_.unsupported(u_, src, "a jump out of a comptime block");
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_CONTROL_FLOW,
+                            "A `comptime` block runs at compile time, so it can't `break` or "
+                            "`continue` a loop outside it");
     }
 
     return at_comptime_boundary(std::move(value), src);

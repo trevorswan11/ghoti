@@ -874,4 +874,21 @@ TEST_CASE("A statement calling a noreturn function ends its path") {
     CHECK_FALSE(ctx->root_mod.is_poisoned());
 }
 
+TEST_CASE("An untyped value can't decide an inferred return type") {
+    CHECK(helpers::raised("const f = fn(): auto { return .{ 1, 2 }; }; const x = f();",
+                          sema::error::ILLEGAL_AUTO_USAGE));
+    CHECK(helpers::raised("const f = fn(): auto { return .a; }; const x = f();",
+                          sema::error::ILLEGAL_AUTO_USAGE));
+}
+
+TEST_CASE("A `comptime` block can't break out of a runtime loop") {
+    CHECK(helpers::raised(R"(
+        const f = fn(): i32 {
+            for (0..3) |i| { comptime { break; } }
+            return 1;
+        };
+    )",
+                          sema::error::ILLEGAL_CONTROL_FLOW));
+}
+
 } // namespace ghoti::tests

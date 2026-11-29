@@ -1068,6 +1068,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Mistakes that stopped with "Sema doesn't analyze ... yet" are now errors with codes: a builtin given the wrong number of arguments, `rest.foo` on a pack, indexing or reading a field of a value that has none, a type in a function using the function's runtime values, `@panic` reached at compile time, `@fnCtx()` outside a function, `s.f()` of a function without `self`, calling a field that holds no function, an array initialized by field names, a typed module alias, and a unary operator a vector's lanes don't take
     - Also a `let` of an untyped `.{ ... }`, the address of an untyped `.{ ... }` or of a `let mut` before it has a type, an aligned `let mut` with no type, `align` on a local `const`, a `const` initializer that returns or jumps out, writing through a `^fn`, `@memset`/`@memcpy` at compile time of something that isn't a buffer, slicing an undefined pointer at compile time, and a compile-time `for` over only an open range
     - Also a `&mut self` method called on a known constant at compile time, as at runtime, and `s.k()` of a member constant, which now says it isn't a function
+    - Also an `auto` return of an untyped `.{ ... }` or `.name`, and `break` or `continue` out of a `comptime` block into a runtime loop
 - An untyped `.{ ... }` passed to an `auto` parameter says it has no type to take, instead of comparing two `undefined` types
 
 ## Testing
@@ -1099,6 +1100,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 ## Language
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
 - A pack spreads into a method's or a type function's arguments: `s.add(xs...)`, `S.sum(xs...)`
+- An `and` / `or` whose right side returns or traps, as in `a or unreachable`, keeps the short-circuit result
 - At compile time, `@memset` fills wider integer elements with the byte repeated, a pointer to an array indexes it, and an element pointer can be sliced
 - A test can be named by what it tests: `test Allocator.free "releases the terminator" { }`, or just `test Allocator.free { }` (#503)
     - The name is resolved like any use, so a misspelling is an error, and the LSP's go-to-definition and rename reach it
