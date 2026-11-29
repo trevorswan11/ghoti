@@ -317,8 +317,8 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::unevaluated(gsl::span<const inst_id> body, const source& src) -> result<operand> {
-    // A runtime body's operand is analyzed into a function no one emits
-    if (!gir_fn_) {
+    // Outside a function, read only the type unless it uses a signature parameter
+    if (!gir_fn_ && !binds_runtime_) {
         const auto outer{std::exchange(only_types_, true)};
         const auto restore{gsl::finally([&] { only_types_ = outer; })};
         const auto out{TRY(analyze_body(body))};

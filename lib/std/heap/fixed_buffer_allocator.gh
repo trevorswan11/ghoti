@@ -209,17 +209,16 @@ test "FixedBufferAllocator: reset reuses the buffer" {
     @expect(*x == 0xFFFFFFFFFFFFFFFFu64);
 }
 
-// TODO(tcs) `realloc` on a `[]mut u8` makes a `Result([]mut u8, _)`
 test "FixedBufferAllocator: realloc grows the last allocation in place" {
-    let mut words = [5uz]mut u16{ 0u16, 0u16, 0u16, 0u16, 0u16 };
-    let mut fba = FixedBufferAllocator.init(@sliceFromPtr(@ptrCast(^mut u8, ^mut words), 10uz));
+    let mut bytes = [5uz]mut u8{ 0u8, 0u8, 0u8, 0u8, 0u8 };
+    let mut fba = FixedBufferAllocator.init(@sliceFromPtr(@ptrCast(^mut u8, ^mut bytes), 5uz));
     let a = fba.allocator();
 
-    let first = a.alloc(u16, 2uz)!;
+    let first = a.alloc(u8, 2uz)!;
     let grown = a.realloc(first, 5uz)!;
     @expect(grown.ptr == first.ptr and grown.len == 5uz);
     match (a.realloc(grown, 6uz)) {
-        .ok => @expect(false, "the buffer only holds 10 bytes"),
+        .ok => @expect(false, "the buffer only holds 5 bytes"),
         .err => |e| @expect(e == .out_of_memory),
     }
 }

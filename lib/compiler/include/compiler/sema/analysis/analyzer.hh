@@ -1776,6 +1776,8 @@ class analyzer {
     usize comptime_depth_{0};
     // Inside a signature's `@TypeOf`, which reads a runtime parameter's type only
     bool only_types_{false};
+    // A signature with a runtime parameter bound, whose `@TypeOf` operands run in a scratch body
+    bool binds_runtime_{false};
     // The values `capture` instructions read, and the type whose namespace holds the body
     std::vector<ip::index> captures_;
     // A closure body's captures read from its environment, by capture slot
