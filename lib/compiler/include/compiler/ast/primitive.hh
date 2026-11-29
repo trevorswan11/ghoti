@@ -28,7 +28,7 @@ struct string_expr {
 
 struct int_literal_expr {
     u128                 value{0};
-    stdx::option<u16>    width{}; // a `u8`/`i32` suffix's width, none when coercible
+    stdx::option<u16>    width{}; // a `u8`/`i32` suffix's width
     bool                 is_signed{false};
     bool                 is_size{false};
     syntax::numeric_base base{syntax::numeric_base::DECIMAL};
@@ -49,7 +49,7 @@ struct int_literal_expr {
 
 struct float_literal_expr {
     f128                       value;
-    stdx::option<float_format> suffix{}; // an `f32`/`f64` suffix's format, none when coercible
+    stdx::option<float_format> suffix{}; // an `f32`/`f64` suffix's format
     std::string_view           spelling;
     std::string_view           mantissa; // the source digits, empty for a synthesized literal
 

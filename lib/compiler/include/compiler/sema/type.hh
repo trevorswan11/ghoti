@@ -282,7 +282,7 @@ struct integer {
 struct slice {
     type& underlying;
     bool  null_terminated;
-    // `[]align(n) T`'s `n`, none for the element's own alignment
+    // `[]align(n) T`'s `n`
     stdx::option<sema::alignment> alignment{};
 };
 
@@ -300,7 +300,7 @@ struct vector {
 
 struct pointer {
     type& underlying;
-    // `^align(n) T`'s `n`, none for the pointee's own alignment
+    // `^align(n) T`'s `n`
     stdx::option<sema::alignment> alignment{};
 };
 
