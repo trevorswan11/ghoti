@@ -1,6 +1,9 @@
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -410,6 +413,36 @@ TEST_CASE("A pointer to an array does not coerce to a slice") {
             return @as(i32, t[1]);
         };
     )");
+}
+
+TEST_CASE("A `for` captures a `let` slice's mutable elements by `&mut`") {
+    CHECK(helpers::compile_and_run(R"(
+        const fill = fn(x: []mut i32): i32 {
+            let s = x;
+            for (s, 0..) |&mut v, i| { v = @intCast(i32, i); }
+            let mut acc: i32 = 0;
+            for (s) |v| { acc += v; }
+            return acc;
+        };
+        pub const main = fn(): i32 {
+            let arr: []mut i32 = [_]mut i32{ 9, 9, 9, 9 };
+            return fill(arr);
+        };
+    )") == 0 + 1 + 2 + 3);
+}
+
+TEST_CASE("A `for` can't capture a constant slice's elements by `&mut`") {
+    const auto body{GENERATE(std::string_view{"for (y) |&mut v| { v = 1; }"},
+                             std::string_view{"let mut x = y; for (x) |&mut v| { v = 1; }"},
+                             std::string_view{"let x = y; for (x, 0..) |&mut v, i| { v = 1; }"})};
+    helpers::expect_compile_error(fmt::format(R"(
+        const f = fn(y: []u8): void {{ {} }};
+        pub const main = fn(): i32 {{
+            f("ab");
+            return 0;
+        }};
+    )",
+                                              body));
 }
 
 } // namespace ghoti::tests

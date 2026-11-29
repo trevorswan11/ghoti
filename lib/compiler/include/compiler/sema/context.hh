@@ -60,6 +60,8 @@ struct context {
     mod::module_manager& modules;
     ghoti::arena&        arena;
     type_pool            pool;
+    // Keys the types an analysis declares, so analyses sharing the pool never get another's
+    u64 declared_types{0};
 
     diagnostics             diags;
     std::ostream&           error_stream;

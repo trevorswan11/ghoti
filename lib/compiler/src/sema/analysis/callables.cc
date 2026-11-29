@@ -141,10 +141,12 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     }
 
     // The environment is a type of its own, which the body takes by `&mut` first
-    const sema::types::key_t key{
-        sema::type_kind::CLOSURE, sema::types::mut::CONSTANT, CLOSURE_MARKER, u64{id}};
-    auto& env_type{*ctx_.pool[key]};
-    auto  captures{
+    const sema::types::key_t key{sema::type_kind::CLOSURE,
+                                 sema::types::mut::CONSTANT,
+                                 CLOSURE_MARKER,
+                                 ctx_.declared_types++};
+    auto&                    env_type{*ctx_.pool[key]};
+    auto                     captures{
         make_uninit_span<sema::types::closure_capture>(ctx_.arena, decl.env_captures.size())};
     std::ranges::copy(decl.env_captures, captures.begin());
     auto& env{*arena_.make<closure_env>(closure_env{
@@ -185,8 +187,10 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
 auto compilation::new_generic_value(generic_fn& g, sema::type& signature) -> sema::type& {
     const auto& sig{signature.get_data().as<sema::types::function>()};
     const auto  id{local_count_++};
-    auto&       value_type{*ctx_.pool[sema::types::key_t{
-        sema::type_kind::FUNCTION, sema::types::mut::CONSTANT, GENERIC_VALUE_MARKER, u64{id}}]};
+    auto&       value_type{*ctx_.pool[sema::types::key_t{sema::type_kind::FUNCTION,
+                                                         sema::types::mut::CONSTANT,
+                                                         GENERIC_VALUE_MARKER,
+                                                         ctx_.declared_types++}]};
     value_type.resolve<sema::types::function>(sig.params, sig.return_type, false, false, sig.conv);
     value_type.mark_generic_value();
     g.value_type.emplace(value_type);

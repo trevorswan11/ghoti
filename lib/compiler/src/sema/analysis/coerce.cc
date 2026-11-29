@@ -93,20 +93,28 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         return operand{TRY(materialize_merge(*m, target, src))};
     }
 
-    if (const auto call{op.as_opt<implicit_call>()}) {
+    // `.name(args)` calls `target`'s member, and `.name(args)?` unwraps what that call returns
+    const auto call{op.as_opt<implicit_call>()};
+    const auto unwrapped{op.as_opt<implicit_unwrap>()};
+    if (call || unwrapped) {
         const auto kind{target.get_kind()};
         if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
             kind != sema::type_kind::ENUM) {
             return stdx::none;
         }
 
-        auto       rec{record(call->inst)};
+        auto       rec{record(call ? call->inst : unwrapped->call)};
         const auto literal{as_inst(*rec.ref_field())};
         rec.skip_ref();
         const auto args{rec.refs_field()};
         const auto name{mod().string(mod().data_of(*literal).str)};
         const auto member{TRY(member_of(target, name, src))};
-        const auto result{TRY(call_operand(member, args, src, src))};
+        auto       result{TRY(call_operand(member, args, src, src))};
+        // The unwrap reads its operand through the call's instruction, which now has a value
+        if (unwrapped) {
+            values_.insert_or_assign(unwrapped->call, result);
+            result = TRY(unwrap_value(unwrapped->inst, result));
+        }
         return operand{TRY(coerce_to(result, target, src, {.what = use_site::kind::STORE}))};
     }
 
@@ -972,7 +980,8 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         return constant(*index, type_of(typed));
     }
 
-    if (typed.is<anon_init>() || typed.is<enum_literal>() || typed.is<implicit_call>()) {
+    if (typed.is<anon_init>() || typed.is<enum_literal>() || typed.is<implicit_call>() ||
+        typed.is<implicit_unwrap>()) {
         return comp_.unsupported(u_, src, "an untyped literal with no type to take");
     }
 

@@ -293,4 +293,31 @@ TEST_CASE("A known root another root already analyzed keeps its tests' diagnosti
     CHECK(UNWRAP(find(touched, root)).empty());
 }
 
+TEST_CASE("Known roots sharing a session don't get each other's declared types") {
+    tempdir dir{"shared_types"};
+    dir.write("a.gh", R"(
+        const Meta = struct { t: type };
+        pub const m: Meta = .{ .t = i32 };
+        pub const run = fn(): i32 {
+            const local = fn(x: i32): i32 { return x; };
+            return local(1);
+        };
+    )");
+    dir.write("b.gh", R"(
+        const W = struct { n: i32 };
+        pub const f = fn(): i32 {
+            let w: W = .{ .n = 1 };
+            const local = fn(x: u8): u8 { return x; };
+            return w.n + @as(i32, local(2));
+        };
+    )");
+    const auto a{dir.path / "a.gh"};
+    const auto b{dir.path / "b.gh"};
+
+    lsp::document_store store{std::cerr};
+    const auto          touched{store.seed_known_roots({a, b})};
+    CHECK(UNWRAP(find(touched, a)).empty());
+    CHECK(UNWRAP(find(touched, b)).empty());
+}
+
 } // namespace ghoti::tests

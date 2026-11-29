@@ -137,8 +137,9 @@ auto compilation::declare_nominal(const unit&            u,
     }
 
     const auto               id{static_cast<u32>(nominals_.size())};
-    const sema::types::key_t type_key{kind, sema::types::mut::CONSTANT, NOMINAL_MARKER, u64{id}};
-    auto&                    type{*ctx_.pool[type_key]};
+    const sema::types::key_t type_key{
+        kind, sema::types::mut::CONSTANT, NOMINAL_MARKER, ctx_.declared_types++};
+    auto& type{*ctx_.pool[type_key]};
     type.set_symbol_table_idx(NOMINAL_TABLE_BASE + id);
     auto& n{*nominals_.emplace_back(arena_.make<nominal>(nominal{
         .owner       = &units_[u.index],

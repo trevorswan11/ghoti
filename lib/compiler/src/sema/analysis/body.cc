@@ -629,6 +629,7 @@ auto analyzer::type_of(const operand& op) -> sema::type& {
         [&](cast_ref) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
         [&](pack_ref) -> sema::type& { return builtin(sema::type_kind::VOID_); },
         [&](implicit_call) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
+        [&](implicit_unwrap) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); },
         [&](slice_literal) -> sema::type& { return builtin(sema::type_kind::UNDEFINED); });
 }
 

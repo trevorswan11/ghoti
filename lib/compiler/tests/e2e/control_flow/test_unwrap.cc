@@ -214,4 +214,26 @@ TEST_CASE("nominal `?` and `!` work on custom renamed-variant unions") {
     )") == 48);
 }
 
+TEST_CASE("`.name(args)?` calls the member of the payload type it is stored as") {
+    const std::string program{std::string{RESULT_PRELUDE} + R"(
+        const Point = struct {
+            x: i32,
+            pub const parse = fn(v: i32): Result(Point, i32) {
+                return if (v < 0) .{ .err = 7 }; else .{ .ok = .{ .x = v } };
+            };
+        };
+        const total = fn(v: i32): Result(i32, i32) {
+            let a: Point = .parse(v)?;
+            let b: Point = .parse(v + 1)!;
+            return .{ .ok = a.x + b.x };
+        };
+        pub const main = fn(): i32 {
+            let ok = match (total(3)) { .ok => |v| v, .err => |e| 100 + e };
+            let failed = match (total(-5)) { .ok => |v| v, .err => |e| 100 + e };
+            return ok * 10 + (failed - 100);
+        };
+    )"};
+    CHECK(helpers::compile_and_run(program) == (3 + 4) * 10 + 7);
+}
+
 } // namespace ghoti::tests

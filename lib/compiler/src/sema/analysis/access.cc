@@ -214,11 +214,9 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
 }
 
 auto analyzer::binding_view(ref r, sema::type& type) -> sema::type& {
+    // A slice's own type says whether its elements may be written, whatever binds it
     const auto kind{type.get_kind()};
-    if (kind != sema::type_kind::SLICE && kind != sema::type_kind::STRUCT &&
-        kind != sema::type_kind::UNION) {
-        return type;
-    }
+    if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION) { return type; }
 
     const auto inst{as_inst(r)};
     if (!inst) { return type; }

@@ -227,6 +227,12 @@ struct implicit_call {
     inst_id inst;
 };
 
+// `.name(args)?` or `!`, whose call is of the member of the payload type it is coerced to
+struct implicit_unwrap {
+    inst_id inst;
+    inst_id call;
+};
+
 // A module-level aggregate `const`, which runtime code reads through its GIR global
 struct global_const {
     std::string_view           symbol;
@@ -257,22 +263,23 @@ struct pack_ref {
 };
 
 // What analyzing an instruction yields
-using operand = stdx::variant<ip::index,      // a comptime value
-                              gir::value,     // a runtime value
-                              function_ref,   // a function
-                              generic_ref,    // a generic function
-                              place,          // an addressable place
-                              merge_ref,      // a pending merge of untyped branch values
-                              global_ref,     // a module-level `let mut`
-                              comptime_place, // a place in a comptime allocation
-                              slot_value,     // a value held in a slot
-                              anon_init,      // an untyped `.{ ... }` literal
-                              enum_literal,   // an untyped `.name` literal
-                              global_const,   // a module-level aggregate `const`
-                              module_ref,     // an imported module
-                              cast_ref,       // a cast waiting for its target type
-                              pack_ref,       // a pack parameter's values
-                              implicit_call,  // a `.name(args)` waiting for its type
-                              slice_literal>; // a `^.{ ... }` waiting for its slice type
+using operand = stdx::variant<ip::index,       // a comptime value
+                              gir::value,      // a runtime value
+                              function_ref,    // a function
+                              generic_ref,     // a generic function
+                              place,           // an addressable place
+                              merge_ref,       // a pending merge of untyped branch values
+                              global_ref,      // a module-level `let mut`
+                              comptime_place,  // a place in a comptime allocation
+                              slot_value,      // a value held in a slot
+                              anon_init,       // an untyped `.{ ... }` literal
+                              enum_literal,    // an untyped `.name` literal
+                              global_const,    // a module-level aggregate `const`
+                              module_ref,      // an imported module
+                              cast_ref,        // a cast waiting for its target type
+                              pack_ref,        // a pack parameter's values
+                              implicit_call,   // a `.name(args)` waiting for its type
+                              implicit_unwrap, // a `.name(args)?` waiting for its payload type
+                              slice_literal>;  // a `^.{ ... }` waiting for its slice type
 
 } // namespace ghoti::sema::analysis

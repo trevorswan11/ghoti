@@ -870,6 +870,12 @@ TEST_CASE("formatter round trip: raw identifiers") {
     round_trips(R"(const f = fn(@"fn": i32, @"i32": i32): i32 { return @"fn" + @"i32"; };)");
     round_trips(R"(const @"union" = i32;)");
     round_trips(R"(const s = extern struct { @"struct": i32, @"enum": u8 };)");
+    // A `pub` member's name is quoted too
+    round_trips(R"(const s = struct { pub @"type": type, pub @"fn": i32 = 0 };)");
+    round_trips(R"(const I = interface { pub const @"type" = fn(&self): i32; };)");
+    // `and` and `or` lex as operators, so they need the raw form as names too
+    round_trips(R"(const Op = enum { add, @"and", @"or" };)");
+    round_trips(R"(const x = @"and" + @"or";)");
     // A name needing no escaping must format bare, even when written raw in the source.
     CHECK(format_source(R"(const @"plain" = 0;)") == "const plain = 0;\n");
     // A keyword collision round-trips through the raw form.
