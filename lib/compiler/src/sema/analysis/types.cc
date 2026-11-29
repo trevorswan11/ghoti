@@ -262,7 +262,10 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
 auto analyzer::alignment_of(ref value_ref, const source& src) -> result<u32> {
     const auto value{TRY(resolve_value(value_ref, src))};
     const auto known{comptime_value(value)};
-    const auto number{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+    return checked_alignment(known ? int_of(comp_.constants().value_at(*known)) : stdx::none, src);
+}
+
+auto analyzer::checked_alignment(stdx::option<big_int> number, const source& src) -> result<u32> {
     const auto small{number ? number->to_i128() : stdx::none};
     if (!small || *small <= 0 || *small > (i128{1} << 29) || (*small & (*small - 1)) != 0) {
         return comp_.report(u_,

@@ -101,14 +101,16 @@ auto analyzer::type_info(sema::type&                                    type,
         };
         return info_union("int", TRY(info_struct("IntInfo", fields, src)), src);
     }};
-    const auto pointer_info{[&](std::string_view tag, sema::type& child) -> result<ip::index> {
-        const std::array fields{
-            info_field{"child", interned_type(child)},
-            info_field{"is_mut", info_bool(!type.is_constant())},
-            info_field{"is_volatile", info_bool(type.is_volatile())},
-        };
-        return info_union(tag, TRY(info_struct("PointerInfo", fields, src)), src);
-    }};
+    const auto pointer_info{
+        [&](std::string_view tag, sema::type& child, u32 alignment) -> result<ip::index> {
+            const std::array fields{
+                info_field{"child", interned_type(child)},
+                info_field{"is_mut", info_bool(!type.is_constant())},
+                info_field{"is_volatile", info_bool(type.is_volatile())},
+                info_field{"alignment", info_int(alignment, usize_type)},
+            };
+            return info_union(tag, TRY(info_struct("PointerInfo", fields, src)), src);
+        }};
 
     switch (type.get_kind()) {
     case sema::type_kind::INT:
@@ -132,10 +134,13 @@ auto analyzer::type_info(sema::type&                                    type,
     case sema::type_kind::NORETURN:       return info_union("noreturn", stdx::none, src);
     case sema::type_kind::OPAQUE:         return info_union("opaque", stdx::none, src);
     case sema::type_kind::TYPE:           return info_union("type", stdx::none, src);
-    case sema::type_kind::POINTER:
-        return pointer_info("pointer", type.get_data().as<sema::types::pointer>().underlying);
+    case sema::type_kind::POINTER:        {
+        const auto& pointer{type.get_data().as<sema::types::pointer>()};
+        return pointer_info("pointer", pointer.underlying, pointer.alignment);
+    }
     case sema::type_kind::REFERENCE:
-        return pointer_info("reference", type.get_data().as<sema::types::reference>().underlying);
+        return pointer_info(
+            "reference", type.get_data().as<sema::types::reference>().underlying, 0);
     case sema::type_kind::SLICE: {
         const auto&      slice{type.get_data().as<sema::types::slice>()};
         const std::array fields{
@@ -143,6 +148,7 @@ auto analyzer::type_info(sema::type&                                    type,
             info_field{"sentinel", info_bool(slice.null_terminated)},
             info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
+            info_field{"alignment", info_int(slice.alignment, usize_type)},
         };
         return info_union("slice", TRY(info_struct("SliceInfo", fields, src)), src);
     }
