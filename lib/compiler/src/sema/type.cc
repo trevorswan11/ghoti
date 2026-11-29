@@ -1030,6 +1030,10 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
             if (p_dest->underlying.get_kind() == type_kind::FUNCTION) {
                 return is_fn_assignable(p_src->underlying, p_dest->underlying);
             }
+            // Any data pointer forgets its pointee as `^opaque`, which a code pointer isn't (#507)
+            if (p_dest->underlying.get_kind() == type_kind::OPAQUE) {
+                return p_src->underlying.get_kind() != type_kind::FUNCTION;
+            }
             return is_same_unqualified(p_src->underlying, p_dest->underlying);
         }
         // &S to &T must be const correct

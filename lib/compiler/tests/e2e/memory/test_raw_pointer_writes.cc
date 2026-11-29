@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -122,6 +123,34 @@ TEST_CASE("A pointer binding indexed in separate loops is read where each loop r
             return sum;
         };
     )") == 28);
+}
+
+TEST_CASE("A typed pointer coerces to an opaque pointer within the mutability rules") {
+    // `^T` forgets its pointee as `^opaque`, and `^mut T` as either (#507)
+    CHECK(helpers::compile_and_run(R"(
+        const address = fn(p: ^opaque): usize { return @intFromPtr(p); };
+        const mutable_address = fn(p: ^mut opaque): usize { return @intFromPtr(p); };
+        const S = struct { a: u64, b: u8 };
+        pub const main = fn(): i32 {
+            let mut x: u32 = 5;
+            let mut s: S = .{ .a = 1, .b = 2 };
+            let same = address(^x) == mutable_address(^mut x) and address(^mut x) == address(^x);
+            let fields = address(^s) == address(^s.a);
+            let p: ^mut opaque = ^mut s;
+            return if (same and fields and @intFromPtr(p) == address(^s)) 0 else 1;
+        };
+    )") == 0);
+
+    // A `^T` can't lose its constness, and a code pointer isn't data
+    helpers::expect_compile_error(R"(
+        const mutable_address = fn(p: ^mut opaque): usize { return @intFromPtr(p); };
+        pub const main = fn(): i32 { let x: u32 = 5; return @intCast(i32, mutable_address(^x)); };
+    )");
+    helpers::expect_compile_error(R"(
+        const f = fn(): void {};
+        const address = fn(p: ^opaque): usize { return @intFromPtr(p); };
+        pub const main = fn(): i32 { return @intCast(i32, address(^f) & 1); };
+    )");
 }
 
 } // namespace ghoti::tests
