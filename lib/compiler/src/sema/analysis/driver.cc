@@ -15,7 +15,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
+#include <fmt/base.h>
 
+#include "compiler/ast/attributes.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
@@ -23,8 +25,11 @@
 #include "compiler/gir/verifier.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
-#include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/context.hh"

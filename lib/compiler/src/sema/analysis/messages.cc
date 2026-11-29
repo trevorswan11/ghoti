@@ -1,12 +1,12 @@
+#include "compiler/sema/analysis/messages.hh"
+
 #include <string>
 #include <string_view>
 
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
-#include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"

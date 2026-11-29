@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <compare>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -12,13 +15,17 @@
 
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/semantics.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "gsl/span"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"

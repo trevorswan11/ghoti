@@ -1,12 +1,14 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 #include <gsl/span>
+#include <gsl/util>
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -18,12 +20,14 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
-#include "compiler/gir/module.hh"
-#include "compiler/gir/segment.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
-#include "compiler/sema/analysis/messages.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
