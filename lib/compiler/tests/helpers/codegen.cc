@@ -49,6 +49,7 @@
 #include "ghoti/config.h"
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
+#include "support/env.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -60,6 +61,16 @@ auto harness_post_main(i32) -> void { ghoti::codegen::llvm_shutdown(); }
 }
 
 namespace ghoti::tests::helpers {
+
+namespace {
+
+// A test process keeps the compiler_rt it builds in a cache of its own, not the user's (#451)
+const struct isolated_cache {
+    tempdir dir{"ghoti_cache"};
+    isolated_cache() { set_env("GHOTI_CACHE_DIR", dir.path.string()); }
+} ISOLATED_CACHE;
+
+} // namespace
 
 auto ir_text(llvm::Module& mod) -> std::string { return codegen::llvm_lowering::to_ir_string(mod); }
 
