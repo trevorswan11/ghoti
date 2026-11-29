@@ -924,6 +924,9 @@ class analyzer {
         -> result<operand>;
     // Builds a folded aggregate constant into runtime storage
     [[nodiscard]] auto materialize(ip::index index, const source& src) -> result<gir::value>;
+    // An element of a folded aggregate as the value its `slot` holds
+    [[nodiscard]] auto materialized_element(ip::index element, sema::type& slot, const source& src)
+        -> result<gir::value>;
     [[nodiscard]] auto materialize_slice(const ip::aggregate_value& agg,
                                          sema::type&                type,
                                          const source&              src) -> result<gir::value>;

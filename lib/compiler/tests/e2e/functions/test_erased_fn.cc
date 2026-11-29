@@ -133,6 +133,30 @@ TEST_CASE("a module-scope erased `fn(...)` global is initialized from a function
     )") == 41 + 1);
 }
 
+TEST_CASE("A compile-time struct, array or union of functions keeps them callable at runtime") {
+    // Each field used to be stored as a bare code pointer, leaving its trampoline unset (#446)
+    CHECK(helpers::compile_and_run(R"(
+        const Proc = struct { scale: u8, poly: fn(x: i32): i32, finalize: fn(x: i32): i32 };
+        const Pick = union(enum) { one: fn(x: i32): i32, none: void };
+        const double = fn(x: i32): i32 { return x * 2; };
+        const negate = fn(x: i32): i32 { return -x; };
+        const proc: Proc = .{ .scale = 3, .poly = double, .finalize = negate };
+        const run = fn(comptime p: Proc, x: i32): i32 { return p.finalize(p.poly(x)) * p.scale; };
+        const all = fn(comptime ops: [2]fn(x: i32): i32, x: i32): i32 {
+            return ops[0](x) + ops[1](x);
+        };
+        const pick = fn(comptime p: Pick, x: i32): i32 {
+            return match (p) { .one => |f| f(x), .none => 0 };
+        };
+        pub const main = fn(): i32 {
+            if (run(proc, 5) != -30) { return 1; }
+            if (all(.{ double, negate }, 7) != 7) { return 2; }
+            if (pick(.{ .one = negate }, 9) != -9) { return 3; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("an erased `fn(...)` never flows back into a thin `extern fn(...)`") {
     helpers::expect_compile_error(R"(
         const inc = fn(n: i32): i32 { return n + 1; };

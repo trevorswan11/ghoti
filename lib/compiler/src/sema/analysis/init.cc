@@ -477,7 +477,9 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
             }()};
             const auto at{builder_.emit_get_element_ptr(
                 gir::value{slot, type}, {usize_constant(i)}, elem_type)};
-            builder_.emit_store(gir::value{at, elem_type}, TRY(as_runtime(*element, src)))
+            builder_
+                .emit_store(gir::value{at, elem_type},
+                            TRY(materialized_element(*element, elem_type, src)))
                 .is_initializer = true;
         }
 
@@ -519,7 +521,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
                     gir::value{slot, type}, {usize_constant(UNION_PAYLOAD_FIELD)}, field_type)};
                 builder_
                     .emit_store(gir::value{payload_at, field_type},
-                                TRY(as_runtime(un->payload.front(), src)))
+                                TRY(materialized_element(un->payload.front(), field_type, src)))
                     .is_initializer = true;
             }
         }
@@ -528,6 +530,18 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
     }
 
     return constant(index, type);
+}
+
+auto analyzer::materialized_element(ip::index element, sema::type& slot, const source& src)
+    -> result<gir::value> {
+    auto value{TRY(as_runtime(element, src))};
+
+    // A function item in an erased `fn` slot is its code behind the trampoline
+    const auto erased{sema::fat_callable_fn(slot)};
+    const auto thin{value.type ? value.type->get_data().as_opt<sema::types::function>()
+                               : stdx::none};
+    if (!erased || !thin || thin->erased) { return value; }
+    return gir::value{builder_.emit_make_callable(std::move(value), stdx::none, slot), slot};
 }
 
 auto analyzer::materialize_slice(const ip::aggregate_value& agg,
@@ -550,8 +564,8 @@ auto analyzer::materialize_slice(const ip::aggregate_value& agg,
             builder_.emit_get_element_ptr(gir::value{slot, backing}, {usize_constant(i)}, elem)};
         const auto element{
             agg.elements[i].value_or(comp_.constants().intern(ip::undefined_value{}, elem))};
-        builder_.emit_store(gir::value{at, elem}, TRY(as_runtime(element, src))).is_initializer =
-            true;
+        builder_.emit_store(gir::value{at, elem}, TRY(materialized_element(element, elem, src)))
+            .is_initializer = true;
     }
 
     if (slice.null_terminated) {
