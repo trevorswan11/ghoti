@@ -455,8 +455,7 @@ class generator {
     std::vector<std::pair<std::string_view, source_location>> initializing_;
     // Each named test block's location, which a second test of the name points back at
     ankerl::unordered_dense::map<std::string, source_location> test_names_;
-    // The declarations whose values are being lowered, outermost first, which qualify the
-    // name of a test declared in an aggregate
+    // The declarations whose values are being lowered to qualify test names
     std::vector<std::string_view> decl_path_;
     bool                          statement_arms_{
         false};                // the next `if` or `match` is a statement, whose arms have no value

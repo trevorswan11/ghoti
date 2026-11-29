@@ -112,7 +112,6 @@ TEST_CASE("document_store finds references in a file that imports the queried de
 }
 
 TEST_CASE("document_store resolves a test's subject to the declaration it names") {
-    // Go to definition on `free` and on `S.get` in `test` headers (#503)
     lsp::document_store         store{std::cerr};
     const std::filesystem::path path{"test_ds_test_subject.gh"};
     CHECK(!store

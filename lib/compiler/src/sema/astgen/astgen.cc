@@ -371,7 +371,7 @@ auto generator::test_name(const ast::test_stmt& test) -> stdx::option<std::strin
         [&](ast::string_handle d) { return std::string{ast_.get_as<ast::string_expr>(d).value}; })};
     if (!test.subject && decl_path_.empty()) { return description; }
 
-    // `Allocator.free` as written, its names outermost first
+    // Qualified as written, its names outermost first
     std::vector<std::string_view> path;
     if (test.subject) {
         ast::expr_handle at{*test.subject};
@@ -421,8 +421,7 @@ auto generator::lower_test(decl_id id, const ast::test_stmt& test) -> void {
     std::vector<inst_id> instructions;
     {
         const body_guard guard{*this, instructions};
-        // The subject is only named, so it lowers as `@TypeOf`'s operand does: an unknown
-        // name is an error, and the LSP finds its declaration
+        // The subject is only named, so it lowers as `@TypeOf`'s operand does
         if (test.subject) {
             std::vector<inst_id> operand;
             {

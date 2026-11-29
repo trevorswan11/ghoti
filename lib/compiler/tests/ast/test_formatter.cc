@@ -1115,7 +1115,6 @@ TEST_CASE("formatter round trip: control flow") {
     round_trips("match comptime (n) { 1, 2 => |v| v, _ => 0 };");
     round_trips("a: { continue :a; };");
     round_trips(R"(test "dump" { import other; @expect(a == true); })");
-    // A test may name what it tests, and sit among an aggregate's members (#502, #503)
     round_trips(R"(test Allocator.free "releases the terminator" { @expect(true); })");
     round_trips(R"(test free { @expect(true); })");
     round_trips(R"(const S = struct {

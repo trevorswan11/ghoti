@@ -31,7 +31,6 @@ TEST_CASE("Illegal test location") {
 }
 
 TEST_CASE("A test's subject must name something") {
-    // `test free` resolves `free` like any use, so a misspelled subject is caught (#503)
     helpers::expect_diagnostics("const free = fn(): void {}; test fre \"releases\" { }",
                                 sema::diagnostic{"Use of undeclared identifier 'fre'",
                                                  sema::error::UNDECLARED_IDENTIFIER,
@@ -39,7 +38,6 @@ TEST_CASE("A test's subject must name something") {
 }
 
 TEST_CASE("A test in an aggregate inside a function is rejected") {
-    // A type constructor's struct would run the test once per instance, so it must move out
     helpers::expect_diagnostics(
         "const Box = fn(comptime T: type): type { return struct { v: T, test { } }; };",
         sema::diagnostic{"A `test` can't be declared in an aggregate inside a function or test, "
