@@ -218,8 +218,7 @@ auto analyzer::ranged_arithmetic(const binary_info& info,
         out = a < b ? value_range{.lo = a, .hi = b} : value_range{.lo = b, .hi = a};
     }
 
-    // Computed in the counter's type, or in `isize` once a value goes negative, which must hold
-    // every value so nothing can overflow
+    // Computed in the counter's type
     const auto holds{[&](const value_range& r, const sema::type& t) {
         return sema::comptime_int_fits(r.lo, t, comp_.ptr_bits()) &&
                sema::comptime_int_fits(r.hi, t, comp_.ptr_bits());
@@ -394,7 +393,7 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
         rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
 
-    // `i * 8` still converts to any integer that holds every value it takes (#504)
+    // See issue #504 for motivation
     if (const auto ranged{TRY(ranged_arithmetic(info, lhs, rhs, src))}) { return *ranged; }
 
     auto& lhs_type{type_of(lhs)};

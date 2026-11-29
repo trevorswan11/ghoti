@@ -100,8 +100,8 @@ TEST_CASE("a range over untyped bounds counts in `usize` and converts where ever
 }
 
 TEST_CASE("arithmetic of a range counter and an untyped constant keeps a range that converts") {
-    // `i * 8` over `0..8` takes 0 through 56, which a `u64` or `u8` holds (#504)
-    CHECK(helpers::compile_and_run(R"(
+    SECTION("`i * 8` over `0..8` takes 0 through 56, which a `u64` or `u8` holds") {
+        CHECK(helpers::compile_and_run(R"(
         const take8 = fn(x: u8): i32 { return @as(i32, x); };
         pub const main = fn(): i32 {
             let bytes: [8]u8 = .{ 1, 0, 0, 0, 0, 0, 0, 0 };
@@ -113,9 +113,10 @@ TEST_CASE("arithmetic of a range counter and an untyped constant keeps a range t
             return @intCast(i32, word) + s;
         };
     )") == 1 + (1 + 3 + 5 + 7) + (10 + 9 + 8 + 7) + (-4 - 1 + 2));
+    }
 
-    // A result past the target keeps the counter's type, so it needs a cast there
-    helpers::expect_compile_error(R"(
+    SECTION("A result past the target keeps the counter's type, so it needs a cast there") {
+        helpers::expect_compile_error(R"(
         const take8 = fn(x: u8): i32 { return @as(i32, x); };
         pub const main = fn(): i32 {
             let mut s: i32 = 0;
@@ -123,8 +124,10 @@ TEST_CASE("arithmetic of a range counter and an untyped constant keeps a range t
             return s;
         };
     )");
-    // A counter of a runtime bound has no range to keep
-    helpers::expect_compile_error(R"(
+    }
+
+    SECTION("A counter of a runtime bound has no range to keep") {
+        helpers::expect_compile_error(R"(
         const take8 = fn(x: u8): i32 { return @as(i32, x); };
         pub const main = fn(): i32 {
             let mut n: usize = 4;
@@ -133,6 +136,7 @@ TEST_CASE("arithmetic of a range counter and an untyped constant keeps a range t
             return s;
         };
     )");
+    }
 }
 
 TEST_CASE("a range counter sized by a `comptime` bound converts per instantiation") {

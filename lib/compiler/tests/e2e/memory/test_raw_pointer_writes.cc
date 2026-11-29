@@ -5,10 +5,6 @@
 
 namespace ghoti::tests {
 
-// `arr.ptr` and `arr[lo..hi]` on a `[N]mut T` yield writable `^mut T` / `[]mut T`, so raw
-// buffers can be written through `p[i] = v` and subslice element assignment. The array *binding*
-// being `let` only prevents reseating it, not element writes.
-
 TEST_CASE("`.ptr` on a `[N]mut T` yields a writable `^mut T`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
@@ -126,8 +122,8 @@ TEST_CASE("A pointer binding indexed in separate loops is read where each loop r
 }
 
 TEST_CASE("A typed pointer coerces to an opaque pointer within the mutability rules") {
-    // `^T` forgets its pointee as `^opaque`, and `^mut T` as either (#507)
-    CHECK(helpers::compile_and_run(R"(
+    SECTION("`^T` forgets its pointee as `^opaque`, and `^mut T` as either") {
+        CHECK(helpers::compile_and_run(R"(
         const address = fn(p: ^opaque): usize { return @intFromPtr(p); };
         const mutable_address = fn(p: ^mut opaque): usize { return @intFromPtr(p); };
         const S = struct { a: u64, b: u8 };
@@ -140,17 +136,19 @@ TEST_CASE("A typed pointer coerces to an opaque pointer within the mutability ru
             return if (same and fields and @intFromPtr(p) == address(^s)) 0 else 1;
         };
     )") == 0);
+    }
 
-    // A `^T` can't lose its constness, and a code pointer isn't data
-    helpers::expect_compile_error(R"(
+    SECTION("A `^T` can't lose its constness, and a code pointer isn't data") {
+        helpers::expect_compile_error(R"(
         const mutable_address = fn(p: ^mut opaque): usize { return @intFromPtr(p); };
         pub const main = fn(): i32 { let x: u32 = 5; return @intCast(i32, mutable_address(^x)); };
     )");
-    helpers::expect_compile_error(R"(
+        helpers::expect_compile_error(R"(
         const f = fn(): void {};
         const address = fn(p: ^opaque): usize { return @intFromPtr(p); };
         pub const main = fn(): i32 { return @intCast(i32, address(^f) & 1); };
     )");
+    }
 }
 
 } // namespace ghoti::tests
