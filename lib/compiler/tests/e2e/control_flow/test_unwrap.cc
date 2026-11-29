@@ -215,7 +215,6 @@ TEST_CASE("nominal `?` and `!` work on custom renamed-variant unions") {
 }
 
 TEST_CASE("`.name(args)?` calls the member of the payload type it is stored as") {
-    // `examples/errors.gh` opens a file as `let mut file: File = .open(...)?`
     const std::string program{std::string{RESULT_PRELUDE} + R"(
         const Point = struct {
             x: i32,
