@@ -6,6 +6,12 @@ pub const AllocError = enum : u8 {
 
 const Alignment = std.mem.Alignment;
 
+/// The address handed out for zero-byte allocations: aligned for `T`, never
+/// null, and never dereferenced. These never reach an implementation.
+const dangling = fn(comptime T: type): ^mut T {
+    return @ptrFromInt(^mut T, Alignment.of(T).backward(std.math.max_int(usize)));
+};
+
 pub const AllocatorVTable = interface {
     /// Return a pointer to `len` bytes with specified `alignment`, or return
     /// `none` indicating the allocation failed.
@@ -80,6 +86,9 @@ pub const AllocatorVTable = interface {
 // rather than `@TypeOf(mem[0])`: Sema currently drops calls whose return
 // type indexes a runtime parameter, so every use of the result is lost.
 
+/// The standard memory allocation interface.
+///
+/// Frees instead of resizing to zero.
 pub const Allocator = struct {
     pub vtable: ^dyn AllocatorVTable,
 
@@ -141,6 +150,9 @@ pub const Allocator = struct {
         comptime T: type,
         ret_addr: usize,
     ): std.Result(^mut T, AllocError) {
+        if comptime (@sizeOf(T) == 0) {
+            return .of(dangling(T));
+        }
         return match (self.raw_alloc(@sizeOf(T), .of(T), ret_addr)) {
             .some => |raw| .of(@ptrCast(^mut T, raw)),
             .none => .fail(.out_of_memory),
@@ -151,6 +163,7 @@ pub const Allocator = struct {
     /// have the same address and alignment property.
     pub const destroy = fn(self, ptr: ^mut auto): void {
         const T = @TypeOf(*ptr);
+        if comptime (@sizeOf(T) == 0) return;
         let raw = @sliceFromPtr(@ptrCast(^mut u8, ptr), @sizeOf(T));
         return self.raw_free(raw, .of(T), @returnAddress());
     };
@@ -163,6 +176,10 @@ pub const Allocator = struct {
     /// call `free` when done.
     ///
     /// For allocating a single item, see `create`.
+    ///
+    /// A request for zero bytes (`len == 0`, or a zero-sized `T`) succeeds
+    /// without calling the implementation. The slice points at an aligned
+    /// address that must not be dereferenced.
     pub const alloc = fn(self, comptime T: type, len: usize): std.Result([]mut T, AllocError) {
         return self.alloc_with_ret_addr(T, len, @returnAddress());
     };
@@ -178,6 +195,9 @@ pub const Allocator = struct {
         let mut size: usize = undefined;
         if (@mulWithOverflow(@sizeOf(T), len, ^mut size)) {
             return .fail(.out_of_memory);
+        }
+        if (size == 0uz) {
+            return .of(@sliceFromPtr(dangling(T), len));
         }
         return match (self.raw_alloc(size, .of(T), ret_addr)) {
             .some => |raw| .of(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
@@ -210,6 +230,7 @@ pub const Allocator = struct {
         let mut size: usize = undefined;
         let overflowed = @mulWithOverflow(@sizeOf(T), len, ^mut size);
         @assert(!overflowed, "Attempt to free overflowed allocation");
+        if (size == 0uz) return; // zero-sized elements were never allocated
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), size);
         return self.raw_free(raw, .of(T), ret_addr);
     };
@@ -405,5 +426,45 @@ pub const Allocator = struct {
             state.allocated_bytes == state.freed_bytes,
             "empty dupeZ still owns its terminator",
         );
+    }
+
+    test "Allocator: zero-byte requests never reach the implementation" {
+        // Every request that reaches this allocator fails, so success here
+        // means `Allocator` answered it without the vtable.
+        let mut state: FailingAllocator(
+            .{ .fail_index = .of(0uz) }
+        ) = .init(std.heap.page_allocator);
+        let a = state.allocator();
+        const Empty = struct {};
+
+        let none = a.alloc(u64, 0uz)!;
+        @expect(none.len == 0uz);
+        @expect(Alignment.of(u64).check(@intFromPtr(none.ptr)));
+        @expect(@intFromPtr(none.ptr) != 0uz);
+        a.free(none);
+
+        let zsts = a.alloc(Empty, 5uz)!;
+        @expect(zsts.len == 5uz);
+        a.free(zsts);
+
+        let e = a.create(Empty)!;
+        a.destroy(e);
+
+        let empty: []u8 = "";
+        let d = a.dupe(u8, empty)!;
+        @expect(d.len == 0uz);
+        a.free(d);
+
+        // TODO(tcs) #505: Not `d`: a `[]mut u8` here would instantiate `Result([]mut u8, _)`,
+        // which Sema currently conflates with `Result([]u8, _)` from elsewhere.
+        let r = a.realloc(none, 0uz)!;
+        @expect(r.len == 0uz);
+
+        @expect(!state.has_induced_failure, "nothing reached the implementation");
+        @expect(state.allocations == 0uz and state.deallocations == 0uz);
+
+        // A real request still does.
+        @expect(a.alloc(u8, 1uz) == .err);
+        @expect(state.has_induced_failure);
     }
 }
