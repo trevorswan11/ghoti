@@ -144,7 +144,11 @@ namespace {
         if (!held) { return stdx::none; }
         const auto elem{match_auto(ctx, leaf, *held)};
         if (!elem) { return stdx::none; }
-        return ctx.get_slice(mut, slice->null_terminated, *elem);
+
+        // The pattern takes the argument's sentinel too, so `[]mut auto` keeps a `[:0]mut u8`'s
+        const bool given_sentinel{given_slice ? given_slice->null_terminated
+                                              : array->null_terminated};
+        return ctx.get_slice(mut, slice->null_terminated || given_sentinel, *elem);
     }
 
     const auto given_leaf{element_of(given)};
@@ -155,8 +159,11 @@ namespace {
     return ctx.get_reference(mut, *inner);
 }
 
-[[nodiscard]] auto mut_prefix(const sema::type& underlying) -> std::string_view {
-    return underlying.is_constant() ? "" : "mut_";
+// A view's own qualifiers, which its key holds rather than its element's
+[[nodiscard]] auto mut_prefix(const sema::type& view) -> std::string_view {
+    if (view.is_poly()) { return "polymut_"; }
+    if (view.is_volatile()) { return view.is_constant() ? "vol_" : "mut_vol_"; }
+    return view.is_constant() ? "" : "mut_";
 }
 
 // The `impl` bounds a function record lists, read from where its attributes end
@@ -338,7 +345,7 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
         return fmt::format("array{}{}_{}{}",
                            arr.len,
                            arr.null_terminated ? "z" : "",
-                           mut_prefix(arr.underlying),
+                           mut_prefix(t),
                            mangle_type(arr.underlying));
     }
     case sema::type_kind::VECTOR: {
@@ -349,16 +356,16 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
         const auto& sl{data.as<sema::types::slice>()};
         return fmt::format("slice{}_{}{}",
                            sl.null_terminated ? "z" : "",
-                           mut_prefix(sl.underlying),
+                           mut_prefix(t),
                            mangle_type(sl.underlying));
     }
     case sema::type_kind::POINTER: {
         const auto& p{data.as<sema::types::pointer>()};
-        return fmt::format("ptr_{}{}", mut_prefix(p.underlying), mangle_type(p.underlying));
+        return fmt::format("ptr_{}{}", mut_prefix(t), mangle_type(p.underlying));
     }
     case sema::type_kind::REFERENCE: {
         const auto& r{data.as<sema::types::reference>()};
-        return fmt::format("ref_{}{}", mut_prefix(r.underlying), mangle_type(r.underlying));
+        return fmt::format("ref_{}{}", mut_prefix(t), mangle_type(r.underlying));
     }
     default: return std::string{sema::type_kind_display_name(t)};
     }
@@ -1126,6 +1133,7 @@ auto analyzer::prepare(inst_id inst) -> result<void> {
 auto analyzer::value_of(ref r, const source& src) -> result<operand> { return resolve(r, src); }
 
 auto analyzer::bind(inst_id param, operand value) -> void {
+    binds_runtime_ = binds_runtime_ || value.is<gir::value>();
     values_.insert_or_assign(param, std::move(value));
 }
 
