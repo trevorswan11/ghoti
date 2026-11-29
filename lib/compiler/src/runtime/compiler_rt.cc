@@ -82,8 +82,7 @@ struct archive_memo {
                        root.string());
 }
 
-// Where built builtins are kept across builds: `GHOTI_CACHE_DIR`, else the platform's per-user
-// cache, none when neither is known
+// Where built builtins are kept across builds
 [[nodiscard]] auto cache_root() -> stdx::option<std::filesystem::path> {
     if (const auto set{get_env_path("GHOTI_CACHE_DIR")}) { return *set; }
 #if defined(_WIN32)
@@ -105,6 +104,7 @@ class digest {
             state_ ^= static_cast<u8>(c);
             state_ *= 0x100000001b3ULL;
         }
+
         // A separator, so `ab` + `c` and `a` + `bc` differ
         state_ ^= 0xffU;
         state_ *= 0x100000001b3ULL;
@@ -133,7 +133,6 @@ auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
     }
 }
 
-// A cached archive's name: the compiler that built it, its setup, and every source it reads
 [[nodiscard]] auto cached_name(const std::string& key, const std::filesystem::path& root)
     -> std::string {
     digest d;
@@ -148,8 +147,6 @@ auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
     return fmt::format("compiler_rt-{:016x}.a", d.value());
 }
 
-// Keeps `built` where `cached` names it, through a name of its own so a reader never sees a
-// partial archive; a cache that can't be written is only slower
 auto store_cached(const std::filesystem::path& built, const std::filesystem::path& cached) -> void {
     std::error_code ec;
     std::filesystem::create_directories(cached.parent_path(), ec);
@@ -415,7 +412,7 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
         return it->second.archive;
     }
 
-    // An archive an earlier run built from the same sources is reused as is (#451)
+    // An archive an earlier run built from the same sources is reused as is
     archive_entry entry;
     const auto    cached{cache_root().transform([&](const std::filesystem::path& dir) {
         return dir / "compiler_rt" / cached_name(key, *root);

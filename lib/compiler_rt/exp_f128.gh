@@ -152,18 +152,16 @@ const exp_finalize = fn(pr: f128, j: usize, m: i32): f128 {
     return math.ldexp(x, m);
 };
 
-/// What `proc1` computes `exp` or `exp2` with: `x` is split into a multiple of `1 / inv_log_size`
-/// and a remainder `r_hi + r_lo` the polynomial takes
+/// What `proc1` computes `exp` or `exp2` with:
+/// - `x` is split into a multiple of `1 / inv_log_size`
+/// - A remainder `r_hi + r_lo` the polynomial takes
 const Proc1 = struct {
     pub inv_log_size: f128,
     pub log_size_hi: f128,
     pub neg_log_size_lo: f128,
-    /// `exp2`'s polynomial in place of `exp`'s. A flag, not a function, since a function in a
-    /// compile-time struct needs fixups the macOS linker doesn't apply (#446)
-    pub base2: bool,
+    pub base2: bool, // TODO(tcs) #446: Pass function here directly
 };
 
-// TODO(tcs) #446: Switch to mirroring Zig
 const proc1 = fn(comptime p: Proc1, x: f128): f128 {
     let n = math.round(x * p.inv_log_size);
     let ni: i32 = @intFromFloat(n);
