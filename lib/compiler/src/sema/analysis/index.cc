@@ -1,3 +1,6 @@
+#include <concepts>
+
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -22,6 +25,18 @@ namespace {
 // `through_call` also takes a method call's member, which names what the call reaches
 [[nodiscard]] auto named_identifier(const mod::module_t& m, const source& src, bool through_call)
     -> stdx::option<ast::node_id> {
+    // A source from another module's AST is a compiler bug, and names nothing here
+    const auto sizes{m.ast.get_pool_sizes()};
+    const bool in_module{src.visit([&](auto id) {
+        if constexpr (std::same_as<decltype(id), ast::node_id>) {
+            return id.get_index() < sizes.nodes_size;
+        } else {
+            return id.get_index() < sizes.types_size;
+        }
+    })};
+    ASSERT(in_module, "an indexed source belongs to the module being indexed");
+    if (!in_module) { return stdx::none; }
+
     // A type written `m.T` names its member
     if (const auto type{src.as_opt<ast::explicit_type_id>()}) {
         const auto dot{m.ast.get_as_opt<ast::dot_expr>(*type)};
@@ -39,6 +54,9 @@ namespace {
     }
     if (const auto dot{m.ast.get_as_opt<ast::dot_expr>(*node)}) {
         return ast::node_id{dot->member};
+    }
+    if (const auto implicit{m.ast.get_as_opt<ast::implicit_access_expr>(*node)}) {
+        return ast::node_id{implicit->member};
     }
     if (const auto import{m.ast.get_as_opt<ast::import_stmt>(*node)}) {
         return import->get_name(m.ast).transform(

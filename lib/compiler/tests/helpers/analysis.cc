@@ -87,9 +87,16 @@ auto analyze_files(mod::source_loader&          loader,
         REQUIRE(sema::astgen::lower_start({.cfg = cfg, .modules = *run->modules}, run->lowered));
     }
     for (const auto& item : run->lowered) { REQUIRE(item.result.diagnostics.empty()); }
-    run->out.emplace(sema::analyze(ctx,
-                                   {.root = root->get(), .modules = run->lowered},
-                                   {.check_all = settings.check_all, .index = settings.index}));
+    sema::analyze_options opts{.check_all = settings.check_all,
+                               .index     = settings.index,
+                               .test_all  = settings.test_all,
+                               .cancel    = settings.cancel};
+    for (const auto& path : settings.checked_before) {
+        const auto checked{run->modules->find_file_module(path)};
+        REQUIRE(checked);
+        opts.checked_before.insert(checked.raw());
+    }
+    run->out.emplace(sema::analyze(ctx, {.root = root->get(), .modules = run->lowered}, opts));
     if (settings.index) {
         for (auto& item : run->lowered) { sema::astgen::index_names(item); }
     }

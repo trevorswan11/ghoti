@@ -49,7 +49,7 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
     for (const auto& root : inputs.roots) {
         if (cancelled()) { return stdx::none; }
         // A root whose file is gone (deleted, or its drive unmounted) is kept for when it returns
-        if (auto res{session.analyze(root)};
+        if (auto res{session.analyze(root, cancel)};
             !res && res.error().get_error() != mod::error::PATH_DOES_NOT_EXIST) {
             fmt::println(error_stream,
                          "lsp: failed to reanalyze known root '{}': {}",

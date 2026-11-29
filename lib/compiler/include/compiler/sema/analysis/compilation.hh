@@ -272,6 +272,13 @@ class compilation {
     [[nodiscard]] auto unsupported(const unit& u, const source& src, std::string what)
         -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
+    // Whether `analyze_options::cancel` was set, which stops the analysis at its next declaration
+    [[nodiscard]] auto cancelled() noexcept -> bool {
+        if (!cancelled_ && opts_.cancel) {
+            cancelled_ = opts_.cancel->load(std::memory_order_relaxed);
+        }
+        return cancelled_;
+    }
     // Whether `u` is the program's root module, whose own items are kept whatever reaches them
     [[nodiscard]] auto is_root(const unit& u) const noexcept -> bool;
     auto note_root_global(std::string name) -> void { root_globals_.emplace(std::move(name)); }
@@ -517,6 +524,7 @@ class compilation {
     sema::diagnostics                                                   warnings_;
     ankerl::unordered_dense::set<std::string>                           root_globals_;
     stdx::option<sema::unsupported>                                     stopped_at_;
+    bool                                                                cancelled_{false};
     u32                                                                 ptr_bits_;
     std::vector<comptime_alloc>                                         allocs_;
     std::vector<comptime_frame>                                         calls_;

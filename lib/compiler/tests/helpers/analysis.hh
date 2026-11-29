@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -35,6 +36,12 @@ struct analysis_settings {
     bool index{false};
     // Every declaration is analyzed, not only what the program's roots reach
     bool check_all{true};
+    // A test build analyzes the tests of every module it checks in full, as the editor does
+    bool test_all{false};
+    // Modules an earlier analysis checked, analyzed only where something reaches them
+    std::vector<std::filesystem::path> checked_before{};
+    // Stops the analysis at its next declaration once set
+    stdx::option<const std::atomic<bool>&> cancel{};
 };
 
 using library_list = gsl::span<const std::pair<std::string, std::filesystem::path>>;

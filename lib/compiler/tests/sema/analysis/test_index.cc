@@ -6,6 +6,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -106,6 +107,27 @@ TEST_CASE("The LSP index resolves fields and module members to their declaration
     const auto declaration{m.get_identifier_declaration(identifier(m, "get"))};
     REQUIRE(declaration);
     CHECK(&*declaration->owner == &lib);
+}
+
+TEST_CASE("A field default from another module is indexed in the module that declares it") {
+    std::string root{"import \"dep.gh\" as dep;\n"};
+    for (usize i{0}; i < 64; ++i) { root += fmt::format("const pad_{0} = {0} + {0};\n", i); }
+    root += "pub const f = fn(): i32 { const o: dep.Outer = .{}; return o.inner.n; };\n";
+
+    mod::memory_loader loader;
+    loader.add("main.gh", root);
+    loader.add("dep.gh", R"(
+        pub const Inner = struct { pub n: i32, pub const empty: Inner = .{ .n = 0 }; };
+        pub const Outer = struct { pub inner: Inner = .empty };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& dep{*run->modules->find_file_module("dep.gh")};
+
+    // The default's `.empty` names the declaration `empty`, in the module that writes it
+    const auto definition{dep.get_identifier_definition(identifier(dep, "empty", 1))};
+    REQUIRE(definition);
+    CHECK(definition->path == dep.path);
+    CHECK(definition->span.start == dep.ast.location_of(identifier(dep, "empty")));
 }
 
 } // namespace ghoti::tests

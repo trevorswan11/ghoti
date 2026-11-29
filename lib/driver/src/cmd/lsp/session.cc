@@ -43,18 +43,22 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     }
 }
 
-auto analysis_session::analyze(const std::filesystem::path& entry_path)
+auto analysis_session::analyze(const std::filesystem::path&           entry_path,
+                               stdx::option<const std::atomic<bool>&> cancel)
     -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic> {
     PROFILE_FUNCTION();
     // A poisoned/errored module is still returned so its diagnostics can be reported
     const auto root{TRY(manager_.try_get_file_module(entry_path))};
     // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
     if (root->is_errored()) { root->state = mod::module_state::PARSED; }
-    run_sema(*root);
+    // Another root reached this one and analyzed all of it, its tests included
+    if (checked_.contains(root.get())) { return root; }
+    run_sema(*root, cancel);
     return root;
 }
 
-auto analysis_session::run_sema(mod::module_t& root) -> void {
+auto analysis_session::run_sema(mod::module_t& root, stdx::option<const std::atomic<bool>&> cancel)
+    -> void {
     PROFILE_FUNCTION();
     const auto cfg{sema::cfg_context::from(ctx_)};
     auto       lowered{
@@ -71,8 +75,15 @@ auto analysis_session::run_sema(mod::module_t& root) -> void {
         for (auto& item : lowered) { sema::astgen::index_names(item); }
     })};
 
-    auto       out{sema::analyze(
-        ctx_, {.root = &root, .modules = lowered}, {.check_all = true, .index = true})};
+    auto out{sema::analyze(ctx_,
+                           {.root = &root, .modules = lowered},
+                           {.check_all      = true,
+                            .index          = true,
+                            .test_all       = true,
+                            .checked_before = checked_,
+                            .cancel         = cancel})};
+    if (out.cancelled) { return; }
+    for (const auto& item : lowered) { checked_.insert(item.source.get()); }
     const auto owner_of{[&](const auto& d) -> mod::module_t& {
         return d.origin()
             .and_then([&](const mod::module_t& m) { return manager_.find_file_module(m.path); })
