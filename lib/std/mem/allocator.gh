@@ -82,10 +82,6 @@ pub const AllocatorVTable = interface {
     ): void;
 };
 
-// TODO(tcs) #497: Return types spell the element type as `std.meta.Elem(@TypeOf(mem))`
-// rather than `@TypeOf(mem[0])`: Sema currently drops calls whose return
-// type indexes a runtime parameter, so every use of the result is lost.
-
 /// The standard memory allocation interface.
 ///
 /// Frees instead of resizing to zero.
@@ -208,7 +204,7 @@ pub const Allocator = struct {
     /// Free an array allocated with `alloc`.
     /// If memory has length 0, free is a no-op.
     /// To free a single item, see `destroy`.
-    pub const free = fn(self, mem: auto): void {
+    pub const free = fn(self, mem: []mut auto): void {
         return self.free_with_ret_addr(mem, @returnAddress());
     };
 
@@ -216,13 +212,8 @@ pub const Allocator = struct {
     ///
     /// A sentinel-terminated slice (from `dupeZ`) frees its terminator too, so
     /// the implementation sees the same length that was allocated.
-    pub const free_with_ret_addr = fn(self, mem: auto, ret_addr: usize): void {
-        // TODO(tcs) #498: Takes `auto` rather than `[]mut auto` because binding to a `[]mut auto`
-        // pattern drops the sentinel from the parameter's type.
+    pub const free_with_ret_addr = fn(self, mem: []mut auto, ret_addr: usize): void {
         const info = @typeInfo(@TypeOf(mem));
-        if comptime (info != .slice or !info.slice.is_mut) {
-            @compileError("Allocator.free expects a mutable slice");
-        }
         const T = info.slice.child;
         const sentinel_len: usize = if comptime (info.slice.sentinel) 1uz else 0uz;
         let len = mem.len + sentinel_len;
@@ -253,7 +244,7 @@ pub const Allocator = struct {
         if (mem.len == 0uz) {
             return false;
         }
-        const T = std.meta.Elem(@TypeOf(mem));
+        const T = @TypeOf(mem[0]);
         if comptime (@sizeOf(T) == 0) {
             return true;
         }
@@ -278,9 +269,7 @@ pub const Allocator = struct {
     /// In such case, it is more efficient for the caller to perform the copy.
     ///
     /// `new_len` may be 0, in which case the allocation is freed.
-    pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option(
-        []mut std.meta.Elem(@TypeOf(mem))
-    ) {
+    pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option([]mut @TypeOf(mem[0])) {
         return self.remap_with_ret_addr(mem, new_len, @returnAddress());
     };
 
@@ -290,8 +279,8 @@ pub const Allocator = struct {
         mem: []mut auto,
         new_len: usize,
         ret_addr: usize,
-    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
-        const T = std.meta.Elem(@TypeOf(mem));
+    ): std.Option([]mut @TypeOf(mem[0])) {
+        const T = @TypeOf(mem[0]);
         if (new_len == 0uz) {
             self.free_with_ret_addr(mem, ret_addr);
             return .of(@sliceFromPtr(mem.ptr, 0uz));
@@ -323,7 +312,7 @@ pub const Allocator = struct {
     ///
     /// This function only fails on out-of-memory conditions.
     pub const realloc = fn(self, mem: []mut auto, new_len: usize): std.Result(
-        []mut std.meta.Elem(@TypeOf(mem)),
+        []mut @TypeOf(mem[0]),
         AllocError
     ) {
         return self.realloc_with_ret_addr(mem, new_len, @returnAddress());
@@ -336,8 +325,8 @@ pub const Allocator = struct {
         mem: []mut auto,
         new_len: usize,
         ret_addr: usize,
-    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
-        const T = std.meta.Elem(@TypeOf(mem));
+    ): std.Result([]mut @TypeOf(mem[0]), AllocError) {
+        const T = @TypeOf(mem[0]);
         if (mem.len == 0uz) {
             return self.alloc_with_ret_addr(T, new_len, ret_addr);
         }
@@ -455,9 +444,7 @@ pub const Allocator = struct {
         @expect(d.len == 0uz);
         a.free(d);
 
-        // TODO(tcs) #505: Not `d`: a `[]mut u8` here would instantiate `Result([]mut u8, _)`,
-        // which Sema currently conflates with `Result([]u8, _)` from elsewhere.
-        let r = a.realloc(none, 0uz)!;
+        let r = a.realloc(d, 0uz)!;
         @expect(r.len == 0uz);
 
         @expect(!state.has_induced_failure, "nothing reached the implementation");
