@@ -58,7 +58,61 @@ auto analyzer::builtin_bit_count(syntax::builtin_t    which,
     const auto given{TRY(resolve_value(args.front(), src))};
     const auto arg{TRY(read_through_reference(given, src))};
     if (sema::is_vector(type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
+    if (which == syntax::builtin_t::BYTE_SWAP) { return byte_swap_of(arg, src); }
     return bit_count_of(which, arg, src);
+}
+
+auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<operand> {
+    auto&      type{type_of(arg)};
+    auto&      ctx{comp_.ctx()};
+    const auto kind{type.get_kind()};
+    // An untyped integer has no width to swap the bytes of
+    if (kind == sema::type_kind::COMPTIME_INT) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "'@byteSwap' needs an integer of a known width; give the operand "
+                            "a type, like `@byteSwap(@as(u32, x))`");
+    }
+
+    if (!sema::is_integer(kind)) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'@byteSwap' operand must be an integer type; found '{}'",
+                                        ctx.type_display_name(type)));
+    }
+
+    const auto domain{domain_of(type)};
+    if (domain.bits % 8 != 0) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'@byteSwap' swaps whole bytes, but '{}' has {} bits",
+                                        ctx.type_display_name(type),
+                                        domain.bits));
+    }
+
+    if (const auto known{comptime_value(arg)}) {
+        const auto value{int_of(comp_.constants().value_at(*known))};
+        if (!value) { return comp_.unsupported(u_, src, "`@byteSwap` of this value"); }
+        if (!folds_exactly(type)) {
+            const auto swapped{
+                semantics::fold_wide_unary(semantics::int_unary_op::BYTE_SWAP, domain, *value)};
+            return operand{intern_int(comp_.constants(), *swapped, type)};
+        }
+
+        const auto swapped{semantics::fold_int_unary(
+            semantics::int_unary_op::BYTE_SWAP, domain, domain_bits(*value, domain))};
+        if (!swapped) { return comp_.unsupported(u_, src, "`@byteSwap` of this value"); }
+        return operand{intern_int(comp_.constants(), from_domain(*swapped, domain), type)};
+    }
+
+    TRY(require_runtime(src));
+    std::vector<gir::value> call_args;
+    call_args.emplace_back(TRY(as_runtime(arg, src)));
+    const auto result{builder_.emit_builtin_call("@byteSwap", std::move(call_args), type)};
+    return operand{gir::value{*result, type}};
 }
 
 auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const source& src)
@@ -372,20 +426,14 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
                                                                  static_cast<u128>(*small),
                                                                  float_format::QUAD)};
         const auto function{*semantics::math_function_of(which)};
+        // A result past f128's range is an infinity, as the arithmetic operators give (#432)
         const auto folded{evaluate_traced(function, input, float_format::QUAD)};
-        if (folded.overflowed) {
-            return comp_.report(
-                u_,
-                src,
-                sema::error::LITERAL_OUT_OF_RANGE,
-                fmt::format("'{}' of {} is out of range for type 'f128'", name, input));
-        }
 
         auto&      untyped{builtin(sema::type_kind::COMPTIME_FLOAT)};
         const auto result{comp_.constants().intern(folded.value, untyped)};
-        const bool exact_enough{function == math_function::SQRT ||
-                                function == math_function::FLOOR ||
-                                function == math_function::CEIL};
+        const bool exact_enough{
+            function == math_function::SQRT || function == math_function::FLOOR ||
+            function == math_function::CEIL || function == math_function::TRUNC};
         if (!exact_enough) {
             comp_.note_math_origin(result, {.function = function, .input = input});
         }
@@ -426,16 +474,8 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
         }
 
         const f128 x{*input};
+        // A result past the type's range is an infinity, as the call gives at runtime (#432)
         const auto folded{evaluate_traced(function, x, *format)};
-        if (folded.overflowed) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::LITERAL_OUT_OF_RANGE,
-                                fmt::format("'{}' of {} is out of range for type '{}'",
-                                            name,
-                                            x,
-                                            comp_.ctx().type_display_name(type)));
-        }
         return operand{comp_.constants().intern(folded.value, type)};
     }
 
@@ -532,6 +572,7 @@ auto analyzer::math_lane(syntax::builtin_t        which,
     case builtin_t::CLZ:
     case builtin_t::CTZ:
     case builtin_t::POPCOUNT:  return bit_count_of(which, lanes[0], src);
+    case builtin_t::BYTE_SWAP: return byte_swap_of(lanes[0], src);
     case builtin_t::ABS:       return abs_of(lanes[0], src);
     case builtin_t::MUL_ADD:   return mul_add_of(lane, lanes, src);
     case builtin_t::MIN:
@@ -600,6 +641,9 @@ auto analyzer::vector_math(syntax::builtin_t         which,
             sema::types::mut::CONSTANT, vec.len, ctx.get_int(static_cast<u16>(bits), false));
         break;
     }
+    case builtin_t::BYTE_SWAP:
+        TRY(lanes_must_be(is_int && domain_of(lane).bits % 8 == 0, "whole-byte integer"));
+        break;
     case builtin_t::ABS:
     case builtin_t::MIN:
     case builtin_t::MAX:

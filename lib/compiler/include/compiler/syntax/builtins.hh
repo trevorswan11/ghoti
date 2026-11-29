@@ -61,6 +61,7 @@ enum class builtin_t : u8 {
     MUL_ADD,
     CLZ,
     CTZ,
+    BYTE_SWAP,
     POPCOUNT,
     ABS,
     SQRT,
@@ -74,6 +75,7 @@ enum class builtin_t : u8 {
     LOG10,
     FLOOR,
     CEIL,
+    TRUNC,
     MIN,
     MAX,
     DIV_TRUNC,
@@ -201,6 +203,7 @@ constexpr builtin_def MEMMOVE{"@memmove", builtin_t::MEMMOVE};
 constexpr builtin_def MUL_ADD{"@mulAdd", builtin_t::MUL_ADD};
 constexpr builtin_def CLZ{"@clz", builtin_t::CLZ};
 constexpr builtin_def CTZ{"@ctz", builtin_t::CTZ};
+constexpr builtin_def BYTE_SWAP{"@byteSwap", builtin_t::BYTE_SWAP};
 constexpr builtin_def POPCOUNT{"@popCount", builtin_t::POPCOUNT};
 constexpr builtin_def ABS{"@abs", builtin_t::ABS};
 constexpr builtin_def SQRT{"@sqrt", builtin_t::SQRT};
@@ -214,6 +217,7 @@ constexpr builtin_def LOG2{"@log2", builtin_t::LOG2};
 constexpr builtin_def LOG10{"@log10", builtin_t::LOG10};
 constexpr builtin_def FLOOR{"@floor", builtin_t::FLOOR};
 constexpr builtin_def CEIL{"@ceil", builtin_t::CEIL};
+constexpr builtin_def TRUNC{"@trunc", builtin_t::TRUNC};
 
 constexpr builtin_def MIN{"@min", builtin_t::MIN};
 constexpr builtin_def MAX{"@max", builtin_t::MAX};
@@ -346,6 +350,7 @@ constexpr std::array ALL_BUILTINS{
     builtins::MUL_ADD,
     builtins::CLZ,
     builtins::CTZ,
+    builtins::BYTE_SWAP,
     builtins::POPCOUNT,
     builtins::ABS,
     builtins::SQRT,
@@ -359,6 +364,7 @@ constexpr std::array ALL_BUILTINS{
     builtins::LOG10,
     builtins::FLOOR,
     builtins::CEIL,
+    builtins::TRUNC,
     builtins::MIN,
     builtins::MAX,
     builtins::DIV_TRUNC,

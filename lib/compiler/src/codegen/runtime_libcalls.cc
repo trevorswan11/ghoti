@@ -58,7 +58,7 @@ using triple_map = ankerl::unordered_dense::map<std::string,
         if (!symbol.ends_with(suffix)) { continue; }
         const auto base{stdx::string::substr(symbol, 0, symbol.size() - suffix.size())};
         if (base == "fmod") { return true; }
-        for (u8 f{0}; f <= static_cast<u8>(math_function::CEIL); ++f) {
+        for (u8 f{0}; f <= static_cast<u8>(math_function::TRUNC); ++f) {
             if (base == math_function_name(static_cast<math_function>(f))) { return true; }
         }
     }
@@ -113,6 +113,8 @@ auto math_libcall_name(const llvm::Triple& triple, math_function function, float
         case math_function::FLOOR:
             return {rt::FLOOR_F32, rt::FLOOR_F64, rt::FLOOR_F80, rt::FLOOR_F128};
         case math_function::CEIL: return {rt::CEIL_F32, rt::CEIL_F64, rt::CEIL_F80, rt::CEIL_F128};
+        case math_function::TRUNC:
+            return {rt::TRUNC_F32, rt::TRUNC_F64, rt::TRUNC_F80, rt::TRUNC_F128};
         }
         std::unreachable();
     }()};

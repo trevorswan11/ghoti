@@ -445,6 +445,9 @@ class analyzer {
     // A known vector's lanes, none when it isn't known
     [[nodiscard]] auto lanes_of(const operand& op, u32 len) -> stdx::option<std::vector<ip::index>>;
     // `scalar` in every lane of `vector`
+    // `@splat` into an array, every element a copy of `scalar`
+    [[nodiscard]] auto splat_array(const operand& scalar, sema::type& array, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto splat(const operand& scalar, sema::type& vector, const source& src)
         -> result<operand>;
     // An operand of a lane operator, a scalar taking every lane
@@ -1533,6 +1536,7 @@ class analyzer {
     // The scalar forms of the math builtins, on operands already analyzed
     [[nodiscard]] auto bit_count_of(syntax::builtin_t which, const operand& arg, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto byte_swap_of(const operand& arg, const source& src) -> result<operand>;
     [[nodiscard]] auto abs_of(const operand& arg, const source& src) -> result<operand>;
     [[nodiscard]] auto binary_math_of(syntax::builtin_t which,
                                       const operand&    lhs,
