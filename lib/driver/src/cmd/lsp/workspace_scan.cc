@@ -33,7 +33,9 @@ auto scan_root(const std::filesystem::path&        root,
 
         const auto& entry_path{it->path()};
         if (it->is_directory(ec)) {
-            if (!ec && std::ranges::contains(excludes, entry_path.filename().string())) {
+            // A hidden directory, like `.claude`'s worktrees, can hold whole copies of the code
+            const auto name{entry_path.filename().string()};
+            if (!ec && (name.starts_with('.') || std::ranges::contains(excludes, name))) {
                 it.disable_recursion_pending();
             }
         } else if (entry_path.has_extension()) {
