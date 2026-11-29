@@ -306,7 +306,9 @@ struct instruction {
     bool                          is_initializer{false};
     bool                          is_checked{false};
     bool                          is_saturating{false}; // `+| -| *| <<|` clamp instead of wrap
-    bool                          explicit_volatile{false};
+    // A load's or store's alignment where it's less than its type's, 0 for the type's own
+    u32  align{0};
+    bool explicit_volatile{false};
 
     stdx::option<u8>  atomic_op{stdx::none};         // `@atomicRmw`'s op
     stdx::option<u8>  atomic_order{stdx::none};      // `atomic_order` is the memory order

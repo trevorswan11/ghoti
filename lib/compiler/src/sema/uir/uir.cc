@@ -107,6 +107,8 @@ constexpr std::array FLOAT_LIT{field{WORDS, "bits"}, field{U32, "width"}};
 constexpr std::array BOOL_OP{field{REF, "lhs"}, field{BODY, "rhs"}, field{U32, "lhs_start"}};
 constexpr std::array INT_TYPE{field{U32, "bits"}, field{U32, "flags", {}, SIGNED_FLAGS}};
 constexpr std::array ELEM_TYPE{field{REF, "elem"}, field{U32, "flags", {}, PTR_FLAGS}};
+constexpr std::array ALIGNED_ELEM_TYPE{
+    field{REF, "elem"}, field{U32, "flags", {}, PTR_FLAGS}, field{REF, "alignment"}};
 constexpr std::array ARRAY_TYPE{
     field{REF, "len"}, field{REF, "elem"}, field{U32, "flags", {}, PTR_FLAGS}};
 constexpr std::array FN_TYPE{field{REFS, "params"},
@@ -286,62 +288,64 @@ auto well_known_name(well_known w) noexcept -> std::string_view {
 
 auto schema_of(tag t) noexcept -> gsl::span<const field> {
     switch (t) {
-    case tag::int_lit:         return INT_LIT;
-    case tag::float_lit:       return FLOAT_LIT;
+    case tag::int_lit:            return INT_LIT;
+    case tag::float_lit:          return FLOAT_LIT;
     case tag::bool_and:
-    case tag::bool_or:         return BOOL_OP;
-    case tag::int_type:        return INT_TYPE;
+    case tag::bool_or:            return BOOL_OP;
+    case tag::int_type:           return INT_TYPE;
     case tag::ptr_type:
     case tag::ref_type:
-    case tag::slice_type:      return ELEM_TYPE;
-    case tag::array_type:      return ARRAY_TYPE;
-    case tag::fn_type:         return FN_TYPE;
-    case tag::dyn_type:        return DYN_TYPE;
-    case tag::struct_decl:     return STRUCT_DECL;
-    case tag::union_decl:      return UNION_DECL;
-    case tag::enum_decl:       return ENUM_DECL;
-    case tag::interface_decl:  return INTERFACE_DECL;
-    case tag::field_val:       return FIELD_ACCESS;
-    case tag::field_ptr:       return FIELD_PTR;
-    case tag::elem_ptr:        return ELEM_PTR;
-    case tag::slice:           return SLICE;
-    case tag::param:           return PARAM;
-    case tag::bind:            return BIND;
+    case tag::slice_type:         return ELEM_TYPE;
+    case tag::ptr_type_aligned:
+    case tag::slice_type_aligned: return ALIGNED_ELEM_TYPE;
+    case tag::array_type:         return ARRAY_TYPE;
+    case tag::fn_type:            return FN_TYPE;
+    case tag::dyn_type:           return DYN_TYPE;
+    case tag::struct_decl:        return STRUCT_DECL;
+    case tag::union_decl:         return UNION_DECL;
+    case tag::enum_decl:          return ENUM_DECL;
+    case tag::interface_decl:     return INTERFACE_DECL;
+    case tag::field_val:          return FIELD_ACCESS;
+    case tag::field_ptr:          return FIELD_PTR;
+    case tag::elem_ptr:           return ELEM_PTR;
+    case tag::slice:              return SLICE;
+    case tag::param:              return PARAM;
+    case tag::bind:               return BIND;
     case tag::alloc_mut:
-    case tag::alloc_comptime:  return ALLOC;
-    case tag::let_value:       return LET_VALUE;
-    case tag::const_local:     return CONST_LOCAL;
+    case tag::alloc_comptime:     return ALLOC;
+    case tag::let_value:          return LET_VALUE;
+    case tag::const_local:        return CONST_LOCAL;
     case tag::ref_of:
-    case tag::address_of:      return REF_OF;
-    case tag::init_struct:     return INIT_STRUCT;
-    case tag::init_array:      return INIT_ARRAY;
-    case tag::array_lit:       return ARRAY_LIT;
-    case tag::range:           return RANGE;
-    case tag::call:            return CALL;
-    case tag::field_call:      return FIELD_CALL;
-    case tag::builtin:         return BUILTIN;
-    case tag::type_of:         return TYPE_OF;
-    case tag::asm_expr:        return ASM;
-    case tag::block:           return BLOCK;
-    case tag::block_comptime:  return BLOCK_COMPTIME;
-    case tag::loop:            return LOOP;
-    case tag::for_iter:        return FOR_ITER;
+    case tag::address_of:         return REF_OF;
+    case tag::init_struct:        return INIT_STRUCT;
+    case tag::init_array:         return INIT_ARRAY;
+    case tag::array_lit:          return ARRAY_LIT;
+    case tag::range:              return RANGE;
+    case tag::call:               return CALL;
+    case tag::field_call:         return FIELD_CALL;
+    case tag::builtin:            return BUILTIN;
+    case tag::type_of:            return TYPE_OF;
+    case tag::asm_expr:           return ASM;
+    case tag::block:              return BLOCK;
+    case tag::block_comptime:     return BLOCK_COMPTIME;
+    case tag::loop:               return LOOP;
+    case tag::for_iter:           return FOR_ITER;
     case tag::condbr:
-    case tag::condbr_comptime: return CONDBR;
-    case tag::eval_branch:     return EVAL_BRANCH;
-    case tag::unwrap_branch:   return UNWRAP_BRANCH;
-    case tag::match:           return MATCH;
-    case tag::pat_capture:     return PAT_CAPTURE;
-    case tag::pat_value:       return PAT_VALUE;
-    case tag::pat_range:       return PAT_RANGE;
-    case tag::pat_init:        return PAT_INIT;
-    case tag::pat_call:        return PAT_CALL;
-    case tag::unwrap:          return UNWRAP;
-    case tag::func:            return FUNC;
-    case tag::closure:         return CLOSURE;
-    case tag::impl_decl:       return IMPL_DECL;
-    case tag::attribute:       return ATTRIBUTE;
-    default:                   return {};
+    case tag::condbr_comptime:    return CONDBR;
+    case tag::eval_branch:        return EVAL_BRANCH;
+    case tag::unwrap_branch:      return UNWRAP_BRANCH;
+    case tag::match:              return MATCH;
+    case tag::pat_capture:        return PAT_CAPTURE;
+    case tag::pat_value:          return PAT_VALUE;
+    case tag::pat_range:          return PAT_RANGE;
+    case tag::pat_init:           return PAT_INIT;
+    case tag::pat_call:           return PAT_CALL;
+    case tag::unwrap:             return UNWRAP;
+    case tag::func:               return FUNC;
+    case tag::closure:            return CLOSURE;
+    case tag::impl_decl:          return IMPL_DECL;
+    case tag::attribute:          return ATTRIBUTE;
+    default:                      return {};
     }
 }
 

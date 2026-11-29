@@ -216,6 +216,7 @@ class formatter {
     auto visit(explicit_type_id, const interface_expr&) -> syntax::doc_id;
     auto visit(explicit_type_id, const explicit_array_type&) -> syntax::doc_id;
     auto visit(explicit_type_id, const explicit_dyn_type&) -> syntax::doc_id;
+    auto visit(explicit_type_id, const explicit_aligned_type&) -> syntax::doc_id;
     auto visit(explicit_type_id, const explicit_expr_type&) -> syntax::doc_id;
 
     auto init_trivia() -> void;

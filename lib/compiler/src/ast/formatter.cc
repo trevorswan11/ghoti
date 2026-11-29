@@ -2320,11 +2320,23 @@ auto formatter::visit(explicit_type_id id, const explicit_array_type& node) -> s
                              node.dimension ? format(*node.dimension) : doc_manager_.nil(),
                              node.null_terminated ? doc_manager_.text(":0") : doc_manager_.nil(),
                              doc_manager_.text("]"),
+                             node.alignment ? doc_manager_.concat({doc_manager_.text("align("),
+                                                                   format(*node.alignment),
+                                                                   doc_manager_.text(") ")})
+                                            : doc_manager_.nil(),
                              node.mut_elements    ? doc_manager_.text("mut ")
                              : node.poly_elements ? doc_manager_.text("mut? ")
                                                   : doc_manager_.nil(),
                              format(node.inner_explicit_type),
                          }));
+}
+
+auto formatter::visit(explicit_type_id id, const explicit_aligned_type& node) -> syntax::doc_id {
+    const bool mut{id.get_modifier().is_mutable_ptr()};
+    return doc_manager_.concat({doc_manager_.text("^align("),
+                                format(node.alignment),
+                                doc_manager_.text(mut ? ") mut " : ") "),
+                                format(node.pointee)});
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_expr_type& node) -> syntax::doc_id {

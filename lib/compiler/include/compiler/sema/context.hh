@@ -125,8 +125,9 @@ struct context {
     [[nodiscard]] auto backing_int_type(const type& t, u32 ptr_bits) -> stdx::option<type&>;
 
     // Calls resolve_if on the resulting type
-    [[nodiscard]] auto get_pointer(types::mut::mutability_modifiers mutability, type& underlying)
-        -> type&;
+    [[nodiscard]] auto get_pointer(types::mut::mutability_modifiers mutability,
+                                   type&                            underlying,
+                                   u32                              alignment = 0) -> type&;
 
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_reference(types::mut::mutability_modifiers mutability, type& underlying)
@@ -167,7 +168,8 @@ struct context {
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_slice(types::mut::mutability_modifiers mutability,
                                  bool                             null_terminated,
-                                 type&                            underlying) -> type&;
+                                 type&                            underlying,
+                                 u32                              alignment = 0) -> type&;
 
     // The unsized `dyn I` view with `assoc_bindings` in interface order; calls resolve_if
     [[nodiscard]] auto get_dyn(type& interface, type_span assoc_bindings) -> type&;

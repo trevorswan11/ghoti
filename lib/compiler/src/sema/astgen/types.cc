@@ -40,8 +40,18 @@ namespace {
 } // namespace
 
 auto generator::type(ast::explicit_type_id id) -> ref {
-    const auto inner{type_inner(id)};
     const auto modifier{id.get_modifier()};
+    // `^align(n) T` carries its alignment after its flags
+    if (id.get_kind() == ast::explicit_type_kind::ALIGNED) {
+        const auto& aligned{ast_.get_as<ast::explicit_aligned_type>(id)};
+        const auto  pointee{type(aligned.pointee)};
+        const auto  alignment{expr(aligned.alignment)};
+        return add_pl(
+            tag::ptr_type_aligned,
+            writer().ref_field(pointee).u32_field(pointer_flags(modifier)).ref_field(alignment),
+            id);
+    }
+    const auto inner{type_inner(id)};
     if (modifier.is_value()) { return inner; }
     const auto t{modifier.is_ref() ? tag::ref_type : tag::ptr_type};
     return add_pl(t, writer().ref_field(inner).u32_field(pointer_flags(modifier)), id);
@@ -93,6 +103,12 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
         if (array.poly_elements) { bits |= flags::POLY; }
         const auto len{optional_expr(array.dimension)};
         const auto elem{type(array.inner_explicit_type)};
+        if (!array.dimension && array.alignment) {
+            const auto alignment{expr(*array.alignment)};
+            return add_pl(tag::slice_type_aligned,
+                          writer().ref_field(elem).u32_field(bits).ref_field(alignment),
+                          id);
+        }
         if (!array.dimension) {
             return add_pl(tag::slice_type, writer().ref_field(elem).u32_field(bits), id);
         }
@@ -110,7 +126,9 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
         for (const auto& [name, bound] : bindings) { record.str_field(name).ref_field(bound); }
         return add_pl(tag::dyn_type, record, id);
     }
-    case explicit_type_kind::EXPR: return expr(ast_.get_as<ast::explicit_expr_type>(id).expr);
+    case explicit_type_kind::EXPR:    return expr(ast_.get_as<ast::explicit_expr_type>(id).expr);
+    // `type` lowers a `^align(n) T` with its alignment, which a pointee's id never is
+    case explicit_type_kind::ALIGNED: return type(id);
     }
     UNREACHABLE("every explicit type kind has a lowering");
 }

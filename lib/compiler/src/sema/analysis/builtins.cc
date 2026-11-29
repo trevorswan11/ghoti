@@ -1522,11 +1522,30 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     auto& child{pool.type_at(*child_index)};
     auto  mods{TRY(flag("is_mut")) ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
     if (TRY(flag("is_volatile"))) { mods |= sema::types::mut::VOLATILE; }
+
+    // A nonzero `alignment` is an `align(n)`, which a reference can't take
+    const auto alignment{[&] -> result<u32> {
+        const auto known{TRY(known_field(desc, "alignment", src))};
+        const auto value{known ? int_of(pool.value_at(*known)) : stdx::none};
+        if (!value || value->is_zero()) { return u32{0}; }
+        if (which == builtin_t::REFERENCE) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("'{}': a reference has no `align(n)`, so its "
+                                            "alignment must be 0",
+                                            name));
+        }
+        return checked_alignment(value, src);
+    }};
     switch (which) {
-    case builtin_t::POINTER:   return interned_type(ctx.get_pointer(mods, child));
-    case builtin_t::REFERENCE: return interned_type(ctx.get_reference(mods, child));
-    case builtin_t::SLICE: return interned_type(ctx.get_slice(mods, TRY(flag("sentinel")), child));
-    default:               break;
+    case builtin_t::POINTER: return interned_type(ctx.get_pointer(mods, child, TRY(alignment())));
+    case builtin_t::REFERENCE:
+        TRY(alignment());
+        return interned_type(ctx.get_reference(mods, child));
+    case builtin_t::SLICE:
+        return interned_type(ctx.get_slice(mods, TRY(flag("sentinel")), child, TRY(alignment())));
+    default: break;
     }
 
     const auto len_index{TRY(known_field(desc, "len", src))};

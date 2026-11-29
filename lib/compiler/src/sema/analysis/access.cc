@@ -85,7 +85,7 @@ auto analyzer::load(const place& p) -> gir::value {
         return gir::value{builder_.emit_load(p.address, pointee), plain};
     }
 
-    return gir::value{builder_.emit_load(p.address, pointee), pointee};
+    return gir::value{builder_.emit_load(p.address, pointee, p.alignment), pointee};
 }
 
 auto analyzer::settle(const place& p) -> place {
@@ -259,7 +259,8 @@ auto analyzer::through_pointer(const place& base, const source& src, bool checke
         if (checked) { TRY(check_not_null(loaded, src)); }
         return place{.address    = gir::value{loaded.data, p->underlying},
                      .pointee    = &p->underlying,
-                     .is_mutable = writable_through(type)};
+                     .is_mutable = writable_through(type),
+                     .alignment  = p->alignment};
     }
 
     return base;
@@ -389,6 +390,7 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
         .address    = gir::value{at, field_type},
         .pointee    = &field_type,
         .is_mutable = base.is_mutable,
+        .alignment  = base.alignment,
     };
 }
 
@@ -753,6 +755,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
             .address    = gir::value{at, elem},
             .pointee    = &elem,
             .is_mutable = base.is_mutable && !type.is_constant(),
+            .alignment  = base.alignment,
         };
     }
 
@@ -784,7 +787,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
         const auto at{builder_.emit_get_element_ptr(gir::value{ptr, ptr_type}, {index}, elem)};
         return place{.address    = gir::value{at, elem},
                      .pointee    = &elem,
-                     .is_mutable = writable_through(type)};
+                     .is_mutable = writable_through(type),
+                     .alignment  = s->alignment};
     }
 
     return comp_.unsupported(u_, src, fmt::format("indexing a `{}`", type.to_string()));
@@ -1120,9 +1124,11 @@ auto analyzer::pointer_place(const operand& ptr, const source& src) -> result<pl
     // The address is typed by what it points at, which a field's offset is computed into
     const auto value{TRY(as_runtime(ptr, src))};
     TRY(check_not_null(value, src));
+    const auto aligned{type.get_data().as_opt<sema::types::pointer>()};
     return place{.address    = gir::value{value.data, *referent},
                  .pointee    = referent.get(),
-                 .is_mutable = writable_through(type)};
+                 .is_mutable = writable_through(type),
+                 .alignment  = aligned ? aligned->alignment : 0U};
 }
 
 auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {

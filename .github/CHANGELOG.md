@@ -1104,6 +1104,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A variable an expression steps can't be read or written elsewhere in it, as in `a[i++] = i`
 - `match` takes a float: an arm matches when the subject `==` its literal, rounded to the subject's type, and ranges work too (#490)
     - `-0.0` matches `0.0`, NaN matches no arm, a float match needs a `_` arm, and two arms that round to the same value are an error
+- Under-aligned pointers and slices: `^align(1) u32`, `^align(2) mut u16` and `[]align(1) u8` only promise that alignment, and loads and stores through them use it (#430)
+    - One converts implicitly to a smaller alignment, as `^u32` to `^align(1) u32`; going to a larger one needs `@alignCast`
+    - The alignment is a power of two known at compile time, and `^align(n) T` and `[]align(n) T` work where a type is written as a value too, as in `@ptrCast(^align(1) u32, p)`
+    - `PointerInfo.alignment` and `SliceInfo.alignment` reflect it (0 when natural), and `@Pointer` and `@Slice` honor it
+    - `@alignCast` to a larger alignment panics on a runtime address that doesn't have it, and rejects a known one at compile time
 - **Breaking:** binary operator precedence follows C's more closely (#421)
     - Shifts bind looser than `+` and `-`, so `u >> bits - 1` is `u >> (bits - 1)`; they used to share `*`'s precedence
     - `&`, `^`, and `|` bind looser than shifts, each a level of its own in that order, so `a & b + c` is `a & (b + c)` and `a | b ^ c` is `a | (b ^ c)`

@@ -1733,6 +1733,7 @@ auto llvm_lowering::emit_load(const gir::instruction& inst) -> llvm::Value* {
     }
 
     auto* loaded{builder_.CreateLoad(elem_ty, ptr, inst.is_volatile(), "loadtmp")};
+    if (inst.align != 0) { loaded->setAlignment(llvm::Align{inst.align}); }
     if (inst.result) { set_local(*inst.result, loaded); }
     return loaded;
 }
@@ -1749,7 +1750,8 @@ auto llvm_lowering::emit_store(const gir::instruction& inst) -> void {
     if (!dest_ptr || !dest_ptr->getType()->isPointerTy() || !val || val->getType()->isVoidTy()) {
         return;
     }
-    builder_.CreateStore(val, dest_ptr, inst.is_volatile());
+    auto* stored{builder_.CreateStore(val, dest_ptr, inst.is_volatile())};
+    if (inst.align != 0) { stored->setAlignment(llvm::Align{inst.align}); }
 }
 
 auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::Value* {

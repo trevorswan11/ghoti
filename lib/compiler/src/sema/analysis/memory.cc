@@ -1190,7 +1190,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
                                      vec_type};
             builder_.emit_store(destination.address, updated);
         } else {
-            builder_.emit_store(destination.address, runtime);
+            builder_.emit_store(destination.address, runtime).align = destination.alignment;
         }
     }
 
