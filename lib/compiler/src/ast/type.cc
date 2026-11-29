@@ -225,10 +225,49 @@ namespace {
     return alignment;
 }
 
+// An array or slice type past its `]`: a slice's `align(n)`, the element `mut`, and the element
+[[nodiscard]] auto parse_array_tail(syntax::parser&           parser,
+                                    const syntax::token_t&    open,
+                                    type_modifier             modifier,
+                                    stdx::option<expr_handle> dimension,
+                                    bool                      null_terminated,
+                                    bool                      allow_trailing_brace)
+    -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    stdx::option<expr_handle> alignment;
+    if (!dimension && parse_alignment_ahead(parser)) {
+        alignment.emplace(TRY(parse_alignment(parser)));
+    }
+
+    auto mut_elements{false};
+    auto poly_elements{false};
+    if (parser.peek_token_is(syntax::token_type_t::MUT)) {
+        parser.advance();
+        mut_elements = true;
+        // `[]mut? T`
+        if (parser.peek_token_is(syntax::token_type_t::QUESTION)) {
+            parser.advance();
+            mut_elements  = false;
+            poly_elements = true;
+        }
+    }
+
+    // Arrays are recursively defined
+    const auto inner{TRY(explicit_type::parse(parser, allow_trailing_brace))};
+    return parser.add_type<explicit_array_type>(
+        open, modifier, dimension, null_terminated, mut_elements, inner, poly_elements, alignment);
+}
+
 } // namespace
 
 auto explicit_type::alignment_ahead(syntax::parser& parser) -> bool {
     return parse_alignment_ahead(parser);
+}
+
+auto explicit_type::parse_aligned_slice(syntax::parser&        parser,
+                                        const syntax::token_t& open,
+                                        bool                   null_terminated)
+    -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    return parse_array_tail(parser, open, type_modifier{open}, stdx::none, null_terminated, false);
 }
 
 auto explicit_type::parse_aligned_pointer(syntax::parser&        parser,
@@ -335,36 +374,8 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
             }
         }
         TRY(parser.expect_peek(syntax::token_type_t::RBRACKET));
-
-        // `[]align(n) T`, a slice whose elements are only `n`-byte aligned
-        stdx::option<expr_handle> alignment;
-        if (!dimension && parse_alignment_ahead(parser)) {
-            alignment.emplace(TRY(parse_alignment(parser)));
-        }
-
-        auto mut_elements{false};
-        auto poly_elements{false};
-        if (parser.peek_token_is(syntax::token_type_t::MUT)) {
-            parser.advance();
-            mut_elements = true;
-            // `[]mut? T`
-            if (parser.peek_token_is(syntax::token_type_t::QUESTION)) {
-                parser.advance();
-                mut_elements  = false;
-                poly_elements = true;
-            }
-        }
-
-        // Arrays are recursively defined
-        const auto inner{TRY(explicit_type::parse(parser, allow_trailing_brace))};
-        return parser.add_type<explicit_array_type>(modifier_token,
-                                                    modifier,
-                                                    dimension,
-                                                    null_terminated,
-                                                    mut_elements,
-                                                    inner,
-                                                    poly_elements,
-                                                    alignment);
+        return parse_array_tail(
+            parser, modifier_token, modifier, dimension, null_terminated, allow_trailing_brace);
     }
 
     if (!type_modifier{parser.get_peek_token()}.is_value()) {

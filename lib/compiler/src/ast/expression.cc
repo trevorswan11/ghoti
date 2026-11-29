@@ -66,6 +66,13 @@ auto array_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
 
     TRY(parser.expect_peek(syntax::token_type_t::RBRACKET));
 
+    // `[]align(n) T` as a value is the slice type, as `^align(n) T` is the pointer type
+    if (slice_shape && explicit_type::alignment_ahead(parser)) {
+        const auto type{
+            TRY(explicit_type::parse_aligned_slice(parser, start_token, null_terminated))};
+        return parser.add_expr<type_expr>(start_token, type);
+    }
+
     auto mut_elements{false};
     auto poly_elements{false};
     if (parser.peek_token_is(syntax::token_type_t::MUT)) {
