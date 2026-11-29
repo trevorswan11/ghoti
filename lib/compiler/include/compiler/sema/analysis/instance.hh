@@ -138,8 +138,7 @@ struct generic_fn {
     stdx::option<sema::resolved_attributes> attributes{};
     // The capture slot of a local generic's own name, which its instances read as the generic
     stdx::option<u32> self_capture{};
-    // A local generic's binding, which its instances are reported by rather than the enclosing
-    // declaration
+    // A local generic's binding, which its instances are reported by
     std::string_view local_name{};
 };
 
