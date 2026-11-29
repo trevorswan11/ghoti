@@ -226,7 +226,7 @@ const bit = fn(word: u64, n: u6): bool {
         const read_word = fn(bytes: []u8, at: usize): u64 {
             let mut out: u64 = 0;
             for (0..8) |i| {
-                out |= @as(u64, bytes[at + i]) << @intCast(u64, i * 8);
+                out |= @as(u64, bytes[at + i]) << @as(u64, i * 8);
             }
             return out;
         };
