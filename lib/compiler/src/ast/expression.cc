@@ -960,7 +960,7 @@ auto try_parse_variadic_fn(syntax::parser& parser) -> stdx::result<bool, syntax:
 
 namespace {
 
-// A `const` function's param read by a compile-time position binds at compile time (#337)
+// A `const` function's param read by a compile-time position binds at compile time
 auto infer_comptime_params(syntax::parser&                             parser,
                            const syntax::parser::comptime_param_frame& frame,
                            std::vector<function_expr::parameter>&      parameters) -> void {
