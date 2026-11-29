@@ -78,7 +78,7 @@ namespace {
     while (const auto inst{as_inst(at)}) {
         const auto t{m.tag_of(*inst)};
         if (t != tag::ptr_type && t != tag::ref_type && t != tag::slice_type &&
-            t != tag::array_type) {
+            t != tag::array_type && t != tag::ptr_type_aligned && t != tag::slice_type_aligned) {
             return false;
         }
 
@@ -148,14 +148,17 @@ namespace {
         // The pattern takes the argument's sentinel too
         const bool given_sentinel{given_slice ? given_slice->null_terminated
                                               : array->null_terminated};
-        return ctx.get_slice(mut, slice->null_terminated || given_sentinel, *elem);
+        return ctx.get_slice(
+            mut, slice->null_terminated || given_sentinel, *elem, slice->alignment);
     }
 
     const auto given_leaf{element_of(given)};
     if (!given_leaf || given.get_kind() != declared.get_kind()) { return stdx::none; }
     const auto inner{match_auto(ctx, leaf, *given_leaf)};
     if (!inner) { return stdx::none; }
-    if (declared.get_kind() == sema::type_kind::POINTER) { return ctx.get_pointer(mut, *inner); }
+    if (const auto ptr{declared.get_data().as_opt<sema::types::pointer>()}) {
+        return ctx.get_pointer(mut, *inner, ptr->alignment);
+    }
     return ctx.get_reference(mut, *inner);
 }
 
