@@ -1230,12 +1230,12 @@ class analyzer {
     // Calls (calls.cc)
     [[nodiscard]] auto analyze_call(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_field_call(inst_id inst) -> result<operand>;
-    // A call whose arguments may expand packs, `f(rest...)`
     // A plain function called with arguments a pack was spread into
     [[nodiscard]] auto call_expanded(instance&             target,
                                      std::vector<call_arg> values,
                                      const source&         src,
                                      const source&         callee_src) -> result<operand>;
+    // A call whose arguments may expand packs, `f(rest...)`
     [[nodiscard]] auto call_expanding(const operand&       callee,
                                       gsl::span<const ref> args,
                                       gsl::span<const u32> pack_mask,
