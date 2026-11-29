@@ -73,4 +73,18 @@ TEST_CASE("shifts and bitwise operators follow C's precedence") {
     )") == 0);
 }
 
+TEST_CASE("An `and` or `or` whose right side returns or traps keeps the short-circuit result") {
+    CHECK(helpers::compile_and_run(R"(
+        const both = fn(a: bool): i32 {
+            let b = a and blk: { return 3; };
+            return if (b) 1 else 2;
+        };
+        const either = fn(a: bool): i32 {
+            if (a or unreachable) { return 4; }
+            return 5;
+        };
+        pub const main = fn(): i32 { return both(true) * 10 + both(false) + either(true) * 50; };
+    )") == 232);
+}
+
 } // namespace ghoti::tests

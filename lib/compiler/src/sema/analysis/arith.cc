@@ -1341,6 +1341,9 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
         const bool known{*pool.value_at(*index).data.as_opt<bool>()};
         if (known != is_and) { return lhs; }
         const auto out{TRY(analyze_body(rhs_body))};
+
+        // A right side that returns or traps leaves nothing after it to read the result
+        if (jump_ || terminated()) { return operand{pool.intern(!is_and, bool_type)}; }
         if (!out.yielded) { return comp_.unsupported(u_, src, "a right side that leaves"); }
         const auto rhs{TRY(as_bool(*out.yielded))};
         if (is_comptime() || !gir_fn_ || comptime_value(rhs)) { return rhs; }
@@ -1368,9 +1371,13 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
         return analyze_body(rhs_body);
     }()};
     if (!out) { return stdx::err{out.error()}; }
-    if (!out->yielded || terminated()) {
-        return comp_.unsupported(u_, src, "a right side that leaves");
+
+    // A right side that returns or traps leaves the short-circuit result as the only one
+    if (terminated()) {
+        switch_to(merge);
+        return gir::value{builder_.emit_load(slot, bool_type), bool_type};
     }
+    if (!out->yielded) { return comp_.unsupported(u_, src, "a right side that leaves"); }
 
     const auto rhs{TRY(as_bool(*out->yielded))};
     builder_.emit_store(slot, TRY(as_runtime(rhs, src)));
