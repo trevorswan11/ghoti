@@ -434,6 +434,8 @@ class analyzer {
     [[nodiscard]] auto analyze_fn_type(inst_id inst) -> result<operand>;
     // An `align(n)`'s `n`, a power of two known at compile time
     [[nodiscard]] auto alignment_of(ref value_ref, const source& src) -> result<u32>;
+    [[nodiscard]] auto checked_alignment(stdx::option<big_int> value, const source& src)
+        -> result<u32>;
     // An array length, which must be known at compile time
     [[nodiscard]] auto array_length(ref len_ref, const source& src) -> result<usize>;
 
@@ -1694,6 +1696,15 @@ class analyzer {
     [[nodiscard]] auto
     lowered_alignment(const operand& op, sema::type& from, sema::type& target, const source& src)
         -> result<stdx::option<operand>>;
+    // An `align(n)`'s `n`, or the pointee's own alignment for 0
+    [[nodiscard]] auto effective_alignment(sema::type& pointee, u32 alignment, const source& src)
+        -> result<usize>;
+    // Rejects a known address, or panics on a runtime one, not aligned for `target`'s pointee
+    [[nodiscard]] auto align_cast_guard(stdx::option<gir::value> ptr,
+                                        stdx::option<ip::index>  known,
+                                        const sema::type&        from,
+                                        const sema::type&        target,
+                                        const source&            src) -> result<void>;
 
     // Comptime knownness
     // The operand's comptime value, or the runtime need when it has none

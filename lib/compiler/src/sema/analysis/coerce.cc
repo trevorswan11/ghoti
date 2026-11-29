@@ -541,14 +541,8 @@ auto analyzer::lowered_alignment(const operand& op,
         return stdx::none;
     }
 
-    // An alignment of 0 is the pointee's own, which only a sized pointee has
-    const auto layout{codegen::type_layout::resolve(ctx.target_opts.triple_str)};
-    const auto effective{[&](sema::type& pointee, u32 align) -> result<usize> {
-        if (align != 0) { return usize{align}; }
-        TRY(layout_ready(pointee, src));
-        return gir::align_of(pointee, layout);
-    }};
-    if (TRY(effective(*want_pointee, want_align)) > TRY(effective(*have_pointee, have_align))) {
+    if (TRY(effective_alignment(*want_pointee, want_align, src)) >
+        TRY(effective_alignment(*have_pointee, have_align, src))) {
         return stdx::none;
     }
 
@@ -558,6 +552,15 @@ auto analyzer::lowered_alignment(const operand& op,
     }
     const auto runtime{TRY(as_runtime(op, src))};
     return stdx::option<operand>{operand{gir::value{runtime.data, target}}};
+}
+
+auto analyzer::effective_alignment(sema::type& pointee, u32 alignment, const source& src)
+    -> result<usize> {
+    // An alignment of 0 is the pointee's own, which only a sized pointee has
+    if (alignment != 0) { return usize{alignment}; }
+    TRY(layout_ready(pointee, src));
+    return gir::align_of(pointee,
+                         codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str));
 }
 
 auto analyzer::array_as_slice(const gir::value& address, sema::type& from, sema::type& target)

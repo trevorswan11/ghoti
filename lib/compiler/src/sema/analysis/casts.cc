@@ -440,8 +440,10 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         TRY(enum_cast_guard(cast, runtime, operand_ref, src));
         return cast;
     }
-    case builtin_t::PTR_CAST:
-    case builtin_t::ALIGN_CAST: return cast_value(instruction_kind::PTR_CAST, runtime, target);
+    case builtin_t::PTR_CAST: return cast_value(instruction_kind::PTR_CAST, runtime, target);
+    case builtin_t::ALIGN_CAST:
+        TRY(align_cast_guard(runtime, known, from, target, operand_src));
+        return cast_value(instruction_kind::PTR_CAST, runtime, target);
     case builtin_t::PTR_FROM_INT:
         return cast_value(instruction_kind::PTR_FROM_INT, runtime, target);
     case builtin_t::INT_FROM_FLOAT:
@@ -981,6 +983,10 @@ auto analyzer::fold_cast(builtin_t         which,
 
         return pool.intern(static_cast<u64>(*address), target);
     }
+    case builtin_t::ALIGN_CAST:
+        TRY(align_cast_guard(stdx::none, index, from, target, operand_src));
+        if (const auto address{v.data.as_opt<u64>()}) { return pool.intern(*address, target); }
+        [[fallthrough]];
     case builtin_t::PTR_CAST: {
         // A known address keeps what it points at under its new type
         if (const auto address{v.data.as_opt<ip::address_value>()}) {
@@ -1289,6 +1295,45 @@ auto analyzer::int_cast_guard(const gir::value& value, const sema::type& target,
     }
 
     return guard(*ok, "integer value out of range for target type", src);
+}
+
+auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
+                                stdx::option<ip::index>  known,
+                                const sema::type&        from,
+                                const sema::type&        target,
+                                const source&            src) -> result<void> {
+    // Only an alignment past the operand's own can fail
+    const auto& want{target.get_data().as<sema::types::pointer>()};
+    const auto& have{from.get_data().as<sema::types::pointer>()};
+    const auto  alignment{TRY(effective_alignment(want.underlying, want.alignment, src))};
+    if (alignment <= TRY(effective_alignment(have.underlying, have.alignment, src))) { return {}; }
+
+    // An address made from an integer is checked here, any other only once it runs
+    if (const auto address{known ? comp_.constants().value_at(*known).data.as_opt<u64>()
+                                 : stdx::none}) {
+        if (*address % alignment == 0) { return {}; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("'@alignCast' of address {:#x}, which is not {}-byte "
+                                        "aligned for '{}'",
+                                        *address,
+                                        alignment,
+                                        comp_.ctx().type_display_name(target)));
+    }
+    if (!ptr || !runtime_safety()) { return {}; }
+
+    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto address{gir::value{
+        builder_.emit_cast(instruction_kind::INT_FROM_PTR, *ptr, usize_type), usize_type}};
+    const auto low{
+        gir::value{builder_.emit_binary(
+                       instruction_kind::AND, address, usize_constant(alignment - 1), usize_type),
+                   usize_type}};
+    const auto ok{gir::value{
+        builder_.emit_binary(instruction_kind::EQ, low, usize_constant(0), bool_type), bool_type}};
+    return guard(ok, "incorrect alignment", src);
 }
 
 auto analyzer::enum_cast_guard(const operand&    cast,
