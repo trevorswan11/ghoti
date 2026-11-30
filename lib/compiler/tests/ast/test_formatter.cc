@@ -1662,4 +1662,20 @@ TEST_CASE("A call's lone aggregate argument hugs the parentheses in one pass (#5
           "const x = f(\n    .{ .a = 1 },\n);\n");
 }
 
+TEST_CASE("Formatting keeps the meaning of the fuzzer's first smoke-round cases") {
+    // A destructuring `else` that is a statement ends in its own `;`
+    round_trips("const f = fn(x: i32): void {\n    let .some = x else return;\n};");
+    // A `comptime` pack keeps its `comptime`
+    round_trips("const f = fn(comptime xs...): comptime_int;");
+    // A raw name spelled like a C type stays raw
+    round_trips("const f = fn(): void {\n    _ = @\"c_int\";\n};");
+}
+
+TEST_CASE("A lone argument ending in an aggregate hugs the parentheses in one pass") {
+    const auto once{helpers::format_source(
+        "const x = g(0 == [_]u128{ 0, 0x00000000000000000000000000000001, "
+        "0x000000007FFFFFFFFFFFFFFE00000000, 0x000000007FFFFFFFFFFFFFFE00000000 });\n")};
+    CHECK(helpers::format_source(once) == once);
+}
+
 } // namespace ghoti::tests

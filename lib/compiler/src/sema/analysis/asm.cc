@@ -204,6 +204,16 @@ auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
                                             text));
         }
         const auto given{TRY(resolve_value(*value, src))};
+        // A register takes a value of some size, which `void` and other empty types don't have
+        if (const auto kind{type_of(given).get_kind()};
+            kind == sema::type_kind::VOID_ || kind == sema::type_kind::NORETURN) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_INLINE_ASM,
+                                fmt::format("asm input '{}' is a '{}', which has no value to pass",
+                                            text,
+                                            comp_.ctx().type_display_name(type_of(given))));
+        }
         values.emplace_back(TRY(as_runtime(given, src)));
     }
 

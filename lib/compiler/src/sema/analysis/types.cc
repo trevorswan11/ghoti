@@ -393,8 +393,13 @@ auto analyzer::array_length(ref len_ref, const source& src) -> result<usize> {
     const auto coerced{TRY(coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
     const auto value{int_of(comp_.constants().value_at(TRY(require_comptime(coerced, src))))};
     const auto small{value ? value->to_u128() : stdx::none};
-    ASSERT(small && *small <= static_cast<u128>(std::numeric_limits<usize>::max()),
-           "a length coerced to a `usize` fits one");
+    // A length an earlier error left without a value has none to give
+    if (!small || *small > static_cast<u128>(std::numeric_limits<usize>::max())) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "An array's length must be a `usize` known at compile time");
+    }
 
     return static_cast<usize>(*small);
 }
@@ -734,7 +739,13 @@ auto analyzer::analyze_func(inst_id inst) -> result<operand> {
         }
 
         // A literal after the first in a module-level declaration is a function of its own
-        ASSERT(declared_ && is_comptime(), "a literal outside a function is part of a declaration");
+        if (!declared_ || !is_comptime()) {
+            return comp_.report(u_,
+                                src_of(inst),
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "A function literal outside a function must be the value of a "
+                                "declaration, as in `const f = fn(...) ...;`");
+        }
         return declare_further_literal(inst, member_context_here());
     }
 

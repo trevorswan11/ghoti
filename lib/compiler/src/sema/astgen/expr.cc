@@ -380,9 +380,14 @@ auto generator::expr(ast::expr_handle h) -> ref {
     case node_kind::INTERFACE_EXPRESSION:
         return interface_decl(id, ast_.get_as<ast::interface_expr>(id));
     case node_kind::TYPE_EXPRESSION:            return type(ast_.get_as<ast::type_expr>(id).type);
+    // A capture only belongs in a pattern, which a destructuring this lowering missed may hold
     case node_kind::CAPTURE_PATTERN_EXPRESSION:
     case node_kind::BOUND_PATTERN_EXPRESSION:
-        UNREACHABLE("the parser only builds patterns inside a match arm");
+        report(location_of(id),
+               sema::error::ILLEGAL_MATCH_PATTERN,
+               "A capture like `|x|` belongs in a `match` arm or a destructuring pattern, where it "
+               "names a part of the value");
+        return to_ref(well_known::undefined);
     default: break;
     }
     return ast_[id].visit([&](const auto& node) -> ref {
