@@ -1405,13 +1405,18 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
     }
 
     if (given) { message = TRY(as_runtime(*given, src)); }
+    TRY(fail_test(message, src));
+    return void_value();
+}
+
+auto analyzer::fail_test(gir::value message, const source& src) -> result<void> {
     DISCARD(TRY(comp_.prelude_function("require_handler", u_, src)));
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto never{constant(pool.intern(false, bool_type), bool_type)};
+    const auto never{constant(comp_.constants().intern(false, bool_type), bool_type)};
     DISCARD(builder_.emit_builtin_call(
         "@require", check_operands(never, message, src), builtin(sema::type_kind::VOID_)));
     builder_.emit_unreachable();
-    return void_value();
+    return {};
 }
 
 auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool verify)
