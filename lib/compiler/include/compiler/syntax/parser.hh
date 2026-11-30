@@ -231,8 +231,7 @@ class parser {
     }
     [[nodiscard]] auto get_peek_token() const noexcept -> const token_t& { return peek_token_; }
 
-    // A call argument that failed both as an expression and as a type fails the same way when a
-    // type parse reaches it again, so it is reported from here instead of parsed twice per level
+    // Args failing both expr and type parses report here rather than reparsing each level
     [[nodiscard]] auto failed_argument(const token_t& start) const -> stdx::option<diagnostic> {
         const auto found{failed_arguments_.find(start.slice.data())};
         if (found == failed_arguments_.end()) { return stdx::none; }

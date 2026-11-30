@@ -200,8 +200,7 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         if (value) { builder_.emit_store(slot, *value); }
         builder_.set_splice(false);
 
-        // A conversion that branched, as a checked `@intCast` does, ends where its check carries
-        // on, so the arm's jump to the merge moves there too
+        // Branching conversions shift the arm's merge jump to the check
         auto& started{*gir_fn_->get_segment(arrival.seg)};
         if (auto& ended{*builder_.get_segment()}; &ended != &started && started.has_terminator()) {
             auto& from{started.get_instructions()};

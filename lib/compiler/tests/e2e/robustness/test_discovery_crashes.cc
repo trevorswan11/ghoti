@@ -35,7 +35,6 @@ namespace {
 } // namespace
 
 TEST_CASE("A syntax error deep in nested call arguments is reported without backtracking (#574)") {
-    // Each level used to parse its argument twice, so 24 levels took tens of seconds
     const auto start{std::chrono::steady_clock::now()};
     CHECK(parse_fails(nested_calls(24, "1 + ")));
     CHECK(parse_fails(nested_calls(600, "1")));
