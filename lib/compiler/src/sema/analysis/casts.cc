@@ -39,6 +39,11 @@ namespace {
 using gir::instruction_kind;
 using syntax::builtin_t;
 
+// The low `width` bits of `value` as an unsigned integer
+[[nodiscard]] auto bit_pattern(const big_int& value, u64 width) -> big_int {
+    return wrap_int(value, width, false);
+}
+
 // A cast that may leave its target to the type it is used as: `let x: u8 = @intCast(y)`
 [[nodiscard]] constexpr auto infers_target(builtin_t which) noexcept -> bool {
     switch (which) {
@@ -741,25 +746,32 @@ auto analyzer::bit_width(const sema::type& t) const -> stdx::option<u64> {
     return u64{domain_of(t).bits};
 }
 
-auto analyzer::bits_of(ip::index value, const sema::type& type, const source& src) -> result<u128> {
+auto analyzer::lane_offset(usize i, usize len, u64 width) const -> u64 {
+    // Lane zero is lowest on a little-endian target, and highest on a big-endian one
+    const auto facts{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str)};
+    return (facts.endian == "little" ? i : len - 1 - i) * width;
+}
+
+auto analyzer::bits_of(ip::index value, const sema::type& type, const source& src)
+    -> result<big_int> {
     auto&      pool{comp_.constants()};
     const auto data{pool.value_at(value).data};
 
     // A bit-packed aggregate's bits are its fields' at their offsets, a union's at offset zero
     const auto ptr_bits{comp_.ptr_bits()};
-    const auto field_bits{[&](ip::index field, const sema::type& field_type) -> result<u128> {
+    const auto field_bits{[&](ip::index field, const sema::type& field_type) -> result<big_int> {
+        const auto width{sema::packed_field_bits(field_type, ptr_bits)};
         const auto bits{TRY(bits_of(field, field_type, src))};
-        const auto width{sema::packed_field_bits(field_type, ptr_bits).value_or(128)};
-        return width >= 128 ? bits : bits & ((u128{1} << width) - 1);
+        return width ? bit_pattern(bits, *width) : bits;
     }};
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}; st && st->is_bit_packed()) {
         const auto agg{data.as_opt<ip::aggregate_value>()};
         ASSERT(agg, "a known packed struct holds its fields");
-        u128 out{0};
+        big_int out{};
         for (usize i{0}; i < agg->elements.size(); ++i) {
             if (!agg->elements[i]) { continue; }
-            out |= TRY(field_bits(*agg->elements[i], st->type_at(i)))
-                   << sema::packed_field_offset(*st, i, ptr_bits);
+            out = out | TRY(field_bits(*agg->elements[i], st->type_at(i)))
+                            .shl(sema::packed_field_offset(*st, i, ptr_bits));
         }
         return out;
     }
@@ -777,7 +789,7 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
         const auto& lane{vec->underlying};
         const auto  width{lane.get_kind() == sema::type_kind::BOOL ? u64{1} : *bit_width(lane)};
         const auto  agg{data.as_opt<ip::aggregate_value>()};
-        u128        out{0};
+        big_int     out{};
         for (usize i{0}; i < vec->len; ++i) {
             if (!agg || i >= agg->elements.size() || !agg->elements[i]) {
                 return comp_.report(u_,
@@ -786,53 +798,50 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
                                     "`@bitCast` of an undefined lane at compile time");
             }
 
-            out |= TRY(bits_of(*agg->elements[i], lane, src)) << (i * width);
+            const auto bits{bit_pattern(TRY(bits_of(*agg->elements[i], lane, src)), width)};
+            out = out | bits.shl(lane_offset(i, vec->len, width));
         }
         return out;
     }
 
+    // An array is stored element after element, so it reads like a vector of them
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         const auto width{*bit_width(arr->underlying)};
         const auto agg{data.as_opt<ip::aggregate_value>()};
         const auto text{data.as_opt<std::string>()};
-        u128       out{0};
+        big_int    out{};
         for (usize i{0}; i < arr->len; ++i) {
-            u128 element{0};
+            big_int element{};
             if (agg && i < agg->elements.size() && agg->elements[i]) {
                 element = TRY(bits_of(*agg->elements[i], arr->underlying, src));
             } else if (text && i < text->size()) {
-                element = static_cast<u8>((*text)[i]);
+                element = big_int{u128{static_cast<u8>((*text)[i])}};
             } else {
                 return comp_.report(u_,
                                     src,
                                     sema::error::COMPTIME_EVALUATION_FAILED,
                                     "`@bitCast` of an undefined element at compile time");
             }
-            out |= element << (i * width);
+            out = out | bit_pattern(element, width).shl(lane_offset(i, arr->len, width));
         }
         return out;
     }
 
-    if (const auto b{data.as_opt<bool>()}) { return u128{*b ? 1U : 0U}; }
+    if (const auto b{data.as_opt<bool>()}) { return big_int{u128{*b ? 1U : 0U}}; }
     if (const auto number{data.as_opt<f128>()}) {
-        return number->encode(*sema::float_format_of(type));
+        return big_int{number->encode(*sema::float_format_of(type))};
     }
 
     if (const auto exact{int_of(pool.value_at(value))}) {
-        const auto domain{domain_of(type)};
-        const auto low{exact->to_i128() ? static_cast<u128>(*exact->to_i128()) : *exact->to_u128()};
-        return domain.bits >= 128 ? low : low & ((u128{1} << domain.bits) - 1);
+        return bit_pattern(*exact, domain_of(type).bits);
     }
 
     // An enum field is its backing integer, a `void` one no bits at all
     if (const auto e{data.as_opt<ip::enum_value>()}) {
         const auto backing{comp_.ctx().backing_int_type(type, comp_.ptr_bits())};
-        const auto bits{backing ? domain_of(*backing).bits : 64};
-        const auto words{e->value.to_words(128)};
-        const auto low{(u128{words[1]} << 64) | u128{words[0]}};
-        return bits >= 128 ? low : low & ((u128{1} << bits) - 1);
+        return bit_pattern(e->value, backing ? domain_of(*backing).bits : 64);
     }
-    if (data.is<ip::void_value>()) { return u128{0}; }
+    if (data.is<ip::void_value>()) { return big_int{}; }
     if (data.is<ip::undefined_value>()) {
         return comp_.report(u_,
                             src,
@@ -849,40 +858,45 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
                         "an address has no bit pattern at compile time");
 }
 
-auto analyzer::value_of_bits(u128 bits, sema::type& type, const source& src) -> result<ip::index> {
-    auto& pool{comp_.constants()};
+auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source& src)
+    -> result<ip::index> {
+    auto&      pool{comp_.constants()};
+    const auto extract{[](const big_int& from, u64 offset, u64 width) {
+        return bit_pattern(from.shr(offset), width);
+    }};
     if (const auto vec{sema::vector_of(type)}) {
         auto&      lane{vec->underlying};
         const auto width{lane.get_kind() == sema::type_kind::BOOL ? u64{1} : *bit_width(lane)};
-        const auto mask{width >= 128 ? ~u128{0} : (u128{1} << width) - 1};
         std::vector<stdx::option<ip::index>> lanes;
         for (usize i{0}; i < vec->len; ++i) {
-            lanes.emplace_back(TRY(value_of_bits((bits >> (i * width)) & mask, lane, src)));
+            const auto at{extract(bits, lane_offset(i, vec->len, width), width)};
+            lanes.emplace_back(TRY(value_of_bits(at, lane, src)));
         }
         return pool.intern(ip::aggregate_value{std::move(lanes)}, type);
     }
 
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         const auto                           width{*bit_width(arr->underlying)};
-        const auto                           mask{width >= 128 ? ~u128{0} : (u128{1} << width) - 1};
         std::vector<stdx::option<ip::index>> elements;
         for (usize i{0}; i < arr->len; ++i) {
-            elements.emplace_back(
-                TRY(value_of_bits((bits >> (i * width)) & mask, arr->underlying, src)));
+            const auto at{extract(bits, lane_offset(i, arr->len, width), width)};
+            elements.emplace_back(TRY(value_of_bits(at, arr->underlying, src)));
         }
         return pool.intern(ip::aggregate_value{std::move(elements)}, type);
     }
 
     // A packed struct's fields are read from their offsets
     const auto ptr_bits{comp_.ptr_bits()};
+    const auto field_width{[&](const sema::type& field_type) {
+        return sema::packed_field_bits(field_type, ptr_bits).value_or(0);
+    }};
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}; st && st->is_bit_packed()) {
         std::vector<stdx::option<ip::index>> fields;
         for (usize i{0}; i < st->fields.size(); ++i) {
             auto&      field_type{st->type_at(i)};
-            const auto width{sema::packed_field_bits(field_type, ptr_bits).value_or(128)};
-            const auto mask{width >= 128 ? ~u128{0} : (u128{1} << width) - 1};
-            const auto at{bits >> sema::packed_field_offset(*st, i, ptr_bits)};
-            fields.emplace_back(TRY(value_of_bits(at & mask, field_type, src)));
+            const auto at{extract(
+                bits, sema::packed_field_offset(*st, i, ptr_bits), field_width(field_type))};
+            fields.emplace_back(TRY(value_of_bits(at, field_type, src)));
         }
         return pool.intern(ip::aggregate_value{std::move(fields)}, type);
     }
@@ -890,9 +904,8 @@ auto analyzer::value_of_bits(u128 bits, sema::type& type, const source& src) -> 
     // A packed union's bits are its first field's, which any other field reads too
     if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}; ut && ut->is_bit_packed()) {
         auto&      field_type{ut->type_at(0)};
-        const auto width{sema::packed_field_bits(field_type, ptr_bits).value_or(128)};
-        const auto mask{width >= 128 ? ~u128{0} : (u128{1} << width) - 1};
-        const auto payload{TRY(value_of_bits(bits & mask, field_type, src))};
+        const auto payload{
+            TRY(value_of_bits(extract(bits, 0, field_width(field_type)), field_type, src))};
         return pool.intern(ip::union_value{.active_field = std::string{ut->field_names.front()},
                                            .payload      = {payload}},
                            type);
@@ -902,109 +915,29 @@ auto analyzer::value_of_bits(u128 bits, sema::type& type, const source& src) -> 
     if (type.get_kind() == sema::type_kind::ENUM) {
         if (const auto backing{comp_.ctx().backing_int_type(type, ptr_bits)}) {
             const auto domain{domain_of(*backing)};
-            const auto kept{gir::semantics::truncate_int(domain, bits)};
-            const auto value{domain.is_signed
-                                 ? static_cast<i64>(gir::semantics::signed_value(kept, domain))
-                                 : static_cast<i64>(gir::semantics::unsigned_value(kept, domain))};
-            return pool.intern(value, type);
+            return intern_int(pool, wrap_int(bits, domain.bits, domain.is_signed), type);
         }
     }
 
     // A pointer field's bits are its address, as `@ptrFromInt` makes it
     if (type.get_kind() == sema::type_kind::POINTER) {
-        return pool.intern(static_cast<u64>(bits), type);
+        return pool.intern(static_cast<u64>(*bit_pattern(bits, 64).to_u128()), type);
     }
 
-    if (type.get_kind() == sema::type_kind::BOOL) { return pool.intern(bits != 0, type); }
+    if (type.get_kind() == sema::type_kind::BOOL) { return pool.intern(!bits.is_zero(), type); }
     if (const auto format{sema::float_format_of(type)}) {
-        return gir::value::constant(pool, f128::decode(bits, *format), type).constant_index();
+        const auto encoded{*bit_pattern(bits, 128).to_u128()};
+        return gir::value::constant(pool, f128::decode(encoded, *format), type).constant_index();
     }
 
-    if (sema::is_integer(type.get_kind()) && folds_exactly(type)) {
+    if (sema::is_integer(type.get_kind())) {
         const auto domain{domain_of(type)};
-        const auto kept{gir::semantics::truncate_int(domain, bits)};
-        return intern_int(pool,
-                          domain.is_signed ? big_int{gir::semantics::signed_value(kept, domain)}
-                                           : big_int{gir::semantics::unsigned_value(kept, domain)},
-                          type);
+        return intern_int(pool, wrap_int(bits, domain.bits, domain.is_signed), type);
     }
 
     // A field with no bits holds the one value it can
-    ASSERT(type.get_kind() == sema::type_kind::VOID_,
-           "every type with a bit layout of at most 128 bits is read above");
+    ASSERT(type.get_kind() == sema::type_kind::VOID_, "every type with a bit layout is read above");
     return pool.intern(ip::void_value{}, type);
-}
-
-auto analyzer::bytes_of(ip::index value, const sema::type& type, const source& src)
-    -> result<stdx::option<std::vector<u8>>> {
-    auto&      pool{comp_.constants()};
-    const auto data{pool.value_at(value).data};
-    const auto arr{type.get_data().as_opt<sema::types::array>()};
-    const auto vec{sema::vector_of(type)};
-    if (arr || vec) {
-        const auto&     elem{arr ? arr->underlying : vec->underlying};
-        const auto      len{arr ? arr->len : vec->len};
-        const auto      agg{data.as_opt<ip::aggregate_value>()};
-        const auto      text{data.as_opt<std::string>()};
-        std::vector<u8> out;
-        for (usize i{0}; i < len; ++i) {
-            if (text && i < text->size()) {
-                out.emplace_back(static_cast<u8>((*text)[i]));
-                continue;
-            }
-            if (!agg || i >= agg->elements.size() || !agg->elements[i]) {
-                return comp_.report(u_,
-                                    src,
-                                    sema::error::COMPTIME_EVALUATION_FAILED,
-                                    "`@bitCast` of an undefined element at compile time");
-            }
-
-            const auto bytes{TRY(bytes_of(*agg->elements[i], elem, src))};
-            if (!bytes) { return stdx::option<std::vector<u8>>{}; }
-            out.insert(out.end(), bytes->begin(), bytes->end());
-        }
-        return stdx::option<std::vector<u8>>{std::move(out)};
-    }
-
-    // A scalar is stored in whole bytes, its lowest first on a little-endian target
-    const auto width{bit_width(type)};
-    if (!width || *width % 8 != 0 || *width > 128) { return stdx::option<std::vector<u8>>{}; }
-    const auto      bits{TRY(bits_of(value, type, src))};
-    const auto      facts{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str)};
-    std::vector<u8> out;
-    for (u64 k{0}; k < *width / 8; ++k) { out.emplace_back(static_cast<u8>(bits >> (k * 8))); }
-    if (facts.endian != "little") { std::ranges::reverse(out); }
-    return stdx::option<std::vector<u8>>{std::move(out)};
-}
-
-auto analyzer::value_of_bytes(gsl::span<const u8> bytes, sema::type& type, const source& src)
-    -> result<stdx::option<ip::index>> {
-    auto&      pool{comp_.constants()};
-    const auto arr{type.get_data().as_opt<sema::types::array>()};
-    const auto vec{sema::vector_of(type)};
-    if (arr || vec) {
-        auto&                                elem{arr ? arr->underlying : vec->underlying};
-        const auto                           len{arr ? arr->len : vec->len};
-        const auto                           size{len == 0 ? usize{0} : bytes.size() / len};
-        std::vector<stdx::option<ip::index>> elements;
-        for (usize i{0}; i < len; ++i) {
-            const auto element{TRY(value_of_bytes(bytes.subspan(i * size, size), elem, src))};
-            if (!element) { return stdx::option<ip::index>{}; }
-            elements.emplace_back(*element);
-        }
-        return stdx::option<ip::index>{pool.intern(ip::aggregate_value{std::move(elements)}, type)};
-    }
-
-    const auto width{bit_width(type)};
-    if (!width || *width % 8 != 0 || *width > 128 || *width / 8 != bytes.size()) {
-        return stdx::option<ip::index>{};
-    }
-    const auto      facts{codegen::target_facts::resolve(comp_.ctx().target_opts.triple_str)};
-    std::vector<u8> ordered{bytes.begin(), bytes.end()};
-    if (facts.endian != "little") { std::ranges::reverse(ordered); }
-    u128 bits{0};
-    for (usize k{0}; k < ordered.size(); ++k) { bits |= u128{ordered[k]} << (k * 8); }
-    return stdx::option<ip::index>{TRY(value_of_bits(bits, type, src))};
 }
 
 auto analyzer::fold_cast(builtin_t         which,
@@ -1024,11 +957,6 @@ auto analyzer::fold_cast(builtin_t         which,
                sema::comptime_int_fits(value, target, comp_.ptr_bits());
     }};
 
-    // The low `bits` of an integer of any width
-    const auto low_bits{[](const big_int& value) -> stdx::option<u128> {
-        if (const auto small{value.to_i128()}) { return static_cast<u128>(*small); }
-        return value.to_u128();
-    }};
     const auto format_of{[&](const sema::type& t) {
         return t.get_kind() == sema::type_kind::COMPTIME_FLOAT ? float_format::QUAD
                                                                : *sema::float_format_of(t);
@@ -1060,9 +988,8 @@ auto analyzer::fold_cast(builtin_t         which,
     case builtin_t::FROM_BACKING_INT: {
         // A packed struct or union is its backing integer's bits
         if (target.get_kind() != sema::type_kind::ENUM) {
-            const auto bits{exact ? low_bits(*exact) : stdx::none};
-            ASSERT(bits, "`apply_cast` checks the operand is an integer of the backing width");
-            return TRY(value_of_bits(*bits, target, src));
+            ASSERT(exact, "`apply_cast` checks the operand is an integer of the backing width");
+            return TRY(value_of_bits(bit_pattern(*exact, *bit_width(target)), target, src));
         }
 
         const auto n{comp_.nominal_of(target)};
@@ -1081,42 +1008,23 @@ auto analyzer::fold_cast(builtin_t         which,
     }
     case builtin_t::BIT_CAST: {
         // An array or vector reinterprets its elements' bits end to end, a packed type its fields'
-        const auto lined{[](const sema::type& t) {
-            const auto st{t.get_data().as_opt<sema::types::struct_t>()};
-            const auto ut{t.get_data().as_opt<sema::types::union_t>()};
-            return t.get_kind() == sema::type_kind::ARRAY ||
-                   t.get_kind() == sema::type_kind::VECTOR || (st && st->is_bit_packed()) ||
-                   (ut && ut->is_bit_packed());
-        }};
-
         // A speculated fold leaves reinterpreting a vector's bits to runtime
         if (comp_.speculating() && (sema::is_vector(from) || sema::is_vector(target))) {
             return comp_.needs_runtime(u_, src);
         }
 
-        if (lined(from) || lined(target)) {
-            // Past 128 bits or on a big-endian target the value's read as the bytes it is stored as
-            const auto facts{codegen::target_facts::resolve(ctx.target_opts.triple_str)};
-            const auto width{bit_width(target)};
-            if (facts.endian != "little" || !width || *width > 128) {
-                const auto bytes{from.get_kind() == sema::type_kind::COMPTIME_INT
-                                     ? stdx::option<std::vector<u8>>{}
-                                     : TRY(bytes_of(index, from, src))};
-                const auto value{bytes ? TRY(value_of_bytes(*bytes, target, src)) : stdx::none};
-                if (!value) {
-                    return comp_.report(u_,
-                                        src,
-                                        sema::error::COMPTIME_EVALUATION_FAILED,
-                                        "A `@bitCast` of lanes narrower than a byte is folded only "
-                                        "up to 128 bits on a little-endian target");
-                }
-                return operand{*value};
-            }
+        // An integer keeps its pattern at any width
+        if (exact && from.get_kind() == sema::type_kind::COMPTIME_INT &&
+            sema::is_integer(target.get_kind())) {
+            const auto domain{domain_of(target)};
+            return intern_int(pool, wrap_int(*exact, domain.bits, domain.is_signed), target);
+        }
 
-            const auto bits{exact && from.get_kind() == sema::type_kind::COMPTIME_INT
-                                ? low_bits(*exact)
-                                : stdx::option<u128>{TRY(bits_of(index, from, src))}};
-            if (!bits) {
+        // An untyped integer takes the target's width, an untyped float an `f64`'s pattern
+        const auto width{bit_width(target)};
+        ASSERT(width, "`check_bit_cast` leaves only targets with a bit layout");
+        if (exact && from.get_kind() == sema::type_kind::COMPTIME_INT) {
+            if (!exact->fits(*width, false) && !exact->fits(*width, true)) {
                 return comp_.report(u_,
                                     src,
                                     sema::error::LITERAL_OUT_OF_RANGE,
@@ -1124,29 +1032,14 @@ auto analyzer::fold_cast(builtin_t         which,
                                                 exact->to_string(),
                                                 display(target)));
             }
-            return operand{TRY(value_of_bits(*bits, target, src))};
+            return operand{TRY(value_of_bits(bit_pattern(*exact, *width), target, src))};
         }
-
-        // An untyped integer takes the target's width, an untyped float an `f64`'s pattern
-        const sema::type&  source_type{from.get_kind() == sema::type_kind::COMPTIME_FLOAT
-                                           ? builtin(sema::type_kind::F64)
-                                           : from};
-        stdx::option<u128> bits;
-        if (exact) {
-            bits = low_bits(*exact);
-        } else if (number) {
-            bits = number->encode(format_of(source_type));
+        if (number && from.get_kind() == sema::type_kind::COMPTIME_FLOAT) {
+            const big_int pattern{number->encode(format_of(builtin(sema::type_kind::F64)))};
+            return operand{TRY(value_of_bits(pattern, target, src))};
         }
-
-        // An integer keeps its pattern at any width
-        if (exact && sema::is_integer(target.get_kind())) {
-            const auto domain{domain_of(target)};
-            return intern_int(pool, wrap_int(*exact, domain.bits, domain.is_signed), target);
-        }
-
-        // `check_bit_cast` leaves only a scalar of at most 128 bits here
-        ASSERT(bits, "a scalar `@bitCast` operand has a bit pattern");
-        return TRY(value_of_bits(*bits, target, src));
+        const auto pattern{TRY(bits_of(index, from, src))};
+        return operand{TRY(value_of_bits(pattern, target, src))};
     }
     case builtin_t::INT_FROM_FLOAT: {
         ASSERT(number, "`apply_cast` checks the operand is a float");
@@ -1364,7 +1257,8 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             // A bit-packed value's backing integer is its bits
             if (is_bit_packed(from) && !v.data.is<ip::undefined_value>()) {
                 const auto bits{TRY(bits_of(*folded, from, src))};
-                return intern_int(pool, big_int{bits}, *backing);
+                const auto domain{domain_of(*backing)};
+                return intern_int(pool, wrap_int(bits, domain.bits, domain.is_signed), *backing);
             }
 
             UNREACHABLE("`@backingInt` takes only an enum, a tagged union or a packed value");

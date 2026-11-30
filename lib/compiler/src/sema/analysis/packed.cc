@@ -10,6 +10,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
@@ -108,26 +109,27 @@ auto analyzer::materialize_packed(const ip::value& value, sema::type& type, cons
     // Each field clears its bits in the backing, then sets the ones its known value has
     auto&      backing_type{backing_int(n)};
     const auto merge_known{[&](usize index, ip::index field) -> result<void> {
-        auto&            field_type{field_type_at(type, index)};
-        const auto       at{packed_layout(type, index, field_type)};
-        const u128       field_mask{at.fbits >= 128 ? ~u128{0} : ((u128{1} << at.fbits) - 1)};
-        const u128       all_ones{at.n >= 128 ? ~u128{0} : ((u128{1} << at.n) - 1)};
-        const u128       mask{(field_mask << at.offset) & all_ones};
-        const u128       bits{((TRY(bits_of(field, field_type, src)) & field_mask) << at.offset)};
+        auto&         field_type{field_type_at(type, index)};
+        const auto    at{packed_layout(type, index, field_type)};
+        auto&         pool{comp_.constants()};
+        const big_int ones{i128{-1}};
+        const auto    all_ones{wrap_int(ones, at.n, false)};
+        const auto    mask{wrap_int(ones, at.fbits, false).shl(at.offset) & all_ones};
+        const auto    bits{
+            wrap_int(TRY(bits_of(field, field_type, src)), at.fbits, false).shl(at.offset)};
         const gir::value old{builder_.emit_load(whole.address, backing_type), backing_type};
         const gir::value cleared{
             builder_.emit_binary(
                 instruction_kind::AND,
                 old,
-                constant(comp_.constants().intern(all_ones ^ mask, backing_type), backing_type),
+                constant(intern_int(pool, all_ones ^ mask, backing_type), backing_type),
                 backing_type),
             backing_type};
         const gir::value merged{
-            builder_.emit_binary(
-                instruction_kind::OR,
-                cleared,
-                constant(comp_.constants().intern(bits, backing_type), backing_type),
-                backing_type),
+            builder_.emit_binary(instruction_kind::OR,
+                                 cleared,
+                                 constant(intern_int(pool, bits, backing_type), backing_type),
+                                 backing_type),
             backing_type};
         builder_.emit_store(whole.address, merged);
         return {};
