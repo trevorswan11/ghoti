@@ -452,6 +452,19 @@ class compilation {
                                            std::string                 message) -> stdx::err<stop>;
 
   private:
+    // The ctor an impl target calls, by declaration
+    struct ctor_call {
+        decl_id                    decl;
+        gsl::not_null<const unit*> owner;
+        gsl::span<const ref>       args;
+    };
+
+    // The impl parameters a target binds so far, and whether it also fixes an argument
+    struct impl_unification {
+        std::vector<stdx::option<ip::index>> bound;
+        bool                                 fixed{false};
+    };
+
     struct runtime_site {
         gsl::not_null<const unit*>    u;
         source                        src;
@@ -473,6 +486,16 @@ class compilation {
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
     [[nodiscard]] auto impl_params_for(const impl_entry& entry, sema::type& target)
         -> result<stdx::option<std::vector<ip::index>>>;
+    // The ctor an impl target's call names, with the arguments written
+    [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
+        -> result<stdx::option<ctor_call>>;
+    // Matches `call` against `target`'s ctor instance at any depth, binding the parameters it
+    // names, false when it doesn't match
+    [[nodiscard]] auto unify_impl_target(const impl_entry&        entry,
+                                         gsl::span<const inst_id> params,
+                                         inst_id                  call,
+                                         sema::type&              target,
+                                         impl_unification&        unified) -> result<bool>;
     [[nodiscard]] auto impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>>;
     [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
         -> std::string;

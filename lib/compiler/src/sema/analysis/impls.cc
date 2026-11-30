@@ -162,12 +162,51 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
                       "parameters, as in `impl(T: type) I for Box(T)`");
     }
 
+    if (!TRY(called_ctor(entry, *call))) {
+        return report(*entry.owner,
+                      src,
+                      sema::error::TYPE_MISMATCH,
+                      "A parameterized impl's target calls a type constructor declared by name");
+    }
+
+    impl_unification unified{.bound = std::vector<stdx::option<ip::index>>(shape.params.size())};
+    if (!TRY(unify_impl_target(entry, shape.params, *call, target, unified))) {
+        return stdx::option<std::vector<ip::index>>{};
+    }
+
+    std::vector<ip::index> values;
+    for (const auto value : unified.bound) {
+        if (!value) {
+            return report(*entry.owner,
+                          src,
+                          sema::error::TYPE_MISMATCH,
+                          "Each impl parameter must be an argument of a type constructor the "
+                          "target calls, as in `Pair(Box(T), i32)`");
+        }
+        values.emplace_back(*value);
+    }
+
+    // Fixed arguments match when the target, built from the bound parameters, is this instance
+    if (unified.fixed) {
+        analyzer a{*this, *entry.owner};
+        for (usize k{0}; k < shape.params.size(); ++k) { a.bind(shape.params[k], values[k]); }
+        const auto built{TRY(a.eval_type(shape.target, src))};
+        if (built.get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
+    }
+
+    return stdx::option<std::vector<ip::index>>{std::move(values)};
+}
+
+auto compilation::called_ctor(const impl_entry& entry, inst_id call)
+    -> result<stdx::option<ctor_call>> {
     // The ctor is a declaration of this module, or a member of an imported one as `std.Option`
-    record_reader         rec{m, m.data_of(*call).pl.extra};
+    const auto&           m{*entry.owner->uir};
+    const auto&           src{m.src_of(call)};
+    record_reader         rec{m, m.data_of(call).pl.extra};
     const auto            callee{as_inst(*rec.ref_field())};
     stdx::option<decl_id> ctor_decl;
     const unit*           ctor_unit{entry.owner.get()};
-    if (m.tag_of(*call) == tag::call) {
+    if (m.tag_of(call) == tag::call) {
         rec.skip_ref();
         if (callee && m.tag_of(*callee) == tag::decl_val) {
             const decl_id decl{m.data_of(*callee).un.aux};
@@ -202,55 +241,49 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
         }
     }
 
-    const auto args{rec.refs_field()};
-    if (!ctor_decl) {
-        return report(*entry.owner,
-                      src,
-                      sema::error::TYPE_MISMATCH,
-                      "A parameterized impl's target calls a type constructor declared by name");
-    }
+    if (!ctor_decl) { return stdx::option<ctor_call>{}; }
+    return stdx::option<ctor_call>{
+        ctor_call{.decl = *ctor_decl, .owner = ctor_unit, .args = rec.refs_field()}};
+}
 
+auto compilation::unify_impl_target(const impl_entry&        entry,
+                                    gsl::span<const inst_id> params,
+                                    inst_id                  call,
+                                    sema::type&              target,
+                                    impl_unification&        unified) -> result<bool> {
+    const auto& m{*entry.owner->uir};
+    const auto  n{nominal_of(target)};
+    const auto  ctor{TRY(called_ctor(entry, call))};
+    if (!n || !n->creator || !ctor) { return false; }
     const auto& creator{*n->creator};
-    if (creator.owner.get() != ctor_unit || creator.decl != *ctor_decl) {
-        return stdx::option<std::vector<ip::index>>{};
-    }
+    if (creator.owner.get() != ctor->owner.get() || creator.decl != ctor->decl) { return false; }
 
-    // An argument naming a parameter binds it, and any other is fixed
-    std::vector<stdx::option<ip::index>> bound(shape.params.size());
-    bool                                 fixed{false};
-    for (usize j{0}; j < args.size() && j < creator.bindings.size(); ++j) {
-        const auto arg{as_inst(args[j])};
-        const auto param{arg ? std::ranges::find(shape.params, *arg) : shape.params.end()};
-        if (param == shape.params.end()) {
-            fixed = true;
+    // An argument naming a parameter binds it, a ctor call unifies with the instance passed,
+    // and any other is fixed
+    for (usize j{0}; j < ctor->args.size() && j < creator.bindings.size(); ++j) {
+        ASSERT(creator.bindings[j].value, "a type constructor's arguments are known");
+        const auto value{*creator.bindings[j].value};
+        const auto arg{as_inst(ctor->args[j])};
+        const auto param{arg ? std::ranges::find(params, *arg) : params.end()};
+        if (param != params.end()) {
+            // A parameter named twice takes one value
+            auto& slot{unified.bound[static_cast<usize>(param - params.begin())]};
+            if (slot && *slot != value) { return false; }
+            slot.emplace(value);
             continue;
         }
 
-        ASSERT(creator.bindings[j].value, "a type constructor's arguments are known");
-        bound[static_cast<usize>(param - shape.params.begin())] = *creator.bindings[j].value;
-    }
-
-    std::vector<ip::index> values;
-    for (const auto value : bound) {
-        if (!value) {
-            return report(*entry.owner,
-                          src,
-                          sema::error::TYPE_MISMATCH,
-                          "Each impl parameter must be an argument of the target's constructor "
-                          "itself, not part of a fixed argument");
+        const bool nested{arg &&
+                          (m.tag_of(*arg) == tag::call || m.tag_of(*arg) == tag::field_call)};
+        if (nested && constants().is_type(value) && TRY(called_ctor(entry, *arg))) {
+            if (!TRY(unify_impl_target(entry, params, *arg, constants().type_at(value), unified))) {
+                return false;
+            }
+            continue;
         }
-        values.emplace_back(*value);
+        unified.fixed = true;
     }
-
-    // Fixed arguments match when the target, built from the bound parameters, is this instance
-    if (fixed) {
-        analyzer a{*this, *entry.owner};
-        for (usize k{0}; k < shape.params.size(); ++k) { a.bind(shape.params[k], values[k]); }
-        const auto built{TRY(a.eval_type(shape.target, src))};
-        if (built.get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
-    }
-
-    return stdx::option<std::vector<ip::index>>{std::move(values)};
+    return true;
 }
 
 auto compilation::impls_of(sema::type& target)

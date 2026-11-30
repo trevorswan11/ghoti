@@ -70,4 +70,29 @@ TEST_CASE("A field default that references another module resolves") {
               {mock_file{"opts.gh", opts_gh, "opts"}}) == 56);
 }
 
+TEST_CASE("A runtime field default from another module runs where the value is built") {
+    constexpr std::string_view lib_gh{R"(
+        let mut counter: i32 = 0;
+        const bump = fn(): i32 { counter += 1; return counter * 10; };
+        const helper = fn(x: i32): i32 { return x + 1; };
+        pub const Cfg = struct {
+            pub a: i32 = bump(),
+            pub b: i32 = helper(4),
+            pub c: i32 = if (counter > 0) 7 else 9,
+        };
+    )"};
+
+    CHECK(helpers::compile_and_run(
+              R"(
+            import "lib.gh" as lib;
+            const helper = fn(x: i32): i32 { return x * 1000; };
+            pub const main = fn(): i32 {
+                let x = lib.Cfg{};
+                let y = lib.Cfg{ .b = 1 };
+                return x.a + x.b + x.c + y.a + y.b;
+            };
+        )",
+              {mock_file{"lib.gh", lib_gh, "lib"}}) == 10 + 5 + 7 + 20 + 1);
+}
+
 } // namespace ghoti::tests
