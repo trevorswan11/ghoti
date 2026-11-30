@@ -1156,6 +1156,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `A || B` picks a power-of-two tag type wide enough for every value when neither side's holds them
 - A `comptime xs...` pack knows every element at compile time, like a run of `comptime x: auto` parameters, so it takes enum literals, types and untyped numbers; each set of values is its own instance (#533)
 - `@This()` in an impl body names the impl's target outside a method too, as in `const Out = @This();`, and in a parameterized impl names each instance it applies to; in an interface body it stays an error (#534)
+- A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
+- An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - Fixed: a parameterized impl's method that read a sibling constant built from the impl's parameters, as `const N = @sizeOf(T);`, crashed the compiler; it reads its own instance's
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)

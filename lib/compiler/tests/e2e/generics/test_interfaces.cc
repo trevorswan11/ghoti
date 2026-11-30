@@ -1041,14 +1041,63 @@ TEST_CASE("A parameterized impl's target calls a constructor with its parameters
                                       DEFS),
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised(fmt::format(R"({}
-        impl(T: type) I for Pair(Box(T), i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
-        const g = fn(): i32 {{
-            const p: Pair(Box(u8), i32) = .{{ .a = .{{ .v = 1 }}, .b = 2 }};
+        impl(T: type) I for Pair([]T, i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+        const g = fn(s: []u8): i32 {{
+            const p: Pair([]u8, i32) = .{{ .a = s, .b = 2 }};
             return p.f();
         }};
+        pub const main = fn(): i32 {{ return g("hi"); }};
     )",
                                       DEFS),
                           sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("An impl target binds a parameter nested in a constructor argument at any depth") {
+    CHECK(helpers::compile_and_run(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        const Box = fn(comptime T: type): type { return struct { v: T }; };
+        const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+        impl(T: type) Show for Pair(Box(T), i32) {
+            pub const show = fn(&self): i32 { return @intCast(i32, @sizeOf(T)) * 100 + self.b; };
+        }
+        impl(T: type) Show for Pair(T, T) {
+            pub const show = fn(&self): i32 { return 7; };
+        }
+        impl(T: type) Show for Box(Box(Box(T))) {
+            pub const show = fn(&self): i32 { return @intCast(i32, @sizeOf(T)); };
+        }
+        pub const main = fn(): i32 {
+            const p = Pair(Box(u16), i32){ .a = .{ .v = 1 }, .b = 3 };
+            const q = Pair(u8, u8){ .a = 1, .b = 2 };
+            const r = Box(Box(Box(u32))){ .v = .{ .v = .{ .v = 1 } } };
+            return p.show() + q.show() + r.show();
+        };
+    )") == 203 + 7 + 4);
+}
+
+TEST_CASE("A parameter named twice in an impl target takes one value") {
+    const auto result{helpers::type_check_diags(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+        impl(T: type) Show for Pair(T, T) { pub const show = fn(&self): i32 { return 7; }; }
+        const f = fn(): i32 { const q = Pair(u8, u16){ .a = 1, .b = 2 }; return q.show(); };
+    )")};
+    CHECK(result.message_contains("has no field named 'show'"));
+}
+
+TEST_CASE("Nested impl targets that cover one instance are `DUPLICATE_IMPL`") {
+    CHECK(helpers::raised(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        const Box = fn(comptime T: type): type { return struct { v: T }; };
+        const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+        impl(T: type) Show for Pair(Box(T), i32) { pub const show = fn(&self): i32 { return 1; }; }
+        impl(T: type) Show for Pair(T, i32) { pub const show = fn(&self): i32 { return 2; }; }
+        const f = fn(): i32 {
+            const p = Pair(Box(u8), i32){ .a = .{ .v = 1 }, .b = 3 };
+            return p.show();
+        };
+    )",
+                          sema::error::DUPLICATE_IMPL));
 }
 
 TEST_CASE("A parameterized impl's method is analyzed only for a target that uses it") {

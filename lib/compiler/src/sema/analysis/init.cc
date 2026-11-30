@@ -290,6 +290,27 @@ auto analyzer::field_default(sema::type&           type,
 
     const auto body{from.body};
 
+    // A default declared in another module runs here, analyzed in that module's scope
+    if (n->owner->index != u_.index && gir_fn_ && fn_ && !is_comptime()) {
+        analyzer owner{comp_, *n->owner, *fn_, *gir_fn_};
+        owner.enter(member_context{});
+        owner.builder_.set_insert_point(*gir_fn_, *builder_.get_segment());
+        owner.builder_.set_location(builder_.get_location());
+        owner.builder_.set_splice(builder_.is_splicing());
+        const auto out{TRY(owner.analyze_body(body))};
+        ASSERT(out.yielded && !owner.jump_, "AstGen rejects a field default that jumps");
+
+        // Coerced where the default is written, since `src` is in this module's AST
+        const auto& at{owner.src_of(body.back())};
+        const auto  typed{TRY(
+            owner.coerce_to(*out.yielded, st.type_at(index), at, {.what = use_site::kind::STORE}))};
+        const auto  known{owner.comptime_value(typed)};
+        const auto  value{known ? operand{*known} : operand{TRY(owner.as_runtime(typed, at))}};
+        // This function carries on where the default's code ended
+        builder_.set_segment(*owner.builder_.get_segment());
+        return value;
+    }
+
     // A default declared in another module is evaluated there, at compile time
     if (n->owner->index != u_.index) {
         analyzer   owner{comp_, *n->owner};
