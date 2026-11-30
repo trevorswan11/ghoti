@@ -218,6 +218,11 @@ auto analyzer::call_operand(const operand&       callee,
     }
 
     if (const auto body{comp_.closure_body(type_of(callee))}) {
+        // A known closure runs at compile time as its body's copy over the environment
+        if (const auto env{comptime_value(callee)}; env && is_comptime()) {
+            const auto copy{TRY(comp_.closure_function(*body, *env))};
+            return call_function(*comp_.const_function(copy), args, src, callee_src, false);
+        }
         return call_closure(callee, *body, args, src);
     }
 
@@ -384,6 +389,13 @@ auto analyzer::call_through_field(ref                  object_ref,
     const auto base{TRY(address_of(object_ref, src))};
     const auto field{TRY(field_place(base, name, src))};
     auto&      field_type{*field.pointee};
+
+    // A closure field is called through the environment it holds
+    if (comp_.closure_body(field_type) || comp_.closure_generic(field_type)) {
+        const slot_value env{.address = field.address, .type = &field_type};
+        return call_operand(env, args, src, src);
+    }
+
     const auto pointer{field_type.get_data().as_opt<sema::types::pointer>()};
     const auto fn{
         (pointer ? pointer->underlying : field_type).get_data().as_opt<sema::types::function>()};

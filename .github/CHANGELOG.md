@@ -1177,6 +1177,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a compile-time `match` on an `undefined` value silently took its `_` arm
 - Fixed: calling a function that returns `impl Fn(...)`, as in `mk(3)(1)`, checked the arguments against the returned function's bound
 - Fixed: a compile-time call that read or wrote a module-level `comptime let mut` could be memoized, so a second call returned the first one's value; a local `const` also couldn't read one
+- A closure made at compile time has the same closure type as one made at runtime, so `const g = mk(3);` with an `impl Fn(...)` return and a struct field typed `@TypeOf(closure)` hold it
+    - Its environment holds the captured values, and a call or `fn(...)` erasure at compile time runs a copy of the body with them folded in
+    - A struct field of a closure type is callable, as `s.f(1)`
 - Fixed: a parameterized impl's method that read a sibling constant built from the impl's parameters, as `const N = @sizeOf(T);`, crashed the compiler; it reads its own instance's
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)

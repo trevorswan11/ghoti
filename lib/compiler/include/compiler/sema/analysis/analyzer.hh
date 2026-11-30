@@ -431,6 +431,8 @@ class analyzer {
     [[nodiscard]] auto comptime_closure(inst_id inst) -> result<operand>;
     // A closure of a runtime body, its environment built here
     [[nodiscard]] auto local_closure(inst_id inst) -> result<operand>;
+    // A closure's value: its environment, built here or known at compile time
+    [[nodiscard]] auto closure_value(inst_id inst) -> result<operand>;
     // The value a capture slot the body reads elsewhere holds in `captures`
     [[nodiscard]] auto capture_placeholder() -> ip::index;
     // A closure's environment built from what it stores

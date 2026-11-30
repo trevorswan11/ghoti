@@ -513,6 +513,9 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
                 if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
                     return st->type_at(i);
                 }
+                if (const auto cl{type.get_data().as_opt<sema::types::closure_t>()}) {
+                    return *cl->captures[i].storage_type;
+                }
 
                 return type.get_data().as<sema::types::array>().underlying;
             }()};

@@ -128,6 +128,8 @@ class compilation {
     [[nodiscard]] auto comptime_function(const instance&                fn,
                                          gsl::span<const named_capture> captures)
         -> result<ip::index>;
+    // A closure's value at compile time as a function, a copy of its body over the known `env`
+    [[nodiscard]] auto closure_function(const instance& body, ip::index env) -> result<ip::index>;
     // Leaves a just-declared function's body off the queue until a runtime use needs it
     auto defer_body(instance& fn) -> void;
     using function_names = ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>>;
@@ -486,6 +488,11 @@ class compilation {
     using memo_entry = stdx::option<operand>;
 
   private:
+    // A copy of `fn` over the known `captures`, named for `named` and a value of `type`
+    [[nodiscard]] auto comptime_copy(const instance&                fn,
+                                     std::vector<ip::index>         captures,
+                                     sema::type&                    type,
+                                     gsl::span<const named_capture> named) -> result<ip::index>;
     // A declaration's value, its analysis state reached through `state_of`
     // `setup` prepares the analyzer, binding what the declaration's namespace provides
     template <typename State, typename Setup>

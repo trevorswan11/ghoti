@@ -219,11 +219,45 @@ auto compilation::with_environment(sema::type& signature, sema::type& env_type) 
 
 auto compilation::comptime_function(const instance& fn, gsl::span<const named_capture> captures)
     -> result<ip::index> {
+    return comptime_copy(fn, fn.captures, *fn.type, captures);
+}
+
+auto compilation::closure_function(const instance& body, ip::index env) -> result<ip::index> {
+    ASSERT(body.env, "only a closure's body reads an environment");
+    const auto& closure_env{*body.env};
+    const auto& closure{closure_env.type->get_data().as<sema::types::closure_t>()};
+    const auto& held{constants().value_at(env).data.as<ip::aggregate_value>()};
+
+    // Each stored capture is read back, through the reference a borrowed one holds
+    auto                       captures{body.captures};
+    std::vector<named_capture> named;
+    for (usize slot{0}; slot < closure_env.fields.size(); ++slot) {
+        const auto field{closure_env.fields[slot]};
+        if (!field) { continue; }
+        const auto element{held.elements[*field]};
+        ASSERT(element, "a compile-time environment sets every capture");
+        auto value{*element};
+        if (closure.captures[*field].mode == sema::types::capture_mode::REF) {
+            const auto& address{constants().value_at(value).data.as<ip::address_value>()};
+            value = address.pointee.front();
+        }
+
+        captures[slot] = value;
+        named.emplace_back(named_capture{closure.captures[*field].name, value});
+    }
+
+    return comptime_copy(body, std::move(captures), closure.signature, named);
+}
+
+auto compilation::comptime_copy(const instance&                fn,
+                                std::vector<ip::index>         captures,
+                                sema::type&                    type,
+                                gsl::span<const named_capture> named) -> result<ip::index> {
     const auto& u{*fn.owner};
     const auto  node{u.uir->src_of(fn.func).as_opt<ast::node_id>()};
     ASSERT(node, "a function made into a compile-time value is written in the source");
     std::vector<std::string> parts;
-    for (const auto& [name, value] : captures) {
+    for (const auto& [name, value] : named) {
         parts.emplace_back(fmt::format(
             "{}.{}", name, gir::const_value::from_interned(constants(), value).mangle()));
     }
@@ -240,7 +274,7 @@ auto compilation::comptime_function(const instance& fn, gsl::span<const named_ca
 
     if (!const_functions_.contains(symbol)) {
         member_context member{
-            .captures  = fn.captures,
+            .captures  = std::move(captures),
             .self_type = fn.self_type,
             .scope     = fn.scope,
             .symbol    = lasting_name(symbol),
@@ -252,7 +286,7 @@ auto compilation::comptime_function(const instance& fn, gsl::span<const named_ca
         const_functions_.emplace(symbol, copy->fn);
     }
 
-    return constants().intern(symbol, *fn.type);
+    return constants().intern(symbol, type);
 }
 
 auto compilation::named_function(const function_names& names, ip::index value)
@@ -498,7 +532,11 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
         known.emplace_back(*index);
     }
 
-    if (!borrows) { return local_function(func, std::move(known)); }
+    // A closure over known values is its environment, as a runtime one is
+    if (!borrows) {
+        if (fn_) { return closure_value(inst); }
+        return local_function(func, std::move(known));
+    }
     auto member{member_context_here()};
     member.captures = std::move(known);
     return comp_.declare_comptime_closure(
@@ -506,17 +544,22 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::local_closure(inst_id inst) -> result<operand> {
+    record_reader rec{record(inst)};
+    const auto    func{*as_inst(*rec.ref_field())};
+
+    // A closure borrowing compile-time memory runs only there, as does one with no body around it
+    if (!fn_ || (is_comptime() && (captures_by_ref(mod(), inst) || is_move_fn(mod(), func)))) {
+        return comptime_closure(inst);
+    }
+    return closure_value(inst);
+}
+
+auto analyzer::closure_value(inst_id inst) -> result<operand> {
     const auto&   src{src_of(inst)};
     record_reader rec{record(inst)};
     const auto    func{*as_inst(*rec.ref_field())};
     const auto    count{rec.count()};
-
-    // A compile-time call's closure, or one borrowing compile-time memory, runs only there
-    if (!gir_fn_ || (is_comptime() && (captures_by_ref(mod(), inst) || is_move_fn(mod(), func)))) {
-        return comptime_closure(inst);
-    }
-
-    const bool moves{is_move_fn(mod(), func)};
+    const bool    moves{is_move_fn(mod(), func)};
 
     auto&                                               ctx{comp_.ctx()};
     std::vector<ip::index>                              known;
@@ -528,6 +571,8 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
     std::vector<ref>                                    capture_refs;
     std::vector<std::pair<u32, u32>>                    pack_slots;
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs;
+    std::vector<std::pair<u32, ip::index>>              folded;
+    std::vector<stdx::option<ip::index>>                env_values;
     const auto                                          placeholder{capture_placeholder()};
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
@@ -616,8 +661,13 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
             index = comp_.function_value(*fn->fn);
         }
 
-        const bool is_const{from && (mod().tag_of(*from) == tag::const_local ||
-                                     (mod().tag_of(*from) == tag::param && index))};
+        // A runtime parameter is stored, though a compile-time call knows its value
+        const bool param{from && mod().tag_of(*from) == tag::param};
+        const bool stored_param{param && is_comptime() && !is_comptime_param(*from) && index &&
+                                !comp_.constants().is_type(*index) &&
+                                !sema::is_comptime_numeric(type_of(value).get_kind())};
+        const bool is_const{
+            from && (mod().tag_of(*from) == tag::const_local || (param && index && !stored_param))};
         // A capturing generic's binding holds its environment, which is captured like a value
         const auto generic{value.is<slot_value>() ? comp_.closure_generic(type_of(value))
                                                   : stdx::none};
@@ -632,17 +682,32 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
             continue;
         }
 
-        // At compile time a known capture is folded into the function's value
-        if (is_comptime()) {
-            if (!index || moves) { return comp_.needs_runtime(u_, src); }
-            named.emplace_back(named_capture{name, *index});
-            fields.emplace_back(stdx::none);
-            known.emplace_back(*index);
-            continue;
-        }
-
+        if (is_comptime() && !index) { return comp_.needs_runtime(u_, src); }
         const auto typed{TRY(concrete(value, src))};
         auto&      captured{type_of(typed)};
+
+        // At compile time the environment holds the known value, as the runtime one would
+        if (is_comptime()) {
+            const auto held{comptime_value(typed)};
+            if (!held || captured.is_generic_value()) { return comp_.needs_runtime(u_, src); }
+            const bool copies{moves || captured_by_value(captured)};
+            auto&      storage{copies ? captured
+                                      : ctx.get_reference(sema::types::mut::CONSTANT, captured)};
+            named.emplace_back(named_capture{name, *held});
+            folded.emplace_back(i, *held);
+            env_values.emplace_back(
+                copies ? *held
+                       : comp_.constants().intern(
+                             ip::address_value{.symbol = {}, .pointee = {*held}}, storage));
+            fields.emplace_back(static_cast<u32>(captures.size()));
+            captures.emplace_back(sema::types::closure_capture{
+                name,
+                &captured,
+                &storage,
+                copies ? sema::types::capture_mode::VALUE : sema::types::capture_mode::REF});
+            known.emplace_back(placeholder);
+            continue;
+        }
 
         // A capturing generic is called through its environment, so it is borrowed
         if (captured.is_generic_value() && !moves) {
@@ -679,24 +744,26 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
 
     if (is_comptime() && !named.empty()) {
         if (self_slot) { return comp_.needs_runtime(u_, src); }
-        const auto plain{TRY(local_function(func, std::move(known)))};
 
         // A generic's instances read the known captures it was declared with
-        if (plain.is<generic_ref>()) { return plain; }
-        const auto fn{plain.as_opt<function_ref>()};
-        if (!fn) { return comp_.needs_runtime(u_, src); }
-        return operand{TRY(comp_.comptime_function(*fn->fn, named))};
+        if (comp_.is_generic(u_, func)) {
+            for (const auto& [slot, value] : folded) { known[slot] = value; }
+            const auto plain{TRY(local_function(func, std::move(known)))};
+            if (!plain.is<generic_ref>()) { return comp_.needs_runtime(u_, src); }
+            return plain;
+        }
     }
 
     if (captures.empty()) {
         return local_function(func, std::move(known), self_slot, std::move(known_packs));
     }
-    if (is_comptime()) { return comp_.needs_runtime(u_, src); }
+    if (is_comptime() && named.empty()) { return comp_.needs_runtime(u_, src); }
 
     // A `const` names a compile-time value, which an environment of runtime values isn't, while a
     // generic's instances are each built where they are called
-    if (const auto binder{binder_of(inst)};
-        binder && mod().tag_of(*binder) == tag::const_local && !comp_.is_generic(u_, func)) {
+    if (const auto binder{binder_of(inst)}; !is_comptime() && binder &&
+                                            mod().tag_of(*binder) == tag::const_local &&
+                                            !comp_.is_generic(u_, func)) {
         return comp_.report(u_,
                             src,
                             sema::error::ILLEGAL_BINDING_KIND,
@@ -728,9 +795,15 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
                                                   .signature    = signature})));
     }
 
-    const auto generic{declared->as_opt<generic_ref>()};
-    return build_environment(generic ? *generic->fn->env : *declared->as<function_ref>().fn->env,
-                             stored);
+    const auto  generic{declared->as_opt<generic_ref>()};
+    const auto& env{generic ? *generic->fn->env : *declared->as<function_ref>().fn->env};
+
+    // A closure made at compile time is its known environment, of the type a runtime one has
+    if (is_comptime()) {
+        return operand{comp_.constants().intern(ip::aggregate_value{std::move(env_values)},
+                                                env.value_type.value_or(*env.type))};
+    }
+    return build_environment(env, stored);
 }
 
 auto analyzer::capture_placeholder() -> ip::index {
@@ -906,8 +979,17 @@ auto analyzer::comptime_callable(const operand& op, sema::type& target, const so
     const auto pointer{target.get_data().as_opt<sema::types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
     if (!signature.get_data().is<sema::types::function>()) { return stdx::none; }
-    if (const auto index{comptime_value(op)}; index && comp_.const_function(*index)) {
-        return operand{*index};
+    const auto index{comptime_value(op)};
+    if (index && comp_.const_function(*index)) { return operand{*index}; }
+
+    // A known closure is its body's copy over the environment
+    if (const auto body{comp_.closure_body(type_of(op))}; index && body) {
+        const auto& closure{type_of(op).get_data().as<sema::types::closure_t>()};
+        if (&comp_.ctx().with_erasure(closure.signature, true) != &signature &&
+            &closure.signature != &signature) {
+            return stdx::none;
+        }
+        return operand{TRY(comp_.closure_function(*body, *index))};
     }
 
     // A generic that captures nothing is its instance for the signature's parameters
