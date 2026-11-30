@@ -780,10 +780,8 @@ comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexce
 // The format a compile-time float of type `t` is held in; `comptime_float` keeps full `f128`
 [[nodiscard]] auto float_format_of(const type& t) noexcept -> stdx::option<float_format>;
 
-// `value` rounded into `t`'s format, unchanged when `t` is not a float type. A math result that
-// is still untyped is recomputed in a concrete `t` rather than rounded a second time.
-[[nodiscard]] auto
-fit_float(f128 value, const type& t, stdx::option<math_origin> origin = stdx::none) -> f128;
+// `value` rounded into `t`'s format, unchanged when `t` is not a float type
+[[nodiscard]] auto fit_float(f128 value, const type& t) -> f128;
 
 // Bit width of `t` when used as a field of a bit-packed `packed struct`/`packed union`, or
 // none when `t` is not packed-eligible. `ptr_bits` sizes pointer-like fields.

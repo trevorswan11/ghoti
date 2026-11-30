@@ -254,7 +254,7 @@ auto const_value::to_gir_value(ip::pool& pool) const -> value {
         [&](const const_addr& a) { return make(a.symbol); },
         [&](const const_ref&) { return make(void_val{}); },
         [&](const const_dyn_fat_ptr&) { return make(void_val{}); },
-        [&](const f128& f) { return value::constant(pool, f, type_, origin_); },
+        [&](const f128& f) { return value::constant(pool, f, type_); },
         [&](const stdx::option<sema::type&>& t) { return value::type_constant(pool, t, type_); },
         [&](const auto& v) { return make(v); });
 }

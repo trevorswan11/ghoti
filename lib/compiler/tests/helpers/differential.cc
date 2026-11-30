@@ -422,6 +422,13 @@ auto classify_all(const std::vector<expr_template>&              templates,
         for (const auto& diag : *diags) {
             const auto snap{diag.snapshot()};
             if (snap.level != diagnostic_level::ERROR || !snap.location()) { continue; }
+            // An error inside an imported module, like a math kernel, isn't one case's line
+            if (const auto owner{diag.origin()};
+                owner && owner->path.filename() != helpers::TEST_FILENAME) {
+                FAIL_CHECK(
+                    fmt::format("folding failed in {}: {}", owner->path.string(), snap.message));
+                continue;
+            }
             if (snap.location()->line >= pending.size()) { continue; }
             const auto [t, k]{pending[snap.location()->line]};
             auto& target{classified[t][k]};

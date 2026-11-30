@@ -233,7 +233,8 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     const bool entry{u.source.get() == prog_.root.get() && !d.owner && name == ctx_.user_main_name};
     naming_.emplace_back(u.index, decl);
     const auto named{gsl::finally([this] { naming_.pop_back(); })};
-    auto       symbol{!fixed && !entry && TRY(collides(name, function))
+    const bool late{late_units_from_ && u.index >= *late_units_from_};
+    auto       symbol{!fixed && !entry && (late || TRY(collides(name, function)))
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
@@ -253,7 +254,8 @@ auto compilation::scoped_symbol(const unit&           scope,
                                 stdx::option<inst_id> owner,
                                 std::string_view      name) -> result<std::string> {
     const std::string plain{name};
-    if (!TRY(collides(plain, true))) { return plain; }
+    const bool        late{late_units_from_ && scope.index >= *late_units_from_};
+    if (!late && !TRY(collides(plain, true))) { return plain; }
     return fmt::format("m{}.{}", scope_number(scope, owner), name);
 }
 

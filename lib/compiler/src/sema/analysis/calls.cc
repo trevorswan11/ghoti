@@ -374,6 +374,12 @@ auto analyzer::call_through_field(ref                  object_ref,
                                   std::string_view     name,
                                   gsl::span<const ref> args,
                                   const source&        src) -> result<operand> {
+    // A known aggregate's field holds a known function, which is called directly
+    if (const auto known{comptime_value(TRY(resolve(object_ref, src)))}) {
+        const auto field{TRY(comptime_field(*known, name, src))};
+        return call_operand(field, args, src, src);
+    }
+
     TRY(require_runtime(src));
     const auto base{TRY(address_of(object_ref, src))};
     const auto field{TRY(field_place(base, name, src))};

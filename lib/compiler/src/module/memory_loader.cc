@@ -10,6 +10,8 @@
 #include <stdx/result.hh>
 
 #include "compiler/module/error.hh"
+#include "compiler/module/stdlib.hh"
+#include "support/path_utils.hh"
 
 namespace ghoti::mod {
 
@@ -27,6 +29,13 @@ auto memory_loader::load(const std::filesystem::path& path)
     if (!normalized) { return make_mod_err(normalized.error()); }
     auto it{files_.find(normalized->string())};
     if (it == files_.end()) {
+        if (const auto core{find_core()}) {
+            const auto relative{normalized->lexically_relative(core->parent_path())};
+            if (!relative.empty() && *relative.begin() != ".." &&
+                path_utils::is_file(*normalized)) {
+                return path_utils::read_file(*normalized);
+            }
+        }
         return make_mod_err(
             fmt::format("Could not find path '{}' in virtual file system", path.string()),
             error::PATH_DOES_NOT_EXIST);

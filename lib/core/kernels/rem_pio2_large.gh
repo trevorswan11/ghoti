@@ -2,9 +2,7 @@
 //! https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
 //!
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/__rem_pio2_large.c
-import std;
-
-const math = std.math;
+import "common.gh" as math;
 
 const init_jk = [_]i32{ 3, 4, 4, 6 }; // initial value for jk
 

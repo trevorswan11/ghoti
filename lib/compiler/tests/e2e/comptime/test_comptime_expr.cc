@@ -190,4 +190,14 @@ TEST_CASE("Reflection reports enum values it can't name or hold") {
                           sema::error::LITERAL_OUT_OF_RANGE));
 }
 
+TEST_CASE("A known struct's function field is called at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const Ops = struct { pub f: fn(x: i32): i32, pub k: i32 };
+        const twice = fn(x: i32): i32 { return x * 2; };
+        const apply = fn(comptime ops: Ops, x: i32): i32 { return ops.f(x) + ops.k; };
+        const v = apply(.{ .f = twice, .k = 3 }, 5);
+        pub const main = fn(): i32 { return v; };
+    )") == 13);
+}
+
 } // namespace ghoti::tests

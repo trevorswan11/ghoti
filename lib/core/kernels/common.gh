@@ -1,0 +1,52 @@
+//! The `std.math` and `std.mem` pieces the math kernels use, imported from std's leaf files.
+//!
+//! The compiler folds `@sin`, `@exp` and the other transcendental builtins by running these
+//! kernels at compile time, so a folded result is exactly what compiler_rt computes at runtime.
+//! Nothing here imports std, so a fold doesn't load all of it.
+import "../math/constants.gh" as constants;
+import "../math/fenv.gh" as fenv;
+import "../math/float.gh" as float;
+import "../math/ilogb.gh" as ilogb_;
+import "../math/isinf.gh" as isinf;
+import "../math/iszero.gh" as iszero;
+import "../math/ldexp.gh" as ldexp_;
+import "../math/limits.gh" as limits;
+import "../mem/optimize.gh" as optimize;
+
+pub const want_float_exceptions = @cfgValue(family != .wasm);
+
+pub const e = constants.e;
+pub const pi = constants.pi;
+pub const ln2 = constants.ln2;
+pub const log2e = constants.log2e;
+
+pub const max_int = limits.max_int;
+
+pub const do_not_optimize_away = optimize.do_not_optimize_away;
+
+pub const raise_invalid = fenv.raise_invalid;
+pub const raise_div_by_zero = fenv.raise_div_by_zero;
+pub const raise_underflow = fenv.raise_underflow;
+pub const raise_overflow = fenv.raise_overflow;
+
+pub const round = float.round;
+pub const is_nan = float.is_nan;
+pub const nan = float.nan;
+pub const snan = float.snan;
+pub const inf = float.inf;
+pub const float_max = float.float_max;
+pub const float_eps = float.float_eps;
+pub const approx_eq_abs = float.approx_eq_abs;
+pub const approx_eq_rel = float.approx_eq_rel;
+pub const float_mantissa_bits = float.float_mantissa_bits;
+pub const is_finite = float.is_finite;
+pub const is_snan = float.is_snan;
+pub const is_unnormal = float.is_unnormal;
+pub const signbit = float.signbit;
+pub const long_double = float.long_double;
+pub const is_positive_inf = isinf.is_positive_inf;
+pub const is_positive_zero = iszero.is_positive_zero;
+pub const is_negative_zero = iszero.is_negative_zero;
+pub const ldexp = ldexp_.ldexp;
+pub const scalbn = ldexp_.ldexp;
+pub const ilogb = ilogb_.ilogb;

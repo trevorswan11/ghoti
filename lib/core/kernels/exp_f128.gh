@@ -1,10 +1,7 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/exp_f128.zig
-import std;
-import "compiler_rt.gh" as compiler_rt;
-
-const math = std.math;
+import "common.gh" as math;
 
 pub const size = 64;
 
@@ -181,7 +178,7 @@ const proc1 = fn(comptime p: Proc1, x: f128): f128 {
 pub const exp = fn(x: f128): f128 {
     if (!math.is_finite(x)) {
         if (math.is_nan(x)) {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 if (math.is_snan(x)) math.raise_invalid();
             }
             return math.nan(f128);
@@ -190,12 +187,12 @@ pub const exp = fn(x: f128): f128 {
     }
     if (@abs(x) > 12000) {
         if (math.signbit(x)) {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 math.raise_underflow();
             }
             return 0;
         } else {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 math.raise_overflow();
             }
             return math.inf(f128);
@@ -219,7 +216,7 @@ pub const exp = fn(x: f128): f128 {
 pub const exp2 = fn(x: f128): f128 {
     if (!math.is_finite(x)) {
         if (math.is_nan(x)) {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 if (math.is_snan(x)) math.raise_invalid();
             }
             return math.nan(f128);
@@ -228,12 +225,12 @@ pub const exp2 = fn(x: f128): f128 {
     }
     if (@abs(x) > 17000) {
         if (math.signbit(x)) {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 math.raise_underflow();
             }
             return 0;
         } else {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 math.raise_overflow();
             }
             return math.inf(f128);

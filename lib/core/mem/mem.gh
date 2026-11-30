@@ -1,0 +1,6 @@
+//! The memory helpers `std.mem` re-exports.
+pub import "optimize.gh" as optimize;
+
+test {
+    import "optimize.gh";
+}

@@ -4,12 +4,12 @@
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/ilogbl.c
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/ilogbf.c
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/ilogb.c
-import std;
+import "fenv.gh" as fenv;
+import "float.gh" as float;
+import "limits.gh" as limits;
 
-const math = std.math;
-
-pub const fp_ilogbnan = math.min_int(i32);
-pub const fp_ilogb0 = math.min_int(i32);
+pub const fp_ilogbnan = limits.min_int(i32);
+pub const fp_ilogb0 = limits.min_int(i32);
 
 /// Returns the binary exponent of x as an integer.
 ///
@@ -20,8 +20,8 @@ pub const fp_ilogb0 = math.min_int(i32);
 pub const ilogb = fn(x: auto): i32 {
     const T = @TypeOf(x);
     const type_width = @typeInfo(T).float.bits;
-    const significand_bits = math.float_mantissa_bits(T);
-    const exponent_bits = math.float_exponent_bits(T);
+    const significand_bits = float.float_mantissa_bits(T);
+    const exponent_bits = float.float_exponent_bits(T);
 
     const Z = @Int(.{ .signedness = .unsigned, .bits = type_width });
 
@@ -36,7 +36,7 @@ pub const ilogb = fn(x: auto): i32 {
 
     if (e == 0) {
         if (u == 0) {
-            math.raise_invalid();
+            fenv.raise_invalid();
             return fp_ilogb0;
         }
 
@@ -45,11 +45,11 @@ pub const ilogb = fn(x: auto): i32 {
     }
 
     if (e == max_exponent) {
-        math.raise_invalid();
-        if (u > @bitCast(Z, math.inf(T))) {
+        fenv.raise_invalid();
+        if (u > @bitCast(Z, float.inf(T))) {
             return fp_ilogbnan;
         } else {
-            return math.max_int(i32);
+            return limits.max_int(i32);
         }
     }
 
@@ -63,9 +63,9 @@ test "ilogb" {
         @expect(ilogb(@as(T, 0.8923)) == -1);
         @expect(ilogb(@as(T, 10.0)) == 3);
         @expect(ilogb(@as(T, 2398.23)) == 11);
-        @expect(ilogb(math.inf(T)) == math.max_int(i32));
-        @expect(ilogb(-math.inf(T)) == math.max_int(i32));
-        @expect(ilogb(math.nan(T)) == fp_ilogbnan);
+        @expect(ilogb(float.inf(T)) == limits.max_int(i32));
+        @expect(ilogb(-float.inf(T)) == limits.max_int(i32));
+        @expect(ilogb(float.nan(T)) == fp_ilogbnan);
     }
 
     @expect(ilogb(@as(f16, -65504.0)) == 15);

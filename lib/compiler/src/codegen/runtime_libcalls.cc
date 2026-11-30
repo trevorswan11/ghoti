@@ -65,11 +65,38 @@ using triple_map = ankerl::unordered_dense::map<std::string,
     return false;
 }
 
+// Whether `function` is rounded by an approximation, not exactly by IEEE
+[[nodiscard]] auto is_transcendental(math_function function) -> bool {
+    return function != math_function::SQRT && function != math_function::FLOOR &&
+           function != math_function::CEIL && function != math_function::TRUNC;
+}
+
+constexpr std::array<std::string_view, 4> GHOTI_MATH_SUFFIXES{"_f32", "_f64", "_f80", "_f128"};
+
+// `__ghoti_sin_f64`: compiler_rt's own name for a transcendental routine, which no libc defines
+[[nodiscard]] auto is_ghoti_math_name(std::string_view symbol) -> bool {
+    constexpr std::string_view prefix{"__ghoti_"};
+    if (!symbol.starts_with(prefix)) { return false; }
+    const auto rest{symbol.substr(prefix.size())};
+    for (const auto suffix : GHOTI_MATH_SUFFIXES) {
+        if (!rest.ends_with(suffix)) { continue; }
+        const auto base{rest.substr(0, rest.size() - suffix.size())};
+        for (u8 f{0}; f <= static_cast<u8>(math_function::TRUNC); ++f) {
+            const auto function{static_cast<math_function>(f)};
+            if (is_transcendental(function) && base == math_function_name(function)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 auto is_runtime_libcall(const llvm::Triple& triple, std::string_view symbol) -> bool {
     if (needs_soft_f80(triple) && is_soft_f80_routine(symbol)) { return true; }
-    return is_c23_math_name(symbol) || libcall_names(triple).contains(symbol);
+    return is_c23_math_name(symbol) || is_ghoti_math_name(symbol) ||
+           libcall_names(triple).contains(symbol);
 }
 
 auto is_compiler_rt_symbol(const llvm::Triple& triple, std::string_view symbol) -> bool {
@@ -122,6 +149,16 @@ auto math_libcall_name(const llvm::Triple& triple, math_function function, float
                       : format == float_format::DOUBLE ? 1UZ
                       : format == float_format::X87    ? 2UZ
                                                        : 3UZ};
+    // compiler_rt's own names on every target, so no libc linked in replaces the kernels a
+    // fold runs, and f80 without x87 keeps its `u80` routine
+    if (is_transcendental(function)) {
+        if (format == float_format::X87 && needs_soft_f80(triple)) {
+            return fmt::format("__{}x", math_function_name(function));
+        }
+        return fmt::format(
+            "__ghoti_{}{}", math_function_name(function), GHOTI_MATH_SUFFIXES[index]);
+    }
+
     // LLVM names the f128 routines `sinl` where `long double` is binary128 and even where it is
     // not (MSVC, macOS), which would bind to the platform's own `double`/x87 `sinl`. f128 always
     // takes the unambiguous C23 name, and so does f80 where `long double` is `double`.

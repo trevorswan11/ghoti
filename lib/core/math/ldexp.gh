@@ -1,27 +1,28 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/math/ldexp.zig
-import std;
-
-const math = std.math;
-const Log2Int = math.Log2Int;
+import "float.gh" as float;
+import "isinf.gh" as isinf;
+import "limits.gh" as limits;
+import "log2.gh" as log2;
+const Log2Int = log2.Log2Int;
 
 /// Returns x * 2^n.
 pub const ldexp = fn(x: auto, n: i32): @TypeOf(x) {
     const T = @TypeOf(x);
     const TBits = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
 
-    const exponent_bits = math.float_exponent_bits(T);
-    const mantissa_bits = math.float_mantissa_bits(T);
-    const fractional_bits = math.float_fractional_bits(T);
+    const exponent_bits = float.float_exponent_bits(T);
+    const mantissa_bits = float.float_mantissa_bits(T);
+    const fractional_bits = float.float_fractional_bits(T);
 
-    const max_biased_exponent = 2 * math.float_exponent_max(T);
+    const max_biased_exponent = 2 * float.float_exponent_max(T);
     const mantissa_mask = @as(TBits, (1 << mantissa_bits) - 1);
 
     let repr = @bitCast(TBits, x);
     let sign_bit = repr & (1 << (exponent_bits + mantissa_bits));
 
-    if (math.is_nan(x) or math.is_inf(x)) return x;
+    if (float.is_nan(x) or isinf.is_inf(x)) return x;
 
     let mut exponent = @intCast(i32, (repr << 1) >> (mantissa_bits + 1));
     if (exponent == 0) {
@@ -31,7 +32,7 @@ pub const ldexp = fn(x: auto, n: i32): @TypeOf(x) {
     if (n >= 0) {
         if (n > max_biased_exponent - exponent) {
             // Overflow. Return +/- inf
-            return @bitCast(T, @bitCast(TBits, math.inf(T)) | sign_bit);
+            return @bitCast(T, @bitCast(TBits, float.inf(T)) | sign_bit);
         } else if (exponent + n <= 0) {
             // Result is subnormal
             return @bitCast(T, (repr << @intCast(Log2Int(TBits), n)) | sign_bit);
@@ -72,41 +73,41 @@ pub const ldexp = fn(x: auto, n: i32): @TypeOf(x) {
 };
 
 test "ldexp subnormals" {
-    @expect(ldexp(@as(f16, 0x1.1FFp14), -14 - 9 - 15) == math.float_true_min(f16));
-    @expect(ldexp(@as(f32, 0x1.3FFFFFp-1), -126 - 22) == math.float_true_min(f32));
-    @expect(ldexp(@as(f64, 0x1.7FFFFFFFFFFFFp-1), -1022 - 51) == math.float_true_min(f64));
-    @expect(ldexp(@as(f80, 0x1.7FFFFFFFFFFFFFFEp-1), -16382 - 62) == math.float_true_min(f80));
+    @expect(ldexp(@as(f16, 0x1.1FFp14), -14 - 9 - 15) == float.float_true_min(f16));
+    @expect(ldexp(@as(f32, 0x1.3FFFFFp-1), -126 - 22) == float.float_true_min(f32));
+    @expect(ldexp(@as(f64, 0x1.7FFFFFFFFFFFFp-1), -1022 - 51) == float.float_true_min(f64));
+    @expect(ldexp(@as(f80, 0x1.7FFFFFFFFFFFFFFEp-1), -16382 - 62) == float.float_true_min(f80));
     @expect(
         ldexp(@as(f128, 0x1.7FFFFFFFFFFFFFFFFFFFFFFFFFFFp-1), -16382 - 111) ==
-            math.float_true_min(f128),
+            float.float_true_min(f128),
     );
 
-    @expect(ldexp(math.float_max(f32), -128 - 149) > 0.0);
-    @expect(ldexp(math.float_max(f32), -128 - 149 - 1) == 0.0);
+    @expect(ldexp(float.float_max(f32), -128 - 149) > 0.0);
+    @expect(ldexp(float.float_max(f32), -128 - 149 - 1) == 0.0);
 }
 
 test "ldexp" {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
-        const fractional_bits = math.float_fractional_bits(T);
+        const fractional_bits = float.float_fractional_bits(T);
 
-        const min_exponent = math.float_exponent_min(T);
-        const max_exponent = math.float_exponent_max(T);
+        const min_exponent = float.float_exponent_min(T);
+        const max_exponent = float.float_exponent_max(T);
         const exponent_bias = max_exponent;
 
         // basic usage
         @expect(ldexp(@as(T, 1.5), 4) == 24.0);
 
         // normals -> subnormals
-        @expect(ldexp(@as(T, 1.0), min_exponent) == math.float_min(T));
-        @expect(ldexp(@as(T, 1.0), min_exponent - 1) < math.float_min(T));
+        @expect(ldexp(@as(T, 1.0), min_exponent) == float.float_min(T));
+        @expect(ldexp(@as(T, 1.0), min_exponent - 1) < float.float_min(T));
 
         // normals -> zero
         @expect(ldexp(@as(T, 1.0), min_exponent - fractional_bits) > 0.0);
         @expect(ldexp(@as(T, 1.0), min_exponent - fractional_bits - 1) == 0.0);
 
         // subnormals -> zero
-        @expect(ldexp(math.float_true_min(T), 0) > 0.0);
-        @expect(ldexp(math.float_true_min(T), -1) == 0.0);
+        @expect(ldexp(float.float_true_min(T), 0) > 0.0);
+        @expect(ldexp(float.float_true_min(T), -1) == 0.0);
 
         // Multiplications might flush the denormals to zero, esp. at
         // runtime, so we manually construct the constants here instead.
@@ -115,41 +116,41 @@ test "ldexp" {
         const two_times_true_min = @bitCast(T, @as(Z, 2));
 
         // subnormals -> subnormals
-        @expect(ldexp(math.float_true_min(T), 3) == eight_times_true_min);
+        @expect(ldexp(float.float_true_min(T), 3) == eight_times_true_min);
         @expect(ldexp(eight_times_true_min, -2) == two_times_true_min);
-        @expect(ldexp(eight_times_true_min, -3) == math.float_true_min(T));
+        @expect(ldexp(eight_times_true_min, -3) == float.float_true_min(T));
 
         // subnormals -> normals (+)
-        @expect(ldexp(math.float_true_min(T), fractional_bits) == math.float_min(T));
-        @expect(ldexp(math.float_true_min(T), fractional_bits - 1) == math.float_min(T) * 0.5);
+        @expect(ldexp(float.float_true_min(T), fractional_bits) == float.float_min(T));
+        @expect(ldexp(float.float_true_min(T), fractional_bits - 1) == float.float_min(T) * 0.5);
 
         // subnormals -> normals (-)
-        @expect(ldexp(-math.float_true_min(T), fractional_bits) == -math.float_min(T));
-        @expect(ldexp(-math.float_true_min(T), fractional_bits - 1) == -math.float_min(T) * 0.5);
+        @expect(ldexp(-float.float_true_min(T), fractional_bits) == -float.float_min(T));
+        @expect(ldexp(-float.float_true_min(T), fractional_bits - 1) == -float.float_min(T) * 0.5);
 
         // subnormals -> float limits (+inf)
         const limit = max_exponent + exponent_bias + fractional_bits;
-        @expect(!math.is_inf(ldexp(math.float_true_min(T), limit - 1)));
-        @expect(ldexp(math.float_true_min(T), limit) == math.inf(T));
+        @expect(!isinf.is_inf(ldexp(float.float_true_min(T), limit - 1)));
+        @expect(ldexp(float.float_true_min(T), limit) == float.inf(T));
 
         // subnormals -> float limits (-inf)
-        @expect(!math.is_inf(ldexp(-math.float_true_min(T), limit - 1)));
-        @expect(ldexp(-math.float_true_min(T), limit) == -math.inf(T));
+        @expect(!isinf.is_inf(ldexp(-float.float_true_min(T), limit - 1)));
+        @expect(ldexp(-float.float_true_min(T), limit) == -float.inf(T));
 
         // infinity -> infinity
-        @expect(ldexp(math.inf(T), math.max_int(i32)) == math.inf(T));
-        @expect(ldexp(math.inf(T), math.min_int(i32)) == math.inf(T));
-        @expect(ldexp(math.inf(T), max_exponent) == math.inf(T));
-        @expect(ldexp(math.inf(T), min_exponent) == math.inf(T));
-        @expect(ldexp(-math.inf(T), math.max_int(i32)) == -math.inf(T));
-        @expect(ldexp(-math.inf(T), math.min_int(i32)) == -math.inf(T));
+        @expect(ldexp(float.inf(T), limits.max_int(i32)) == float.inf(T));
+        @expect(ldexp(float.inf(T), limits.min_int(i32)) == float.inf(T));
+        @expect(ldexp(float.inf(T), max_exponent) == float.inf(T));
+        @expect(ldexp(float.inf(T), min_exponent) == float.inf(T));
+        @expect(ldexp(-float.inf(T), limits.max_int(i32)) == -float.inf(T));
+        @expect(ldexp(-float.inf(T), limits.min_int(i32)) == -float.inf(T));
 
         // extremely large n
-        @expect(ldexp(math.float_max(T), math.max_int(i32)) == math.inf(T));
-        @expect(ldexp(math.float_max(T), -math.max_int(i32)) == 0.0);
-        @expect(ldexp(math.float_max(T), math.min_int(i32)) == 0.0);
-        @expect(ldexp(math.float_true_min(T), math.max_int(i32)) == math.inf(T));
-        @expect(ldexp(math.float_true_min(T), -math.max_int(i32)) == 0.0);
-        @expect(ldexp(math.float_true_min(T), math.min_int(i32)) == 0.0);
+        @expect(ldexp(float.float_max(T), limits.max_int(i32)) == float.inf(T));
+        @expect(ldexp(float.float_max(T), -limits.max_int(i32)) == 0.0);
+        @expect(ldexp(float.float_max(T), limits.min_int(i32)) == 0.0);
+        @expect(ldexp(float.float_true_min(T), limits.max_int(i32)) == float.inf(T));
+        @expect(ldexp(float.float_true_min(T), -limits.max_int(i32)) == 0.0);
+        @expect(ldexp(float.float_true_min(T), limits.min_int(i32)) == 0.0);
     }
 }

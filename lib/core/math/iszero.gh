@@ -1,9 +1,7 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/math/iszero.zig
-import std;
-
-const math = std.math;
+import "float.gh" as float;
 
 /// Returns whether x is positive zero.
 @[inline(.always)] pub const is_positive_zero = fn(x: auto): bool {
@@ -19,10 +17,10 @@ test "is_positive_zero" {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
         @expect(is_positive_zero(@as(T, 0.0)));
         @expect(!is_positive_zero(@as(T, -0.0)));
-        @expect(!is_positive_zero(math.float_min(T)));
-        @expect(!is_positive_zero(math.float_max(T)));
-        @expect(!is_positive_zero(math.inf(T)));
-        @expect(!is_positive_zero(-math.inf(T)));
+        @expect(!is_positive_zero(float.float_min(T)));
+        @expect(!is_positive_zero(float.float_max(T)));
+        @expect(!is_positive_zero(float.inf(T)));
+        @expect(!is_positive_zero(-float.inf(T)));
     }
 }
 
@@ -40,9 +38,9 @@ test "is_negative_zero" {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
         @expect(is_negative_zero(@as(T, -0.0)));
         @expect(!is_negative_zero(@as(T, 0.0)));
-        @expect(!is_negative_zero(math.float_min(T)));
-        @expect(!is_negative_zero(math.float_max(T)));
-        @expect(!is_negative_zero(math.inf(T)));
-        @expect(!is_negative_zero(-math.inf(T)));
+        @expect(!is_negative_zero(float.float_min(T)));
+        @expect(!is_negative_zero(float.float_max(T)));
+        @expect(!is_negative_zero(float.inf(T)));
+        @expect(!is_negative_zero(-float.inf(T)));
     }
 }

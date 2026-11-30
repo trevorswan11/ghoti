@@ -24,6 +24,7 @@
 #include "compiler/gir/module.hh"
 #include "compiler/gir/verifier.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/module/stdlib.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -58,7 +59,6 @@ compilation::compilation(sema::context& ctx, const program& prog, const analyze_
     ctx_.inject_prelude();
 
     // Units are never moved once made, since nominals and instances point at them
-    units_.reserve(prog.modules.size() + 1);
     for (u32 i{0}; const auto& lowered : prog.modules) {
         units_.emplace_back<unit>(
             {.source = lowered.source, .uir = &lowered.result.uir, .index = i++});
@@ -97,6 +97,70 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
                   use,
                   sema::error::UNDECLARED_IDENTIFIER,
                   fmt::format("The `builtin` module doesn't declare '{}'", name));
+}
+
+auto compilation::math_kernel(math_function    function,
+                              std::string_view name,
+                              const unit&      user,
+                              const source&    use) -> result<gsl::not_null<instance*>> {
+    auto& loaded{kernel_units_[static_cast<usize>(function)]};
+    if (!loaded) {
+        // Only the builtin's own file and what it imports, like `exp.gh` for `@exp`
+        const auto core{mod::find_core()};
+        const auto path{core.transform([&](const std::filesystem::path& c) {
+            return c.parent_path() / "kernels" / fmt::format("{}.gh", math_function_name(function));
+        })};
+        if (!path) {
+            return report(user,
+                          use,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          "Folding this needs the math kernels in `lib/core/kernels`, which "
+                          "weren't found");
+        }
+        const auto root{ctx_.modules.try_get_file_module(*path)};
+        if (!root) {
+            return report(user,
+                          use,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          fmt::format("The math kernel '{}' couldn't be loaded: {}",
+                                      path->string(),
+                                      root.error().get_message().value_or("unknown error")));
+        }
+        if ((*root)->is_errored()) {
+            return report(user,
+                          use,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          fmt::format("The math kernel '{}' failed to compile", path->string()));
+        }
+
+        // A program importing `core`, std or compiler_rt already has them as units
+        const auto cfg{sema::cfg_context::from(ctx_)};
+        for (auto& item : astgen::lower_reachable(**root, {.cfg = cfg, .modules = ctx_.modules})) {
+            const auto known{std::ranges::find_if(
+                units_, [&](const unit& u) { return u.source.get() == item.source.get(); })};
+            if (known != units_.end()) { continue; }
+            auto& lowered{kernel_modules_.emplace_back(std::move(item))};
+            if (!late_units_from_) { late_units_from_ = static_cast<u32>(units_.size()); }
+            units_.emplace_back<unit>({.source = lowered.source,
+                                       .uir    = &lowered.result.uir,
+                                       .index  = static_cast<u32>(units_.size())});
+            decls_.emplace_back(lowered.result.uir.decls().size());
+        }
+        const auto kernel{std::ranges::find_if(
+            units_, [&](const unit& u) { return u.source.get() == root->get(); })};
+        ASSERT(kernel != units_.end(), "a kernel file is lowered with what it imports");
+        loaded = kernel->index;
+    }
+
+    const auto& u{units_[*loaded]};
+    for (const auto decl : u.uir->root_namespace().decls) {
+        if (u.uir->string(u.uir->decl_at(decl).name) != name) { continue; }
+        const auto value{TRY(analyze_decl(u, decl, *u.uir->decl_at(decl).node))};
+        const auto fn{value.as_opt<function_ref>()};
+        ASSERT(fn, "every math kernel is a function");
+        return fn->fn;
+    }
+    UNREACHABLE("each kernel file names its function for every float type");
 }
 
 auto compilation::prelude_function(std::string_view name, const unit& user, const source& use)

@@ -455,16 +455,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             (from.get_kind() == sema::type_kind::COMPTIME_FLOAT ||
              sema::is_implicit_widenable(from, target))) {
 
-            // An untyped math result is computed again in the float it becomes, rounding once
             const auto known{comptime_value(op)};
-            const auto origin{known && from.get_kind() == sema::type_kind::COMPTIME_FLOAT
-                                  ? comp_.math_origin_of(*known)
-                                  : stdx::none};
-            if (const auto format{sema::float_format_of(target)}; origin && format) {
-                const auto again{evaluate_traced(origin->function, origin->input, *format)};
-                return operand{gir::value::constant(pool, again.value, target).constant_index()};
-            }
-
             // An untyped literal rounds straight from its digits
             const auto format{sema::float_format_of(target)};
             if (const auto digits{known && format &&

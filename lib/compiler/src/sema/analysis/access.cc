@@ -842,13 +842,14 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return load_comptime(*element);
     }
 
-    // An array kept in comptime memory, or reached through a pointer to it, reads its element there
-    if (const auto memory{object.as_opt<comptime_place>()}) {
-        const auto element{TRY(comptime_elem_place(*memory, d.bin.rhs, src))};
-        return load_comptime(element.as<comptime_place>());
-    }
+    // An array reached through a pointer or reference to comptime memory, or kept there, reads its
+    // element there. A slot holding the pointer is the pointer's, as when the element is written
     if (const auto memory{memory_target(object)}) {
         const auto element{TRY(pointee_elem_place(*memory, d.bin.rhs, src))};
+        return load_comptime(element.as<comptime_place>());
+    }
+    if (const auto memory{object.as_opt<comptime_place>()}) {
+        const auto element{TRY(comptime_elem_place(*memory, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());
     }
 
@@ -1632,14 +1633,13 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
 
     // A known address of a sequence's elements, like a known slice's `.ptr`, reads one of them
     const auto address{value.data.as_opt<ip::address_value>()};
-    const auto pointer{value.type ? value.type->get_data().as_opt<sema::types::pointer>()
-                                  : stdx::none};
-    if (address && pointer && index) {
+    const auto pointee{value.type ? sema::pointee_of(*value.type) : stdx::none};
+    if (address && pointee && index) {
         // Only the running program knows what a `let mut` global holds
         if (address->pointee.empty()) { return comp_.needs_runtime(u_, src); }
 
-        // A pointer to an array indexes the array it points at
-        if (pointer->underlying.get_kind() == sema::type_kind::ARRAY && !address->pointee.empty()) {
+        // A pointer or reference to an array indexes the array it points at
+        if (pointee->get_kind() == sema::type_kind::ARRAY && !address->pointee.empty()) {
             return comptime_elem(address->pointee.front(), at, src);
         }
 

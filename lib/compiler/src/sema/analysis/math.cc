@@ -427,7 +427,7 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
     const auto name{syntax::builtin_name(which)};
     auto&      type{type_of(arg)};
 
-    // An untyped operand computes exactly, and a concrete float it meets later computes it again
+    // An untyped operand computes in f128, as in Zig, and rounds like any untyped float later
     if (const auto known{comptime_value(arg)};
         known && sema::is_comptime_numeric(type.get_kind())) {
         const auto& value{comp_.constants().value_at(*known)};
@@ -446,16 +446,9 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
                                                                  float_format::QUAD)};
         const auto function{*semantics::math_function_of(which)};
         // A result past f128's range is an infinity
-        const auto folded{evaluate_traced(function, input, float_format::QUAD)};
-
         auto&      untyped{builtin(sema::type_kind::COMPTIME_FLOAT)};
-        const auto result{comp_.constants().intern(folded.value, untyped)};
-        const bool exact_enough{
-            function == math_function::SQRT || function == math_function::FLOOR ||
-            function == math_function::CEIL || function == math_function::TRUNC};
-        if (!exact_enough) {
-            comp_.note_math_origin(result, {.function = function, .input = input});
-        }
+        const auto folded{TRY(fold_math(function, input, untyped, src))};
+        const auto result{comp_.constants().intern(folded, untyped)};
         return operand{result};
     }
 
@@ -495,10 +488,9 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
         if (!input) { return operand{comp_.constants().intern(ip::undefined_value{}, type)}; }
         ASSERT(format, "a typed float has a format");
 
-        const f128 x{*input};
         // A result past the type's range is an infinity, as the call gives at runtime (#432)
-        const auto folded{evaluate_traced(function, x, *format)};
-        return operand{comp_.constants().intern(folded.value, type)};
+        const auto folded{TRY(fold_math(function, *input, type, src))};
+        return operand{comp_.constants().intern(folded, type)};
     }
 
     TRY(require_runtime(src));
@@ -524,6 +516,32 @@ auto analyzer::builtin_mul_add(gsl::span<const ref> args, const source& src) -> 
     }
 
     return mul_add_of(type, values, src);
+}
+
+auto analyzer::fold_math(math_function function, f128 x, sema::type& type, const source& src)
+    -> result<f128> {
+    const auto format{sema::float_format_of(type).value_or(float_format::QUAD)};
+    const bool exact{function == math_function::SQRT || function == math_function::FLOOR ||
+                     function == math_function::CEIL || function == math_function::TRUNC};
+    if (exact) { return evaluate_traced(function, x, format).value; }
+
+    // The kernel takes the float it is named for, with `comptime_float` computing in f128
+    auto& operand_type{
+        type.get_kind() == sema::type_kind::COMPTIME_FLOAT ? builtin(sema::type_kind::F128) : type};
+    constexpr std::array<std::string_view, 5> suffixes{"f16", "f32", "f64", "f80", "f128"};
+    const auto                                name{
+        fmt::format("{}_{}", math_function_name(function), suffixes[static_cast<usize>(format)])};
+    auto& kernel{*TRY(comp_.math_kernel(function, name, u_, src))};
+
+    auto&      pool{comp_.constants()};
+    const auto arg{gir::value::constant(pool, x, operand_type).constant_index()};
+    const auto scope{comptime_scope()};
+    const auto out{TRY(call_with(kernel, {operand{arg}}, src, false))};
+    const auto known{comptime_value(out)};
+    ASSERT(known, "a kernel run at compile time on a known float returns one");
+    const auto value{pool.value_at(*known).data.as_opt<f128>()};
+    ASSERT(value, "a math kernel returns a float");
+    return *value;
 }
 
 auto analyzer::mul_add_of(sema::type& type, gsl::span<const operand> values, const source& src)

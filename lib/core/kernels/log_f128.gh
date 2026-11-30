@@ -1,42 +1,43 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/log_f128.zig
-import std;
-import "compiler_rt.gh" as compiler_rt;
-
-const math = std.math;
+import "common.gh" as math;
 
 pub const log2size = 7;
+
 pub const size = 1 << log2size;
+
+/// What `special_cases` found: the result of a special input, or none to compute it
+pub const Special = union(enum) { some: f128, none: void };
 
 /// Filter out special cases for log in bases {e,2,10}.
 ///
-/// If x is finite and positive, returns empty.
+/// If x is finite and positive, returns none.
 /// Returns the appropriate NaN or inf otherwise.
-pub const special_cases = fn(x: f128): std.Option(f128) {
+pub const special_cases = fn(x: f128): Special {
     if (!math.is_finite(x)) {
         if (math.is_nan(x)) {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 if (math.is_snan(x)) math.raise_invalid();
             }
-            return .of(math.nan(f128));
+            return .{ .some = math.nan(f128) };
         }
-        if (math.is_positive_inf(x)) return .of(x);
+        if (math.is_positive_inf(x)) return .{ .some = x };
     }
     if (x <= 0.0) {
         if (x >= 0.0) {
-            @cfg (compiler_rt.want_float_exceptions) {
+            @cfg (math.want_float_exceptions) {
                 math.raise_div_by_zero();
             }
-            return .of(-math.inf(f128));
+            return .{ .some = -math.inf(f128) };
         }
-        @cfg (compiler_rt.want_float_exceptions) {
+        @cfg (math.want_float_exceptions) {
             math.raise_invalid();
         }
-        return .of(math.nan(f128));
+        return .{ .some = math.nan(f128) };
     }
 
-    return .empty;
+    return .none;
 };
 
 pub const Frexp128 = struct {

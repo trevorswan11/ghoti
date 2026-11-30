@@ -1,0 +1,24 @@
+//! The float helpers `std.math` re-exports, which import nothing outside core.
+pub import "constants.gh" as constants;
+pub import "fenv.gh" as fenv;
+pub import "float.gh" as float;
+pub import "ilogb.gh" as ilogb;
+pub import "isinf.gh" as isinf;
+pub import "iszero.gh" as iszero;
+pub import "ldexp.gh" as ldexp;
+pub import "limits.gh" as limits;
+pub import "log2.gh" as log2;
+pub import "sqrt.gh" as sqrt;
+
+test {
+    import "constants.gh";
+    import "fenv.gh";
+    import "float.gh";
+    import "ilogb.gh";
+    import "isinf.gh";
+    import "iszero.gh";
+    import "ldexp.gh";
+    import "limits.gh";
+    import "log2.gh";
+    import "sqrt.gh";
+}

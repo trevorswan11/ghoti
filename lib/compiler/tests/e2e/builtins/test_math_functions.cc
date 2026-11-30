@@ -27,8 +27,8 @@ auto run_with_builtins(std::string_view source) -> void {
 
 } // namespace
 
-TEST_CASE("math builtins fold at compile time, correctly rounded") {
-    // The expected bits are mpmath's results rounded to nearest
+TEST_CASE("untyped math builtins fold in f128 and round where they land") {
+    // The f128 kernels round to these, which are also mpmath's results rounded to nearest
     CHECK(helpers::compile_and_run(R"(
         const e: f64 = @exp(1.0);
         const root: f64 = @sqrt(2.0);
@@ -71,9 +71,8 @@ TEST_CASE("`@trunc` rounds toward zero at runtime, in scalars and vectors") {
     )") == 0);
 }
 
-TEST_CASE("an untyped math result is computed in the type it lands in") {
-    // Rounding the f128 result to f32 again would differ from the direct f32 result somewhere;
-    // here both paths must give the direct one
+TEST_CASE("an untyped math result rounds like any untyped float") {
+    // Both are the f128 result rounded to f32, as in Zig
     CHECK(helpers::compile_and_run(R"(
         const untyped = @sin(0.1);
         const later: f32 = untyped;
@@ -153,24 +152,30 @@ TEST_CASE("runtime math calls the target's routines, never LLVM's foldable intri
     )")};
     auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     const auto        ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.contains("@sinf("));
+    // compiler_rt's own names, which no libc linked in can replace with its own routine
+    CHECK(ir.contains("@__ghoti_sin_f32("));
     CHECK(ir.contains("llvm.sqrt.f64"));
-    CHECK(ir.contains("@log10f("));  // f16 goes through the f32 routine
-    CHECK(ir.contains("@expf128(")); // Never `expl`, which is `double` or x87 on some platforms
+    CHECK(ir.contains("@__ghoti_log10_f32(")); // f16 goes through the f32 routine
+    CHECK(ir.contains("@__ghoti_exp_f128("));
+    CHECK_FALSE(ir.contains("@sinf("));
     CHECK_FALSE(ir.contains("llvm.sin"));
     CHECK(ir.contains("nobuiltin"));
 }
 
 TEST_CASE("runtime math matches compile-time math") {
-    // TODO(#456): compiler_rt's `exp` disagrees with the fold of `@exp(1.0)` by one ulp
-    SKIP("skipped until #456 is fixed");
+    // A typed fold runs compiler_rt's kernel, so it is the call's result to the bit (#456)
     run_with_builtins(R"(
         let mut one: f64 = 1.0;
         let mut tenth: f32 = 0.1f32;
         let mut two: f64 = 2.0;
+        let mut big: f32 = @bitCast(f32, 0x61ac20b0u32);
+        let mut x: f80 = 0.75;
+        let mut q: f128 = 3.0;
         pub const main = fn(): i32 {
-            if (@exp(one) != @exp(1.0)) { return 1; }
+            if (@exp(one) != @exp(@as(f64, 1.0))) { return 1; }
             if (@sin(tenth) != @sin(0.1f32)) { return 2; }
+            if (@tan(big) != @tan(@bitCast(f32, 0x61ac20b0u32))) { return 6; }
+            if (@cos(x) != @cos(@as(f80, 0.75)) or @log(q) != @log(@as(f128, 3.0))) { return 7; }
             if (@sqrt(two) != @sqrt(2.0)) { return 3; }
             if (@floor(-two) != -2.0 or @ceil(tenth) != 1.0f32) { return 4; }
             if (@log2(two) != 1.0 or @exp2(two) != 4.0) { return 5; }
