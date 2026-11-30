@@ -546,39 +546,87 @@ auto analyzer::analyze_repeat(inst_id inst) -> result<operand> {
     return void_value();
 }
 
+auto analyzer::closures_reached(ref written) -> std::vector<inst_id> {
+    std::vector<inst_id>                  found;
+    std::vector<ref>                      pending{written};
+    ankerl::unordered_dense::set<inst_id> visited;
+    while (!pending.empty()) {
+        const auto inst{as_inst(pending.back())};
+        pending.pop_back();
+        if (!inst || !visited.insert(*inst).second) { continue; }
+
+        auto rec{record(*inst)};
+        switch (mod().tag_of(*inst)) {
+        case tag::closure: found.emplace_back(*inst); break;
+        case tag::let_value:
+            rec.skip_str();
+            DISCARD(rec.ref_field());
+            pending.emplace_back(*rec.ref_field());
+            break;
+        case tag::init_struct:
+            rec.skip_ref();
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                rec.skip_str();
+                pending.emplace_back(*rec.ref_field());
+            }
+            break;
+        case tag::init_array: {
+            rec.skip_ref();
+            const auto values{rec.refs_field()};
+            pending.insert(pending.end(), values.begin(), values.end());
+            break;
+        }
+        case tag::array_lit: {
+            rec.skip_ref().skip_ref().skip_u32();
+            const auto items{rec.refs_field()};
+            pending.insert(pending.end(), items.begin(), items.end());
+            break;
+        }
+        default: break;
+        }
+    }
+    return found;
+}
+
 auto analyzer::reject_closure_escape(ref written, const operand& value, const source& src)
     -> result<void> {
     // A capturing generic's value is a function type, its environment the closure behind it
-    const auto generic{comp_.closure_generic(type_of(value))};
-    const auto env_type{generic && generic->env ? stdx::option<sema::type&>{*generic->env->type}
-                                                : stdx::option<sema::type&>{type_of(value)}};
-    const auto closure{env_type->get_data().as_opt<sema::types::closure_t>()};
-    if (!closure || closure->captures.empty()) { return {}; }
+    const auto closure_of{[&](const operand& op) -> stdx::option<const sema::types::closure_t&> {
+        const auto generic{comp_.closure_generic(type_of(op))};
+        auto&      env_type{generic && generic->env ? *generic->env->type : type_of(op)};
+        return env_type.get_data().as_opt<sema::types::closure_t>();
+    }};
+    const auto borrows{[](const sema::types::closure_t& closure) {
+        return std::ranges::any_of(closure.captures, [](const auto& capture) {
+            return capture.mode != sema::types::capture_mode::VALUE;
+        });
+    }};
+    const bool generic{comp_.closure_generic(type_of(value)).has_value()};
 
-    // A literal returned as written, or through the `let` bound to it, can't hold a reference
-    // into the frame that ends
-    auto inst{as_inst(written)};
-    while (inst && mod().tag_of(*inst) == tag::let_value) {
-        auto binding{record(*inst)};
-        binding.skip_str();
-        DISCARD(binding.ref_field());
-        inst = as_inst(*binding.ref_field());
-    }
-    const bool literal{inst && mod().tag_of(*inst) == tag::closure};
-    const bool borrows{std::ranges::any_of(closure->captures, [](const auto& capture) {
-        return capture.mode != sema::types::capture_mode::VALUE;
-    })};
-    if (literal && borrows) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                            fmt::format("{} captures a reference into its enclosing function and "
-                                        "cannot be returned directly; mark it 'move fn' to capture "
-                                        "by value instead",
-                                        generic ? "Generic function" : "Closure"));
+    // A literal of this function that borrows its frame can't leave it, however the returned
+    // value carries it: as itself, through a `let`, erased into `fn(...)`, or in a field or element
+    for (const auto literal : closures_reached(written)) {
+        const auto made{values_.find(literal)};
+        if (made == values_.end()) { continue; }
+        const auto closure{closure_of(made->second)};
+        if (!closure || !borrows(*closure)) { continue; }
+        const bool direct{closure_of(value).has_value()};
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ILLEGAL_CLOSURE_ESCAPE,
+            direct ? fmt::format("{} captures a reference into its enclosing function and cannot "
+                                 "be returned directly; mark it 'move fn' to capture by value "
+                                 "instead",
+                                 generic ? "Generic function" : "Closure")
+                   : std::string{"The returned value holds a closure that captures a reference "
+                                 "into its enclosing function; mark the closure 'move fn' to "
+                                 "capture by value instead"});
     }
 
     // An erased callable borrows its closure's environment from this frame
+    const auto closure{closure_of(value)};
+    if (!closure || closure->captures.empty()) { return {}; }
     const auto erased{fn_->return_type->get_data().as_opt<sema::types::function>()};
     if (erased && erased->erased) {
         return comp_.report(u_,
