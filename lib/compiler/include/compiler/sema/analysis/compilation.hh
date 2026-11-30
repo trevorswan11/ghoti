@@ -619,12 +619,10 @@ class compilation {
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
     eval_limits                                                       limits_;
-    // How many aggregates' fields are resolving inside one another
-    usize                                fields_depth_{0};
-    stdx::option<runtime_site>           runtime_site_;
-    u32                                  next_frame_{0};
-    u32                                  literal_globals_{0};
-    std::vector<gsl::not_null<nominal*>> nominals_;
+    stdx::option<runtime_site>                                        runtime_site_;
+    u32                                                               next_frame_{0};
+    u32                                                               literal_globals_{0};
+    std::vector<gsl::not_null<nominal*>>                              nominals_;
     ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
     ankerl::unordered_dense::map<nominal_key, u32, nominal_key_hash> nominal_ids_;
     // The `builtin` module, lowered here since the program's modules don't import it
@@ -657,6 +655,8 @@ class compilation {
     std::vector<gsl::not_null<const instance*>>                    bodies_;
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
+    // How many aggregates' fields are resolving inside one another
+    usize fields_depth_{0};
 };
 
 } // namespace ghoti::sema::analysis
