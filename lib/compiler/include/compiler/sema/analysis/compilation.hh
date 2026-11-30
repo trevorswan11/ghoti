@@ -239,11 +239,9 @@ class compilation {
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // Applies `target`'s impls once, so a member read off the type alone still has its impls'
-    // conflicts reported, even when the member it reads is the type's own
+        // Applies `target`'s impls once so type-only member reads report impl conflicts too
     [[nodiscard]] auto scan_impls(sema::type& target) -> result<void>;
-    // The member `name` an applied impl gives its target, a default method or associated item
-    // included
+    // The member an applied impl gives its target, a default method or associated item included
     [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
         -> result<stdx::option<operand>>;
     // The interface's default for an associated type or constant `name` the impl leaves out
