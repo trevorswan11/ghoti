@@ -136,7 +136,6 @@ TEST_CASE("Read-only arrays and strings don't become mutable slices") {
 }
 
 TEST_CASE("A local `[N]mut` array's elements are written the same way by every path") {
-    // The binding keeps the whole array from being reassigned, its `mut` elements stay writable
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a = [2]mut i32{ 1, 2 };
