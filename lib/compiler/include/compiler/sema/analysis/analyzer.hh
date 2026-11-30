@@ -411,9 +411,9 @@ class analyzer {
         -> result<operand>;
     // The declaration a module-level literal takes, recorded for the literals after it
     [[nodiscard]] auto take_declaring() -> decl_id;
-    // The name the `let` right after a function literal binds it to
     // The `let` or `const` whose initializer is `value`
     [[nodiscard]] auto binder_of(inst_id value) const -> stdx::option<inst_id>;
+    // The name the `let` right after a function literal binds it to
     [[nodiscard]] auto binding_name_of(inst_id value) const -> std::string_view;
     // Whether a closure right after the function literal `func` wraps it
     [[nodiscard]] auto wrapping_closure(inst_id func) const -> bool;
@@ -824,9 +824,9 @@ class analyzer {
     // `.name(p)` against a tagged union, the payload matched by `p`
     [[nodiscard]] auto variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
         -> result<sema::pattern::node_ptr>;
-    // Whether the known `value` matches `node`, collecting the values its captures bind
     // The error for a compile-time match that reaches an undefined value
     [[nodiscard]] auto undefined_match(const source& src) -> stdx::err<stop>;
+    // Whether the known `value` matches `node`, collecting the values its captures bind
     [[nodiscard]] auto known_match(const sema::pattern::node&                           node,
                                    ip::index                                            value,
                                    std::vector<std::pair<std::string_view, ip::index>>& bound,
@@ -1179,11 +1179,10 @@ class analyzer {
                                     gsl::span<const comptime_step> path,
                                     ip::index                      value,
                                     const source&                  src) -> result<ip::index>;
-    // An element or field of comptime memory
-    // An element through a pointer into compile-time memory, the pointee itself unless it is a
-    // sequence
+    // An element through a pointer into compile-time memory
     [[nodiscard]] auto pointee_elem_place(const comptime_place& p, ref index_ref, const source& src)
         -> result<operand>;
+    // An element or field of comptime memory
     [[nodiscard]] auto comptime_elem_place(const comptime_place& p,
                                            ref                   index_ref,
                                            const source&         src) -> result<operand>;

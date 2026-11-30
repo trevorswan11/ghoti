@@ -806,10 +806,8 @@ auto analyzer::compare_pointers(const binary_info& info,
             pool.intern(info.kind == instruction_kind::NE, builtin(sema::type_kind::BOOL))};
     }
 
-    // A runtime body folding a condition compares them at runtime instead, as does a pointer
-    // only the running program knows
+    // A runtime body folding a condition compares them at runtime instead
     if (is_comptime()) { return comp_.needs_runtime(u_, src); }
-    // Even two known pointers compare at runtime
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto l{TRY(as_runtime(lhs, src))};
     const auto r{TRY(as_runtime(rhs, src))};

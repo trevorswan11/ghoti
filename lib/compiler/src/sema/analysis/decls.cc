@@ -238,8 +238,7 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
-    // Only a name an outside contract fixes can meet another declaration's, which the linker
-    // couldn't tell apart
+    // Only a name an outside contract fixes can meet another declaration's
     const auto [it, fresh]{symbols_.try_emplace(symbol, u.index, decl)};
     if (!fresh && it->second != std::pair{u.index, decl}) {
         return report(u,

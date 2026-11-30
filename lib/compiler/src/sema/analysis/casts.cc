@@ -1096,8 +1096,7 @@ auto analyzer::fold_cast(builtin_t         which,
         }
 
         if (lined(from) || lined(target)) {
-            // Past 128 bits or on a big-endian target, the value is read as the bytes it is stored
-            // as
+            // Past 128 bits or on a big-endian target the value's read as the bytes it is stored as
             const auto facts{codegen::target_facts::resolve(ctx.target_opts.triple_str)};
             const auto width{bit_width(target)};
             if (facts.endian != "little" || !width || *width > 128) {
