@@ -4,7 +4,6 @@
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
-// Language decisions the discovery pass asked for, following Zig (#588, #591, #592)
 namespace ghoti::tests {
 
 TEST_CASE("A sentinel array coerces to the plain array of its elements (#588)") {
@@ -15,7 +14,6 @@ TEST_CASE("A sentinel array coerces to the plain array of its elements (#588)") 
         const f = fn(a: [3]u8): i32 { return @as(i32, a[2]); };
         pub const main = fn(): i32 { return f("abc"); };
     )") == 'c');
-    // A runtime one too, whose first `N` elements are the plain array
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let s: [3:0]u8 = "abc";
