@@ -72,8 +72,10 @@ enum class scope_kind : u8 {
 struct capture_slot {
     std::string_view name{};
     bool             by_ref{false};
-    // Read for more than its `.len`
+    // Read for more than its `.len` or its type
     bool reads_value{false};
+    // Read for its `.len`, which a slice only knows from its value
+    bool reads_len{false};
 };
 
 struct scope {
@@ -289,6 +291,8 @@ class generator {
     // A captured name as the innermost boundary sees it, adding the slots it needs on the way
     [[nodiscard]] auto capture_ref(const lookup_hit& hit, use u, source src) -> ref;
     [[nodiscard]] auto capture_slot_of(scope& boundary, std::string_view name, bool by_ref) -> u32;
+    // Whether a name used now only has its type taken where it crosses `boundary`
+    [[nodiscard]] auto only_typed(const scope& boundary) const -> bool;
     [[nodiscard]] auto in_function() const noexcept -> bool;
     [[nodiscard]] auto in_test() const noexcept -> bool;
     // The captures `boundary` collected, each resolved in its enclosing scope
@@ -493,6 +497,8 @@ class generator {
     bool  statement_arms_{false};
     usize prunable_depth_{0};       // inside arms `comptime` may prune
     bool  reading_len_{false};      // lowering the object of a `.len`
+    // The scope depth a `@TypeOf` operand starts at, whose names outside it are only typed
+    stdx::option<usize> typing_depth_;
     u32   param_reads_{0};          // reads of the current function's own parameters
     bool  deprecated_scope_{false}; // lowering a deprecated declaration or one inside it
     std::vector<name_use> names_;   // what each resolved name refers to, for the LSP

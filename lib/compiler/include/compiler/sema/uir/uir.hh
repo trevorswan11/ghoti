@@ -291,8 +291,8 @@ enum : u32 {
     DEREF_PLACE = 1U << 0,
 
     // a capture's `by_ref` word
-    CAPTURE_BY_REF   = 1U << 0,
-    CAPTURE_LEN_ONLY = 1U << 1, // only its `.len` is read, which a pack knows without its values
+    CAPTURE_BY_REF = 1U << 0,
+    CAPTURE_UNREAD = 1U << 1, // only its type or `.len` is read, never its value
 
     // attribute
     ATTR_READS_PARAMS = 1U << 0, // its arguments read the function's parameters

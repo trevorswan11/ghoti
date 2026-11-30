@@ -663,6 +663,9 @@ auto generator::builtin_call(source                src,
 
 auto generator::type_of(source src, const ast::call_expr& node) -> ref {
     // Each operand is only ever typed, so it lowers into a body of its own
+    const auto outer_depth{typing_depth_};
+    if (!typing_depth_) { typing_depth_.emplace(scopes_.size()); }
+    const auto                        restore{gsl::finally([&] { typing_depth_ = outer_depth; })};
     std::vector<std::vector<inst_id>> operands;
     for (const auto& argument : node.arguments) {
         auto&            body{operands.emplace_back()};
