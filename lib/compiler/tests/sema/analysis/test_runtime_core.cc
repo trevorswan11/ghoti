@@ -87,8 +87,9 @@ TEST_CASE("Operands without a common type are reported") {
 
 TEST_CASE("A construct this phase doesn't analyze stops the analysis") {
     const auto run{
-        helpers::analyze_source("const t = fn(): f32 { let mut a: [2]mut f32 = undefined; "
-                                "@memset(a[0..], 0); return a[0]; }; const x = t();")};
+        helpers::analyze_source("const S = struct { a: i32 }; const t = fn(): i32 { let mut a: "
+                                "[2]mut S = undefined; @memset(a[0..], 0); return a[0].a; }; "
+                                "const x = t();")};
     REQUIRE(run->out->stopped_at);
     CHECK_FALSE(run->out->succeeded());
 }

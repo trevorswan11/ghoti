@@ -161,4 +161,33 @@ TEST_CASE("`comptime <expr>` round-trips through the formatter") {
                          "    comptime check();\n    return comptime (a + 1);\n};\n");
 }
 
+TEST_CASE("`@TypeOf` an operand that never finishes is `noreturn`") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const A = @TypeOf(unreachable);
+            const B = @TypeOf(blk: { return 1; });
+            return if (A == noreturn and B == noreturn) 3 else 0;
+        };
+    )") == 3);
+}
+
+TEST_CASE("`@typeInfo` of a function whose body isn't analyzed yet folds its attributes") {
+    CHECK(helpers::compile_and_run(R"(
+        const info = @typeInfo(later);
+        const later = @[inline(.always)] fn(x: i32): i32 { return x; };
+        pub const main = fn(): i32 { return @intCast(info.function.params.len) + later(1); };
+    )") == 2);
+}
+
+TEST_CASE("Reflection reports enum values it can't name or hold") {
+    CHECK(helpers::raised(R"(
+        const E = enum : u8 { a, b, _ };
+        const t = fn(): usize { const e: E = @fromBackingInt(9); return @tagName(e).len; };
+        const v = t();
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised("const E = enum : u128 { a = 1 << 100 }; const e: E = .a;",
+                          sema::error::LITERAL_OUT_OF_RANGE));
+}
+
 } // namespace ghoti::tests

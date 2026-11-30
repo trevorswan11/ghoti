@@ -577,7 +577,11 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
         const auto small{next.to_i128()};
         if (!small || *small > std::numeric_limits<i64>::max() ||
             *small < std::numeric_limits<i64>::min()) {
-            return comp_.unsupported(u_, src, "an enum value past 64 bits");
+            return comp_.report(
+                u_,
+                src,
+                sema::error::LITERAL_OUT_OF_RANGE,
+                fmt::format("An enum value must fit in 64 bits; {} doesn't", next.to_string()));
         }
 
         // Each variant names a value of its own
@@ -619,7 +623,7 @@ auto analyzer::enum_constant(sema::type& enum_type, std::string_view name, const
     const auto  n{comp_.nominal_of(enum_type)};
     for (usize i{0}; i < en.variant_names.size(); ++i) {
         if (en.variant_names[i] != name) { continue; }
-        if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+        ASSERT(n, "Sema declares every nominal type it reaches");
         return comp_.constants().intern(n->enum_values[i], enum_type);
     }
 

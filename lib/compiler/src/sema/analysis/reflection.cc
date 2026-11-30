@@ -226,7 +226,7 @@ auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::inde
     TRY(comp_.require_fields(u_, src, type));
     const auto& en{type.get_data().as<sema::types::enum_t>()};
     const auto  n{comp_.nominal_of(type)};
-    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(n, "Sema declares every nominal type it reaches");
 
     std::vector<ip::index> fields;
     for (usize i{0}; i < en.variant_names.size(); ++i) {
@@ -368,8 +368,27 @@ auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -
 
     // A function passed by name reflects its declaration's attributes too
     if (const auto fn{value.as_opt<function_ref>()}) {
+        // A body not yet analyzed hasn't folded them, so they are folded here
         if (!fn->fn->attributes) {
-            return comp_.unsupported(u_, src, "the `@typeInfo` of a function with attributes");
+            auto&         f{*fn->fn};
+            const auto&   m{*f.owner->uir};
+            record_reader rec{m, m.data_of(f.func).pl.extra};
+            rec.skip_body().skip_body();
+            const auto body{rec.body_field()};
+            rec.skip_u32().skip_u32();
+            const auto attrs{rec.body_field()};
+            analyzer   sig{comp_, *f.owner};
+            sig.enter(
+                member_context{.captures = f.captures, .self_type = f.self_type, .scope = f.scope});
+            const auto& d{m.decl_at(f.decl)};
+            auto        folded{TRY(sig.fold_attributes(
+                attrs,
+                {.target       = ast::attribute_target::FN,
+                 .returns_void = f.return_type->get_kind() == sema::type_kind::VOID_,
+                 .declared_by =
+                     declares_literal(m, d, f.func) ? stdx::option<const decl&>{d} : stdx::none}))};
+            folded.cold = sig.branch_hint_of(body) == ast::branch_hint::COLD;
+            f.attributes.emplace(folded);
         }
 
         return operand{TRY(type_info(*fn->fn->type, *fn->fn->attributes, src))};

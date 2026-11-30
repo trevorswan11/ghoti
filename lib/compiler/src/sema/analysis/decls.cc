@@ -238,9 +238,14 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
+    // Only a name an outside contract fixes can meet another declaration's, which the linker
+    // couldn't tell apart
     const auto [it, fresh]{symbols_.try_emplace(symbol, u.index, decl)};
     if (!fresh && it->second != std::pair{u.index, decl}) {
-        return unsupported(u, src, "two declarations named by one symbol");
+        return report(u,
+                      src,
+                      sema::error::DUPLICATE_SYMBOL,
+                      fmt::format("Another declaration already defines the symbol '{}'", symbol));
     }
 
     return symbol;
@@ -355,7 +360,7 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
         if (!implemented) { continue; }
         if (const auto iface{*implemented}) {
             const auto n{nominal_of(*iface)};
-            if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+            ASSERT(n, "Sema declares every nominal type it reaches");
             for (const auto& method : interface_methods(*n)) {
                 names.candidates[std::string{method.name}].emplace_back(
                     name_candidate{.unit = u.index, .decl = entry->decl, .certain = true});
@@ -404,11 +409,19 @@ auto holds_types(const sema::type& type) -> bool {
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         return holds_types(arr->underlying);
     }
+    if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
+        return holds_types(s->underlying);
+    }
 
+    const auto any_field{[](const auto& fields) {
+        return std::ranges::any_of(fields,
+                                   [](const auto field) { return field && holds_types(*field); });
+    }};
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
-        for (const auto field : st->fields) {
-            if (field && holds_types(*field)) { return true; }
-        }
+        return any_field(st->fields);
+    }
+    if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
+        return any_field(ut->fields);
     }
 
     return false;
@@ -506,9 +519,8 @@ auto compilation::declare_function(const unit&           u,
     // `@[testing]` only lets the body use the test builtins
     constexpr auto DEFINED_FLAGS{flags::EXPLICIT_CONV | flags::TESTING | flags::MOVE |
                                  flags::VARIADIC | flags::HAS_ERRDEFER};
-    if ((fn_flags & ~DEFINED_FLAGS) != 0) {
-        return unsupported(u, src, "an extern, erased or `impl` function");
-    }
+    ASSERT((fn_flags & ~DEFINED_FLAGS) == 0,
+           "AstGen rejects a body on an extern, erased or `impl` function type");
 
     // A C-variadic function takes its extra arguments as a C function does
     const bool variadic{(fn_flags & flags::VARIADIC) != 0};
@@ -533,9 +545,8 @@ auto compilation::declare_function(const unit&           u,
         const auto  param_flags{p.u32_field()};
         const auto  modifier{p.u32_field()};
         const auto& param_src{m.src_of(param)};
-        if ((param_flags & (flags::PARAM_COMPTIME | flags::PARAM_PACK)) != 0) {
-            return unsupported(u, param_src, "a comptime or pack parameter");
-        }
+        ASSERT((param_flags & (flags::PARAM_COMPTIME | flags::PARAM_PACK)) == 0,
+               "a function with a comptime or pack parameter is declared as a generic");
 
         if ((param_flags & flags::PARAM_SELF) != 0) {
             const auto mod_kind{static_cast<ast::type_modifier::modifier>(modifier)};
@@ -551,14 +562,19 @@ auto compilation::declare_function(const unit&           u,
             continue;
         }
 
-        if (modifier != 0) { return unsupported(u, param_src, "a parameter modifier"); }
+        ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
         auto& type{*TRY(sig.eval_type(type_body, param_src))};
         TRY(sig.check_storable(type, param_src));
         TRY(sig.check_passable(type, param_src));
         const bool is_void{type.get_kind() == sema::type_kind::VOID_};
         if ((!sema::is_value_type(type.get_kind()) && !is_void) ||
             sema::is_comptime_numeric(type.get_kind())) {
-            return unsupported(u, param_src, "a parameter of a comptime-only or generic type");
+            return report(u,
+                          param_src,
+                          sema::error::COMPILE_TIME_ONLY_VALUE,
+                          fmt::format("'{}' only exists at compile time; mark the parameter "
+                                      "`comptime`",
+                                      ctx_.type_display_name(type)));
         }
 
         // A later type may ask a parameter's type but never its value
@@ -610,7 +626,11 @@ auto compilation::declare_function(const unit&           u,
     if (!no_value && !comptime_only && !infers_return &&
         (!sema::is_value_type(return_type.get_kind()) ||
          sema::is_comptime_numeric(return_type.get_kind()))) {
-        return unsupported(u, src, "a return type that is comptime-only or generic");
+        return report(u,
+                      src,
+                      sema::error::COMPILE_TIME_ONLY_VALUE,
+                      fmt::format("A function can't return '{}' at runtime",
+                                  ctx_.type_display_name(return_type)));
     }
 
     auto span{ctx_.pool.get_many_unsafe(param_types.size())};
@@ -791,9 +811,8 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         TRY(check_extern_scalars(type, src));
         TRY(check_extern_type(type, src));
         TRY(check_c_abi_model(type, src));
-        if (unhandled != decl_flags::NONE) {
-            return comp_.unsupported(u_, src, "an extern declaration with these modifiers");
-        }
+        ASSERT(unhandled == decl_flags::NONE,
+               "the parser allows one ABI modifier on a declaration");
 
         if (type.get_kind() != sema::type_kind::FUNCTION) {
             const auto value{TRY(declare_extern_global(decl, type))};
@@ -821,11 +840,9 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
 
     const bool     comptime_mut{d.has(decl_flags::COMPTIME) && d.has(decl_flags::MUT)};
     constexpr auto STORAGE_FLAGS{HANDLED_FLAGS | decl_flags::EXPORT | decl_flags::THREADLOCAL};
-    if ((d.flags & ~STORAGE_FLAGS) != decl_flags::NONE || d.extern_target.len != 0) {
-        return comp_.unsupported(u_, src, "an extern or comptime declaration");
-    }
-
-    if (!d.value_body) { return comp_.unsupported(u_, src, "a declaration without a value"); }
+    ASSERT((d.flags & ~STORAGE_FLAGS) == decl_flags::NONE && d.extern_target.len == 0,
+           "the parser gives an `extern` declaration a type and no value");
+    ASSERT(d.value_body, "the parser gives every declaration that isn't `extern` a value");
     if (comptime_mut) { return comptime_global(d, src); }
 
     stdx::option<sema::type&> declared;
@@ -976,7 +993,11 @@ auto analyzer::analyze_global(decl_id                          decl,
                                     "type written, as in `const x: T = .{ ... };`");
             }
             if (!declared) {
-                return comp_.unsupported(u_, src, "an untyped literal as a global's value");
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::TYPE_MISMATCH,
+                                    "A module-level declaration of an untyped value needs a type "
+                                    "written, as in `const x: T = ...;`");
             }
 
             return analyze_global(
@@ -987,7 +1008,9 @@ auto analyzer::analyze_global(decl_id                          decl,
                 src);
         }
 
-        return comp_.unsupported(u_, src, "a global of this kind of value");
+        // What a global holds is fixed before the program runs
+        return comp_.report(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
     }
 
     auto& pool{comp_.constants()};

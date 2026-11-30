@@ -234,7 +234,10 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 
     if ((bits & flags::VOLATILE) != 0 && t == tag::ref_type) {
-        return comp_.unsupported(u_, src, "a volatile type");
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_VOLATILE_QUALIFIER,
+                            "A reference can't be volatile; read through a `^volatile T` instead");
     }
     // A slice's elements are stored by value, which a pointer or reference's pointee isn't
     if (t == tag::slice_type || elem.get_kind() == sema::type_kind::INTERFACE) {
@@ -344,7 +347,12 @@ auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
     const auto  elem_ref{*rec.ref_field()};
     auto&       elem{*TRY(resolve_type(elem_ref, src))};
     const auto  bits{rec.u32_field()};
-    if (!len_ref) { return comp_.unsupported(u_, src, "an array type sized by its items"); }
+    if (!len_ref) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "`[_]` takes its length from the items of an initializer it starts");
+    }
     const auto len{TRY(array_length(*len_ref, src))};
     TRY(check_storable(elem, src));
     TRY(check_inhabited(elem, src));
@@ -385,9 +393,8 @@ auto analyzer::array_length(ref len_ref, const source& src) -> result<usize> {
     const auto coerced{TRY(coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
     const auto value{int_of(comp_.constants().value_at(TRY(require_comptime(coerced, src))))};
     const auto small{value ? value->to_u128() : stdx::none};
-    if (!small || *small > static_cast<u128>(std::numeric_limits<usize>::max())) {
-        return comp_.unsupported(u_, src, "an array length past 64 bits");
-    }
+    ASSERT(small && *small <= static_cast<u128>(std::numeric_limits<usize>::max()),
+           "a length coerced to a `usize` fits one");
 
     return static_cast<usize>(*small);
 }
@@ -726,13 +733,19 @@ auto analyzer::analyze_func(inst_id inst) -> result<operand> {
             return declared;
         }
 
-        return comp_.unsupported(u_, src_of(inst), "a function literal used as a value");
+        // A literal after the first in a module-level declaration is a function of its own
+        ASSERT(declared_ && is_comptime(), "a literal outside a function is part of a declaration");
+        return declare_further_literal(inst, member_context_here());
     }
 
     // A closure's own instruction declares it, with what it captures
     if (closure_declares(inst)) { return void_value(); }
-    return comp_.declare_function(
-        u_, *std::exchange(declaring_, stdx::none), inst, member_context_here());
+    // Only the literal the declaration yields takes its name, one nested in its value is apart
+    if (!declares_literal(mod(), mod().decl_at(*declaring_), inst)) {
+        declared_ = declaring_;
+        return declare_further_literal(inst, member_context_here());
+    }
+    return comp_.declare_function(u_, take_declaring(), inst, member_context_here());
 }
 
 } // namespace ghoti::sema::analysis

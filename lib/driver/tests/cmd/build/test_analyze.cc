@@ -146,8 +146,8 @@ TEST_CASE("analyze runs Sema") {
     SECTION("A construct Sema doesn't analyze yet is named, with where it is") {
         tempfile src_file{"test_analyze_uir_memset.gh"};
         write_source(src_file,
-                     "const t = fn(): f32 { let mut a: [2]mut f32 = undefined; "
-                     "@memset(a[0..], 0); return a[0]; };\nconst x = t();\n");
+                     "const S = struct { a: i32 }; const t = fn(): i32 { let mut a: [2]mut S = "
+                     "undefined; @memset(a[0..], 0); return a[0].a; };\nconst x = t();\n");
 
         std::ostringstream errors;
         cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};

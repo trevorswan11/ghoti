@@ -165,9 +165,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
         const auto typed{TRY(stored)};
         const auto element{TRY(require_comptime(typed, src))};
         const auto whole_type{comp_.alloc_at(p).type};
-        if (!whole_type) {
-            return comp_.unsupported(u_, src, "an element of untyped comptime memory");
-        }
+        ASSERT(whole_type, "only typed compile-time memory has elements");
         const auto rebuilt{
             TRY(with_element(comp_.alloc_at(p).value, *whole_type, p.path, element, src))};
         comp_.alloc_at(p).value = rebuilt;
@@ -215,7 +213,14 @@ auto analyzer::comptime_range(const operand& dest, std::string_view what, const 
                                         what,
                                         comp_.ctx().type_display_name(type_of(dest))));
     }
-    if (!into) { return comp_.unsupported(u_, src, "a copy into this range at compile time"); }
+    if (!into) {
+        // A known value has no storage to write, and a runtime one is written when the code runs
+        if (comptime_value(dest)) {
+            return comp_.report(
+                u_, src, sema::error::ASSIGNMENT_TO_CONST, std::string{ASSIGN_CONSTANT});
+        }
+        return comp_.needs_runtime(u_, src);
+    }
     if (!into->is_mutable) {
         return comp_.report(
             u_, src, sema::error::ASSIGNMENT_TO_CONST, std::string{ASSIGN_CONSTANT});
@@ -265,7 +270,11 @@ auto analyzer::comptime_range_copy(const operand&   dest,
                                             what,
                                             comp_.ctx().type_display_name(type_of(source_value))));
         } else {
-            return comp_.unsupported(u_, src, "a copy from this value at compile time");
+            // An undefined source copies undefined elements
+            ASSERT(data.is<ip::undefined_value>(), "a known array or slice holds its elements");
+            for (u64 i{0}; i < into.len; ++i) {
+                elements.emplace_back(pool.intern(ip::undefined_value{}, *into.elem));
+            }
         }
     }
 
@@ -294,19 +303,18 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
         TRY(coerce_to(value, ctx.get_int(8, false), src, {.what = use_site::kind::STORE}))};
 
     // Each element is the byte repeated through its width, as the runtime fill writes it
-    operand    filled{byte};
-    const auto domain{domain_of(*into.elem)};
+    operand filled{byte};
     if (!sema::is_same_unqualified(*into.elem, ctx.get_int(8, false))) {
-        if (!sema::is_integer(into.elem->get_kind()) || domain.bits % 8 != 0 || domain.bits > 128) {
+        const auto width{bit_width(*into.elem)};
+        if (!width || *width % 8 != 0 || *width > 128) {
             return comp_.unsupported(u_, src, "a `@memset` of wide elements at compile time");
         }
 
         const auto known{int_of(pool.value_at(TRY(require_comptime(byte, src))))};
         const auto low{static_cast<u128>(*known->to_u128())};
         u128       pattern{0};
-        for (u64 k{0}; k < domain.bits / 8; ++k) { pattern |= low << (k * 8); }
-        filled = operand{intern_int(
-            pool, wrap_int(big_int{pattern}, domain.bits, domain.is_signed), *into.elem)};
+        for (u64 k{0}; k < *width / 8; ++k) { pattern |= low << (k * 8); }
+        filled = operand{TRY(value_of_bits(pattern, *into.elem, src))};
     }
 
     for (u64 i{0}; i < into.len; ++i) {
@@ -540,9 +548,7 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
     // Storing a union's field makes it the active one
     if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
         const auto& step{path.front()};
-        if (step.index >= ut->field_names.size()) {
-            return comp_.unsupported(u_, src, "a store into an element of this comptime value");
-        }
+        ASSERT(step.index < ut->field_names.size(), "a union's path step names one of its fields");
 
         const std::string       name{ut->field_names[step.index]};
         stdx::option<ip::index> held;
@@ -569,7 +575,7 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
     } else if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
         types.assign(st->fields.begin(), st->fields.end());
     } else {
-        return comp_.unsupported(u_, src, "a store into an element of this comptime value");
+        UNREACHABLE("a compile-time path steps only into arrays, vectors, structs and unions");
     }
 
     // What the value held, an element nothing has written being undefined
@@ -618,7 +624,9 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
                             std::string{ASSIGN_NOT_FOLDABLE});
     }
     if (!arr && !vec) { return stdx::err{unsliceable(container, src).error()}; }
-    if (!small) { return comp_.unsupported(u_, src, "an element of comptime memory"); }
+    if (!small) {
+        return comp_.report(u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index is undefined");
+    }
 
     // A vector's lanes are its elements
     const u64 len{arr ? arr->len : vec->len};
@@ -645,10 +653,10 @@ auto analyzer::comptime_field_place(const comptime_place& p,
     }
 
     const auto st{container.get_data().as_opt<sema::types::struct_t>()};
-    if (!st) { return comp_.unsupported(u_, src, "a field of comptime memory"); }
+    if (!st) { return no_field(container, name, src); }
     const auto index{TRY(field_index(container, name, src))};
     const auto field{st->fields[index]};
-    if (!field) { return comp_.unsupported(u_, src, "a field of comptime memory"); }
+    ASSERT(field, "a struct with known fields has each field's type");
 
     auto inner{p};
     inner.path.emplace_back(comptime_step{static_cast<u32>(index), &*field});

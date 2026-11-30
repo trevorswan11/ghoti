@@ -104,20 +104,23 @@ analyzer::~analyzer() { comp_.release_allocs(alloc_base_); }
 auto analyzer::eval_comptime(gsl::span<const inst_id> body) -> result<operand> {
     const auto scope{comptime_scope()};
     const auto out{TRY(analyze_body(body))};
+    // Nothing encloses the body here to return from or break out of
     if (jump_) {
-        return comp_.unsupported(u_, src_of(body.back()), "a jump out of a comptime body");
+        jump_.reset();
+        return comp_.report(u_,
+                            src_of(body.back()),
+                            sema::error::ILLEGAL_CONTROL_FLOW,
+                            "A compile-time expression here can't `return`, `break` or `continue` "
+                            "out of itself");
     }
 
-    if (!out.yielded) {
-        return comp_.unsupported(u_, src_of(body.back()), "a comptime body that doesn't yield");
-    }
-
+    ASSERT(out.yielded, "a compile-time body that doesn't jump yields its value");
     return *out.yielded;
 }
 
 auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
     -> result<gsl::not_null<sema::type*>> {
-    if (body.empty()) { return comp_.unsupported(u_, src, "an inferred type"); }
+    ASSERT(!body.empty(), "AstGen gives every written type a body");
     const auto value{TRY(eval_comptime(body))};
     return denoted_type(value, src);
 }
@@ -511,11 +514,11 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     default: break;
     }
 
-    return comp_.unsupported(u_, src_of(inst), fmt::format("the `{}` instruction", tag_name(t)));
+    UNREACHABLE("every instruction AstGen places in a body is analyzed above");
 }
 
 auto analyzer::resolve(ref r, const source& src) -> result<operand> {
-    if (const auto w{as_well_known(r)}) { return well_known_operand(*w, src); }
+    if (const auto w{as_well_known(r)}) { return well_known_operand(*w); }
     const auto inst{*as_inst(r)};
     const auto found{values_.find(inst)};
 
@@ -536,7 +539,9 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
             return stdx::err{stop::POISON};
         }
 
-        return comp_.unsupported(u_, src, "a value from another body");
+        // Only a speculated signature reads a parameter it never bound
+        ASSERT(comp_.speculating(), "a body reads only its own instructions' values");
+        return comp_.needs_runtime(u_, src);
     }
 
     // A `@[testing]` function may only be named to be called
@@ -564,9 +569,7 @@ auto analyzer::resolve_value(ref r, const source& src) -> result<operand> {
     // Comptime memory used as a value reads what it holds
     if (const auto p{op.as_opt<comptime_place>()}) { return load_comptime(*p); }
 
-    if (op.is<place>() || op.is<global_ref>() || op.is<comptime_place>()) {
-        return comp_.unsupported(u_, src, "a place used as a value");
-    }
+    ASSERT(!op.is<place>() && !op.is<global_ref>(), "AstGen loads a place before using its value");
 
     return op;
 }
@@ -576,7 +579,7 @@ auto analyzer::resolve_type(ref r, const source& src) -> result<gsl::not_null<se
     return denoted_type(op, src);
 }
 
-auto analyzer::well_known_operand(well_known w, const source& src) -> result<operand> {
+auto analyzer::well_known_operand(well_known w) -> operand {
     auto& ctx{comp_.ctx()};
     auto& pool{comp_.constants()};
     if (const auto type{well_known_type(ctx, w)}) { return interned_type(*type); }
@@ -595,7 +598,7 @@ auto analyzer::well_known_operand(well_known w, const source& src) -> result<ope
     default: break;
     }
 
-    return comp_.unsupported(u_, src, fmt::format("`{}`", well_known_name(w)));
+    UNREACHABLE("AstGen names only the well-known values above, and the prelude is always loaded");
 }
 
 auto analyzer::comptime_value(const operand& op) const -> stdx::option<ip::index> {

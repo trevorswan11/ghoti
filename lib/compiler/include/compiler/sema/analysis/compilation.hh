@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <source_location>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -310,7 +311,10 @@ class compilation {
                               const stdx::option<diagnostic_note>& note = stdx::none)
         -> stdx::err<stop>;
     // Records the first construct Sema doesn't implement yet and returns the unsupported stop
-    [[nodiscard]] auto unsupported(const unit& u, const source& src, std::string what)
+    [[nodiscard]] auto unsupported(const unit&          u,
+                                   const source&        src,
+                                   std::string          what,
+                                   std::source_location loc = std::source_location::current())
         -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
     // Whether `analyze_options::cancel` was set, which stops the analysis at its next declaration

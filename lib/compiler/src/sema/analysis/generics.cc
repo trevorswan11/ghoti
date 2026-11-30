@@ -543,7 +543,12 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if ((param_flags & flags::PARAM_SELF) != 0) {
             const auto how{static_cast<ast::type_modifier::modifier>(modifier)};
             const auto self{comp_.self_param_type({.self_type = g.self_type}, how)};
-            if (!self) { return comp_.unsupported(*g.owner, param_src, "this `self` parameter"); }
+            if (!self) {
+                return comp_.report(*g.owner,
+                                    param_src,
+                                    sema::error::ILLEGAL_SELF_PARAMETER,
+                                    "Self parameters may only be used inside member functions");
+            }
             binding.self_modifier.emplace(how);
             binding.key.args.emplace_back(interned_type(*self));
             binding.bindings.emplace_back<param_binding>({.value = stdx::none, .has_slot = true});
@@ -551,14 +556,17 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             continue;
         }
 
-        if (modifier != 0) {
-            return comp_.unsupported(*g.owner, param_src, "a modified parameter");
-        }
+        ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
 
         // A pack takes every argument left, each in a GIR parameter of its own
         if ((param_flags & flags::PARAM_PACK) != 0) {
-            if ((param_flags & flags::PARAM_COMPTIME) != 0 || i + 1 != params.size()) {
-                return comp_.unsupported(*g.owner, param_src, "a comptime or leading pack");
+            ASSERT(i + 1 == params.size(), "the parser keeps a pack last");
+            if ((param_flags & flags::PARAM_COMPTIME) != 0) {
+                return comp_.report(*g.owner,
+                                    param_src,
+                                    sema::error::ILLEGAL_BINDING_KIND,
+                                    "A pack can't be `comptime`; each of its elements is known "
+                                    "when the argument is");
             }
 
             const bool                untyped{type_body.empty() ||
@@ -581,10 +589,13 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 const bool passed{sema::is_value_type(type.get_kind()) ||
                                   type.get_kind() == sema::type_kind::VOID_};
                 if (!passed || sema::is_comptime_numeric(type.get_kind())) {
-                    return comp_.unsupported(
-                        *g.owner,
-                        param_src,
-                        fmt::format("a pack of comptime-only values like `{}`", type.to_string()));
+                    return comp_.report(u_,
+                                        src,
+                                        sema::error::COMPILE_TIME_ONLY_VALUE,
+                                        fmt::format("Argument {} is a '{}', which only exists at "
+                                                    "compile time and can't join a pack",
+                                                    j + 1,
+                                                    comp_.ctx().type_display_name(type)));
                 }
 
                 binding.key.args.emplace_back(interned_type(type));
@@ -707,10 +718,12 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                           type.get_kind() == sema::type_kind::VOID_ ||
                           type.get_kind() == sema::type_kind::UNDEFINED};
         if (!passed || sema::is_comptime_numeric(type.get_kind())) {
-            return comp_.unsupported(
-                *g.owner,
-                param_src,
-                fmt::format("a parameter of a comptime-only type like `{}`", type.to_string()));
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPILE_TIME_ONLY_VALUE,
+                                fmt::format("'{}' only exists at compile time; mark the parameter "
+                                            "`comptime`",
+                                            comp_.ctx().type_display_name(type)));
         }
 
         // A later type may ask a runtime parameter's type but never its value
@@ -949,7 +962,7 @@ auto analyzer::call_generic(generic_fn&              g,
         values.emplace_back(std::move(args[i].value));
     }
 
-    if (target.env && !env) { return comp_.unsupported(u_, src, "a local generic called by name"); }
+    ASSERT(!target.env || env, "a capturing local generic is called through its binding");
     call_env_ = env;
     return call_following_poly(target, std::move(values), src, false);
 }
@@ -993,7 +1006,9 @@ auto analyzer::pack_element_type(const operand& arg) -> sema::type& {
         return builtin(sema::type_kind::F64);
     }
     const auto known{comptime_value(arg)};
-    const auto exact{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+    const auto exact{known && !comp_.constants().is_type(*known)
+                         ? int_of(comp_.constants().value_at(*known))
+                         : stdx::none};
     if (type.get_kind() != sema::type_kind::COMPTIME_INT || !exact) { return type; }
 
     // An untyped integer takes the first of these that holds it
@@ -1094,7 +1109,10 @@ auto analyzer::check_bound(analyzer&         sig,
 
         if (!index || !pool.is_type(*index) ||
             pool.type_at(*index).get_kind() != sema::type_kind::INTERFACE) {
-            return comp_.unsupported(*g.owner, m.src_of(param), "a callable `impl` bound");
+            return comp_.report(*g.owner,
+                                m.src_of(param),
+                                sema::error::TYPE_MISMATCH,
+                                "an `impl` parameter bound must name an interface");
         }
 
         auto&      iface{pool.type_at(*index)};

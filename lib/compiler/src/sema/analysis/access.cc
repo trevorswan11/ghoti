@@ -617,7 +617,9 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
             name != "ptr") {
             return no_field(sema::pointee_of(viewed).value_or(viewed), name, src);
         }
-        return comp_.unsupported(u_, src, "a field of comptime memory");
+
+        // A field of a value only the running program holds
+        return comp_.needs_runtime(u_, src);
     }
 
     const auto base{TRY(address_of(object_ref, src))};
@@ -847,9 +849,15 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
 
     // A runtime body reads a string's bytes where the string is stored
     const auto index{comptime_value(object)};
-    const bool text{index && !comp_.constants().is_type(*index) &&
-                    comp_.constants().value_at(*index).data.is<std::string>()};
-    if (index && (!text || is_comptime())) {
+    const auto known_data{index && !comp_.constants().is_type(*index)
+                              ? stdx::option<const ip::value&>{comp_.constants().value_at(*index)}
+                              : stdx::none};
+    const bool text{known_data && known_data->data.is<std::string>()};
+
+    // A global's address is indexed where the global is stored, unless its value is known too
+    const auto address{known_data ? known_data->data.as_opt<ip::address_value>() : stdx::none};
+    const bool storage{address && address->pointee.empty()};
+    if (index && ((!text && !storage) || is_comptime())) {
         if (const auto at{comptime_value(TRY(resolve_value(d.bin.rhs, src)))}) {
             return comptime_elem(*index, *at, src);
         }
@@ -926,7 +934,9 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
             inner != sema::type_kind::VECTOR && viewed.get_kind() != sema::type_kind::POINTER) {
             return unsliceable(viewed, src);
         }
-        return comp_.unsupported(u_, src, "an element of comptime memory");
+
+        // An element of a value only the running program holds
+        return comp_.needs_runtime(u_, src);
     }
 
     const auto object_place{TRY(address_of(object_ref, src))};
@@ -997,6 +1007,15 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
         auto& pointee{comp_.constants().type_at(*index)};
         return interned_type(is_pointer ? ctx.get_pointer(mut, pointee)
                                         : ctx.get_reference(mut, pointee));
+    }
+
+    // A reference already aliases its referent, at compile time as at runtime
+    if (!is_pointer && type_of(target).get_kind() == sema::type_kind::REFERENCE) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_REFERENCE_TO_REFERENCE,
+                            "Cannot take a reference to an already-reference-typed value; pass it "
+                            "directly to alias the same referent");
     }
 
     // A global's address is a constant, which a global's initializer may hold
@@ -1085,16 +1104,14 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
         return gir::value{held.data, pointer_type};
     }
 
-    if (target_type.get_kind() == sema::type_kind::REFERENCE) {
+    // Only a mutable address of a function is left, and its code can't be written
+    if (target.is<function_ref>()) {
         return comp_.report(u_,
                             src,
-                            sema::error::ILLEGAL_REFERENCE_TO_REFERENCE,
-                            "Cannot take a reference to an already-reference-typed value; pass it "
-                            "directly to alias the same referent");
-    }
-
-    if (target.is<function_ref>()) {
-        return comp_.unsupported(u_, src, "the address of a function or reference");
+                            sema::error::ASSIGNMENT_TO_CONST,
+                            fmt::format("A function can't be written through; take `{}` without "
+                                        "`mut`",
+                                        is_pointer ? "^f" : "&f"));
     }
 
     const auto slot{TRY(address_of(operand_ref, src))};
@@ -1419,7 +1436,21 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
     }
 
     if (const auto un{value.data.as_opt<ip::union_value>()}) {
-        const auto index{TRY(field_index(type, name, src))};
+        const auto  index{TRY(field_index(type, name, src))};
+        const auto& ut{type.get_data().as<sema::types::union_t>()};
+
+        // A packed union's fields share its bits, so any of them reads them
+        if (un->active_field != name && ut.is_bit_packed() && !un->payload.empty()) {
+            const auto active{std::ranges::find(ut.field_names, un->active_field)};
+            auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
+            const auto payload{un->payload.front()};
+            const auto bits{TRY(bits_of(payload, active_type, src))};
+            auto&      field_type{ut.type_at(index)};
+            const auto width{sema::packed_field_bits(field_type, comp_.ptr_bits()).value_or(128)};
+            const auto mask{width >= 128 ? ~u128{0} : (u128{1} << width) - 1};
+            return TRY(value_of_bits(bits & mask, field_type, src));
+        }
+
         if (un->active_field != name) {
             return comp_.report(u_,
                                 src,
@@ -1577,7 +1608,10 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
     const auto address{value.data.as_opt<ip::address_value>()};
     const auto pointer{value.type ? value.type->get_data().as_opt<sema::types::pointer>()
                                   : stdx::none};
-    if (address && pointer && address->symbol.empty() && index) {
+    if (address && pointer && index) {
+        // Only the running program knows what a `let mut` global holds
+        if (address->pointee.empty()) { return comp_.needs_runtime(u_, src); }
+
         // A pointer to an array indexes the array it points at
         if (pointer->underlying.get_kind() == sema::type_kind::ARRAY && !address->pointee.empty()) {
             return comptime_elem(address->pointee.front(), at, src);
@@ -1602,7 +1636,15 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
                 fmt::format("Can only index slices, arrays, and pointers; found '{}'",
                             comp_.ctx().type_display_name(*value.type)));
         }
-        return comp_.unsupported(u_, src, "indexing this comptime value");
+        if (!index) {
+            return comp_.report(
+                u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index is undefined");
+        }
+
+        // An undefined sequence's elements are undefined too
+        ASSERT(value.data.is<ip::undefined_value>() && elem_type,
+               "a known array, slice or pointer holds its elements or an address");
+        return pool.intern(ip::undefined_value{}, *elem_type);
     }
 
     const auto small{index->to_i128()};

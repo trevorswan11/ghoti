@@ -14,6 +14,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/APInt.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
@@ -1017,6 +1018,34 @@ auto llvm_lowering::union_payload_bytes(ip::index at, usize size) const -> std::
     return ghoti::codegen::union_payload_bytes(constants().value_at(at), size);
 }
 
+auto llvm_lowering::anonymous_pointee(gsl::span<const ip::index> pointee,
+                                      const sema::type&          type,
+                                      llvm::Type*                ty) -> llvm::Constant* {
+    const auto slice{type.get_data().as_opt<sema::types::slice>()};
+    const auto elem{slice ? stdx::option<sema::type&>{slice->underlying} : sema::pointee_of(type)};
+    if (!elem) { return nullptr; }
+
+    // The pointee is one value, or the elements a slice or `.ptr` reaches
+    auto*                        elem_ty{types_.translate(*elem)};
+    std::vector<llvm::Constant*> elems;
+    for (const auto value : pointee) { elems.emplace_back(const_to_llvm(value, elem_ty)); }
+    if (std::ranges::contains(elems, nullptr)) { return nullptr; }
+    auto* arr_ty{llvm::ArrayType::get(elem_ty, elems.size())};
+    auto* data_gv{new llvm::GlobalVariable{*llvm_module_,
+                                           arr_ty,
+                                           true,
+                                           llvm::GlobalValue::PrivateLinkage,
+                                           llvm::ConstantArray::get(arr_ty, elems),
+                                           ".ref.data"}};
+    data_gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    if (ty->isPointerTy()) { return data_gv; }
+
+    auto* st{llvm::dyn_cast<llvm::StructType>(ty)};
+    if (!slice || !st || st->getNumElements() != 2) { return nullptr; }
+    auto* len{llvm::ConstantInt::get(st->getElementType(1), elems.size())};
+    return llvm::ConstantStruct::get(st, {data_gv, len});
+}
+
 auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constant* {
     PROFILE_FUNCTION();
     if (!ty) { return nullptr; }
@@ -1074,6 +1103,9 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
     if (const auto addr{data.as_opt<ip::address_value>()}) {
         if (ty->isPointerTy()) {
             if (auto* c{resolve_named_constant(addr->symbol)}) { return c; }
+        }
+        if (addr->symbol.empty() && !addr->pointee.empty() && sema_ty) {
+            if (auto* c{anonymous_pointee(addr->pointee, *sema_ty, ty)}) { return c; }
         }
         return llvm::Constant::getNullValue(ty);
     }
@@ -1158,6 +1190,13 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
         return llvm::ConstantStruct::get(st, {tag_c, payload_c});
     }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
+        // A compile-time slice's elements get storage of their own
+        if (sema_ty && sema_ty->get_kind() == sema::type_kind::SLICE &&
+            std::ranges::all_of(agg->elements, [](const auto& e) { return e.has_value(); })) {
+            std::vector<ip::index> pointee;
+            for (const auto& e : agg->elements) { pointee.emplace_back(*e); }
+            if (auto* c{anonymous_pointee(pointee, *sema_ty, ty)}) { return c; }
+        }
         if (const auto sd{sema_ty ? sema_ty->get_data().as_opt<sema::types::struct_t>()
                                   : stdx::none}) {
             auto* llvm_st{llvm::dyn_cast<llvm::StructType>(ty)};

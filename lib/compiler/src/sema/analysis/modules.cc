@@ -20,12 +20,16 @@ auto compilation::import_target(const unit&      u,
                                 std::string_view name,
                                 const source&    src) -> result<operand> {
     const auto& info{u.uir->import_at(import)};
-    if (!info.path) { return unsupported(u, src, "an import that didn't load"); }
+    // An import that didn't load was reported by the loader
+    if (!info.path) { return stdx::err{stop::POISON}; }
     for (const auto& target : units_) {
         if (target.source->path == *info.path) { return module_ref{&target, name}; }
     }
 
-    return unsupported(u, src, "an import of a module the program didn't lower");
+    // The program lowers every module its imports load
+    DISCARD(src);
+    ASSERT(false, "an import's module is one of the program's units");
+    return stdx::err{stop::POISON};
 }
 
 auto compilation::prelude_module() -> stdx::option<module_ref> {

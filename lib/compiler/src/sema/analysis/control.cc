@@ -398,9 +398,10 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     const auto                    analyze_cond{[&] -> result<void> {
         switch_to(*cond_seg);
         const auto out{TRY(analyze_body(cond_body))};
-        if (!out.yielded || terminated()) {
-            return comp_.unsupported(u_, src, "a loop condition that leaves");
-        }
+
+        // A condition that always returns or traps never reaches the body or the exit
+        if (terminated()) { return {}; }
+        ASSERT(out.yielded, "a condition whose segment goes on yields its value");
 
         if (unwrapping) {
             const auto cond_ref{mod().data_of(cond_body.back()).un.operand};
@@ -823,6 +824,9 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
 
     const auto owns{
         [&](jump::kind k) { return jump_ && jump_->what == k && jump_->target == inst; }};
+
+    // A condition that returns or breaks leaves the loop with that jump still to take
+    bool       left{false};
     const auto holds{[&] -> result<bool> {
         const auto scope{comptime_scope()};
         auto       cond{analyze_body(cond_body)};
@@ -834,9 +838,11 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
                                 "`bool`");
         }
         const auto out{TRY(std::move(cond))};
-        if (jump_ || !out.yielded) {
-            return comp_.unsupported(u_, src, "a loop condition that leaves");
+        if (jump_) {
+            left = true;
+            return false;
         }
+        ASSERT(out.yielded, "a compile-time condition that doesn't jump yields its value");
 
         if (!unwrapping) { return known_bool(*out.yielded, src); }
 
@@ -881,6 +887,13 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
                 return void_value();
             }
         }
+    }
+
+    if (left) {
+        if (!owns(jump::kind::BREAK)) { return void_value(); }
+        auto value{std::move(*jump_->value)};
+        jump_.reset();
+        return value;
     }
 
     if (flow && unwrapping->else_capture) {

@@ -88,4 +88,34 @@ TEST_CASE("nested bare `.{...}` array elements mix with a trailing named entry s
     )") == 12);
 }
 
+TEST_CASE("A compile-time `@memset` fills float elements with the repeated byte") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): f32 {
+            let mut a: [2]mut f32 = undefined;
+            @memset(a[0..], 0);
+            return a[1] + 2.0;
+        };
+        const v = t();
+        pub const main = fn(): i32 { return @intFromFloat(v); };
+    )") == 2);
+}
+
+TEST_CASE("A vector type's initializer lists its lanes") {
+    CHECK(helpers::compile_and_run(R"(
+        const V = @Vector(2, i32);
+        pub const main = fn(): i32 { const v = V{ 1, 2 }; return v[0] + v[1] * 10; };
+    )") == 21);
+}
+
+TEST_CASE("`@intFromPtr` of a known address reads where runtime code stores it") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): i32 {
+            const x: u8 = 3;
+            const p = ^x;
+            return if (@intFromPtr(p) != 0) 1 else 0;
+        };
+        pub const main = fn(): i32 { return t(); };
+    )") == 1);
+}
+
 } // namespace ghoti::tests

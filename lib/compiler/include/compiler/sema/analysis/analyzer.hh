@@ -390,7 +390,7 @@ class analyzer {
     [[nodiscard]] auto resolve(ref r, const source& src) -> result<operand>;
     [[nodiscard]] auto resolve_value(ref r, const source& src) -> result<operand>;
     [[nodiscard]] auto resolve_type(ref r, const source& src) -> result<gsl::not_null<sema::type*>>;
-    [[nodiscard]] auto well_known_operand(well_known w, const source& src) -> result<operand>;
+    [[nodiscard]] auto well_known_operand(well_known w) -> operand;
 
     // Literals and types (types.cc)
     [[nodiscard]] auto analyze_int_value(inst_id inst) -> result<operand>;
@@ -406,6 +406,11 @@ class analyzer {
     [[nodiscard]] auto member_context_here() -> member_context;
     // Whether the declaration's value is a closure of `func`, which declares it instead
     [[nodiscard]] auto closure_declares(inst_id func) const -> bool;
+    // A literal after the first in one module-level declaration, as a function of its own
+    [[nodiscard]] auto declare_further_literal(inst_id func, member_context member)
+        -> result<operand>;
+    // The declaration a module-level literal takes, recorded for the literals after it
+    [[nodiscard]] auto take_declaring() -> decl_id;
     // The name the `let` right after a function literal binds it to
     // The `let` or `const` whose initializer is `value`
     [[nodiscard]] auto binder_of(inst_id value) const -> stdx::option<inst_id>;
@@ -820,6 +825,8 @@ class analyzer {
     [[nodiscard]] auto variant_pattern(inst_id pat, sema::type& type, bool place_is_const)
         -> result<sema::pattern::node_ptr>;
     // Whether the known `value` matches `node`, collecting the values its captures bind
+    // The error for a compile-time match that reaches an undefined value
+    [[nodiscard]] auto undefined_match(const source& src) -> stdx::err<stop>;
     [[nodiscard]] auto known_match(const sema::pattern::node&                           node,
                                    ip::index                                            value,
                                    std::vector<std::pair<std::string_view, ip::index>>& bound,
@@ -1092,9 +1099,8 @@ class analyzer {
         -> result<gir::value>;
     [[nodiscard]] auto as_runtime(const operand& op, const source& src) -> result<gir::value>;
     // The runtime address of a compile-time address that names no global
-    [[nodiscard]] auto stored_pointee(const ip::address_value& address,
-                                      sema::type&              type,
-                                      const source&            src) -> result<gir::value>;
+    [[nodiscard]] auto stored_pointee(const ip::address_value& address, sema::type& type)
+        -> gir::value;
     // A function as a compile-time value of the function type `target`, none when it isn't one
     [[nodiscard]] auto comptime_callable(const operand& op, sema::type& target, const source& src)
         -> result<stdx::option<operand>>;
@@ -1460,8 +1466,7 @@ class analyzer {
     [[nodiscard]] auto builtin_tag_name(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     // The value `body` yields, analyzed without emitting anything that would run
-    [[nodiscard]] auto unevaluated(gsl::span<const inst_id> body, const source& src)
-        -> result<operand>;
+    [[nodiscard]] auto unevaluated(gsl::span<const inst_id> body) -> result<operand>;
     [[nodiscard]] auto builtin_compile_error(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_export(gsl::span<const ref> args, const source& src)
@@ -1760,6 +1765,12 @@ class analyzer {
         -> result<u128>;
     [[nodiscard]] auto value_of_bits(u128 bits, sema::type& type, const source& src)
         -> result<ip::index>;
+    // The bytes a known value is stored as in the target's byte order, and the value they make
+    [[nodiscard]] auto bytes_of(ip::index value, const sema::type& type, const source& src)
+        -> result<stdx::option<std::vector<u8>>>;
+    [[nodiscard]] auto value_of_bytes(gsl::span<const u8> bytes,
+                                      sema::type&         type,
+                                      const source&       src) -> result<stdx::option<ip::index>>;
     // Panics unless the integer fits the target, where the cast could lose it
     [[nodiscard]] auto int_cast_guard(const gir::value& value,
                                       const sema::type& target,
@@ -1836,9 +1847,11 @@ class analyzer {
     }
 
   private:
-    compilation&                                   comp_;
-    const unit&                                    u_;
-    stdx::option<decl_id>                          declaring_;
+    compilation&          comp_;
+    const unit&           u_;
+    stdx::option<decl_id> declaring_;
+    // The declaration a module-level literal took, which any further literal in it is named for
+    stdx::option<decl_id>                          declared_;
     stdx::option<decl_id>                          statement_;
     stdx::option<instance&>                        fn_;
     stdx::option<gir::function&>                   gir_fn_;

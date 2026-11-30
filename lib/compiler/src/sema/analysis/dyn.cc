@@ -258,7 +258,7 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
     }
 
     const auto n{comp_.nominal_of(iface)};
-    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(n, "Sema declares every nominal type it reaches");
     const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
     const auto  iface_name{ctx.type_display_name(iface)};
     for (const auto& [name, type] : bound) {
@@ -419,7 +419,7 @@ auto analyzer::call_dyn(inst_id              call,
 
     auto&      iface_type{dyn->get_data().as<sema::types::dyn_t>().interface};
     const auto iface{comp_.nominal_of(iface_type)};
-    if (!iface) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(iface, "Sema declares every nominal type it reaches");
 
     // A call leaving defaulted arguments off goes through the wrapper's slot
     const auto methods{comp_.interface_methods(*iface)};
@@ -450,7 +450,7 @@ auto analyzer::call_dyn(inst_id              call,
         const auto impls{TRY(comp_.impls_of(concrete))};
         const auto applied{std::ranges::find_if(
             impls, [&](const auto impl) { return impl->interface == iface_type; })};
-        if (applied == impls.end()) { UNREACHABLE("a compile-time `dyn` was built from its impl"); }
+        ASSERT(applied != impls.end(), "a compile-time `dyn` was built from its impl");
         std::vector<operand> values;
         values.emplace_back(*held);
         for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
