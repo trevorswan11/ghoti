@@ -10,11 +10,20 @@
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/ast/ast.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/command.hh"
 #include "driver/cmd/format/options.hh"
 
 namespace ghoti::cmd {
+
+namespace format {
+
+// Where the formatted text stops meaning what `original` does
+[[nodiscard]] auto describe_ast_difference(const ast::AST& original, std::string_view formatted)
+    -> std::string;
+
+} // namespace format
 
 class formatter final : public command {
   public:
@@ -36,10 +45,14 @@ class formatter final : public command {
     process_target(std::string_view                           source_code,
                    const stdx::option<std::string>&           display_name,
                    stdx::option<const std::filesystem::path&> file_path = stdx::none) -> bool;
+    // The failed run's result, reported as a bug when a file would have changed meaning
+    [[nodiscard]] auto failed() -> stdx::result<void, clap::error>;
 
   private:
     std::ostream&   out_stream_;
     format::options opts_;
+    // A file the formatter would have changed the meaning of, which is a bug in it
+    bool changed_meaning_{false};
 };
 
 } // namespace ghoti::cmd

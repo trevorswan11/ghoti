@@ -306,7 +306,7 @@ fn addArtifacts(b: *std.Build, config: struct {
         .GHOTI_STDLIB_ENV = "GHOTI_STDLIB",
         .GHOTI_STDLIB_MAX_SEARCH_DEPTH = 5,
         .GHOTI_UNKNOWN_ERROR =
-        \\Something went worng interally that isn't reported through an error message.
+        \\Something went wrong internally that isn't reported through an error message.
         \\Submit a bug report by opening an issue at https://github.com/trevorswan11/ghoti/issues/new/choose
         ,
         .GHOTI_GIT_INFO = if (config.packaging) stdx.utils.getGitInfo(b) else "dev",

@@ -21,6 +21,7 @@
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/build/run.hh"
 #include "driver/cmd/build/test.hh"
+#include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/repl/shell.hh"
 #include "support/subprocess.hh"
 #include "support/test.hh"
@@ -420,6 +421,20 @@ TEST_CASE("fmt with a missing path fails instead of falling back to stdin") {
     clap::parser       parser{args.argc(), args.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(parser.parse()) == clap::error::FILE_NOT_FOUND);
     CHECK_FALSE(error_ss.view().empty());
+}
+
+TEST_CASE("fmt takes --verbose") {
+    const auto verbose_for{[](std::vector<std::string> extra) {
+        std::vector<std::string> argv{"ghoti", "fmt"};
+        argv.insert(argv.end(), extra.begin(), extra.end());
+        mock_argv    args{argv};
+        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(parser.parse())};
+        return UNWRAP(cmd->as_opt<cmd::formatter>()).get_opts().verbose;
+    }};
+    CHECK_FALSE(verbose_for({}));
+    CHECK(verbose_for({"--verbose"}));
+    CHECK(verbose_for({"-v"}));
 }
 
 } // namespace ghoti::tests

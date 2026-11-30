@@ -121,6 +121,7 @@ auto options::process_raw(const raw_options& raw, std::ostream& error_stream)
         .input_paths    = std::move(input_paths),
         .write_in_place = raw.write_in_place,
         .check_only     = raw.check_only,
+        .verbose        = raw.verbose,
         .reading_stdin  = reading_stdin,
         .stdin_filepath =
             std::move(raw.stdin_filepath)
