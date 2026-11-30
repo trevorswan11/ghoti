@@ -199,8 +199,8 @@ pub const sqrt_f64 = fn(x: f64): f64 {
     // m: fixed point representation [2.62]
     // 2^e is the exponent part of the result.
     let even = (top & 1) != 0;
-    let m: u64 = if (even) (ix << 10) & 0x7FFF_FFFF_FFFF_FFFF
-        else (ix << 11) | 0x8000_0000_0000_0000;
+    let m: u64 =
+        if (even) (ix << 10) & 0x7FFF_FFFF_FFFF_FFFF else (ix << 11) | 0x8000_0000_0000_0000;
     top = (top +% 0x3FF) >> 1;
 
     const three32: u32 = 0xC000_0000;

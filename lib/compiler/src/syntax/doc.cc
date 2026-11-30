@@ -39,6 +39,15 @@ auto doc_manager::hard_line() -> doc_id { return add<docs::hard_line>(); }
 
 auto doc_manager::line_suffix(doc_id child) -> doc_id { return add<docs::line_suffix>(child); }
 
+auto doc_manager::fill(std::vector<doc_id> parts, std::vector<stdx::option<doc_id>> heads)
+    -> doc_id {
+    ASSERT(parts.size() % 2 == 1, "a fill alternates contents and separators");
+    ASSERT(heads.size() == parts.size() / 2, "a fill has one head entry per separator");
+    return add<docs::fill>(std::move(parts), std::move(heads));
+}
+
+auto doc_manager::assigned(doc_id value) -> doc_id { return add<docs::assigned>(value); }
+
 auto doc_manager::verbatim(std::string_view source_lines) -> doc_id {
     return add<docs::verbatim>(source_lines);
 }
@@ -71,6 +80,8 @@ auto doc_manager::ends_with_hard_line(doc_id id) const noexcept -> bool {
         [&](docs::indent i) { return ends_with_hard_line(i.child); },
         [&](docs::group g) { return ends_with_hard_line(g.child); },
         [&](docs::align a) { return ends_with_hard_line(a.child); },
+        [&](docs::assigned a) { return ends_with_hard_line(a.value); },
+        [&](const docs::fill& f) { return ends_with_hard_line(f.parts.back()); },
         [&](docs::hard_line) { return true; },
         [&](const auto&) { return false; });
 }
@@ -112,7 +123,12 @@ auto doc_manager::contains_hard_break(doc_id id, bool nested) const noexcept -> 
         [&](docs::if_break b) { return contains_hard_break(b.when_flat, nested); },
         [&](docs::align a) { return contains_hard_break(a.child, nested); },
         [&](docs::line_suffix s) { return contains_hard_break(s.child, nested); },
-        [&](docs::verbatim v) { return v.text.contains('\n'); });
+        [&](docs::verbatim v) { return v.text.contains('\n'); },
+        [&](const docs::fill& f) {
+            return std::ranges::any_of(
+                f.parts, [&](doc_id part) { return contains_hard_break(part, nested); });
+        },
+        [&](docs::assigned a) { return contains_hard_break(a.value, nested); });
 }
 
 auto doc_manager::delimited(std::string_view    open,

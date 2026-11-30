@@ -30,6 +30,7 @@
 #include "compiler/syntax/layout_engine.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/operators.hh"
+#include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token_type.hh"
 #include "compiler/syntax/trvia.hh"
 #include "support/diagnostic.hh"
@@ -1588,6 +1589,12 @@ auto formatter::visit(node_id, const infinite_loop_expr& node) -> syntax::doc_id
 auto formatter::visit(node_id id, const assignment_expr& node) -> syntax::doc_id {
     const auto lhs{format(node.lhs)};
     const auto comment{consume_operator_comment(ast_.end_location_of(node.lhs).line, node.rhs)};
+    if (comment == doc_manager_.nil()) {
+        return doc_manager_.concat({lhs,
+                                    doc_manager_.text(" "),
+                                    doc_manager_.text(operator_spelling(id.get_token_type())),
+                                    doc_manager_.assigned(format(node.rhs))});
+    }
     return doc_manager_.group(
         doc_manager_.concat({
             lhs,
@@ -1599,19 +1606,64 @@ auto formatter::visit(node_id id, const assignment_expr& node) -> syntax::doc_id
 }
 
 auto formatter::visit(node_id id, const binary_expr& node) -> syntax::doc_id {
-    auto       lhs{format(node.lhs)};
-    const auto comment{consume_operator_comment(ast_.end_location_of(node.lhs).line, node.rhs)};
-    auto       tail{doc_manager_.nest(doc_manager_.concat({
-        doc_manager_.text(" "),
-        doc_manager_.text(operator_spelling(id.get_token_type())),
-        operand_break(comment),
-        format(node.rhs),
-    }))};
-    const bool force_break{comment != doc_manager_.nil()};
-    if (doc_manager_.contains_hard_break(lhs)) {
-        return doc_manager_.concat({lhs, doc_manager_.group(tail, force_break)});
+    // A run of operators of one precedence, `a + b - c`, breaks as one chain of operands
+    const auto           precedence{[&](node_id n) -> stdx::option<syntax::bind_precedence> {
+        if (n.get_kind() != node_kind::BINARY_EXPRESSION || ast_.paren_depth_of(n) != 0) {
+            return stdx::none;
+        }
+        return syntax::binding::try_get_from(n.get_token_type()).transform([](syntax::binding b) {
+            return b.precedence;
+        });
+    }};
+    const auto           chain_precedence{precedence(id)};
+    std::vector<node_id> operators{id};
+    node_id              first{node.lhs};
+    while (chain_precedence && precedence(first) == chain_precedence) {
+        operators.emplace_back(first);
+        first = node_id{ast_.get_as<binary_expr>(first).lhs};
     }
-    return doc_manager_.group(doc_manager_.concat({lhs, tail}), force_break);
+    std::ranges::reverse(operators);
+
+    // Each operand but the last carries its operator, and a separator breaks only where the next
+    // operand doesn't fit. A parenthesized chain stays on the line, as `z * (s3 +`, when its first
+    // line fits there, to break inside
+    std::vector<syntax::doc_id>               parts;
+    std::vector<stdx::option<syntax::doc_id>> heads;
+    auto                                      operand{format(first)};
+    bool                                      force_break{false};
+    for (const auto op : operators) {
+        const auto& binary{ast_.get_as<binary_expr>(op)};
+        const auto  rhs{node_id{binary.rhs}};
+        const auto  comment{consume_operator_comment(ast_.end_location_of(binary.lhs).line, rhs)};
+        const bool  after_block{comment == doc_manager_.nil() &&
+                                doc_manager_.contains_hard_break(operand)};
+        parts.emplace_back(
+            doc_manager_.concat({operand,
+                                 doc_manager_.text(" "),
+                                 doc_manager_.text(operator_spelling(op.get_token_type()))}));
+        force_break = force_break || comment != doc_manager_.nil();
+
+        // After a block, like a closure's body, the operator and its operand follow the brace
+        operand = format(rhs);
+        parts.emplace_back(after_block ? doc_manager_.text(" ") : operand_break(comment));
+        heads.emplace_back(comment == doc_manager_.nil() ? chain_head(operand) : stdx::none);
+    }
+    parts.emplace_back(operand);
+    return doc_manager_.group(doc_manager_.fill(std::move(parts), std::move(heads)), force_break);
+}
+
+auto formatter::chain_head(syntax::doc_id operand) -> stdx::option<syntax::doc_id> {
+    // A parenthesized chain is `(`, its group of operands, and `)`; ids are copied out first, since
+    // adding a doc may move the docs
+    const auto outer{doc_manager_[operand].as_opt<syntax::docs::concat>()};
+    if (!outer || outer->children.size() != 3) { return stdx::none; }
+    const auto open{outer->children[0]};
+    const auto group{doc_manager_[outer->children[1]].as_opt<syntax::docs::group>()};
+    if (!group) { return stdx::none; }
+    const auto fill{doc_manager_[group->child].as_opt<syntax::docs::fill>()};
+    if (!fill) { return stdx::none; }
+    const auto first{fill->parts.front()};
+    return doc_manager_.concat({open, first});
 }
 
 auto formatter::member_name(identifier_handle member) -> syntax::doc_id {
@@ -1796,7 +1848,7 @@ auto formatter::assigned_value(usize operator_line, node_id value) -> syntax::do
                                         : doc_manager_.nil()});
     }
     if (value.get_token_type() != syntax::token_type_t::MULTILINE_STRING) {
-        return doc_manager_.concat({doc_manager_.text(" = "), value_doc});
+        return doc_manager_.concat({doc_manager_.text(" ="), doc_manager_.assigned(value_doc)});
     }
     // What follows the string (`;`, `,`) goes back to the outer indent on the next line
     return doc_manager_.concat({

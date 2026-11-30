@@ -101,8 +101,8 @@ pub const is_windows_msvc = @cfgValue(os == .windows and abi == .msvc);
 /// Whether `f80` is x87's, which the C ABI passes as `long double`
 pub const has_x87 = @cfgValue(arch == .x86 or arch == .x86_64);
 
-pub const want_windows_x86_msvc_abi = @cfgValue(arch == .x86 and os == .windows and
-    (abi == .msvc or abi == .none));
+pub const want_windows_x86_msvc_abi =
+    @cfgValue(arch == .x86 and os == .windows and (abi == .msvc or abi == .none));
 
 @cfg (is_windows_msvc and !testing) {
     /// MSVC's linker looks for this symbol in any object that uses floating point

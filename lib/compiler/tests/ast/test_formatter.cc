@@ -1584,4 +1584,62 @@ TEST_CASE("formatter round-trips default parameter values") {
 
 TEST_CASE("formatter round trip: full node corpus") { round_trips(corpus); }
 
+TEST_CASE("formatter moves a value that fits on the next line after its `=`") {
+    const auto source{"let y = lo + r2 * poly[0] + r * r2 * (poly[1] + r * poly[2] + r2 * "
+                      "(poly[3] + r * poly[4])) + hi;\n"};
+    CHECK(format_source(source, 96) ==
+          "let y =\n"
+          "    lo + r2 * poly[0] + r * r2 * (poly[1] + r * poly[2] + r2 * (poly[3] + r * "
+          "poly[4])) + hi;\n");
+}
+
+TEST_CASE("formatter fills an operator chain and keeps a parenthesized chain on its line") {
+    const auto source{"let y = r3 * (poly1[1] + r * poly1[2] + r2 * poly1[3] + r3 * (poly1[4] + "
+                      "r * poly1[5] + r2 * poly1[6] + r3 * (poly1[7] + r * poly1[8] + r2 * "
+                      "poly1[9] + r3 * poly1[10])));\n"};
+    CHECK(format_source(source) ==
+          "let y = r3 * (poly1[1] + r * poly1[2] + r2 * poly1[3] +\n"
+          "    r3 * (poly1[4] + r * poly1[5] + r2 * poly1[6] +\n"
+          "        r3 * (poly1[7] + r * poly1[8] + r2 * poly1[9] + r3 * poly1[10])));\n");
+}
+
+TEST_CASE("formatter indents a nested chain one level per parenthesis") {
+    const auto source{"let r = s2 + z * (s3 + z * (s4 + z * (s5 + z * (s6 + z * (s7 + z * (s8 "
+                      "+ z * (s9 + z * (s10 + z * (s11 + z * s12)))))))));\n"};
+    CHECK(format_source(source) ==
+          "let r = s2 +\n"
+          "    z * (s3 +\n"
+          "        z * (s4 +\n"
+          "            z * (s5 +\n"
+          "                z * (s6 + z * (s7 + z * (s8 + z * (s9 + z * (s10 + z * (s11 + z * "
+          "s12)))))))));\n");
+}
+
+TEST_CASE("formatter moves a parenthesized chain to its own line when it fits there") {
+    const auto source{"const HAS = @cfgValue(os == .macos or os == .windows or (os == .linux "
+                      "and (arch == .x86_64 or arch == .aarch64)));\n"};
+    CHECK(format_source(source, 80) ==
+          "const HAS = @cfgValue(os == .macos or os == .windows or\n"
+          "    (os == .linux and (arch == .x86_64 or arch == .aarch64)));\n");
+}
+
+TEST_CASE("formatter breaks a chain before the operand that would overflow its line") {
+    CHECK(format_source("if (aaaaaaaaaaaaaa == bbbbbbbbbbbbbb and (cccccccccccc > 0 or dddd > 0)) "
+                        "{}\n",
+                        60) == "if (aaaaaaaaaaaaaa == bbbbbbbbbbbbbb and\n"
+                               "    (cccccccccccc > 0 or dddd > 0)) {}\n");
+}
+
+TEST_CASE("formatter assigns an operator chain like a declaration") {
+    CHECK(format_source("r = t_table[1] + w * (t_table[3] + w * (t_table[5] + w * (t_table[7] + "
+                        "w * (t_table[9] + w * t_table[11]))));\n") ==
+          "r = t_table[1] +\n"
+          "    w * (t_table[3] + w * (t_table[5] + w * (t_table[7] + w * (t_table[9] + w * "
+          "t_table[11]))));\n");
+}
+
+TEST_CASE("formatter keeps a comment after an operator in a chain") {
+    round_trips("const x = a + // why\n    b + c;\n");
+}
+
 } // namespace ghoti::tests

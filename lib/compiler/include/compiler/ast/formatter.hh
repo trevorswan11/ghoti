@@ -142,6 +142,9 @@ class formatter {
     // ` = value` for an `=` on `operator_line`, with a multiline string value starting its own
     // line so its lines align
     [[nodiscard]] auto assigned_value(usize operator_line, node_id value) -> syntax::doc_id;
+    // The first line of a parenthesized operator chain, `(` and its first operand, which keeps the
+    // chain on the line before it when that fits
+    [[nodiscard]] auto chain_head(syntax::doc_id operand) -> stdx::option<syntax::doc_id>;
     // `|v|` / `|&mut v|`, with a trailing space when a body follows on the same line
     [[nodiscard]] auto format_capture(const capture_t& capture, bool trailing_space = false)
         -> syntax::doc_id;

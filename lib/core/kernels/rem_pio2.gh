@@ -190,14 +190,13 @@ pub const rem_pio2 = fn(x: f64, y: &mut [2]mut f64): i32 {
     while (tx[i] == 0.0) {
         i -= 1;
     }
-    n =
-        rem_pio2_large(
-            tx[0..],
-            ty[0..],
-            @intCast(i32, ix >> 20) - (0x3ff + 23),
-            @intCast(i32, i + 1),
-            1,
-        );
+    n = rem_pio2_large(
+        tx[0..],
+        ty[0..],
+        @intCast(i32, ix >> 20) - (0x3ff + 23),
+        @intCast(i32, i + 1),
+        1,
+    );
     if (sign) {
         y[0] = -ty[0];
         y[1] = -ty[1];

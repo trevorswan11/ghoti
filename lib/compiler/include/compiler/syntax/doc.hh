@@ -7,6 +7,7 @@
 #include <stdx/arena.hh>
 #include <stdx/assert.hh>
 #include <stdx/iterator.hh>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
@@ -64,6 +65,22 @@ struct verbatim {
     std::string_view text;
 };
 
+// Alternating contents and separators. Broken, each separator breaks only when the content after it
+// doesn't fit on the line, so as many contents as fit share one. A broken separator starts its line
+// one indent in, and so does every content once one has
+struct fill {
+    std::vector<doc_id> parts;
+    // Per separator, the start of the content after it to fit instead of all of it, which keeps a
+    // content that breaks inside on the line when its first line fits
+    std::vector<stdx::option<doc_id>> heads;
+};
+
+// The value after an `=`: kept on the line when it fits there, moved whole to the next line one
+// indent in when it fits there instead, and otherwise kept on the line to break inside
+struct assigned {
+    doc_id value;
+};
+
 } // namespace docs
 
 using doc_t = stdx::variant<docs::text,
@@ -76,7 +93,9 @@ using doc_t = stdx::variant<docs::text,
                             docs::if_break,
                             docs::align,
                             docs::line_suffix,
-                            docs::verbatim>;
+                            docs::verbatim,
+                            docs::fill,
+                            docs::assigned>;
 
 class doc_manager {
   public:
@@ -123,6 +142,12 @@ class doc_manager {
     [[nodiscard]] auto verbatim(std::string_view source_lines) -> syntax::doc_id;
     [[nodiscard]] auto if_break(syntax::doc_id when_broken, syntax::doc_id when_flat)
         -> syntax::doc_id;
+    // `parts` alternate contents and separators, starting and ending with a content, and `heads`
+    // has one entry per separator
+    [[nodiscard]] auto fill(std::vector<syntax::doc_id>               parts,
+                            std::vector<stdx::option<syntax::doc_id>> heads) -> syntax::doc_id;
+    // A value placed after an `=`, with the space or line break before it
+    [[nodiscard]] auto assigned(syntax::doc_id value) -> syntax::doc_id;
 
     // True if `id` renders across multiple lines regardless of the width it's placed at
     // Whether `id` always ends in a hard line break, like a `\` multiline string does

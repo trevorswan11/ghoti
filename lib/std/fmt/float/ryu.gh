@@ -169,8 +169,8 @@ pub const binary_to_decimal = fn(
         last_removed_digit = 4;
     }
 
-    let round_up = (vr == vm and (!accept_bounds or !vm_is_trailing_zeros)) or
-        last_removed_digit >= 5;
+    let round_up =
+        (vr == vm and (!accept_bounds or !vm_is_trailing_zeros)) or last_removed_digit >= 5;
     return .{
         .mantissa = vr + @intFromBool(T, round_up),
         .exponent = e10 + @intCast(i32, removed),

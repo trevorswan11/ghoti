@@ -1,5 +1,7 @@
 #include "compiler/syntax/layout_engine.hh"
 
+#include <algorithm>
+#include <initializer_list>
 #include <ostream>
 #include <ranges>
 #include <string_view>
@@ -43,8 +45,14 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
         current_width = cols;
     };
 
+    const auto space = [&] {
+        flush_indent();
+        fmt::print(os, " ");
+        ++current_width;
+    };
+
     while (!stack.empty()) {
-        auto [doc, indent_cols, mode]{stack.back()};
+        auto [doc, indent_cols, mode, fill_from, fill_broken]{stack.back()};
         stack.pop_back();
 
         doc_manager_[doc].visit(
@@ -101,6 +109,76 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                     fmt::print(os, "{}", text);
                     current_width = static_cast<u32>(display_width(text));
                 }
+            },
+            [&](const docs::fill& f) {
+                if (mode == layout_mode::FLAT) {
+                    for (const auto part : f.parts | std::views::reverse) {
+                        stack.emplace_back(part, indent_cols, mode);
+                    }
+                    return;
+                }
+
+                // A content is flat when it fits, the last one with what follows the fill, and runs
+                // one indent in once a separator has broken
+                const auto inner{static_cast<u16>(indent_cols + indent_spaces_)};
+                const auto content_indent{fill_broken ? inner : indent_cols};
+                const auto content{f.parts[fill_from]};
+                const auto after_fill{gsl::span<const layout_command>{stack}};
+                const bool last{fill_from + 1 == f.parts.size()};
+                const auto content_mode{
+                    fits_all(current_width, {content}, last ? after_fill : decltype(after_fill){})
+                        ? layout_mode::FLAT
+                        : layout_mode::BREAK};
+                if (last) {
+                    stack.emplace_back(content, content_indent, content_mode);
+                    return;
+                }
+
+                // A separator stays flat when the next content fits after it too. A content with a
+                // head moves whole to the next line when it fits there, and otherwise stays when
+                // its head does, to break inside
+                const auto separator{f.parts[fill_from + 1]};
+                const auto head{f.heads[fill_from / 2]};
+                const auto next{f.parts[fill_from + 2]};
+                const auto next_rest{fill_from + 3 == f.parts.size() ? after_fill
+                                                                     : decltype(after_fill){}};
+                const bool stays{[&] {
+                    if (fits_all(current_width, {content, separator, next}, next_rest)) {
+                        return true;
+                    }
+                    if (!head) { return false; }
+                    const auto next_column{static_cast<u32>(inner)};
+                    if (fits_all(next_column, {next}, next_rest)) { return false; }
+                    return fits_all(current_width, {content, separator, *head}, {});
+                }()};
+                const auto separator_mode{stays ? layout_mode::FLAT : layout_mode::BREAK};
+                stack.push_back(
+                    {.doc         = doc,
+                     .indent_cols = indent_cols,
+                     .mode        = mode,
+                     .fill_from   = fill_from + 2,
+                     .fill_broken = fill_broken || separator_mode == layout_mode::BREAK});
+                stack.emplace_back(separator,
+                                   separator_mode == layout_mode::BREAK ? inner : indent_cols,
+                                   separator_mode);
+                stack.emplace_back(content, content_indent, content_mode);
+            },
+            [&](docs::assigned a) {
+                if (fits(current_width + 1, a.value, stack)) {
+                    space();
+                    stack.emplace_back(a.value, indent_cols, layout_mode::FLAT);
+                    return;
+                }
+
+                const auto inner{static_cast<u16>(indent_cols + indent_spaces_)};
+                if (fits(inner, a.value, stack)) {
+                    break_line(inner);
+                    stack.emplace_back(a.value, inner, layout_mode::FLAT);
+                    return;
+                }
+
+                space();
+                stack.emplace_back(a.value, indent_cols, mode);
             });
     }
 }
@@ -108,8 +186,17 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
 auto layout_engine::fits(u32                             current_width,
                          doc_id                          doc,
                          gsl::span<const layout_command> rest) const noexcept -> bool {
+    return fits_all(current_width, {doc}, rest);
+}
+
+auto layout_engine::fits_all(u32                             current_width,
+                             std::initializer_list<doc_id>   docs,
+                             gsl::span<const layout_command> rest) const noexcept -> bool {
     auto remaining{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
-    if (remaining < 0 || !measure(doc, remaining)) { return false; }
+    if (remaining < 0) { return false; }
+    for (const auto doc : docs) {
+        if (!measure(doc, remaining)) { return false; }
+    }
     for (const auto& command : rest | std::views::reverse) {
         if (const auto done{measure_until_break(command.doc, command.mode, remaining)}) {
             return *done;
@@ -161,6 +248,16 @@ auto layout_engine::measure_until_break(doc_id      doc,
             }
             if (first_line.size() != v.text.size()) { return true; }
             return stdx::none;
+        },
+        [&](const docs::fill& f) -> stdx::option<bool> {
+            for (auto part : f.parts) {
+                if (const auto done{measure_until_break(part, mode, width_left)}) { return done; }
+            }
+            return stdx::none;
+        },
+        [&](docs::assigned a) -> stdx::option<bool> {
+            if (const auto done{consumed(1)}) { return done; }
+            return measure_until_break(a.value, mode, width_left);
         });
 }
 
@@ -193,6 +290,14 @@ auto layout_engine::measure(doc_id doc, i64& width_left) const noexcept -> bool 
             if (v.text.contains('\n')) { return false; }
             width_left -= static_cast<i64>(display_width(v.text));
             return width_left >= 0;
+        },
+        [&](const docs::fill& f) {
+            return std::ranges::all_of(f.parts,
+                                       [&](doc_id part) { return measure(part, width_left); });
+        },
+        [&](docs::assigned a) {
+            width_left -= 1;
+            return width_left >= 0 && measure(a.value, width_left);
         });
 }
 
