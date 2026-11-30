@@ -130,7 +130,7 @@ pub const Spec = struct {
             const prec_start = i;
             unroll while (i < fmt.len and is_digit(fmt[i])) : (i += 1) {}
             if comptime (i == prec_start) {
-                @compileError("fmt: bad spec: '.' with no precision digits");
+                @compileError("bad spec: '.' with no precision digits");
             }
             self.precision = .of(parse_usize(fmt[prec_start..i]));
         }
@@ -138,7 +138,7 @@ pub const Spec = struct {
         // kind
         if comptime (i < fmt.len and fmt[i] != '}') {
             if comptime (!Kind.is_valid(fmt[i])) {
-                @compileError("fmt: bad spec: unrecognized type char");
+                @compileError("bad spec: unrecognized type char");
             }
             self.kind = .of(@fromBackingInt(fmt[i]));
             i += 1;
@@ -294,16 +294,16 @@ pub const validate = fn(comptime fmt: []u8, comptime arg_count: usize): void {
             // Placeholder.parse will compile error internally if the spec is bad
             const parsed: Placeholder = .parse(fmt, i);
             if comptime (parsed.next > fmt.len or fmt[parsed.next - 1] != '}') {
-                @compileError("fmt: unterminated placeholder, expected '}'");
+                @compileError("unterminated placeholder, expected '}'");
             }
 
             const explicit = parsed.spec.arg_idx != .none;
             const arg_idx = parsed.spec.arg_idx.unwrap_or(next_implicit);
             if comptime (arg_idx >= arg_count) {
                 if comptime (explicit) {
-                    @compileError("fmt: explicit arg index out of range");
+                    @compileError("explicit arg index out of range");
                 }
-                @compileError("fmt: more placeholders than arguments");
+                @compileError("more placeholders than arguments");
             }
             if comptime (!explicit) {
                 next_implicit += 1;
@@ -318,13 +318,13 @@ pub const validate = fn(comptime fmt: []u8, comptime arg_count: usize): void {
                 i += 2;
                 continue;
             }
-            @compileError("fmt: unmatched '}' in format string");
+            @compileError("unmatched '}' in format string");
         }
         i += 1;
     }
 
     if comptime (used != (1 << arg_count) - 1) {
-        @compileError("fmt: an argument is never used");
+        @compileError("an argument is never used");
     }
 };
 

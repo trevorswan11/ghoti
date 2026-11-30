@@ -34,7 +34,6 @@ struct memo_key;
 struct comptime_frame {
     gsl::not_null<const unit*>     caller;
     source                         call_src;
-    std::string_view               callee;
     gsl::not_null<const memo_key*> key;
     // Allocations from here on belong to the call, so storing below it makes the call impure
     u32  alloc_base;

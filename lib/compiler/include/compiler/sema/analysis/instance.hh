@@ -65,6 +65,15 @@ struct closure_env {
     u32 id{0};
 };
 
+struct instance;
+
+// The call that first made a generic's instance, and the body it is in
+struct instance_use {
+    gsl::not_null<const unit*>    u;
+    source                        src;
+    stdx::option<const instance&> by{};
+};
+
 // A function's signature, and the GIR function its body is analyzed into
 struct instance {
     gsl::not_null<const unit*> owner;
@@ -111,6 +120,8 @@ struct instance {
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
     // A `test` block's body, which may call `@[testing]` functions
     bool is_test{false};
+    // Where a generic's instance was first called, which its errors point back to
+    stdx::option<instance_use> made_at{};
 };
 
 // One `@[...]` entry with the operands of its arguments

@@ -36,7 +36,7 @@ pub const log2 = fn(x: auto): @TypeOf(x) {
             },
             @intCast(x),
         ),
-        _ => @compileError("log2 not implemented for " ++ @typeName(T)),
+        _ => @compileError("not implemented for " ++ @typeName(T)),
     };
 };
 
@@ -65,7 +65,7 @@ pub const Log2Int = fn(comptime T: type): type {
             const log2_bits = if (bits <= 1) 0 else 16 - @clz(bits - 1);
             break :blk @Int(.{ .bits = log2_bits, .signedness = .unsigned });
         },
-        _ => @compileError("Log2Int requires an integer argument type, got " ++ @typeName(T)),
+        _ => @compileError("requires an integer type, got " ++ @typeName(T)),
     };
 };
 
@@ -81,7 +81,7 @@ test "Log2Int construction" {
 pub const log2_int = fn(comptime T: type, x: T): Log2Int(T) {
     const info = @typeInfo(T);
     if comptime (info != .int or info.int.signedness != .unsigned) {
-        @compileError("log2_int requires an unsigned integer, got " ++ @typeName(T));
+        @compileError("requires an unsigned integer, got " ++ @typeName(T));
     }
     @assert(x != 0);
     return @intCast(Log2Int(T), info.int.bits - 1 - @clz(x));
@@ -109,14 +109,14 @@ pub const Log2IntCeil = fn(comptime T: type): type {
             const log2_bits = if (bits <= 1) 1 else 16 - @clz(bits);
             break :blk @Int(.{ .bits = log2_bits, .signedness = .unsigned });
         },
-        _ => @compileError("Log2IntCeil requires an integer argument type, got " ++ @typeName(T)),
+        _ => @compileError("requires an integer type, got " ++ @typeName(T)),
     };
 };
 
 pub const log2_int_ceil = fn(comptime T: type, x: T): Log2IntCeil(T) {
     const info = @typeInfo(T);
     if comptime (info != .int or info.int.signedness != .unsigned) {
-        @compileError("log2_int_ceil requires an unsigned integer, got " ++ @typeName(T));
+        @compileError("requires an unsigned integer, got " ++ @typeName(T));
     }
     @assert(x != 0);
     if (x == 1) return 0;

@@ -357,7 +357,7 @@ test "is_snan" {
         .float => |float| @as(@Int(.{ .signedness = .signed, .bits = float.bits }), @bitCast(x)) <
             0,
         .comptime_float => @as(i128, @bitCast(@as(f128, x))) < 0,
-        _ => @compileError("std.math.signbit does not support " ++ @typeName(T)),
+        _ => @compileError("unsupported type " ++ @typeName(T)),
     };
 };
 
@@ -404,7 +404,7 @@ pub const sign_exponent = fn(x: auto): u16 {
     return match comptime (bit_width) {
         80 => @intCast(u16, @bitCast(u80, x) >> 64),
         128 => @intCast(u16, @bitCast(u128, x) >> 112),
-        _ => @compileError("`sign_exponent` supports floats of only 80 and 128 bit width"),
+        _ => @compileError("supports only 80 and 128 bit floats"),
     };
 };
 
@@ -421,7 +421,7 @@ pub const mantissa_top = fn(x: auto): u16 {
     return match comptime (bit_width) {
         80 => @intCast(u16, (@bitCast(u80, x) >> 48) & 0xFFFF),
         128 => @intCast(u16, (@bitCast(u128, x) >> 96) & 0xFFFF),
-        _ => @compileError("`mantissa_top` supports floats of only 80 and 128 bit width"),
+        _ => @compileError("supports only 80 and 128 bit floats"),
     };
 };
 

@@ -50,7 +50,7 @@ pub const Option = fn(comptime T: type): type {
                     .some => |s| std.math.numeric_eq(s, val),
                     .none => false,
                 };
-            } else @compileError("Option.eq expects Option(T) or T, found " ++ @typeName(Val));
+            } else @compileError("expects Option(T) or T, found " ++ @typeName(Val));
         };
     };
 };

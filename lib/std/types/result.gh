@@ -53,7 +53,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
                     .err => |e| std.math.numeric_eq(e, val),
                 };
             } else @compileError(
-                "Result.eq expects Result(T, E), T, or E, found " ++ @typeName(Val),
+                "expects Result(T, E), T, or E, found " ++ @typeName(Val),
             );
         };
 

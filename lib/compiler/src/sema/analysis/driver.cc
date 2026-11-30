@@ -533,6 +533,7 @@ auto compilation::report(const unit&                          u,
     auto        span{span_of(u, src)};
     const auto* origin{u.source.get()};
     ++reports_;
+    if (code == sema::error::COMPILE_ERROR_REACHED) { ++compile_errors_reached_; }
 
     // The entry code's `@compileError` is the program's mistake, so it points at `main`
     if (code == sema::error::COMPILE_ERROR_REACHED && u.source->is_start && !is_root(u)) {

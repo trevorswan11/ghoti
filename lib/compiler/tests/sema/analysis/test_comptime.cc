@@ -791,8 +791,8 @@ TEST_CASE("An error inside a comptime call names the call stack in notes") {
     REQUIRE(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
     const auto& notes{run.out().diagnostics[0].get_notes()};
     REQUIRE(notes.size() == 2);
-    CHECK(notes[0].text == "in the compile-time call to 'inner'");
-    CHECK(notes[1].text == "in the compile-time call to 'outer'");
+    CHECK(notes[0].text == "in the compile-time call to 'test.inner'");
+    CHECK(notes[1].text == "in the compile-time call to 'test.outer'");
 }
 
 TEST_CASE("A declaration that is only `@compileError` fires where it is used") {

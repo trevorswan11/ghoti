@@ -129,7 +129,7 @@ pub const format_value = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Resul
         .reference => if (has_kind(spec_, .p)) format_address(w, @intFromPtr(^*value), spec_)
             else format_value(w, *value, spec_),
         .pointer => format_address(w, @intFromPtr(value), spec_),
-        _ => @compileError("fmt: no formatter for " ++ @typeName(T)),
+        _ => @compileError("no formatter for " ++ @typeName(T)),
     };
 };
 

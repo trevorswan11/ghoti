@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
@@ -63,6 +64,95 @@ pub const main = fn(): i32 { return S.get(); };)",
                sema::error::DUPLICATE_MEMBER,
                "the other member is here",
                1);
+}
+
+namespace {
+
+// The errors of one kind a source reports
+[[nodiscard]] auto errors_of(std::string_view source, sema::error code)
+    -> std::vector<sema::diagnostic> {
+    auto                          found{helpers::analysis_diagnostics(source)};
+    std::vector<sema::diagnostic> matching;
+    for (auto& d : found.errors) {
+        if (d.get_error() == code) { matching.emplace_back(std::move(d)); }
+    }
+    return matching;
+}
+
+} // namespace
+
+TEST_CASE("A `@compileError` in a function names the function") {
+    SECTION("A plain function and a method") {
+        const auto errors{errors_of(R"(
+            const f = fn(comptime T: type): T { @compileError("no " ++ @typeName(T)); };
+            const S = struct { const g = fn(): i32 { @compileError("in a method"); }; };
+            pub const main = fn(): i32 { return f(i32) + S.g(); };
+        )",
+                                    sema::error::COMPILE_ERROR_REACHED)};
+        REQUIRE(errors.size() == 2);
+        CHECK(errors[0].get_message() == "test.f: no i32");
+        CHECK(errors[1].get_message() == "test.S.g: in a method");
+    }
+
+    SECTION("Not at module level") {
+        const auto errors{errors_of(R"(
+            comptime { @compileError("at module level"); }
+        )",
+                                    sema::error::COMPILE_ERROR_REACHED)};
+        REQUIRE(errors.size() == 1);
+        CHECK(errors[0].get_message() == "at module level");
+    }
+}
+
+TEST_CASE("An error in a generic's instance points back through the calls that made it") {
+    const auto errors{errors_of("const inner = fn(comptime T: type): T {\n"
+                                "    @compileError(\"inner\");\n"
+                                "};\n"
+                                "const outer = fn(comptime T: type): T {\n"
+                                "    return inner(T);\n"
+                                "};\n"
+                                "pub const main = fn(): i32 {\n"
+                                "    return outer(i32);\n"
+                                "};",
+                                sema::error::COMPILE_ERROR_REACHED)};
+    REQUIRE(errors.size() == 1);
+    const auto& notes{errors[0].get_notes()};
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].text == "in the instance of 'test.inner' called here");
+    REQUIRE(notes[0].at);
+    CHECK(notes[0].at->span.start.line == 4);
+    CHECK(notes[1].text == "in the instance of 'test.outer' called here");
+    REQUIRE(notes[1].at);
+    CHECK(notes[1].at->span.start.line == 7);
+}
+
+TEST_CASE("A compile-time call note names a generic's instance by its source name") {
+    const auto errors{errors_of(R"(
+        const check = fn(comptime T: type, comptime n: usize): void {
+            if comptime (n > 2) { @compileError("too many"); }
+        };
+        const run = fn(): i32 { comptime check(u8, 3); return 0; };
+        pub const main = fn(): i32 { return run(); };
+    )",
+                                sema::error::COMPILE_ERROR_REACHED)};
+    REQUIRE(errors.size() == 1);
+    CHECK(errors[0].get_message() == "test.check: too many");
+    const auto& notes{errors[0].get_notes()};
+    REQUIRE_FALSE(notes.empty());
+    CHECK(notes[0].text == "in the compile-time call to 'test.check'");
+}
+
+TEST_CASE("A `@compileError` stops the function that reached it") {
+    const auto found{helpers::analysis_diagnostics(R"(
+        const f = fn(comptime T: type): bool {
+            @compileError("stop here");
+            let x: T = true;
+            return x;
+        };
+        pub const main = fn(): i32 { return if (f(i32)) 1 else 0; };
+    )")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::COMPILE_ERROR_REACHED);
 }
 
 } // namespace ghoti::tests

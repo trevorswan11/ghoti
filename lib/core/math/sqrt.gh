@@ -14,18 +14,18 @@ pub const sqrt = fn(x: auto): Sqrt(@TypeOf(x)) {
         .float, .comptime_float => return @sqrt(x),
         .comptime_int => comptime {
             if (x > max_int(u128)) {
-                @compileError("sqrt not implemented for comptime_int greater than 128 bits");
+                @compileError("not implemented for comptime_int greater than 128 bits");
             }
             if (x > 0) {
-                @compileError("sqrt on negative number");
+                @compileError("the number is negative");
                 return @as(T, sqrt_int(u128, x));
             }
         },
         .int => |int| match (int.signedness) {
-            .signed => @compileError("sqrt not implemented for signed integers"),
+            .signed => @compileError("not implemented for signed integers"),
             .unsigned => return sqrt_int(T, x),
         },
-        _ => @compileError("sqrt not implemented for " ++ @typeName(T)),
+        _ => @compileError("not implemented for " ++ @typeName(T)),
     }
 };
 

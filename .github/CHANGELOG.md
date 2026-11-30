@@ -1078,6 +1078,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An error that points somewhere else prints that place as a `note:` of its own, with a `--> file:line:col` line and the source line underlined, and the LSP sends it as `relatedInformation` (#539)
     - A redeclaration, a shadowing name and a duplicate test name note the earlier declaration, instead of naming its position in the message
     - `DUPLICATE_IMPL`, `DUPLICATE_MEMBER`, `DUPLICATE_SYMBOL` and a symbol exported twice note the other impl, member, declaration or export
+- A `@compileError` inside a function names it before the message, as `@expect` does: `simd.suggest_lanes: a zero-sized type has no lanes` (#551)
+    - std, core and compiler_rt no longer spell their own prefixes, like `fmt:` or `std.os:`
+    - It stops the analysis of the function that reached it, as in Zig, so a mistake it guards against isn't reported again further on
+- An error inside a generic's instance notes each call that made the instances on the way, down to the code that started it: `note: in the instance of 'stdio.print' called here`
+    - A compile-time call note names the function as written, like `'spec.validate'`, instead of its mangled symbol
 
 ## Testing
 - `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)

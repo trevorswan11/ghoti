@@ -355,7 +355,7 @@ test "__divxf3" {
         64 => 3,
         80 => 4,
         128 => 4,
-        _ => @compileError("divf3 supports f32, f64, f80 and f128"),
+        _ => @compileError("supports only f32, f64, f80 and f128"),
     };
 
     // Bound P on the reciprocal error after all iterations: |x - 1/b| < P * 2^-W.
@@ -367,7 +367,7 @@ test "__divxf3" {
         64 => 220,
         80 => 64,
         128 => 13922,
-        _ => @compileError("divf3 supports f32, f64, f80 and f128"),
+        _ => @compileError("supports only f32, f64, f80 and f128"),
     };
 
     // The algorithm works on the fraction with an implicit bit above it. f80 stores that integer

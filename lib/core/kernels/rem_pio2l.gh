@@ -262,6 +262,6 @@ pub const rem_pio2l = fn(comptime T: type, x: T, y: &mut [2]mut T): i32 {
     return match comptime (T) {
         f80 => rem_pio2l_f80(x, y),
         f128 => rem_pio2l_f128(x, y),
-        _ => @compileError("rem_pio2l supports only f80 and f128"),
+        _ => @compileError("supports only f80 and f128"),
     };
 };
