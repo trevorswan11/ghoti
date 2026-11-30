@@ -176,12 +176,24 @@ auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
                           boundary->mutated.contains(hit.found.name)};
         innermost        = capture_slot_of(*boundary, hit.found.name, by_ref);
         innermost_by_ref = boundary->captures[innermost].by_ref;
-        if (!reading_len_) { boundary->captures[innermost].reads_value = true; }
+        if (only_typed(*boundary)) { continue; }
+
+        // A type's capture read for a slice's `.len` still needs the slice
+        auto& slot{boundary->captures[innermost]};
+        slot.reads_len   = slot.reads_len || reading_len_;
+        slot.reads_value = slot.reads_value || !reading_len_ || boundary->is_aggregate;
     }
 
     const auto captured{add_un(tag::capture, {}, innermost, src)};
     if (innermost_by_ref && u == use::VALUE) { return add_un(tag::load, captured, 0, src); }
     return captured;
+}
+
+auto generator::only_typed(const scope& boundary) const -> bool {
+    if (!typing_depth_) { return false; }
+    const auto at{
+        std::ranges::find_if(scopes_, [&](const auto& s) { return s.get() == &boundary; })};
+    return static_cast<usize>(at - scopes_.begin()) < *typing_depth_;
 }
 
 auto generator::outer_captures(const scope& boundary, source src) -> std::vector<ref> {
@@ -194,14 +206,40 @@ auto generator::outer_captures(const scope& boundary, source src) -> std::vector
             refs.emplace_back(to_ref(well_known::undefined));
             continue;
         }
-        const auto wanted{slot.by_ref ? use::PLACE : use::VALUE};
-        if (!hit->crossed.empty()) {
-            refs.emplace_back(capture_ref(*hit, wanted, src));
+
+        const auto value{[&] -> ref {
+            const auto wanted{slot.by_ref ? use::PLACE : use::VALUE};
+            if (!hit->crossed.empty()) { return capture_ref(*hit, wanted, src); }
+            const auto& b{hit->found};
+            const bool  load{b.kind == binding_kind::PLACE && !slot.by_ref};
+            return load ? add_un(tag::load, b.value, 0, src) : b.value;
+        }};
+
+        if (slot.reads_value) {
+            refs.emplace_back(value());
             continue;
         }
-        const auto& b{hit->found};
-        const bool  load{b.kind == binding_kind::PLACE && !slot.by_ref};
-        refs.emplace_back(load ? add_un(tag::load, b.value, 0, src) : b.value);
+
+        // What the boundary only measures or types, the boundaries it passes through do too
+        const auto outer_len{std::exchange(reading_len_, slot.reads_len)};
+        const auto outer_depth{typing_depth_};
+        if (!slot.reads_len) { typing_depth_.emplace(scopes_.size()); }
+        const auto restore{gsl::finally([&] {
+            reading_len_  = outer_len;
+            typing_depth_ = outer_depth;
+        })};
+        if (!boundary.is_aggregate) {
+            refs.emplace_back(value());
+            continue;
+        }
+
+        // A type that only names a value's type captures the type, known even for a runtime value
+        std::vector<inst_id> operand;
+        {
+            const body_guard guard{*this, operand};
+            yields(value(), src);
+        }
+        refs.emplace_back(add_pl(tag::type_of, writer().count(1).body_field(operand), src));
     }
     return refs;
 }

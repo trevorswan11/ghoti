@@ -177,7 +177,7 @@ auto generator::write_captures(record_writer&                   record,
     for (usize i{0}; i < captures.size(); ++i) {
         record.ref_field(outer[i])
             .u32_field((captures[i].by_ref ? u32{flags::CAPTURE_BY_REF} : 0U) |
-                       (captures[i].reads_value ? 0U : u32{flags::CAPTURE_LEN_ONLY}))
+                       (captures[i].reads_value ? 0U : u32{flags::CAPTURE_UNREAD}))
             .str_field(captures[i].name);
     }
 }
@@ -243,11 +243,11 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
 }
 
 auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
-    // The tag names a type from the enclosing scope, not one of the union's own members
+    // The tag names a type from the enclosing scope, lowered before the union's own members exist
+    // so an enclosing function's local it names is a capture
+    const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> tag_type;
     if (node.tag_type) { tag_type = type_body(*node.tag_type); }
-
-    const auto inst{begin_aggregate(src)};
     const auto fields{spliced_group(node.fields, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& field : fields) {
@@ -289,10 +289,10 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
 }
 
 auto generator::enum_decl(source src, const ast::enum_expr& node) -> ref {
+    // Like a union's tag, the backing type is lowered before the enum's own members exist
+    const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> underlying;
     if (node.underlying) { underlying = type_body(*node.underlying); }
-
-    const auto inst{begin_aggregate(src)};
     const auto values{spliced_group(node.enumerations, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& value : values) {

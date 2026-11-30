@@ -1180,6 +1180,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A closure made at compile time has the same closure type as one made at runtime, so `const g = mk(3);` with an `impl Fn(...)` return and a struct field typed `@TypeOf(closure)` hold it
     - Its environment holds the captured values, and a call or `fn(...)` erasure at compile time runs a copy of the body with them folded in
     - A struct field of a closure type is callable, as `s.f(1)`
+- A type declared in a function may name a runtime local's type through `@TypeOf`, as in Zig: `const S = struct { f: @TypeOf(c) };`, a method's `fn(x: @TypeOf(p))` and `enum : @TypeOf(p)` work, while reading the value, as `return p;` in a method, is still an error
 - Fixed: a parameterized impl's method that read a sibling constant built from the impl's parameters, as `const N = @sizeOf(T);`, crashed the compiler; it reads its own instance's
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)

@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -268,9 +267,17 @@ auto analyzer::captured_values(inst_id inst, sema::type_kind kind)
     std::vector<ip::index> values;
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
-        rec.skip_u32().skip_str();
+        const bool unread{(rec.u32_field() & flags::CAPTURE_UNREAD) != 0};
+        rec.skip_str();
         const auto value{TRY(resolve_value(value_ref, src))};
         const auto index{comptime_value(value)};
+
+        // A value the type only names in `@TypeOf` is captured as its type, which AstGen passes
+        if (index && unread && comp_.constants().is_type(*index)) {
+            auto& type{comp_.constants().type_at(*index)};
+            values.emplace_back(comp_.constants().intern(ip::undefined_value{}, type));
+            continue;
+        }
         if (!index) {
             return comp_.report(u_,
                                 src,

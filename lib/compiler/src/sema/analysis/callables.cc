@@ -617,7 +617,7 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             const auto elements{packs_[pack->index]};
 
             // A pack only measured stores nothing, its elements known by type alone
-            if ((bits & flags::CAPTURE_LEN_ONLY) != 0 && !comp_.is_generic(u_, func)) {
+            if ((bits & flags::CAPTURE_UNREAD) != 0 && !comp_.is_generic(u_, func)) {
                 std::vector<ip::index> typed;
                 for (const auto& element : elements) {
                     auto& type{type_of(TRY(concrete(element, src)))};
