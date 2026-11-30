@@ -456,7 +456,7 @@ class compilation {
         bodies_.emplace_back(&fn);
         return gsl::finally([this] { bodies_.pop_back(); });
     }
-    auto               drop_value_errors(usize from) -> bool;
+    auto drop_value_errors(usize from) -> bool;
     // Drops the diagnostics and runtime need recorded since `s`
     auto abandon(const speculation& s) -> void;
 
