@@ -11,8 +11,9 @@
 
 namespace ghoti::mod {
 
-// A mock loader used for in-memory files that can't be referenced relatively. The shipped `core`
-// library is read from disk, since every program may import it
+// A mock loader used for in-memory files that can't be referenced relatively.
+//
+// The `core` library is read from disk since every program may import it.
 class memory_loader final : public source_loader {
   public:
     // Add a file to the virtual file system. Allows overwriting
