@@ -304,6 +304,66 @@ auto math_functions() -> std::vector<diff::expr_template> {
     return templates;
 }
 
+// `text` with every `$T` spelled as `type`
+auto with_type(std::string_view text, std::string_view type) -> std::string {
+    std::string out;
+    for (usize i{0}; i < text.size(); ++i) {
+        if (text.substr(i).starts_with("$T")) {
+            out += type;
+            ++i;
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
+// Scalars carried through vectors, arrays, closures, unions, loops and `match`, so folding those
+// paths must agree with running them
+auto composite_routes() -> std::vector<diff::expr_template> {
+    std::vector<diff::expr_template> templates;
+    const auto                       add{
+        [&](std::string_view text, const diff::scalar_type& type, const diff::scalar_type& result) {
+            templates.emplace_back<diff::expr_template>({
+                .text     = with_type(text, type.name),
+                .operands = {type, type},
+                .result   = result,
+            });
+        }};
+
+    for (const auto& type : diff::int_types()) {
+        for (const std::string_view text :
+             {"(@as(@Vector(3, $T), @splat({0})) +% @as(@Vector(3, $T), @splat({1})))[1]",
+              "([_]$T{ {0}, {1}, {0} -% {1} })[2]",
+              "(fn(x: $T): $T { return x *% {1}; })({0})",
+              "if ({0} < {1}) {1} -% {0} else {0} -% {1}",
+              "blk: { let mut acc: $T = {0}; for (0..3) |_| { acc +%= {1}; } break :blk acc; }",
+              "match (@as(union(enum) { a: $T, b: void }, .{ .a = {0} })) { .a => |v| v ^ {1}, .b "
+              "=> {1} }"}) {
+            add(text, type, type);
+        }
+        // `1` doesn't fit a one-bit signed type
+        if (type.bits > 1) { add("match ({0} & 1) { 0 => {1}, _ => {0} +% {1} }", type, type); }
+        add("(@as(@Vector(2, $T), @splat({0})) < @as(@Vector(2, $T), @splat({1})))[0]",
+            type,
+            diff::bool_type());
+    }
+    for (const auto& type : diff::host_float_types()) {
+        for (const std::string_view text : {"(fn(x: $T): $T { return x + {1}; })({0})",
+                                            "if ({0} < {1}) {1} - {0} else {0} * {1}",
+                                            "([_]$T{ {0}, {1} / {0} })[1]"}) {
+            add(text, type, type);
+        }
+        // No hardware has `f80` vectors, so they're rejected
+        if (type.name != "f80") {
+            add("(@as(@Vector(2, $T), @splat({0})) * @as(@Vector(2, $T), @splat({1})))[1]",
+                type,
+                type);
+        }
+    }
+    return templates;
+}
+
 } // namespace
 
 // Operands of different types are converted to their peer type before they meet
@@ -399,6 +459,10 @@ TEST_CASE("Float casts fold like they run") { expect_agreement(float_casts()); }
 
 TEST_CASE("Math builtins fold like they run") { expect_agreement(math_functions()); }
 
+TEST_CASE("Scalars carried through composites fold like they run") {
+    expect_agreement(composite_routes());
+}
+
 // Only the host runs code, but every tier-1 target must fold the same operations, `f80` included
 TEST_CASE("Every operation folds on the other tier-1 targets") {
     std::vector<std::string_view> triples{"aarch64-unknown-linux-gnu"};
@@ -446,6 +510,7 @@ TEST_CASE("Semantics fuzz", "[.fuzz-semantics]") {
         {"float and integer conversions", float_int_conversions()},
         {"float casts", float_casts()},
         {"math builtins", math_functions()},
+        {"composite routes", composite_routes()},
     };
 
     // `GHOTI_DIFF_FUZZ_SEED` replays one failing seed through every family once
