@@ -40,7 +40,6 @@
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 #include "support/float128.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
