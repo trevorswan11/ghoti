@@ -183,12 +183,14 @@ constexpr auto AGGREGATES{std::to_array<aggregate_case>({
 })};
 
 // The fixture only defines these where C's `long double` is ghoti's `f80`
+#if defined(__x86_64__) || defined(_M_X64)
 constexpr auto F80_AGGREGATES{std::to_array<aggregate_case>({
     {"SL", "extern struct { x: f80 }", ".{ .x = 1.5 }", ".{ .x = 2.5 }", ".{ .x = v.x + 1.0 }",
      "{0}.x == {1}.x"},
     {"ULI", "extern union { a: f80, b: i64 }", ".{ .a = -2.25 }", ".{ .a = -1.25 }",
      ".{ .a = v.a + 1.0 }", "{0}.a == {1}.a"},
 })};
+#endif
 // clang-format on
 
 } // namespace
