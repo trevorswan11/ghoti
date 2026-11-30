@@ -25,12 +25,12 @@ TEST_CASE("untyped integer constants fold exactly past 64 bits") {
     )") == 0);
 }
 
-TEST_CASE("unsigned and shifted compile-time results wrap to their type like runtime") {
+TEST_CASE("wrapping and shifted compile-time results wrap to their type like runtime") {
     CHECK(helpers::compile_and_run(R"(
         const id = fn(x: u8): u8 { return x; };
         pub const main = fn(): i32 {
             const max: u8 = 255;
-            const wrapped = max + 1;
+            const wrapped = max +% 1;
             if (wrapped != 0) { return 1; }
             if (wrapped != id(max) +% 1) { return 2; }
             const three: u8 = 3;
@@ -43,9 +43,9 @@ TEST_CASE("unsigned and shifted compile-time results wrap to their type like run
     )") == 0);
 }
 
-TEST_CASE("signed compile-time overflow is an error") {
+TEST_CASE("compile-time overflow is an error") {
     const auto overflow = [](std::string_view type, std::pair<usize, usize> at) {
-        return sema::diagnostic{fmt::format("Signed integer overflow in compile-time constant "
+        return sema::diagnostic{fmt::format("Integer overflow in compile-time constant "
                                             "expression: the result does not fit '{}'",
                                             type),
                                 sema::error::COMPTIME_EVALUATION_FAILED,
@@ -60,6 +60,38 @@ const f = fn(): void {
 };
 )",
                                     overflow("i32", {3, 14}));
+    }
+    SECTION("unsigned addition, subtraction and multiplication") {
+        helpers::expect_diagnostics(R"(
+const f = fn(): void {
+    const a: u8 = 200;
+    const b = a + 100;
+};
+)",
+                                    overflow("u8", {3, 14}));
+        helpers::expect_diagnostics(R"(
+const f = fn(): void {
+    const a: u32 = 1;
+    const b = a - 2;
+};
+)",
+                                    overflow("u32", {3, 14}));
+        helpers::expect_diagnostics(R"(
+const f = fn(): void {
+    const a: u200 = 1 << 199;
+    const b = a * 2;
+};
+)",
+                                    overflow("u200", {3, 14}));
+    }
+    SECTION("a known overflow in a runtime body") {
+        helpers::expect_diagnostics(R"(
+const f = fn(): u8 {
+    let a: u8 = 255;
+    return a + 1;
+};
+)",
+                                    overflow("u8", {3, 11}));
     }
     SECTION("multiplication past 64 bits") {
         helpers::expect_diagnostics(R"(

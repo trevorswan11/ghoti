@@ -885,15 +885,20 @@ auto analyzer::fold_binary(const binary_info& info,
         return operand{intern_int(pool, *value, peer)};
     }
 
-    // A typed fold that faults is left to the runtime instruction, which checks it, unless
-    // there is no runtime to leave it to
+    // A typed fold that overflows or shifts too far is an error, as in Zig. Any other fault is
+    // left to the runtime instruction, which checks it, unless there is no runtime to leave it to
     const auto op{semantics::int_op_of(info.kind, info.wrapping, info.saturating)};
     if (!op) { return stdx::none; }
     const auto domain{domain_of(peer)};
+    const auto reported{[&](semantics::int_fault fault) {
+        return is_comptime() || fault == semantics::int_fault::OVERFLOW_ ||
+               fault == semantics::int_fault::NEGATIVE_SHIFT ||
+               fault == semantics::int_fault::SHIFT_TOO_WIDE;
+    }};
     if (!folds_exactly(peer)) {
         const auto folded{semantics::fold_wide_int(*op, domain, *l, *r)};
         if (folded) { return operand{intern_int(pool, *folded, peer)}; }
-        if (!is_comptime()) { return stdx::none; }
+        if (!reported(folded.error())) { return stdx::none; }
         return comp_.report(
             u_,
             src,
@@ -906,7 +911,7 @@ auto analyzer::fold_binary(const binary_info& info,
             v.is_negative() ? static_cast<u128>(*v.to_i128()) : *v.to_u128(), domain);
     }};
     const auto folded{semantics::fold_int(*op, domain, bits(*l), bits(*r))};
-    if (!folded && is_comptime()) {
+    if (!folded && reported(folded.error())) {
         return comp_.report(
             u_,
             src,

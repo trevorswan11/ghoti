@@ -137,10 +137,10 @@ TEST_CASE("Dead code elimination") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    // Unsigned arithmetic wraps and carries no runtime safety check
+    // Wrapping arithmetic carries no runtime safety check
     auto ctx{helpers::checked_program(R"(
         pub const dead_calc = fn(a: u64): u64 {
-            let mut unused: u64 = a * 100u64 + 42u64;
+            let mut unused: u64 = a *% 100u64 +% 42u64;
             return a;
         };
     )")};

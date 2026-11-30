@@ -22,11 +22,11 @@ TEST_CASE("i8 / i16 / u16 arithmetic and @sizeOf") {
     )") == 0);
 }
 
-TEST_CASE("unsigned narrow integer overflow wraps") {
+TEST_CASE("unsigned narrow integer overflow wraps under `+%`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut d: u16 = 65535;
-            d = d + 1;
+            d = d +% 1;
             return @as(i32, d);
         };
     )") == 0);

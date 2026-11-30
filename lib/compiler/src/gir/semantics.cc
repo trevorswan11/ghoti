@@ -282,10 +282,9 @@ auto int_compare_op_of(syntax::token_type_t token) noexcept -> stdx::option<int_
 auto describe(int_fault fault, int_domain domain, std::string_view type_name) -> std::string {
     switch (fault) {
     case int_fault::OVERFLOW_:
-        return fmt::format(
-            "Signed integer overflow in compile-time constant expression: the result "
-            "does not fit '{}'",
-            type_name);
+        return fmt::format("Integer overflow in compile-time constant expression: the result "
+                           "does not fit '{}'",
+                           type_name);
     case int_fault::DIVISION_BY_ZERO: return "Division by zero in compile-time constant expression";
     case int_fault::MODULO_BY_ZERO:   return "Modulo by zero in compile-time constant expression";
     case int_fault::INEXACT_DIVISION:
@@ -324,8 +323,14 @@ auto fold_int(int_op op, int_domain domain, u128 lhs, u128 rhs) -> int_result<u1
     case int_op::ADD:
     case int_op::SUB:
     case int_op::MUL:
-        // Unsigned arithmetic wraps; signed arithmetic must stay in range
-        if (!domain.is_signed) { return wrapped(op, domain, l, r); }
+        // Plain arithmetic stays in range, as `+%` and the other wrapping operators need not
+        if (!domain.is_signed) {
+            const big_int bl{l};
+            const big_int br{r};
+            const auto    v{op == int_op::ADD ? bl + br : op == int_op::SUB ? bl - br : bl * br};
+            if (!v.fits(domain.bits, false)) { return stdx::err{int_fault::OVERFLOW_}; }
+            return wrapped(op, domain, l, r);
+        }
         if (const auto exact{exact_signed(op, signed_value(l, domain), signed_value(r, domain))};
             exact && signed_fits(*exact, domain.bits)) {
             return bits_of(*exact, domain);
@@ -475,11 +480,11 @@ auto cast_int(int_domain from, int_domain to, u128 value) -> int_result<u128> {
 
 auto truncate_int(int_domain to, u128 value) noexcept -> u128 { return to_domain(value, to); }
 
-auto runtime_checks(int_op op, int_domain domain) noexcept -> int_checks {
+auto runtime_checks(int_op op, int_domain) noexcept -> int_checks {
     switch (op) {
     case int_op::ADD:
     case int_op::SUB:
-    case int_op::MUL:       return {.overflow = domain.is_signed};
+    case int_op::MUL:       return {.overflow = true};
     case int_op::DIV:
     case int_op::REM:
     case int_op::DIV_FLOOR:
@@ -611,10 +616,9 @@ auto fold_wide_int(int_op op, int_domain domain, const big_int& lhs, const big_i
     case int_op::ADD:
     case int_op::SUB:
     case int_op::MUL: {
-        // Unsigned arithmetic wraps; signed arithmetic must stay in range
+        // Plain arithmetic stays in range, as `+%` and the other wrapping operators need not
         const auto v{exact()};
-        if (!domain.is_signed) { return wrap_wide(v, domain); }
-        if (v.fits(domain.bits, true)) { return v; }
+        if (v.fits(domain.bits, domain.is_signed)) { return v; }
         return stdx::err{int_fault::OVERFLOW_};
     }
     case int_op::WRAP_ADD:

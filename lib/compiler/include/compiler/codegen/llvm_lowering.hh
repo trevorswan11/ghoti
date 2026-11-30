@@ -217,6 +217,16 @@ class llvm_lowering {
                                    usize                   loc_idx) -> void;
 
     auto emit_lowered_panic(std::string_view message, const gir::instruction& inst) -> void;
+    // The one `panic_handler` call a function's arithmetic guards branch to, each passing its
+    // own message and location, since a call per guard takes stack per guard on some targets
+    struct guard_panic {
+        gsl::not_null<llvm::BasicBlock*> block;
+        gsl::not_null<llvm::PHINode*>    message;
+        gsl::not_null<llvm::PHINode*>    length;
+        gsl::not_null<llvm::PHINode*>    line;
+        gsl::not_null<llvm::PHINode*>    column;
+    };
+    auto guard_panic_of(llvm::Function& fn) -> stdx::option<guard_panic&>;
     // `text` as a `[]u8` of type `slice_ty`
     auto text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value*;
     // Fills a `SourceLocation`'s `function` with the function being lowered, when it has one
@@ -261,6 +271,7 @@ class llvm_lowering {
     ankerl::unordered_dense::map<std::string_view, llvm::GlobalValue*> globals_;
     ankerl::unordered_dense::set<std::string>                          reserved_symbols_;
     ankerl::unordered_dense::map<llvm::FunctionType*, llvm::Function*> fn_trampolines_;
+    ankerl::unordered_dense::map<llvm::Function*, guard_panic>         guard_panics_;
     bool                               reserved_symbols_built_{false};
     bool                               is_executable_{false};
     stdx::option<const gir::module_t&> gir_module_;
