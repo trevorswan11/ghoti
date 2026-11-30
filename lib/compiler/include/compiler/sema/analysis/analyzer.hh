@@ -1097,8 +1097,7 @@ class analyzer {
                                  const source&                  src,
                                  stdx::option<std::string_view> what = stdx::none)
         -> result<gsl::not_null<sema::type*>>;
-    // The array of type `from` at `address` viewed as a slice of its elements. A `[]mut` view
-    // needs `writable` storage, not only mutable elements
+    // Views `from` array at `address` as element slice; `[]mut` requires `writable` storage
     [[nodiscard]] auto
     array_as_slice(const gir::value& address, sema::type& from, sema::type& target, bool writable)
         -> result<stdx::option<operand>>;
