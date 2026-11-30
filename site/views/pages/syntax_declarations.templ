@@ -32,7 +32,7 @@ templ SyntaxDeclarationsPage() {
 	<pre>
 		<code class="language-ghoti">
 			{ `const a = 2;          // Type deduced to be i32
-let b = "str";        // Type deduced to be `[3:0]u8`: three bytes, then a null terminator
+let b = "str";        // Type deduced to be [3:0]u8: three bytes, then a null terminator
 let c: u8 = 's';      // Explicitly typed, so value must agree
 let d;                // Illegal, an unannotated declaration needs a value!
 let mut e: []u8 = undefined; // Allowed, e is uninitialized and future assignments must be a slice of bytes` }
