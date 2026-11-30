@@ -1197,6 +1197,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)
 - Fixed: a function in a compile-time struct, array or union, like a `comptime` parameter's `.{ .poly = exp_poly }`, was called through an unset code pointer at runtime and crashed (#446)
+- Fixed: a runtime index of a signed type skipped the bounds check when negative, and one wider than `usize`, like a `u128`, was truncated before it was checked, so both read and wrote outside the array or slice (#559)
+- Fixed: `a[lo..=hi]` with `hi` the largest `usize` wrapped to an empty slice instead of panicking (#565)
+- Fixed: a module-level `let mut` pointer initialized with another global's address, as `let mut p: ^mut i32 = ^mut a;`, pointed at a string holding the global's name (#558)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
