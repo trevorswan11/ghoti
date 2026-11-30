@@ -1200,6 +1200,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a runtime index of a signed type skipped the bounds check when negative, and one wider than `usize`, like a `u128`, was truncated before it was checked, so both read and wrote outside the array or slice (#559)
 - Fixed: `a[lo..=hi]` with `hi` the largest `usize` wrapped to an empty slice instead of panicking (#565)
 - Fixed: a module-level `let mut` pointer initialized with another global's address, as `let mut p: ^mut i32 = ^mut a;`, pointed at a string holding the global's name (#558)
+- **Breaking:** an impl's method may take less access through `self` than its requirement grants, never more: a `&mut self` requirement takes a `&self` method, and a `&self` requirement no longer takes a `&mut self` one, which wrote through a read-only receiver (#561)
+- Fixed: `dyn` ignored mutability: a `&T` coerced to a `&mut dyn I`, and a `&dyn I` called a `&mut self` method (#562)
+    - **Breaking:** std's `Allocator.vtable` is a `^mut dyn AllocatorVTable`, since every allocator method takes `&mut self`
+- Fixed: `&dyn I(Item = X)` took an impl whose `Item` is another type, so calls returned the impl's `Item` read as an `X` (#563)
+- Fixed: `let p: ^i32 = ^mut a` kept the initializer's `^mut i32`, so the binding could be written through; an annotated pointer, reference or slice binding now has the written type, as does `const P: ^i32 = ^mut g` (#560)
+- Fixed: a module-level `const` array of `mut` elements and a string literal coerced to a `[]mut T`, which wrote into read-only memory (#564)
+    - A local `[N]mut T` array's elements are writable through an index and a pointer too, as they already were through a slice and a `for` capture, even under a `let`
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

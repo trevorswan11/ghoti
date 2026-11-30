@@ -1097,10 +1097,10 @@ class analyzer {
                                  const source&                  src,
                                  stdx::option<std::string_view> what = stdx::none)
         -> result<gsl::not_null<sema::type*>>;
-    // The array of type `from` at `address` viewed as a slice of its elements
-    [[nodiscard]] auto array_as_slice(const gir::value& address,
-                                      sema::type&       from,
-                                      sema::type&       target) -> result<stdx::option<operand>>;
+    // Views `from` array at `address` as element slice; `[]mut` requires `writable` storage
+    [[nodiscard]] auto
+    array_as_slice(const gir::value& address, sema::type& from, sema::type& target, bool writable)
+        -> result<stdx::option<operand>>;
     // The bytes a known `u8` aggregate holds, none when one isn't known
     [[nodiscard]] auto known_bytes(const ip::aggregate_value& agg, sema::type& elem)
         -> stdx::option<std::string>;
@@ -1231,6 +1231,8 @@ class analyzer {
     [[nodiscard]] auto
     unload(gir::segment& seg, const gir::value& v, sema::type& type, bool only_global = false)
         -> stdx::option<gir::value>;
+    // Whether `address` is a constant global's address, taken in the function being built
+    [[nodiscard]] auto is_constant_global(const gir::value& address) -> bool;
     [[nodiscard]] auto analyze_block(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_loop(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr(inst_id inst) -> result<operand>;

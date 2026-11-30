@@ -369,12 +369,38 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
     auto&      from{type_of(op)};
     const auto concrete{sema::pointee_of(from)};
     if (!concrete || !comp_.nominal_of(*concrete)) { return stdx::option<operand>{}; }
+    // A read-only pointer never becomes one that writes, so `&T` doesn't give a `&mut dyn`
+    if (!target.is_constant() && !target.is_poly() && (from.is_constant() || from.is_poly())) {
+        return stdx::option<operand>{};
+    }
 
     auto&      iface{dyn->get_data().as<sema::types::dyn_t>().interface};
     const auto impls{TRY(comp_.impls_of(*concrete))};
     const auto applied{
         std::ranges::find_if(impls, [&](const auto impl) { return impl->interface == iface; })};
     if (applied == impls.end()) { return stdx::option<operand>{}; }
+
+    // Each associated type the `dyn` pins must be the one the impl binds
+    const auto& bound{dyn->get_data().as<sema::types::dyn_t>().assoc_bindings};
+    const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
+    if (!bound.empty()) {
+        const auto iface_nominal{comp_.nominal_of(iface)};
+        ASSERT(iface_nominal, "Sema declares every nominal type it reaches");
+        for (usize i{0}; i < bound.size() && i < names.size(); ++i) {
+            const auto given{TRY(comp_.associated_value(*iface_nominal, **applied, names[i], src))};
+            if (given == bound[i]->get_ip_index()) { continue; }
+            auto& ctx{comp_.ctx()};
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("'{}' binds '{}' to '{}', so it isn't a '{}'",
+                                            ctx.type_display_name(*concrete),
+                                            names[i],
+                                            ctx.type_display_name(comp_.constants().type_at(given)),
+                                            ctx.type_display_name(*dyn)));
+        }
+    }
+
     // A global's address and its vtable are both symbols, so the pair is a constant
     if (is_comptime()) {
         const auto known{comptime_value(op)};
@@ -482,16 +508,34 @@ auto analyzer::call_dyn(inst_id              call,
     const auto    params{params_of(m, rec.body_field())};
     const auto    ret{rec.body_field()};
 
-    // A `mut?` method takes its mutability from the receiver's type, which `dyn` erases
-    const bool poly_self{!params.empty() && [&] {
+    // The method's `self`, if it takes one
+    using self_modifier = ast::type_modifier::modifier;
+    const auto self_how{[&] -> stdx::option<self_modifier> {
+        if (params.empty()) { return stdx::none; }
         record_reader p{m, m.data_of(params.front()).pl.extra};
         p.skip_str().skip_body().skip_body();
         const auto bits{p.u32_field()};
-        const auto modifier{static_cast<ast::type_modifier::modifier>(p.u32_field())};
-        return (bits & flags::PARAM_SELF) != 0 &&
-               (modifier == ast::type_modifier::modifier::POLY_REF ||
-                modifier == ast::type_modifier::modifier::POLY_PTR);
+        const auto modifier{static_cast<self_modifier>(p.u32_field())};
+        if ((bits & flags::PARAM_SELF) == 0) { return stdx::none; }
+        return modifier;
     }()};
+
+    // A method that writes through `self` needs a `dyn` that may write
+    if (self_how && (*self_how == self_modifier::MUT_REF || *self_how == self_modifier::MUT_PTR) &&
+        (fat_type.is_constant() || fat_type.is_poly())) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ASSIGNMENT_TO_CONST,
+            fmt::format("`{}` takes `{}`, which a read-only '{}' can't give",
+                        name,
+                        *self_how == self_modifier::MUT_REF ? "&mut self" : "^mut self",
+                        comp_.ctx().type_display_name(fat_type)));
+    }
+
+    // A `mut?` method takes its mutability from the receiver's type, which `dyn` erases
+    const bool poly_self{
+        self_how && (*self_how == self_modifier::POLY_REF || *self_how == self_modifier::POLY_PTR)};
     if (poly_self) {
         return comp_.report(u_,
                             src,
