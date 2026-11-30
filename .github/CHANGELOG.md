@@ -1219,6 +1219,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `@setEvalRecursionLimit` above what the compiler's stack holds overflowed it; the limit is held at 1000 (#575)
 - Fixed: a closure borrowing its function's frame escaped when returned through a `let` erased into `fn(...)`, in a struct field, or in an array element; only a closure returned as written was caught (#566)
 - Fixed: `@sizeOf` and `@alignOf` of an `extern packed struct` gave the unpacked size and alignment, so an enclosing `extern struct` and `@sizeOf([N]T)` disagreed with the real, C-packed layout (#567)
+- Fixed: an impl redeclaring a member the type already has was only reported under `--check-all`, and the type's own member silently won the call (#576)
+    - An inherent method named like a field, which hides it, is `DUPLICATE_MEMBER` once the fields are known
+- Fixed: a bare call to a method two interfaces give a type resolved to whichever impl came first; it is `AMBIGUOUS_METHOD`, through an `impl (I1 + I2)` bound too, and a `dyn` of one interface still resolves (#577)
+- Fixed: an interface's defaulted associated constant wasn't nameable unless the impl overrode it, neither as `N` inside the impl nor as `T.N` (#578)
+- Fixed: `impl I for i32` gave `x.v()` but not an `impl I` bound's dispatch or a `&dyn I` coercion; a builtin type's impls work everywhere a nominal type's do (#579)
+- Fixed: `@Struct` and `@Union` accepted two fields of one name, a field named `""`, and a `noreturn` field, which a written aggregate rejects (#580)
+- Fixed: reading an untagged union's other field at compile time was an error, though it reinterprets the bytes at runtime; a field of the same size now reads them at compile time too (#581)
+- **Breaking:** a field without `pub` can't be named in an initializer from another module, as it already couldn't be read; a default still fills it (#582)
+    - std's `File.handle` and `FailingAllocator`'s `Config` fields are `pub`, since std's own modules and its users set them
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

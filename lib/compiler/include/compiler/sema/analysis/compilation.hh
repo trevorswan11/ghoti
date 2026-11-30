@@ -239,9 +239,15 @@ class compilation {
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // The member `name` an applied impl gives its target, a default method included
+        // Applies `target`'s impls once so type-only member reads report impl conflicts too
+    [[nodiscard]] auto scan_impls(sema::type& target) -> result<void>;
+    // The member an applied impl gives its target, a default method or associated item included
     [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
         -> result<stdx::option<operand>>;
+    // The interface's default for an associated type or constant `name` the impl leaves out
+    [[nodiscard]] auto default_associated(impl_instance&   applied,
+                                          std::string_view name,
+                                          const source&    use) -> result<stdx::option<operand>>;
 
     // Conformance (conformance.cc)
     // Reports what the impls applied to `target` get wrong, the first time any is applied
@@ -655,6 +661,8 @@ class compilation {
     std::vector<gsl::not_null<const instance*>>                    bodies_;
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
+    // Each type whose impls were applied for a member lookup
+    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> scanned_impls_;
     // How many aggregates' fields are resolving inside one another
     usize fields_depth_{0};
 };

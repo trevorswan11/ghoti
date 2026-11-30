@@ -165,6 +165,18 @@ auto compilation::check_impls(sema::type&                                    tar
             }
         }
     }
+    // A field already resolved names each value's part, which a method of that name would hide
+    const auto fields{[&] -> std::vector<std::string_view> {
+        const auto n{nominal_of(target)};
+        if (!n || n->state != nominal_state::RESOLVED) { return {}; }
+        if (const auto st{target.get_data().as_opt<sema::types::struct_t>()}) {
+            return {st->field_names.begin(), st->field_names.end()};
+        }
+        if (const auto un{target.get_data().as_opt<sema::types::union_t>()}) {
+            return {un->field_names.begin(), un->field_names.end()};
+        }
+        return {};
+    }()};
     for (const auto impl : applied) {
         if (impl->interface) { continue; }
         const auto& u{*impl->entry->owner};
@@ -173,6 +185,16 @@ auto compilation::check_impls(sema::type&                                    tar
         if (!ns) { continue; }
         for (const auto decl : ns->decls) {
             const auto name{m.string(m.decl_at(decl).name)};
+            if (std::ranges::contains(fields, name)) {
+                DISCARD(report(u,
+                               source{*m.decl_at(decl).node},
+                               sema::error::DUPLICATE_MEMBER,
+                               fmt::format("`{}` is already a field of `{}`, which a method of "
+                                           "that name would hide",
+                                           name,
+                                           ctx.type_display_name(target))));
+                continue;
+            }
             if (const auto earlier{std::ranges::find(names, name, &member_name::name)};
                 earlier != names.end()) {
                 const auto& owner{*earlier->owner};

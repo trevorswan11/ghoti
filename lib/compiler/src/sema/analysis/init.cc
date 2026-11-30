@@ -145,6 +145,20 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
         }
     }
 
+    // A field without `pub` is only written from the module declaring its type, as it is read
+    const auto n{comp_.nominal_of(type)};
+    if (!(n && n->in_call) && &st.enclosing != u_.source.get()) {
+        for (const auto at : indices) {
+            if (st.is_field_public(at)) { continue; }
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_PRIVATE_ACCESS,
+                                fmt::format("Field '{}' of '{}' is private",
+                                            st.field_names[at],
+                                            comp_.ctx().type_display_name(type)));
+        }
+    }
+
     if (!duplicates.empty()) {
         return comp_.report(u_,
                             src,

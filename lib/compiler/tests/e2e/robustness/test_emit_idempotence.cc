@@ -104,7 +104,7 @@ TEST_CASE("Multiple modules sharing an interface impl produce identical GIR") {
 
     constexpr std::string_view MOD_A{R"(
         import "iface.gh" as iface;
-        pub const Human = struct { id: i32 };
+        pub const Human = struct { pub id: i32 };
         impl iface.Greeter for Human {
             pub const greet = fn(&self): i32 {
                 return self.id * 10;
@@ -114,7 +114,7 @@ TEST_CASE("Multiple modules sharing an interface impl produce identical GIR") {
 
     constexpr std::string_view MOD_B{R"(
         import "iface.gh" as iface;
-        pub const Robot = struct { code: i32 };
+        pub const Robot = struct { pub code: i32 };
         impl iface.Greeter for Robot {
             pub const greet = fn(&self): i32 {
                 return self.code * 100;

@@ -12,7 +12,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -1442,6 +1444,20 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             auto&      field_type{ut.type_at(index)};
             const auto width{sema::packed_field_bits(field_type, comp_.ptr_bits()).value_or(0)};
             return TRY(value_of_bits(wrap_int(bits, width, false), field_type, src));
+        }
+
+        // An untagged union's fields share its bytes
+        if (un->active_field != name && ut.is_untagged && !un->payload.empty()) {
+            const auto active{std::ranges::find(ut.field_names, un->active_field)};
+            auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
+            auto&      field_type{ut.type_at(index)};
+
+            // One of the same size reads them as its own type
+            const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+            if (gir::size_of(active_type, layout) == gir::size_of(field_type, layout)) {
+                const auto bits{TRY(bits_of(un->payload.front(), active_type, src))};
+                return TRY(value_of_bits(bits, field_type, src));
+            }
         }
 
         if (un->active_field != name) {

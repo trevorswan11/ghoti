@@ -317,6 +317,12 @@ auto compilation::impls_of(sema::type& target)
     return found;
 }
 
+auto compilation::scan_impls(sema::type& target) -> result<void> {
+    if (!scanned_impls_.insert(&target).second) { return {}; }
+    DISCARD(TRY(impls_of(target)));
+    return {};
+}
+
 auto compilation::impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>> {
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
@@ -374,7 +380,33 @@ auto compilation::impl_member(impl_instance& applied, std::string_view name, con
         }
     }
 
-    return default_method(applied, name);
+    if (const auto method{TRY(default_method(applied, name))}) { return method; }
+    return default_associated(applied, name, use);
+}
+
+auto compilation::default_associated(impl_instance&   applied,
+                                     std::string_view name,
+                                     const source&    use) -> result<stdx::option<operand>> {
+    if (!applied.interface) { return stdx::option<operand>{}; }
+    const auto iface{nominal_of(*applied.interface)};
+    if (!iface) { return stdx::option<operand>{}; }
+
+    // An associated type or constant the impl leaves out takes the interface's default
+    const auto&   m{*iface->owner->uir};
+    record_reader rec{m, m.data_of(iface->inst).pl.extra};
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
+    rec.skip_body();
+    for (u32 list{0}; list < 2; ++list) {
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+            const auto item{rec.str_field()};
+            rec.skip_body();
+            const auto fallback{rec.body_field()};
+            if (item != name || fallback.empty()) { continue; }
+            return stdx::option<operand>{TRY(associated_value(*iface, stdx::none, name, use))};
+        }
+    }
+
+    return stdx::option<operand>{};
 }
 
 auto compilation::default_method(impl_instance& applied, std::string_view name)

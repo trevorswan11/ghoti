@@ -293,7 +293,9 @@ auto generator::identifier(source src, source_location at, std::string_view name
         return {to_ref(well_known::undefined), false};
     }
     if (name == "builtin") { return {to_ref(well_known::builtin_module), false}; }
-    if (prunable_depth_ > 0) { return {add_str(tag::undeclared, name, src), false}; }
+    if (prunable_depth_ > 0 || interface_impl_depth_ > 0) {
+        return {add_str(tag::undeclared, name, src), false};
+    }
     report(at, sema::error::UNDECLARED_IDENTIFIER, "Use of undeclared identifier '{}'", name);
     return {to_ref(well_known::undefined), false};
 }

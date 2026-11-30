@@ -477,7 +477,7 @@ TEST_CASE("`&dyn I` dispatches across a module boundary") {
         )",
             {helpers::mock_file{"sh.gh",
                                 R"(pub const Shape = interface { pub const area = fn(&self): i32; };
-                     pub const Sq = struct { s: i32 };
+                     pub const Sq = struct { pub s: i32 };
                      impl Shape for Sq { pub const area = fn(&self): i32 { return self.s * self.s; }; })",
                                 "sh"}}) == 42);
 }

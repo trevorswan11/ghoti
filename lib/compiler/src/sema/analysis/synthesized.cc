@@ -405,6 +405,20 @@ auto analyzer::descriptor_fields(ip::index        desc,
         const auto name{name_index ? pool.value_at(*name_index).data.as_opt<std::string>()
                                    : stdx::none};
         if (!name || !type_index || !pool.is_type(*type_index)) { return failed(missing); }
+
+        // A built field obeys what a written one does
+        if (name->empty()) { return failed("a field needs a name, which `\"\"` isn't"); }
+        if (std::ranges::any_of(out, [&](const synthetic_field& f) { return f.name == *name; })) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::DUPLICATE_FIELD,
+                fmt::format("'{}': two fields are named '{}'", builtin_name, *name));
+        }
+        if (pool.type_at(*type_index).get_kind() == sema::type_kind::NORETURN) {
+            return failed(
+                fmt::format("field '{}' can't be a 'noreturn', which has no values", *name));
+        }
         synthetic_field field{.name = *name, .type = &pool.type_at(*type_index)};
         if (!is_struct) {
             out.emplace_back(std::move(field));

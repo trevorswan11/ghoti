@@ -375,9 +375,12 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
     -> result<stdx::option<operand>> {
     const auto dyn{dyn_behind(target)};
     if (!dyn) { return stdx::option<operand>{}; }
-    auto&      from{type_of(op)};
+    auto& from{type_of(op)};
+    // A builtin type an impl gives the interface becomes a `dyn` like a nominal one
     const auto concrete{sema::pointee_of(from)};
-    if (!concrete || !comp_.nominal_of(*concrete)) { return stdx::option<operand>{}; }
+    if (!concrete || concrete->get_kind() == sema::type_kind::DYN) {
+        return stdx::option<operand>{};
+    }
     // A read-only pointer never becomes one that writes, so `&T` doesn't give a `&mut dyn`
     if (!target.is_constant() && !target.is_poly() && (from.is_constant() || from.is_poly())) {
         return stdx::option<operand>{};

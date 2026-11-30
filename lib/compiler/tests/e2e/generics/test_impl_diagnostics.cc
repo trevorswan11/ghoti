@@ -1,0 +1,121 @@
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "compiler/sema/error.hh"
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+
+// Impl and interface rules the discovery pass found unenforced
+namespace ghoti::tests {
+
+TEST_CASE(
+    "A duplicate impl member is reported though the type's own member is the one read (#576)") {
+    CHECK(helpers::raised(R"(
+        const A = struct { a: i32, pub const f = fn(&self): i32 { return 1; }; };
+        impl A { pub const f = fn(&self): i32 { return 2; }; }
+        impl A { pub const f = fn(&self): i32 { return 3; }; }
+        pub const main = fn(): i32 { let a = A{ .a = 1 }; return a.f() * 10 + A.f(&a); };
+    )",
+                          sema::error::DUPLICATE_MEMBER));
+}
+
+TEST_CASE("A bare call to a method two interfaces give a type is ambiguous (#577)") {
+    constexpr std::string_view both{R"(
+        const I1 = interface { pub const f = fn(&self): i32; };
+        const I2 = interface { pub const f = fn(&self): i32; };
+        const A = struct { a: i32 };
+        impl I2 for A { pub const f = fn(&self): i32 { return 2; }; }
+        impl I1 for A { pub const f = fn(&self): i32 { return 1; }; }
+    )"};
+    CHECK(helpers::raised(std::string{both} +
+                              "pub const main = fn(): i32 { let a = A{ .a = 1 }; return a.f(); };",
+                          sema::error::AMBIGUOUS_METHOD));
+    CHECK(helpers::raised(std::string{both} + R"(
+        const g = fn(x: &impl (I1 + I2)): i32 { return x.f(); };
+        pub const main = fn(): i32 { let a = A{ .a = 1 }; return g(&a); };
+    )",
+                          sema::error::AMBIGUOUS_METHOD));
+    // Through a `dyn` the interface is chosen, so the call resolves
+    CHECK(helpers::compile_and_run(std::string{both} + R"(
+        pub const main = fn(): i32 { let a = A{ .a = 1 }; let d: &dyn I1 = &a; return d.f(); };
+    )") == 1);
+}
+
+TEST_CASE("An impl names its interface's defaulted associated constant (#578)") {
+    CHECK(helpers::compile_and_run(R"(
+        const It = interface { const N: usize = 4; pub const next = fn(&self): usize; };
+        const C = struct { i: u8 };
+        impl It for C { pub const next = fn(&self): usize { return N; }; }
+        pub const main = fn(): i32 { let c = C{ .i = 0 }; return @intCast(c.next() + C.N); };
+    )") == 8);
+    // One the impl overrides is the impl's
+    CHECK(helpers::compile_and_run(R"(
+        const It = interface { const N: usize = 4; pub const next = fn(&self): usize; };
+        const C = struct { i: u8 };
+        impl It for C { const N: usize = 9; pub const next = fn(&self): usize { return N; }; }
+        pub const main = fn(): i32 { let c = C{ .i = 0 }; return @intCast(c.next() + C.N); };
+    )") == 18);
+    CHECK(helpers::raised(R"(
+        const It = interface { const N: usize = 4; pub const next = fn(&self): usize; };
+        const C = struct { i: u8 };
+        impl It for C { pub const next = fn(&self): usize { return M; }; }
+        pub const main = fn(): i32 { let c = C{ .i = 0 }; return @intCast(c.next()); };
+    )",
+                          sema::error::UNDECLARED_IDENTIFIER));
+}
+
+TEST_CASE("An impl for a builtin type dispatches through `impl` bounds and `dyn` (#579)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Sh = interface { pub const v = fn(&self): i32; };
+        impl Sh for i32 { pub const v = fn(&self): i32 { return self + 1; }; }
+        const st = fn(d: &impl Sh): i32 { return d.v(); };
+        const dy = fn(d: &dyn Sh): i32 { return d.v(); };
+        pub const main = fn(): i32 { let x: i32 = 4; return x.v() + st(&x) + dy(&x); };
+    )") == 15);
+}
+
+TEST_CASE("`@Struct` checks its fields like a written struct (#580)") {
+    CHECK(helpers::raised(R"(
+        const P = @Struct(.{ .fields = ^.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
+    )",
+                          sema::error::DUPLICATE_FIELD));
+    helpers::expect_compile_error(R"(
+        const P = @Struct(.{ .fields = ^.{ .{ .name = "", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
+    )");
+    helpers::expect_compile_error(R"(
+        const P = @Struct(.{ .fields = ^.{ .{ .name = "x", .type = noreturn } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
+    )");
+}
+
+TEST_CASE("An untagged union's other field reads the same bytes at compile time (#581)") {
+    CHECK(helpers::compile_and_run(R"(
+        const U = union(void) { a: u32, b: f32 };
+        const f = fn(): u32 { let u: U = .{ .b = 1.0 }; return u.a; };
+        const G = f();
+        pub const main = fn(): i32 { return if (G == 0x3f800000 and f() == G) 0 else 1; };
+    )") == 0);
+}
+
+TEST_CASE("A private field is written only from its module, as it is read (#582)") {
+    constexpr std::string_view other{"pub const S = struct { pub a: i32, b: i32 = 0 };"};
+    CHECK(helpers::raised(R"(
+        import "p.gh" as p;
+        pub const main = fn(): i32 { let s: p.S = .{ .a = 1, .b = 5 }; return s.a; };
+    )",
+                          sema::error::ILLEGAL_PRIVATE_ACCESS,
+                          {helpers::mock_file{"p.gh", other, "p"}}));
+    // Its default still fills it from outside
+    CHECK_FALSE(helpers::raised(R"(
+        import "p.gh" as p;
+        pub const main = fn(): i32 { let s: p.S = .{ .a = 1 }; return s.a; };
+    )",
+                                sema::error::ILLEGAL_PRIVATE_ACCESS,
+                                {helpers::mock_file{"p.gh", other, "p"}}));
+}
+
+} // namespace ghoti::tests

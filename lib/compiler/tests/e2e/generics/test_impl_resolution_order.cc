@@ -101,7 +101,7 @@ TEST_CASE("A cross-module trait-impl method calls a sibling method through `self
     )"};
     constexpr std::string_view dev_gh{R"(
         import "iface.gh" as iface;
-        pub const Dev = struct { acc: i32 };
+        pub const Dev = struct { pub acc: i32 };
         impl iface.W for Dev {
             pub const put = fn(&mut self, n: i32): i32 { self.acc += n; return self.acc; };
             pub const putN = fn(&mut self, n: i32, k: i32): i32 {
@@ -135,7 +135,7 @@ TEST_CASE("A cross-module trait-impl method calls a sibling through a non-`self`
     )"};
     constexpr std::string_view dev_gh{R"(
         import "iface.gh" as iface;
-        pub const Dev = struct { acc: i32 };
+        pub const Dev = struct { pub acc: i32 };
         impl iface.W for Dev {
             pub const put = fn(&mut this, n: i32): i32 { this.acc += n; return this.acc; };
             pub const putN = fn(&mut this, n: i32): i32 { return this.put(n) + this.put(n); };
@@ -222,7 +222,7 @@ TEST_CASE("A cross-module interface default method the impl does not override is
     )"};
     constexpr std::string_view one_gh{R"(
         import "adder.gh" as adder;
-        pub const One = struct { by: i32 };
+        pub const One = struct { pub by: i32 };
         impl adder.Adder for One {
             pub const step = fn(&self): i32 { return self.by; };
         }
