@@ -11,8 +11,6 @@ namespace ghoti::tests {
 
 namespace {
 
-// The first `code` error `source` reports, which must point elsewhere through one located note
-// whose text is `text` and which starts on zero-based line `line`
 auto check_note(std::string_view source, sema::error code, std::string_view text, usize line)
     -> void {
     const auto found{helpers::analysis_diagnostics(source)};
