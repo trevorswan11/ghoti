@@ -3,6 +3,7 @@
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/util>
@@ -15,6 +16,17 @@
 
 namespace ghoti::tests {
 
+namespace {
+
+// Sets an environment variable for one test, putting back what it held
+[[nodiscard]] auto scoped_env(const std::string& name, const std::string& value) {
+    std::string previous{get_env(name).value_or("")};
+    set_env(name, value);
+    return gsl::finally([name, previous = std::move(previous)] { set_env(name, previous); });
+}
+
+} // namespace
+
 TEST_CASE("Stdlib discovery via GHOTI_STDLIB env var") {
     tempfile tmp_std{"fake_std.gh"};
     {
@@ -22,15 +34,40 @@ TEST_CASE("Stdlib discovery via GHOTI_STDLIB env var") {
         fmt::print(out, "// Fake stdlib");
     }
 
-    set_env("GHOTI_STDLIB", tmp_std.path.string());
+    const auto restore{scoped_env("GHOTI_STDLIB", tmp_std.path.string())};
     CHECK(UNWRAP(mod::find_stdlib()) == tmp_std);
+    CHECK(mod::check_overrides());
 }
 
 TEST_CASE("Stdlib discovery via directory hierarchy search") {
-    set_env("GHOTI_STDLIB", "/non_existent_stdlib_path/std.gh");
+    const auto restore{scoped_env("GHOTI_STDLIB", "")};
     const auto found{UNWRAP(mod::find_stdlib())};
     CHECK(path_utils::exists(found));
     CHECK(found.filename() == "std.gh");
+}
+
+TEST_CASE("A path override that names no file is an error, not a fallback") {
+    const auto        name{GENERATE(
+        std::string{"GHOTI_STDLIB"}, std::string{"GHOTI_START"}, std::string{"GHOTI_COMPILER_RT"})};
+    const std::string missing{"/non_existent_stdlib_path/std.gh"};
+    const auto        restore{scoped_env(name, missing)};
+
+    const auto checked{mod::check_overrides()};
+    REQUIRE_FALSE(checked);
+    CHECK(checked.error().starts_with(name + " is set to '"));
+    CHECK(checked.error().contains("non_existent_stdlib_path"));
+    if (name == "GHOTI_STDLIB") {
+        CHECK_FALSE(mod::find_stdlib());
+        CHECK_FALSE(mod::find_lib_path("compiler_rt/compiler_rt.gh"));
+    }
+    if (name == "GHOTI_START") { CHECK_FALSE(mod::find_start()); }
+}
+
+TEST_CASE("A directory is not a file for a path override") {
+    const tempdir dir{"stdlib_dir_override"};
+    const auto    restore{scoped_env("GHOTI_STDLIB", dir.path.string())};
+    CHECK_FALSE(mod::check_overrides());
+    CHECK_FALSE(mod::find_stdlib());
 }
 
 TEST_CASE("Shipped lib resources resolve next to the stdlib") {
@@ -46,9 +83,7 @@ TEST_CASE("Quoted GHOTI_STDLIB overrides the shipped lib for std and compiler_rt
     checkout.write("lib/compiler_rt/compiler_rt.gh", "// Checkout compiler_rt");
     const auto std_path{checkout.path / "lib" / "std" / "std.gh"};
 
-    const std::string previous{get_env("GHOTI_STDLIB").value_or("")};
-    const auto        restore{gsl::finally([&] { set_env("GHOTI_STDLIB", previous); })};
-    set_env("GHOTI_STDLIB", fmt::format("\"{}\"", std_path.string()));
+    const auto restore{scoped_env("GHOTI_STDLIB", fmt::format("\"{}\"", std_path.string()))};
 
     CHECK(std::filesystem::equivalent(UNWRAP(mod::find_stdlib()), std_path));
     CHECK(std::filesystem::equivalent(UNWRAP(mod::find_lib_path("compiler_rt/compiler_rt.gh")),

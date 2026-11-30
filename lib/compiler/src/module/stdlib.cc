@@ -2,6 +2,7 @@
 
 #include <filesystem>
 
+#include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -12,9 +13,25 @@
 
 namespace ghoti::mod {
 
+auto check_overrides() -> stdx::result<void, std::string> {
+    for (const auto name : PATH_OVERRIDES) {
+        const auto path{get_env_path(std::string{name})};
+        if (path && !path_utils::is_file(*path)) {
+            return stdx::err{fmt::format("{} is set to '{}', which is not a file; point it at "
+                                         "a file or unset it to use the shipped library",
+                                         name,
+                                         path->string())};
+        }
+    }
+
+    return {};
+}
+
 auto find_stdlib() -> stdx::option<std::filesystem::path> {
+    // A set override is used or nothing is, never quietly replaced by the shipped one
     if (const auto env_path{get_env_path(GHOTI_STDLIB_ENV)}) {
         if (path_utils::is_file(*env_path)) { return env_path; }
+        return stdx::none;
     }
 
     const auto found{find_lib_path("std/std.gh")};
@@ -25,6 +42,7 @@ auto find_stdlib() -> stdx::option<std::filesystem::path> {
 auto find_start() -> stdx::option<std::filesystem::path> {
     if (const auto env_path{get_env_path("GHOTI_START")}) {
         if (path_utils::is_file(*env_path)) { return env_path; }
+        return stdx::none;
     }
     return find_lib_path("std/start.gh");
 }
@@ -38,10 +56,9 @@ auto find_core() -> stdx::option<std::filesystem::path> {
 auto find_lib_path(const std::filesystem::path& relative) -> stdx::option<std::filesystem::path> {
     // An overridden stdlib sits at `<lib>/std/std.gh`, so its `lib` holds the other resources too
     if (const auto env_path{get_env_path(GHOTI_STDLIB_ENV)}) {
-        if (path_utils::is_file(*env_path)) {
-            auto candidate{env_path->parent_path().parent_path() / relative};
-            if (path_utils::exists(candidate)) { return candidate; }
-        }
+        if (!path_utils::is_file(*env_path)) { return stdx::none; }
+        auto candidate{env_path->parent_path().parent_path() / relative};
+        if (path_utils::exists(candidate)) { return candidate; }
     }
 
     const auto self{self_exe_path()};

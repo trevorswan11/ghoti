@@ -1106,6 +1106,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A v7 or later triple gets VFPv3-D16, and an older one, like ARMv6 Raspbian, VFPv2
 - Fixed `GHOTI_STDLIB`, `GHOTI_START`, and `GHOTI_COMPILER_RT` being ignored when their value is quoted, as cmd.exe's `set VAR="..."` leaves it, which silently fell back to the `lib` next to the executable (#420)
     - Relative values are resolved against the working directory
+- **Breaking:** `GHOTI_STDLIB`, `GHOTI_START` or `GHOTI_COMPILER_RT` set to a path that isn't a file is an error naming the variable, instead of silently using the shipped `lib`; unset it to use the shipped one (#425)
 - Fixed: `ghoti fmt` refused to format a file with a raw name that is a word operator, like `@"and"`, or a `pub` member whose name needs the raw form, like `pub @"type": type` (#500)
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 

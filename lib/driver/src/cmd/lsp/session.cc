@@ -35,6 +35,11 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
     ctx_.testing = true;
+    if (const auto checked{mod::check_overrides()}; !checked) {
+        fmt::println(error_stream, "{}", checked.error());
+        return;
+    }
+
     const auto stdlib_path{mod::find_stdlib()};
     if (!stdlib_path) {
         fmt::println(error_stream, "could not locate the ghoti standard library");
