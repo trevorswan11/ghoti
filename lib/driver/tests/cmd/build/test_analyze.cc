@@ -8,9 +8,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
 #include <fmt/ostream.h>
+#include <gsl/util>
 
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/analyze.hh"
+#include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -157,6 +159,21 @@ TEST_CASE("analyze runs Sema") {
         CHECK(gir.contains("test \"t\""));
         CHECK(gir.contains("@testFunctions"));
     }
+}
+
+TEST_CASE("analyze stops on a path override that names no file") {
+    tempfile src_file{"test_analyze_bad_override.gh"};
+    write_source(src_file, "pub const main = fn(): i32 { return 0; };\n");
+
+    const std::string previous{get_env("GHOTI_STDLIB").value_or("")};
+    const auto        restore{gsl::finally([&] { set_env("GHOTI_STDLIB", previous); })};
+    set_env("GHOTI_STDLIB", "/does/not/exist/std.gh");
+
+    std::ostringstream errors;
+    cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
+    CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
+    CHECK(errors.view().contains("GHOTI_STDLIB is set to '"));
+    CHECK(errors.view().contains("which is not a file"));
 }
 
 } // namespace ghoti::tests

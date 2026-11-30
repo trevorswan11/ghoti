@@ -1,13 +1,25 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
+#include <string>
+#include <string_view>
 
 #include <stdx/option.hh>
+#include <stdx/result.hh>
+
+#include "ghoti/config.h"
 
 namespace ghoti::mod {
 
-// Searches for `std.gh` from the GHOTI_STDLIB environment variable.
-// If this path cannot be resolved, searches up to 5 levels up for "lib/std/std.gh"
+// The environment variables that replace a shipped library file
+inline constexpr std::array<std::string_view, 3> PATH_OVERRIDES{
+    GHOTI_STDLIB_ENV, "GHOTI_START", "GHOTI_COMPILER_RT"};
+
+// Each path override that is set names a file, or the message saying which one doesn't
+[[nodiscard]] auto check_overrides() -> stdx::result<void, std::string>;
+
+// The GHOTI_STDLIB file when it is set, else "lib/std/std.gh" searched up to 5 levels up
 [[nodiscard]] auto find_stdlib() -> stdx::option<std::filesystem::path>;
 
 // Resolves a path inside the shipped `lib` directory, searched the same way
@@ -15,7 +27,7 @@ namespace ghoti::mod {
 [[nodiscard]] auto find_lib_path(const std::filesystem::path& relative)
     -> stdx::option<std::filesystem::path>;
 
-// The program entry code `lib/std/start.gh`: GHOTI_START, else found like `find_lib_path`
+// The program entry code: the GHOTI_START file when it is set, else found like `find_lib_path`
 [[nodiscard]] auto find_start() -> stdx::option<std::filesystem::path>;
 
 // The `core` library `lib/core/core.gh`, found like `find_lib_path`

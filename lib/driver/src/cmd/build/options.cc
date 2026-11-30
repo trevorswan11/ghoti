@@ -390,6 +390,10 @@ auto compilation::ensure_output_directory() -> stdx::result<void, clap::error> {
 }
 
 auto compilation::setup_module_manager() -> stdx::result<void, clap::error> {
+    if (const auto checked{mod::check_overrides()}; !checked) {
+        return clap::fatal_error(error_stream_, checked.error(), clap::error::COMPILATION_FAILED);
+    }
+
     if (const auto stdlib_path{mod::find_stdlib()}) {
         if (auto res{manager_.add_library_module("std", *stdlib_path)}; !res) {
             return clap::fatal_error(
