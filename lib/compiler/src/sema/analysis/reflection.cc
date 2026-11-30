@@ -234,7 +234,7 @@ auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::inde
             info_field{"name", info_name(en.variant_names[i])},
             info_field{"value",
                        intern_int(comp_.constants(),
-                                  big_int{static_cast<i128>(n->enum_values[i])},
+                                  n->enum_values[i],
                                   builtin(sema::type_kind::COMPTIME_INT))},
         };
         fields.emplace_back(TRY(info_struct("EnumFieldInfo", field, src)));

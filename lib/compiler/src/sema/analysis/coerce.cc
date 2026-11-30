@@ -928,7 +928,7 @@ auto analyzer::literal_name(const enum_literal& literal) const -> std::string {
 
 auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
     if (literal.named) { return *literal.named; }
-    return comp_.constants().intern(ip::enum_value{.name = literal_name(literal), .value = 0},
+    return comp_.constants().intern(ip::enum_value{.name = literal_name(literal), .value = {}},
                                     builtin(sema::type_kind::ENUM_LITERAL));
 }
 

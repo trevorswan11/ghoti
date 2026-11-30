@@ -338,7 +338,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
             const auto n{comp_.nominal_of(type)};
             ASSERT(n, "Sema declares every nominal type it reaches");
 
-            const auto at{std::ranges::find(n->enum_values, static_cast<i64>(*number->to_i128()))};
+            const auto at{std::ranges::find(n->enum_values, *number)};
             if (at == n->enum_values.end()) { return opaque_pattern(pat, type, true); }
             auto out{make_node(pattern::node_kind::ENUM_VALUE, type)};
             out->index = static_cast<usize>(at - n->enum_values.begin());

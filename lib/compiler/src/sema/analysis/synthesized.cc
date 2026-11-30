@@ -26,6 +26,7 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
@@ -40,7 +41,7 @@ namespace ghoti::sema::analysis {
 
 auto compilation::synthesize_enum(nominal&                                    n,
                                   gsl::span<const std::string>                names,
-                                  std::vector<i64>                            values,
+                                  std::vector<big_int>                        values,
                                   sema::type&                                 underlying,
                                   bool                                        non_exhaustive,
                                   gsl::span<const gsl::not_null<sema::type*>> merged_from) -> void {
@@ -184,41 +185,43 @@ auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
     const auto&              lhs_en{lhs.get_data().as<sema::types::enum_t>()};
     const auto&              rhs_en{rhs.get_data().as<sema::types::enum_t>()};
     std::vector<std::string> names;
-    std::vector<i64>         values;
+    std::vector<big_int>     values;
     for (usize i{0}; i < lhs_en.variant_count(); ++i) {
         names.emplace_back(lhs_en.variant_names[i]);
         values.emplace_back(lhs_n->enum_values[i]);
     }
 
     // A tag only the right has follows the largest value so far
-    i64 next{0};
-    for (const auto v : values) { next = std::max(next, v + 1); }
+    big_int next{};
+    for (const auto& v : values) { next = std::max(next, v + big_int{i128{1}}); }
     for (usize i{0}; i < rhs_en.variant_count(); ++i) {
         // A name both have is one tag
         const std::string name{rhs_en.variant_names[i]};
         if (std::ranges::contains(names, name)) { continue; }
         names.emplace_back(name);
-        values.emplace_back(next++);
+        values.emplace_back(next);
+        next = next + big_int{i128{1}};
     }
 
     // The tag type of either side that holds every value, else the narrowest integer that does
     const auto                 holds_all{[&](const sema::type& candidate) {
-        return std::ranges::all_of(values, [&](i64 v) {
-            return sema::comptime_int_fits(big_int{i128{v}}, candidate, comp_.ptr_bits());
+        return std::ranges::all_of(values, [&](const big_int& v) {
+            return sema::comptime_int_fits(v, candidate, comp_.ptr_bits());
         });
     }};
     gsl::not_null<sema::type*> tag_type{&lhs_en.underlying};
     if (!holds_all(*tag_type)) {
         tag_type = &rhs_en.underlying;
         if (!holds_all(*tag_type)) {
-            const bool negative{std::ranges::any_of(values, [](i64 v) { return v < 0; })};
-            tag_type = &ctx.get_int(64, negative);
-            for (const auto bits : std::array<u16, 4>{8, 16, 32, 64}) {
-                if (holds_all(ctx.get_int(bits, negative))) {
-                    tag_type = &ctx.get_int(bits, negative);
-                    break;
-                }
+            const bool negative{
+                std::ranges::any_of(values, [](const big_int& v) { return v.is_negative(); })};
+            // The narrowest power-of-two width from 8 bits up, capped at the widest integer
+            constexpr u32 WIDEST{std::numeric_limits<u16>::max()};
+            u32           bits{8};
+            while (bits < WIDEST && !holds_all(ctx.get_int(static_cast<u16>(bits), negative))) {
+                bits = std::min(bits * 2, WIDEST);
             }
+            tag_type = &ctx.get_int(static_cast<u16>(bits), negative);
         }
     }
 
@@ -258,7 +261,7 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
     ASSERT(from_n && to_n, "Sema declares every nominal type it reaches");
 
     // Each tag whose value moved, from its old value to its new one
-    std::vector<std::pair<i64, i64>> remaps;
+    std::vector<std::pair<big_int, big_int>> remaps;
     for (usize i{0}; i < from_en.variant_count(); ++i) {
         for (usize j{0}; j < to_en.variant_count(); ++j) {
             if (from_en.variant_names[i] != to_en.variant_names[j]) { continue; }
@@ -291,13 +294,13 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
             const auto is_tag{
                 builder_.emit_binary(gir::instruction_kind::EQ,
                                      src_int,
-                                     constant(pool.intern(old_value, from_tag), from_tag),
+                                     constant(intern_int(pool, old_value, from_tag), from_tag),
                                      bool_type)};
             const auto rewrite{new_segment()};
             const auto next{new_segment()};
             builder_.emit_cond_goto(gir::value{is_tag, bool_type}, rewrite, next);
             switch_to(rewrite);
-            builder_.emit_store(slot, constant(pool.intern(new_value, to_tag), to_tag));
+            builder_.emit_store(slot, constant(intern_int(pool, new_value, to_tag), to_tag));
             emit_goto(next);
             switch_to(next);
         }
@@ -339,9 +342,10 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
 
     // Reading the fields can intern, which may move what the pool holds
     const bool non_exhaustive{!*exhaustive};
+    auto&      tag_type{pool.type_at(*tag_index)};
 
     std::vector<std::string>                   names;
-    std::vector<i64>                           values;
+    std::vector<big_int>                       values;
     const std::vector<stdx::option<ip::index>> elements{fields->elements};
     for (const auto element : elements) {
         if (!element) {
@@ -357,21 +361,16 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
             return failed("every element of 'fields' needs a compile-time 'name' and 'value'");
         }
 
-        const auto small{value->to_i128()};
-        if (!small || *small > std::numeric_limits<i64>::max() ||
-            *small < std::numeric_limits<i64>::min()) {
-            return comp_.report(
-                u_,
-                src,
-                sema::error::LITERAL_OUT_OF_RANGE,
-                fmt::format("An enum value must fit in 64 bits; {} doesn't", value->to_string()));
+        if (!sema::comptime_int_fits(*value, tag_type, comp_.ptr_bits())) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::LITERAL_OUT_OF_RANGE,
+                                messages::value_out_of_range(comp_.ctx(), *value, tag_type));
         }
-
         names.emplace_back(*name);
-        values.emplace_back(static_cast<i64>(*small));
+        values.emplace_back(*value);
     }
 
-    auto& tag_type{pool.type_at(*tag_index)};
     auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::ENUM, {desc})};
     comp_.synthesize_enum(n, names, std::move(values), tag_type, non_exhaustive, {});
     return interned_type(*n.type);

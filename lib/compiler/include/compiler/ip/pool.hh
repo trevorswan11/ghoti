@@ -54,7 +54,7 @@ struct aggregate_value {
 
 struct enum_value {
     std::string        name;
-    i64                value{0};
+    big_int            value{};
     [[nodiscard]] auto operator==(const enum_value&) const noexcept -> bool = default;
 };
 

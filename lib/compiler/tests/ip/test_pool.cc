@@ -110,7 +110,7 @@ TEST_CASE("Evaluator values come back from the pool as they went in") {
                      const_value{big_int::parse("1" + std::string(50, '0'), 10).value()},
                      const_value{true},
                      const_value{std::string{"text"}},
-                     const_value{gir::const_enum{"red", 2}, i32_type},
+                     const_value{gir::const_enum{"red", big_int{i128{2}}}, i32_type},
                      const_value{gir::const_union{"some", {const_value{i64{4}}}}},
                      const_value{gir::const_addr{"global", {}}},
                      const_value{gir::const_dyn_fat_ptr{"data", "vtable"}},
