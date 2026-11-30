@@ -1250,8 +1250,18 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
             for (const auto& e : agg->elements) { pointee.emplace_back(*e); }
             if (auto* c{anonymous_pointee(pointee, *sema_ty, ty)}) { return c; }
         }
-        if (const auto sd{sema_ty ? sema_ty->get_data().as_opt<sema::types::struct_t>()
-                                  : stdx::none}) {
+        // A closure's environment lays out its captures like a struct's fields
+        const auto field_count{[&] -> stdx::option<usize> {
+            if (!sema_ty) { return stdx::none; }
+            if (const auto sd{sema_ty->get_data().as_opt<sema::types::struct_t>()}) {
+                return sd->fields.size();
+            }
+            if (const auto cl{sema_ty->get_data().as_opt<sema::types::closure_t>()}) {
+                return cl->captures.size();
+            }
+            return stdx::none;
+        }()};
+        if (field_count) {
             auto* llvm_st{llvm::dyn_cast<llvm::StructType>(ty)};
             if (!llvm_st) { return llvm::Constant::getNullValue(ty); }
             std::vector<llvm::Constant*> elems;
@@ -1259,7 +1269,7 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
             for (auto* elem_ty : llvm_st->elements()) {
                 elems.emplace_back(llvm::Constant::getNullValue(elem_ty));
             }
-            for (usize i{0}; i < sd->fields.size(); ++i) {
+            for (usize i{0}; i < *field_count; ++i) {
                 const auto elem_idx{types_.struct_field_index(llvm_st, static_cast<u32>(i))};
                 if (elem_idx >= elems.size()) { break; }
                 if (i < agg->elements.size() && agg->elements[i]) {
