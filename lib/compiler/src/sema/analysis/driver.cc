@@ -228,7 +228,7 @@ auto compilation::run() -> outcome {
     }
 
     mark_root_items();
-#ifdef GHOTI_DEBUG
+#if defined(GHOTI_DEBUG) || defined(GHOTI_FUZZ)
     // Sema builds well-formed GIR by construction, so a violation is a compiler bug
     if (const auto found{gir::verify(gir_)}; !found.empty()) {
         fmt::print(stderr, "GIR verifier:\n{}", gir::format_violations(found));

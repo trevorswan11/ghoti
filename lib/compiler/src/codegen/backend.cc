@@ -229,7 +229,8 @@ auto apply_target_features(llvm::Module& llvm_mod, const llvm::TargetMachine* ta
     std::string              err_str;
     llvm::raw_string_ostream os{err_str};
     if (llvm::verifyModule(llvm_mod, &os)) {
-        return make_codegen_err(err_str, error::VERIFICATION_FAILED);
+        return make_codegen_err(fmt::format("module verification failed: {}", err_str),
+                                error::VERIFICATION_FAILED);
     }
 
     if (options.level != opt_level::O0 || options.debug_logging || options.time_passes ||

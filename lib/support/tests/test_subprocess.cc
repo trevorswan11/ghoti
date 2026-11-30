@@ -66,6 +66,27 @@ TEST_CASE("spawn_child_logged writes the child's stdout and stderr to its log") 
     CHECK(text.contains("err"));
 }
 
+TEST_CASE("spawn_child_logged gives the child its own stdin file and variables") {
+#if GHOTI_WINDOWS
+    const mock_argv echo{"cmd", "/c", "more & echo var=%GHOTI_CHILD_VAR%"};
+#else
+    const mock_argv echo{"sh", "-c", "cat; echo var=$GHOTI_CHILD_VAR"};
+#endif
+    const tempfile input{"spawn_child_stdin"};
+    {
+        std::ofstream out{input.path};
+        out << "from stdin\n";
+    }
+    const tempfile    log{"spawn_child_setup"};
+    const child_setup setup{.stdin_file = input.path, .env = {{"GHOTI_CHILD_VAR", "set"}}};
+    CHECK(spawn_child_logged(echo, log, std::chrono::seconds{30}, setup) == 0U);
+
+    std::ifstream     in{log.path};
+    const std::string text{string_utils::read_stream(in)};
+    CHECK(text.contains("from stdin"));
+    CHECK(text.contains("var=set"));
+}
+
 #if GHOTI_WINDOWS
 TEST_CASE("spawn_child gives an idle child more than its timeout on Windows") {
     using namespace std::chrono_literals;

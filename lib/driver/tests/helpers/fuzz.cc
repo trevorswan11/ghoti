@@ -5,12 +5,12 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <ios>
 #include <iterator>
-#include <mutex>
 #include <random>
 #include <ranges>
 #include <string>
@@ -29,6 +29,7 @@
 #include <stdx/types.hh>
 
 #include "driver/clap/error.hh"
+#include "helpers/fuzz_syntax.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
@@ -43,8 +44,13 @@ constexpr usize                     MAX_SPAN{11};
 constexpr usize                     SIGNATURE_LENGTH{160};
 constexpr usize                     EXIT_LINE_LENGTH{100};
 constexpr usize                     REPORTED_PER_GROUP{4};
-constexpr std::chrono::milliseconds CASE_TIMEOUT{std::chrono::seconds{60}};
+constexpr usize                     BATCH_SIZE{64};
+constexpr usize                     SLOWEST_KEPT{5};
+constexpr usize                     MAX_STACKED_EDITS_LOG2{3};
+constexpr usize                     MAX_MUTANT_LENGTH{64 * 1'024};
+constexpr std::chrono::milliseconds CASE_TIMEOUT{std::chrono::seconds{10}};
 constexpr auto COMPILATION_FAILED{static_cast<u32>(clap::error::COMPILATION_FAILED)};
+constexpr auto FORMATTING_FAILED{static_cast<u32>(clap::error::FORMATTING_FAILED)};
 
 // Tokens a replacement mutation picks from
 constexpr std::array REPLACEMENTS{
@@ -135,8 +141,135 @@ constexpr std::array RAW_IDENTIFIERS{
     "@\"\U0001F468\u200D\U0001F469\u200D\U0001F467\"",
 };
 
+// Types a type swap puts in place of a type name, weighted toward the unusual widths
+constexpr std::array TYPES{
+    "u0",
+    "i1",
+    "u1",
+    "u7",
+    "i8",
+    "u8",
+    "i16",
+    "u24",
+    "i32",
+    "u32",
+    "i63",
+    "u64",
+    "i128",
+    "u129",
+    "i256",
+    "u65535",
+    "usize",
+    "isize",
+    "f16",
+    "f32",
+    "f64",
+    "f80",
+    "f128",
+    "bool",
+    "void",
+    "noreturn",
+    "type",
+    "comptime_int",
+    "comptime_float",
+    "^i32",
+    "^mut i32",
+    "&mut i32",
+    "&mut? i32",
+    "[0]i32",
+    "[3]u8",
+    "[]u8",
+    "@Vector(4, i32)",
+    "@Vector(3, f32)",
+    "@Vector(1, bool)",
+    "fn(): i32",
+    "struct { x: i32 }",
+    "enum { a, b }",
+    "union(enum) { a: i32, b: void }",
+    "@TypeOf(undefined)",
+};
+
+// Type names a type swap replaces
+constexpr std::array SWAPPABLE_TYPES{
+    "i8",
+    "u8",
+    "i16",
+    "u16",
+    "i32",
+    "u32",
+    "i64",
+    "u64",
+    "f32",
+    "f64",
+    "usize",
+    "isize",
+    "bool",
+    "void",
+    "type",
+    "u1",
+};
+
+// Literals a literal swap puts in place of a number, around every width's edges
+constexpr std::array LITERALS{
+    "0",
+    "1",
+    "2",
+    "7",
+    "8",
+    "15",
+    "16",
+    "31",
+    "32",
+    "63",
+    "64",
+    "127",
+    "128",
+    "255",
+    "256",
+    "65535",
+    "65536",
+    "2147483647",
+    "2147483648",
+    "4294967295",
+    "4294967296",
+    "9223372036854775807",
+    "9223372036854775808",
+    "18446744073709551615",
+    "18446744073709551616",
+    "170141183460469231731687303715884105727",
+    "340282366920938463463374607431768211456",
+    "1000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "0x7fffffff",
+    "0xffffffffffffffff",
+    "0b1",
+    "0o777",
+    "1.0",
+    "0.1",
+    "1e308",
+    "1e309",
+    "4.9e-324",
+    "1.0e-400",
+    "0x1.8p3",
+    "65504.0",
+    "1e4932",
+};
+
+// Qualifiers an insertion puts before a token
+constexpr std::array QUALIFIERS{
+    "comptime ",
+    "pub ",
+    "mut ",
+    "export ",
+    "extern ",
+    "inline ",
+    "@[inline] ",
+    "@[noinline] ",
+    "@[deprecated] ",
+    "@[cold] ",
+};
+
 // The markers a compiler crash leaves in its output
-constexpr std::array<std::string_view, 8> CRASH_LITERALS{
+constexpr std::array<std::string_view, 12> CRASH_LITERALS{
     "Assertion failed",
     "unreachable reached",
     "LLVM ERROR",
@@ -145,6 +278,10 @@ constexpr std::array<std::string_view, 8> CRASH_LITERALS{
     "libc++abi",
     "Instruction does not dominate",
     "Referring to an instruction in another function",
+    "GIR verifier:",
+    "module verification failed",
+    "Something went wrong internally",
+    "Attempt to access empty optional",
 };
 
 [[nodiscard]] auto pick(std::mt19937_64& rng, usize count) -> usize {
@@ -195,11 +332,19 @@ constexpr std::array<std::string_view, 8> CRASH_LITERALS{
     return a && *a < b ? a : stdx::option<usize>{b};
 }
 
-// `panic:` not preceded by `@`, so a program's own `@panic:` text doesn't count
+// `panic:` starting a line, or after `thread <n> `, so neither a program's own `@panic:` text nor a
+// diagnostic quoting a `panic: T` declaration counts
 [[nodiscard]] auto find_panic(std::string_view output) -> stdx::option<usize> {
     for (auto at{output.find("panic:")}; at != std::string_view::npos;
          at = output.find("panic:", at + 1)) {
-        if (at == 0 || output[at - 1] != '@') { return at; }
+        const auto start{output.rfind('\n', at == 0 ? 0 : at - 1)};
+        const auto line{start == std::string_view::npos || at == 0 ? 0 : start + 1};
+        const auto lead{output.substr(line, at - line)};
+        if (lead.empty()) { return at; }
+        if (lead.starts_with("thread ") && lead.ends_with(' ') &&
+            std::ranges::all_of(lead.substr(7, lead.size() - 8), string_utils::is_digit)) {
+            return at;
+        }
     }
     return stdx::none;
 }
@@ -269,55 +414,47 @@ constexpr std::array<std::string_view, 8> CRASH_LITERALS{
     return fmt::format("{}", *exit_code);
 }
 
+[[nodiscard]] auto oracle_prefix(oracle check) -> std::string_view {
+    switch (check) {
+    case oracle::BUILD:  return "";
+    case oracle::FORMAT: return "fmt: ";
+    case oracle::LSP:    return "lsp: ";
+    }
+    return "";
+}
+
 auto try_remove(const std::filesystem::path& path) -> void {
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
 
-} // namespace
-
-auto raw_strings(std::string_view cc_source) -> std::vector<std::string_view> {
-    std::vector<std::string_view> bodies;
-    usize                         at{0};
-    while ((at = cc_source.find("R\"", at)) != std::string_view::npos) {
-        auto open{at + 2};
-        while (open < cc_source.size() && string_utils::is_word(cc_source[open])) { ++open; }
-        if (open >= cc_source.size() || cc_source[open] != '(') {
-            ++at;
-            continue;
-        }
-        const auto tag{stdx::string::substr(cc_source, at + 2, open - (at + 2))};
-        const auto close{cc_source.find(fmt::format("){}\"", tag), open + 1)};
-        if (close == std::string_view::npos) { break; }
-        bodies.emplace_back(stdx::string::substr(cc_source, open + 1, close - (open + 1)));
-        at = close + tag.size() + 2;
-    }
-    return bodies;
+auto write_file(const std::filesystem::path& path, std::string_view text) -> void {
+    std::ofstream out{path, std::ios::binary};
+    out << text;
 }
 
-auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_case> {
-    const auto collect{[](const std::filesystem::path& dir, std::string_view ext, bool recursive) {
-        std::vector<std::filesystem::path> files;
-        std::error_code                    ec;
-        const auto                         keep{[&](const std::filesystem::directory_entry& e) {
-            if (e.is_regular_file() && e.path().extension() == ext) {
-                files.emplace_back(e.path());
-            }
-        }};
-        if (recursive) {
-            for (const auto& e : std::filesystem::recursive_directory_iterator{dir, ec}) {
-                keep(e);
-            }
-        } else {
-            for (const auto& e : std::filesystem::directory_iterator{dir, ec}) { keep(e); }
-        }
-        std::ranges::sort(files);
-        return files;
+[[nodiscard]] auto collect_files(const std::filesystem::path& dir,
+                                 std::string_view             ext,
+                                 bool recursive) -> std::vector<std::filesystem::path> {
+    std::vector<std::filesystem::path> files;
+    std::error_code                    ec;
+    const auto                         keep{[&](const std::filesystem::directory_entry& e) {
+        if (e.is_regular_file() && e.path().extension() == ext) { files.emplace_back(e.path()); }
     }};
+    if (recursive) {
+        for (const auto& e : std::filesystem::recursive_directory_iterator{dir, ec}) { keep(e); }
+    } else {
+        for (const auto& e : std::filesystem::directory_iterator{dir, ec}) { keep(e); }
+    }
+    std::ranges::sort(files);
+    return files;
+}
 
-    std::vector<fuzz_case> programs;
-    const auto             tests_dir{repo_root / "lib" / "compiler" / "tests"};
-    for (const auto& file : collect(tests_dir, ".cc", true)) {
+// Raw strings that look like programs, from every test file under `tests_dir`
+auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
+                          const std::filesystem::path& tests_dir,
+                          std::string_view             prefix) -> void {
+    for (const auto& file : collect_files(tests_dir, ".cc", true)) {
         auto stem{std::filesystem::relative(file, tests_dir).replace_extension().generic_string()};
         std::ranges::replace(stem, '/', '.');
 
@@ -344,18 +481,101 @@ auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_c
                 source = std::move(undoubled);
             }
             programs.emplace_back<fuzz_case>({
-                .name   = fmt::format("{}_{}", stem, i),
+                .name   = fmt::format("{}{}_{}", prefix, stem, i),
                 .source = std::move(source),
             });
         }
     }
-    for (const auto& file : collect(repo_root / "examples", ".gh", false)) {
+}
+
+// Every token of a kind `matches` accepts, as indices
+[[nodiscard]] auto token_indices(const std::vector<std::string>& tokens, auto&& matches)
+    -> std::vector<usize> {
+    std::vector<usize> found;
+    for (usize i{0}; i < tokens.size(); ++i) {
+        if (matches(tokens[i])) { found.emplace_back(i); }
+    }
+    return found;
+}
+
+[[nodiscard]] auto is_number(std::string_view token) -> bool {
+    return !token.empty() && string_utils::is_digit(token.front());
+}
+
+[[nodiscard]] auto content_name(std::string_view source) -> std::string {
+    return fmt::format("c{:016x}", std::hash<std::string_view>{}(source));
+}
+
+// Where two texts first differ, as a line number and both lines
+[[nodiscard]] auto first_difference(std::string_view a, std::string_view b) -> std::string {
+    usize line{1};
+    usize at{0};
+    while (at < a.size() && at < b.size() && a[at] == b[at]) {
+        if (a[at] == '\n') { ++line; }
+        ++at;
+    }
+    const auto line_of{[](std::string_view text, usize from) {
+        const auto begin{text.rfind('\n', from == 0 ? 0 : from - 1)};
+        const auto start{begin == std::string_view::npos || from == 0 ? 0 : begin + 1};
+        return stdx::string::substr(text, start, line_end(text, start) - start);
+    }};
+    return fmt::format("formatting again changes line {}\n    first: {}\n    again: {}",
+                       line,
+                       line_of(a, at),
+                       line_of(b, at));
+}
+
+} // namespace
+
+auto raw_strings(std::string_view cc_source) -> std::vector<std::string_view> {
+    std::vector<std::string_view> bodies;
+    usize                         at{0};
+    while ((at = cc_source.find("R\"", at)) != std::string_view::npos) {
+        auto open{at + 2};
+        while (open < cc_source.size() && string_utils::is_word(cc_source[open])) { ++open; }
+        if (open >= cc_source.size() || cc_source[open] != '(') {
+            ++at;
+            continue;
+        }
+        const auto tag{stdx::string::substr(cc_source, at + 2, open - (at + 2))};
+        const auto close{cc_source.find(fmt::format("){}\"", tag), open + 1)};
+        if (close == std::string_view::npos) { break; }
+        bodies.emplace_back(stdx::string::substr(cc_source, open + 1, close - (open + 1)));
+        at = close + tag.size() + 2;
+    }
+    return bodies;
+}
+
+auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_case> {
+    std::vector<fuzz_case> programs;
+    add_raw_string_seeds(programs, repo_root / "lib" / "compiler" / "tests", "");
+    add_raw_string_seeds(programs, repo_root / "lib" / "driver" / "tests", "drv.");
+    for (const auto& file : collect_files(repo_root / "examples", ".gh", false)) {
         programs.emplace_back<fuzz_case>({
             .name   = "ex_" + file.stem().string(),
             .source = path_utils::read_file(file),
         });
     }
+
+    // Library files mostly import their siblings, so they matter more for their syntax
+    const auto lib_dir{repo_root / "lib"};
+    for (const auto& file : collect_files(lib_dir, ".gh", true)) {
+        auto stem{std::filesystem::relative(file, lib_dir).replace_extension().generic_string()};
+        std::ranges::replace(stem, '/', '.');
+        programs.emplace_back<fuzz_case>({
+            .name   = "lib." + stem,
+            .source = path_utils::read_file(file),
+        });
+    }
     return programs;
+}
+
+auto read_cases(const std::filesystem::path& dir) -> std::vector<fuzz_case> {
+    std::vector<fuzz_case> cases;
+    for (const auto& file : collect_files(dir, ".gh", false)) {
+        cases.emplace_back<fuzz_case>({file.stem().string(), path_utils::read_file(file)});
+    }
+    return cases;
 }
 
 auto tokenize(std::string_view source) -> std::vector<std::string_view> {
@@ -382,9 +602,14 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
         REPLACE_WITH_TOKEN,
         DELETE_A_SPAN,
         RENAME_AN_IDENT,
+        SWAP_A_TYPE,
+        SWAP_A_LITERAL,
+        INSERT_A_QUALIFIER,
+        SPLICE_A_SPAN,
+        MUTATION_COUNT,
     };
 
-    const auto kind{pick(rng, 8)};
+    const auto kind{pick(rng, MUTATION_COUNT)};
     const auto i{pick(rng, tokens.size())};
     const auto begin{tokens.begin()};
     switch (kind) {
@@ -418,10 +643,30 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
         }
         return join(tokens);
     }
+    case SWAP_A_TYPE: {
+        const auto found{token_indices(
+            tokens, [](std::string_view t) { return std::ranges::contains(SWAPPABLE_TYPES, t); })};
+        if (found.empty()) { break; }
+        tokens[found[pick(rng, found.size())]] = TYPES[pick(rng, TYPES.size())];
+        return join(tokens);
+    }
+    case SWAP_A_LITERAL: {
+        const auto found{token_indices(tokens, is_number)};
+        if (found.empty()) { break; }
+        tokens[found[pick(rng, found.size())]] = LITERALS[pick(rng, LITERALS.size())];
+        return join(tokens);
+    }
+    case INSERT_A_QUALIFIER: {
+        const auto found{token_indices(tokens, string_utils::is_ascii_identifier)};
+        if (found.empty()) { break; }
+        const auto at{found[pick(rng, found.size())]};
+        tokens.insert(begin + static_cast<isize>(at), QUALIFIERS[pick(rng, QUALIFIERS.size())]);
+        return join(tokens);
+    }
     default: break;
     }
 
-    // Splice a span from elsewhere; a rename with no identifiers lands here too
+    // Splice a span from elsewhere, which is also where a mutation with nothing to change lands
     const auto                     from{pick(rng, tokens.size())};
     const auto                     to{std::min(tokens.size(), from + 1 + pick(rng, MAX_SPAN))};
     const std::vector<std::string> span{begin + static_cast<isize>(from),
@@ -461,10 +706,13 @@ auto find_crash_marker(std::string_view output) -> stdx::option<usize> {
 }
 
 auto is_compiler_bug(const outcome& run) -> bool {
-    if (!run.exit_code || (*run.exit_code != 0 && *run.exit_code != COMPILATION_FAILED)) {
-        return true;
+    if (run.flagged || !run.exit_code || find_crash_marker(run.output)) { return true; }
+    switch (run.check) {
+    case oracle::FORMAT: return *run.exit_code != 0 && *run.exit_code != FORMATTING_FAILED;
+    case oracle::LSP:    return *run.exit_code != 0;
+    case oracle::BUILD:  break;
     }
-    if (find_crash_marker(run.output)) { return true; }
+    if (*run.exit_code != 0 && *run.exit_code != COMPILATION_FAILED) { return true; }
 
     // A compile error exit must come with a reported error
     std::string lowered{run.output};
@@ -475,8 +723,10 @@ auto is_compiler_bug(const outcome& run) -> bool {
 }
 
 auto signature(const outcome& run) -> std::string {
+    const auto             prefix{oracle_prefix(run.check)};
     const std::string_view output{run.output};
-    if (const auto marker{find_crash_marker(output)}) {
+    const auto             marker{run.flagged ? stdx::option<usize>{0} : find_crash_marker(output)};
+    if (marker) {
         const auto line{stdx::string::substr(output, *marker, line_end(output, *marker) - *marker)};
         std::string blanked;
         for (usize i{0}; i < line.size(); ++i) {
@@ -487,7 +737,7 @@ auto signature(const outcome& run) -> std::string {
             blanked += 'N';
             while (i + 1 < line.size() && string_utils::is_digit(line[i + 1])) { ++i; }
         }
-        return blanked.substr(0, SIGNATURE_LENGTH);
+        return fmt::format("{}{}", prefix, blanked.substr(0, SIGNATURE_LENGTH));
     }
 
     // The last line of output, if any
@@ -497,19 +747,81 @@ auto signature(const outcome& run) -> std::string {
     const auto last_line{last_line_start == std::string_view::npos
                              ? trimmed
                              : stdx::string::substr(trimmed, last_line_start + 1)};
-    return fmt::format("exit={} {}",
+    return fmt::format("{}exit={} {}",
+                       prefix,
                        describe_exit(run.exit_code),
                        stdx::string::substr(last_line, 0, EXIT_LINE_LENGTH));
+}
+
+auto read_coverage(const std::filesystem::path& file) -> stdx::option<coverage> {
+    std::ifstream in{file, std::ios::binary};
+    if (!in) { return stdx::none; }
+    coverage cov;
+    if (!in.read(reinterpret_cast<char*>(&cov.edges), sizeof(cov.edges))) { return stdx::none; }
+    std::array<char, sizeof(u32) + 1> record{};
+    while (in.read(record.data(), record.size())) {
+        coverage::edge_hit hit{};
+        std::memcpy(&hit.edge, record.data(), sizeof(u32));
+        hit.hits = static_cast<u8>(record[sizeof(u32)]);
+        if (hit.edge <= cov.edges) { cov.hits.emplace_back(hit); }
+    }
+    return cov;
+}
+
+namespace {
+
+// AFL's hit count buckets: 1, 2, 3, 4-7, 8-15, 16-31, 32-127 and 128+ each get a bit
+[[nodiscard]] auto bucket(u8 hits) -> u8 {
+    if (hits <= 3) { return static_cast<u8>(1U << (hits - 1)); }
+    if (hits <= 7) { return 1U << 3; }
+    if (hits <= 15) { return 1U << 4; }
+    if (hits <= 31) { return 1U << 5; }
+    if (hits <= 127) { return 1U << 6; }
+    return 1U << 7;
+}
+
+} // namespace
+
+auto coverage_map::merge(const coverage& run) -> usize {
+    if (seen_.size() <= run.edges) { seen_.resize(usize{run.edges} + 1); }
+    usize added{0};
+    for (const auto [edge, hits] : run.hits) {
+        if (hits == 0) { continue; }
+        auto&      seen{seen_[edge]};
+        const auto bit{bucket(hits)};
+        if ((seen & bit) != 0) { continue; }
+        if (seen == 0) { ++edges_reached_; }
+        seen = static_cast<u8>(seen | bit);
+        ++added;
+    }
+    return added;
+}
+
+auto coverage_map::novelty(const coverage& run) const -> usize {
+    usize added{0};
+    for (const auto [edge, hits] : run.hits) {
+        if (hits == 0) { continue; }
+        if (edge >= seen_.size() || (seen_[edge] & bucket(hits)) == 0) { ++added; }
+    }
+    return added;
 }
 
 auto harness::from_env() -> harness {
     harness    h;
     const auto ghoti{get_env("GHOTI")};
     h.ghoti = ghoti ? std::filesystem::path{*ghoti} : ghoti_binary_path();
-    const auto cases{get_env("GHOTI_FUZZ_CASES")};
-    h.cases_dir = cases ? std::filesystem::path{*cases}
-                        : std::filesystem::temp_directory_path() / "ghoti-fuzz";
+    const auto dir{get_env("GHOTI_FUZZ_DIR")};
+    const auto root{dir ? std::filesystem::path{*dir}
+                        : std::filesystem::temp_directory_path() / "ghoti-fuzz"};
+    h.work_dir  = root / "work";
+    h.cases_dir = root / "crashes";
+    std::filesystem::create_directories(h.work_dir);
     std::filesystem::create_directories(h.cases_dir);
+    if (const auto jobs{get_env("GHOTI_FUZZ_JOBS")}) {
+        h.jobs = std::max<usize>(1, std::stoul(std::string{*jobs}));
+    } else {
+        h.jobs = std::max<usize>(1, std::thread::hardware_concurrency());
+    }
     return h;
 }
 
@@ -517,48 +829,114 @@ auto harness::case_path(std::string_view name) const -> std::filesystem::path {
     return cases_dir / fmt::format("{}.gh", name);
 }
 
-auto harness::run_one(const fuzz_case& c) const -> outcome {
-    const auto source_path{case_path(c.name)};
-    const auto object_path{cases_dir / fmt::format("{}.o", c.name)};
-    const auto log_path{cases_dir / fmt::format("{}.log", c.name)};
-    {
-        std::ofstream out{source_path, std::ios::binary};
-        out << c.source;
-    }
+auto harness::run_command(std::string_view                    name,
+                          const std::vector<std::string>&     args,
+                          stdx::option<std::filesystem::path> stdin_file,
+                          stdx::option<std::filesystem::path> coverage_file) const -> outcome {
+    const auto               log_path{work_dir / fmt::format("{}.log", name)};
+    std::vector<std::string> argv{ghoti.string()};
+    std::ranges::copy(args, std::back_inserter(argv));
 
-    std::vector<std::string> args{ghoti.string(), command, source_path.string()};
-    if (command == "build-obj" || command == "build-exe") {
-        args.emplace_back("-o");
-        args.emplace_back(object_path.string());
-    }
+    child_setup setup{.stdin_file = std::move(stdin_file)};
+    if (coverage_file) { setup.env.emplace_back("GHOTI_FUZZ_COVERAGE", coverage_file->string()); }
     outcome run{
-        .name      = c.name,
-        .exit_code = spawn_child_logged(mock_argv{std::move(args)}, log_path, CASE_TIMEOUT),
+        .name      = std::string{name},
+        .exit_code = spawn_child_logged(mock_argv{std::move(argv)}, log_path, CASE_TIMEOUT, setup),
         .output    = strip_ansi(path_utils::read_file(log_path)),
     };
-
-    try_remove(object_path);
     try_remove(log_path);
-    if (!is_compiler_bug(run)) { try_remove(source_path); }
     return run;
 }
 
-auto harness::run_all(const std::vector<fuzz_case>& cases) const -> std::vector<outcome> {
-    std::vector<outcome> failures;
-    std::mutex           failures_mutex;
-    std::atomic<usize>   next{0};
-    {
-        std::vector<std::jthread> workers;
-        for (usize w{0}; w < std::max(jobs, 1UZ); ++w) {
-            workers.emplace_back([&] {
-                for (auto i{next++}; i < cases.size(); i = next++) {
-                    auto run{run_one(cases[i])};
-                    if (!is_compiler_bug(run)) { continue; }
-                    const std::scoped_lock lock{failures_mutex};
-                    failures.emplace_back(std::move(run));
-                }
-            });
+auto harness::keep(std::string_view name) const -> void {
+    std::error_code ec;
+    std::filesystem::rename(work_dir / fmt::format("{}.gh", name), case_path(name), ec);
+}
+
+auto harness::run_one(const fuzz_case& c) const -> case_run {
+    const auto source_path{work_dir / fmt::format("{}.gh", c.name)};
+    const auto object_path{work_dir / fmt::format("{}.o", c.name)};
+    const auto copy_path{work_dir / fmt::format("{}.fmt.gh", c.name)};
+    write_file(source_path, c.source);
+
+    case_run   run;
+    const auto coverage_of{
+        [&](std::string_view step) { return work_dir / fmt::format("{}.{}.cov", c.name, step); }};
+    const auto collect{[&](std::string_view step) {
+        const auto file{coverage_of(step)};
+        if (auto cov{read_coverage(file)}) { run.coverage.emplace_back(std::move(*cov)); }
+        try_remove(file);
+    }};
+
+    std::vector<std::string> build_args{
+        "build-obj", "--check-all", source_path.string(), "-o", object_path.string()};
+    if (is_release_case(c.name)) {
+        build_args.emplace_back("-M");
+        build_args.emplace_back("release_fast");
+    }
+    const auto start{std::chrono::steady_clock::now()};
+    run.result  = run_command(c.name, build_args, stdx::none, coverage_of("build"));
+    run.elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start);
+    collect("build");
+    try_remove(object_path);
+
+    // The formatter's own check catches a changed meaning, and a second pass catches instability
+    if (check_format && !run.is_bug()) {
+        write_file(copy_path, c.source);
+        const std::vector<std::string> fmt_args{"fmt", "-w", copy_path.string()};
+        auto first{run_command(c.name, fmt_args, stdx::none, coverage_of("fmt"))};
+        first.check = oracle::FORMAT;
+        collect("fmt");
+        if (is_compiler_bug(first)) {
+            run.result = std::move(first);
+        } else if (first.exit_code && *first.exit_code == 0) {
+            const auto once{path_utils::read_file(copy_path)};
+            auto       again{run_command(c.name, fmt_args)};
+            again.check = oracle::FORMAT;
+            const auto twice{path_utils::read_file(copy_path)};
+            if (is_compiler_bug(again)) {
+                run.result = std::move(again);
+            } else if (once != twice) {
+                run.result = {.name      = c.name,
+                              .exit_code = 0U,
+                              .output    = first_difference(once, twice),
+                              .check     = oracle::FORMAT,
+                              .flagged   = true};
+            }
         }
+        try_remove(copy_path);
+    }
+
+    if (run.is_bug()) {
+        keep(c.name);
+        write_file(cases_dir / fmt::format("{}.log", c.name), run.result.output);
+    } else {
+        try_remove(source_path);
+    }
+    return run;
+}
+
+auto for_each_parallel(usize count, usize jobs, const std::function<void(usize)>& fn) -> void {
+    std::atomic<usize>        next{0};
+    std::vector<std::jthread> workers;
+    for (usize w{0}; w < std::min(std::max(jobs, 1UZ), count); ++w) {
+        workers.emplace_back([&] {
+            for (auto i{next++}; i < count; i = next++) { fn(i); }
+        });
+    }
+}
+
+auto harness::run_all(const std::vector<fuzz_case>& cases) const -> std::vector<case_run> {
+    std::vector<case_run> runs(cases.size());
+    for_each_parallel(cases.size(), jobs, [&](usize i) { runs[i] = run_one(cases[i]); });
+    return runs;
+}
+
+auto failures_of(const std::vector<case_run>& runs) -> std::vector<outcome> {
+    std::vector<outcome> failures;
+    for (const auto& run : runs) {
+        if (run.is_bug()) { failures.emplace_back(run.result); }
     }
     std::ranges::sort(failures, {}, &outcome::name);
     return failures;
@@ -571,7 +949,9 @@ auto group_into(failure_groups& groups, std::vector<outcome> failures) -> void {
     }
 }
 
-auto report(const harness& h, const failure_groups& groups) -> std::string {
+auto report(const harness&                                   h,
+            const failure_groups&                            groups,
+            const ankerl::unordered_dense::set<std::string>& known) -> std::string {
     std::vector<gsl::not_null<const failure_groups::value_type*>> ordered;
     for (const auto& group : groups) { ordered.emplace_back(&group); }
     std::ranges::stable_sort(
@@ -580,15 +960,131 @@ auto report(const harness& h, const failure_groups& groups) -> std::string {
     std::string out;
     for (const auto group : ordered) {
         const auto& [sig, items]{*group};
-        fmt::format_to(std::back_inserter(out), "#### {} x {}\n", items.size(), sig);
+        fmt::format_to(std::back_inserter(out),
+                       "#### {} x {}{}\n",
+                       items.size(),
+                       sig,
+                       known.contains(sig) ? " (seen before)" : "");
         for (const auto& item : items | std::views::take(REPORTED_PER_GROUP)) {
+            const auto path{item.check == oracle::LSP
+                                ? h.cases_dir / fmt::format("{}.lsp", item.name)
+                                : h.case_path(item.name)};
             fmt::format_to(std::back_inserter(out),
                            "    {} {}\n",
-                           h.case_path(item.name).string(),
+                           path.string(),
                            describe_exit(item.exit_code));
         }
     }
     return out;
+}
+
+auto read_known(const std::filesystem::path& file) -> ankerl::unordered_dense::set<std::string> {
+    ankerl::unordered_dense::set<std::string> known;
+    std::ifstream                             in{file, std::ios::binary};
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty()) { known.emplace(std::move(line)); }
+    }
+    return known;
+}
+
+auto add_known(const std::filesystem::path& file, const failure_groups& groups) -> void {
+    auto          known{read_known(file)};
+    std::ofstream out{file, std::ios::binary | std::ios::app};
+    for (const auto& [sig, items] : groups) {
+        if (known.emplace(sig).second) { out << sig << '\n'; }
+    }
+}
+
+auto corpus::add(fuzz_case program, usize novelty, bool save) -> void {
+    auto spans{node_spans(program.source)};
+    pool_.add(program.source, spans);
+    if (save) {
+        std::filesystem::create_directories(dir_);
+        write_file(dir_ / fmt::format("{}.gh", content_name(program.source)), program.source);
+    }
+    entries_.emplace_back<corpus_entry>({std::move(program), std::move(spans), 0, novelty});
+}
+
+auto corpus::pick(std::mt19937_64& rng) -> corpus_entry& {
+    std::vector<f64> weights;
+    weights.reserve(entries_.size());
+    for (const auto& entry : entries_) {
+        const auto productive{1.0 + static_cast<f64>(std::min<usize>(entry.novelty, 64))};
+        const auto small{1000.0 / (1000.0 + static_cast<f64>(entry.program.source.size()))};
+        weights.emplace_back(productive * small / (1.0 + static_cast<f64>(entry.picked)));
+    }
+    auto& entry{entries_[std::discrete_distribution<usize>{weights.begin(), weights.end()}(rng)]};
+    ++entry.picked;
+    return entry;
+}
+
+auto corpus::mutant(std::mt19937_64& rng, std::string name) -> fuzz_case {
+    const auto& parent{pick(rng)};
+    std::string source{parent.program.source};
+    const auto  edits{1UZ << fuzz::pick(rng, MAX_STACKED_EDITS_LOG2 + 1)};
+    for (usize e{0}; e < edits; ++e) {
+        if (fuzz::pick(rng, 2) == 0) {
+            const auto spans{e == 0 ? parent.spans : node_spans(source)};
+            source = mutate_syntax(source, spans, pool_, rng);
+        } else {
+            source = mutate(source, rng);
+        }
+        if (source.size() > MAX_MUTANT_LENGTH) { source.resize(MAX_MUTANT_LENGTH); }
+    }
+    if (fuzz::pick(rng, 4) == 0) { name += RELEASE_SUFFIX; }
+    return {std::move(name), std::move(source)};
+}
+
+auto run_campaign(const harness&                        h,
+                  const std::vector<fuzz_case>&         programs,
+                  corpus&                               evolving,
+                  u64                                   seed,
+                  std::chrono::steady_clock::time_point deadline) -> campaign_result {
+    campaign_result result;
+    coverage_map    map;
+    bool            guided{false};
+
+    const auto out_of_time{[&] { return std::chrono::steady_clock::now() >= deadline; }};
+    const auto absorb{[&](const std::vector<fuzz_case>& batch, bool seeds) {
+        auto runs{h.run_all(batch)};
+        result.cases += batch.size();
+        group_into(result.groups, failures_of(runs));
+        for (usize i{0}; i < runs.size(); ++i) {
+            auto& run{runs[i]};
+            if (run.is_bug()) { continue; }
+            usize novelty{0};
+            for (const auto& cov : run.coverage) { novelty += map.merge(cov); }
+            guided = guided || !run.coverage.empty();
+            if (novelty > 0 || (seeds && !guided)) { evolving.add(batch[i], novelty, !seeds); }
+            result.slowest.emplace_back(run.elapsed, batch[i].name);
+        }
+        std::ranges::sort(result.slowest, std::greater{});
+        if (result.slowest.size() > SLOWEST_KEPT) { result.slowest.resize(SLOWEST_KEPT); }
+    }};
+
+    // Every seed once, so the corpus starts from what they reach
+    for (usize i{0}; i < programs.size() && !out_of_time(); i += BATCH_SIZE) {
+        const auto        end{std::min(programs.size(), i + BATCH_SIZE)};
+        const std::vector batch(programs.begin() + static_cast<isize>(i),
+                                programs.begin() + static_cast<isize>(end));
+        absorb(batch, true);
+    }
+    if (evolving.size() == 0) {
+        for (const auto& program : programs) { evolving.add(program, 0, false); }
+    }
+
+    std::mt19937_64 rng{seed};
+    for (usize round{0}; !out_of_time() && evolving.size() > 0; ++round) {
+        std::vector<fuzz_case> batch;
+        for (usize i{0}; i < BATCH_SIZE; ++i) {
+            batch.emplace_back(evolving.mutant(rng, fmt::format("s{}_r{}_{}", seed, round, i)));
+        }
+        absorb(batch, false);
+    }
+
+    result.corpus_size = evolving.size();
+    result.edges       = map.edges_reached();
+    return result;
 }
 
 } // namespace ghoti::tests::fuzz

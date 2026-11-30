@@ -6,6 +6,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <stdx/iterator.hh>
@@ -70,6 +71,19 @@ constexpr u32 spawn_child_timeout_exit_code{124};
                                       const std::filesystem::path& log,
                                       std::chrono::milliseconds timeout = std::chrono::seconds{30})
     -> stdx::option<u32>;
+
+// What a logged child gets beyond this process' own environment
+struct child_setup {
+    // The child's stdin, read from this file
+    stdx::option<std::filesystem::path> stdin_file{};
+    // Variables set for the child only, replacing this process' values
+    std::vector<std::pair<std::string, std::string>> env{};
+};
+
+[[nodiscard]] auto spawn_child_logged(const mock_argv&             args,
+                                      const std::filesystem::path& log,
+                                      std::chrono::milliseconds    timeout,
+                                      const child_setup&           setup) -> stdx::option<u32>;
 
 // zig-out/tests/*.exe -> zig-out/bin/ghoti(.exe)
 [[nodiscard]] auto ghoti_binary_path() -> std::filesystem::path;

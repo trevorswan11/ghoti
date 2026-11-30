@@ -1,6 +1,7 @@
 #include "support/subprocess.hh"
 
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -10,6 +11,9 @@
 #include <ostream>
 #include <streambuf>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fmt/base.h>
 #include <fmt/format.h>
@@ -58,6 +62,8 @@
 #    include <sys/wait.h>
 #    include <thread>
 #    include <unistd.h>
+
+extern char** environ;
 #endif
 
 namespace ghoti {
@@ -161,23 +167,80 @@ auto open_child_log(const std::filesystem::path& log) -> ::HANDLE {
                          nullptr);
 }
 
-// Starts the child with `log` as its only inherited handle, so a spawn on another thread can't
-// leak its own log into this child
-auto create_logged_process(std::string& cmd_line, ::HANDLE log, ::PROCESS_INFORMATION& pi) -> bool {
+// Opens `file` for the child to inherit as its stdin
+auto open_child_stdin(const std::filesystem::path& file) -> ::HANDLE {
+    ::SECURITY_ATTRIBUTES sa;
+    ::ZeroMemory(&sa, sizeof(sa));
+    sa.nLength        = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    return ::CreateFileW(file.c_str(),
+                         GENERIC_READ,
+                         FILE_SHARE_READ,
+                         &sa,
+                         OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL,
+                         nullptr);
+}
+
+// This process' environment block with `overrides` replacing or adding variables
+auto environment_block(const std::vector<std::pair<std::string, std::string>>& overrides)
+    -> std::string {
+    const auto overridden{[&](std::string_view entry) {
+        const auto name{entry.substr(0, entry.find('=', 1))};
+        return std::ranges::any_of(overrides, [&](const auto& o) {
+            return std::ranges::equal(name, o.first, [](char a, char b) {
+                return std::tolower(static_cast<u8>(a)) == std::tolower(static_cast<u8>(b));
+            });
+        });
+    }};
+
+    std::string block;
+    auto*       strings{::GetEnvironmentStringsA()};
+    for (const char* at{strings}; *at != '\0';) {
+        const std::string_view entry{at};
+        if (!overridden(entry)) {
+            block += entry;
+            block += '\0';
+        }
+        at += entry.size() + 1;
+    }
+    ::FreeEnvironmentStringsA(strings);
+    for (const auto& [name, value] : overrides) {
+        block += fmt::format("{}={}", name, value);
+        block += '\0';
+    }
+    block += '\0';
+    return block;
+}
+
+// Starts the child with `log` (and `input`, if valid) as its only inherited handles, so a spawn on
+// another thread can't leak its own handles into this child
+auto create_logged_process(std::string&           cmd_line,
+                           ::HANDLE               log,
+                           ::HANDLE               input,
+                           char*                  environment,
+                           ::PROCESS_INFORMATION& pi) -> bool {
+    std::array<::HANDLE, 2> inherited{log, input};
+    const bool              has_input{input != INVALID_HANDLE_VALUE};
+
     ::SIZE_T list_size{0};
     ::InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
     std::string list_storage(list_size, '\0');
     auto*       list{reinterpret_cast<::LPPROC_THREAD_ATTRIBUTE_LIST>(list_storage.data())};
     if (!::InitializeProcThreadAttributeList(list, 1, 0, &list_size)) { return false; }
-    const bool listed{
-        ::UpdateProcThreadAttribute(
-            list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &log, sizeof(log), nullptr, nullptr) !=
-        FALSE};
+    const bool listed{::UpdateProcThreadAttribute(list,
+                                                  0,
+                                                  PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                                  inherited.data(),
+                                                  sizeof(::HANDLE) * (has_input ? 2 : 1),
+                                                  nullptr,
+                                                  nullptr) != FALSE};
 
     ::STARTUPINFOEXA si;
     ::ZeroMemory(&si, sizeof(si));
     si.StartupInfo.cb         = sizeof(si);
     si.StartupInfo.dwFlags    = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput  = has_input ? input : nullptr;
     si.StartupInfo.hStdOutput = log;
     si.StartupInfo.hStdError  = log;
     si.lpAttributeList        = list;
@@ -187,7 +250,7 @@ auto create_logged_process(std::string& cmd_line, ::HANDLE log, ::PROCESS_INFORM
                                                   nullptr,
                                                   TRUE,
                                                   EXTENDED_STARTUPINFO_PRESENT,
-                                                  nullptr,
+                                                  environment,
                                                   nullptr,
                                                   &si.StartupInfo,
                                                   &pi) != FALSE};
@@ -200,7 +263,8 @@ auto create_logged_process(std::string& cmd_line, ::HANDLE log, ::PROCESS_INFORM
 // `timeout = milliseconds::max()` means "wait forever"
 auto spawn(const mock_argv&                           args,
            std::chrono::milliseconds                  timeout,
-           stdx::option<const std::filesystem::path&> log) -> stdx::option<u32> {
+           stdx::option<const std::filesystem::path&> log,
+           const child_setup&                         setup = {}) -> stdx::option<u32> {
     const bool no_timeout{timeout == std::chrono::milliseconds::max()};
 #if GHOTI_WINDOWS
     auto cmd_line{quote_arg_windows(args[0])};
@@ -216,8 +280,17 @@ auto spawn(const mock_argv&                           args,
     if (log) {
         const auto log_handle{open_child_log(*log)};
         if (log_handle == INVALID_HANDLE_VALUE) { return stdx::none; }
-        const bool created{create_logged_process(cmd_line, log_handle, pi)};
+        const auto input{setup.stdin_file ? open_child_stdin(*setup.stdin_file)
+                                          : INVALID_HANDLE_VALUE};
+        if (setup.stdin_file && input == INVALID_HANDLE_VALUE) {
+            ::CloseHandle(log_handle);
+            return stdx::none;
+        }
+        auto       environment{setup.env.empty() ? std::string{} : environment_block(setup.env)};
+        const bool created{create_logged_process(
+            cmd_line, log_handle, input, setup.env.empty() ? nullptr : environment.data(), pi)};
         ::CloseHandle(log_handle);
+        if (input != INVALID_HANDLE_VALUE) { ::CloseHandle(input); }
         if (!created) { return stdx::none; }
     } else {
         ::STARTUPINFOA si;
@@ -258,10 +331,40 @@ auto spawn(const mock_argv&                           args,
         log_fd = ::open(log->c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (log_fd < 0) { return stdx::none; }
     }
+    i32 input_fd{-1};
+    if (setup.stdin_file) {
+        input_fd = ::open(setup.stdin_file->c_str(), O_RDONLY | O_CLOEXEC);
+        if (input_fd < 0) {
+            if (log_fd >= 0) { ::close(log_fd); }
+            return stdx::none;
+        }
+    }
+    const auto close_fds{[&] {
+        if (log_fd >= 0) { ::close(log_fd); }
+        if (input_fd >= 0) { ::close(input_fd); }
+    }};
+
+    // Built before forking, since a child of a threaded process can't safely allocate
+    std::vector<std::string> env_storage;
+    std::vector<char*>       envp;
+    if (!setup.env.empty()) {
+        for (char** at{environ}; *at != nullptr; ++at) {
+            const std::string_view entry{*at};
+            const auto             name{entry.substr(0, entry.find('='))};
+            if (std::ranges::none_of(setup.env, [&](const auto& o) { return o.first == name; })) {
+                env_storage.emplace_back(entry);
+            }
+        }
+        for (const auto& [name, value] : setup.env) {
+            env_storage.emplace_back(fmt::format("{}={}", name, value));
+        }
+        for (auto& entry : env_storage) { envp.emplace_back(entry.data()); }
+        envp.emplace_back(nullptr);
+    }
 
     const auto pid{::fork()};
     if (pid < 0) {
-        if (log_fd >= 0) { ::close(log_fd); }
+        close_fds();
         return stdx::none;
     }
 
@@ -271,10 +374,12 @@ auto spawn(const mock_argv&                           args,
             ::dup2(log_fd, STDOUT_FILENO);
             ::dup2(log_fd, STDERR_FILENO);
         }
+        if (input_fd >= 0) { ::dup2(input_fd, STDIN_FILENO); }
+        if (!envp.empty()) { environ = envp.data(); }
         ::execvp(args[0], args.argv());
         std::_Exit(127); // execvp failed
     }
-    if (log_fd >= 0) { ::close(log_fd); }
+    close_fds();
 
     // Poll for exit rather than blocking on waitpid indefinitely to prevent stall on trap
     const auto now{std::chrono::steady_clock::now()};
@@ -312,6 +417,13 @@ auto spawn_child_logged(const mock_argv&             args,
                         const std::filesystem::path& log,
                         std::chrono::milliseconds    timeout) -> stdx::option<u32> {
     return spawn(args, timeout, log);
+}
+
+auto spawn_child_logged(const mock_argv&             args,
+                        const std::filesystem::path& log,
+                        std::chrono::milliseconds    timeout,
+                        const child_setup&           setup) -> stdx::option<u32> {
+    return spawn(args, timeout, log, setup);
 }
 
 auto ghoti_binary_path() -> std::filesystem::path {
