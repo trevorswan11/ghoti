@@ -239,7 +239,7 @@ class compilation {
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-        // Applies `target`'s impls once so type-only member reads report impl conflicts too
+    // Applies `target`'s impls once so type-only member reads report impl conflicts too
     [[nodiscard]] auto scan_impls(sema::type& target) -> result<void>;
     // The member an applied impl gives its target, a default method or associated item included
     [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
