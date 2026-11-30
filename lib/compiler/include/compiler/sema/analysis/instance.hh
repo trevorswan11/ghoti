@@ -167,6 +167,8 @@ struct member_context {
     stdx::option<nominal&> scope{};
     // The whole symbol, for a function no declaration names: an interface's default method
     std::string_view symbol{};
+    // A body analyzed only once something uses it, like a parameterized impl's methods
+    bool on_use{false};
 };
 
 // A capture a compile-time function value folds in

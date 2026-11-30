@@ -218,7 +218,6 @@ auto analyzer::analyze_function() -> result<void> {
     const auto restore{gsl::finally([&] { comp_.limits() = saved; })};
     const auto reported{comp_.report_count()};
     const auto out{analyze_body(body)};
-    if (!out && out.error() == stop::UNSUPPORTED) { return stdx::err{stop::UNSUPPORTED}; }
     if (terminated()) { return {}; }
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
@@ -323,9 +322,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         if (!value) {
             failed_.insert(inst);
             // A failed instruction poisons only what uses it so later root causes still report
-            if (value.error() == stop::UNSUPPORTED || is_comptime()) {
-                return stdx::err{value.error()};
-            }
+            if (is_comptime()) { return stdx::err{value.error()}; }
 
             continue;
         }
@@ -376,7 +373,7 @@ auto analyzer::tested_call(inst_id inst) -> result<operand> {
         return stdx::err{folded.error()};
     }
 
-    comp_.abandon(before, false);
+    comp_.abandon(before);
     return analyze_inst(inst);
 }
 
@@ -545,7 +542,7 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
     }
 
     // A `@[testing]` function may only be named to be called
-    if (!testing_refs_.empty() && resolving_callee_ != inst) {
+    if (!testing_refs_.empty() && resolving_callee_ != inst && aliased_ != inst) {
         TRY(check_testing_ref(inst, false));
     }
 

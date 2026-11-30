@@ -29,7 +29,6 @@ namespace {
         if (mock.name) { libraries.emplace_back(std::string{*mock.name}, mock.path); }
     }
     const auto run{helpers::analyze_files(loader, "main.gh", {}, libraries)};
-    REQUIRE_FALSE(run->out->stopped_at);
     REQUIRE(run->out->succeeded());
     return run->out->gir->to_string();
 }

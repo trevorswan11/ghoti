@@ -1276,10 +1276,9 @@ class analyzer {
     [[nodiscard]] auto addresses_frame(ref returned) -> bool;
     [[nodiscard]] auto is_comptime_param(inst_id param) const -> bool;
     // A runtime condition's value when running it again at compile time knows it
-    [[nodiscard]] auto folded_condition(ref cond, const source& src) -> result<stdx::option<bool>>;
+    [[nodiscard]] auto folded_condition(ref cond, const source& src) -> stdx::option<bool>;
     // What `r` computes when run again at compile time, keeping nothing that records, if computable
-    [[nodiscard]] auto speculated_value(ref r, const source& src)
-        -> result<stdx::option<ip::index>>;
+    [[nodiscard]] auto speculated_value(ref r, const source& src) -> stdx::option<ip::index>;
     [[nodiscard]] auto finish_merge(const std::vector<incoming>& arrivals,
                                     gir::segment_id              merge,
                                     const source&                src) -> result<operand>;
@@ -1411,6 +1410,9 @@ class analyzer {
     auto note_declared_name(ast::node_id name, sema::type& type) -> void;
     // A reference to a `@[testing]` function, which only a test or another one may call directly
     [[nodiscard]] auto testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string>;
+    // What `decl` restricts its uses under, when it's a `@[testing]` function or an alias of one
+    [[nodiscard]] auto testing_use_name(const unit& owner, decl_id decl, const operand& value)
+        -> stdx::option<std::string>;
     [[nodiscard]] auto check_testing_use(std::string_view name, bool called, const source& src)
         -> result<void>;
     // Checks a use of the reference `inst` made, when it names a `@[testing]` function
@@ -1935,11 +1937,15 @@ class analyzer {
     // References to `@[testing]` functions by name, and the callee a call is resolving
     ankerl::unordered_dense::map<inst_id, std::string> testing_refs_;
     stdx::option<inst_id>                              resolving_callee_;
-    stdx::option<nominal&>                             scope_;
-    stdx::option<sema::type&>                          self_type_;
-    std::string                                        symbol_prefix_;
-    u32                                                frame_;
-    u32                                                runtime_depth_{0};
+    // What a module-level `const` yields, which may alias a `@[testing]` function
+    stdx::option<inst_id>     aliased_;
+    stdx::option<nominal&>    scope_;
+    stdx::option<sema::type&> self_type_;
+    std::string               symbol_prefix_;
+    // The declared function's body waits for a use, as a parameterized impl's methods do
+    bool on_use_{false};
+    u32  frame_;
+    u32  runtime_depth_{0};
     // The arms being analyzed that a known condition skips
     u32                untaken_{0};
     u32                alloc_base_;

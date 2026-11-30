@@ -417,7 +417,6 @@ TEST_CASE("`@bitCast` compares bit widths, not padded sizes") {
         pub const main = fn(): i32 { return 0; };
     )",
                                     settings};
-    REQUIRE_FALSE(run.out().stopped_at);
     REQUIRE(run.out().succeeded());
     CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("const one: u80"));
 

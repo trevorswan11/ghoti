@@ -806,7 +806,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         if (known) {
             init = operand{*known};
         } else {
-            comp_.abandon(before, false);
+            comp_.abandon(before);
         }
     }
     // An immutable binding of a function names it, so calls through it stay direct
@@ -982,10 +982,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         // An initializer that is wrong as well as runtime reports what is wrong with it
         if (gir_fn_ && !is_comptime()) {
             const auto reported{comp_.diagnostic_count()};
-            const auto checked{analyze_unemitted(body)};
-            if (!checked && checked.error() == stop::UNSUPPORTED) {
-                return stdx::err{stop::UNSUPPORTED};
-            }
+            DISCARD(analyze_unemitted(body));
             if (comp_.diagnostic_count() != reported) { return stdx::err{stop::POISON}; }
         }
 
@@ -1417,7 +1414,7 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
                                   : comp_.analyze_decl(u_, decl, src))};
     warn_deprecated_decl(u_, decl, src);
     if (value.is<function_ref>() || value.is<generic_ref>()) {
-        if (auto name{testing_name(u_, decl)}) {
+        if (auto name{testing_use_name(u_, decl, value)}) {
             testing_refs_.insert_or_assign(inst, std::move(*name));
         }
     }

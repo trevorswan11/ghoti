@@ -116,7 +116,6 @@ class comptime_run {
 [[nodiscard]] auto accepted(std::string_view                  source,
                             const helpers::analysis_settings& settings = {}) -> comptime_run {
     comptime_run run{source, settings};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     if (!run.out().succeeded()) {
         FAIL("Sema reported:\n" << fmt::format("{}", run.out().diagnostics));
     }
@@ -127,7 +126,6 @@ class comptime_run {
 [[nodiscard]] auto rejected(std::string_view                  source,
                             const helpers::analysis_settings& settings = {}) -> comptime_run {
     comptime_run run{source, settings};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     REQUIRE_FALSE(run.out().diagnostics.empty());
     return run;
 }

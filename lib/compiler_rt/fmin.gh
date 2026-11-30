@@ -103,13 +103,12 @@ test "generic_fmin" {
     test_generic_fmin(f128);
 }
 
-// TODO(tcs) #453: Uncomment me! 
-// test "unroll_generic_fmin" {
-//     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
-//         const Int = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
-//         @expect(@bitCast(Int, generic_fmin(T, @as(T, 0.0), @as(T, -0.0))) == @bitCast(Int, @as(T, -0.0)));
-//     }
-// }
+test "unroll_generic_fmin" {
+    unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
+        const Int = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+        @expect(@bitCast(Int, generic_fmin(T, @as(T, 0.0), @as(T, -0.0))) == @bitCast(Int, @as(T, -0.0)));
+    }
+}
 
 test "fminl" {
     let nan_val = math.nan(c_longdouble);

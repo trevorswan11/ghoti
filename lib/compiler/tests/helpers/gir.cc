@@ -23,7 +23,6 @@ auto program_gir(helpers::sema_test_context& ctx) -> gir::module_t& {
                                        .build_mode     = sema_ctx.build_mode},
                                       ctx.libraries));
     auto& out{*(*ctx.program)->out};
-    if (out.stopped_at) { FAIL("Sema stopped at " << out.stopped_at->what); }
     REQUIRE(out.succeeded());
     return *out.gir;
 }

@@ -745,7 +745,9 @@ auto analyzer::analyze_func(inst_id inst) -> result<operand> {
         declared_ = declaring_;
         return declare_further_literal(inst, member_context_here());
     }
-    return comp_.declare_function(u_, take_declaring(), inst, member_context_here());
+    auto member{member_context_here()};
+    member.on_use = on_use_;
+    return comp_.declare_function(u_, take_declaring(), inst, member);
 }
 
 } // namespace ghoti::sema::analysis

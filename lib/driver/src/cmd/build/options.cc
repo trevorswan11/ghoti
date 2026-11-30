@@ -321,17 +321,6 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
     }
     manager_.print_all_warnings(error_stream_);
 
-    if (out.stopped_at) {
-        const auto& at{*out.stopped_at};
-        const auto  where{at.where ? fmt::format("{}:{}:{}",
-                                                 path_utils::display(at.path),
-                                                 at.where->one_based().line,
-                                                 at.where->one_based().column)
-                                   : path_utils::display(at.path)};
-        return clap::fatal_error(error_stream_,
-                                 fmt::format("Sema doesn't analyze {} yet ({})", at.what, where),
-                                 clap::error::COMPILATION_FAILED);
-    }
     if (!out.succeeded()) {
         // Each diagnostic is its own module's, printed with that module's others
         for (auto& d : out.diagnostics) {

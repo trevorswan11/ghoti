@@ -420,6 +420,14 @@ auto analyzer::testing_name(const unit& owner, decl_id decl) -> stdx::option<std
     return std::string{owner.uir->string(d.name)};
 }
 
+auto analyzer::testing_use_name(const unit& owner, decl_id decl, const operand& value)
+    -> stdx::option<std::string> {
+    if (auto marked{testing_name(owner, decl)}) { return marked; }
+    const auto fn{value.as_opt<function_ref>()};
+    if (!fn || !fn->fn->attributes || !fn->fn->attributes->testing) { return stdx::none; }
+    return std::string{owner.uir->string(owner.uir->decl_at(decl).name)};
+}
+
 auto analyzer::check_testing_use(std::string_view name, bool called, const source& src)
     -> result<void> {
     if (!called) {

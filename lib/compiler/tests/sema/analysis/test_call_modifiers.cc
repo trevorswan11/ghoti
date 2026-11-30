@@ -27,7 +27,6 @@ TEST_CASE("The call modifiers a call can honor are accepted") {
         pub const inlined = fn(): i32 { return @call(.always_inline, add, 1, 2); };
         pub const tail = fn(a: i32, b: i32): i32 { return @call(.always_tail, add, a, b); };
     )")};
-    REQUIRE_FALSE(run->out->stopped_at);
     CHECK(run->out->succeeded());
 }
 
@@ -64,7 +63,6 @@ TEST_CASE("A call modifier its call can't honor is rejected") {
                           .message = "needs the same parameters, result, and calling convention"})};
 
     const auto run{helpers::analyze_source(source)};
-    REQUIRE_FALSE(run->out->stopped_at);
     REQUIRE_FALSE(run->out->succeeded());
     REQUIRE(run->out->diagnostics.size() == 1);
     const auto& diag{run->out->diagnostics[0]};

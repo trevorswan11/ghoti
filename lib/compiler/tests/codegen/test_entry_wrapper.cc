@@ -103,7 +103,6 @@ struct root_error {
     mod::file_loader loader;
     const auto       run{helpers::analyze_files(
         loader, dir.path / "main.gh", {.testing = testing, .entry = true, .check_all = false})};
-    REQUIRE_FALSE(run->out->stopped_at);
 
     std::vector<root_error> found;
     for (const auto& diag : run->out->diagnostics) {
@@ -530,7 +529,6 @@ TEST_CASE("std/start.gh analyzes on its own") {
     mod::file_loader loader;
     const auto       path{UNWRAP(mod::find_start())};
     const auto       run{helpers::analyze_files(loader, path)};
-    REQUIRE_FALSE(run->out->stopped_at);
     CHECK(run->out->succeeded());
     CHECK(UNWRAP(run->modules->try_get_file_module(path))->is_start);
 }
@@ -550,7 +548,6 @@ TEST_CASE("The entry code's @compileError is reported at the program's main") {
 
     mod::file_loader loader;
     const auto       run{helpers::analyze_files(loader, dir.path / "main.gh", {.entry = true})};
-    REQUIRE_FALSE(run->out->stopped_at);
 
     const auto& diags{run->out->diagnostics};
     REQUIRE(diags.size() == 1);

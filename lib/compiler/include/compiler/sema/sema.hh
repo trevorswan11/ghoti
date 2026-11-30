@@ -1,7 +1,6 @@
 #pragma once
 
 #include <atomic>
-#include <filesystem>
 #include <string>
 
 #include <ankerl/unordered_dense.h>
@@ -37,18 +36,10 @@ struct analyze_options {
     stdx::option<const std::atomic<bool>&> cancel{};
 };
 
-// A construct Sema doesn't analyze yet, which stops the analysis
-struct unsupported {
-    std::string                   what;
-    std::filesystem::path         path;
-    stdx::option<source_location> where;
-};
-
-// One of: the program's GIR, the diagnostics that stopped it, or the first unsupported construct
+// Either the program's GIR or the diagnostics that stopped it
 struct outcome {
     stdx::option<gir::module_t> gir;
     sema::diagnostics           diagnostics;
-    stdx::option<unsupported>   stopped_at;
     // Warnings, which leave the program's GIR in place
     sema::diagnostics warnings{};
     // The comptime value of each root-module declaration that resolved to one, by name

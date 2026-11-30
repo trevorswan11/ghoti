@@ -329,7 +329,6 @@ auto analyzer::analyze_test(gsl::span<const inst_id> body) -> result<void> {
     const auto saved{comp_.limits()};
     const auto restore{gsl::finally([&] { comp_.limits() = saved; })};
     const auto out{analyze_body(body)};
-    if (!out && out.error() == stop::UNSUPPORTED) { return stdx::err{stop::UNSUPPORTED}; }
     if (terminated()) { return {}; }
 
     // A test that reaches its end passes

@@ -114,7 +114,6 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
             const auto& d{m.decl_at(member)};
             if (d.kind != decl_kind::VALUE || is_deferred_error(u, d)) { continue; }
             DISCARD(analyze_impl_decl(*impl, member, *d.node));
-            if (stopped_at_) { return; }
         }
 
         // The interface's defaults the impl doesn't write are its members too
@@ -126,7 +125,6 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
             })};
             if (written) { continue; }
             DISCARD(default_method(*impl, method.name));
-            if (stopped_at_) { return; }
         }
     }
 }
@@ -319,6 +317,7 @@ auto compilation::impl_context(impl_instance& applied) -> member_context {
         .self_type     = *applied.target,
         .symbol_prefix = applied.prefix,
         .scope         = nominal_of(*applied.target),
+        .on_use        = !applied.params.empty(),
     };
 }
 

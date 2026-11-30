@@ -305,7 +305,7 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
 
     // A statement `if` whose condition folds through immutable bindings takes one arm
     if (!known && yields_nothing(then_body) && yields_nothing(else_body)) {
-        known = TRY(folded_condition(cond_ref, cond_src.value_or(src)));
+        known = folded_condition(cond_ref, cond_src.value_or(src));
         if (known) { c = constant(comp_.constants().intern(*known, type_of(cond)), type_of(cond)); }
     }
 
@@ -756,25 +756,23 @@ auto analyzer::yields_nothing(gsl::span<const inst_id> body) const -> bool {
     return as_well_known(mod().data_of(body.back()).un.operand) == well_known::void_value;
 }
 
-auto analyzer::folded_condition(ref cond, const source& src) -> result<stdx::option<bool>> {
+auto analyzer::folded_condition(ref cond, const source& src) -> stdx::option<bool> {
     // Only immutable bindings fold, never a call
     if (reaches_call(cond)) { return stdx::option<bool>{}; }
-    const auto index{TRY(speculated_value(cond, src))};
+    const auto index{speculated_value(cond, src)};
     if (!index) { return stdx::option<bool>{}; }
     return comp_.constants().value_at(*index).data.as_opt<bool>().transform(
         [](bool b) { return b; });
 }
 
-auto analyzer::speculated_value(ref r, const source& src) -> result<stdx::option<ip::index>> {
+auto analyzer::speculated_value(ref r, const source& src) -> stdx::option<ip::index> {
     // A failure only means the value stays at runtime, so nothing it records is kept
     const auto before{comp_.speculate()};
     const auto folded{[&] {
         const auto scope{comptime_scope()};
         return reevaluate(r, src);
     }()};
-    const bool unsupported{!folded && folded.error() == stop::UNSUPPORTED};
-    comp_.abandon(before, unsupported);
-    if (unsupported) { return stdx::err{stop::UNSUPPORTED}; }
+    comp_.abandon(before);
     if (!folded) { return stdx::option<ip::index>{}; }
     const auto index{comptime_value(*folded)};
     if (!index || comp_.constants().is_type(*index)) { return stdx::option<ip::index>{}; }

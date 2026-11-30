@@ -16,9 +16,8 @@ namespace {
 
 // The codes of what Sema reported, none when it accepted the program or stopped early
 [[nodiscard]] auto reported_codes(std::string_view source) -> std::vector<sema::error> {
-    const auto  run{helpers::analyze_source(source)};
-    const auto& out{*run->out};
-    REQUIRE_FALSE(out.stopped_at);
+    const auto               run{helpers::analyze_source(source)};
+    const auto&              out{*run->out};
     std::vector<sema::error> codes;
     for (const auto& d : out.diagnostics) { codes.emplace_back(d.get_error()); }
     return codes;

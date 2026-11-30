@@ -109,7 +109,6 @@ auto check_program(mod::source_loader&          loader,
                    library_list                 libraries) -> build_check {
     const auto  run{analyze_files(loader, root, settings, libraries)};
     const auto& out{*run->out};
-    if (out.stopped_at) { return {.detail = fmt::format("stopped at {}", out.stopped_at->what)}; }
     if (!out.succeeded()) { return {.detail = fmt::format("{}", out.diagnostics)}; }
     return {.built = true};
 }
@@ -151,7 +150,6 @@ auto diagnostics_of(mod::module_manager&         modules,
 
     auto analyzed{sema::analyze(
         ctx, {.root = root->get(), .modules = lowered}, {.check_all = settings.check_all})};
-    if (analyzed.stopped_at) { FAIL("Sema stopped at " << analyzed.stopped_at->what); }
     out.errors   = std::move(analyzed.diagnostics);
     out.warnings = std::move(analyzed.warnings);
     return out;
@@ -160,7 +158,6 @@ auto diagnostics_of(mod::module_manager&         modules,
 auto analyzed_gir(std::string_view source) -> std::string {
     const auto  run{analyze_source(source)};
     const auto& out{*run->out};
-    if (out.stopped_at) { FAIL("Sema stopped at " << out.stopped_at->what); }
     if (!out.succeeded()) { FAIL("Sema reported:\n" << fmt::format("{}", out.diagnostics)); }
     std::ostringstream text;
     gir::dumper        dumper{text};

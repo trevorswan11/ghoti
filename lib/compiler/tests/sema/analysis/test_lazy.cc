@@ -64,11 +64,9 @@ TEST_CASE("A lazy build skips the errors of declarations nothing reaches") {
     )"})};
 
     const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
-    REQUIRE_FALSE(lazy->out->stopped_at);
     CHECK(lazy->out->succeeded());
 
     const auto eager{helpers::analyze_source(source, CHECK_ALL_EXECUTABLE)};
-    REQUIRE_FALSE(eager->out->stopped_at);
     CHECK_FALSE(eager->out->succeeded());
 }
 
@@ -92,7 +90,6 @@ TEST_CASE("A lazy build reports the errors of what its roots reach") {
         pub const main = fn(): i32 { return 0; };
     )"})};
     const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
-    REQUIRE_FALSE(lazy->out->stopped_at);
     CHECK_FALSE(lazy->out->succeeded());
 }
 
@@ -115,7 +112,6 @@ TEST_CASE("A lazy test build roots its tests") {
         test "twice" { @expect(twice(2) == 4); }
     )",
                                                LAZY_TESTS)};
-    REQUIRE_FALSE(passing->out->stopped_at);
     CHECK(passing->out->succeeded());
     CHECK(has_function(*passing, "twice"));
 
@@ -124,7 +120,6 @@ TEST_CASE("A lazy test build roots its tests") {
         test "broken" { @expect(broken() == 1); }
     )",
                                                LAZY_TESTS)};
-    REQUIRE_FALSE(failing->out->stopped_at);
     CHECK_FALSE(failing->out->succeeded());
 }
 

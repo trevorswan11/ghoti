@@ -1,15 +1,9 @@
 import std;
 
-// TODO(tcs) #457: Alias these like normal
 import "allocator_test_suite.gh" as allocator_test_suite;
 
-@[testing] pub const test_allocator = fn(allocator: std.mem.Allocator): void {
-    allocator_test_suite.test_allocator(allocator);
-};
-
-@[testing] pub const test_allocator_errors = fn(allocator: std.mem.Allocator): void {
-    allocator_test_suite.test_allocator_errors(allocator);
-};
+pub const test_allocator = allocator_test_suite.test_allocator;
+pub const test_allocator_errors = allocator_test_suite.test_allocator_errors;
 
 import "fixed_buffer_allocator.gh" as fixed_buffer_alloc;
 

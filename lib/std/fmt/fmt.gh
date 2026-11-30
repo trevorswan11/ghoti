@@ -129,11 +129,6 @@ pub const format_value = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Resul
         .reference => if (has_kind(spec_, .p)) format_address(w, @intFromPtr(^*value), spec_)
             else format_value(w, *value, spec_),
         .pointer => format_address(w, @intFromPtr(value), spec_),
-        .union => match comptime (union_shape(T)) {
-            .option => format_option(w, value, spec_),
-            .result => format_result(w, value, spec_),
-            .other => @compileError("fmt: no formatter for " ++ @typeName(T)),
-        },
         _ => @compileError("fmt: no formatter for " ++ @typeName(T)),
     };
 };
@@ -146,65 +141,25 @@ const has_kind = fn(spec_: Spec, kind: spec.Kind): bool {
     };
 };
 
-const UnionShape = enum { option, result, other };
-
-/// Whether a union is an `Option` (`some`/`none`) or a `Result` (`ok`/`err`), by its tags
-const union_shape = fn(comptime T: type): UnionShape {
-    const fields = @typeInfo(T).union.fields;
-    if comptime (fields.len != 2) return .other;
-    if comptime (std.mem.eql(u8, fields[0].name, "some") and
-        std.mem.eql(u8, fields[1].name, "none")) {
-        return .option;
-    }
-    if comptime (std.mem.eql(u8, fields[0].name, "ok") and std.mem.eql(u8, fields[1].name, "err")) {
-        return .result;
-    }
-    return .other;
-};
-
-/// Formats `.some` as `some(value)` and `.none` as `none`
-const format_option = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
-    return match (value) {
-        .some => |inner| format_wrapped(w, "some(", inner, spec_),
-        .none => format_str(w, "none", spec_),
+// Formats `.some` as `some(value)` and `.none` as `none`
+impl(T: type) Format for std.Option(T) {
+    const format = fn(&self, spec_: Spec, w: &mut dyn Writer): Result(void, Error) {
+        return match (self) {
+            .some => |inner| format_wrapped(w, "some(", inner, spec_),
+            .none => format_str(w, "none", spec_),
+        };
     };
-};
+}
 
-// TODO(tcs): crashes the compiler or runner? :(
-// impl(T: type) Format for std.Option(T) {
-//     const format = fn(
-//         &self,
-//         spec_: Spec,
-//         w: &mut dyn Writer,
-//     ): Result(void, Error) {
-//         return match (self) {
-//             .some => |inner| format_wrapped(w, "some(", inner, spec_),
-//             .none => format_str(w, "none", spec_),
-//         };
-//     };
-// }
-
-/// Formats `.ok` as `ok(value)` and `.err` as `err(error)`
-const format_result = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
-    return match (value) {
-        .ok => |inner| format_wrapped(w, "ok(", inner, spec_),
-        .err => |e| format_wrapped(w, "err(", e, spec_),
+// Formats `.ok` as `ok(value)` and `.err` as `err(error)`
+impl(T: type, E: type) Format for Result(T, E) {
+    const format = fn(&self, spec_: Spec, w: &mut dyn Writer): Result(void, Error) {
+        return match (self) {
+            .ok => |inner| format_wrapped(w, "ok(", inner, spec_),
+            .err => |e| format_wrapped(w, "err(", e, spec_),
+        };
     };
-};
-
-// TODO(tcs): crashes the compiler or runner? :(
-// impl(T: type, E: type) Format for Result(T, E) {
-//     const format = fn(
-//         &self,
-//         spec_: Spec,
-//         w: &mut dyn Writer,
-//     ): Result(void, Error) {
-//         return match (self) {
-//             .ok => |inner| format_wrapped(w, "ok(", inner, spec_),
-//             .err => |e| format_wrapped(w, "err(", e, spec_),
-//         };
-//     };
-// }
+}
 
 const format_wrapped = fn(
     w: &mut dyn Writer,

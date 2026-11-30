@@ -65,7 +65,6 @@ using sema::error;
 // The `@[testing]` errors a test build of `source` reports
 [[nodiscard]] auto testing_errors(std::string_view source) -> std::vector<error> {
     const helpers::analysis_run run{source, {.testing = true}};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     return run.codes();
 }
 
@@ -88,6 +87,23 @@ TEST_CASE("A `@[testing]` function is called directly, by a test or another one"
     CHECK(errors(R"(test { let f = helper; f(); })") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
     CHECK(errors(R"(test { let c = fn(): void { helper(); }; c(); })") ==
+          std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
+TEST_CASE("A `const` naming a `@[testing]` function aliases it, keeping its restriction") {
+    constexpr std::string_view HELPER{R"(
+        @[testing] const helper = fn(): void { @expect(true); };
+        pub const alias = helper;
+    )"};
+    const auto                 errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(test { alias(); })").empty());
+    CHECK(errors(R"(
+        const plain = fn(): void { alias(); };
+        test { plain(); }
+    )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(test { let f = alias; f(); })") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(const kept: [1]fn(): void = .{ helper }; test {})") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 

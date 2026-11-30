@@ -125,8 +125,7 @@ auto compilation::note_store(const comptime_place& p) -> void {
 
 compilation::speculation::speculation(compilation& comp) noexcept
     : diagnostics{comp.diagnostics_.size()}, memo{comp.memo_.size()},
-      stopped{comp.stopped_at_.has_value()}, runtime_site{comp.runtime_site_.has_value()},
-      owner{comp} {
+      runtime_site{comp.runtime_site_.has_value()}, owner{comp} {
     ++comp.speculating_;
 }
 
@@ -150,7 +149,7 @@ auto compilation::drop_value_errors(usize from) -> bool {
     return dropped;
 }
 
-auto compilation::abandon(const speculation& s, bool keep_unsupported) -> void {
+auto compilation::abandon(const speculation& s) -> void {
     DISCARD(diagnostics_.split_off(s.diagnostics));
 
     // A call that failed here lost its error with the diagnostics, so its next use runs it again
@@ -159,7 +158,6 @@ auto compilation::abandon(const speculation& s, bool keep_unsupported) -> void {
         if (!memo_.values()[i].second) { failed.emplace_back(memo_.values()[i].first); }
     }
     for (const auto& key : failed) { memo_.erase(key); }
-    if (!s.stopped && !keep_unsupported) { stopped_at_.reset(); }
     if (!s.runtime_site) { runtime_site_.reset(); }
 }
 

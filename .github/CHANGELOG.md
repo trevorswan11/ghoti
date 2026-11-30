@@ -1081,6 +1081,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `builtin.SourceLocation` has a `function` field naming the function it's in, as `module.Type.name`, so the panic, assert and test handlers report where a check failed without the message spelling it (#506)
     - std's handlers print `function (file:line:column): message`, and its assertion messages drop their hand-written `"os.shrink: "` prefixes
     - `@src()` fills it in too, and leaves it empty outside a function
+- A `const` that names a `@[testing]` function, as in `pub const test_allocator = suite.test_allocator;`, is an alias of it, and calls through the alias are held to the same rule (#457)
 
 ## Tooling
 - `ghoti analyze <file>` checks a program through semantic analysis without generating code, and writes the `--emit-gir` / `--emit-uir` dumps if asked

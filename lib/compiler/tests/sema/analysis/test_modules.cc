@@ -31,7 +31,6 @@ using file = std::pair<std::string, std::string>;
     for (const auto& [path, text] : files) { loader.add(path, text); }
     const auto  run{helpers::analyze_files(loader, files.begin()->first)};
     const auto& out{*run->out};
-    if (out.stopped_at) { FAIL("Sema stopped at " << out.stopped_at->what); }
     REQUIRE(out.succeeded());
     std::ostringstream text;
     gir::dumper{text}.dump(*out.gir);
@@ -143,7 +142,6 @@ TEST_CASE("A private declaration of another module is reported where it is used"
     )");
     loader.add("lib.gh", "const hidden: i32 = 1;");
     const auto run{helpers::analyze_files(loader, "main.gh")};
-    REQUIRE_FALSE(run->out->stopped_at);
     REQUIRE(run->out->diagnostics.size() == 1);
     for (const auto& d : run->out->diagnostics) {
         CHECK(d.get_message() == "Symbol 'hidden' is private to module 'lib'");

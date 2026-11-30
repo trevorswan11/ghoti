@@ -455,7 +455,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
         return found->second;
     }()};
     if (known_length && hi_ref) {
-        const auto known{TRY(speculated_value(*hi_ref, src))};
+        const auto known{speculated_value(*hi_ref, src)};
         const auto end{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
         const auto small{end ? end->to_u128() : stdx::none};
         if (small && *small + (inclusive ? 1U : 0U) > *known_length) {

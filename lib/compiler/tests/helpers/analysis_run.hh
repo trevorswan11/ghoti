@@ -110,7 +110,6 @@ class analysis_run {
 
 [[nodiscard]] inline auto analyze_accepted(std::string_view source) -> analysis_run {
     analysis_run run{source};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     if (!run.out().succeeded()) {
         FAIL("Sema reported:\n" << fmt::format("{}", run.out().diagnostics));
     }
@@ -119,7 +118,6 @@ class analysis_run {
 
 [[nodiscard]] inline auto analyze_rejected(std::string_view source) -> analysis_run {
     analysis_run run{source};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     REQUIRE_FALSE(run.out().diagnostics.empty());
     return run;
 }
