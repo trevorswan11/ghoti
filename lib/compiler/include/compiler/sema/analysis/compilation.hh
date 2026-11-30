@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <magic_enum/magic_enum.hpp>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -446,6 +447,15 @@ class compilation {
     [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
     // Every report made, a repeat of an earlier one included
     [[nodiscard]] auto report_count() const noexcept -> usize { return reports_; }
+    // Every `@compileError` reached, which stops the function that reached it
+    [[nodiscard]] auto compile_errors_reached() const noexcept -> usize {
+        return compile_errors_reached_;
+    }
+    // The runtime bodies being analyzed, innermost last, whose instances' uses errors point to
+    [[nodiscard]] auto enter_body(const instance& fn) {
+        bodies_.emplace_back(&fn);
+        return gsl::finally([this] { bodies_.pop_back(); });
+    }
     auto               drop_value_errors(usize from) -> bool;
     // Drops the diagnostics and runtime need recorded since `s`
     auto abandon(const speculation& s) -> void;
@@ -639,6 +649,8 @@ class compilation {
     // Each type whose impls were checked
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
     usize                                                          reports_{0};
+    usize                                                          compile_errors_reached_{0};
+    std::vector<gsl::not_null<const instance*>>                    bodies_;
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
 };

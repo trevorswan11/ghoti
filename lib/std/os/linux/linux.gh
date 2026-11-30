@@ -276,7 +276,7 @@ const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the 
         };
     };
 } else {
-    @compileError("std.os: unsupported Linux architecture (only x86_64 and aarch64)");
+    @compileError("unsupported Linux architecture (only x86_64 and aarch64)");
 }
 
 /// A raw return in `-4095..=-1` is `-errno`; every other value is success.

@@ -505,6 +505,15 @@ auto analyzer::builtin_set_runtime_safety(gsl::span<const ref> args, const sourc
 
 auto analyzer::builtin_compile_error(gsl::span<const ref> args, const source& src)
     -> result<operand> {
+    // Inside a function the message names it, as `@expect` does, though the entry code's errors
+    // point at `main` instead
+    const auto reached{[&](std::string message) {
+        if (fn_ && !u_.source->is_start) {
+            message = fmt::format("{}: {}", comp_.qualified_name(*fn_), message);
+        }
+        return comp_.report(u_, src, sema::error::COMPILE_ERROR_REACHED, std::move(message));
+    }};
+
     // A message built from compile-time strings is folded to its text
     if (!args.empty() && !string_literal(mod(), args, 0)) {
         const auto message{[&] {
@@ -520,11 +529,10 @@ auto analyzer::builtin_compile_error(gsl::span<const ref> args, const source& sr
                                 "'@compileError' needs a message known at compile time");
         }
 
-        return comp_.report(u_, src, sema::error::COMPILE_ERROR_REACHED, *text);
+        return reached(std::string{*text});
     }
 
-    return comp_.report(
-        u_, src, sema::error::COMPILE_ERROR_REACHED, compile_error_message(mod(), args));
+    return reached(compile_error_message(mod(), args));
 }
 
 auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)

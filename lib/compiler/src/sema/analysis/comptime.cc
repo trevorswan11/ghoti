@@ -91,7 +91,6 @@ auto compilation::call_comptime(const unit&            caller,
     calls_.emplace_back<comptime_frame>({
         .caller     = &caller,
         .call_src   = src,
-        .callee     = fn.symbol,
         .key        = &key,
         .alloc_base = alloc_count(),
     });
@@ -217,17 +216,29 @@ auto compilation::report_runtime_need(const unit&                 u,
 }
 
 auto compilation::add_call_notes(sema::diagnostic& d) const -> void {
-    usize written{0};
+    // The compile-time calls come first, innermost first, then the calls that made the instances
+    std::vector<std::pair<std::string, located_span>> notes;
     for (const auto& frame : calls_ | std::views::reverse) {
-        if (written == MAX_CALL_NOTES) {
-            d.with_note(fmt::format("... {} more", calls_.size() - MAX_CALL_NOTES));
+        notes.emplace_back(
+            fmt::format("in the compile-time call to '{}'", qualified_name(*frame.key->fn)),
+            located_span{frame.caller->source->path, span_of(*frame.caller, frame.call_src)});
+    }
+
+    auto body{bodies_.empty() ? stdx::option<const instance&>{} : *bodies_.back()};
+    for (usize hops{0}; body && body->made_at && hops <= MAX_CALL_NOTES; ++hops) {
+        const auto& use{*body->made_at};
+        notes.emplace_back(
+            fmt::format("in the instance of '{}' called here", qualified_name(*body)),
+            located_span{use.u->source->path, span_of(*use.u, use.src)});
+        body = use.by;
+    }
+
+    for (usize i{0}; i < notes.size(); ++i) {
+        if (i == MAX_CALL_NOTES) {
+            d.with_note(fmt::format("... {} more", notes.size() - MAX_CALL_NOTES));
             return;
         }
-
-        d.with_note(
-            fmt::format("in the compile-time call to '{}'", frame.callee),
-            located_span{frame.caller->source->path, span_of(*frame.caller, frame.call_src)});
-        ++written;
+        d.with_note(std::move(notes[i].first), std::move(notes[i].second));
     }
 }
 

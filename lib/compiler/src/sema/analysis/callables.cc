@@ -1016,6 +1016,7 @@ auto analyzer::instance_for_signature(generic_fn&                  g,
 
     auto  binding{TRY(bind_generic(g, args, src))};
     auto& target_fn{*TRY(comp_.instance_for(g, std::move(binding)))};
+    note_made_at(target_fn, src);
     TRY(comp_.infer_return(target_fn, u_, src));
     return &target_fn;
 }

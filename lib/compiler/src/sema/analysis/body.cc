@@ -130,6 +130,7 @@ auto analyzer::analyze_function() -> result<void> {
     PROFILE_FUNCTION();
     ASSERT(fn_ && gir_fn_, "a function analysis has a function");
     builder_.set_insert_point(*gir_fn_, gir_fn_->add_segment());
+    const auto leave{comp_.enter_body(*fn_)};
 
     record_reader rec{record(fn_->func)};
     const auto    params{params_of(mod(), rec.body_field())};
@@ -323,11 +324,15 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
                 rest, [&](inst_id after) { return mod().tag_of(after) == tag::yield; });
         }
 
+        const auto reached{comp_.compile_errors_reached()};
         auto value{tested_calls_.contains(inst) ? tested_call(inst) : analyze_inst(inst)};
         if (!value) {
             failed_.insert(inst);
-            // A failed instruction poisons only what uses it so later root causes still report
-            if (is_comptime()) { return stdx::err{value.error()}; }
+            // A failed instruction poisons only what uses it so later root causes still report,
+            // though a `@compileError` stops the function that reached it, as in Zig
+            if (is_comptime() || comp_.compile_errors_reached() != reached) {
+                return stdx::err{value.error()};
+            }
 
             continue;
         }
