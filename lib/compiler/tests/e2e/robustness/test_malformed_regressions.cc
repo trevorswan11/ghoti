@@ -261,7 +261,7 @@ TEST_CASE("A module-level initializer must match its array annotation") {
         const P: [0]u8 = "ABC";
         pub const main = fn(): i32 { return 0; };
     )");
-    // A string's bytes fill a plain array of its length, as in Zig
+    // A string's bytes fill a plain array of its length
     CHECK(helpers::compile_and_run(R"(
         const P: [3]u8 = "ABC";
         pub const main = fn(): i32 { return @as(i32, P[2]); };
