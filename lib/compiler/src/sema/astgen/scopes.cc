@@ -59,21 +59,21 @@ auto generator::declare(std::string_view name, source_location at, binding b, bo
     -> bool {
     auto& current{*scopes_.back()};
     if (const auto found{current.index.find(name)}; found != current.index.end()) {
-        report(at,
-               sema::error::IDENTIFIER_REDECLARATION,
-               "Redeclaration of symbol '{}'; previous declaration here: {}",
-               name,
-               current.bindings[found->second].at);
+        report_redeclared(at,
+                          sema::error::IDENTIFIER_REDECLARATION,
+                          fmt::format("Redeclaration of symbol '{}'", name),
+                          name,
+                          current.bindings[found->second].at);
         return false;
     }
     // A shadowing name is still bound, so its uses don't each report a second error
     bool ok{true};
     if (const auto previous{may_shadow ? stdx::none : shadowed(name)}) {
-        report(at,
-               sema::error::SHADOWING_DECLARATION,
-               "Attempt to shadow identifier '{}'; previous declaration here: {}",
-               name,
-               *previous);
+        report_redeclared(at,
+                          sema::error::SHADOWING_DECLARATION,
+                          fmt::format("Attempt to shadow identifier '{}'", name),
+                          name,
+                          *previous);
         ok = false;
     } else if (!may_shadow && name == PRELUDE_MODULE) {
         report(at,
@@ -95,21 +95,21 @@ auto generator::declare(std::string_view name, source_location at, binding b, bo
 auto generator::declare_member(std::string_view name, source_location at, binding b) -> bool {
     auto& current{*scopes_.back()};
     if (const auto found{current.index.find(name)}; found != current.index.end()) {
-        report(at,
-               sema::error::IDENTIFIER_REDECLARATION,
-               "Redeclaration of symbol '{}'; previous declaration here: {}",
-               name,
-               current.bindings[found->second].at);
+        report_redeclared(at,
+                          sema::error::IDENTIFIER_REDECLARATION,
+                          fmt::format("Redeclaration of symbol '{}'", name),
+                          name,
+                          current.bindings[found->second].at);
         return false;
     }
     // A member may share an outer name, but not its own type's: `S.S` would be ambiguous
     if (current.is_aggregate && !current.type_name.empty() && name == current.type_name) {
         if (const auto previous{shadowed(name)}) {
-            report(at,
-                   sema::error::SHADOWING_DECLARATION,
-                   "Attempt to shadow identifier '{}'; previous declaration here: {}",
-                   name,
-                   *previous);
+            report_redeclared(at,
+                              sema::error::SHADOWING_DECLARATION,
+                              fmt::format("Attempt to shadow identifier '{}'", name),
+                              name,
+                              *previous);
             return false;
         }
     }

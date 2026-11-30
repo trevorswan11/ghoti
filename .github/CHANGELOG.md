@@ -1071,10 +1071,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Also an `auto` return of an untyped `.{ ... }` or `.name`, and `break` or `continue` out of a `comptime` block into a runtime loop
     - Also a cast around a one-argument `@as`, which gives it no type to take, and a `^.{ .x = ... }` slice literal with field names
     - Also a module-level declaration of an untyped `.{ ... }` used where it needs a type
-    - Also two modules exporting one symbol (`DUPLICATE_SYMBOL`), a `@bitCast` of a pointer, a `bool` or an enum, a parameter of a compile-time-only type named through an alias, a module-level `let` of an untyped value, a `comptime` pack, an `impl` bound that names no interface, and a parameterized impl whose target isn't a constructor called with its parameters
-    - Also a variant pattern on a type that isn't a tagged union, a match guard or pattern that returns, `-v` of an unsigned vector, an inferred cast compared with an untyped value, an enum value past 64 bits, `@This()` in an interface or impl outside a method, and a target the `builtin` enums don't list
+    - Also two modules exporting one symbol (`DUPLICATE_SYMBOL`), a `@bitCast` of a pointer, a `bool` or an enum, a parameter of a compile-time-only type named through an alias, a module-level `let` of an untyped value, an `impl` bound that names no interface, and a parameterized impl whose target isn't a constructor called with its parameters
+    - Also a variant pattern on a type that isn't a tagged union, a match guard or pattern that returns, `-v` of an unsigned vector, an inferred cast compared with an untyped value, `@This()` in an interface outside a method, and a target the `builtin` enums don't list
     - Every remaining stop is now handled, an error, or an internal assert, so a correct program no longer stops with "Sema doesn't analyze ... yet"
 - An untyped `.{ ... }` passed to an `auto` parameter says it has no type to take, instead of comparing two `undefined` types
+- An error that points somewhere else prints that place as a `note:` of its own, with a `--> file:line:col` line and the source line underlined, and the LSP sends it as `relatedInformation` (#539)
+    - A redeclaration, a shadowing name and a duplicate test name note the earlier declaration, instead of naming its position in the message
+    - `DUPLICATE_IMPL`, `DUPLICATE_MEMBER`, `DUPLICATE_SYMBOL` and a symbol exported twice note the other impl, member, declaration or export
 
 ## Testing
 - `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)

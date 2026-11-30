@@ -51,7 +51,7 @@ struct function_export {
     std::string              name;
     bool                     weak{false};
     ast::symbol_visibility   visibility{ast::symbol_visibility::DEFAULT};
-    source_location          site;
+    located_span             site;
     // Exported by the program's entry code, whose C `main` stands in for the program's
     bool from_start{false};
 };
@@ -334,6 +334,11 @@ class compilation {
 
     [[nodiscard]] auto location_of(const unit& u, const source& src) const -> source_location;
     [[nodiscard]] auto span_of(const unit& u, const source& src) const -> source_span;
+    // A note under `src` in `u`, as one pointing at an earlier declaration
+    [[nodiscard]] auto located_note(const unit& u, const source& src, std::string text) const
+        -> diagnostic_note {
+        return {.text = std::move(text), .at = located_span{u.source->path, span_of(u, src)}};
+    }
 
     // The GIR symbol of a module-level declaration, a function's or a global's
     [[nodiscard]] auto symbol_for(const unit& u, decl_id decl, const source& src, bool function)

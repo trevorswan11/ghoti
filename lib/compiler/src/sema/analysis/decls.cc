@@ -241,10 +241,15 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     // Only a name an outside contract fixes can meet another declaration's
     const auto [it, fresh]{symbols_.try_emplace(symbol, u.index, decl)};
     if (!fresh && it->second != std::pair{u.index, decl}) {
+        const auto& owner{*units_[it->second.first]};
+        const auto  node{owner.uir->decl_at(it->second.second).node};
         return report(u,
                       src,
                       sema::error::DUPLICATE_SYMBOL,
-                      fmt::format("Another declaration already defines the symbol '{}'", symbol));
+                      fmt::format("Another declaration already defines the symbol '{}'", symbol),
+                      node ? stdx::option<diagnostic_note>{located_note(
+                                 owner, source{*node}, "the other declaration is here")}
+                           : stdx::none);
     }
 
     return symbol;

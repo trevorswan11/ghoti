@@ -129,7 +129,7 @@ TEST_CASE("Loop resolution") {
 TEST_CASE("Duplicate test name") {
     helpers::expect_diagnostics(
         R"(test "TEST ME" { let mut a: i32 = undefined; } test "TEST ME" { let mut a: i32 = undefined; })",
-        sema::diagnostic{"Duplicate test block named 'TEST ME'; previous declaration here: 1:1",
+        sema::diagnostic{"Duplicate test block named 'TEST ME'",
                          sema::error::DUPLICATE_TEST_NAME,
                          std::pair{0UZ, 47UZ}});
 }
@@ -146,17 +146,15 @@ TEST_CASE("Illegal initializer targets") {
 }
 
 TEST_CASE("Duplicate top-level symbols resolve without crashing") {
-    helpers::expect_diagnostics(
-        "pub const x = 5; pub const x = 6;",
-        sema::diagnostic{"Redeclaration of symbol 'x'; previous declaration here: 1:11",
-                         sema::error::IDENTIFIER_REDECLARATION,
-                         std::pair{0UZ, 27UZ}});
+    helpers::expect_diagnostics("pub const x = 5; pub const x = 6;",
+                                sema::diagnostic{"Redeclaration of symbol 'x'",
+                                                 sema::error::IDENTIFIER_REDECLARATION,
+                                                 std::pair{0UZ, 27UZ}});
 
-    helpers::expect_diagnostics(
-        "const X = i32; const X = i64;",
-        sema::diagnostic{"Redeclaration of symbol 'X'; previous declaration here: 1:7",
-                         sema::error::IDENTIFIER_REDECLARATION,
-                         std::pair{0UZ, 21UZ}});
+    helpers::expect_diagnostics("const X = i32; const X = i64;",
+                                sema::diagnostic{"Redeclaration of symbol 'X'",
+                                                 sema::error::IDENTIFIER_REDECLARATION,
+                                                 std::pair{0UZ, 21UZ}});
 }
 
 TEST_CASE("Dereferenced assignment using non-pointer fails") {

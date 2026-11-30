@@ -411,11 +411,11 @@ auto generator::lower_test(decl_id id, const ast::test_stmt& test) -> void {
         const auto at{test.description ? location_of(*test.description) : location_of(node)};
         const auto [seen, fresh]{test_names_.try_emplace(std::move(*name), location_of(node))};
         if (!fresh) {
-            report(at,
-                   sema::error::DUPLICATE_TEST_NAME,
-                   "Duplicate test block named '{}'; previous declaration here: {}",
-                   seen->first,
-                   seen->second);
+            report_redeclared(at,
+                              sema::error::DUPLICATE_TEST_NAME,
+                              fmt::format("Duplicate test block named '{}'", seen->first),
+                              "test",
+                              seen->second);
         }
     }
 

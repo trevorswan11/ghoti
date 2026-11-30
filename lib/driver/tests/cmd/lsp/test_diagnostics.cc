@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -188,6 +189,30 @@ TEST_CASE("to_lsp_diagnostics sorts and carries labels and notes") {
               .ends_with("test_diagnostics_related_other.gh"));
     CHECK(related.at(1).at("location").at("range").at("end").at("character") == 4);
     CHECK(related.at(2).at("message") == "located context");
+}
+
+TEST_CASE("A redeclaration sends its earlier declaration as related information") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_diagnostics_redeclared.gh"};
+    CHECK(loader.add(path, "const a = 1;\nconst a = 2;\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    const auto found{std::ranges::find_if(diagnostics, [](const nlohmann::json& d) {
+        return d.at("code") == "IDENTIFIER_REDECLARATION";
+    })};
+    REQUIRE(found != diagnostics.end());
+
+    const auto& diag{*found};
+    CHECK(diag.at("message") == "Redeclaration of symbol 'a'");
+    CHECK(diag.at("range").at("start").at("line") == 1);
+    const auto& related{diag.at("relatedInformation")};
+    REQUIRE(related.size() == 1);
+    CHECK(related.at(0).at("message") == "previous declaration is here");
+    CHECK(related.at(0).at("location").at("range").at("start").at("line") == 0);
+    CHECK(related.at(0).at("location").at("range").at("start").at("character") == 6);
+    CHECK(related.at(0).at("location").at("range").at("end").at("character") == 7);
 }
 
 } // namespace ghoti::tests

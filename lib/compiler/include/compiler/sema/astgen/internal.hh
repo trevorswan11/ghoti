@@ -439,6 +439,17 @@ class generator {
         -> void {
         diags_.emplace_back(fmt::format(spec, std::forward<Args>(args)...), code, at);
     }
+    // Reports `name` declared again at `at`, with a note under its earlier declaration
+    auto report_redeclared(source_location  at,
+                           sema::error      code,
+                           std::string      message,
+                           std::string_view name,
+                           source_location  previous) -> void {
+        const source_span earlier{previous, {previous.line, previous.column + name.size()}};
+        sema::diagnostic  d{std::move(message), code, at};
+        d.with_note("previous declaration is here", located_span{mod_.path, earlier});
+        diags_.emplace_back(std::move(d));
+    }
     [[nodiscard]] auto location_of(ast::node_id id) const -> source_location {
         return ast_.location_of(id);
     }

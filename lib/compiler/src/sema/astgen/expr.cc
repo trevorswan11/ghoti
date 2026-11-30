@@ -1081,11 +1081,11 @@ auto generator::lower_node(ast::node_id id, const ast::label_expr& node) -> ref 
         const auto pending{std::ranges::find(
             initializing_, *label, [](const auto& entry) { return entry.first; })};
         if (pending != initializing_.end()) {
-            report(location_of(id),
-                   sema::error::SHADOWING_DECLARATION,
-                   "Attempt to shadow identifier '{}'; previous declaration here: {}",
-                   *label,
-                   pending->second);
+            report_redeclared(location_of(id),
+                              sema::error::SHADOWING_DECLARATION,
+                              fmt::format("Attempt to shadow identifier '{}'", *label),
+                              *label,
+                              pending->second);
         }
         DISCARD(declare(*label, location_of(id), {.kind = binding_kind::LABEL}));
     }
