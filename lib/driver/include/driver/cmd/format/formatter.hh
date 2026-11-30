@@ -19,8 +19,7 @@ namespace ghoti::cmd {
 
 namespace format {
 
-// Where the formatted text stops meaning what `original` does: its parse error, or the first line
-// of the syntax tree dumps that differs
+// Where the formatted text stops meaning what `original` does
 [[nodiscard]] auto describe_ast_difference(const ast::AST& original, std::string_view formatted)
     -> std::string;
 
