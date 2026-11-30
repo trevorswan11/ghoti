@@ -1,5 +1,8 @@
-//! The base std and compiler_rt build on. It imports no other library, so the compiler can
-//! load its math kernels to fold a builtin without loading std.
+//! The base std and compiler_rt build on and the compiler calls into.
+//!
+//! This may NEVER another library so the compiler can load its math
+//! kernels to fold a builtin without loading std. The compiler only
+//! the file a builtin needs to keep runtime and comptime math equivalent.
 pub import "math/math.gh" as math;
 pub import "mem/mem.gh" as mem;
 pub import "kernels/kernels.gh" as kernels;

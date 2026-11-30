@@ -1,4 +1,4 @@
-//! The float helpers `std.math` re-exports, which import nothing outside core.
+//! The float helpers `std.math` re-exports.
 pub import "constants.gh" as constants;
 pub import "fenv.gh" as fenv;
 pub import "float.gh" as float;

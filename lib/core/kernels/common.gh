@@ -1,8 +1,4 @@
-//! The `std.math` and `std.mem` pieces the math kernels use, imported from std's leaf files.
-//!
-//! The compiler folds `@sin`, `@exp` and the other transcendental builtins by running these
-//! kernels at compile time, so a folded result is exactly what compiler_rt computes at runtime.
-//! Nothing here imports std, so a fold doesn't load all of it.
+//! Aliases to commonly used core functions in the math kernels.
 import "../math/constants.gh" as constants;
 import "../math/fenv.gh" as fenv;
 import "../math/float.gh" as float;

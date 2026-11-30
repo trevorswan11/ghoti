@@ -1,6 +1,4 @@
-//! compiler_rt's math kernels, which it exports and the compiler runs to fold `@sin`,
-//! `@exp` and the other transcendental builtins, so a fold is what the call computes.
-//! The compiler loads only the file a builtin needs, like `exp.gh` for `@exp`.
+//! compiler_rt's math kernels which it wraps and exports.
 pub import "sin.gh" as sin;
 pub import "cos.gh" as cos;
 pub import "tan.gh" as tan;
