@@ -1,0 +1,119 @@
+//! A dynamic array, backed by an unmanged allocator.
+import std;
+
+const mem = std.mem;
+const Allocator = mem.Allocator;
+
+/// A contiguous, growable list of items in memory.
+pub const ArrayList = fn(comptime T: type): type {
+    return struct {
+        /// The backing stoarge of the array list. Intended to be accessed directly.
+        pub items: []mut T = undefined,
+        /// The total number of elements `items` has been allocated to hold
+        pub capacity: usize = 0,
+
+        const Self = @This();
+
+        const Result = fn(comptime Ok: type): type {
+            return std.Result(Ok, mem.AllocError);
+        };
+
+        pub const empty: Self = .{};
+
+        /// Safely retrieves the total allocation slice owned by the array list.
+        pub const allocated = fn(self): []mut T {
+            return @sliceFromPtr(self.items.ptr, self.capacity);
+        };
+
+        /// Release all allocated memory.
+        pub const deinit = fn(&mut self, allocator: Allocator): void {
+            allocator.free(self.allocated());
+            self = undefined;
+        };
+
+        /// Creates a new list with the requested capacity backed by the user-managed allocator.
+        pub const with_capacity = fn(allocator: Allocator, n: usize): Result(Self) {
+            let mut buf = allocator.alloc(T, n)?;
+            buf.len = 0; // TODO(tcs): Should this be done by the allocator?
+            return .of(.{
+                .items = buf,
+                .capacity = n,
+            });
+        };
+
+        /// Assumes ownership of the provided slice.
+        /// Call `deinit` or `into_owned_slice` to deinitialize
+        pub const from_owned_slice = fn(slice: []mut T): Self {
+            return .{
+                .items = slice,
+                .capacity = slice.len,
+            };
+        };
+
+        /// Releases the allocated slice and invalidates all item pointers.
+        pub const clear_and_free = fn(&mut self, allocator: Allocator): void {
+            allocator.free(self.allocated());
+            self.items.len = 0;
+            self.capacity = 0;
+        };
+
+        /// Transfers ownership to the caller, emptying the array list.
+        /// Potentially invalidates item pointers, and makes deinitialization of this array list unneccessary
+        pub const into_owned_slice = fn(&mut self, allocator: Allocator): Result([]mut T) {
+            let old_memory = self.allocated();
+            if (allocator.remap(old_memory, self.items.len)) |new_items| {
+                self = .empty;
+                return .of(new_items);
+            }
+
+            let new_memory = allocator.alloc(T, self.items.len)?;
+            @memcpy(new_memory, self.items);
+            self.clear_and_free(allocator);
+            return .of(new_memory);
+        };
+    };
+};
+
+const FixedBufferAllocator = std.heap.FixedBufferAllocator;
+
+test ArrayList "empty initialization" {
+    let a1: ArrayList(u8) = .empty;
+    @expect(a1.capacity == 0);
+    let mut a2: ArrayList(ArrayList([]u8)) = .empty;
+    @expect(a2.capacity == 0);
+}
+
+test ArrayList "with capacity" {
+    let mut alloc_buf: [1024]mut u8 = undefined;
+    let mut fba: FixedBufferAllocator = .new(alloc_buf);
+    let allocator = fba.allocator();
+
+    // TODO(tcs) #596: Switch to ? even though the allocator can never fail
+    let mut a: ArrayList(u8) = .with_capacity(allocator, 64)!;
+    defer a.deinit(allocator);
+
+    @expect(a.items.ptr);
+    @expect(a.items.len == 0);
+    @expect(a.capacity == 64);
+}
+
+test ArrayList "owned slice conversions" {
+    let mut alloc_buf: [1024]mut u8 = undefined;
+    let mut fba: FixedBufferAllocator = .new(alloc_buf);
+    let allocator = fba.allocator();
+
+    // TODO(tcs) #596: Switch to ? even though the allocator can never fail
+    let mut owned_buf = allocator.alloc(i64, 8)!;
+    for (owned_buf) |&mut i| {
+        i = -3;
+    }
+
+    let mut a: ArrayList(i64) = .from_owned_slice(owned_buf);
+    @expect(mem.eql(i64, a.items, owned_buf));
+    @expect(a.capacity == 8);
+
+    // TODO(tcs) #596: Switch to ? even though the allocator can never fail
+    let into_buf = a.into_owned_slice(allocator)!;
+    @expect(mem.eql(i64, into_buf, owned_buf));
+    allocator.free(into_buf);
+}
