@@ -117,9 +117,16 @@ auto compilation::new_alloc(const comptime_alloc& alloc) -> comptime_place {
     return comptime_place{static_cast<u32>(allocs_.size() - 1)};
 }
 
+auto compilation::note_read(const comptime_place& p) -> void {
+    if (!allocs_[p.alloc].lasting) { return; }
+    for (auto& frame : calls_) { frame.impure = true; }
+}
+
 auto compilation::note_store(const comptime_place& p) -> void {
+    // A module-level `comptime let mut` outlives every call, however late it was made
+    const bool lasting{allocs_[p.alloc].lasting};
     for (auto& frame : calls_) {
-        if (p.alloc < frame.alloc_base) { frame.impure = true; }
+        if (lasting || p.alloc < frame.alloc_base) { frame.impure = true; }
     }
 }
 

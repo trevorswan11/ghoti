@@ -1445,6 +1445,10 @@ auto analyzer::run_match(const std::vector<match_arm>&          arms,
                          const stdx::option<comptime_alias>&    root) -> result<operand> {
     const auto value{TRY(require_comptime(scrutinee, src))};
     auto&      pool{comp_.constants()};
+    // An undefined value matches no arm, not even `_`
+    if (!pool.is_type(value) && pool.value_at(value).data.is<ip::undefined_value>()) {
+        return undefined_match(src);
+    }
     for (const auto& row : rows) {
         std::vector<std::pair<std::string_view, ip::index>> bound_names;
         if (!TRY(known_match(*row.root, value, bound_names, src, root))) { continue; }

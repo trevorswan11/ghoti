@@ -1244,6 +1244,8 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     // A `fn(...): R` return type leaves the following `{` for this literal's own body
     const auto return_type{TRY(explicit_type::parse(parser, true))};
+    // An `impl Fn(...)` return is `auto` with an unbound constraint, unreachable next fn
+    DISCARD(parser.take_pending_impl_bound());
 
     if (is_extern && parser.peek_token_is(syntax::token_type_t::LBRACE)) {
         return make_syntax_err("`extern fn(...)` names a function pointer type and cannot have a "

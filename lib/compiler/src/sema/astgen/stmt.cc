@@ -248,7 +248,7 @@ auto generator::find_target(ast::node_id                                id,
         } else {
             report(location_of(id),
                    sema::error::ILLEGAL_CONTROL_FLOW,
-                   "Cannot break outside of a loop or label");
+                   "Cannot break outside of a loop; a block is left with a labeled `break :label`");
         }
     }};
 
@@ -256,6 +256,8 @@ auto generator::find_target(ast::node_id                                id,
         if (label && state.targets[i].label.value_or(std::string_view{}) != name_of(*label)) {
             continue;
         }
+        // An unlabeled `break` or `continue` leaves the innermost loop, never a block, as in Zig
+        if (!label && !state.targets[i].is_loop) { continue; }
         if (loops_only && !state.targets[i].is_loop) {
             if (!label) { continue; }
             // `continue :blk` on a plain block continues the loop around the block

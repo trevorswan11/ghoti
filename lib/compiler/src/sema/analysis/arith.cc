@@ -254,6 +254,13 @@ auto analyzer::ranged_arithmetic(const binary_info& info,
                               .range      = std::move(out)}};
 }
 
+auto analyzer::read_reference(const operand& op, const source& src) -> result<operand> {
+    if (type_of(op).get_kind() != sema::type_kind::REFERENCE) { return op; }
+    if (const auto referent{comptime_referent(op)}) { return operand{*referent}; }
+    if (is_comptime()) { return op; }
+    return read_through_reference(TRY(as_runtime(op, src)), src);
+}
+
 auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
@@ -1339,8 +1346,10 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  lhs_ref{*rec.ref_field()};
     const auto  rhs_body{rec.body_field()};
-    const auto  lhs{TRY(resolve_value(lhs_ref, src))};
-    auto&       bool_type{builtin(sema::type_kind::BOOL)};
+    // A reference side is read for the `bool` it refers to, as other operators read one
+    const auto given{TRY(resolve_value(lhs_ref, src))};
+    const auto lhs{TRY(read_reference(given, src))};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
 
     // Both sides of a vector `and` / `or` run, combining lane by lane
     if (const auto vec{vector_read(type_of(lhs))};
@@ -1362,7 +1371,8 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     // A pointer side holds when it isn't null
     const auto is_pointer{
         [&](const operand& op) { return type_of(op).get_kind() == sema::type_kind::POINTER; }};
-    const auto as_bool{[&](const operand& op) -> result<operand> {
+    const auto as_bool{[&](const operand& given) -> result<operand> {
+        const auto op{TRY(read_reference(given, src))};
         if (is_pointer(op) && !is_comptime()) { return operand{TRY(condition(op, src))}; }
         return coerce_to(op, bool_type, src, {.what = use_site::kind::STORE});
     }};

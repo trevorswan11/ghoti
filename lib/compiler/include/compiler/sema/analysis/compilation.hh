@@ -89,6 +89,10 @@ class compilation {
     [[nodiscard]] auto constants() noexcept -> ip::pool& { return ctx_.pool.intern(); }
     [[nodiscard]] auto gir() noexcept -> gir::module_t& { return gir_; }
     [[nodiscard]] auto ptr_bits() const noexcept -> u32 { return ptr_bits_; }
+    // True if resolving a module-level initializer, which cannot mutate `comptime let mut`
+    [[nodiscard]] auto in_initializer() const noexcept -> bool {
+        return !initializers_.empty() && initializers_.back();
+    }
 
     // Keeps an aggregate's AST items with its `@cfg` groups spliced in, for the type viewing them
     template <typename Item>
@@ -381,7 +385,9 @@ class compilation {
         while (allocs_.size() > base && !allocs_.back().lasting) { allocs_.pop_back(); }
     }
     // A store makes impure every call in progress that didn't make the allocation
-    auto               note_store(const comptime_place& p) -> void;
+    auto note_store(const comptime_place& p) -> void;
+    // Reads a module-level `comptime let mut` (mutable later), preventing call memoization
+    auto               note_read(const comptime_place& p) -> void;
     [[nodiscard]] auto next_frame() noexcept -> u32 { return next_frame_++; }
 
     // The struct, union or enum `inst` declares, created the first time the current comptime call
@@ -589,7 +595,9 @@ class compilation {
     bool                                                                cancelled_{false};
     u32                                                                 ptr_bits_;
     std::vector<comptime_alloc>                                         allocs_;
-    std::vector<comptime_frame>                                         calls_;
+    // Per declaration being resolved, whether it is a value's initializer rather than a block
+    std::vector<bool>           initializers_;
+    std::vector<comptime_frame> calls_;
     // How many of `calls_` began outside the declaration being resolved
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
