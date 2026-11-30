@@ -248,4 +248,21 @@ TEST_CASE("@bitSizeOf reports the backing width of bit-packed aggregates") {
     )") == 0);
 }
 
+TEST_CASE("extern packed struct reports C's packed size and alignment (#567)") {
+    CHECK(helpers::compile_and_run(R"(
+        const EP = extern packed struct { a: u8, b: u32 };
+        const O = extern struct { x: u8, e: EP, y: u8 };
+        pub const main = fn(): i32 {
+            let o: O = undefined;
+            let a: [3]EP = undefined;
+            if (@sizeOf(EP) != 5 or @alignOf(EP) != 1 or @sizeOf([3]EP) != 15) { return 1; }
+            if (@intFromPtr(^a[1]) - @intFromPtr(^a[0]) != 5) { return 2; }
+            if (@intFromPtr(^a[0].b) - @intFromPtr(^a[0]) != 1) { return 3; }
+            if (@intFromPtr(^o.e) - @intFromPtr(^o) != 1) { return 4; }
+            if (@intFromPtr(^o.y) - @intFromPtr(^o) != 6 or @sizeOf(O) != 7) { return 5; }
+            return 0;
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

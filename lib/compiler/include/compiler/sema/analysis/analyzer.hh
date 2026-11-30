@@ -1240,6 +1240,8 @@ class analyzer {
     [[nodiscard]] auto analyze_condbr(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_break(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_repeat(inst_id inst) -> result<operand>;
+    // Closure literals `written` reaches via `let` bindings and aggregate fields/returns
+    [[nodiscard]] auto closures_reached(ref written) -> std::vector<inst_id>;
     // Reports a returned closure whose environment the returning frame owns
     [[nodiscard]] auto reject_closure_escape(ref written, const operand& value, const source& src)
         -> result<void>;

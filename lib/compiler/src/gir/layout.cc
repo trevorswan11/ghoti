@@ -72,7 +72,8 @@ constexpr usize TAG_BYTES{4};
 auto struct_field_align(const sema::types::struct_t& st,
                         usize                        idx,
                         const codegen::type_layout&  layout) -> usize {
-    const auto natural{align_of(*st.fields[idx], layout)};
+    // An `extern packed` field sits wherever the last ends, as under C's `packed` attribute
+    const auto natural{st.is_packed && st.is_c_abi ? usize{1} : align_of(*st.fields[idx], layout)};
     return std::max(natural,
                     static_cast<usize>(sema::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }

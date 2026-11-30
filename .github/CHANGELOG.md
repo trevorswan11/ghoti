@@ -1217,6 +1217,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: slicing an array of `void` failed LLVM verification (#572)
 - Fixed: two declarations with the same `export("sym")` crashed codegen; it is `DUPLICATE_SYMBOL`, for functions and data alike (#573)
 - Fixed: `@setEvalRecursionLimit` above what the compiler's stack holds overflowed it; the limit is held at 1000 (#575)
+- Fixed: a closure borrowing its function's frame escaped when returned through a `let` erased into `fn(...)`, in a struct field, or in an array element; only a closure returned as written was caught (#566)
+- Fixed: `@sizeOf` and `@alignOf` of an `extern packed struct` gave the unpacked size and alignment, so an enclosing `extern struct` and `@sizeOf([N]T)` disagreed with the real, C-packed layout (#567)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
