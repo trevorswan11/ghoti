@@ -591,7 +591,6 @@ fn addArtifacts(
             },
         });
         compiler_tests.root_module.linkLibrary(libcompiler);
-        // The tests analyze the same deeply nested programs ghoti does, on as much stack
         compiler_tests.stack_size = 64 * 1024 * 1024;
 
         // Real C on the other side of the C ABI interop tests, installed where the tests find it
