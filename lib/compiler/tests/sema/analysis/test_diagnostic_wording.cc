@@ -4,7 +4,6 @@
 #include "compiler/sema/error.hh"
 #include "helpers/sema.hh"
 
-// Diagnostics whose wording or acceptance the discovery pass found off (#583)
 namespace ghoti::tests {
 
 TEST_CASE("A store of the wrong type says what can't be assigned, without an IR term") {
