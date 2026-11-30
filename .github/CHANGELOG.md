@@ -1237,6 +1237,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** a `@[naked]` function's body may only hold inline assembly, as documented (#583)
 - A declaration exported as `main` in a module that declares `main` is an error, as `@export` already made it (#583)
 - Fixed: `ghoti fmt` needed two passes on a call whose only argument is a long aggregate literal; such an argument hugs the parentheses in one (#593)
+- A sentinel array coerces to the plain array of its elements, so `let a: [3]u8 = "abc";` and passing a string to a `[3]u8` parameter work, as in Zig (#588)
+    - A `[:0]T` slice reads its sentinel at index `len`, as a sentinel array already could
+- `@implements(value, I)` takes a value for its type, as documented (#591)
+- Fixed: a module-level initializer slicing a mutable global, as `let mut s: []mut i32 = arr[1..];`, crashed the compiler; it is an error until such a slice can be a constant (#592)
+- The docs match the language: assignment is a statement, `@fnCtx` is gone, parameters are mutable copies, a `comptime_float` folds at `f128` precision, a string literal is `[N:0]u8` with the sentinel after its length, a `match` range never counts down, when a closure copies what it reads, and what a module-level initializer may read (#584, #585, #586, #587, #588, #589, #590, #592)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

@@ -1828,9 +1828,13 @@ auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> re
 
 auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) -> result<operand> {
     TRY(expect_arity(args, 2, src));
-    auto& target{*TRY(resolve_type(args[0], src))};
-    auto& iface{*TRY(resolve_type(args[1], src))};
-    auto& bool_type{builtin(sema::type_kind::BOOL)};
+    // A value stands for its type, as `@TypeOf(value)` would
+    const auto subject{TRY(resolve_value(args[0], src))};
+    const auto known{comptime_value(subject)};
+    auto&      target{known && comp_.constants().is_type(*known) ? comp_.constants().type_at(*known)
+                                                                 : type_of(subject)};
+    auto&      iface{*TRY(resolve_type(args[1], src))};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
     if (iface.get_kind() != sema::type_kind::INTERFACE) {
         return operand{comp_.constants().intern(false, bool_type)};
     }

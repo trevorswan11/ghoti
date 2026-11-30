@@ -341,6 +341,32 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             gir::value{builder_.emit_cast(gir::instruction_kind::INT_CAST, value, target), target}};
     }
 
+    // A sentinel array is its elements and then the sentinel, so `[N:0]T` is a `[N]T` with one more
+    if (const auto from_arr{from.get_data().as_opt<sema::types::array>()},
+        to_arr{target.get_data().as_opt<sema::types::array>()};
+        from_arr && to_arr && from_arr->null_terminated && !to_arr->null_terminated &&
+        from_arr->len == to_arr->len &&
+        sema::is_same_unqualified(from_arr->underlying, to_arr->underlying)) {
+        if (const auto known{comptime_value(op)}) {
+            auto data{pool.value_at(*known).data};
+            // A string's bytes become the plain array's elements
+            if (const auto text{data.as_opt<std::string>()}) {
+                ip::aggregate_value bytes;
+                const std::string   copied{*text};
+                for (usize i{0}; i < to_arr->len; ++i) {
+                    const auto byte{i < copied.size() ? static_cast<u8>(copied[i]) : u8{0}};
+                    bytes.elements.emplace_back(pool.intern(u64{byte}, to_arr->underlying));
+                }
+                return operand{pool.intern(std::move(bytes), target)};
+            }
+            return operand{pool.intern(std::move(data), target)};
+        }
+        TRY(require_runtime(src));
+        const auto base{TRY(operand_address(op, src))};
+        return operand{
+            gir::value{builder_.emit_load(gir::value{base.address.data, target}, target), target}};
+    }
+
     if (from.get_kind() == sema::type_kind::ARRAY && target.get_kind() == sema::type_kind::SLICE) {
         // A mutable slice would alias the array, which a compile-time slice value can't
         if (const auto known{comptime_value(op)}; known && is_comptime()) {

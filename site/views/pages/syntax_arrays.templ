@@ -132,16 +132,18 @@ let mut a: &[]&^mut T; // Analogous slice type` }
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `const a = [_:0]u8{'a', 'b', '\0' }; // Inferred Size ending with a null byte
+			{ `const a = [_:0]u8{'a', 'b'}; // Two bytes, then a null terminator
 let mut a: [:0]i32; // Null terminated slice type
 let mut a: [5uz:0]i32; // Null terminated array type` }
 		</code>
 	</pre>
 	<ul>
 		<li>
-			Note that the size of the array type is baked into the null terminated flag, they are not summed
+			The sentinel comes after the elements and isn't counted in the length
 			<ul>
-				<li>This means the size <code>[5uz:0]</code> means size 5 with the element at index 4 a null byte</li>
+				<li><code>[5uz:0]i32</code> has five elements, so <code>.len == 5</code>, and stores a sixth slot holding the sentinel, so its size is six <code>i32</code>s</li>
+				<li>The sentinel is readable at index <code>len</code>, through the array or a <code>[:0]T</code> slice of it, as in Zig; one past it is out of bounds</li>
+				<li>A string literal is a <code>[N:0]u8</code>, which coerces to <code>[N]u8</code> (its first <code>N</code> bytes), to a <code>[]u8</code>, and to a <code>[:0]u8</code></li>
 			</ul>
 		</li>
 	</ul>

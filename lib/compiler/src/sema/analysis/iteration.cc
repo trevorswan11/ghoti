@@ -213,6 +213,17 @@ auto analyzer::comptime_slice(ref               object_ref,
         return operand{memory_slice(*view, lo, hi)};
     }
 
+    // A slice of a mutable global is its address and a length, which a constant can't hold yet
+    if (const auto global{viewed.as_opt<global_ref>()}; global && !gir_fn_) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("A module-level initializer can't slice the mutable "
+                                        "global '{}'; take its address with `^mut`, or slice it "
+                                        "in a function",
+                                        global->symbol));
+    }
+
     // An element pointer slices the elements from where it points
     const auto held{held_address(viewed)};
     const auto pointee{sema::pointee_of(type_of(held))};

@@ -220,9 +220,6 @@ pub const AtomicRmwOp = enum {
 	<pre><code class="language-ghoti">{ `@fence(order: MemoryOrder): void` }</code></pre>
 	<p>A standalone memory fence. Any <code>{ "MemoryOrder" }</code> is accepted; a <code>{ "relaxed" }</code> fence is a legal no-op.</p>
 	<h2>Self-Recursion</h2>
-	<h3>{ "@fnCtx" }</h3>
-	<pre><code class="language-ghoti">{ `@fnCtx(): auto` }</code></pre>
-	<p>Returns the innermost enclosing function as a callable value, enabling self-recursion for anonymous functions or closures.</p>
 	<h2>Compiler Directives</h2>
 	<p>Explicit alignment is an attribute, not a builtin: write <code>{ "@[align(N)]" }</code> before a field or declaration (<code>{ "@[align(16)] data: [4]f32" }</code>). See the attributes section of the <a href="/doc/syntax/declarations">declarations</a> page.</p>
 	<h3>{ "@setEvalRecursionLimit" }</h3>

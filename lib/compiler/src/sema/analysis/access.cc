@@ -790,7 +790,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
                 base.address, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
             const gir::value bound{builder_.emit_load(gir::value{len_slot, usize_type}, usize_type),
                                    usize_type};
-            TRY(bounds_check(index, bound, false, src));
+            // A sentinel slice's terminator sits at its length, readable like an array's
+            TRY(bounds_check(index, bound, s->null_terminated, src));
         }
 
         auto&      elem{element_view(ctx, s->underlying, type.is_constant())};
