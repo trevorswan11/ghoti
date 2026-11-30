@@ -1276,10 +1276,9 @@ class analyzer {
     [[nodiscard]] auto addresses_frame(ref returned) -> bool;
     [[nodiscard]] auto is_comptime_param(inst_id param) const -> bool;
     // A runtime condition's value when running it again at compile time knows it
-    [[nodiscard]] auto folded_condition(ref cond, const source& src) -> result<stdx::option<bool>>;
+    [[nodiscard]] auto folded_condition(ref cond, const source& src) -> stdx::option<bool>;
     // What `r` computes when run again at compile time, keeping nothing that records, if computable
-    [[nodiscard]] auto speculated_value(ref r, const source& src)
-        -> result<stdx::option<ip::index>>;
+    [[nodiscard]] auto speculated_value(ref r, const source& src) -> stdx::option<ip::index>;
     [[nodiscard]] auto finish_merge(const std::vector<incoming>& arrivals,
                                     gir::segment_id              merge,
                                     const source&                src) -> result<operand>;

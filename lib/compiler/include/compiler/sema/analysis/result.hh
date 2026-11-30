@@ -20,10 +20,9 @@ constexpr std::string_view PANIC_HANDLER{"panic_handler"};
 
 // Why an analysis step stopped
 enum class stop : u8 {
-    POISON,      // A reported error
-    UNSUPPORTED, // A construct Sema doesn't implement yet, which stops the analysis
-    RUNTIME,     // A comptime evaluation needed a runtime value, which its boundary reports
-    SKIP,        // A comptime `@skip`, which its boundary turns into the test's skip
+    POISON,  // A reported error
+    RUNTIME, // A comptime evaluation needed a runtime value, which its boundary reports
+    SKIP,    // A comptime `@skip`, which its boundary turns into the test's skip
 };
 
 template <typename T> using result = stdx::result<T, stop>;

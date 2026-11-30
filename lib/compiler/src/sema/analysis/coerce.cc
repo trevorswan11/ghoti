@@ -668,9 +668,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
         const auto scope{comptime_scope()};
         return init_as(lit.init, array, src);
     }()};
-    const bool unsupported{!folded && folded.error() == stop::UNSUPPORTED};
-    comp_.abandon(before, unsupported);
-    if (unsupported) { return stdx::err{stop::UNSUPPORTED}; }
+    comp_.abandon(before);
 
     gir::value address;
     if (const auto known{folded ? comptime_value(*folded) : stdx::option<ip::index>{}}) {
@@ -786,7 +784,7 @@ auto analyzer::coerce_to(const operand&  op,
         value && site.from && !is_comptime() && value->type &&
         sema::is_integer(value->type->get_kind()) && sema::is_integer(target.get_kind()) &&
         !sema::is_same_unqualified(*value->type, target)) {
-        if (const auto known{TRY(speculated_value(*site.from, src))}) {
+        if (const auto known{speculated_value(*site.from, src)}) {
             if (auto coerced{TRY(coerce(operand{*known}, target, src))}) {
                 return std::move(*coerced);
             }

@@ -141,27 +141,20 @@ auto compilation::prelude_type(std::string_view name, const unit& user, const so
 auto compilation::run() -> outcome {
     PROFILE_FUNCTION();
     analyze_roots();
-    if (!stopped_at_) { drain_queue(); }
+    drain_queue();
     if (cancelled()) {
-        return outcome{.gir         = stdx::none,
-                       .diagnostics = sema::diagnostics{},
-                       .stopped_at  = stdx::none,
-                       .cancelled   = true};
+        return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
     }
-    if (!stopped_at_) {
-        check_main_visibility();
-        check_call_modifiers();
-    }
+    check_main_visibility();
+    check_call_modifiers();
     apply_exports();
 
     outcome out{
         .gir         = stdx::none,
         .diagnostics = sema::diagnostics{},
-        .stopped_at  = std::move(stopped_at_),
         .warnings    = std::move(warnings_),
         .root_values = root_values(),
     };
-    if (out.stopped_at) { return out; }
     if (!diagnostics_.empty()) {
         out.diagnostics = std::move(diagnostics_);
         return out;
@@ -240,7 +233,7 @@ auto compilation::analyze_roots() -> void {
             }
             }
 
-            if (stopped_at_ || cancelled()) { return; }
+            if (cancelled()) { return; }
         }
     }
 }
@@ -284,7 +277,7 @@ auto compilation::user_main_decl() const -> stdx::option<const decl&> {
 
 auto compilation::drain_queue() -> void {
     PROFILE_FUNCTION();
-    while (!queue_.empty() && !stopped_at_ && !cancelled()) {
+    while (!queue_.empty() && !cancelled()) {
         const auto fn{queue_.back()};
         queue_.pop_back();
         if (fn->analyzed) { continue; }
@@ -407,7 +400,7 @@ auto compilation::infer_peer_return(instance& fn) -> result<void> {
         const auto before{speculate()};
         analyzer   a{*this, *fn.owner, fn, scratch};
         types = a.collect_returns();
-        abandon(before, false);
+        abandon(before);
     }
 
     if (types.empty()) { return {}; }
@@ -550,19 +543,6 @@ auto compilation::report_deprecated(const unit& u, const source& src, std::strin
     warning.set_origin(*u.source);
     warning.set_level(diagnostic_level::WARNING);
     warnings_.emplace_back(std::move(warning));
-}
-
-auto compilation::unsupported(const unit& u, const source& src, std::string what)
-    -> stdx::err<stop> {
-    if (!stopped_at_) {
-        stopped_at_.emplace<sema::unsupported>({
-            .what  = std::move(what),
-            .path  = u.source->path,
-            .where = location_of(u, src),
-        });
-    }
-
-    return stdx::err{stop::UNSUPPORTED};
 }
 
 auto compilation::location_of(const unit& u, const source& src) const -> source_location {

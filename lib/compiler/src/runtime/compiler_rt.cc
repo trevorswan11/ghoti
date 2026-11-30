@@ -222,18 +222,6 @@ auto store_cached(const std::filesystem::path& built, const std::filesystem::pat
 
     // Only what the archive exports is analyzed
     auto out{sema::analyze(ctx, {.root = module->get(), .modules = lowered}, {.check_all = false})};
-    if (out.stopped_at) {
-        const auto& at{*out.stopped_at};
-        const auto  where{at.where.transform([](const source_location& l) {
-            const auto one{l.one_based()};
-            return fmt::format(":{}:{}", one.line, one.column);
-        })};
-        diagnostics << fmt::format("Sema doesn't analyze {} yet ({}{})\n",
-                                   at.what,
-                                   at.path.string(),
-                                   where.value_or(std::string{}));
-        return stdx::none;
-    }
     if (!out.succeeded()) {
         write(std::move(out.diagnostics));
         return stdx::none;

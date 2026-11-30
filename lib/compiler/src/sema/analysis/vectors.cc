@@ -122,7 +122,7 @@ auto analyzer::vector_operand(const operand& op, sema::type& lane, u32 len, cons
     // An integer literal that doesn't fit a lane says so in its own words
     if (!broadcast && broadcast.error() == stop::POISON && !type_of(read).is_poison() &&
         type_of(read).get_kind() != sema::type_kind::COMPTIME_INT) {
-        comp_.abandon(attempt, false);
+        comp_.abandon(attempt);
         return comp_.report(u_,
                             src,
                             sema::error::OPERATOR_TYPE_MISMATCH,

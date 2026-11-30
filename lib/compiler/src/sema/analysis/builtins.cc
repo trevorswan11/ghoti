@@ -1401,7 +1401,7 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     const auto cond{TRY(resolve_value(args.front(), src))};
 
     // A condition known to hold needs no check, one known to fail never runs
-    if (const auto known{TRY(speculated_value(args.front(), src))}) {
+    if (const auto known{speculated_value(args.front(), src)}) {
         const auto held{comp_.constants().value_at(*known).data.as_opt<bool>()};
         if (held && *held) { return void_value(); }
         // An arm a known condition skips never runs it

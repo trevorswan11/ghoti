@@ -65,7 +65,6 @@ using sema::error;
 // The `@[testing]` errors a test build of `source` reports
 [[nodiscard]] auto testing_errors(std::string_view source) -> std::vector<error> {
     const helpers::analysis_run run{source, {.testing = true}};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     return run.codes();
 }
 

@@ -68,7 +68,6 @@ class compilation {
     struct speculation {
         usize        diagnostics;
         usize        memo;
-        bool         stopped;
         bool         runtime_site;
         compilation& owner;
 
@@ -308,9 +307,6 @@ class compilation {
                               std::string                          message,
                               const stdx::option<diagnostic_note>& note = stdx::none)
         -> stdx::err<stop>;
-    // Records the first construct Sema doesn't implement yet and returns the unsupported stop
-    [[nodiscard]] auto unsupported(const unit& u, const source& src, std::string what)
-        -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
     // Whether `analyze_options::cancel` was set, which stops the analysis at its next declaration
     [[nodiscard]] auto cancelled() noexcept -> bool {
@@ -434,8 +430,8 @@ class compilation {
     // Every report made, a repeat of an earlier one included
     [[nodiscard]] auto report_count() const noexcept -> usize { return reports_; }
     auto               drop_value_errors(usize from) -> bool;
-    // Drops the diagnostics, runtime need and, unless kept, unsupported stop recorded since `s`
-    auto abandon(const speculation& s, bool keep_unsupported = false) -> void;
+    // Drops the diagnostics and runtime need recorded since `s`
+    auto abandon(const speculation& s) -> void;
 
     // The `and` / `or` ops whose left side starts at `inst`, outermost first
     [[nodiscard]] auto bool_ops_starting_at(const unit& u, inst_id inst)
@@ -560,7 +556,6 @@ class compilation {
     sema::diagnostics                                                   diagnostics_;
     sema::diagnostics                                                   warnings_;
     ankerl::unordered_dense::set<std::string>                           root_globals_;
-    stdx::option<sema::unsupported>                                     stopped_at_;
     bool                                                                cancelled_{false};
     u32                                                                 ptr_bits_;
     std::vector<comptime_alloc>                                         allocs_;

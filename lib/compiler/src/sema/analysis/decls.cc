@@ -214,7 +214,6 @@ auto compilation::analyze_members(const unit& u, sema::type& owner) -> void {
         const auto& d{u.uir->decl_at(decl)};
         if (d.kind != decl_kind::VALUE || is_deferred_error(u, d)) { continue; }
         const auto value{analyze_decl(u, decl, *d.node)};
-        if (stopped_at_) { return; }
         if (!value) { continue; }
         if (const auto nested{declared_type(u, d.value_body, *value)}) {
             analyze_members(u, *nested);
@@ -292,8 +291,7 @@ auto compilation::collides(const std::string& name, bool function) -> result<boo
         // A candidate that can't be resolved yet is resolved again at its next use
         const auto before{speculate()};
         const auto probed{analyze_decl(u, c.decl, *u.uir->decl_at(c.decl).node)};
-        if (stopped_at_) { return stdx::err{stop::UNSUPPORTED}; }
-        auto& probed_state{decls_[c.unit][std::to_underlying(c.decl)]};
+        auto&      probed_state{decls_[c.unit][std::to_underlying(c.decl)]};
         if (!probed) {
             abandon(before);
             probed_state.status = decl_status::UNRESOLVED;
@@ -353,9 +351,6 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
         const auto& u{*entry->owner};
         // An impl of something not an interface reports itself and declares nothing
         const auto implemented{impl_interface(*entry)};
-        if (!implemented && implemented.error() == stop::UNSUPPORTED) {
-            return stdx::err{stop::UNSUPPORTED};
-        }
         if (!implemented) { continue; }
         if (const auto iface{*implemented}) {
             const auto n{nominal_of(*iface)};

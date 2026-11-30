@@ -315,10 +315,7 @@ auto analyzer::field_default_value(sema::type& type, usize index, const source& 
     if (index >= defaults.size() || !defaults[index].present()) { return stdx::none; }
     const auto scope{comptime_scope()};
     const auto value{field_default(type, index, defaults[index], src)};
-    if (!value) {
-        if (value.error() == stop::UNSUPPORTED) { return stdx::err{stop::UNSUPPORTED}; }
-        return stdx::none;
-    }
+    if (!value) { return stdx::none; }
 
     return comptime_value(*value);
 }

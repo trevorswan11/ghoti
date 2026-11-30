@@ -213,10 +213,8 @@ auto compilation::check_interface(nominal& iface) -> void {
             record_reader p{m, m.data_of(param).pl.extra};
             p.skip_str();
             check(p.body_field(), m.src_of(param));
-            if (stopped_at_) { return; }
         }
         check(ret, m.src_of(method.func));
-        if (stopped_at_) { return; }
     }
 }
 

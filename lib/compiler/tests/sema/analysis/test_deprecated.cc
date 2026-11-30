@@ -64,7 +64,6 @@ using sema::error;
                                    sema::deprecation_policy policy = sema::deprecation_policy::WARN)
     -> std::vector<std::string> {
     const helpers::analysis_run run{source, {.deprecated_policy = policy}};
-    if (run.out().stopped_at) { FAIL("Sema stopped at " << run.out().stopped_at->what); }
     REQUIRE(run.out().succeeded());
     for (const auto& w : run.out().warnings) {
         CHECK(w.get_error() == error::DEPRECATED_USE);

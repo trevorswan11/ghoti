@@ -721,7 +721,7 @@ auto analyzer::vector_math(syntax::builtin_t         which,
         if (out.size() == vec.len) {
             return operand{pool.intern(ip::aggregate_value{std::move(out)}, *result_type)};
         }
-        comp_.abandon(before, false);
+        comp_.abandon(before);
     }
 
     TRY(require_runtime(src));

@@ -421,7 +421,7 @@ auto analyzer::known_pattern(gsl::span<const inst_id> body, sema::type& type, co
         return *out.yielded;
     }()};
     if (!value && value.error() == stop::RUNTIME) {
-        comp_.abandon(before, false);
+        comp_.abandon(before);
         return stdx::option<ip::index>{};
     }
 
@@ -434,8 +434,7 @@ auto analyzer::known_pattern(gsl::span<const inst_id> body, sema::type& type, co
     const auto attempt{comp_.speculate()};
     const auto typed{coerce_to(known, type, src, {.what = use_site::kind::STORE})};
     if (!typed) {
-        if (typed.error() == stop::UNSUPPORTED) { return stdx::err{stop::UNSUPPORTED}; }
-        comp_.abandon(attempt, false);
+        comp_.abandon(attempt);
 
         // `.name` names a variant the enum doesn't have
         if (const auto literal{known.as_opt<enum_literal>()};
@@ -1074,13 +1073,11 @@ auto analyzer::fold_match(const std::vector<match_arm>&                arms,
                                           : stdx::none};
         return run_match(arms, rows, scrutinee, src, false, root);
     }()};
-    const bool unsupported{!folded && folded.error() == stop::UNSUPPORTED};
-    comp_.abandon(before, unsupported);
+    comp_.abandon(before);
 
     // An arm that leaves the match, like a `return`, stays for runtime
     const bool jumped{jump_.has_value()};
     jump_.reset();
-    if (unsupported) { return stdx::err{stop::UNSUPPORTED}; }
     if (jumped || !folded) { return stdx::option<operand>{}; }
 
     // Only a match whose value is a number or `bool` folds

@@ -94,11 +94,6 @@ const isolated_cache ISOLATED_CACHE;
                                             .deprecated_policy = ctx.deprecated_policy},
                                            test_ctx.libraries));
     auto& run{**test_ctx.program};
-    if (run.out->stopped_at) {
-        return codegen::make_codegen_err(
-            fmt::format("Sema stopped at {}", run.out->stopped_at->what),
-            codegen::error::MODULE_LOAD_ERROR);
-    }
     if (!run.out->succeeded()) {
         return codegen::make_codegen_err(fmt::format("{}", run.out->diagnostics),
                                          codegen::error::MODULE_LOAD_ERROR);
