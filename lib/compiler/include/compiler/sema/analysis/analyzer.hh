@@ -331,11 +331,13 @@ class analyzer {
 
     // A `?` whose failure body is being analyzed
     struct propagation {
-        flow_result                   flow;
-        unwrap_shape                  shape;
-        gsl::not_null<impl_instance*> rewrap;
-        gsl::not_null<sema::type*>    from;
-        stdx::option<operand>         rewrapped{};
+        flow_result                  flow;
+        unwrap_shape                 shape;
+        stdx::option<impl_instance&> rewrap;
+        gsl::not_null<sema::type*>   from;
+        stdx::option<operand>        rewrapped{};
+        // In a `test` block, the residual fails the test with this message
+        stdx::option<std::string> test_failure{};
     };
 
     // A runtime `match` while its decision tree is emitted
@@ -1733,6 +1735,8 @@ class analyzer {
     // A test check's operands: its condition, where it is written, and its message
     [[nodiscard]] auto check_operands(gir::value checked, gir::value message, const source& src)
         -> std::vector<gir::value>;
+    // Fails the running test with `message`, as a failed `@require` does, and ends the segment
+    [[nodiscard]] auto fail_test(gir::value message, const source& src) -> result<void>;
     [[nodiscard]] auto runtime_assert(gsl::span<const ref> args, const source& src, bool verify)
         -> result<operand>;
     [[nodiscard]] auto builtin_trap(const source& src) -> result<operand>;

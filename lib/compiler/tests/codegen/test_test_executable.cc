@@ -140,6 +140,66 @@ TEST_CASE("@fail fails the test, and nothing after it runs") {
     helpers::expect_compile_error("pub const main = fn(): i32 { @fail(); return 0; };");
 }
 
+TEST_CASE("`?` in a test block fails the test on a residual, like `try` in Zig (#596)") {
+    constexpr std::string_view helpers_src{R"(
+        const R = union(enum) { ok: i32, err: i32 };
+        impl builtin.Unwrappable for R {
+            const Output = i32;
+            const Residual = i32;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, i32) {
+                return match (self) {
+                    .ok => |&mut? v| .{ .@"continue" = v },
+                    .err => |e| .{ .@"break" = e },
+                };
+            };
+        }
+        const O = union(enum) { some: i32, none: void };
+        impl builtin.Unwrappable for O {
+            const Output = i32;
+            const Residual = void;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, void) {
+                return match (self) {
+                    .some => |&mut? v| .{ .@"continue" = v },
+                    .none => .{ .@"break" = {} },
+                };
+            };
+        }
+        const half = fn(n: i32): R {
+            return if (@rem(n, 2) == 0) .{ .ok = @divExact(n, 2) } else .{ .err = n };
+        };
+        const first = fn(xs: []i32): O {
+            return if (xs.len > 0) .{ .some = xs[0] } else .{ .none = {} };
+        };
+    )"};
+    CHECK(helpers::compile_and_run_tests(std::string{helpers_src} + R"(
+        test "payloads pass through" {
+            let mut n: i32 = 8;
+            n = n;
+            let xs = [_]i32{ 3 };
+            @expect(half(n)? + first(xs)? == 7);
+        }
+    )") == 0);
+    CHECK(helpers::compile_and_run_tests(std::string{helpers_src} + R"(
+        test "an error fails" {
+            let mut n: i32 = 7;
+            n = n;
+            _ = half(n)?;
+        }
+    )") != 0);
+    CHECK(helpers::compile_and_run_tests(std::string{helpers_src} + R"(
+        test "an empty optional fails" {
+            let xs = [_]i32{ 3 };
+            let mut k: usize = 0;
+            k = k;
+            _ = first(xs[0..k])?;
+        }
+    )") != 0);
+    // A residual known at compile time fails there, as `@fail` does
+    helpers::expect_compile_error(std::string{helpers_src} + R"(
+        test "a known error" { const h = half(7)?; @expect(h == 0); }
+    )");
+}
+
 TEST_CASE("A test named by what it tests reports the qualified name") {
     CHECK(helpers::compile_and_run_tests(R"(
         const tail_is = fn(a: []u8, b: []u8): bool {

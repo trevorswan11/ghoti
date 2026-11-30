@@ -181,6 +181,19 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     auto&      operand_type{type_of(op)};
     auto&      ret{unref(*fn_->return_type)};
     const auto rewrap{TRY(prelude_impl(ret, "Rewrappable", src))};
+
+    // A `test` block has no result to rebuild, so a residual there fails the test, like Zig's `try`
+    if (!rewrap && fn_->is_test) {
+        return propagation{
+            .flow         = {},
+            .shape        = shape,
+            .rewrap       = stdx::none,
+            .from         = shape.residual,
+            .rewrapped    = {},
+            .test_failure = fmt::format("'?' found the residual of a '{}'",
+                                        ctx.type_display_name(operand_type)),
+        };
+    }
     if (!rewrap) {
         return comp_.report(
             u_,
@@ -230,7 +243,7 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     }
 
     return propagation{
-        .flow = {}, .shape = shape, .rewrap = &*rewrap, .from = &*from, .rewrapped = {}};
+        .flow = {}, .shape = shape, .rewrap = *rewrap, .from = &*from, .rewrapped = {}};
 }
 
 auto analyzer::analyze_unwrap(inst_id inst) -> result<operand> {
@@ -583,6 +596,12 @@ auto analyzer::analyze_residual(inst_id inst) -> result<operand> {
         kept = slot_value{.address = slot.address, .type = &from};
     }
 
+    // A failed test has nothing to rebuild
+    if (p.test_failure) {
+        p.rewrapped.emplace(void_value());
+        return kept;
+    }
+
     std::vector<operand> args;
     args.emplace_back(converted);
     p.rewrapped.emplace(TRY(call_impl_method(*p.rewrap, "from_residual", std::move(args), src)));
@@ -637,6 +656,17 @@ auto analyzer::analyze_ret_residual(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     ASSERT(!propagations_.empty() && propagations_.back().rewrapped,
            "AstGen only returns a residual inside a rewrapping `?`");
+
+    if (const auto& failure{propagations_.back().test_failure}) {
+        if (is_comptime()) {
+            return comp_.report(u_, src, sema::error::STATIC_ASSERTION_FAILED, *failure);
+        }
+
+        auto& ctx{comp_.ctx()};
+        auto& text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+        TRY(fail_test(constant(comp_.constants().intern(*failure, text_type), text_type), src));
+        return void_value();
+    }
 
     const auto& rewrapped{*propagations_.back().rewrapped};
     auto&       ret{*fn_->return_type};

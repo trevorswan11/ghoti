@@ -1086,6 +1086,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 
 ## Testing
 - `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)
+- A postfix `?` in a `test` block fails the test when it finds a residual, like `try` in a Zig test, so a test unwraps results without spelling the failure out: `let v = parse(input)?;` (#596)
 - `builtin.SourceLocation` has a `function` field naming the function it's in, as `module.Type.name`, so the panic, assert and test handlers report where a check failed without the message spelling it (#506)
     - std's handlers print `function (file:line:column): message`, and its assertion messages drop their hand-written `"os.shrink: "` prefixes
     - `@src()` fills it in too, and leaves it empty outside a function

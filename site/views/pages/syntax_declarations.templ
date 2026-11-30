@@ -184,6 +184,7 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 			</ul>
 		</li>
 		<li><code>{ "@expect" }(cond)</code> fails the test and keeps going, <code>{ "@require" }(cond)</code> fails it and stops, and <code>{ "@skip" }()</code> stops it without failing</li>
+		<li>A postfix <code>?</code> in a test block unwraps as anywhere else, and a residual (an error, an empty optional) fails the test and stops it, as a failed <code>{ "@require" }</code> does: <code>let v = parse(input)?;</code>. One known at compile time fails the build</li>
 		<li>
 			A function marked <code>{ "@[testing]" }</code> may use them too, so a check too involved for one expression can live in a helper
 			<ul>
