@@ -28,6 +28,32 @@ TEST_CASE("signed overflow of +, -, * traps at runtime", "[.panic]") {
     )") != 0);
 }
 
+TEST_CASE("unsigned overflow of +, -, * traps at runtime", "[.panic]") {
+    CHECK(helpers::compile_and_run(R"(
+        const add = fn(x: u8, y: u8): u8 { return x + y; };
+        pub const main = fn(): i32 { return add(200, 100); };
+    )") != 0);
+    CHECK(helpers::compile_and_run(R"(
+        const sub = fn(x: u32, y: u32): u32 { return x - y; };
+        pub const main = fn(): i32 { return @intCast(i32, sub(1, 2)); };
+    )") != 0);
+    CHECK(helpers::compile_and_run(R"(
+        const mul = fn(x: u16, y: u16): u16 { return x * y; };
+        pub const main = fn(): i32 { return @intCast(i32, mul(300, 300)); };
+    )") != 0);
+}
+
+TEST_CASE("unsigned arithmetic that stays in range doesn't trap") {
+    CHECK(helpers::compile_and_run(R"(
+        const add = fn(x: u8, y: u8): u8 { return x + y; };
+        const sub = fn(x: u8, y: u8): u8 { return x - y; };
+        const wrap = fn(x: u8, y: u8): u8 { return x +% y; };
+        pub const main = fn(): i32 {
+            return @as(i32, add(200, 55)) - @as(i32, sub(9, 4)) + @as(i32, wrap(250, 10));
+        };
+    )") == 255 - 5 + 4);
+}
+
 TEST_CASE("negating INT_MIN traps", "[.panic]") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
@@ -92,14 +118,14 @@ TEST_CASE("well-formed arithmetic is unaffected by the safety checks") {
     )") == (700 / 5 + 2 - 8 + 7));
 }
 
-TEST_CASE("unsigned +, -, * still wrap without trapping") {
+TEST_CASE("unsigned +%, -%, *% wrap without trapping") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut d: u16 = 65535;
             let mut e: u16 = 10;
-            d = d + e;                 // wraps to 9
+            d = d +% e;                // wraps to 9
             let mut m: u16 = 30000;
-            m = m * 3;                 // wraps
+            m = m *% 3;                // wraps
             return @as(i32, d);
         };
     )") == 9);

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
@@ -89,6 +90,16 @@ class llvm_lowering {
     auto lower_value(const gir::value&               val,
                      stdx::option<const sema::type&> expected_type = stdx::none) -> llvm::Value*;
     auto lower_instruction(const gir::instruction& inst) -> void;
+
+  private:
+    // The one `panic_handler` call a function's arithmetic guards branch to
+    struct guard_panic {
+        gsl::not_null<llvm::BasicBlock*> block;
+        gsl::not_null<llvm::PHINode*>    message;
+        gsl::not_null<llvm::PHINode*>    length;
+        gsl::not_null<llvm::PHINode*>    line;
+        gsl::not_null<llvm::PHINode*>    column;
+    };
 
   private:
     auto declare_function(const gir::function& fn) -> llvm::Function*;
@@ -203,20 +214,21 @@ class llvm_lowering {
     // After a call to `callee`, returns too if a `@[testing]` callee aborted
     auto emit_testing_abort_check(const llvm::Function& callee) -> void;
 
-    // Calls a weak `builtin` context handler `handler(msg, loc: SourceLocation)`
-    // A pointer or wide integer condition as an `i1` (non-null / non-zero)
     // A constant of the target's `usize` width (slice lengths, byte offsets)
     auto usize_const(u64 value) -> llvm::ConstantInt*;
+    // A pointer or wide integer condition as an `i1` (non-null / non-zero)
     auto lower_truthiness(llvm::Value* value) -> llvm::Value*;
     // Branches to a fresh `<prefix>.fail` block (left as the insert point) when `cond` is false,
     // returning the `<prefix>.cont` block
     auto branch_to_failure(llvm::Value* cond, std::string_view prefix) -> llvm::BasicBlock*;
+    // Calls a weak `builtin` context handler `handler(msg, loc: SourceLocation)`
     auto emit_context_handler_call(const gir::instruction& inst,
                                    std::string_view        handler_name,
                                    usize                   msg_idx,
                                    usize                   loc_idx) -> void;
 
     auto emit_lowered_panic(std::string_view message, const gir::instruction& inst) -> void;
+    auto guard_panic_of(llvm::Function& fn) -> stdx::option<guard_panic&>;
     // `text` as a `[]u8` of type `slice_ty`
     auto text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value*;
     // Fills a `SourceLocation`'s `function` with the function being lowered, when it has one
@@ -261,6 +273,7 @@ class llvm_lowering {
     ankerl::unordered_dense::map<std::string_view, llvm::GlobalValue*> globals_;
     ankerl::unordered_dense::set<std::string>                          reserved_symbols_;
     ankerl::unordered_dense::map<llvm::FunctionType*, llvm::Function*> fn_trampolines_;
+    ankerl::unordered_dense::map<llvm::Function*, guard_panic>         guard_panics_;
     bool                               reserved_symbols_built_{false};
     bool                               is_executable_{false};
     stdx::option<const gir::module_t&> gir_module_;

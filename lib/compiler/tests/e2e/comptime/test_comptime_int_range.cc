@@ -100,7 +100,7 @@ TEST_CASE("concrete integer overflow keeps its type-named messages") {
                                                  std::pair{0UZ, 15UZ}});
     helpers::expect_diagnostics(
         "const C: i8 = 100; const D = C * 2;",
-        sema::diagnostic{"Signed integer overflow in compile-time constant expression: the result "
+        sema::diagnostic{"Integer overflow in compile-time constant expression: the result "
                          "does not fit 'i8'",
                          sema::error::COMPTIME_EVALUATION_FAILED,
                          std::pair{0UZ, 29UZ}});

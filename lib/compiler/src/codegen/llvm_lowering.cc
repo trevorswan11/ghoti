@@ -825,6 +825,40 @@ auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::inst
     builder_.CreateCall(panic_fn, {make_slice(message, msg_ty), loc_arg});
 }
 
+auto llvm_lowering::guard_panic_of(llvm::Function& fn) -> stdx::option<guard_panic&> {
+    if (const auto found{guard_panics_.find(&fn)}; found != guard_panics_.end()) {
+        return found->second;
+    }
+    auto* panic_fn{llvm_module_->getFunction("panic_handler")};
+    if (!panic_fn || panic_fn->getFunctionType()->getNumParams() != 2) { return stdx::none; }
+
+    const llvm::IRBuilderBase::InsertPointGuard keep{builder_};
+    auto* block{llvm::BasicBlock::Create(context_, "safety.fail", &fn)};
+    builder_.SetInsertPoint(block);
+    auto* msg_ty{panic_fn->getFunctionType()->getParamType(0)};
+    auto* loc_ty{llvm::cast<llvm::StructType>(panic_fn->getFunctionType()->getParamType(1))};
+    auto* message{builder_.CreatePHI(builder_.getPtrTy(), 0, "panic.msg")};
+    auto* length{builder_.CreatePHI(usize_const(0)->getType(), 0, "panic.len")};
+    auto* line{builder_.CreatePHI(builder_.getInt32Ty(), 0, "panic.line")};
+    auto* column{builder_.CreatePHI(builder_.getInt32Ty(), 0, "panic.column")};
+
+    llvm::Value* msg_arg{llvm::UndefValue::get(msg_ty)};
+    msg_arg = builder_.CreateInsertValue(
+        msg_arg, message, {static_cast<u32>(gir::SLICE_PTR_FIELD_INDEX)});
+    msg_arg =
+        builder_.CreateInsertValue(msg_arg, length, {static_cast<u32>(gir::SLICE_LEN_FIELD_INDEX)});
+    llvm::Value* loc_arg{llvm::UndefValue::get(loc_ty)};
+    loc_arg = builder_.CreateInsertValue(
+        loc_arg, text_slice(llvm_module_->getName(), loc_ty->getElementType(0)), {0U});
+    loc_arg = builder_.CreateInsertValue(loc_arg, line, {1U});
+    loc_arg = builder_.CreateInsertValue(loc_arg, column, {2U});
+    loc_arg = with_function(loc_arg, loc_ty);
+    builder_.CreateCall(panic_fn, {msg_arg, loc_arg});
+    builder_.CreateUnreachable();
+    return guard_panics_.emplace(&fn, guard_panic{block, message, length, line, column})
+        .first->second;
+}
+
 auto llvm_lowering::emit_arith_guard(llvm::Value*            bad,
                                      std::string_view        message,
                                      const gir::instruction& inst) -> void {
@@ -832,6 +866,20 @@ auto llvm_lowering::emit_arith_guard(llvm::Value*            bad,
     // A vector operation fails when any of its lanes does
     if (bad->getType()->isVectorTy()) { bad = builder_.CreateOrReduce(bad); }
     auto* cur_fn{builder_.GetInsertBlock()->getParent()};
+    if (const auto shared{guard_panic_of(*cur_fn)}) {
+        auto*      text{builder_.CreateGlobalString(std::string{message}, "panic.str")};
+        const auto loc{inst.location.value_or(source_location{}).one_based()};
+        auto*      from{builder_.GetInsertBlock()};
+        auto*      ok_bb{llvm::BasicBlock::Create(context_, "safety.ok", cur_fn)};
+        builder_.CreateCondBr(bad, shared->block, ok_bb);
+        shared->message->addIncoming(text, from);
+        shared->length->addIncoming(usize_const(message.size()), from);
+        shared->line->addIncoming(builder_.getInt32(static_cast<u32>(loc.line)), from);
+        shared->column->addIncoming(builder_.getInt32(static_cast<u32>(loc.column)), from);
+        builder_.SetInsertPoint(ok_bb);
+        return;
+    }
+
     auto* fail_bb{llvm::BasicBlock::Create(context_, "safety.fail", cur_fn)};
     auto* ok_bb{llvm::BasicBlock::Create(context_, "safety.ok", cur_fn)};
     builder_.CreateCondBr(bad, fail_bb, ok_bb);
@@ -886,24 +934,28 @@ auto llvm_lowering::emit_checked_arith(const gir::instruction& inst,
     case gir::instruction_kind::ADD:
     case gir::instruction_kind::SUB:
     case gir::instruction_kind::MUL: {
-        if (!is_signed) { return nullptr; } // unsigned wrap is defined
-        const auto id{inst.kind == gir::instruction_kind::ADD ? llvm::Intrinsic::sadd_with_overflow
-                      : inst.kind == gir::instruction_kind::SUB
-                          ? llvm::Intrinsic::ssub_with_overflow
-                          : llvm::Intrinsic::smul_with_overflow};
+        const auto id{[&] {
+            switch (inst.kind) {
+            case gir::instruction_kind::ADD:
+                return is_signed ? llvm::Intrinsic::sadd_with_overflow
+                                 : llvm::Intrinsic::uadd_with_overflow;
+            case gir::instruction_kind::SUB:
+                return is_signed ? llvm::Intrinsic::ssub_with_overflow
+                                 : llvm::Intrinsic::usub_with_overflow;
+            default:
+                return is_signed ? llvm::Intrinsic::smul_with_overflow
+                                 : llvm::Intrinsic::umul_with_overflow;
+            }
+        }()};
         auto*      fn{llvm::Intrinsic::getOrInsertDeclaration(llvm_module_.get(), id, {int_ty})};
         auto*      pair{builder_.CreateCall(fn, {lhs, rhs})};
         auto*      overflow{builder_.CreateExtractValue(pair, {1U})};
 
-        std::string_view msg;
-        if (inst.kind == gir::instruction_kind::ADD) {
-            msg = "signed addition overflow";
-        } else if (inst.kind == gir::instruction_kind::SUB) {
-            msg = "signed subtraction overflow";
-        } else {
-            msg = "signed multiplication overflow";
-        }
-        emit_arith_guard(overflow, msg, inst);
+        const std::string_view sign{is_signed ? "signed" : "unsigned"};
+        const std::string_view what{inst.kind == gir::instruction_kind::ADD   ? "addition"
+                                    : inst.kind == gir::instruction_kind::SUB ? "subtraction"
+                                                                              : "multiplication"};
+        emit_arith_guard(overflow, fmt::format("{} {} overflow", sign, what), inst);
         return builder_.CreateExtractValue(pair, {0U});
     }
     case gir::instruction_kind::DIV:

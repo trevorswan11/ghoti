@@ -22,11 +22,11 @@ TEST_CASE("arbitrary-width integer declarations and arithmetic") {
     )") == 0);
 }
 
-TEST_CASE("wide unsigned integer wraps modulo 2^N") {
+TEST_CASE("a narrow unsigned integer wraps modulo 2^N under `+%`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut x: u3 = 7;
-            x = x + 1;                      // wraps to 0
+            x = x +% 1;                     // wraps to 0
             return @intCast(i32, x);
         };
     )") == 0);

@@ -1160,6 +1160,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)
     - A compile-time `@memset` fills integers and floats past 128 bits too
+- **Breaking:** integer overflow follows Zig (#538)
+    - An unsigned `+`, `-` or `*` that overflows panics at runtime in a safe build mode, as a signed one already did; it used to wrap
+    - A fold that overflows is a compile error, signed or unsigned, even inside a runtime function: `const a: u8 = 200; a + 100` no longer wraps to 44
+    - A known shift amount at or past the shifted type's width is a compile error there too
+    - `+%`, `-%`, `*%`, `-%x` and `<<%` wrap on purpose; `@addWithOverflow` and the rest report the overflow
 - Fixed: a parameterized impl's method that read a sibling constant built from the impl's parameters, as `const N = @sizeOf(T);`, crashed the compiler; it reads its own instance's
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)
