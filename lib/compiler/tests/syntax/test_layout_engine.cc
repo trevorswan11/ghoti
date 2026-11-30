@@ -1,8 +1,12 @@
+#include <initializer_list>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/syntax/doc.hh"
@@ -179,6 +183,46 @@ TEST_CASE("layout_engine renders all doc_manager roots in sequence") {
     std::ostringstream os;
     syntax::layout_engine{m}.render(os);
     CHECK(os.str() == "hello world");
+}
+
+namespace {
+
+// `words` joined by breakable spaces in a fill, with no heads
+[[nodiscard]] auto word_fill(syntax::doc_manager& m, std::initializer_list<std::string_view> words)
+    -> syntax::doc_id {
+    std::vector<syntax::doc_id> parts;
+    for (const auto word : words) {
+        if (!parts.empty()) { parts.emplace_back(m.line()); }
+        parts.emplace_back(m.text(word));
+    }
+    return m.group(
+        m.fill(std::move(parts), std::vector<stdx::option<syntax::doc_id>>(words.size() - 1)));
+}
+
+} // namespace
+
+TEST_CASE("layout_engine fill keeps as many contents on a line as fit") {
+    syntax::doc_manager m;
+    const auto          root{word_fill(m, {"aaaa", "bbbb", "cccc", "dddd", "eeee"})};
+    CHECK(helpers::render_docs(m, root, 100) == "aaaa bbbb cccc dddd eeee");
+    CHECK(helpers::render_docs(m, root, 20) == "aaaa bbbb cccc dddd\n    eeee");
+    CHECK(helpers::render_docs(m, root, 10) == "aaaa bbbb\n    cccc\n    dddd\n    eeee");
+}
+
+TEST_CASE("layout_engine fill fits its last content with what follows") {
+    syntax::doc_manager m;
+    const auto          root{m.concat({word_fill(m, {"aaaa", "bbbb"}), m.text(");")})};
+    CHECK(helpers::render_docs(m, root, 11) == "aaaa bbbb);");
+    CHECK(helpers::render_docs(m, root, 10) == "aaaa\n    bbbb);");
+}
+
+TEST_CASE("layout_engine assigned value stays, moves to the next line, or breaks inside") {
+    syntax::doc_manager m;
+    const auto          root{m.concat(
+        {m.text("let x ="), m.assigned(word_fill(m, {"aaaa", "bbbb", "cccc"})), m.text(";")})};
+    CHECK(helpers::render_docs(m, root, 23) == "let x = aaaa bbbb cccc;");
+    CHECK(helpers::render_docs(m, root, 20) == "let x =\n    aaaa bbbb cccc;");
+    CHECK(helpers::render_docs(m, root, 14) == "let x = aaaa\n    bbbb cccc;");
 }
 
 } // namespace ghoti::tests

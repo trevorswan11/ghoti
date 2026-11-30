@@ -78,28 +78,11 @@ pub const cosq = fn(x: f128, y: f128): f128 {
     const c11: f64 = 0.1601061435794535138244346256065192782581e-23;
 
     let z = x * x;
-    let r = z *
-        (c1 +
-            z *
-                (c2 +
-                    z *
-                        (c3 +
-                            z *
-                                (c4 +
-                                    z *
-                                        (c5 +
-                                            z *
-                                                (c6 +
-                                                    z *
-                                                        (c7 +
-                                                            z *
-                                                                (c8 +
-                                                                    z *
-                                                                        (c9 +
-                                                                            z *
-                                                                                (c10 +
-                                                                                    z *
-                                                                                        c11))))))))));
+    let r = z * (c1 +
+        z * (c2 +
+            z * (c3 +
+                z * (c4 +
+                    z * (c5 + z * (c6 + z * (c7 + z * (c8 + z * (c9 + z * (c10 + z * c11))))))))));
     let hz = 0.5 * z;
     let w = 1.0 - hz;
 
@@ -182,23 +165,10 @@ pub const sinq = fn(x: f128, y: f128, iy: i32): f128 {
     let z = x * x;
     let v = z * x;
     let r = s2 +
-        z *
-            (s3 +
-                z *
-                    (s4 +
-                        z *
-                            (s5 +
-                                z *
-                                    (s6 +
-                                        z *
-                                            (s7 +
-                                                z *
-                                                    (s8 +
-                                                        z *
-                                                            (s9 +
-                                                                z *
-                                                                    (s10 +
-                                                                        z * (s11 + z * s12)))))))));
+        z * (s3 +
+            z * (s4 +
+                z * (s5 +
+                    z * (s6 + z * (s7 + z * (s8 + z * (s9 + z * (s10 + z * (s11 + z * s12)))))))));
 
     if (iy == 0) {
         return x + v * (s1 + z * r);
@@ -258,17 +228,11 @@ pub const tan = fn(x: f64, y: f64, odd: bool): f64 {
     // Break x^5*(t_table[1]+x^2*t_table[2]+...) into
     // x^5(t_table[1]+x^4*t_table[3]+...+x^20*t_table[11]) +
     // x^5(x^2*(t_table[2]+x^4*t_table[4]+...+x^22*[t_table[12]]))
-    r =
-        t_table[1] +
-            w *
-                (t_table[3] +
-                    w * (t_table[5] + w * (t_table[7] + w * (t_table[9] + w * t_table[11]))));
-    v =
-        z *
-            (t_table[2] +
-                w *
-                    (t_table[4] +
-                        w * (t_table[6] + w * (t_table[8] + w * (t_table[10] + w * t_table[12])))));
+    r = t_table[1] +
+        w * (t_table[3] + w * (t_table[5] + w * (t_table[7] + w * (t_table[9] + w * t_table[11]))));
+    v = z * (t_table[2] +
+        w * (t_table[4] +
+            w * (t_table[6] + w * (t_table[8] + w * (t_table[10] + w * t_table[12])))));
     s = z * x;
     r = y + z * (s * (r + v) + y) + s * t_table[0];
     w = x + r;
@@ -426,59 +390,26 @@ pub const tanq = fn(x: f128, y: f128, odd: i32): f128 {
     let mut w = z * z;
 
     let mut r = t5 +
-        w *
-            (t9 +
-                w *
-                    (t13 +
-                        w *
-                            (t17 +
-                                w *
-                                    (t21 +
-                                        w *
-                                            (t25 +
-                                                w *
-                                                    (t29 +
-                                                        w *
-                                                            (t33 +
-                                                                w *
-                                                                    (t37 +
-                                                                        w *
-                                                                            (t41 +
-                                                                                w *
-                                                                                    (t45 +
-                                                                                        w *
-                                                                                            (t49 +
-                                                                                                w *
-                                                                                                    (t53 +
-                                                                                                        w *
-                                                                                                            t57))))))))))));
+        w * (t9 +
+            w * (t13 +
+                w * (t17 +
+                    w * (t21 +
+                        w * (t25 +
+                            w * (t29 +
+                                w * (t33 +
+                                    w * (t37 +
+                                        w * (t41 +
+                                            w * (t45 + w * (t49 + w * (t53 + w * t57))))))))))));
 
-    let mut v = z *
-        (t7 +
-            w *
-                (t11 +
-                    w *
-                        (t15 +
-                            w *
-                                (t19 +
-                                    w *
-                                        (t23 +
-                                            w *
-                                                (t27 +
-                                                    w *
-                                                        (t31 +
-                                                            w *
-                                                                (t35 +
-                                                                    w *
-                                                                        (t39 +
-                                                                            w *
-                                                                                (t43 +
-                                                                                    w *
-                                                                                        (t47 +
-                                                                                            w *
-                                                                                                (t51 +
-                                                                                                    w *
-                                                                                                        t55))))))))))));
+    let mut v = z * (t7 +
+        w * (t11 +
+            w * (t15 +
+                w * (t19 +
+                    w * (t23 +
+                        w * (t27 +
+                            w * (t31 +
+                                w * (t35 +
+                                    w * (t39 + w * (t43 + w * (t47 + w * (t51 + w * t55))))))))))));
 
     let mut s = z * x;
     r = y + z * (s * (r + v) + y) + t3 * s;

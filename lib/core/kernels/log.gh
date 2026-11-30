@@ -374,11 +374,9 @@ pub const log_f64 = fn(x: f64): f64 {
         let r2 = r * r;
         let r3 = r * r2;
 
-        let y = r3 *
-            (poly1[1] + r * poly1[2] + r2 * poly1[3] +
-                r3 *
-                    (poly1[4] + r * poly1[5] + r2 * poly1[6] +
-                        r3 * (poly1[7] + r * poly1[8] + r2 * poly1[9] + r3 * poly1[10])));
+        let y = r3 * (poly1[1] + r * poly1[2] + r2 * poly1[3] +
+            r3 * (poly1[4] + r * poly1[5] + r2 * poly1[6] +
+                r3 * (poly1[7] + r * poly1[8] + r2 * poly1[9] + r3 * poly1[10])));
 
         let mut w = r * 0x1p27;
         let rhi = r + w - w;
@@ -431,8 +429,8 @@ pub const log_f64 = fn(x: f64): f64 {
 
     let r2 = r * r;
 
-    let y = lo + r2 * poly[0] + r * r2 * (poly[1] + r * poly[2] + r2 * (poly[3] + r * poly[4])) +
-        hi;
+    let y =
+        lo + r2 * poly[0] + r * r2 * (poly[1] + r * poly[2] + r2 * (poly[3] + r * poly[4])) + hi;
     return y;
 };
 

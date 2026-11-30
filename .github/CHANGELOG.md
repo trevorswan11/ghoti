@@ -1112,6 +1112,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed `GHOTI_STDLIB`, `GHOTI_START`, and `GHOTI_COMPILER_RT` being ignored when their value is quoted, as cmd.exe's `set VAR="..."` leaves it, which silently fell back to the `lib` next to the executable (#420)
     - Relative values are resolved against the working directory
 - **Breaking:** `GHOTI_STDLIB`, `GHOTI_START` or `GHOTI_COMPILER_RT` set to a path that isn't a file is an error naming the variable, instead of silently using the shipped `lib`; unset it to use the shipped one (#425)
+- `ghoti fmt` lays out long operator expressions like the project's clang-format, with one indent per parenthesis (#443)
+    - A broken run of one precedence, `a + b - c`, fills each line with as many operands as fit, instead of breaking at one operator per level
+    - A parenthesized chain stays after its operator, as `z * (s3 +`, when it can't fit on a line of its own, so nested polynomials step in four columns per level instead of eight
+    - A value after `=` moves whole to the next line when it fits there, and otherwise breaks where it is
 - `ghoti fmt` says when formatting a file would change its meaning, which is a formatter bug, and ends such a run with the error asking for a bug report (#310)
     - `-v`/`--verbose` explains each such file: where the syntax trees first differ, or where the formatted text stops parsing
 - Fixed: `ghoti fmt` refused to format a file with a raw name that is a word operator, like `@"and"`, or a `pub` member whose name needs the raw form, like `pub @"type": type` (#500)

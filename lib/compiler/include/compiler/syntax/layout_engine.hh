@@ -1,5 +1,6 @@
 #pragma once
 
+#include <initializer_list>
 #include <ostream>
 
 #include <gsl/span>
@@ -20,6 +21,9 @@ struct layout_command {
     doc_id      doc;
     u16         indent_cols;
     layout_mode mode;
+    // The part a broken fill continues from, and whether one of its separators broke before it
+    u32  fill_from{0};
+    bool fill_broken{false};
 };
 
 class layout_engine {
@@ -39,6 +43,10 @@ class layout_engine {
     // line in `rest` (the commands still to render, innermost last)
     auto fits(u32 current_width, doc_id doc, gsl::span<const layout_command> rest) const noexcept
         -> bool;
+    // As `fits`, for several docs one after another
+    auto fits_all(u32                             current_width,
+                  std::initializer_list<doc_id>   docs,
+                  gsl::span<const layout_command> rest) const noexcept -> bool;
     auto measure(doc_id doc, i64& width_left) const noexcept -> bool;
     // Measures `doc` as rendered in `mode` until its first line break: true at a break, false once
     // the line overflows, none when it ends first

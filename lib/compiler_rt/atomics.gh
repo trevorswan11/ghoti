@@ -14,8 +14,7 @@ const AtomicRmwOp = builtin.AtomicRmwOp;
 /// isn't wired up here). LLVM also sets `v6m` on every later core, so ARMv6-M is the one with it
 /// but neither `v6t2` (ARMv7 and up) nor `v8m`.
 const is_armv6m = @cfgValue((arch == .arm or arch == .thumb) and cpu.has(.v6m) and
-    !cpu.has(.v6t2) and
-    !cpu.has(.v8m));
+    !cpu.has(.v6t2) and !cpu.has(.v8m));
 
 /// A RISC-V without the `A` extension, like the bare-metal `generic` CPU, has no atomics at all
 const is_riscv_without_atomics = @cfgValue((arch == .riscv32 or arch == .riscv64) and !cpu.has(.a));

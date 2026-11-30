@@ -329,11 +329,10 @@ const no_args = fn(): []Arg {
                 out[written] = 0;
             }
             if (write) {
-                slots[count] =
-                    .{
-                        .ptr = @ptrFromInt(^u8, @intFromPtr(out) + start),
-                        .len = written - start,
-                    };
+                slots[count] = .{
+                    .ptr = @ptrFromInt(^u8, @intFromPtr(out) + start),
+                    .len = written - start,
+                };
             }
             written += 1;
             count += 1;
