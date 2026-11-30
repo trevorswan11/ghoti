@@ -113,9 +113,8 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
         if (fn_->self_generic) { return generic_ref{&*fn_->self_generic}; }
         return function_ref{&*fn_};
     }
-    if (index >= captures_.size()) {
-        return comp_.unsupported(u_, src_of(inst), "a capture of a runtime value");
-    }
+    // A runtime value captured is read only when the code runs
+    if (index >= captures_.size()) { return comp_.needs_runtime(u_, src_of(inst)); }
 
     return operand{captures_[index]};
 }
@@ -124,8 +123,8 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const bool  further{!declaring_ && declared_ && is_comptime()};
     if (!further && (!declaring_ || !is_comptime())) {
-        if (fn_ && !declaring_) { return local_closure(inst); }
-        UNREACHABLE("a closure outside a function is part of a module-level declaration");
+        ASSERT(fn_ && !declaring_, "a closure outside a function is part of a declaration");
+        return local_closure(inst);
     }
 
     auto       rec{record(inst)};

@@ -552,25 +552,8 @@ auto compilation::report_deprecated(const unit& u, const source& src, std::strin
     warnings_.emplace_back(std::move(warning));
 }
 
-auto compilation::unsupported(const unit&          u,
-                              const source&        src,
-                              std::string          what,
-                              std::source_location loc) -> stdx::err<stop> {
-    if (const auto* log{std::getenv("GHOTI_STOP_LOG")}) {
-        if (auto* f{std::fopen(log, "a")}) {
-            const auto at{location_of(u, src)};
-            fmt::print(f,
-                       "{}:{}|{}|{}:{}|spec={}\n",
-                       std::string_view{loc.file_name()}.substr(
-                           std::string_view{loc.file_name()}.rfind("analysis") + 9),
-                       loc.line(),
-                       what,
-                       u.source->path.filename().string(),
-                       at.line,
-                       speculating_);
-            std::fclose(f);
-        }
-    }
+auto compilation::unsupported(const unit& u, const source& src, std::string what)
+    -> stdx::err<stop> {
     if (!stopped_at_) {
         stopped_at_.emplace<sema::unsupported>({
             .what  = std::move(what),

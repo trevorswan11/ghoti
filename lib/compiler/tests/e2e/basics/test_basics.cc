@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -78,6 +80,31 @@ TEST_CASE("Module-scope `const P = @ptrFromInt(...)` materializes cleanly") {
         };
     )")};
     CHECK(exit_code == 7);
+}
+
+TEST_CASE("Operators report the operands they can't take") {
+    CHECK(helpers::raised(
+        "const f = fn(): i32 { let x: i64 = 3; return if (@intCast(x) == 3) 1 else 0; };",
+        sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const V = @Vector(2, u32);
+        const f = fn(): void { let mut v: V = .{ 1, 2 }; v[0] = 3; const w = -v; };
+    )",
+                          sema::error::OPERATOR_TYPE_MISMATCH));
+    CHECK(helpers::raised("const g: i32 = 1; const f = fn(): void { const p = ^mut g; };",
+                          sema::error::ASSIGNMENT_TO_CONST));
+}
+
+TEST_CASE("Compile-time pointers made from integers compare by address") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): i32 {
+            const p: ^i32 = @ptrFromInt(^i32, 16);
+            const q: ^i32 = @ptrFromInt(^i32, 32);
+            return if (p != q and p == p) 1 else 0;
+        };
+        const v = t();
+        pub const main = fn(): i32 { return v; };
+    )") == 1);
 }
 
 } // namespace ghoti::tests

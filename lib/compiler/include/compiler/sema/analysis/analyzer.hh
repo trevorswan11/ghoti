@@ -1180,6 +1180,10 @@ class analyzer {
                                     ip::index                      value,
                                     const source&                  src) -> result<ip::index>;
     // An element or field of comptime memory
+    // An element through a pointer into compile-time memory, the pointee itself unless it is a
+    // sequence
+    [[nodiscard]] auto pointee_elem_place(const comptime_place& p, ref index_ref, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto comptime_elem_place(const comptime_place& p,
                                            ref                   index_ref,
                                            const source&         src) -> result<operand>;
@@ -1766,6 +1770,9 @@ class analyzer {
     [[nodiscard]] auto value_of_bits(u128 bits, sema::type& type, const source& src)
         -> result<ip::index>;
     // The bytes a known value is stored as in the target's byte order, and the value they make
+    // The value a `@memset` writes into a `type`, the byte repeated through every part
+    [[nodiscard]] auto filled_value(sema::type& type, u8 byte, const source& src)
+        -> result<ip::index>;
     [[nodiscard]] auto bytes_of(ip::index value, const sema::type& type, const source& src)
         -> result<stdx::option<std::vector<u8>>>;
     [[nodiscard]] auto value_of_bytes(gsl::span<const u8> bytes,

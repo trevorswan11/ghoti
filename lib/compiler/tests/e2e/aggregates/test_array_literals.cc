@@ -118,4 +118,27 @@ TEST_CASE("`@intFromPtr` of a known address reads where runtime code stores it")
     )") == 1);
 }
 
+TEST_CASE("A compile-time `@memset` fills every part of a struct element") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32, b: [2]u8 };
+        const t = fn(): i32 {
+            let mut a: [2]mut S = undefined;
+            @memset(a[0..], 1);
+            return @intCast(a[1].a % 256) + a[0].b[1];
+        };
+        const x = t();
+        pub const main = fn(): i32 { return x; };
+    )") == 2);
+}
+
+TEST_CASE("A compile-time pointer to one value is indexed at zero") {
+    CHECK(helpers::compile_and_run(R"(
+        const set = fn(p: ^mut i32): void { p[0] = 7; };
+        const get = fn(p: ^i32): i32 { return p[0]; };
+        const t = fn(): i32 { let mut x: i32 = 1; set(^mut x); let y: i32 = 4; return x + get(^y); };
+        const v = t();
+        pub const main = fn(): i32 { return v; };
+    )") == 11);
+}
+
 } // namespace ghoti::tests

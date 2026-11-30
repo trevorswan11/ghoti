@@ -1027,4 +1027,28 @@ TEST_CASE("An impl target's fixed arguments pick the instances it covers") {
                           sema::error::DUPLICATE_IMPL));
 }
 
+TEST_CASE("A parameterized impl's target calls a constructor with its parameters directly") {
+    constexpr std::string_view DEFS{R"(
+        const I = interface { const f = fn(&self): i32; };
+        const Box = fn(comptime T: type): type { return struct { v: T }; };
+        const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+        const B8 = Box(u8);
+    )"};
+    CHECK(helpers::raised(fmt::format(R"({}
+        impl(T: type) I for B8 {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+        const g = fn(): i32 {{ const b: B8 = .{{ .v = 1 }}; return b.f(); }};
+    )",
+                                      DEFS),
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(fmt::format(R"({}
+        impl(T: type) I for Pair(Box(T), i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+        const g = fn(): i32 {{
+            const p: Pair(Box(u8), i32) = .{{ .a = .{{ .v = 1 }}, .b = 2 }};
+            return p.f();
+        }};
+    )",
+                                      DEFS),
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

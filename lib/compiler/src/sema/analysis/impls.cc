@@ -150,7 +150,11 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
     if (!n || !n->creator) { return stdx::option<std::vector<ip::index>>{}; }
     const auto call{yielded_inst(m, shape.target)};
     if (!call || (m.tag_of(*call) != tag::call && m.tag_of(*call) != tag::field_call)) {
-        return unsupported(*entry.owner, src, "an impl target that isn't a ctor call");
+        return report(*entry.owner,
+                      src,
+                      sema::error::TYPE_MISMATCH,
+                      "A parameterized impl's target calls a type constructor with its "
+                      "parameters, as in `impl(T: type) I for Box(T)`");
     }
 
     // The ctor is a declaration of this module, or a member of an imported one as `std.Option`
@@ -195,7 +199,10 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
 
     const auto args{rec.refs_field()};
     if (!ctor_decl) {
-        return unsupported(*entry.owner, src, "an impl target whose ctor isn't a declaration");
+        return report(*entry.owner,
+                      src,
+                      sema::error::TYPE_MISMATCH,
+                      "A parameterized impl's target calls a type constructor declared by name");
     }
 
     const auto& creator{*n->creator};
@@ -214,16 +221,18 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
             continue;
         }
 
-        if (!creator.bindings[j].value) {
-            return unsupported(*entry.owner, src, "an impl target with fixed ctor arguments");
-        }
+        ASSERT(creator.bindings[j].value, "a type constructor's arguments are known");
         bound[static_cast<usize>(param - shape.params.begin())] = *creator.bindings[j].value;
     }
 
     std::vector<ip::index> values;
     for (const auto value : bound) {
         if (!value) {
-            return unsupported(*entry.owner, src, "an impl parameter only a fixed argument holds");
+            return report(*entry.owner,
+                          src,
+                          sema::error::TYPE_MISMATCH,
+                          "Each impl parameter must be an argument of the target's constructor "
+                          "itself, not part of a fixed argument");
         }
         values.emplace_back(*value);
     }
@@ -390,7 +399,10 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
 
 auto analyzer::analyze_interface_decl(inst_id inst) -> result<operand> {
     if (!is_comptime()) {
-        return comp_.unsupported(u_, src_of(inst), "an interface declared in a runtime body");
+        return comp_.report(u_,
+                            src_of(inst),
+                            sema::error::TYPE_USED_AS_VALUE,
+                            "An interface is a type, so it is declared with `const`");
     }
 
     auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::INTERFACE)};

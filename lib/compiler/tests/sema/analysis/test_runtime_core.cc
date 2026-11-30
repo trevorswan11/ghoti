@@ -85,13 +85,4 @@ TEST_CASE("Operands without a common type are reported") {
     CHECK(codes == std::vector{sema::error::NO_PEER_TYPE});
 }
 
-TEST_CASE("A construct this phase doesn't analyze stops the analysis") {
-    const auto run{
-        helpers::analyze_source("const S = struct { a: i32 }; const t = fn(): i32 { let mut a: "
-                                "[2]mut S = undefined; @memset(a[0..], 0); return a[0].a; }; "
-                                "const x = t();")};
-    REQUIRE(run->out->stopped_at);
-    CHECK_FALSE(run->out->succeeded());
-}
-
 } // namespace ghoti::tests

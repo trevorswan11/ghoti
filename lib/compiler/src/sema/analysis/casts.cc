@@ -1106,8 +1106,11 @@ auto analyzer::fold_cast(builtin_t         which,
                                      : TRY(bytes_of(index, from, src))};
                 const auto value{bytes ? TRY(value_of_bytes(*bytes, target, src)) : stdx::none};
                 if (!value) {
-                    return comp_.unsupported(
-                        u_, src, "this `@bitCast` of an array at compile time");
+                    return comp_.report(u_,
+                                        src,
+                                        sema::error::COMPTIME_EVALUATION_FAILED,
+                                        "A `@bitCast` of lanes narrower than a byte is folded only "
+                                        "up to 128 bits on a little-endian target");
                 }
                 return operand{*value};
             }
@@ -1207,7 +1210,12 @@ auto analyzer::fold_cast(builtin_t         which,
 
     // Speculating, the cast only means the value is computed at runtime
     if (comp_.speculating()) { return comp_.needs_runtime(u_, src); }
-    return comp_.unsupported(u_, src, "a pointer cast at compile time");
+
+    // An address of compile-time memory keeps the memory under its new type
+    if (const auto memory{v.data.as_opt<ip::memory_value>()}) {
+        return pool.intern(ip::memory_value{*memory}, target);
+    }
+    return comp_.needs_runtime(u_, src);
 }
 
 auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> result<operand> {

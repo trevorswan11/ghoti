@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -126,6 +128,25 @@ TEST_CASE("@byteSwap rejects operands without whole bytes") {
     helpers::expect_compile_error("pub const main = fn(): i32 { _ = @byteSwap(1); return 0; };");
     helpers::expect_compile_error(
         "pub const main = fn(): i32 { let mut x: f32 = 1.0; _ = @byteSwap(x); return 0; };");
+}
+
+TEST_CASE("A math builtin of an undefined operand is undefined, and a wrong operand is an error") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): i32 {
+            const x: u16 = undefined;
+            const y = @byteSwap(x);
+            const z = @popCount(x);
+            const a = @abs(@as(i32, undefined));
+            const m = @min(@as(i32, 3), @as(i32, undefined));
+            return 4;
+        };
+        const v = t();
+        pub const main = fn(): i32 { return v; };
+    )") == 4);
+    CHECK(helpers::raised("const n = @clz(1 << 40); const f = fn(): i32 { return n; };",
+                          sema::error::LITERAL_OUT_OF_RANGE));
+    CHECK(helpers::raised("const f = fn(): void { const r = @sqrt(true); };",
+                          sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -145,7 +146,11 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
     -> result<void> {
     auto& alloc{comp_.alloc_at(p)};
     if (!p.borrowed && alloc.frame != frame_ && alloc.frame != env_frame_) {
-        return comp_.unsupported(u_, src, "a store to another analysis's comptime allocation");
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A compile-time evaluation can't write memory another evaluation "
+                            "owns");
     }
 
     if (!p.borrowed && alloc.runtime_depth != runtime_depth_) {
@@ -176,7 +181,11 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
     // An untyped `.{...}` or `.name` is known once it takes the slot's type
     if (is_untyped_literal(value)) {
         if (!alloc.type) {
-            return comp_.unsupported(u_, src, "an untyped literal with no type to take");
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                "An untyped `.{ ... }` or `.name` takes the type of the memory it "
+                                "is stored in, so write the `comptime let mut`'s type");
         }
 
         auto&      type{*alloc.type};
@@ -294,6 +303,39 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     return {};
 }
 
+auto analyzer::filled_value(sema::type& type, u8 byte, const source& src) -> result<ip::index> {
+    auto& pool{comp_.constants()};
+
+    // An aggregate's parts each hold the byte through their own width
+    const auto fill_all{[&](auto&& types) -> result<ip::index> {
+        std::vector<stdx::option<ip::index>> parts;
+        for (auto& part : types) { parts.emplace_back(TRY(filled_value(part, byte, src))); }
+        return pool.intern(ip::aggregate_value{std::move(parts)}, type);
+    }};
+    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+        return fill_all(std::vector<std::reference_wrapper<sema::type>>(arr->len, arr->underlying));
+    }
+    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+        st && !st->is_bit_packed()) {
+        std::vector<std::reference_wrapper<sema::type>> fields;
+        for (usize i{0}; i < st->fields.size(); ++i) { fields.emplace_back(st->type_at(i)); }
+        return fill_all(fields);
+    }
+
+    const auto width{bit_width(type)};
+    if (!width || *width % 8 != 0 || *width > 128) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("`@memset` can't fill a '{}' at compile time",
+                                        comp_.ctx().type_display_name(type)));
+    }
+
+    u128 pattern{0};
+    for (u64 k{0}; k < *width / 8; ++k) { pattern |= u128{byte} << (k * 8); }
+    return value_of_bits(pattern, type, src);
+}
+
 auto analyzer::comptime_fill(const operand& dest, const operand& value, const source& src)
     -> result<void> {
     const auto into{TRY(comptime_range(dest, "@memset", src))};
@@ -305,16 +347,8 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
     // Each element is the byte repeated through its width, as the runtime fill writes it
     operand filled{byte};
     if (!sema::is_same_unqualified(*into.elem, ctx.get_int(8, false))) {
-        const auto width{bit_width(*into.elem)};
-        if (!width || *width % 8 != 0 || *width > 128) {
-            return comp_.unsupported(u_, src, "a `@memset` of wide elements at compile time");
-        }
-
         const auto known{int_of(pool.value_at(TRY(require_comptime(byte, src))))};
-        const auto low{static_cast<u128>(*known->to_u128())};
-        u128       pattern{0};
-        for (u64 k{0}; k < *width / 8; ++k) { pattern |= low << (k * 8); }
-        filled = operand{TRY(value_of_bits(pattern, *into.elem, src))};
+        filled = operand{TRY(filled_value(*into.elem, static_cast<u8>(*known->to_u128()), src))};
     }
 
     for (u64 i{0}; i < into.len; ++i) {
@@ -604,6 +638,29 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
     elements[step.index] =
         TRY(with_element(elements[step.index], *step.type, path.subspan(1), value, src));
     return pool.intern(ip::aggregate_value{std::move(elements)}, type);
+}
+
+auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const source& src)
+    -> result<operand> {
+    // A pointer to one value reaches only that value, at index zero
+    auto& pointee{type_of(operand{p})};
+    if (pointee.get_kind() == sema::type_kind::ARRAY || sema::is_vector(pointee)) {
+        return comptime_elem_place(p, index_ref, src);
+    }
+
+    const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
+    const auto index{at ? int_of(comp_.constants().value_at(*at)) : stdx::none};
+    if (!index) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
+                            std::string{ASSIGN_NOT_FOLDABLE});
+    }
+    if (!index->is_zero()) {
+        return comp_.report(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index out of bounds");
+    }
+    return operand{p};
 }
 
 auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const source& src)
@@ -950,18 +1007,20 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     auto yielded{*out.yielded};
     name_local_generic(yielded, name);
     if (yielded.is<generic_ref>() && !type_ref) { return yielded; }
+    // A function is bound only at its signature, while `^f` coerces to a pointer type like a value
     if (const auto fn{yielded.as_opt<function_ref>()}) {
         if (!type_ref || names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
             return yielded;
         }
-
-        return comp_.report(
-            u_,
-            src,
-            sema::error::TYPE_MISMATCH,
-            fmt::format("A local function's type is its signature '{}', not '{}'",
-                        comp_.ctx().type_display_name(*fn->fn->type),
-                        comp_.ctx().type_display_name(*TRY(resolve_type(*type_ref, src)))));
+        if (TRY(resolve_type(*type_ref, src))->get_kind() != sema::type_kind::POINTER) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("A local function's type is its signature '{}', not '{}'",
+                            comp_.ctx().type_display_name(*fn->fn->type),
+                            comp_.ctx().type_display_name(*TRY(resolve_type(*type_ref, src)))));
+        }
     }
 
     // An untyped literal takes the declared type before it can be known
@@ -1147,9 +1206,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         }
 
         const auto found{mem_views_.find(*lhs)};
-        if (found == mem_views_.end()) {
-            return comp_.unsupported(u_, src, "a copy into a slice range");
-        }
+        ASSERT(found != mem_views_.end(), "a range a copy writes was viewed with its storage");
 
         const auto dest{found->second};
         const auto given{TRY(resolve_value(d.bin.rhs, src))};
@@ -1341,9 +1398,7 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     if (is_comptime() && target.is<global_ref>()) { return comp_.needs_runtime(u_, src); }
 
     const auto slot{target.as_opt<place>()};
-    if (!slot || (!slot->pending && !slot->address.type)) {
-        return comp_.unsupported(u_, src, "a load from a non-place");
-    }
+    ASSERT(slot && (slot->pending || slot->address.type), "AstGen loads only from a place");
 
     TRY(require_runtime(src));
     return operand{TRY(read(*slot, src))};
@@ -1353,9 +1408,8 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     const auto&   src{src_of(inst)};
     const decl_id decl{mod().data_of(inst).un.aux};
     const auto&   d{mod().decl_at(decl)};
-    if (d.kind != decl_kind::VALUE && d.kind != decl_kind::IMPORT) {
-        return comp_.unsupported(u_, src, "a use of a non-value declaration");
-    }
+    ASSERT(d.kind == decl_kind::VALUE || d.kind == decl_kind::IMPORT,
+           "AstGen names only value and import declarations");
 
     // A sibling member of a ctor instance's type is that instance's
     const bool in_scope{scope_ && d.owner == scope_->inst};
@@ -1377,7 +1431,8 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
     if (!global) {
         // A module-level `comptime let mut` is a place already
         if (as_place && !value.is<comptime_place>()) {
-            return comp_.unsupported(u_, src, "a place on a non-`let mut` declaration");
+            return comp_.report(
+                u_, src, sema::error::ASSIGNMENT_TO_CONST, std::string{ASSIGN_CONSTANT});
         }
 
         return value;

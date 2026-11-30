@@ -664,10 +664,9 @@ auto analyzer::widened_arithmetic(ref r, sema::type& target, const source& src)
         }
 
         const auto value{TRY(as_runtime(op, src))};
-        if (!value.type || !sema::is_integer(value.type->get_kind()) ||
-            !sema::is_implicit_widenable(*value.type, target)) {
-            UNREACHABLE("only an integer operand widens to the shared integer type");
-        }
+        ASSERT(value.type && sema::is_integer(value.type->get_kind()) &&
+                   sema::is_implicit_widenable(*value.type, target),
+               "only an integer operand widens to the shared integer type");
 
         return gir::value{builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, target),
                           target};
@@ -807,31 +806,9 @@ auto analyzer::compare_pointers(const binary_info& info,
             pool.intern(info.kind == instruction_kind::NE, builtin(sema::type_kind::BOOL))};
     }
 
-    // Pointers made from integers order by those integers
-    if (is_comptime() && !gir_fn_ && known_l && known_r) {
-        auto&      pool{comp_.constants()};
-        const auto lv{
-            pool.value_at(*known_l).data.as_opt<u64>().transform([](u64 v) { return v; })};
-        const auto rv{
-            pool.value_at(*known_r).data.as_opt<u64>().transform([](u64 v) { return v; })};
-        if (lv && rv) {
-            const bool held{info.kind == instruction_kind::LT   ? *lv < *rv
-                            : info.kind == instruction_kind::LE ? *lv <= *rv
-                            : info.kind == instruction_kind::GT ? *lv > *rv
-                                                                : *lv >= *rv};
-            return operand{pool.intern(held, builtin(sema::type_kind::BOOL))};
-        }
-    }
-
-    // A runtime body folding a condition compares them at runtime instead
-    if (is_comptime() && gir_fn_) { return comp_.needs_runtime(u_, src); }
-    if (is_comptime()) {
-        if (!known_l || !known_r) { return comp_.needs_runtime(u_, src); }
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            "Addresses of different compile-time values have no order");
-    }
+    // A runtime body folding a condition compares them at runtime instead, as does a pointer
+    // only the running program knows
+    if (is_comptime()) { return comp_.needs_runtime(u_, src); }
     // Even two known pointers compare at runtime
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto l{TRY(as_runtime(lhs, src))};

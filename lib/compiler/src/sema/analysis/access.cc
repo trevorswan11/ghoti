@@ -166,8 +166,17 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
     }
 
     if (op.is<anon_init>()) { return untyped_address(src); }
-    if (op.is<comptime_place>() || op.is<function_ref>()) {
-        return comp_.unsupported(u_, src, "the address of a value with no runtime storage");
+    if (op.is<comptime_place>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_MUT_ADDRESS_OF,
+                            "Cannot take the address of a `comptime let mut`; it has no storage");
+    }
+    if (op.is<function_ref>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "A function has no storage to address here; take `^f` for its code");
     }
 
     // A value with no storage is spilled into a slot
@@ -839,7 +848,7 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return load_comptime(element.as<comptime_place>());
     }
     if (const auto memory{memory_target(object)}) {
-        const auto element{TRY(comptime_elem_place(*memory, d.bin.rhs, src))};
+        const auto element{TRY(pointee_elem_place(*memory, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());
     }
 
@@ -898,7 +907,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         return operand{*element};
     }
     if (const auto memory{memory_target(object)}) {
-        return comptime_elem_place(*memory, index_ref, src);
+        return pointee_elem_place(*memory, index_ref, src);
     }
 
     // An element of a known value read at compile time is that element
@@ -1084,7 +1093,16 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
     }
 
     if (target.is<anon_init>()) { return untyped_address(src); }
-    if (is_comptime()) { return comp_.unsupported(u_, src, "an address at compile time"); }
+    if (is_comptime() && is_mut && comptime_value(target)) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ASSIGNMENT_TO_CONST,
+                            std::string{messages::MUTABLE_ADDRESS_OF_IMMUTABLE});
+    }
+    if (is_comptime()) {
+        return comp_.report(
+            u_, src, sema::error::TYPE_MISMATCH, "This has no storage, so it has no address");
+    }
 
     auto& target_type{type_of(target)};
     if (target_type.is_poison()) { return stdx::err{stop::POISON}; }
@@ -1250,7 +1268,8 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
         if (const auto value{comptime_deref(ptr)}) { return *value; }
     }
 
-    if (is_comptime()) { return comp_.unsupported(u_, src, "a dereference at compile time"); }
+    // An address of storage only the running program has, or one made from an integer
+    if (is_comptime()) { return comp_.needs_runtime(u_, src); }
     auto& type{type_of(ptr)};
     if (type.get_kind() == sema::type_kind::SLICE) {
         return deref_slice(d.un.operand, ptr, as_place, src);
@@ -1477,7 +1496,8 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         } else if (const auto agg{value.data.as_opt<ip::aggregate_value>()}) {
             for (const auto element : agg->elements) {
                 if (!element) {
-                    return comp_.unsupported(u_, src, "the address of undefined elements");
+                    pointee.emplace_back(pool.intern(ip::undefined_value{}, *elem));
+                    continue;
                 }
                 pointee.emplace_back(*element);
             }
@@ -1493,7 +1513,13 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         kind != sema::type_kind::POINTER && kind != sema::type_kind::REFERENCE) {
         return no_field(type, name, src);
     }
-    return comp_.unsupported(u_, src, fmt::format("a field of a comptime `{}`", type.to_string()));
+    // A known address with what it points at reads the field from there
+    if (const auto address{value.data.as_opt<ip::address_value>()};
+        address && address->pointee.size() == 1) {
+        const auto pointee{address->pointee.front()};
+        return comptime_field(pointee, name, src);
+    }
+    return comp_.needs_runtime(u_, src);
 }
 
 auto analyzer::untyped_address(const source& src) -> stdx::err<stop> {

@@ -800,7 +800,7 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     ASSERT(d.node, "a module-level declaration has a source node");
     const source src{*d.node};
     if (d.kind == decl_kind::IMPORT) {
-        return comp_.import_target(u_, *d.import, mod().string(d.name), src);
+        return comp_.import_target(u_, *d.import, mod().string(d.name));
     }
 
     // An `extern` function or global is declared with its type only for the linker to find
