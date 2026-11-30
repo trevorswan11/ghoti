@@ -525,15 +525,13 @@ class compilation {
     auto add_unit(mod::module_t& source, const module_t& uir) -> const unit&;
 
   private:
-    sema::context&  ctx_;
-    const program&  prog_;
-    analyze_options opts_;
-    // Units live in the arena, since the math kernels add them mid-analysis and nominals and
-    // instances point at them
-    std::vector<gsl::not_null<const unit*>> units_;
+    ghoti::arena                            arena_;
+    sema::context&                          ctx_;
+    const program&                          prog_;
+    analyze_options                         opts_;
+    std::vector<gsl::not_null<const unit*>> units_; // Must be stable for safe mid-analysis work
     std::vector<std::vector<decl_state>>    decls_;
     // Instances and nominals are referenced by address, so the arena keeps them in place
-    ghoti::arena                          arena_;
     std::vector<gsl::not_null<instance*>> instances_;
     std::vector<local_fn>                 local_fns_;
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
@@ -576,11 +574,9 @@ class compilation {
     u32                   vtables_{0};
     stdx::option<lowered> prelude_;
     stdx::option<u32>     prelude_unit_;
-    // Per math function, the unit of its kernel file once loaded. The lowered kernels live in
-    // the arena
+    // Per math function, the unit of its kernel file once loaded
     std::array<stdx::option<u32>, magic_enum::enum_count<math_function>()> kernel_units_{};
-    // The first unit added mid-analysis, whose symbols are always qualified since the names
-    // already handed out never saw them
+    // The first unit added mid-analysis, whose symbols are always qualified
     stdx::option<u32> late_units_from_;
     // Per unit, the `and` / `or` ops by the first inst of their left side, built on first use
     std::vector<stdx::option<ankerl::unordered_dense::map<inst_id, std::vector<inst_id>>>>
