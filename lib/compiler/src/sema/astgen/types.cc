@@ -243,8 +243,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
 }
 
 auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
-    // The tag names a type from the enclosing scope, lowered before the union's own members exist
-    // so an enclosing function's local it names is a capture
+    // Tag type lowers in enclosing scope before union members, so referenced locals capture
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> tag_type;
     if (node.tag_type) { tag_type = type_body(*node.tag_type); }
