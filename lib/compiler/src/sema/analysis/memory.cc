@@ -1434,8 +1434,16 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     // A mutable global is read only at runtime
     if (is_comptime() && target.is<global_ref>()) { return comp_.needs_runtime(u_, src); }
 
+    // A binding an earlier error left holding a value reads as that value
     const auto slot{target.as_opt<place>()};
-    ASSERT(slot && (slot->pending || slot->address.type), "AstGen loads only from a place");
+    if (!slot || (!slot->pending && !slot->address.type)) {
+        if (type_of(target).is_poison()) { return stdx::err{stop::POISON}; }
+        if (target.is<gir::value>() || target.is<ip::index>()) { return target; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "This name doesn't hold a value that can be read here");
+    }
 
     TRY(require_runtime(src));
     return operand{TRY(read(*slot, src))};

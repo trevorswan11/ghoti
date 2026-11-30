@@ -252,6 +252,9 @@ class formatter {
                               EndLine&&   end_line,
                               usize       limit_line,
                               bool        allow_leading_blank) -> stdx::option<verbatim_region>;
+    // Whether `expr` ends in an aggregate literal, which a lone call argument hugs the parentheses
+    // around: `.{ ... }`, `[_]T{ ... }`, or an operator chain whose last operand is one
+    [[nodiscard]] auto ends_with_aggregate(expr_handle expr) const -> bool;
     // Renders `count` comma-separated items that close on `close_line`. Each keeps the own-line
     // comments above it, the comment ending its line goes after its comma, and comments left
     // before the closing delimiter follow the last item.

@@ -70,7 +70,8 @@ auto identifier_needs_raw(std::string_view name) noexcept -> bool {
     if (name == "_") { return true; }
     if (get_keyword_opt(name)) { return true; }
     if (get_operator_opt(name)) { return true; }
-    return token_type::is_int_type_lexeme(name);
+    // A C type's name lexes as that type, so naming something else by it takes the raw form
+    return token_type::is_int_type_lexeme(name) || token_type::is_c_type_lexeme(name);
 }
 
 } // namespace ghoti::syntax

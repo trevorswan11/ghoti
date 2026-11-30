@@ -1242,6 +1242,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@implements(value, I)` takes a value for its type, as documented (#591)
 - Fixed: a module-level initializer slicing a mutable global, as `let mut s: []mut i32 = arr[1..];`, crashed the compiler; it is an error until such a slice can be a constant (#592)
 - The docs match the language: assignment is a statement, `@fnCtx` is gone, parameters are mutable copies, a `comptime_float` folds at `f128` precision, a string literal is `[N:0]u8` with the sentinel after its length, a `match` range never counts down, when a closure copies what it reads, and what a module-level initializer may read (#584, #585, #586, #587, #588, #589, #590, #592)
+- Fixed: crashes the fuzzer's first rounds found are diagnostics: a function literal in a top-level `comptime` block (#604), a capture in a destructuring the compiler didn't recognize (#605), reading a binding an earlier error left without a value (#606), an array length that isn't a known `usize` (#607), and an inline asm input of type `void` (#608)
+- Fixed: `@cVaCopy` declared a mis-mangled `llvm.va_copy` intrinsic, which failed LLVM verification (#609)
+- Fixed: an untyped `undefined` passed to a runtime `auto` parameter crashed codegen; the parameter carries nothing, like `void` (#610)
+- Fixed: `ghoti fmt` changed the meaning of a let-else whose `else` is a statement, a `comptime` pack parameter, and a raw name spelled like a C type, as `@"c_int"` (#611)
+- Fixed: `ghoti fmt` needed two passes on a lone argument ending in an aggregate literal, as `g(0 == [_]u8{ ... })` (#612)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

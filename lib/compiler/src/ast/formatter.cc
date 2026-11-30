@@ -1237,6 +1237,16 @@ auto formatter::visit(node_id, const asm_expr& node) -> syntax::doc_id {
     return doc_manager_.concat(std::move(head));
 }
 
+auto formatter::ends_with_aggregate(expr_handle expr) const -> bool {
+    switch (expr.get_kind()) {
+    case node_kind::INITIALIZER_EXPRESSION: return true;
+    case node_kind::ARRAY_EXPRESSION: return !ast_.get_as<array_expr>(node_id{expr}).is_type_expr;
+    case node_kind::BINARY_EXPRESSION:
+        return ends_with_aggregate(ast_.get_as<binary_expr>(node_id{expr}).rhs);
+    default: return false;
+    }
+}
+
 auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
     // `@call(modifier, f, args...)`: the modifier and the callee lead the argument list
     const usize lead{node.modifier ? 2UZ : 0UZ};
@@ -1267,14 +1277,12 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    // Multi-line lone args or aggregate literals hug parentheses so pass two is a no-op
-    const bool lone_aggregate{lead == 0 && node.arguments.size() == 1 && !node.args_force_break &&
-                              node.arguments.front()
-                                  .as_opt<expr_handle>()
-                                  .transform([](expr_handle h) {
-                                      return h.get_kind() == node_kind::INITIALIZER_EXPRESSION;
-                                  })
-                                  .value_or(false)};
+    // Multi-line lone args or ones ending in an aggregate literal hug parentheses so pass two is a
+    // no-op
+    const auto lone{lead == 0 && node.arguments.size() == 1 && !node.args_force_break
+                        ? node.arguments.front().as_opt<expr_handle>()
+                        : stdx::none};
+    const bool lone_aggregate{lone && ends_with_aggregate(*lone)};
     if (args.items.size() == 1 && !args.has_comments &&
         (lone_aggregate || doc_manager_.contains_hard_break(args.items[0]))) {
         return doc_manager_.concat({
@@ -1421,7 +1429,10 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         const auto& param{node.parameters[idx]};
         // An untyped pack (`rest...`) has no type to render at all.
         if (param.is_pack && !param.explicit_type) {
-            return doc_manager_.concat({format(param.name), doc_manager_.text("...")});
+            return doc_manager_.concat(
+                {doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
+                 format(param.name),
+                 doc_manager_.text("...")});
         }
         return doc_manager_.concat(
             {doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
@@ -2151,7 +2162,11 @@ auto formatter::visit(node_id, const decl_stmt& node) -> syntax::doc_id {
             ? doc_manager_.concat(
                   {doc_manager_.text(" else "), format(*node.destructure->otherwise)})
             : doc_manager_.nil(),
-        doc_manager_.text(";"),
+        // `else return;` and `else continue;` end in their own `;`, and only a block needs one
+        node.destructure && node.destructure->otherwise &&
+                node.destructure->otherwise->get_kind() != node_kind::BLOCK_STATEMENT
+            ? doc_manager_.nil()
+            : doc_manager_.text(";"),
     });
 }
 

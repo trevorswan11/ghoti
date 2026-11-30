@@ -2409,6 +2409,8 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
             auto* callee_fn_ty{callee_fn->getFunctionType()};
             for (const auto& op : inst.operands) {
                 if (op.type && sema::is_type_parameter_slot(*op.type)) { continue; }
+                // An untyped `undefined` argument has no storage, like `void`
+                if (op.type && op.type->get_kind() == sema::type_kind::UNDEFINED) { continue; }
                 auto* arg_val{lower_value(op)};
                 if (!arg_val || arg_val->getType()->isVoidTy()) { continue; }
                 if (op.type && op.type->get_kind() == sema::type_kind::ARRAY &&
@@ -2476,6 +2478,7 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
     for (const auto& operand : inst.operands | std::views::drop(1)) {
         // Match the direct-callee branch above
         if (operand.type && sema::is_type_parameter_slot(*operand.type)) { continue; }
+        if (operand.type && operand.type->get_kind() == sema::type_kind::UNDEFINED) { continue; }
         auto* arg_val{lower_value(operand)};
         if (!arg_val || arg_val->getType()->isVoidTy()) { continue; }
         arg_val = load_aggregate_arg(operand, arg_val);
@@ -3114,10 +3117,8 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* dest{lower_value(inst.operands[0])};
             auto* src{lower_value(inst.operands[1])};
             if (dest && src) {
-                auto* fn{
-                    llvm::Intrinsic::getOrInsertDeclaration(llvm_module_.get(),
-                                                            llvm::Intrinsic::vacopy,
-                                                            {dest->getType(), src->getType()})};
+                auto* fn{llvm::Intrinsic::getOrInsertDeclaration(
+                    llvm_module_.get(), llvm::Intrinsic::vacopy, {dest->getType()})};
                 builder_.CreateCall(fn, {dest, src});
             }
             return nullptr;
