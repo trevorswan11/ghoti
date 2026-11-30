@@ -697,7 +697,7 @@ auto holds_type_values_at(const type& t, u32 depth) noexcept -> bool {
     }
     if (t.get_kind() == type_kind::TYPE) { return !data.is<types::deferred_call>(); }
 
-    // An element or field of untyped number has no runtime form, as in Zig
+    // An element or field of untyped number has no runtime form
     const auto member{[&](const type& m) {
         return is_comptime_numeric(m.get_kind()) || holds_type_values_at(m, depth + 1);
     }};
