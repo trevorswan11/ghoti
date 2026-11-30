@@ -226,7 +226,8 @@ auto compilation::add_call_notes(sema::diagnostic& d) const -> void {
 
 analyzer::analyzer(compilation& comp, const unit& u, instance& fn) noexcept
     : comp_{comp}, u_{u}, fn_{fn}, captures_{fn.captures}, scope_{fn.scope},
-      self_type_{fn.self_type}, frame_{comp.next_frame()}, alloc_base_{comp.alloc_count()} {
+      self_type_{fn.self_type}, impl_{fn.impl}, frame_{comp.next_frame()},
+      alloc_base_{comp.alloc_count()} {
     env_values_ = fn.comptime_env;
     env_frame_  = fn.env_frame;
 }
@@ -244,6 +245,11 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
         if (binding && binding->value) {
             values_.insert_or_assign(param, operand{*binding->value});
             if (binding->has_slot) { ++arg; }
+            continue;
+        }
+
+        if (binding && binding->pack_size && !binding->has_slot) {
+            bind_comptime_pack(param, binding->pack_values);
             continue;
         }
 

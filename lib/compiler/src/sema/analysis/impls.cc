@@ -101,32 +101,39 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
         return;
     }
 
-    analyzer   a{*this, u};
-    const auto target{a.eval_type(shape.target, m.src_of((*entry)->inst))};
-    if (!target) { return; }
-    const auto applied{impls_of(**target)};
-    if (!applied) { return; }
-    for (const auto impl : *applied) {
-        if (impl->entry.get() != entry->get()) { continue; }
-        const auto ns{m.namespace_of(impl->entry->inst)};
-        if (!ns) { return; }
-        for (const auto member : ns->decls) {
-            const auto& d{m.decl_at(member)};
-            if (d.kind != decl_kind::VALUE || is_deferred_error(u, d)) { continue; }
-            DISCARD(analyze_impl_decl(*impl, member, *d.node));
-        }
-
-        // The interface's defaults the impl doesn't write are its members too
-        const auto iface{impl->interface ? nominal_of(*impl->interface) : stdx::none};
-        if (!iface) { continue; }
-        for (const auto& method : interface_methods(*iface)) {
-            const bool written{std::ranges::any_of(ns->decls, [&](decl_id member) {
-                return m.string(m.decl_at(member).name) == method.name;
-            })};
-            if (written) { continue; }
-            DISCARD(default_method(*impl, method.name));
-        }
+    const auto applied{plain_impl(**entry)};
+    if (!applied || !*applied) { return; }
+    auto&      impl{**applied};
+    const auto ns{m.namespace_of(impl.entry->inst)};
+    if (!ns) { return; }
+    for (const auto member : ns->decls) {
+        const auto& d{m.decl_at(member)};
+        if (d.kind != decl_kind::VALUE || is_deferred_error(u, d)) { continue; }
+        DISCARD(analyze_impl_decl(impl, member, *d.node));
     }
+
+    // The interface's defaults the impl doesn't write are its members too
+    const auto iface{impl.interface ? nominal_of(*impl.interface) : stdx::none};
+    if (!iface) { return; }
+    for (const auto& method : interface_methods(*iface)) {
+        const bool written{std::ranges::any_of(ns->decls, [&](decl_id member) {
+            return m.string(m.decl_at(member).name) == method.name;
+        })};
+        if (written) { continue; }
+        DISCARD(default_method(impl, method.name));
+    }
+}
+
+auto compilation::plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>> {
+    const auto& m{*entry.owner->uir};
+    const auto  shape{shape_of(m, entry.inst)};
+    if (!shape.params.empty()) { return stdx::option<impl_instance&>{}; }
+    analyzer   a{*this, *entry.owner};
+    const auto target{TRY(a.eval_type(shape.target, m.src_of(entry.inst)))};
+    for (const auto impl : TRY(impls_of(*target))) {
+        if (impl->entry.get() == &entry) { return stdx::option<impl_instance&>{*impl}; }
+    }
+    return stdx::option<impl_instance&>{};
 }
 
 auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
@@ -317,6 +324,7 @@ auto compilation::impl_context(impl_instance& applied) -> member_context {
         .self_type     = *applied.target,
         .symbol_prefix = applied.prefix,
         .scope         = nominal_of(*applied.target),
+        .impl          = applied,
         .on_use        = !applied.params.empty(),
     };
 }

@@ -303,6 +303,7 @@ auto compilation::declare_generic(const unit&           u,
         .captures  = member.captures,
         .self_type = member.self_type,
         .scope     = member.scope,
+        .impl      = member.impl,
         .enclosing = enclosing,
     }))};
     return generic_ref{&fn};
@@ -439,6 +440,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
         .captures      = g.captures,
         .self_type     = g.self_type,
         .self_modifier = binding.self_modifier,
+        .impl          = g.impl,
     }))};
 
     fn.comptime_env = g.comptime_env;
@@ -524,7 +526,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // Parameter types are read in the template's scope, where earlier parameters are bound
     analyzer sig{comp_, *g.owner};
-    sig.enter(member_context{.captures = g.captures, .self_type = g.self_type, .scope = g.scope});
+    sig.enter(member_context{
+        .captures = g.captures, .self_type = g.self_type, .scope = g.scope, .impl = g.impl});
     for (const auto inst : param_body) {
         if (m.tag_of(inst) != tag::param) { TRY(sig.prepare(inst)); }
     }
@@ -561,18 +564,43 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         // A pack takes every argument left, each in a GIR parameter of its own
         if ((param_flags & flags::PARAM_PACK) != 0) {
             ASSERT(i + 1 == params.size(), "the parser keeps a pack last");
-            if ((param_flags & flags::PARAM_COMPTIME) != 0) {
-                return comp_.report(*g.owner,
-                                    param_src,
-                                    sema::error::ILLEGAL_BINDING_KIND,
-                                    "A pack can't be `comptime`; each of its elements is known "
-                                    "when the argument is");
-            }
-
             const bool                untyped{type_body.empty() ||
                                               written_type(m, type_body) == well_known::auto_type};
             stdx::option<sema::type&> declared;
             if (!untyped) { declared.emplace(*TRY(sig.eval_type(type_body, param_src))); }
+
+            // A `comptime` pack binds each argument's value, like a run of `comptime x: auto`
+            if ((param_flags & flags::PARAM_COMPTIME) != 0) {
+                std::vector<ip::index> values;
+                for (usize j{i}; j < args.size(); ++j) {
+                    const use_site use{
+                        .what      = use_site::kind::ARGUMENT,
+                        .arg_index = j + 1,
+                        .callee    = g.name,
+                    };
+                    const auto index{TRY(comptime_argument(args[j], declared, use, src))};
+                    auto&      type{declared ? *declared : type_of(operand{index})};
+                    for (const auto& bound : bounds) {
+                        if (bounds_param(bound, i)) {
+                            TRY(check_bound(sig, bound, type, g, param, args[j], src));
+                        }
+                    }
+                    binding.key.args.emplace_back(index);
+                    binding.mangled_params.emplace_back(comp_.mangle_type(type));
+                    binding.comptime_suffixes.emplace_back(
+                        fmt::format("_cx{}", comp_.mangle_value(index)));
+                    values.emplace_back(index);
+                }
+
+                binding.bindings.emplace_back<param_binding>({
+                    .value       = stdx::none,
+                    .has_slot    = false,
+                    .pack_size   = args.size() - i,
+                    .pack_values = std::move(values),
+                });
+                break;
+            }
+
             for (usize j{i}; j < args.size(); ++j) {
                 // A `void` value is passed like any other
                 auto& type{declared ? *declared : pack_element_type(args[j].value)};
@@ -946,6 +974,8 @@ auto analyzer::call_generic(generic_fn&              g,
     for (usize i{0}; i < target.bindings.size(); ++i) {
         const auto& bound{target.bindings[i]};
         if (bound.pack_size) {
+            // A `comptime` pack's values are bound in the instance
+            if (!bound.has_slot) { break; }
             for (usize j{i}; j < args.size(); ++j) {
                 values.emplace_back(std::move(args[j].value));
             }
@@ -1135,6 +1165,23 @@ auto analyzer::check_bound(analyzer&         sig,
     }
 
     return {};
+}
+
+auto analyzer::bind_comptime_pack(inst_id param, gsl::span<const ip::index> values) -> void {
+    auto&                pool{comp_.constants()};
+    std::vector<operand> elements;
+    for (const auto value : values) {
+        // An enum literal stays one, to become whatever enum the element is used as
+        const auto known{pool.is_type(value)
+                             ? stdx::none
+                             : stdx::option<const ip::value&>{pool.value_at(value)}};
+        const bool literal{known && known->data.is<ip::enum_value>() && known->type &&
+                           known->type->get_kind() == sema::type_kind::ENUM_LITERAL};
+        elements.emplace_back(literal ? operand{enum_literal{.inst = param, .named = value}}
+                                      : operand{value});
+    }
+    values_.insert_or_assign(param, pack_ref{static_cast<u32>(packs_.size())});
+    packs_.emplace_back(std::move(elements));
 }
 
 auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<void> {

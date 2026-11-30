@@ -1154,6 +1154,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An enum's backing integer can be any width, as in `enum : u200 { a = 1 << 150 }`, through `@typeInfo`, `@Enum`, `||` and matching (#532)
     - `@Enum` reports a value that doesn't fit its `tag_type`
     - `A || B` picks a power-of-two tag type wide enough for every value when neither side's holds them
+- A `comptime xs...` pack knows every element at compile time, like a run of `comptime x: auto` parameters, so it takes enum literals, types and untyped numbers; each set of values is its own instance (#533)
+- `@This()` in an impl body names the impl's target outside a method too, as in `const Out = @This();`, and in a parameterized impl names each instance it applies to; in an interface body it stays an error (#534)
+- Fixed: a parameterized impl's method that read a sibling constant built from the impl's parameters, as `const N = @sizeOf(T);`, crashed the compiler; it reads its own instance's
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)
 - Fixed: a function in a compile-time struct, array or union, like a `comptime` parameter's `.{ .poly = exp_poly }`, was called through an unset code pointer at runtime and crashed (#446)

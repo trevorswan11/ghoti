@@ -97,7 +97,8 @@ analyzer::analyzer(compilation& comp, const unit& u, stdx::option<decl_id> decla
 
 analyzer::analyzer(compilation& comp, const unit& u, instance& fn, gir::function& gir_fn) noexcept
     : comp_{comp}, u_{u}, fn_{fn}, gir_fn_{gir_fn}, captures_{fn.captures}, scope_{fn.scope},
-      self_type_{fn.self_type}, frame_{comp.next_frame()}, alloc_base_{comp.alloc_count()} {}
+      self_type_{fn.self_type}, impl_{fn.impl}, frame_{comp.next_frame()},
+      alloc_base_{comp.alloc_count()} {}
 
 analyzer::~analyzer() { comp_.release_allocs(alloc_base_); }
 
@@ -150,6 +151,10 @@ auto analyzer::analyze_function() -> result<void> {
                                                  : stdx::option<param_binding>{fn_->bindings[i]}};
         ++i;
         if (binding && binding->value) { TRY(bind_comptime_param(param, *binding->value)); }
+        if (binding && binding->pack_size && !binding->has_slot) {
+            bind_comptime_pack(param, binding->pack_values);
+            continue;
+        }
         if (binding && !binding->has_slot) { continue; }
 
         record_reader p{record(param)};

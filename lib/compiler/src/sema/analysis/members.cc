@@ -85,6 +85,7 @@ auto analyzer::enter(const member_context& member) -> void {
     captures_      = member.captures;
     scope_         = member.scope;
     self_type_     = member.self_type;
+    impl_          = member.impl;
     symbol_prefix_ = std::string{member.symbol_prefix};
     on_use_        = member.on_use;
 }
@@ -95,6 +96,7 @@ auto analyzer::member_context_here() -> member_context {
         .self_type     = self_type_,
         .symbol_prefix = symbol_prefix_,
         .scope         = scope_,
+        .impl          = impl_,
     };
 }
 

@@ -908,9 +908,7 @@ TEST_CASE("an instance nested through another generic keeps its enclosing instan
     )") == 11);
 }
 
-TEST_CASE("A pack can't be comptime and an impl bound must name an interface") {
-    CHECK(helpers::raised("const f = fn(comptime xs...): usize { return xs.len; }; const n = f(1);",
-                          sema::error::ILLEGAL_BINDING_KIND));
+TEST_CASE("An impl bound must name an interface") {
     CHECK(helpers::raised("const f = fn(x: impl i32): i32 { return 1; }; const n = f(2);",
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::compile_and_run(R"(
