@@ -161,7 +161,9 @@ auto compilation::resolve_decl(
     state_of().status = decl_status::IN_PROGRESS;
     analyzer a{*this, u, decl};
     setup(a);
+    initializers_.emplace_back(d.kind == decl_kind::VALUE);
     const auto value{a.analyze_decl(decl)};
+    initializers_.pop_back();
 
     // The analysis may have added states, so the entry is looked up again
     auto& state{state_of()};
@@ -767,6 +769,15 @@ auto analyzer::comptime_global(const decl& d, const source& src) -> result<opera
     auto       value{TRY(eval_comptime(mod().body(d.value_body)))};
     if (declared) {
         value = TRY(coerce_to(value, *declared, src, {.what = use_site::kind::STORE}));
+    }
+
+    // Writes need a type to hold, which a bare `undefined` doesn't give
+    if (!declared && type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "A `comptime let mut` set to `undefined` needs a type written, as in "
+                            "`comptime let mut x: T = undefined;`");
     }
     const auto known{comptime_value(value)};
     if (!known) {

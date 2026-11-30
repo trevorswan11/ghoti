@@ -1168,6 +1168,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A fold that overflows is a compile error, signed or unsigned, even inside a runtime function: `const a: u8 = 200; a + 100` no longer wraps to 44
     - A known shift amount at or past the shifted type's width is a compile error there too
     - `+%`, `-%`, `*%`, `-%x` and `<<%` wrap on purpose; `@addWithOverflow` and the rest report the overflow
+- A module-level initializer can't write a module-level `comptime let mut`, directly or through a function it calls, so the order initializers run in never matters; `comptime` blocks still may (#540)
+- **Breaking:** an unlabeled `break` leaves the innermost loop and never a labeled block, as in Zig; a block is left with `break :label`
+- A `comptime let mut` or `let mut` set to a bare `undefined` asks for a type where it is declared, instead of failing at its first write
+- A local `const` of an untyped `.{ ... }` asks for a type, as a `let` and a module-level `const` do
+- Fixed: `r and x` and `x or r` rejected `r: &bool`, though other operators read through a reference
+- Fixed: a local `const p: ^fn(...) = ^f;` wasn't known at compile time, though a module-level one was
+- Fixed: a compile-time `match` on an `undefined` value silently took its `_` arm
+- Fixed: calling a function that returns `impl Fn(...)`, as in `mk(3)(1)`, checked the arguments against the returned function's bound
+- Fixed: a compile-time call that read or wrote a module-level `comptime let mut` could be memoized, so a second call returned the first one's value; a local `const` also couldn't read one
 - Fixed: a parameterized impl's method that read a sibling constant built from the impl's parameters, as `const N = @sizeOf(T);`, crashed the compiler; it reads its own instance's
 - Fixed: a runtime body read a `comptime_int` field of a known value, like `@typeInfo(E).enum.fields[0].value`, from storage as an `i32`; it is read at compile time, as in Zig
 - Fixed: an `unroll for` capture over types named the `type` type itself where a type was expected, so `@as(T, 0.0)` and `const x: T = 0.0` were rejected inside the loop (#419)

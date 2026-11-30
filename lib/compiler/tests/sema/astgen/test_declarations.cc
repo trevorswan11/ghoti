@@ -46,7 +46,7 @@ TEST_CASE("Semantically illegal statements") {
                                                  std::pair{0UZ, 0UZ}});
 
     helpers::expect_diagnostics("break; continue;",
-                                sema::diagnostic{"Cannot break outside of a loop or label",
+                                sema::diagnostic{"Cannot break outside of a loop",
                                                  sema::error::ILLEGAL_CONTROL_FLOW,
                                                  std::pair{0UZ, 0UZ}},
                                 sema::diagnostic{"Cannot continue outside of a loop",

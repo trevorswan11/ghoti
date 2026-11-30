@@ -145,6 +145,15 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
 auto analyzer::store_comptime(const comptime_place& p, const operand& value, const source& src)
     -> result<void> {
     auto& alloc{comp_.alloc_at(p)};
+    // Initializers may run in any order, so none may change what another reads
+    if (alloc.lasting && comp_.in_initializer()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A module-level initializer can't write a module-level `comptime let "
+                            "mut`, since initializers run in no set order; write it in a "
+                            "`comptime` block");
+    }
     if (!p.borrowed && alloc.frame != frame_ && alloc.frame != env_frame_) {
         return comp_.report(u_,
                             src,
@@ -198,6 +207,17 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
 
     DISCARD(TRY(require_comptime(value, src)));
     if (!alloc.type) {
+        // A bare `undefined` gives no type to hold what is written later
+        if (type_of(value).get_kind() == sema::type_kind::UNDEFINED) {
+            const auto binding{alloc.keeps_comptime_type ? "comptime let mut" : "let mut"};
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("A `{0}` set to `undefined` needs a type written, as "
+                                            "in `{0} x: T = undefined;`",
+                                            binding));
+        }
+
         // An untyped `comptime let mut` stays comptime_int, an untyped `let mut` takes a type
         auto& from{type_of(value)};
         alloc.type.emplace(alloc.keeps_comptime_type ? from : type_of(TRY(concrete(value, src))));
@@ -361,6 +381,7 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
 }
 
 auto analyzer::load_comptime(const comptime_place& p) -> operand {
+    comp_.note_read(p);
     auto& pool{comp_.constants()};
     auto& alloc{comp_.alloc_at(p)};
     auto& type{alloc.type.value_or(builtin(sema::type_kind::UNDEFINED))};
@@ -1040,6 +1061,34 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     // An untyped `.name` stays a literal, typed by where it is used
     if (!type_ref && yielded.is<enum_literal>()) { return yielded; }
 
+    // A `comptime let mut` is read for the value it holds now
+    if (const auto memory{yielded.as_opt<comptime_place>()}) { yielded = load_comptime(*memory); }
+
+    // An untyped `.{ ... }` has no type to hold its value in, as for a `let` or a module `const`
+    if (!type_ref && yielded.is<anon_init>()) {
+        return comp_.report(u_,
+                            init_src,
+                            sema::error::TYPE_MISMATCH,
+                            "an untyped `.{ ... }` has no type of its own, so a `const` needs one "
+                            "written, as in `const x: T = .{ ... };`");
+    }
+
+    // The declared type applies first, so `^f` becomes a known function pointer
+    if (type_ref) {
+        auto&      type{*TRY(resolve_type(*type_ref, src))};
+        const auto yield_ref{!body.empty() && mod().tag_of(body.back()) == tag::yield
+                                 ? stdx::option<ref>{mod().data_of(body.back()).un.operand}
+                                 : stdx::none};
+        const auto scope{comptime_scope()};
+        auto       typed{
+            coerce_to(yielded, type, init_src, {.what = use_site::kind::STORE, .from = yield_ref})};
+        if (!typed && typed.error() == stop::RUNTIME) {
+            return comp_.report_runtime_need(
+                u_, init_src, sema::error::COMPTIME_MUT_NOT_FOLDABLE, std::string{CONST_CONSTANT});
+        }
+        yielded = TRY(std::move(typed));
+    }
+
     const auto known{comptime_value(yielded)};
     if (!known) {
         return comp_.report(
@@ -1055,15 +1104,6 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
             comp_.name_nominal(type, name);
             TRY(comp_.require_fields(u_, src, type));
         }
-    }
-
-    if (type_ref) {
-        auto&      type{*TRY(resolve_type(*type_ref, src))};
-        const auto yield_ref{!body.empty() && mod().tag_of(body.back()) == tag::yield
-                                 ? stdx::option<ref>{mod().data_of(body.back()).un.operand}
-                                 : stdx::none};
-        yielded = TRY(
-            coerce_to(yielded, type, init_src, {.what = use_site::kind::STORE, .from = yield_ref}));
     }
 
     // A known vector in a runtime body is built where it is declared

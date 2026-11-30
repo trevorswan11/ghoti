@@ -203,9 +203,8 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
                "Cannot return outside of a function");
         break;
     case ast::node_kind::BREAK_STATEMENT:
-        report(location_of(id),
-               sema::error::ILLEGAL_CONTROL_FLOW,
-               "Cannot break outside of a loop or label");
+        report(
+            location_of(id), sema::error::ILLEGAL_CONTROL_FLOW, "Cannot break outside of a loop");
         break;
     case ast::node_kind::CONTINUE_STATEMENT:
         report(location_of(id),

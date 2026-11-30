@@ -1022,6 +1022,8 @@ class analyzer {
                                           const source&     src) -> result<void>;
 
     // Operators (arith.cc)
+    // A reference's referent, read at compile time or at runtime, and any other operand as is
+    [[nodiscard]] auto read_reference(const operand& op, const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_binary(inst_id inst, tag t) -> result<operand>;
     // The binary operator later in `body` whose left side is `call`, read through its reference
     [[nodiscard]] auto reading_binary(gsl::span<const inst_id> body, inst_id call) const
