@@ -39,7 +39,14 @@ auto expect_agreement(const std::vector<diff::expr_template>& templates,
                                              fmt::join(rep.waiting_on, ", ")));
         }
         if (rep.mismatches.empty() && rep.not_foldable.empty()) { continue; }
+        for (const auto& m : rep.mismatches) {
+            UNSCOPED_INFO(templates[i].text << " " << templates[i].result.name << ": "
+                                            << m.description);
+        }
         CHECK(rep.mismatches.empty());
+        for (const auto& n : rep.not_foldable) {
+            UNSCOPED_INFO(templates[i].text << " " << templates[i].result.name << ": " << n);
+        }
         CHECK(rep.not_foldable.empty());
     }
     // Folding is still checked for these; running them waits on lib/compiler_rt
@@ -271,42 +278,8 @@ auto float_casts() -> std::vector<diff::expr_template> {
     return templates;
 }
 
-// TODO(#456): the folds of these disagree with compiler_rt's routines
-constexpr std::pair<std::string_view, std::string_view> MATH_MISMATCHES[]{
-    {"@tan", "f32"},
-    {"@sin", "f64"},
-    {"@sin", "f80"},
-    {"@cos", "f80"},
-    {"@tan", "f80"},
-    {"@exp", "f64"},
-    {"@exp", "f80"},
-    {"@exp2", "f80"},
-    {"@log", "f80"},
-    {"@log2", "f80"},
-    {"@log10", "f80"},
-};
-
-#ifdef __APPLE__
-// TODO(#456): macOS's libm, which the runtime calls there, rounds these an ulp apart
-constexpr std::pair<std::string_view, std::string_view> APPLE_MATH_MISMATCHES[]{
-    {"@sin", "f32"},
-    {"@cos", "f64"},
-    {"@tan", "f64"},
-};
-#endif
-
-[[nodiscard]] auto awaits_456(std::string_view name, std::string_view type) -> bool {
-#ifdef __APPLE__
-    if (std::ranges::contains(APPLE_MATH_MISMATCHES, std::pair{name, type})) { return true; }
-#endif
-    return std::ranges::contains(MATH_MISMATCHES, std::pair{name, type});
-}
-
-// Correctly rounded when folded; a runtime mismatch, once compiler_rt has the routines, is a bug
-// in them. `@exp` past the range is a fold error but an infinity at runtime.
 auto math_functions() -> std::vector<diff::expr_template> {
     std::vector<diff::expr_template> templates;
-    std::vector<std::string>         skipped;
     for (const auto& type : diff::host_float_types()) {
         for (const std::string_view name : {"@sqrt",
                                             "@sin",
@@ -320,10 +293,6 @@ auto math_functions() -> std::vector<diff::expr_template> {
                                             "@floor",
                                             "@ceil",
                                             "@trunc"}) {
-            if (awaits_456(name, type.name)) {
-                skipped.emplace_back(fmt::format("{} -> {}", name, type.name));
-                continue;
-            }
             templates.emplace_back<diff::expr_template>({
                 .text              = fmt::format("{}({{0}})", name),
                 .operands          = {type},
@@ -331,9 +300,6 @@ auto math_functions() -> std::vector<diff::expr_template> {
                 .fold_errors_panic = false,
             });
         }
-    }
-    if (!skipped.empty()) {
-        WARN(fmt::format("skipped until #456 is fixed:\n  {}", fmt::join(skipped, "\n  ")));
     }
     return templates;
 }

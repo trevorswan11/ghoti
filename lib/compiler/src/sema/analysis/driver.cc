@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +11,7 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -24,6 +26,7 @@
 #include "compiler/gir/module.hh"
 #include "compiler/gir/verifier.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/module/stdlib.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -40,6 +43,7 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/diagnostic.hh"
+#include "support/float_math.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -57,23 +61,22 @@ compilation::compilation(sema::context& ctx, const program& prog, const analyze_
     // The builtin types are resolved when the prelude is injected
     ctx_.inject_prelude();
 
-    // Units are never moved once made, since nominals and instances point at them
-    units_.reserve(prog.modules.size() + 1);
-    for (u32 i{0}; const auto& lowered : prog.modules) {
-        units_.emplace_back<unit>(
-            {.source = lowered.source, .uir = &lowered.result.uir, .index = i++});
-        decls_.emplace_back(lowered.result.uir.decls().size());
-    }
+    for (const auto& lowered : prog.modules) { add_unit(*lowered.source, lowered.result.uir); }
 
     if (!ctx_.modules.has_builtin_module()) { return; }
     auto&      builtin_mod{ctx_.modules.builtin_module()};
     const auto cfg{sema::cfg_context::from(ctx_)};
     prelude_.emplace(astgen::lower_module(builtin_mod, {.cfg = cfg, .modules = ctx_.modules}));
     if (!prelude_->diagnostics.empty()) { return; }
-    prelude_unit_.emplace(static_cast<u32>(units_.size()));
-    units_.emplace_back<unit>(
-        {.source = &builtin_mod, .uir = &prelude_->uir, .index = *prelude_unit_});
-    decls_.emplace_back(prelude_->uir.decls().size());
+    prelude_unit_.emplace(add_unit(builtin_mod, prelude_->uir).index);
+}
+
+auto compilation::add_unit(mod::module_t& source, const module_t& uir) -> const unit& {
+    const auto u{arena_.make<unit>(
+        unit{.source = &source, .uir = &uir, .index = static_cast<u32>(units_.size())})};
+    units_.emplace_back(u);
+    decls_.emplace_back(uir.decls().size());
+    return *u;
 }
 
 auto compilation::prelude_decl(std::string_view name, const unit& user, const source& use)
@@ -86,7 +89,7 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
                                   "didn't load",
                                   name));
     }
-    const auto& u{units_[*prelude_unit_]};
+    const auto& u{*units_[*prelude_unit_]};
     for (const auto decl : u.uir->root_namespace().decls) {
         if (u.uir->string(u.uir->decl_at(decl).name) == name) {
             return analyze_decl(u, decl, *u.uir->decl_at(decl).node);
@@ -99,6 +102,70 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
                   fmt::format("The `builtin` module doesn't declare '{}'", name));
 }
 
+auto compilation::math_kernel(math_function    function,
+                              std::string_view name,
+                              const unit&      user,
+                              const source&    use) -> result<gsl::not_null<instance*>> {
+    auto& loaded{kernel_units_[std::to_underlying(function)]};
+    if (!loaded) {
+        // Only the builtin's own file and what it imports
+        const auto core{mod::find_core()};
+        const auto path{core.transform([&](const std::filesystem::path& c) {
+            return c.parent_path() / "kernels" / fmt::format("{}.gh", math_function_name(function));
+        })};
+        if (!path) {
+            return report(user,
+                          use,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          "Folding this needs the math kernels in `lib/core/kernels`, which "
+                          "weren't found");
+        }
+        const auto root{ctx_.modules.try_get_file_module(*path)};
+        if (!root) {
+            return report(user,
+                          use,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          fmt::format("The math kernel '{}' couldn't be loaded: {}",
+                                      path->string(),
+                                      root.error().get_message().value_or("unknown error")));
+        }
+        if ((*root)->is_errored()) {
+            return report(user,
+                          use,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          fmt::format("The math kernel '{}' failed to compile", path->string()));
+        }
+
+        // A program importing `core`, std or compiler_rt already has them as units
+        const auto cfg{sema::cfg_context::from(ctx_)};
+        for (auto& item : astgen::lower_reachable(**root, {.cfg = cfg, .modules = ctx_.modules})) {
+            const auto all{units()};
+            if (std::ranges::any_of(
+                    all, [&](const unit& u) { return u.source.get() == item.source.get(); })) {
+                continue;
+            }
+            const auto lowered{arena_.make<lowered_module>(std::move(item))};
+            if (!late_units_from_) { late_units_from_ = static_cast<u32>(units_.size()); }
+            add_unit(*lowered->source, lowered->result.uir);
+        }
+        const auto all{units()};
+        const auto kernel{std::ranges::find_if(
+            all, [&](const unit& u) { return u.source.get() == root->get(); })};
+        ASSERT(kernel != all.end(), "a kernel file is lowered with what it imports");
+        loaded = (*kernel).index;
+    }
+
+    const auto& u{*units_[*loaded]};
+    for (const auto decl : u.uir->root_namespace().decls) {
+        if (u.uir->string(u.uir->decl_at(decl).name) != name) { continue; }
+        const auto value{TRY(analyze_decl(u, decl, *u.uir->decl_at(decl).node))};
+        const auto fn{value.as_opt<function_ref>()};
+        ASSERT(fn, "every math kernel is a function");
+        return fn->fn;
+    }
+    UNREACHABLE("each kernel file names its function for every float type");
+}
+
 auto compilation::prelude_function(std::string_view name, const unit& user, const source& use)
     -> result<gsl::not_null<instance*>> {
     // A program's own module-level function of the name overrides the `weak` default
@@ -107,7 +174,7 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
         found != names.candidates.end()) {
         for (const auto& candidate : found->second) {
             if (prelude_unit_ && candidate.unit == *prelude_unit_) { continue; }
-            const auto& u{units_[candidate.unit]};
+            const auto& u{*units_[candidate.unit]};
             const auto& d{u.uir->decl_at(candidate.decl)};
 
             // One in the root module wins even when it is `weak` itself
@@ -174,14 +241,17 @@ auto compilation::run() -> outcome {
 
 auto compilation::analyze_roots() -> void {
     // Every impl is known before anything looks a member up
-    for (const auto& u : units_) {
+    for (const auto& u : units()) {
         for (const auto decl : u.uir->root_namespace().decls) {
             if (u.uir->decl_at(decl).kind == decl_kind::IMPL) { register_impl(u, decl); }
         }
     }
 
-    const auto tested{ctx_.testing ? test_units() : std::vector<bool>(units_.size(), false)};
-    for (const auto& u : units_) {
+    // By index, since an analysis can add the math kernels' units, which are analyzed on demand
+    const auto roots{units_.size()};
+    const auto tested{ctx_.testing ? test_units() : std::vector<bool>(roots, false)};
+    for (usize i{0}; i < roots; ++i) {
+        const auto& u{*units_[i]};
         if (prelude_unit_ && u.index == *prelude_unit_) { continue; }
         // A module an earlier analysis checked is analyzed only where something reaches it
         const bool checked{opts_.check_all && !opts_.checked_before.contains(u.source.get())};
@@ -311,7 +381,7 @@ auto compilation::deferred_error_message(const unit& u, const decl& d) const -> 
 
 auto compilation::root_values() -> ankerl::unordered_dense::map<std::string, ip::index> {
     ankerl::unordered_dense::map<std::string, ip::index> values;
-    for (const auto& u : units_) {
+    for (const auto& u : units()) {
         if (u.source.get() != prog_.root.get()) { continue; }
         for (const auto decl : u.uir->root_namespace().decls) {
             const auto& state{decls_[u.index][std::to_underlying(decl)]};

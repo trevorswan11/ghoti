@@ -144,6 +144,14 @@ auto module_manager::try_get_library_module(std::string_view name)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     PROFILE_FUNCTION();
     auto it{module_lut_.find(name)};
+
+    // `core` ships with the compiler, so every program can import it unregistered
+    if (it == module_lut_.end() && name == "core") {
+        if (const auto core{find_core()}) {
+            TRY(add_library_module(name, *core));
+            it = module_lut_.find(name);
+        }
+    }
     if (it == module_lut_.end()) {
         return make_mod_err(fmt::format("Unknown module '{}'", name), error::MODULE_DOES_NOT_EXIST);
     }

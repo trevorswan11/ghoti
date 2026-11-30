@@ -226,7 +226,10 @@ TEST_CASE("f80 math off x86 names compiler_rt's routines") {
     CHECK(codegen::needs_soft_f80(aarch64));
     CHECK_FALSE(codegen::needs_soft_f80(x86_64));
     CHECK(codegen::math_libcall_name(aarch64, math_function::SIN, float_format::X87) == "__sinx");
-    CHECK(codegen::math_libcall_name(x86_64, math_function::SIN, float_format::X87) == "sinl");
+    CHECK(codegen::math_libcall_name(x86_64, math_function::SIN, float_format::X87) ==
+          "__ghoti_sin_f80");
+    CHECK(codegen::is_compiler_rt_symbol(x86_64, "__ghoti_sin_f80"));
+    CHECK_FALSE(codegen::is_compiler_rt_symbol(x86_64, "__ghoti_sqrt_f80"));
 
     // So an object needing them pulls in compiler_rt
     CHECK(codegen::is_compiler_rt_symbol(aarch64, "__addxf3"));

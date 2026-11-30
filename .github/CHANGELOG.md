@@ -1090,7 +1090,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
     - The cache is `%LOCALAPPDATA%\ghoti\cache` on Windows, `~/Library/Caches/ghoti` on macOS, and `$XDG_CACHE_HOME/ghoti` or `~/.cache/ghoti` elsewhere; `GHOTI_CACHE_DIR` moves it
-    - An archive is named by the compiler that built it, its target and CPU features, and the bytes of compiler_rt's and std's sources, so a changed source or compiler builds a new one
+    - An archive is named by the compiler that built it, its target and CPU features, and the bytes of compiler_rt's, std's and core's sources, so a changed source or compiler builds a new one
+- Releases ship `lib/core`, a library that imports no other, which every program can `import core;` without registering it
+    - It holds the float helpers `std.math` re-exports (`is_nan`, `ldexp`, `ilogb`, the constants, the float exception raisers, ...), `do_not_optimize_away`, and the math kernels compiler_rt exports and the compiler folds with
+    - `std.math` and `std.mem` keep every name they had
 - **Breaking:** builds are lazy. `build-exe`, `build-obj`, `build-lib`, `run`, and `test` analyze only what `main`, `@export`, `panic_handler`, the entry code, and the tests reach
     - An error in a declaration nothing uses no longer fails the build; `--check-all` analyzes every declaration, as `ghoti analyze` and the LSP always do
     - A `pub` function no root reaches isn't compiled into an object or library; `@export` it to keep its symbol
@@ -1161,3 +1164,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** a compile-time float past its type's range rounds to an infinity or to zero, as in Zig, instead of being an error (#432)
     - This covers literals (`let x: f32 = 1e39`, `1e39f32`, `1e5000`, `1e-50`), named constants, folded math builtins, `@as`, `@floatCast`, and `@floatFromInt`
     - An integer literal that doesn't fit a float type, like `let h: f16 = 70000`, is still an error
+- `@sin`, `@cos`, `@tan`, `@exp`, `@exp2`, `@log`, `@log2` and `@log10` fold by running compiler_rt's own routines at compile time, so a folded result is what the call computes at runtime, to the bit, as in Zig (#456)
+    - A typed operand folds through that type's routine; an untyped one computes in `f128` and rounds where it lands, like any untyped float
+    - The calls go to compiler_rt's own names (`__ghoti_sin_f64`, ...) on every target, macOS and glibc ones included, so a linked libc never replaces the routine a fold ran
+    - Only the routine's own file is loaded for a fold, which doesn't need std
+- A compile-time call through a known struct's function field, like `ops.f(x)` with `comptime ops`, runs at compile time

@@ -295,7 +295,7 @@ auto compilation::declare_generic(const unit&           u,
     }
 
     auto& fn{*generics_.emplace_back(arena_.make<generic_fn>(generic_fn{
-        .owner     = &units_[u.index],
+        .owner     = units_[u.index],
         .decl      = decl,
         .func      = func,
         .name      = std::move(name),

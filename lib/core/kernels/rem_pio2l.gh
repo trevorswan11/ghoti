@@ -2,11 +2,11 @@
 //! https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
 //!
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/__rem_pio2l.c
-import std;
+import "common.gh" as math;
 import "rem_pio2_large.gh" as rem_pio2_large_impl;
 
-const math = std.math;
 const ld = math.long_double;
+
 const rem_pio2_large = rem_pio2_large_impl.rem_pio2_large;
 
 const small_f80 = fn(x_val: f80): bool {

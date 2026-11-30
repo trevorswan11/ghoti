@@ -335,15 +335,28 @@ const __extendxftf2 = fn(a: compiler_rt.f80) callconv(.c): f128 {
         // a is a normal value
         abs_result = @as(u128, a_rep.fraction & src_sig_mask) << (dst_sig_bits - src_sig_bits);
         abs_result |= @as(u128, a_rep.exp) << dst_sig_bits;
-    } else {
+    } else if (a_rep.exp == 0) {
         // a is denormal
         abs_result = @as(u128, a_rep.fraction) << (dst_sig_bits - src_sig_bits);
+    } else {
+        // a is unnormal: x87 rejects it as an invalid operand, so it converts to a quiet NaN
+        abs_result = @as(u128, 0x7FFF) << dst_sig_bits | @as(u128, 1) << (dst_sig_bits - 1);
     }
 
     // Apply the signbit to (Dst)abs(a).
     let result: u128 = abs_result | @as(u128, sign) << (dst_bits - 16);
     return @bitCast(result);
 };
+
+test "f128_float_cast_f80" {
+    @expect(f128_float_cast_f80(1.5) == 1.5);
+    // A denormal keeps its value, an unnormal is x87's invalid operand
+    let denormal: f80 = @bitCast(@as(u80, 0x0000_4000000000000000));
+    @expect(f128_float_cast_f80(denormal) == @as(f128, 0x1p-16383));
+    let unnormal: f80 = @bitCast(@as(u80, 0x3fff_4000000000000000));
+    let nan = f128_float_cast_f80(unnormal);
+    @expect(nan != nan);
+}
 
 @[inline(.always)] const extendf = fn(comptime Dst: type, comptime Src: type, f: Src): Dst {
     const SrcRep = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(Src).float.bits });

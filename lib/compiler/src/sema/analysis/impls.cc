@@ -66,7 +66,7 @@ auto compilation::register_impl(const unit& u, decl_id decl) -> void {
     const auto  impl{yielded_inst(*u.uir, u.uir->body(d.value_body))};
     if (!impl || u.uir->tag_of(*impl) != tag::impl_decl) { return; }
     impls_.emplace_back(arena_.make<impl_entry>(impl_entry{
-        .owner = &units_[u.index],
+        .owner = units_[u.index],
         .decl  = decl,
         .inst  = *impl,
     }));
@@ -74,7 +74,7 @@ auto compilation::register_impl(const unit& u, decl_id decl) -> void {
 
 auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
     const auto entry{std::ranges::find_if(impls_, [&](const auto& e) {
-        return e->owner.get() == &units_[u.index] && e->decl == decl;
+        return e->owner.get() == units_[u.index].get() && e->decl == decl;
     })};
     if (entry == impls_.end()) { return; }
 

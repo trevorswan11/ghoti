@@ -1,0 +1,47 @@
+/// Returns the maximum value of integer type T.
+pub const max_int = fn(comptime T: type): comptime_int {
+    const info = @typeInfo(T).int;
+    const n = info.bits - @intFromBool(info.signedness == .signed);
+    return if comptime (n == 0) 0 else (1 << (n - 1)) - 1 + (1 << (n - 1));
+};
+
+test "max_int" {
+    @expect(max_int(u1) == 1);
+    @expect(max_int(u8) == 255);
+    @expect(max_int(u16) == 65535);
+    @expect(max_int(u32) == 4294967295);
+    @expect(max_int(u64) == 18446744073709551615);
+    @expect(max_int(u128) == 340282366920938463463374607431768211455);
+
+    @expect(max_int(i1) == 0);
+    @expect(max_int(i8) == 127);
+    @expect(max_int(i16) == 32767);
+    @expect(max_int(i32) == 2147483647);
+    @expect(max_int(i63) == 4611686018427387903);
+    @expect(max_int(i64) == 9223372036854775807);
+    @expect(max_int(i128) == 170141183460469231731687303715884105727);
+}
+
+/// Returns the minimum value of integer type T.
+pub const min_int = fn(comptime T: type): comptime_int {
+    const info = @typeInfo(T).int;
+    return if comptime (info.signedness == .signed) -(1 << (info.bits - 1)) else 0;
+};
+
+test "min_int" {
+    @expect(min_int(u1) == 0);
+    @expect(min_int(u8) == 0);
+    @expect(min_int(u16) == 0);
+    @expect(min_int(u32) == 0);
+    @expect(min_int(u63) == 0);
+    @expect(min_int(u64) == 0);
+    @expect(min_int(u128) == 0);
+
+    @expect(min_int(i1) == -1);
+    @expect(min_int(i8) == -128);
+    @expect(min_int(i16) == -32768);
+    @expect(min_int(i32) == -2147483648);
+    @expect(min_int(i63) == -4611686018427387904);
+    @expect(min_int(i64) == -9223372036854775808);
+    @expect(min_int(i128) == -170141183460469231731687303715884105728);
+}

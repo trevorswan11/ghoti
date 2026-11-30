@@ -314,6 +314,23 @@ test "is_finite" {
     }
 }
 
+/// Whether `x` is an x87 unnormal: an exponent with the explicit integer bit clear, which x87
+/// rejects as an invalid operand
+@[inline(.always)] pub const is_unnormal = fn(x: f80): bool {
+    let bits = @bitCast(u80, x);
+    let exponent = @intCast(u16, (bits >> 64) & 0x7fff);
+    return exponent != 0 and exponent != 0x7fff and (bits >> 63) & 1 == 0;
+};
+
+test "is_unnormal" {
+    @expect(!is_unnormal(1.0));
+    @expect(!is_unnormal(0.0));
+    @expect(!is_unnormal(inf(f80)));
+    // At runtime, since a compile-time `f80` is held in a form with no unnormals
+    let mut bits: u80 = 0x3fff_4000000000000000;
+    @expect(is_unnormal(@bitCast(f80, bits)));
+}
+
 /// Returns whether x is a signalling NaN.
 @[inline(.always)] pub const is_snan = fn(x: auto): bool {
     const T = @TypeOf(x);
@@ -420,4 +437,12 @@ const float_mantissa_top = mantissa_top;
 pub const long_double = struct {
     pub const sign_exponent = float_sign_exponent;
     pub const mantissa_top = float_mantissa_top;
+};
+
+pub const round = fn(val: auto): @TypeOf(val) {
+    if (val >= 0.0) {
+        return @floor(val + 0.5);
+    } else {
+        return @ceil(val - 0.5);
+    }
 };

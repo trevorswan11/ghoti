@@ -1,7 +1,5 @@
-import std;
-
-const math = std.math;
-const max_int = math.max_int;
+import "limits.gh" as limits;
+const max_int = limits.max_int;
 
 /// Returns the square root of x.
 ///

@@ -1653,6 +1653,10 @@ class analyzer {
                                         const source&     src) -> result<operand>;
     [[nodiscard]] auto float_math_of(syntax::builtin_t which, const operand& arg, const source& src)
         -> result<operand>;
+    // `function(x)` in `type`'s format: exact where IEEE rounds it, else compiler_rt's kernel run
+    // at compile time, so the fold is what the call computes at runtime. `comptime_float` is f128
+    [[nodiscard]] auto
+    fold_math(math_function function, f128 x, sema::type& type, const source& src) -> result<f128>;
     [[nodiscard]] auto mul_add_of(sema::type&              type,
                                   gsl::span<const operand> values,
                                   const source&            src) -> result<operand>;

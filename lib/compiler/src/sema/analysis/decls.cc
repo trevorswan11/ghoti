@@ -233,7 +233,8 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     const bool entry{u.source.get() == prog_.root.get() && !d.owner && name == ctx_.user_main_name};
     naming_.emplace_back(u.index, decl);
     const auto named{gsl::finally([this] { naming_.pop_back(); })};
-    auto       symbol{!fixed && !entry && TRY(collides(name, function))
+    const bool late{late_units_from_ && u.index >= *late_units_from_};
+    auto       symbol{!fixed && !entry && (late || TRY(collides(name, function)))
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
@@ -253,7 +254,8 @@ auto compilation::scoped_symbol(const unit&           scope,
                                 stdx::option<inst_id> owner,
                                 std::string_view      name) -> result<std::string> {
     const std::string plain{name};
-    if (!TRY(collides(plain, true))) { return plain; }
+    const bool        late{late_units_from_ && scope.index >= *late_units_from_};
+    if (!late && !TRY(collides(plain, true))) { return plain; }
     return fmt::format("m{}.{}", scope_number(scope, owner), name);
 }
 
@@ -280,7 +282,7 @@ auto compilation::collides(const std::string& name, bool function) -> result<boo
     if (count > 1 || found->second.size() < 2) { return count > 1; }
     for (const auto& c : found->second) {
         if (c.certain || is_named(c)) { continue; }
-        const auto& u{units_[c.unit]};
+        const auto& u{*units_[c.unit]};
         // A `const` still resolving is on the way to what is being named
         auto& state{decls_[c.unit][std::to_underlying(c.decl)]};
         if (state.status == decl_status::IN_PROGRESS) {
@@ -342,7 +344,7 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
             for (const auto member : ns->decls) { self(u, member); }
         }
     }};
-    for (const auto& u : units_) {
+    for (const auto& u : units()) {
         for (const auto decl : u.uir->root_namespace().decls) { scan(u, decl); }
     }
 
@@ -650,7 +652,7 @@ auto compilation::declare_function(const unit&           u,
 
     auto  symbol{TRY(member_symbol(u, decl, func, member))};
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner         = &units_[u.index],
+        .owner         = units_[u.index],
         .decl          = decl,
         .func          = func,
         .symbol        = std::move(symbol),
@@ -733,7 +735,7 @@ auto compilation::declare_extern(const unit& u, decl_id decl, sema::type& type) 
 
     // Its body is the linker's, so nothing is queued for it
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner         = &units_[u.index],
+        .owner         = units_[u.index],
         .decl          = decl,
         .func          = inst_id{0},
         .symbol        = name,

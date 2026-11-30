@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,6 +12,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <magic_enum/magic_enum.hpp>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -145,16 +147,6 @@ class compilation {
     // `signature` taking an environment of `env_type` by `&mut` first
     [[nodiscard]] auto with_environment(sema::type& signature, sema::type& env_type) -> sema::type&;
 
-    // An untyped math result's function and input, which a concrete float computes again
-    auto note_math_origin(ip::index value, math_origin origin) -> void {
-        math_origins_.insert_or_assign(std::to_underlying(value), origin);
-    }
-    [[nodiscard]] auto math_origin_of(ip::index value) const -> stdx::option<math_origin> {
-        const auto found{math_origins_.find(std::to_underlying(value))};
-        if (found == math_origins_.end()) { return stdx::none; }
-        return found->second;
-    }
-
     auto note_literal_digits(ip::index value, stdx::option<std::array<f128, 4>> narrowed) -> void {
         if (!narrowed) {
             literal_digits_.erase(std::to_underlying(value));
@@ -198,7 +190,10 @@ class compilation {
     // The program's root module and its entry code, when it is attached
     [[nodiscard]] auto root_unit() const -> const unit&;
     [[nodiscard]] auto start_unit() const -> stdx::option<const unit&>;
-    [[nodiscard]] auto units() const noexcept -> gsl::span<const unit> { return units_; }
+    [[nodiscard]] auto units() const noexcept {
+        return units_ | std::views::transform(
+                            [](gsl::not_null<const unit*> u) -> const unit& { return *u; });
+    }
     // A module-level declaration of `u` named `name`, analyzed
     [[nodiscard]] auto named_decl(const unit& u, std::string_view name, const source& use)
         -> stdx::option<result<operand>>;
@@ -218,6 +213,10 @@ class compilation {
     module_member(const module_ref& m, std::string_view name, const unit& user, const source& src)
         -> result<operand>;
     [[nodiscard]] auto prelude_module() -> stdx::option<module_ref>;
+    // The math kernel `name`, like `sin_f64`, which folds its builtin as compiler_rt computes it
+    [[nodiscard]] auto
+    math_kernel(math_function function, std::string_view name, const unit& user, const source& use)
+        -> result<gsl::not_null<instance*>>;
     // Whether a compile-time call is running
     [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
@@ -522,15 +521,17 @@ class compilation {
     [[nodiscard]] auto root_values() -> ankerl::unordered_dense::map<std::string, ip::index>;
     // Notes naming the compile-time calls in progress, innermost first
     auto add_call_notes(sema::diagnostic& d) const -> void;
+    // Makes a unit for `uir` in the arena, with its declarations unanalyzed
+    auto add_unit(mod::module_t& source, const module_t& uir) -> const unit&;
 
   private:
-    sema::context&                       ctx_;
-    const program&                       prog_;
-    analyze_options                      opts_;
-    std::vector<unit>                    units_;
-    std::vector<std::vector<decl_state>> decls_;
+    ghoti::arena                            arena_;
+    sema::context&                          ctx_;
+    const program&                          prog_;
+    analyze_options                         opts_;
+    std::vector<gsl::not_null<const unit*>> units_; // Must be stable for safe mid-analysis work
+    std::vector<std::vector<decl_state>>    decls_;
     // Instances and nominals are referenced by address, so the arena keeps them in place
-    ghoti::arena                          arena_;
     std::vector<gsl::not_null<instance*>> instances_;
     std::vector<local_fn>                 local_fns_;
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
@@ -541,7 +542,6 @@ class compilation {
     function_names                                         plain_functions_;
     u32                                                    local_count_{0};
     u32                                                    speculating_{0};
-    ankerl::unordered_dense::map<u32, math_origin>         math_origins_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
     std::string                                            pending_skip_;
     std::vector<gsl::not_null<generic_fn*>>                generics_;
@@ -574,6 +574,10 @@ class compilation {
     u32                   vtables_{0};
     stdx::option<lowered> prelude_;
     stdx::option<u32>     prelude_unit_;
+    // Per math function, the unit of its kernel file once loaded
+    std::array<stdx::option<u32>, magic_enum::enum_count<math_function>()> kernel_units_{};
+    // The first unit added mid-analysis, whose symbols are always qualified
+    stdx::option<u32> late_units_from_;
     // Per unit, the `and` / `or` ops by the first inst of their left side, built on first use
     std::vector<stdx::option<ankerl::unordered_dense::map<inst_id, std::vector<inst_id>>>>
         bool_starts_;

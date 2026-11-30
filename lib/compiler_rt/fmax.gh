@@ -106,7 +106,9 @@ test "generic_fmax" {
 test "unroll_generic_fmax" {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
         const Int = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
-        @expect(@bitCast(Int, generic_fmax(T, @as(T, 0.0), @as(T, -0.0))) == @bitCast(Int, @as(T, 0.0)));
+        @expect(
+            @bitCast(Int, generic_fmax(T, @as(T, 0.0), @as(T, -0.0))) == @bitCast(Int, @as(T, 0.0)),
+        );
     }
 }
 

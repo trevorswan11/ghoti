@@ -233,11 +233,11 @@ auto compilation::associated_captures(const nominal&               iface,
 }
 
 auto compilation::root_source() -> mod::module_t& {
-    for (const auto& u : units_) {
+    for (const auto& u : units()) {
         if (u.source.get() == prog_.root.get()) { return *u.source; }
     }
 
-    return *units_.front().source;
+    return *units_.front()->source;
 }
 
 auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {

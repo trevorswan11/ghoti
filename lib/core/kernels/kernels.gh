@@ -1,0 +1,29 @@
+//! compiler_rt's math kernels which it wraps and exports.
+pub import "sin.gh" as sin;
+pub import "cos.gh" as cos;
+pub import "tan.gh" as tan;
+pub import "exp.gh" as exp;
+pub import "exp2.gh" as exp2;
+pub import "log.gh" as log;
+pub import "log2.gh" as log2;
+pub import "log10.gh" as log10;
+pub import "exp_f128.gh" as exp_f128;
+
+test {
+    import "sin.gh";
+    import "cos.gh";
+    import "tan.gh";
+    import "exp.gh";
+    import "exp2.gh";
+    import "log.gh";
+    import "log2.gh";
+    import "log10.gh";
+    import "exp_f128.gh";
+    import "trig.gh";
+    import "rem_pio2.gh";
+    import "rem_pio2f.gh";
+    import "rem_pio2l.gh";
+    import "rem_pio2_large.gh";
+    import "log_f128.gh";
+    import "common.gh";
+}

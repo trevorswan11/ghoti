@@ -10,9 +10,9 @@
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/__sinl.c
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/__cosl.c
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/__tanl.c
-import std;
+import "common.gh" as math;
 
-pub const pi_4 = std.math.pi / 4.0;
+pub const pi_4 = math.pi / 4.0;
 
 /// kernel cos function on [-pi/4, pi/4], pi/4 ~ 0.785398164
 /// Input x is assumed to be bounded by ~pi/4 in magnitude.

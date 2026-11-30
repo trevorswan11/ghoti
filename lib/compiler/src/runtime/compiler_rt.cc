@@ -146,6 +146,7 @@ auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
     d.add(fmt::format("{}|{}|{}", exe.string(), ec ? 0 : size, ec ? 0 : stamp));
     add_sources(d, root.parent_path());
     if (const auto stdlib{mod::find_stdlib()}) { add_sources(d, stdlib->parent_path()); }
+    if (const auto core{mod::find_core()}) { add_sources(d, core->parent_path()); }
     return fmt::format("compiler_rt-{:016x}.a", d.value());
 }
 

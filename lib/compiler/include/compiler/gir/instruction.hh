@@ -207,28 +207,21 @@ struct value {
 
     data_t                    data{local_id{}};
     stdx::option<sema::type&> type{stdx::none};
-    // Set on an untyped `@sin(...)`-style result until it takes a concrete float type
-    stdx::option<math_origin> origin{stdx::none};
 
     constexpr value() noexcept = default;
-    constexpr explicit value(data_t                    val,
-                             stdx::option<sema::type&> t        = stdx::none,
-                             stdx::option<math_origin> computed = stdx::none)
-        : data{val}, type{t}, origin{computed} {}
+    constexpr explicit value(data_t val, stdx::option<sema::type&> t = stdx::none)
+        : data{val}, type{t} {}
 
     // `payload` interned as a constant of type `t`. A float is rounded into `t`'s format first
     [[nodiscard]] static auto constant(ip::pool&                 pool,
                                        ip::value_data            payload,
-                                       stdx::option<sema::type&> t        = stdx::none,
-                                       stdx::option<math_origin> computed = stdx::none) -> value;
+                                       stdx::option<sema::type&> t = stdx::none) -> value;
     // The type `denoted` used as a value, or the `type` operand that names no type
     [[nodiscard]] static auto type_constant(ip::pool&                 pool,
                                             stdx::option<sema::type&> denoted,
                                             stdx::option<sema::type&> t = stdx::none) -> value;
     // This operand as a `t`: a local is just relabeled, a constant interned again as a `t`
-    [[nodiscard]] auto retyped(ip::pool&                 pool,
-                               stdx::option<sema::type&> t,
-                               stdx::option<math_origin> computed = stdx::none) const -> value;
+    [[nodiscard]] auto retyped(ip::pool& pool, stdx::option<sema::type&> t) const -> value;
 
     // A constant's payload is read through the pool with `literal_opt`, never through these
     template <typename T> [[nodiscard]] constexpr auto is() const noexcept -> bool {

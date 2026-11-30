@@ -20,7 +20,7 @@ auto compilation::import_target(const unit& u, import_id import, std::string_vie
     const auto& info{u.uir->import_at(import)};
     // An import that didn't load was reported by the loader
     if (!info.path) { return stdx::err{stop::POISON}; }
-    for (const auto& target : units_) {
+    for (const auto& target : units()) {
         if (target.source->path == *info.path) { return module_ref{&target, name}; }
     }
 
@@ -30,7 +30,7 @@ auto compilation::import_target(const unit& u, import_id import, std::string_vie
 
 auto compilation::prelude_module() -> stdx::option<module_ref> {
     if (!prelude_unit_) { return stdx::none; }
-    return module_ref{&units_[*prelude_unit_], "builtin"};
+    return module_ref{units_[*prelude_unit_], "builtin"};
 }
 
 auto compilation::module_member(const module_ref& m,

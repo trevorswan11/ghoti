@@ -18,4 +18,7 @@ namespace ghoti::mod {
 // The program entry code `lib/std/start.gh`: GHOTI_START, else found like `find_lib_path`
 [[nodiscard]] auto find_start() -> stdx::option<std::filesystem::path>;
 
+// The `core` library `lib/core/core.gh`, found like `find_lib_path`
+[[nodiscard]] auto find_core() -> stdx::option<std::filesystem::path>;
+
 } // namespace ghoti::mod
