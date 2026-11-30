@@ -69,9 +69,7 @@ namespace {
     return (rec.u32_field() & flags::BODYLESS) != 0;
 }
 
-// An implementer may ask for less access than the requirement grants, never more: a `&mut` or
-// `^mut` requirement takes a method that only reads, a read-only one can't take a method that
-// writes. Pointer and reference must agree, and only a `mut?` method implements a `mut?` one
+// Impls may weaken mutability (not strengthen), must match ptr/ref, and preserve `mut?`
 [[nodiscard]] auto self_compatible(modifier required, modifier provided) -> bool {
     const auto is_poly{
         [](modifier h) { return h == modifier::POLY_REF || h == modifier::POLY_PTR; }};
