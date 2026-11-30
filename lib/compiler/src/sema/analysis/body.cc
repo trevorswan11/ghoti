@@ -136,6 +136,8 @@ auto analyzer::check_naked_body() -> result<void> {
         const ast::node_id id{statement};
         const auto         stmt{ast.get_as_opt<ast::expr_stmt>(id)};
         if (stmt && stmt->expression.get_kind() == ast::node_kind::ASM_EXPRESSION) { continue; }
+        // A `@cfg` statement only chooses which target's assembly is there
+        if (id.get_kind() == ast::node_kind::CFG_STATEMENT) { continue; }
         return comp_.report(u_,
                             source{id},
                             sema::error::ILLEGAL_ATTRIBUTE,
