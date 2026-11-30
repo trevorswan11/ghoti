@@ -45,8 +45,7 @@ NO_COVERAGE void __sanitizer_cov_trace_pc_guard(std::uint32_t* guard) {
 }
 
 #    if defined(_WIN32)
-// COFF has no linker-made section bounds, but the `$A` and `$Z` sections sort around the guards'
-// `$M`
+// COFF has no linker-made section bounds, but `$A` and `$Z` sections sort around the guards' `$M`
 extern "C" {
 __attribute__((section(".SCOV$GA"), used)) std::uint64_t __start___sancov_guards{0};
 __attribute__((section(".SCOV$GZ"), used)) std::uint64_t __stop___sancov_guards{0};

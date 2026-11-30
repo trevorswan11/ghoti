@@ -49,10 +49,13 @@ pub fn build(b: *std.Build) !void {
     var package_flags = compiler_flags.clone();
     package_flags.appendSlice(dist_flags);
 
-    // Assertions and the GIR verifier on, with edge coverage the fuzzers read back. Autolinking
-    // is off so the coverage flag doesn't pull in a sanitizer runtime, since support has the hooks
     var fuzz_flags = compiler_flags.clone();
-    fuzz_flags.appendSlice(&.{ "-DGHOTI_RELEASE", "-DGHOTI_FUZZ", "-fsanitize-coverage=trace-pc-guard", "-fno-autolink" });
+    fuzz_flags.appendSlice(&.{
+        "-DGHOTI_RELEASE",
+        "-DGHOTI_FUZZ", // keep the GIR verifier on
+        "-fsanitize-coverage=trace-pc-guard",
+        "-fno-autolink", // off so the coverage flag doesn't pull in a sanitizer runtime, since support has the hooks
+    });
     stdx.CDBGenerator.addCdbFlags(b, &compiler_flags.wrapped);
 
     switch (optimize) {

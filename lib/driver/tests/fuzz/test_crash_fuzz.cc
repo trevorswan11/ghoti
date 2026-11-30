@@ -245,8 +245,9 @@ TEST_CASE("Crash fuzz", "[.fuzz-crash]") {
                               elapsed.count()));
 }
 
-// `zig build fuzz-crash -Dfuzz-replay=<dir>`: every .gh file in `GHOTI_FUZZ_REPLAY` run once, e.g.
-// to recheck saved crashes. Pointing it at the crashes dir drops the cases that no longer crash
+// `zig build fuzz-crash -Dfuzz-replay=<dir>`: every .gh file in `GHOTI_FUZZ_REPLAY` run once
+//
+// Use to recheck saved crashes. Pointing it at the crashes dir drops the cases that no longer crash
 TEST_CASE("Crash fuzz replay", "[.fuzz-replay]") {
     const auto replay_dir{get_env("GHOTI_FUZZ_REPLAY")};
     if (!replay_dir) { SKIP("set GHOTI_FUZZ_REPLAY"); }

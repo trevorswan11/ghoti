@@ -11,7 +11,6 @@
 #include <functional>
 #include <ios>
 #include <iterator>
-#include <mutex>
 #include <random>
 #include <ranges>
 #include <string>
@@ -30,6 +29,7 @@
 #include <stdx/types.hh>
 
 #include "driver/clap/error.hh"
+#include "helpers/fuzz_syntax.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
@@ -573,7 +573,7 @@ auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_c
 auto read_cases(const std::filesystem::path& dir) -> std::vector<fuzz_case> {
     std::vector<fuzz_case> cases;
     for (const auto& file : collect_files(dir, ".gh", false)) {
-        cases.push_back({file.stem().string(), path_utils::read_file(file)});
+        cases.emplace_back<fuzz_case>({file.stem().string(), path_utils::read_file(file)});
     }
     return cases;
 }
@@ -1002,7 +1002,7 @@ auto corpus::add(fuzz_case program, usize novelty, bool save) -> void {
         std::filesystem::create_directories(dir_);
         write_file(dir_ / fmt::format("{}.gh", content_name(program.source)), program.source);
     }
-    entries_.push_back({std::move(program), std::move(spans), 0, novelty});
+    entries_.emplace_back<corpus_entry>({std::move(program), std::move(spans), 0, novelty});
 }
 
 auto corpus::pick(std::mt19937_64& rng) -> corpus_entry& {
