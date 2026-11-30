@@ -213,15 +213,19 @@ auto analyzer::comptime_slice(ref               object_ref,
         return operand{memory_slice(*view, lo, hi)};
     }
 
-    // A slice of a mutable global is its address and a length, which a constant can't hold yet
+    // A slice of a global array is its address moved to the first element, and a length
     if (const auto global{viewed.as_opt<global_ref>()}; global && !gir_fn_) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            fmt::format("A module-level initializer can't slice the mutable "
-                                        "global '{}'; take its address with `^mut`, or slice it "
-                                        "in a function",
-                                        global->symbol));
+        auto&      global_type{*global->type};
+        const auto arr{global_type.get_data().as_opt<sema::types::array>()};
+        if (!arr) { return comp_.needs_runtime(u_, src); }
+        const auto [lo, hi]{TRY(range(arr->len))};
+        const auto mut{global_type.is_constant() ? sema::types::mut::CONSTANT
+                                                 : sema::types::mut::MUTABLE};
+        return operand{pool.intern(ip::address_value{.symbol  = std::string{global->symbol},
+                                                     .pointee = {},
+                                                     .offset  = lo,
+                                                     .len     = u64{hi - lo}},
+                                   ctx.get_slice(mut, false, arr->underlying))};
     }
 
     // An element pointer slices the elements from where it points
@@ -530,15 +534,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
         known ? usize_constant(*known_hi - *known_lo)
               : gir::value{builder_.emit_binary(instruction_kind::SUB, hi, lo, usize_type),
                            usize_type}};
-    const auto slot{builder_.emit_alloca(result_type)};
-    const auto ptr_field{builder_.emit_get_element_ptr(
-        gir::value{slot, result_type}, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
-    builder_.emit_store(gir::value{ptr_field, ptr_type}, gir::value{new_ptr, ptr_type})
-        .is_initializer = true;
-    const auto len_field{builder_.emit_get_element_ptr(
-        gir::value{slot, result_type}, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
-    builder_.emit_store(gir::value{len_field, usize_type}, new_len).is_initializer = true;
-    return gir::value{builder_.emit_load(gir::value{slot, result_type}, result_type), result_type};
+    return assemble_slice(gir::value{new_ptr, ptr_type}, new_len, result_type);
 }
 
 auto analyzer::known_range(const range_operands& r, bool inclusive) -> stdx::option<value_range> {

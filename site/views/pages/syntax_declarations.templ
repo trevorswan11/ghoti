@@ -59,7 +59,9 @@ let mut e: []u8 = undefined; // Allowed, e is uninitialized and future assignmen
 		<li>A declaration outside any function is initialized before the program runs, so its initializer is computed at compile time, as in Zig</li>
 		<li>It may read constants, call functions at compile time, and take another global's address (<code>let mut p: ^mut i32 = ^mut a;</code>)</li>
 		<li>It can't read a <code>let mut</code> global's value (<code>let mut a: i32 = b + 1;</code>), which changes at runtime</li>
-		<li>Two globals can't yet hold each other's addresses, and an initializer can't yet slice a mutable global (<code>arr[1..]</code>); take the global's address, or build the value in a function</li>
+		<li>It may slice a global array with constant bounds (<code>let mut s: []mut i32 = arr[1..];</code>); the slice views the global, so writes through it reach the array</li>
+		<li>Globals with written types may hold each other's addresses, or their own (<code>let mut n1: Node = .{ .next = ^n2 };</code> beside <code>let mut n2: Node = .{ .next = ^n1 };</code>), since an address needs only the other global's type</li>
+		<li>The address of an element or field inside a global (<code>^mut arr[1]</code>, <code>^mut g.field</code>) isn't a constant yet; take the global's address, or build the value in a function</li>
 	</ul>
 	<h2>Compile-time Constants</h2>
 	<ul>

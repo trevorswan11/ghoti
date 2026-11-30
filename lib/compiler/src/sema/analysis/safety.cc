@@ -32,20 +32,10 @@ auto analyzer::string_slice(std::string_view text, sema::type& slice_type) -> gi
     const auto&       slice{slice_type.get_data().as<sema::types::slice>()};
 
     // The field address is mutable whatever the slice's own mutability
-    auto&      elem_ptr_type{ctx.get_pointer(sema::types::mut::MUTABLE, slice.underlying)};
-    const auto slot{builder_.emit_alloca(slice_type)};
-    const auto ptr_field{builder_.emit_get_element_ptr(
-        gir::value{slot, slice_type}, {usize_constant(SLICE_PTR_FIELD)}, elem_ptr_type)};
-    builder_
-        .emit_store(gir::value{ptr_field, elem_ptr_type},
-                    constant(comp_.constants().intern(owned, elem_ptr_type), elem_ptr_type))
-        .is_initializer = true;
-    auto&      usize_type{builtin(sema::type_kind::USIZE)};
-    const auto len_field{builder_.emit_get_element_ptr(
-        gir::value{slot, slice_type}, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
-    builder_.emit_store(gir::value{len_field, usize_type}, usize_constant(owned.size()))
-        .is_initializer = true;
-    return gir::value{builder_.emit_load(gir::value{slot, slice_type}, slice_type), slice_type};
+    auto& elem_ptr_type{ctx.get_pointer(sema::types::mut::MUTABLE, slice.underlying)};
+    return assemble_slice(constant(comp_.constants().intern(owned, elem_ptr_type), elem_ptr_type),
+                          usize_constant(owned.size()),
+                          slice_type);
 }
 
 auto analyzer::string_as_slice(std::string_view text, sema::type& slice_type) -> gir::value {

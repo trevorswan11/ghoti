@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -162,6 +164,72 @@ TEST_CASE("A `let mut` global pointing at another global holds that global's add
             return arr[1] + S.x;
         };
     )") == 27);
+}
+
+TEST_CASE("A module-level initializer slices a global array, viewing it (#592)") {
+    CHECK(helpers::compile_and_run(R"(
+        let mut arr = [4]mut i32{ 1, 2, 3, 4 };
+        let mut s: []mut i32 = arr[1..=2];
+        let t: []i32 = arr[..];
+        const S = struct { v: []mut i32 };
+        let mut w = S{ .v = arr[2..] };
+        pub const main = fn(): i32 {
+            s[0] = 20;
+            w.v[1] = 40;
+            return arr[1] + @as(i32, @intCast(s.len)) * 10 + t[3] + @as(i32, @intCast(t.len));
+        };
+    )") == 20 + 20 + 40 + 4);
+    CHECK(helpers::compile_and_run(R"(
+        const table = [_]i32{ 5, 6, 7 };
+        let tail: []i32 = table[1..];
+        pub const main = fn(): i32 { return tail[1] * 10 + @as(i32, @intCast(tail.len)); };
+    )") == 72);
+}
+
+TEST_CASE("A module-level slice of a global array is bounds checked (#592)") {
+    CHECK(helpers::raised(R"(
+        let mut arr = [4]mut i32{ 1, 2, 3, 4 };
+        let mut s: []mut i32 = arr[3..9];
+        pub const main = fn(): i32 { return s[0]; };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("Globals hold each other's addresses (#592)") {
+    CHECK(helpers::compile_and_run(R"(
+        const N = struct { v: i32, next: ^N };
+        let mut n1: N = .{ .v = 1, .next = ^n2 };
+        let n2: N = .{ .v = 2, .next = ^n1 };
+        pub const main = fn(): i32 { return n1.next.v + n2.next.v * 10; };
+    )") == 12);
+    CHECK(helpers::compile_and_run(R"(
+        const Node = struct { next: ^Node, v: i32 };
+        const n1: Node = .{ .next = ^n2, .v = 1 };
+        const n2: Node = .{ .next = ^n1, .v = 2 };
+        pub const main = fn(): i32 { return n1.next.v * 10 + n1.next.next.v; };
+    )") == 21);
+    CHECK(helpers::compile_and_run(R"(
+        const N = struct { v: i32, next: ^N };
+        const n: N = .{ .v = 7, .next = ^n };
+        let mut m: N = .{ .v = 9, .next = ^m };
+        pub const main = fn(): i32 { return n.next.next.v + m.next.v; };
+    )") == 16);
+}
+
+TEST_CASE("Globals reading each other's values are still a cycle (#592)") {
+    CHECK(helpers::raised(R"(
+        const a: i32 = b + 1;
+        const b: i32 = a + 1;
+        pub const main = fn(): i32 { return a; };
+    )",
+                          sema::error::CYCLIC_DEPENDENCY));
+    CHECK(helpers::raised(R"(
+        const N = struct { v: i32, next: ^mut N };
+        const n1: N = .{ .v = 1, .next = ^mut n2 };
+        const n2: N = .{ .v = 2, .next = ^mut n1 };
+        pub const main = fn(): i32 { return n1.next.v; };
+    )",
+                          sema::error::CYCLIC_DEPENDENCY));
 }
 
 } // namespace ghoti::tests

@@ -64,10 +64,14 @@ struct union_value {
     [[nodiscard]] auto operator==(const union_value&) const noexcept -> bool = default;
 };
 
-// The address of a symbol, and what it points at when that is known at compile time
+// The address of a symbol, and what it points at when that is known at compile time. An offset
+// moves it that many elements into an array the symbol holds, and a length makes it a slice of
+// the elements from there
 struct address_value {
     std::string        symbol;
     std::vector<index> pointee;
+    u64                offset{0};
+    stdx::option<u64>  len{};
     [[nodiscard]] auto operator==(const address_value&) const noexcept -> bool = default;
 };
 

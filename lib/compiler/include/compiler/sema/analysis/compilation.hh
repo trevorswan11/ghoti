@@ -374,6 +374,9 @@ class compilation {
     [[nodiscard]] auto has_storage(const unit& u, decl_id decl) const -> bool {
         return decls_[u.index][std::to_underlying(decl)].has_storage;
     }
+    [[nodiscard]] auto is_resolving(const unit& u, decl_id decl) const -> bool {
+        return decls_[u.index][std::to_underlying(decl)].status == decl_status::IN_PROGRESS;
+    }
 
     // Runs `fn` at compile time on interned arguments, memoized when the call is pure
     [[nodiscard]] auto
