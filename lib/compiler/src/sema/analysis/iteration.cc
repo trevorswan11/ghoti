@@ -1036,8 +1036,11 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
                                             ctx.type_display_name(container_type)));
         }
 
-        auto& elem{*infos.back().elem};
-        TRY(check_alias(infos.size() - 1, elem, elem.is_constant(), container_type.is_poly()));
+        // A constant global's array lives in read-only storage, whatever its elements say
+        auto&      elem{*infos.back().elem};
+        const bool read_only{elem.is_constant() ||
+                             (!infos.back().is_slice && is_constant_global(container.address))};
+        TRY(check_alias(infos.size() - 1, elem, read_only, container_type.is_poly()));
     }
 
     // An open range alongside an array takes no more values than the array has

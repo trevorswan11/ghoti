@@ -69,17 +69,18 @@ namespace {
     return (rec.u32_field() & flags::BODYLESS) != 0;
 }
 
-// A `&mut` or `^mut` requirement needs a mutable binding, pointer and reference must agree, and
-// only a `mut?` method implements a `mut?` one
+// An implementer may ask for less access than the requirement grants, never more: a `&mut` or
+// `^mut` requirement takes a method that only reads, a read-only one can't take a method that
+// writes. Pointer and reference must agree, and only a `mut?` method implements a `mut?` one
 [[nodiscard]] auto self_compatible(modifier required, modifier provided) -> bool {
     const auto is_poly{
         [](modifier h) { return h == modifier::POLY_REF || h == modifier::POLY_PTR; }};
     if (is_poly(required) || is_poly(provided)) { return required == provided; }
     switch (required) {
-    case modifier::PTR:     return provided == modifier::PTR || provided == modifier::MUT_PTR;
-    case modifier::MUT_PTR: return provided == modifier::MUT_PTR;
-    case modifier::REF:     return provided == modifier::REF || provided == modifier::MUT_REF;
-    case modifier::MUT_REF: return provided == modifier::MUT_REF;
+    case modifier::PTR:     return provided == modifier::PTR;
+    case modifier::MUT_PTR: return provided == modifier::MUT_PTR || provided == modifier::PTR;
+    case modifier::REF:     return provided == modifier::REF;
+    case modifier::MUT_REF: return provided == modifier::MUT_REF || provided == modifier::REF;
     default:                return provided == modifier::VALUE;
     }
 }

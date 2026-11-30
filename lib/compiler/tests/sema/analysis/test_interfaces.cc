@@ -88,11 +88,23 @@ TEST_CASE("a missing requirement is reported") {
                           sema::error::MISSING_IMPL_METHOD));
 }
 
-TEST_CASE("a wrong self binding is reported") {
+TEST_CASE("an impl asking for more access than its requirement is reported") {
     CHECK(helpers::raised(R"(
-        const W = interface { pub const write = fn(&mut self): void; };
+        const W = interface { pub const read = fn(&self): i32; };
         const F = struct { x: i32 };
-        impl W for F { pub const write = fn(&self): void {}; }
+        impl W for F { pub const read = fn(&mut self): i32 { self.x += 1; return self.x; }; }
+)",
+                          sema::error::IMPL_SELF_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const read = fn(^self): i32; };
+        const F = struct { x: i32 };
+        impl W for F { pub const read = fn(^mut self): i32 { return 0; }; }
+)",
+                          sema::error::IMPL_SELF_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const read = fn(&self): i32; };
+        const F = struct { x: i32 };
+        impl W for F { pub const read = fn(^self): i32 { return 0; }; }
 )",
                           sema::error::IMPL_SELF_MISMATCH));
 }

@@ -252,6 +252,19 @@ auto analyzer::unload(gir::segment& seg, const gir::value& v, sema::type& type, 
     return gir::value{from, type};
 }
 
+auto analyzer::is_constant_global(const gir::value& address) -> bool {
+    if (!gir_fn_) { return false; }
+    for (u32 id{0};; ++id) {
+        const auto seg{gir_fn_->get_segment_opt(gir::segment_id{id})};
+        if (!seg) { return false; }
+        for (const auto& inst : seg->get_instructions()) {
+            if (inst->result == address.data) {
+                return inst->kind == gir::instruction_kind::GLOBAL_ADDR && inst->is_const;
+            }
+        }
+    }
+}
+
 auto analyzer::array_slice(const incoming& arm, const source& src) -> result<operand> {
     const auto address{TRY(arm_address(arm, src))};
     return operand{TRY(slice_of_array(address, type_of(arm.value)))};

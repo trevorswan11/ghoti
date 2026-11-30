@@ -20,7 +20,7 @@ templ SyntaxInterfacesPage() {
 			</ul>
 		</li>
 		<li>
-			The <code>self</code> parameter of a requirement is the <em>minimum</em> an implementer must provide (<code>self</code>, <code>&amp;self</code>, <code>^self</code>, <code>&amp;mut self</code>, <code>^mut self</code>)
+			The <code>self</code> parameter of a requirement is the <em>most</em> access an implementer may ask for (<code>self</code>, <code>&amp;self</code>, <code>^self</code>, <code>&amp;mut self</code>, <code>^mut self</code>): a <code>&amp;mut self</code> requirement may be implemented with <code>&amp;self</code>, but a <code>&amp;self</code> requirement can't be implemented with <code>&amp;mut self</code>, which would write through a read-only receiver. A reference and a pointer don't stand in for each other
 		</li>
 		<li>
 			Members carry visibility:

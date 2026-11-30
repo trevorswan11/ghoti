@@ -86,7 +86,7 @@ pub const AllocatorVTable = interface {
 ///
 /// Frees instead of resizing to zero.
 pub const Allocator = struct {
-    pub vtable: ^dyn AllocatorVTable,
+    pub vtable: ^mut dyn AllocatorVTable,
 
     /// This function is not intended to be called except from within the
     /// implementation of an `Allocator`.

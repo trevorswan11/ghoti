@@ -766,10 +766,13 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
         auto&      elem{element_view(ctx, arr->underlying, type.is_constant())};
         const auto at{builder_.emit_get_element_ptr(base.address, {index}, elem)};
         return place{
-            .address    = gir::value{at, elem},
-            .pointee    = &elem,
-            .is_mutable = base.is_mutable && !type.is_constant(),
-            .alignment  = base.alignment,
+            .address = gir::value{at, elem},
+            .pointee = &elem,
+            // A `[N]mut` array's elements are writable wherever it lives, as through a slice of
+            // it, unless that is a constant global's read-only storage
+            .is_mutable =
+                !type.is_constant() && (base.is_mutable || !is_constant_global(base.address)),
+            .alignment = base.alignment,
         };
     }
 

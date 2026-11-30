@@ -294,6 +294,17 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (from.get_kind() == sema::type_kind::ARRAY && !sema::is_assignable(from, target)) {
             return stdx::option<operand>{};
         }
+        // A pointer, reference or slice takes the target's qualifiers, so `let p: ^i32 = ^mut a`
+        // can't be written through
+        const bool is_view{sema::pointee_of(from) || from.get_kind() == sema::type_kind::SLICE};
+        if (const auto value{op.as_opt<gir::value>()}; value && is_view) {
+            return operand{gir::value{value->data, target}};
+        }
+        if (const auto known{op.as_opt<ip::index>()};
+            known && is_view && !comp_.constants().is_type(*known)) {
+            auto data{comp_.constants().value_at(*known).data};
+            return operand{comp_.constants().intern(std::move(data), target)};
+        }
         return op;
     }
     if (auto fat{TRY(coerce_to_dyn(op, target, src))}) { return std::move(*fat); }
@@ -357,11 +368,16 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             if (const auto stored{v && !bound ? unload(*builder_.get_segment(), *v, from, true)
                                               : stdx::none}) {
                 TRY(require_runtime(src));
-                return array_as_slice(*stored, from, target);
+                return array_as_slice(*stored, from, target, !is_constant_global(*stored));
             }
 
+            // A `[N]mut` array's elements are writable wherever it lives, unless that is a
+            // constant global's read-only storage
             const auto base{TRY(operand_address(op, src))};
-            return array_as_slice(base.address, from, target);
+            return array_as_slice(base.address,
+                                  from,
+                                  target,
+                                  !op.is<global_const>() && !is_constant_global(base.address));
         }
 
         // A known array a runtime body slices is built, then copied into a slot of its own
@@ -370,7 +386,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             comp_.constants().value_at(*known).data.is<ip::aggregate_value>()) {
             const auto built{TRY(as_runtime(op, src))};
             const auto slot{spill(built, from, false)};
-            return array_as_slice(slot.address, from, target);
+            return array_as_slice(slot.address, from, target, true);
         }
     }
 
@@ -395,7 +411,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (referent.get_kind() == sema::type_kind::ARRAY &&
             (target.is_constant() || !from.is_constant())) {
             TRY(require_runtime(src));
-            return array_as_slice(TRY(as_runtime(op, src)), referent, target);
+            return array_as_slice(TRY(as_runtime(op, src)), referent, target, !from.is_constant());
         }
     }
 
@@ -468,9 +484,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return operand{gir::value::constant(pool, *f, target).constant_index()};
         }
 
-        // A string's bytes view as a byte slice, a sentinel one only from a sentinel string
+        // A string's bytes view as a read-only byte slice, a sentinel one only from a sentinel
+        // string
         if (const auto text{v.data.as_opt<std::string>()};
-            text && target.get_kind() == sema::type_kind::SLICE) {
+            text && target.get_kind() == sema::type_kind::SLICE && target.is_constant()) {
             const auto& slice{target.get_data().as<sema::types::slice>()};
             const auto  arr{from.get_data().as_opt<sema::types::array>()};
             const auto  bytes{sema::as_integer(slice.underlying)};
@@ -503,7 +520,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
                 builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, *value, target), target}};
         }
 
-        // A view that only loses mutability is the same value
+        // A view that only loses mutability or its pointee is the same address, typed as asked
         const auto is_view{[](const sema::type& t) {
             const auto kind{t.get_kind()};
             return kind == sema::type_kind::POINTER || kind == sema::type_kind::REFERENCE ||
@@ -511,7 +528,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }};
         if (is_view(from) && from.get_kind() == target.get_kind() &&
             sema::is_assignable(from, target)) {
-            return op;
+            return operand{gir::value{value->data, target}};
         }
     }
 
@@ -571,13 +588,15 @@ auto analyzer::effective_alignment(sema::type&                   pointee,
         gir::align_of(pointee, codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)));
 }
 
-auto analyzer::array_as_slice(const gir::value& address, sema::type& from, sema::type& target)
-    -> result<stdx::option<operand>> {
+auto analyzer::array_as_slice(const gir::value& address,
+                              sema::type&       from,
+                              sema::type&       target,
+                              bool              writable) -> result<stdx::option<operand>> {
     const auto& arr{from.get_data().as<sema::types::array>()};
     const auto& slice{target.get_data().as<sema::types::slice>()};
     if (!sema::is_same_unqualified(arr.underlying, slice.underlying) ||
         (slice.null_terminated && !arr.null_terminated) ||
-        (!target.is_constant() && from.is_constant())) {
+        (!target.is_constant() && (from.is_constant() || !writable))) {
         return stdx::none;
     }
 
