@@ -721,6 +721,9 @@ class analyzer {
                                           const source&    src) -> result<gir::value>;
 
     [[nodiscard]] auto index_operand(ref index_ref, const source& src) -> result<gir::value>;
+    // Guards `index < bound` (`<=` past a sentinel) for a `usize` bound. Both sides compare as one
+    // unsigned type wide enough for either, so a negative index wraps past every length and one
+    // wider than `usize` isn't truncated first
     [[nodiscard]] auto
     bounds_check(const gir::value& index, const gir::value& bound, bool sentinel, const source& src)
         -> result<void>;

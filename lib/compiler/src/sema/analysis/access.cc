@@ -684,9 +684,23 @@ auto analyzer::bounds_check(const gir::value& index,
                             const gir::value& bound,
                             bool              sentinel,
                             const source&     src) -> result<void> {
+    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    const auto index_bits{index.type && sema::as_integer(*index.type) ? sema::int_width(*index.type)
+                                                                      : u16{0}};
+    auto&      compared_type{index_bits > comp_.ptr_bits() ? comp_.ctx().get_int(index_bits, false)
+                                                           : usize_type};
+    const auto as_compared{[&](const gir::value& v) {
+        if (v.type && sema::is_same_unqualified(*v.type, compared_type)) { return v; }
+        return gir::value{builder_.emit_cast(gir::instruction_kind::INT_CAST, v, compared_type),
+                          compared_type};
+    }};
+
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto ok{builder_.emit_binary(
-        sentinel ? gir::instruction_kind::LE : gir::instruction_kind::LT, index, bound, bool_type)};
+    const auto ok{
+        builder_.emit_binary(sentinel ? gir::instruction_kind::LE : gir::instruction_kind::LT,
+                             as_compared(index),
+                             as_compared(bound),
+                             bool_type)};
     return guard(gir::value{ok, bool_type}, "index out of bounds", src);
 }
 
@@ -712,19 +726,6 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     auto&      ctx{comp_.ctx()};
     const bool safety{runtime_safety()};
 
-    // A signed index is compared as an `isize`
-    const bool is_signed{index.type && sema::is_signed_integer(*index.type)};
-    auto&      index_type{builtin(is_signed ? sema::type_kind::ISIZE : sema::type_kind::USIZE)};
-    const auto compared{[&] {
-        if (index.type && index.type->get_kind() != index_type.get_kind()) {
-            return gir::value{
-                builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, index, index_type),
-                index_type};
-        }
-
-        return index;
-    }};
-
     // A known index past a known length is an error now, a sentinel slot still readable
     const auto known{index.is_constant()
                          ? int_of(comp_.constants().value_at(index.constant_index()))
@@ -743,20 +744,10 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     // A lane is read from and written into the vector loaded after its index
     if (const auto vec{sema::vector_of(type)}) {
         TRY(out_of_bounds(vec->len, false));
-        auto&                    usize_type{builtin(sema::type_kind::USIZE)};
         stdx::option<gir::value> loaded;
         if (!written) { loaded.emplace(builder_.emit_load(base.address, type), type); }
         if (safety && !index.data.is<ip::index>()) {
-            auto&      bool_type{builtin(sema::type_kind::BOOL)};
-            const auto as_usize{
-                index.type && sema::is_same_unqualified(*index.type, usize_type)
-                    ? index
-                    : gir::value{
-                          builder_.emit_cast(gir::instruction_kind::INT_CAST, index, usize_type),
-                          usize_type}};
-            const auto in_bounds{builder_.emit_binary(
-                gir::instruction_kind::LT, as_usize, usize_constant(vec->len), bool_type)};
-            TRY(guard(gir::value{in_bounds, bool_type}, "index out of bounds", src));
+            TRY(bounds_check(index, usize_constant(vec->len), false, src));
         }
 
         if (!loaded) { loaded.emplace(builder_.emit_load(base.address, type), type); }
@@ -769,9 +760,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
         TRY(out_of_bounds(arr->len, arr->null_terminated));
         if (safety) {
-            const auto bound{
-                constant(comp_.constants().intern(u64{arr->len}, index_type), index_type)};
-            TRY(bounds_check(compared(), bound, arr->null_terminated, src));
+            TRY(bounds_check(index, usize_constant(arr->len), arr->null_terminated, src));
         }
 
         auto&      elem{element_view(ctx, arr->underlying, type.is_constant())};
@@ -792,20 +781,12 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
             base.address, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
         const auto ptr{builder_.emit_load(gir::value{ptr_slot, ptr_type}, ptr_type)};
         if (safety) {
-            // The index converts before the length is read
-            const auto checked{compared()};
-            auto&      usize_type{builtin(sema::type_kind::USIZE)};
-            const auto len_slot{builder_.emit_get_element_ptr(
+            auto&            usize_type{builtin(sema::type_kind::USIZE)};
+            const auto       len_slot{builder_.emit_get_element_ptr(
                 base.address, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
-            gir::value bound{builder_.emit_load(gir::value{len_slot, usize_type}, usize_type),
-                             usize_type};
-            if (is_signed) {
-                bound = gir::value{
-                    builder_.emit_cast(gir::instruction_kind::BIT_CAST, bound, index_type),
-                    index_type};
-            }
-
-            TRY(bounds_check(checked, bound, false, src));
+            const gir::value bound{builder_.emit_load(gir::value{len_slot, usize_type}, usize_type),
+                                   usize_type};
+            TRY(bounds_check(index, bound, false, src));
         }
 
         auto&      elem{element_view(ctx, s->underlying, type.is_constant())};

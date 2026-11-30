@@ -479,9 +479,21 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
         return static_cast<u64>(*small);
     }};
     const auto known_lo{constant_of(lo)};
-    const auto known_hi{
-        constant_of(hi).transform([&](u64 h) { return h + (inclusive ? 1U : 0U); })};
+    // An inclusive end at the largest `usize` has no end past it, so it stays unknown
+    const auto known_hi{constant_of(hi).and_then([&](u64 h) -> stdx::option<u64> {
+        if (inclusive && h == ~u64{0}) { return stdx::none; }
+        return h + (inclusive ? 1U : 0U);
+    })};
     if (hi_ref && inclusive) {
+        // The end is checked before one is added, which would wrap at the largest `usize`
+        if (runtime_safety() && !known_hi) {
+            const auto limit{from_pointer ? usize_constant(comp_.ptr_bits() >= 64
+                                                               ? ~u64{0}
+                                                               : (u64{1} << comp_.ptr_bits()) - 1)
+                                          : length};
+            const auto below{builder_.emit_binary(instruction_kind::LT, hi, limit, bool_type)};
+            TRY(guard(gir::value{below, bool_type}, "slice range out of bounds", src));
+        }
         hi = gir::value{
             builder_.emit_binary(instruction_kind::ADD, hi, usize_constant(1), usize_type),
             usize_type};

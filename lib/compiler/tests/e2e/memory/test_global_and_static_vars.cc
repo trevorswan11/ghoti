@@ -139,4 +139,29 @@ TEST_CASE("a static member holding a function pointer can be called") {
     )") == 8);
 }
 
+TEST_CASE("A `let mut` global pointing at another global holds that global's address") {
+    CHECK(helpers::compile_and_run(R"(
+        let mut a: i32 = 4;
+        let mut p: ^mut i32 = ^mut a;
+        pub const main = fn(): i32 {
+            if (@intFromPtr(p) != @intFromPtr(^a) or *p != 4) { return 1; }
+            *p = 9;
+            return a - 9;
+        };
+    )") == 0);
+    CHECK(helpers::compile_and_run(R"(
+        let mut arr = [3]mut i32{ 1, 2, 3 };
+        let mut pa: ^mut [3]mut i32 = ^mut arr;
+        const S = struct {
+            pub let mut x: i32 = 5;
+            pub let mut px: ^mut i32 = ^mut x;
+        };
+        pub const main = fn(): i32 {
+            (*pa)[1] = 20;
+            *S.px = 7;
+            return arr[1] + S.x;
+        };
+    )") == 27);
+}
+
 } // namespace ghoti::tests
