@@ -12,6 +12,7 @@
 #include <fmt/ostream.h>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
+#include <stdx/string.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/ast/ast.hh"
@@ -28,6 +29,55 @@
 
 namespace ghoti::cmd {
 
+namespace format {
+
+auto describe_ast_difference(const ast::AST& original, std::string_view formatted) -> std::string {
+    syntax::parser parser{formatted};
+    ghoti::arena   arena;
+    ast::AST       reparsed;
+    const auto     diagnostics{parser.consume(reparsed, arena)};
+    if (!diagnostics.empty()) {
+        const auto& first{diagnostics[0]};
+        const auto  message{first.get_message().value_or(GHOTI_UNKNOWN_ERROR)};
+        if (const auto at{first.location()}) {
+            const auto shown{at->one_based()};
+            return fmt::format(
+                "the formatted text doesn't parse at {}:{}: {}", shown.line, shown.column, message);
+        }
+        return fmt::format("the formatted text doesn't parse: {}", message);
+    }
+
+    std::ostringstream before_os, after_os;
+    ast::dumper        before{original, before_os}, after{reparsed, after_os};
+    before.dump();
+    after.dump();
+
+    // Both dumps are walked line by line to the first that differs
+    std::istringstream before_in{before_os.str()}, after_in{after_os.str()};
+    std::string        before_line, after_line;
+    usize              line{0};
+    while (true) {
+        ++line;
+        const bool more_before{static_cast<bool>(std::getline(before_in, before_line))};
+        const bool more_after{static_cast<bool>(std::getline(after_in, after_line))};
+        if (!more_before) { before_line = "(end)"; }
+        if (!more_after) { after_line = "(end)"; }
+        if (!more_before && !more_after) {
+            return "the syntax trees match, though the formatted text differs";
+        }
+        if (before_line != after_line) { break; }
+    }
+
+    return fmt::format("the syntax trees first differ at line {} of their dumps:\n"
+                       "    before: {}\n"
+                       "    after:  {}",
+                       line,
+                       stdx::string::trim(before_line),
+                       stdx::string::trim(after_line));
+}
+
+} // namespace format
+
 auto formatter::execute() -> stdx::result<void, clap::error> {
 #if GHOTI_WINDOWS
     // Text-mode stdout would write CRLF line breaks, unlike `--write`
@@ -43,9 +93,7 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
 
         const auto display_name{
             opts_.stdin_filepath.transform([](const auto& p) { return p.string(); })};
-        if (!process_target(source_code, display_name, nullptr)) {
-            return stdx::err{clap::error::FORMATTING_FAILED};
-        }
+        if (!process_target(source_code, display_name, nullptr)) { return failed(); }
         return {};
     }
 
@@ -62,8 +110,17 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
         if (!process_target(source_code, path.string(), &path)) { success = false; }
     }
 
-    if (!success) { return stdx::err{clap::error::FORMATTING_FAILED}; }
+    if (!success) { return failed(); }
     return {};
+}
+
+auto formatter::failed() -> stdx::result<void, clap::error> {
+    // A formatter that would change a file's meaning has a bug, which the warnings alone undersell
+    if (changed_meaning_) {
+        return clap::fatal_error(
+            error_stream_, GHOTI_UNKNOWN_ERROR, clap::error::FORMATTING_FAILED);
+    }
+    return stdx::err{clap::error::FORMATTING_FAILED};
 }
 
 auto formatter::process_target(std::string_view                           source_code,
@@ -95,11 +152,22 @@ auto formatter::process_target(std::string_view                           source
     // Verify ASTs for each are valid before writing out the result. Unchanged text needs no check
     const bool is_different{source_code != formatted_code};
     if (is_different && !ast::dumper::compare_source_asts(ast, formatted_code)) {
-        clap::warn_error(
-            error_stream_,
-            display_name
-                ? fmt::format("file '{}' was not formatted due to an unknown error", *display_name)
-                : "stdin was not formatted due to an unknown error");
+        changed_meaning_ = true;
+        const auto target{display_name ? fmt::format("file '{}'", *display_name)
+                                       : std::string{"stdin"}};
+        if (!opts_.verbose) {
+            clap::warn_error(error_stream_,
+                             fmt::format("{} was not formatted, since formatting it would change "
+                                         "its meaning; rerun with --verbose for details",
+                                         target));
+            return false;
+        }
+
+        clap::warn_error(error_stream_,
+                         fmt::format("{} was not formatted, since formatting it would change its "
+                                     "meaning: {}",
+                                     target,
+                                     format::describe_ast_difference(ast, formatted_code)));
         return false;
     }
 

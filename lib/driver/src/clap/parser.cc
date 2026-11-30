@@ -201,6 +201,9 @@ auto parser::setup_fmt_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_option("files", fmt_opts_.input_paths, "Files or directories to format recursively");
     sub->add_flag("-w,--write", fmt_opts_.write_in_place, "Overwrite target files in-place");
     sub->add_flag("--check", fmt_opts_.check_only, "Checks formatting and errors on discrepancy");
+    sub->add_flag("-v,--verbose",
+                  fmt_opts_.verbose,
+                  "Explain any file the formatter can't format without changing its meaning");
     sub->add_option("--stdin,--stdin-filepath",
                     fmt_opts_.stdin_filepath,
                     "Virtual file path when reading from stdin");
