@@ -328,8 +328,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         auto       value{tested_calls_.contains(inst) ? tested_call(inst) : analyze_inst(inst)};
         if (!value) {
             failed_.insert(inst);
-            // A failed instruction poisons only what uses it so later root causes still report,
-            // though a `@compileError` stops the function that reached it, as in Zig
+            // Failed instructions poison dependents so other errors report; `@compileError` halts
             if (is_comptime() || comp_.compile_errors_reached() != reached) {
                 return stdx::err{value.error()};
             }
