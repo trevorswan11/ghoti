@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -176,6 +177,15 @@ TEST_CASE("compile-time pointers step through array elements") {
         };
     )",
                28);
+}
+
+TEST_CASE("A reference to a reference is an error at compile time too") {
+    CHECK(helpers::raised(R"(
+        const S = struct { a: i32 };
+        const t = fn(): i32 { let mut s: S = .{ .a = 1 }; let r = &mut s; let q = &r; return q.a; };
+        const v = t();
+    )",
+                          sema::error::ILLEGAL_REFERENCE_TO_REFERENCE));
 }
 
 } // namespace ghoti::tests

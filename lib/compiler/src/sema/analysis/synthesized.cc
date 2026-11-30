@@ -178,7 +178,7 @@ auto analyzer::analyze_merge_enums(inst_id inst) -> result<operand> {
 
     const auto lhs_n{comp_.nominal_of(lhs)};
     const auto rhs_n{comp_.nominal_of(rhs)};
-    if (!lhs_n || !rhs_n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(lhs_n && rhs_n, "Sema declares every nominal type it reaches");
 
     // The left enum keeps its values, so widening from it changes no bits
     const auto&              lhs_en{lhs.get_data().as<sema::types::enum_t>()};
@@ -244,7 +244,7 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
     // A known value is the variant of the same name
     if (const auto known{comptime_value(op)}) {
         const auto name{variant_name(*known)};
-        if (!name) { return comp_.unsupported(u_, src, "an enum value with no variant"); }
+        ASSERT(name, "only an exhaustive enum widens, so its known value is a variant");
         return enum_constant(target, *name, src);
     }
 
@@ -255,7 +255,7 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
 
     const auto from_n{comp_.nominal_of(from)};
     const auto to_n{comp_.nominal_of(target)};
-    if (!from_n || !to_n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(from_n && to_n, "Sema declares every nominal type it reaches");
 
     // Each tag whose value moved, from its old value to its new one
     std::vector<std::pair<i64, i64>> remaps;
@@ -360,7 +360,11 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
         const auto small{value->to_i128()};
         if (!small || *small > std::numeric_limits<i64>::max() ||
             *small < std::numeric_limits<i64>::min()) {
-            return comp_.unsupported(u_, src, "an enum value past 64 bits");
+            return comp_.report(
+                u_,
+                src,
+                sema::error::LITERAL_OUT_OF_RANGE,
+                fmt::format("An enum value must fit in 64 bits; {} doesn't", value->to_string()));
         }
 
         names.emplace_back(*name);
@@ -416,7 +420,11 @@ auto analyzer::descriptor_fields(ip::index        desc,
                 pointed && pointed->pointee.size() == 1) {
                 field.default_value = pointed->pointee.front();
             } else if (!default_data.is<ip::nullptr_value>()) {
-                return comp_.unsupported(u_, src, "a field default that isn't a known value");
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_EVALUATION_FAILED,
+                                    "A field's 'default_value' must point at a value known at "
+                                    "compile time");
             }
         }
 

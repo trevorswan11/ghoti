@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <ankerl/unordered_dense.h>
+#include <gsl/span>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/IR/Attributes.h>
@@ -96,7 +97,11 @@ class llvm_lowering {
     // Emits one private constant `[N x ptr]` global per `(I, T)` `&dyn I` coercion in the module.
     auto lower_dyn_vtables(const gir::module_t& gir_mod) -> void;
     // A folded initializer the pool holds at `at`, as an LLVM constant of `ty`
-    auto               const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constant*;
+    auto const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constant*;
+    // A known address with no symbol, its pointee kept in a private constant global
+    auto               anonymous_pointee(gsl::span<const ip::index> pointee,
+                                         const sema::type&          type,
+                                         llvm::Type*                ty) -> llvm::Constant*;
     [[nodiscard]] auto int_constant_of(ip::index at) const -> stdx::option<i128>;
     [[nodiscard]] auto is_aggregate_constant(ip::index at) const -> bool;
     [[nodiscard]] auto union_payload_bytes(ip::index at, usize size) const -> std::string;

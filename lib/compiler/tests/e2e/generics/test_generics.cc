@@ -908,4 +908,24 @@ TEST_CASE("an instance nested through another generic keeps its enclosing instan
     )") == 11);
 }
 
+TEST_CASE("A pack can't be comptime and an impl bound must name an interface") {
+    CHECK(helpers::raised("const f = fn(comptime xs...): usize { return xs.len; }; const n = f(1);",
+                          sema::error::ILLEGAL_BINDING_KIND));
+    CHECK(helpers::raised("const f = fn(x: impl i32): i32 { return 1; }; const n = f(2);",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(xs...): usize { return xs.len; };
+        pub const main = fn(): i32 { return @intCast(f(i32, 1)); };
+    )") == 2);
+}
+
+TEST_CASE("Calls report a callee that isn't a function") {
+    CHECK(helpers::raised(
+        "const S = struct { const x: i32 = 3; }; const f = fn(): i32 { return S.x(); };",
+        sema::error::NON_CALLABLE_EXPRESSION));
+    CHECK(helpers::raised(
+        "const f = fn(xs...): i32 { return xs.foo(); }; const g = fn(): i32 { return f(1); };",
+        sema::error::PACK_USE_OUT_OF_POSITION));
+}
+
 } // namespace ghoti::tests

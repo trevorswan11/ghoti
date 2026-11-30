@@ -131,7 +131,7 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
     for (const auto& method : interface_methods(*iface)) {
         const auto member{TRY(impl_member(applied, method.name, at_impl))};
         const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
-        if (!fn) { return unsupported(impl_unit, at_impl, "a vtable slot that isn't a method"); }
+        ASSERT(fn, "conformance checks an impl gives each interface method a function");
 
         request_body(*fn->fn);
         vtable.slots.emplace_back(fn->fn->symbol);
@@ -176,7 +176,10 @@ auto compilation::associated_value(const nominal&               iface,
     if (applied) {
         if (const auto member{TRY(impl_member(*applied, name, use))}) {
             if (const auto index{member->as_opt<ip::index>()}) { return *index; }
-            return unsupported(owner, use, "an associated item that isn't known at compile time");
+            return report(owner,
+                          use,
+                          sema::error::TYPE_MISMATCH,
+                          fmt::format("'{}' is a method, not an associated constant", name));
         }
     }
 
@@ -196,15 +199,21 @@ auto compilation::associated_value(const nominal&               iface,
             if (list == 0) { return TRY(a.eval_type(fallback, at))->get_ip_index(); }
             const auto value{TRY(a.eval_comptime(fallback))};
             if (const auto index{value.as_opt<ip::index>()}) { return *index; }
-            return unsupported(
-                owner, at, "an associated constant that isn't known at compile time");
+            return report(owner,
+                          at,
+                          sema::error::COMPTIME_EVALUATION_FAILED,
+                          "An associated constant's default must be known at compile time");
         }
     }
 
     // Reported where the interface is, since `use` may be in another module
     DISCARD(use);
-    return unsupported(
-        owner, m.src_of(iface.inst), fmt::format("an associated item `{}` with no value", name));
+    return report(owner,
+                  m.src_of(iface.inst),
+                  sema::error::TYPE_MISMATCH,
+                  fmt::format("Associated item '{}' has no default, so only an impl gives it a "
+                              "value",
+                              name));
 }
 
 auto compilation::associated_captures(const nominal&               iface,
@@ -258,7 +267,7 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
     }
 
     const auto n{comp_.nominal_of(iface)};
-    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(n, "Sema declares every nominal type it reaches");
     const auto& names{iface.get_data().as<sema::types::interface_t>().assoc_type_names};
     const auto  iface_name{ctx.type_display_name(iface)};
     for (const auto& [name, type] : bound) {
@@ -309,7 +318,12 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
                                             iface_name,
                                             item.name));
         }
-        return comp_.unsupported(u_, src, "a `dyn` of an associated item with no default");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("`&dyn {}` needs a default for each associated "
+                                        "constant, which a `dyn` can't take from an impl",
+                                        iface_name));
     }
 
     auto bindings{ctx.pool.get_many_unsafe(names.size())};
@@ -368,9 +382,7 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
                                ? comp_.constants().value_at(*known).data.as_opt<ip::address_value>()
                                : stdx::none};
         const bool memory{known && comp_.constants().value_at(*known).data.is<ip::memory_value>()};
-        if (!memory && !address) {
-            return comp_.unsupported(u_, src, "a `dyn` value at compile time");
-        }
+        if (!memory && !address) { return comp_.needs_runtime(u_, src); }
 
         // A value with no symbol of its own is kept whole, its calls dispatched to the impl
         const auto  vtable{TRY(comp_.vtable_for(**applied))};
@@ -419,7 +431,7 @@ auto analyzer::call_dyn(inst_id              call,
 
     auto&      iface_type{dyn->get_data().as<sema::types::dyn_t>().interface};
     const auto iface{comp_.nominal_of(iface_type)};
-    if (!iface) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(iface, "Sema declares every nominal type it reaches");
 
     // A call leaving defaulted arguments off goes through the wrapper's slot
     const auto methods{comp_.interface_methods(*iface)};
@@ -450,7 +462,7 @@ auto analyzer::call_dyn(inst_id              call,
         const auto impls{TRY(comp_.impls_of(concrete))};
         const auto applied{std::ranges::find_if(
             impls, [&](const auto impl) { return impl->interface == iface_type; })};
-        if (applied == impls.end()) { UNREACHABLE("a compile-time `dyn` was built from its impl"); }
+        ASSERT(applied != impls.end(), "a compile-time `dyn` was built from its impl");
         std::vector<operand> values;
         values.emplace_back(*held);
         for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }

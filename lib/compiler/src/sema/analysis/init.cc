@@ -107,16 +107,20 @@ auto analyzer::init_as(inst_id inst, sema::type& type, const source& src) -> res
                             "Enums cannot be initialized with an initializer expression as they "
                             "lack member variables");
     }
-    if (sema::is_value_type(type.get_kind()) && type.get_kind() != sema::type_kind::VECTOR) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("Only struct and union types may be used in initializer "
-                                        "expressions; found '{}'",
-                                        comp_.ctx().type_display_name(type)));
+    // A vector's lanes are listed like an array's elements
+    if (const auto vec{sema::vector_of(type)}; vec && mod().tag_of(inst) != tag::init_struct) {
+        auto& lanes{
+            comp_.ctx().get_array(sema::types::mut::CONSTANT, false, vec->len, vec->underlying)};
+        const auto built{TRY(init_array(inst, lanes, src))};
+        return coerce_to(built, type, src, {.what = use_site::kind::STORE});
     }
-    return comp_.unsupported(
-        u_, src, fmt::format("an initializer of a `{}`", comp_.ctx().type_display_name(type)));
+
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        fmt::format("Only struct and union types may be used in initializer "
+                                    "expressions; found '{}'",
+                                    comp_.ctx().type_display_name(type)));
 }
 
 auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) -> result<operand> {
@@ -245,7 +249,7 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
 
 auto analyzer::field_defaults(sema::type& type) -> result<std::vector<default_source>> {
     const auto n{comp_.nominal_of(type)};
-    if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+    ASSERT(n, "Sema declares every nominal type it reaches");
 
     // A built type's defaults are the values its descriptor gave
     if (n->synthesized) {
@@ -290,9 +294,7 @@ auto analyzer::field_default(sema::type&           type,
     if (n->owner->index != u_.index) {
         analyzer   owner{comp_, *n->owner};
         const auto out{TRY(owner.analyze_body(body))};
-        if (!out.yielded || owner.jump_) {
-            return comp_.unsupported(u_, src, "a field default that leaves");
-        }
+        ASSERT(out.yielded && !owner.jump_, "AstGen rejects a field default that jumps");
 
         // Coerced where the default is written, since `src` is in this module's AST
         const auto& at{owner.src_of(body.back())};
@@ -300,14 +302,18 @@ auto analyzer::field_default(sema::type&           type,
             owner.coerce_to(*out.yielded, st.type_at(index), at, {.what = use_site::kind::STORE}))};
         const auto  known{owner.comptime_value(typed)};
         if (!known) {
-            return comp_.unsupported(u_, src, "a runtime field default declared in another module");
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "A field default declared in another module must be known at "
+                                "compile time");
         }
 
         return operand{*known};
     }
 
     const auto out{TRY(analyze_body(body))};
-    if (!out.yielded || jump_) { return comp_.unsupported(u_, src, "a field default that leaves"); }
+    ASSERT(out.yielded && !jump_, "AstGen rejects a field default that jumps");
     return coerce_to(*out.yielded, st.type_at(index), src, {.what = use_site::kind::STORE});
 }
 
@@ -458,7 +464,10 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
     if (const auto vec{sema::vector_of(type)}) {
         TRY(require_runtime(src));
         const auto agg{value.data.as_opt<ip::aggregate_value>()};
-        if (!agg) { return comp_.unsupported(u_, src, "a known vector of this form"); }
+        if (!agg) {
+            ASSERT(value.data.is<ip::undefined_value>(), "a known vector holds its lanes");
+            return constant(index, type);
+        }
         const std::vector<stdx::option<ip::index>> lanes{agg->elements};
         gir::value built{constant(comp_.constants().intern(ip::undefined_value{}, type), type)};
         for (usize i{0}; i < lanes.size(); ++i) {

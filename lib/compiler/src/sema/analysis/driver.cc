@@ -78,7 +78,14 @@ compilation::compilation(sema::context& ctx, const program& prog, const analyze_
 
 auto compilation::prelude_decl(std::string_view name, const unit& user, const source& use)
     -> result<operand> {
-    if (!prelude_unit_) { return unsupported(user, use, "a program without the `builtin` module"); }
+    if (!prelude_unit_) {
+        return report(user,
+                      use,
+                      sema::error::UNDECLARED_IDENTIFIER,
+                      fmt::format("'{}' is declared by the `builtin` module, which this program "
+                                  "didn't load",
+                                  name));
+    }
     const auto& u{units_[*prelude_unit_]};
     for (const auto decl : u.uir->root_namespace().decls) {
         if (u.uir->string(u.uir->decl_at(decl).name) == name) {
@@ -86,7 +93,10 @@ auto compilation::prelude_decl(std::string_view name, const unit& user, const so
         }
     }
 
-    return unsupported(user, use, fmt::format("the `builtin` module's `{}`", name));
+    return report(user,
+                  use,
+                  sema::error::UNDECLARED_IDENTIFIER,
+                  fmt::format("The `builtin` module doesn't declare '{}'", name));
 }
 
 auto compilation::prelude_function(std::string_view name, const unit& user, const source& use)
@@ -112,7 +122,7 @@ auto compilation::prelude_function(std::string_view name, const unit& user, cons
 
     const auto value{TRY(prelude_decl(name, user, use))};
     const auto fn{value.as_opt<function_ref>()};
-    if (!fn) { return unsupported(user, use, fmt::format("the `builtin` module's `{}`", name)); }
+    ASSERT(fn, "the `builtin` module's entry points are functions");
     request_body(*fn->fn);
     return fn->fn;
 }
@@ -121,9 +131,7 @@ auto compilation::prelude_type(std::string_view name, const unit& user, const so
     -> result<gsl::not_null<sema::type*>> {
     const auto value{TRY(prelude_decl(name, user, use))};
     const auto index{value.as_opt<ip::index>()};
-    if (!index || !constants().is_type(*index)) {
-        return unsupported(user, use, fmt::format("the `builtin` module's `{}`", name));
-    }
+    ASSERT(index && constants().is_type(*index), "the `builtin` module's named types are types");
 
     auto& type{constants().type_at(*index)};
     TRY(require_fields(user, use, type));

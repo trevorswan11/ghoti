@@ -213,7 +213,11 @@ auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
         if (!value) {
             info.has_result_slot = true;
             if (!result_type_ref) {
-                return comp_.unsupported(u_, src, "an `asm` result without a type");
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::ILLEGAL_INLINE_ASM,
+                                    "An output to `_` is the `asm`'s result, which needs the "
+                                    "result's type written");
             }
 
             result_type.emplace(*TRY(resolve_type(*result_type_ref, src)));

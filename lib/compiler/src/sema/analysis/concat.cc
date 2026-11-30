@@ -111,7 +111,12 @@ auto analyzer::analyze_concat(inst_id inst) -> result<operand> {
         rhs_text.transform([](const std::string& s) { return s; })};
     const auto lhs_items{items_of(*lhs_known, lhs_copy)};
     const auto rhs_items{items_of(*rhs_known, rhs_copy)};
-    if (!lhs_items || !rhs_items) { return comp_.unsupported(u_, src, "a `++` of these values"); }
+    if (!lhs_items || !rhs_items) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`++` of an undefined value at compile time");
+    }
 
     std::vector<stdx::option<ip::index>> elements{*lhs_items};
     elements.insert(elements.end(), rhs_items->begin(), rhs_items->end());

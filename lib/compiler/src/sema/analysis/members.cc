@@ -113,18 +113,18 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
         if (fn_->self_generic) { return generic_ref{&*fn_->self_generic}; }
         return function_ref{&*fn_};
     }
-    if (index >= captures_.size()) {
-        return comp_.unsupported(u_, src_of(inst), "a capture of a runtime value");
-    }
+    // A runtime value captured is read only when the code runs
+    if (index >= captures_.size()) { return comp_.needs_runtime(u_, src_of(inst)); }
 
     return operand{captures_[index]};
 }
 
 auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    if (!declaring_ || !is_comptime()) {
-        if (fn_ && !declaring_) { return local_closure(inst); }
-        return comp_.unsupported(u_, src, "a closure used as a value");
+    const bool  further{!declaring_ && declared_ && is_comptime()};
+    if (!further && (!declaring_ || !is_comptime())) {
+        ASSERT(fn_ && !declaring_, "a closure outside a function is part of a declaration");
+        return local_closure(inst);
     }
 
     auto       rec{record(inst)};
@@ -139,13 +139,35 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
         const auto value{TRY(resolve_value(value_ref, src))};
         const auto index{comptime_value(value)};
         if (by_ref != 0 || !index) {
-            return comp_.unsupported(u_, src, "a closure that captures a runtime value");
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_BINDING_KIND,
+                                "A closure outside a function can capture only values known at "
+                                "compile time, by value");
         }
 
         member.captures.emplace_back(*index);
     }
 
-    return comp_.declare_function(u_, *std::exchange(declaring_, stdx::none), *func, member);
+    // Only the closure the declaration yields takes its name, one nested in its value is apart
+    const bool nested{!further && yielded_closure(mod(), mod().decl_at(*declaring_)) !=
+                                      stdx::option<inst_id>{inst}};
+    if (nested) { declared_ = declaring_; }
+    if (further || nested) { return declare_further_literal(*func, std::move(member)); }
+    return comp_.declare_function(u_, take_declaring(), *func, member);
+}
+
+auto analyzer::take_declaring() -> decl_id {
+    declared_ = declaring_;
+    return *std::exchange(declaring_, stdx::none);
+}
+
+auto analyzer::declare_further_literal(inst_id func, member_context member) -> result<operand> {
+    const auto name{mod().string(mod().decl_at(*declared_).name)};
+    member.symbol = comp_.lasting_name(fmt::format("{}.literal{}", name, std::to_underlying(func)));
+    const auto declared{TRY(comp_.declare_function(u_, *declared_, func, member))};
+    if (const auto fn{declared.as_opt<function_ref>()}) { comp_.request_body(*fn->fn); }
+    return declared;
 }
 
 auto analyzer::closure_declares(inst_id func) const -> bool {
@@ -210,10 +232,7 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                                 sema::error::ILLEGAL_RVALUE_CAPTURE,
                                 "Cannot call method requiring mutable 'self' on a temporary value");
         }
-        if (!known) {
-            return comp_.unsupported(
-                u_, src, "a method taking its object's address at compile time");
-        }
+        if (!known) { return comp_.needs_runtime(u_, src); }
 
         auto& pointee{*sema::pointee_of(self_type)};
         auto& ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)

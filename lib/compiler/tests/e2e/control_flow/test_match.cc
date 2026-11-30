@@ -777,4 +777,40 @@ TEST_CASE("A float match needs a `_` arm and rejects arms that round to the same
     )");
 }
 
+TEST_CASE("A compile-time match reads through references and captures known values by reference") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32, b: i32 };
+        const R = struct { r: &i32 };
+        const g: i32 = 5;
+        const t = fn(): i32 {
+            let mut s: S = .{ .a = 1, .b = 2 };
+            let by_ref = &s;
+            let read = match (by_ref) { .{ .a = 1, .b = |b| } => b, _ => 0 };
+            let a: [2]i32 = .{ 7, 2 };
+            let first = match (a) { .{ |&x|, _ } => x };
+            let r: R = .{ .r = &g };
+            let field = match (r) { .{ .r = 5 } => 100, _ => 0 };
+            return read + first * 10 + field;
+        };
+        const v = t();
+        pub const main = fn(): i32 { return v; };
+    )") == 172);
+}
+
+TEST_CASE("A variant pattern needs a tagged union and a guard can't leave the match") {
+    CHECK(helpers::raised(R"(
+        const S = struct { a: i32 };
+        const f = fn(): i32 { let s: S = .{ .a = 1 }; return match (s) { .a(x) => x, _ => 0 }; };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+    CHECK(helpers::raised(R"(
+        const t = fn(): i32 {
+            const x: i32 = 4;
+            return match (x) { |v| if (blk: { return 7; }) => v, _ => 0 };
+        };
+        const res = t();
+    )",
+                          sema::error::ILLEGAL_CONTROL_FLOW));
+}
+
 } // namespace ghoti::tests

@@ -156,7 +156,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
 
     // A generic's binding holds the environment under a function type of the generic's own
     if (const auto g{declared.as_opt<generic_ref>()}) {
-        if (!decl.signature) { return unsupported(u, src, "a local generic with no signature"); }
+        ASSERT(decl.signature, "AstGen gives a local generic's binding its signature");
         auto& signature{*decl.signature};
         env_type.resolve<sema::types::closure_t>(captures, signature, signature);
         auto& value_type{new_generic_value(*g->fn, signature)};
@@ -221,7 +221,7 @@ auto compilation::comptime_function(const instance& fn, gsl::span<const named_ca
     -> result<ip::index> {
     const auto& u{*fn.owner};
     const auto  node{u.uir->src_of(fn.func).as_opt<ast::node_id>()};
-    if (!node) { return unsupported(u, u.uir->src_of(fn.func), "a compile-time function value"); }
+    ASSERT(node, "a function made into a compile-time value is written in the source");
     std::vector<std::string> parts;
     for (const auto& [name, value] : captures) {
         parts.emplace_back(fmt::format(
@@ -247,9 +247,7 @@ auto compilation::comptime_function(const instance& fn, gsl::span<const named_ca
         };
         const auto declared{TRY(declare_function(u, fn.decl, fn.func, member))};
         const auto copy{declared.as_opt<function_ref>()};
-        if (!copy) {
-            return unsupported(u, u.uir->src_of(fn.func), "a compile-time generic value");
-        }
+        ASSERT(copy, "a function's copy under a new symbol is a function too");
         // A global may hold the copy, so its body is always emitted
         const_functions_.emplace(symbol, copy->fn);
     }
@@ -550,9 +548,8 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
         if (by_ref) {
             const auto target{TRY(resolve(value_ref, src))};
             const auto at{target.as_opt<place>()};
-            if (!at || !at->is_mutable || at->pending) {
-                return comp_.unsupported(u_, src, "a capture by reference of this place");
-            }
+            ASSERT(at && at->is_mutable && !at->pending,
+                   "AstGen borrows only a `let mut` local the closure writes");
 
             auto&      captured{*at->pointee};
             const auto mode{moves ? sema::types::capture_mode::VALUE
@@ -588,8 +585,12 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
                 continue;
             }
 
+            // An empty pack has nothing to store
             if (elements.empty()) {
-                return comp_.unsupported(u_, src, "a capture of an empty pack");
+                known_packs.emplace_back(i, std::vector<ip::index>{});
+                fields.emplace_back(stdx::none);
+                known.emplace_back(placeholder);
+                continue;
             }
             fields.emplace_back(static_cast<u32>(captures.size()));
             pack_slots.emplace_back(i, static_cast<u32>(elements.size()));
@@ -625,7 +626,7 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
                                          !value.is<generic_ref>() && !value.is<module_ref>() &&
                                          !(index && comp_.constants().is_type(*index)))};
         if (!runtime) {
-            if (!index) { return comp_.unsupported(u_, src, "a capture of this value"); }
+            ASSERT(index, "a capture that isn't stored is a known value");
             fields.emplace_back(stdx::none);
             known.emplace_back(*index);
             continue;
@@ -646,7 +647,7 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
         // A capturing generic is called through its environment, so it is borrowed
         if (captured.is_generic_value() && !moves) {
             const auto slot{typed.as_opt<slot_value>()};
-            if (!slot) { return comp_.unsupported(u_, src, "a capture of this generic"); }
+            ASSERT(slot, "a capturing generic's binding is a slot holding its environment");
             auto& storage{ctx.get_reference(sema::types::mut::MUTABLE, captured)};
             stored.emplace_back(gir::value{slot->address.data, storage});
             fields.emplace_back(static_cast<u32>(captures.size()));

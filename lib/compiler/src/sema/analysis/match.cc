@@ -133,12 +133,16 @@ auto analyzer::pattern_operand(gsl::span<const inst_id> body, const source& src)
     const auto value{[&] -> result<operand> {
         const auto scope{comptime_scope()};
         const auto out{TRY(analyze_body(body))};
-        if (!out.yielded) { return comp_.unsupported(u_, src, "a pattern that yields nothing"); }
+        if (!out.yielded) {
+            jump_.reset();
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "A match pattern is a value; it can't return or break");
+        }
         return *out.yielded;
     }()};
-    if (!value && value.error() == stop::RUNTIME) {
-        return comp_.unsupported(u_, src, "a pattern compared at runtime");
-    }
+    if (!value && value.error() == stop::RUNTIME) { return comp_.needs_runtime(u_, src); }
 
     return value;
 }
@@ -148,7 +152,12 @@ auto analyzer::pattern_value(gsl::span<const inst_id> body, sema::type& type, co
     const auto known{TRY(pattern_operand(body, src))};
     if (type.get_kind() == sema::type_kind::ARRAY &&
         type_of(known).get_kind() == sema::type_kind::ARRAY) {
-        return comp_.unsupported(u_, src, "an array pattern");
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ILLEGAL_MATCH_PATTERN,
+            fmt::format("A value of type '{}' can only be matched through its parts",
+                        comp_.ctx().type_display_name(type)));
     }
 
     const auto typed{TRY(coerce_to(known, type, src, {.what = use_site::kind::STORE}))};
@@ -249,9 +258,8 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
                     sema::error::ILLEGAL_MATCH_PATTERN,
                     "Match arm may only name a variant of the union in this context");
             }
-            if (ut->is_untagged || body.empty()) {
-                return comp_.unsupported(u_, src, "this union pattern");
-            }
+            ASSERT(!ut->is_untagged && !body.empty(),
+                   "only a tagged union is matched, by a variant pattern with its name");
 
             const auto name{mod().string(mod().data_of(body.front()).str)};
             const auto index{TRY(field_index(type, name, src))};
@@ -328,7 +336,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         if (!number) { return opaque_pattern(pat, type, true); }
         if (type.get_kind() == sema::type_kind::ENUM) {
             const auto n{comp_.nominal_of(type)};
-            if (!n) { UNREACHABLE("Sema declares every nominal type it reaches"); }
+            ASSERT(n, "Sema declares every nominal type it reaches");
 
             const auto at{std::ranges::find(n->enum_values, static_cast<i64>(*number->to_i128()))};
             if (at == n->enum_values.end()) { return opaque_pattern(pat, type, true); }
@@ -393,7 +401,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
     default: break;
     }
 
-    return comp_.unsupported(u_, src, fmt::format("the `{}` pattern", tag_name(mod().tag_of(pat))));
+    UNREACHABLE("AstGen builds only the patterns analyzed above");
 }
 
 auto analyzer::known_pattern(gsl::span<const inst_id> body, sema::type& type, const source& src)
@@ -403,7 +411,13 @@ auto analyzer::known_pattern(gsl::span<const inst_id> body, sema::type& type, co
     const auto value{[&] -> result<operand> {
         const auto scope{comptime_scope()};
         const auto out{TRY(analyze_body(body))};
-        if (!out.yielded) { return comp_.unsupported(u_, src, "a pattern that yields nothing"); }
+        if (!out.yielded) {
+            jump_.reset();
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "A match pattern is a value; it can't return or break");
+        }
         return *out.yielded;
     }()};
     if (!value && value.error() == stop::RUNTIME) {
@@ -521,7 +535,13 @@ auto analyzer::opaque_test(const gir::value& subject, inst_id pat) -> result<gir
     auto&       subject_type{*subject.type};
     const auto  side{[&](gsl::span<const inst_id> body) -> result<gir::value> {
         const auto out{TRY(analyze_body(body))};
-        if (!out.yielded) { return comp_.unsupported(u_, src, "a pattern that yields nothing"); }
+        if (!out.yielded) {
+            jump_.reset();
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "A match pattern is a value; it can't return or break");
+        }
         const auto typed{
             TRY(coerce_to(*out.yielded, subject_type, src, {.what = use_site::kind::STORE}))};
         return as_runtime(typed, src);
@@ -575,7 +595,7 @@ auto analyzer::known_opaque(const pattern::node& node, ip::index value, const so
 
         const auto lhs{int_of(pool.value_at(bound))};
         const auto rhs{int_of(pool.value_at(value))};
-        if (!lhs || !rhs) { return comp_.unsupported(u_, src, "this pattern at compile time"); }
+        if (!lhs || !rhs) { return undefined_match(src); }
         return *lhs == *rhs;
     }
 
@@ -583,7 +603,7 @@ auto analyzer::known_opaque(const pattern::node& node, ip::index value, const so
     const auto hi_body{rec.body_field()};
     const bool inclusive{(rec.u32_field() & flags::INCLUSIVE) != 0};
     const auto at{int_of(pool.value_at(value))};
-    if (!at) { return comp_.unsupported(u_, src, "this pattern at compile time"); }
+    if (!at) { return undefined_match(src); }
     if (!lo_body.empty() && *at < *int_of(pool.value_at(TRY(side(lo_body))))) { return false; }
     if (!hi_body.empty()) {
         const auto hi{*int_of(pool.value_at(TRY(side(hi_body))))};
@@ -729,7 +749,13 @@ auto analyzer::variant_pattern(inst_id pat, sema::type& type, bool place_is_cons
     -> result<pattern::node_ptr> {
     const auto& src{src_of(pat)};
     const auto  ut{type.get_data().as_opt<sema::types::union_t>()};
-    if (!ut) { return comp_.unsupported(u_, src, "a variant pattern of this type"); }
+    if (!ut) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            fmt::format("A variant pattern matches a tagged union, not a '{}'",
+                                        comp_.ctx().type_display_name(type)));
+    }
     if (ut->is_untagged) {
         return comp_.report(u_,
                             src,
@@ -864,11 +890,16 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
     const auto given{scrutinee};
     if (const auto referent{comptime_referent(scrutinee)}) { scrutinee = operand{*referent}; }
 
+    // A compile-time reference into compile-time memory is matched on what the memory holds
+    if (type_of(scrutinee).get_kind() == sema::type_kind::REFERENCE &&
+        (comptime_match || is_comptime())) {
+        const auto at{memory_place(scrutinee)};
+        if (!at) { return comp_.needs_runtime(u_, src); }
+        scrutinee = load_comptime(*at);
+    }
+
     auto&      matched_type{type_of(scrutinee)};
     const bool through_ref{matched_type.get_kind() == sema::type_kind::REFERENCE};
-    if (through_ref && (comptime_match || is_comptime())) {
-        return comp_.unsupported(u_, src, "a match through a reference at compile time");
-    }
 
     auto& type{through_ref ? *sema::pointee_of(matched_type) : matched_type};
     TRY(check_match_subject(type, src));
@@ -899,7 +930,12 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
 
     if (!sema::is_value_type(type.get_kind()) || type.get_kind() == sema::type_kind::TYPE ||
         sema::is_comptime_numeric(type.get_kind())) {
-        return comp_.unsupported(u_, src, "a match on a type or untyped value");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("Can only match on enums, unions, structs, arrays, slices, "
+                                        "and certain primitive types; found '{}'",
+                                        comp_.ctx().type_display_name(type)));
     }
 
     TRY(comp_.require_fields(u_, src, type));
@@ -1156,8 +1192,10 @@ auto analyzer::match_by_value(const std::vector<match_arm>& arms,
             }
 
             if (mod().tag_of(pat) != tag::pat_value) {
-                return comp_.unsupported(
-                    u_, src_of(pat), "this pattern of a type or untyped value");
+                return comp_.report(u_,
+                                    src_of(pat),
+                                    sema::error::ILLEGAL_MATCH_PATTERN,
+                                    "A type or untyped value is matched only by values and `_`");
             }
 
             auto       rec{record(pat)};
@@ -1197,7 +1235,11 @@ auto analyzer::match_by_value(const std::vector<match_arm>& arms,
                 const auto scope{comptime_scope()};
                 const auto out{TRY(analyze_body(arm.guard))};
                 if (!out.yielded) {
-                    return comp_.unsupported(u_, src, "a guard that yields nothing");
+                    jump_.reset();
+                    return comp_.report(u_,
+                                        src,
+                                        sema::error::ILLEGAL_CONTROL_FLOW,
+                                        "A match guard yields a `bool`; it can't return or break");
                 }
                 return *out.yielded;
             }()};
@@ -1230,6 +1272,13 @@ template <typename Lookup> void analyzer::bind_arm_names(const match_arm& arm, L
     }
 }
 
+auto analyzer::undefined_match(const source& src) -> stdx::err<stop> {
+    return comp_.report(u_,
+                        src,
+                        sema::error::COMPTIME_EVALUATION_FAILED,
+                        "A match reads an undefined value at compile time");
+}
+
 auto analyzer::known_match(const pattern::node&                                 node,
                            ip::index                                            value,
                            std::vector<std::pair<std::string_view, ip::index>>& bound,
@@ -1245,9 +1294,14 @@ auto analyzer::known_match(const pattern::node&                                 
                 continue;
             }
 
+            // A known value nothing writes through gives an address that holds it
             if (!at) {
-                return comp_.unsupported(
-                    u_, src, "a capture by reference of a value with no compile-time storage");
+                auto& alias{*TRY(capture_type(
+                    site, {.is_const = true, .is_addressable = false, .is_poly = false}))};
+                bound.emplace_back(
+                    capture_name(site.capture),
+                    pool.intern(ip::address_value{.symbol = {}, .pointee = {value}}, alias));
+                continue;
             }
 
             auto& alias{*TRY(capture_type(site, at->access))};
@@ -1270,7 +1324,10 @@ auto analyzer::known_match(const pattern::node&                                 
         }
 
         if (node.kind != pattern::node_kind::WILDCARD && node.kind != pattern::node_kind::OPAQUE) {
-            return comp_.unsupported(u_, src, "a pattern on a type at compile time");
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "A type is matched only by a type and `_`");
         }
 
         TRY(bind_captures());
@@ -1304,15 +1361,39 @@ auto analyzer::known_match(const pattern::node&                                 
                     } else if (c.index == pattern::SLICE_BYTES_FIELD_INDEX) {
                         out.emplace_back(value);
                     } else {
-                        return comp_.unsupported(u_, src, "this pattern at compile time");
+                        UNREACHABLE("a slice's record pattern names only its length and bytes");
                     }
                 }
                 return out;
             }
 
             const auto agg{data.as_opt<ip::aggregate_value>()};
-            if (!agg || node.value_type->get_kind() == sema::type_kind::SLICE) {
-                return comp_.unsupported(u_, src, "this pattern at compile time");
+            if (!agg) { return stdx::err{undefined_match(src).error()}; }
+
+            // A known slice's elements, its length, and the address of its elements
+            if (node.value_type->get_kind() == sema::type_kind::SLICE) {
+                std::vector<stdx::option<ip::index>> out;
+                for (const auto& c : node.children) {
+                    if (node.kind == pattern::node_kind::ARRAY) {
+                        out.emplace_back(c.index < agg->elements.size() ? agg->elements[c.index]
+                                                                        : stdx::none);
+                    } else if (c.index == SLICE_LEN_FIELD) {
+                        out.emplace_back(pool.intern(u64{agg->elements.size()},
+                                                     builtin(sema::type_kind::USIZE)));
+                    } else if (c.index == pattern::SLICE_BYTES_FIELD_INDEX) {
+                        out.emplace_back(value);
+                    } else {
+                        std::vector<ip::index> pointee;
+                        for (const auto& e : agg->elements) {
+                            if (!e) { return stdx::err{undefined_match(src).error()}; }
+                            pointee.emplace_back(*e);
+                        }
+                        out.emplace_back(pool.intern(
+                            ip::address_value{.symbol = {}, .pointee = std::move(pointee)},
+                            c.value_type));
+                    }
+                }
+                return out;
             }
 
             std::vector<stdx::option<ip::index>> out;
@@ -1322,8 +1403,12 @@ auto analyzer::known_match(const pattern::node&                                 
             }
             return out;
         }
-        case pattern::node_kind::DEREF:
-            return comp_.unsupported(u_, src, "this pattern at compile time");
+        case pattern::node_kind::DEREF: {
+            // A reference field is matched on what it refers to
+            const auto referent{comptime_referent(operand{value})};
+            if (!referent) { return stdx::err{comp_.needs_runtime(u_, src).error()}; }
+            return std::vector<stdx::option<ip::index>>{*referent};
+        }
         default: return std::vector<stdx::option<ip::index>>{};
         }
     }};
@@ -1337,7 +1422,7 @@ auto analyzer::known_match(const pattern::node&                                 
         const auto values{TRY(child_values())};
         for (usize i{0}; i < node.children.size(); ++i) {
             const auto child{i < values.size() ? values[i] : stdx::none};
-            if (!child) { return comp_.unsupported(u_, src, "an undefined part of a pattern"); }
+            if (!child) { return undefined_match(src); }
             const auto& c{node.children[i]};
             const auto  inner{node.kind == pattern::node_kind::VARIANT
                                   ? child_at(node.index, *c.pattern->value_type)
@@ -1377,7 +1462,13 @@ auto analyzer::run_match(const std::vector<match_arm>&          arms,
         // A guard that fails moves on to the next row
         if (!arm.guard.empty()) {
             const auto out{TRY(analyze_body(arm.guard))};
-            if (!out.yielded) { return comp_.unsupported(u_, src, "a guard that yields nothing"); }
+            if (!out.yielded) {
+                jump_.reset();
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::ILLEGAL_CONTROL_FLOW,
+                                    "A match guard yields a `bool`; it can't return or break");
+            }
             const auto passed{TRY(coerce_to(*out.yielded,
                                             builtin(sema::type_kind::BOOL),
                                             src,
@@ -1666,7 +1757,12 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
         const auto on_fail{new_segment()};
         bind_slots(m, d.arm, true);
         const auto out{TRY(analyze_body(arm.guard))};
-        if (!out.yielded) { return comp_.unsupported(u_, m.src, "a guard that yields nothing"); }
+        if (!out.yielded) {
+            return comp_.report(u_,
+                                m.src,
+                                sema::error::ILLEGAL_CONTROL_FLOW,
+                                "A match guard yields a `bool`; it can't return or break");
+        }
         builder_.emit_cond_goto(TRY(condition(*out.yielded, m.src)), m.bodies[d.arm], on_fail);
         switch_to(on_fail);
         return emit_decision(m, *d.fallthrough);
@@ -1883,9 +1979,7 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
             const auto name{capture_name(*ast_arm.capture)};
             const auto slot{std::ranges::find_if(
                 m.slots[a], [&](const capture_slot& s) { return s.name == name; })};
-            if (slot == m.slots[a].end()) {
-                return comp_.unsupported(u_, src, "this match capture");
-            }
+            ASSERT(slot != m.slots[a].end(), "an arm's named capture has a slot of its own");
 
             values_.insert_or_assign(*as_inst(*capture), slot_operand(*slot));
         }

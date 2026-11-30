@@ -227,10 +227,7 @@ auto analyzer::comptime_slice(ref               object_ref,
     const auto object{TRY(resolve_value(object_ref, src))};
     auto       known{comptime_referent(object)};
     if (!known) { known = comptime_value(object); }
-    if (!known) {
-        if (gir_fn_) { return comp_.needs_runtime(u_, src); }
-        return comp_.unsupported(u_, src, "slicing a value unknown at compile time");
-    }
+    if (!known) { return comp_.needs_runtime(u_, src); }
 
     // Reading the object's parts before interning, which may move what the pool holds
     auto&       type{pool.value_at(*known).type.value_or(builtin(sema::type_kind::VOID_))};
@@ -247,7 +244,8 @@ auto analyzer::comptime_slice(ref               object_ref,
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             "slicing an undefined value at compile time");
     } else {
-        return comp_.unsupported(u_, src, "slicing this value at compile time");
+        // An address of storage only the running program has
+        return comp_.needs_runtime(u_, src);
     }
 
     const auto elem{[&] -> stdx::option<sema::type&> {
@@ -260,10 +258,7 @@ auto analyzer::comptime_slice(ref               object_ref,
     if (!elem) { return unsliceable(type, src); }
 
     // A copy of mutable elements would miss writes through the slice
-    if (!type.is_constant()) {
-        if (gir_fn_) { return comp_.needs_runtime(u_, src); }
-        return comp_.unsupported(u_, src, "a compile-time slice of mutable elements");
-    }
+    if (!type.is_constant()) { return comp_.needs_runtime(u_, src); }
 
     const auto length{text ? text->size() : elements.size()};
     const auto [lo, hi]{TRY(range(length))};
@@ -659,16 +654,44 @@ auto analyzer::run_for(inst_id                  inst,
             const auto view{view_of(held)};
             const auto elem{view ? stdx::option<sema::type&>{*view->elem}
                                  : element_type_of(type_of(held))};
-            if (!elem) { return comp_.unsupported(u_, src, "a comptime `for` over this value"); }
+            if (!elem) {
+                return not_static("iterable must be a compile-time-known array/slice value");
+            }
             auto& alias{*TRY(for_capture_type(src,
                                               at,
                                               captures.modifiers[at],
                                               *elem,
                                               !view || !view->is_mutable,
                                               type_of(held).is_poly()))};
+            // A known value nothing writes through gives each element an address that holds it
             if (!view) {
-                return comp_.unsupported(
-                    u_, src, "a compile-time `for` capture by reference of this value");
+                const auto global{held.as_opt<global_const>()};
+                const auto known{global ? stdx::option<ip::index>{global->value}
+                                        : comptime_value(held)};
+                if (!known) {
+                    if (is_comptime()) { return comp_.needs_runtime(u_, src); }
+                    return not_static("iterable must be a compile-time-known array/slice value");
+                }
+
+                const auto& data{pool.value_at(*known).data};
+                const auto  agg{data.as_opt<ip::aggregate_value>().transform(
+                    [](const ip::aggregate_value& a) { return a; })};
+                const auto  text{
+                    data.as_opt<std::string>().transform([](const std::string& t) { return t; })};
+                source_values values{
+                    .start = stdx::none, .descending = false, .elem = &alias, .elements = {}};
+                const auto count{agg ? agg->elements.size() : text ? text->size() : 0};
+                for (usize i{0}; i < count; ++i) {
+                    const auto element{
+                        agg ? agg->elements[i].value_or(pool.intern(ip::undefined_value{}, *elem))
+                            : pool.intern(u64{static_cast<u8>((*text)[i])}, *elem)};
+                    values.elements.emplace_back<operand>({pool.intern(
+                        ip::address_value{.symbol = {}, .pointee = {element}}, alias)});
+                }
+
+                TRY(bound_by(values.elements.size()));
+                sources.emplace_back(std::move(values));
+                continue;
             }
 
             source_values values{
@@ -716,6 +739,22 @@ auto analyzer::run_for(inst_id                  inst,
                               "a compile-time-known array/slice value");
         }
 
+        // A view of compile-time memory iterates the elements it reaches
+        if (const auto view{view_of(given)}) {
+            source_values values{
+                .start = stdx::none, .descending = false, .elem = view->elem.get(), .elements = {}};
+            for (u64 i{0}; i < view->len; ++i) {
+                auto element{view->array};
+                element.path.emplace_back<comptime_step>(
+                    {.index = static_cast<u32>(view->offset + i), .type = view->elem});
+                values.elements.emplace_back(load_comptime(element));
+            }
+
+            TRY(bound_by(values.elements.size()));
+            sources.emplace_back(std::move(values));
+            continue;
+        }
+
         const auto container{known ? *known : TRY(require_comptime(given, src))};
         // Copied out, since interning the elements below may move the pool's entries
         const auto& value{pool.value_at(container)};
@@ -725,7 +764,7 @@ auto analyzer::run_for(inst_id                  inst,
             value.data.as_opt<std::string>().transform([](const std::string& t) { return t; })};
         const auto elem{value.type ? element_type_of(*value.type) : stdx::none};
         if ((!agg && !text) || !elem) {
-            return comp_.unsupported(u_, src, "a comptime `for` over this value");
+            return not_static("iterable must be a compile-time-known array/slice value");
         }
 
         source_values values{
@@ -806,7 +845,7 @@ auto analyzer::for_capture_type(const source&      src,
                                 bool               is_const,
                                 bool               is_poly) -> result<gsl::not_null<sema::type*>> {
     const auto node{src.as_opt<ast::node_id>()};
-    if (!node) { return comp_.unsupported(u_, src, "a `for` capture by reference"); }
+    ASSERT(node, "a `for` capture is written in the source");
 
     // Only a named place, field, element or pointee has storage to alias
     const auto& loop{u_.source->ast.get_as<ast::for_loop_expr>(*node)};

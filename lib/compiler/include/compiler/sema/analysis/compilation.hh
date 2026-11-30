@@ -212,8 +212,7 @@ class compilation {
 
     // Modules (modules.cc)
     // The module an import of `u` loads, reached through the name `name`
-    [[nodiscard]] auto
-    import_target(const unit& u, import_id import, std::string_view name, const source& src)
+    [[nodiscard]] auto import_target(const unit& u, import_id import, std::string_view name)
         -> result<operand>;
     // The module-level declaration `name` of `m`
     [[nodiscard]] auto

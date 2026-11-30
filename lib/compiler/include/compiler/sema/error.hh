@@ -148,6 +148,7 @@ enum class error : u8 {
     ASSERT_NON_LITERAL_MESSAGE,
     TYPE_CAPTURES_RUNTIME_VALUE,
     NOT_A_METHOD,
+    DUPLICATE_SYMBOL,
 };
 
 using diagnostic  = diagnostic<error>;

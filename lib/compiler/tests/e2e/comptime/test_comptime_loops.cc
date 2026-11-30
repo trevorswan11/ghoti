@@ -509,4 +509,32 @@ TEST_CASE("`unroll for` over types binds each iteration's type where a type is e
     )") == 102);
 }
 
+TEST_CASE("A compile-time `for` captures a known array by reference and reads stored slices") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): i32 {
+            const a: [3]i32 = .{ 1, 2, 3 };
+            let mut n: i32 = 0;
+            for (a) |&x| { n += x; }
+            let mut b: [2]mut i32 = .{ 4, 5 };
+            let s: []mut i32 = b[0..];
+            for (s) |x| { n += x; }
+            return n;
+        };
+        const v = t();
+        pub const main = fn(): i32 { return v; };
+    )") == 15);
+}
+
+TEST_CASE("A loop condition that returns leaves the loop, at compile time and at runtime") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(x: i32): i32 {
+            while (blk: { if (x > 4) { return 9; } break :blk false; }) {}
+            return 1;
+        };
+        const always = fn(x: i32): i32 { while (blk: { return x; }) {} };
+        const v = t(5);
+        pub const main = fn(): i32 { return v * 10 + t(2) + always(1) * 100; };
+    )") == 191);
+}
+
 } // namespace ghoti::tests

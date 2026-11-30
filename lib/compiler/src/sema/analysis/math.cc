@@ -95,8 +95,12 @@ auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<ope
     }
 
     if (const auto known{comptime_value(arg)}) {
+        // An undefined operand gives an undefined result
+        if (comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+            return operand{comp_.constants().intern(ip::undefined_value{}, type)};
+        }
         const auto value{int_of(comp_.constants().value_at(*known))};
-        if (!value) { return comp_.unsupported(u_, src, "`@byteSwap` of this value"); }
+        ASSERT(value, "a known integer operand that isn't undefined is a number");
         if (!folds_exactly(type)) {
             const auto swapped{
                 semantics::fold_wide_unary(semantics::int_unary_op::BYTE_SWAP, domain, *value)};
@@ -105,7 +109,7 @@ auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<ope
 
         const auto swapped{semantics::fold_int_unary(
             semantics::int_unary_op::BYTE_SWAP, domain, domain_bits(*value, domain))};
-        if (!swapped) { return comp_.unsupported(u_, src, "`@byteSwap` of this value"); }
+        ASSERT(swapped, "`@byteSwap` is checked to take whole bytes");
         return operand{intern_int(comp_.constants(), from_domain(*swapped, domain), type)};
     }
 
@@ -128,7 +132,12 @@ auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const s
         const auto known{comptime_value(arg)};
         const auto value{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
         if (!value || !value->fits(32, true)) {
-            return comp_.unsupported(u_, src, fmt::format("`{}` of an untyped value", name));
+            return comp_.report(u_,
+                                src,
+                                sema::error::LITERAL_OUT_OF_RANGE,
+                                fmt::format("'{}' counts an untyped integer as an `i32`, which "
+                                            "this one doesn't fit",
+                                            name));
         }
         return bit_count_of(
             which, TRY(coerce_to(arg, i32_type, src, {.what = use_site::kind::STORE})), src);
@@ -149,15 +158,19 @@ auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const s
                   : which == syntax::builtin_t::CTZ ? semantics::int_unary_op::CTZ
                                                     : semantics::int_unary_op::POPCOUNT};
     if (const auto known{comptime_value(arg)}) {
+        // An undefined operand gives an undefined result
+        if (comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+            return operand{comp_.constants().intern(ip::undefined_value{}, result_type)};
+        }
         const auto value{int_of(comp_.constants().value_at(*known))};
-        if (!value) { return comp_.unsupported(u_, src, fmt::format("`{}` of this value", name)); }
+        ASSERT(value, "a known integer operand that isn't undefined is a number");
         if (!folds_exactly(type)) {
             return operand{intern_int(
                 comp_.constants(), *semantics::fold_wide_unary(op, domain, *value), result_type)};
         }
 
         const auto count{semantics::fold_int_unary(op, domain, domain_bits(*value, domain))};
-        if (!count) { return comp_.unsupported(u_, src, fmt::format("`{}` of this value", name)); }
+        ASSERT(count, "a bit count of an integer folds");
         return operand{intern_int(comp_.constants(), big_int{*count}, result_type)};
     }
 
@@ -197,8 +210,11 @@ auto analyzer::abs_of(const operand& arg, const source& src) -> result<operand> 
             return operand{pool.intern(magnitude, type)};
         }
 
+        if (value.data.is<ip::undefined_value>()) {
+            return operand{pool.intern(ip::undefined_value{}, type)};
+        }
         const auto i{int_of(value)};
-        if (!i) { return comp_.unsupported(u_, src, "`@abs` of this value"); }
+        ASSERT(i, "`@abs` is checked to take a number");
         if (sema::is_comptime_numeric(type.get_kind())) {
             return operand{intern_int(pool, i->abs(), type)};
         }
@@ -226,9 +242,7 @@ auto analyzer::abs_of(const operand& arg, const source& src) -> result<operand> 
     }
 
     TRY(require_runtime(src));
-    if (sema::is_comptime_numeric(type.get_kind())) {
-        return comp_.unsupported(u_, src, "`@abs` of an untyped value at runtime");
-    }
+    ASSERT(!sema::is_comptime_numeric(type.get_kind()), "an untyped number is always known");
 
     // `@abs(MIN)` panics like the negation it mirrors
     const bool              checked{runtime_safety() && sema::is_integer(type.get_kind()) &&
@@ -300,9 +314,7 @@ auto analyzer::binary_math_of(syntax::builtin_t which,
             const auto rf{rv.data.as_opt<f128>()};
             const auto op{semantics::float_op_of(which)};
             const auto format{sema::float_format_of(work)};
-            if (!rf || !op) {
-                return comp_.unsupported(u_, src, fmt::format("`{}` of these values", name));
-            }
+            ASSERT(rf && op, "both operands take the float type they work in");
             const f128 left{*lf};
             const f128 right{*rf};
             return operand{pool.intern(
@@ -313,7 +325,9 @@ auto analyzer::binary_math_of(syntax::builtin_t which,
         const auto li{int_of(lv)};
         const auto ri{int_of(rv)};
         if (!li || !ri) {
-            return comp_.unsupported(u_, src, fmt::format("`{}` of these values", name));
+            ASSERT(lv.data.is<ip::undefined_value>() || rv.data.is<ip::undefined_value>(),
+                   "known integer operands that aren't undefined are numbers");
+            return operand{pool.intern(ip::undefined_value{}, work)};
         }
         if (work.get_kind() == sema::type_kind::COMPTIME_INT) {
             if (!floats_ok) { return untyped_division(which, *li, *ri, work, src); }
@@ -324,7 +338,7 @@ auto analyzer::binary_math_of(syntax::builtin_t which,
         }
 
         const auto op{semantics::int_op_of(which)};
-        if (!op) { return comp_.unsupported(u_, src, fmt::format("`{}` of these values", name)); }
+        ASSERT(op, "every two-operand math builtin has an integer operation");
 
         const auto domain{domain_of(work)};
         const auto folded{[&] -> semantics::int_result<big_int> {
@@ -394,10 +408,7 @@ auto analyzer::untyped_division(syntax::builtin_t which,
     if (!value && which == syntax::builtin_t::DIV_EXACT) {
         return fail("Exact division produced a remainder");
     }
-    if (!value) {
-        return comp_.unsupported(
-            u_, src, fmt::format("`{}` of untyped integers", syntax::builtin_name(which)));
-    }
+    ASSERT(value, "only the division builtins fold untyped integers here");
     return operand{intern_int(comp_.constants(), *value, type)};
 }
 
@@ -424,7 +435,10 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
         const auto  number{value.data.as_opt<f128>()};
         const auto  small{exact ? exact->to_i128() : stdx::none};
         if (!number && !small) {
-            return comp_.unsupported(u_, src, fmt::format("`{}` of this value", name));
+            return comp_.report(u_,
+                                src,
+                                sema::error::LITERAL_OUT_OF_RANGE,
+                                fmt::format("'{}' reads an untyped integer within 128 bits", name));
         }
         const f128 input{number ? *number
                                 : gir::semantics::float_from_int({.bits = 128, .is_signed = true},
@@ -465,8 +479,12 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
                                         comp_.ctx().type_display_name(type)));
     }
     if (!sema::is_float(type.get_kind())) {
-        return comp_.unsupported(
-            u_, src, fmt::format("`{}` of something other than a typed float", name));
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'{}' operand must be a float; found '{}'",
+                                        name,
+                                        comp_.ctx().type_display_name(type)));
     }
 
     const auto function{*semantics::math_function_of(which)};
@@ -474,9 +492,8 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
         // A typed operand's result is rounded once, into its own format
         const auto input{comp_.constants().value_at(*known).data.as_opt<f128>()};
         const auto format{sema::float_format_of(type)};
-        if (!input || !format) {
-            return comp_.unsupported(u_, src, fmt::format("`{}` folded at compile time", name));
-        }
+        if (!input) { return operand{comp_.constants().intern(ip::undefined_value{}, type)}; }
+        ASSERT(format, "a typed float has a format");
 
         const f128 x{*input};
         // A result past the type's range is an infinity, as the call gives at runtime (#432)
@@ -547,9 +564,7 @@ auto analyzer::mul_add_of(sema::type& type, gsl::span<const operand> values, con
             const auto fa{pool.value_at(*a).data.as_opt<f128>()};
             const auto fb{pool.value_at(*b).data.as_opt<f128>()};
             const auto fc{pool.value_at(*c).data.as_opt<f128>()};
-            if (!fa || !fb || !fc) {
-                return comp_.unsupported(u_, src, "`@mulAdd` of these values");
-            }
+            if (!fa || !fb || !fc) { return operand{pool.intern(ip::undefined_value{}, type)}; }
             const f128 x{*fa};
             const f128 y{*fb};
             const f128 z{*fc};
@@ -687,9 +702,7 @@ auto analyzer::vector_math(syntax::builtin_t         which,
         std::vector<stdx::option<ip::index>> out;
         for (u32 i{0}; i < vec.len; ++i) {
             const auto index{TRY(fold_lane(i))};
-            if (!index) {
-                return comp_.unsupported(u_, src, fmt::format("`{}` of these lanes", name));
-            }
+            ASSERT(index, "a lane of known operands folds at compile time");
             out.emplace_back(*index);
         }
 
@@ -962,9 +975,7 @@ auto analyzer::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, c
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     auto&      void_type{builtin(sema::type_kind::VOID_)};
     const auto dest{view_of(args[0])};
-    if (!dest) { return comp_.unsupported(u_, src, "a memory builtin's destination"); }
-
-    if (!dest->bytes) { return comp_.unsupported(u_, src, "a memory builtin's destination"); }
+    ASSERT(dest && dest->bytes, "a memory builtin's destination was viewed with its size");
     const auto bytes{*dest->bytes};
 
     if (which == syntax::builtin_t::MEMSET) {
@@ -977,7 +988,7 @@ auto analyzer::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, c
     }
 
     const auto from{view_of(args[1])};
-    if (!from) { return comp_.unsupported(u_, src, "a memory builtin's source"); }
+    ASSERT(from, "a memory builtin's source was viewed");
     if (dest->elem && from->elem && !sema::is_same_unqualified(*dest->elem, *from->elem)) {
         return comp_.report(u_,
                             src,

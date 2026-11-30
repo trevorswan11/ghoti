@@ -137,4 +137,27 @@ TEST_CASE("a growable buffer over a backing array can append and hand out its it
     )") == 42);
 }
 
+TEST_CASE("A global struct's slice field keeps the anonymous array it points at") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { xs: []i32 };
+        const T = struct { s: S };
+        const g: T = .{ .s = .{ .xs = &[3]i32{ 1, 2, 3 } } };
+        const f = fn(x: i32, y: i32): i32 { return x + y; };
+        const info = @typeInfo(@TypeOf(f));
+        pub const main = fn(): i32 {
+            return @intCast(g.s.xs.len * 10 + info.function.params.len) + g.s.xs[2];
+        };
+    )") == 35);
+}
+
+TEST_CASE("A `let mut` global's address is indexed where the global lives") {
+    CHECK(helpers::compile_and_run(R"(
+        let mut a: i32 = 4;
+        const p = ^mut a;
+        const g: i32 = 5;
+        const q = ^g;
+        pub const main = fn(): i32 { p[0] += 1; return a + q[0]; };
+    )") == 10);
+}
+
 } // namespace ghoti::tests

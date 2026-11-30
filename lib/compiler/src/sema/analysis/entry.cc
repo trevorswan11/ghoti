@@ -427,7 +427,7 @@ auto analyzer::comptime_expect(gsl::span<const ref> args, const source& src, boo
     const auto cond{TRY(resolve_value(args.front(), src))};
     const auto known{comptime_value(TRY(coerce_to(cond, bool_type, src, {})))};
     const auto held{known ? comp_.constants().value_at(*known).data.as_opt<bool>() : stdx::none};
-    if (!held) { return comp_.unsupported(u_, src, "an `@expect` of an unknown condition"); }
+    if (!held) { return comp_.needs_runtime(u_, src); }
     if (*held) {
         return require ? void_value() : operand{comp_.constants().intern(true, bool_type)};
     }

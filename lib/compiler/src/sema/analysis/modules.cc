@@ -15,17 +15,17 @@
 
 namespace ghoti::sema::analysis {
 
-auto compilation::import_target(const unit&      u,
-                                import_id        import,
-                                std::string_view name,
-                                const source&    src) -> result<operand> {
+auto compilation::import_target(const unit& u, import_id import, std::string_view name)
+    -> result<operand> {
     const auto& info{u.uir->import_at(import)};
-    if (!info.path) { return unsupported(u, src, "an import that didn't load"); }
+    // An import that didn't load was reported by the loader
+    if (!info.path) { return stdx::err{stop::POISON}; }
     for (const auto& target : units_) {
         if (target.source->path == *info.path) { return module_ref{&target, name}; }
     }
 
-    return unsupported(u, src, "an import of a module the program didn't lower");
+    // The program lowers every module its imports load
+    UNREACHABLE("an import's module is one of the program's units");
 }
 
 auto compilation::prelude_module() -> stdx::option<module_ref> {
@@ -62,7 +62,7 @@ auto compilation::module_member(const module_ref& m,
 auto analyzer::analyze_import(inst_id inst) -> result<operand> {
     const auto  import{import_id{mod().data_of(inst).un.aux}};
     const auto& info{mod().import_at(import)};
-    return comp_.import_target(u_, import, info.spec, src_of(inst));
+    return comp_.import_target(u_, import, info.spec);
 }
 
 auto analyzer::module_member(const module_ref& m, std::string_view name, const source& src)

@@ -7,7 +7,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
-#include <fmt/format.h>
 #include <fmt/ostream.h>
 
 #include "driver/clap/error.hh"
@@ -141,19 +140,6 @@ TEST_CASE("analyze runs Sema") {
         cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
         REQUIRE(cmd.execute());
         CHECK(errors.view().contains("'f' is deprecated: use g"));
-    }
-
-    SECTION("A construct Sema doesn't analyze yet is named, with where it is") {
-        tempfile src_file{"test_analyze_uir_memset.gh"};
-        write_source(src_file,
-                     "const t = fn(): f32 { let mut a: [2]mut f32 = undefined; "
-                     "@memset(a[0..], 0); return a[0]; };\nconst x = t();\n");
-
-        std::ostringstream errors;
-        cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
-        CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
-        CHECK(errors.view().contains("Sema doesn't analyze"));
-        CHECK(errors.view().contains(fmt::format("{}:1:", path_utils::display(src_file.path))));
     }
 
     SECTION("A test build analyzes its tests with the entry code that runs them") {

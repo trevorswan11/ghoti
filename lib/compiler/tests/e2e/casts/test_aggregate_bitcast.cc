@@ -66,4 +66,62 @@ TEST_CASE("A rejected store points at the start of what it writes") {
                          std::pair{0UZ, 54UZ}});
 }
 
+TEST_CASE("A compile-time `@bitCast` reads and makes packed structs and unions") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = packed struct { a: u4, b: u4 };
+        const U = packed union { a: u8, b: i8 };
+        const t = fn(): i32 {
+            const s: S = .{ .a = 1, .b = 2 };
+            const back: S = @bitCast(@as(u8, 0x43));
+            const u: U = @bitCast(@as(u8, 255));
+            const bits: u8 = @bitCast(s);
+            return @as(i32, bits) + @as(i32, back.b) + @as(i32, back.a) * 10 +
+                   (if (u.b == -1) 100 else 0);
+        };
+        const v = t();
+        pub const main = fn(): i32 { return v; };
+    )") == 33 + 4 + 30 + 100);
+}
+
+TEST_CASE("`@fromBackingInt` makes a packed struct at compile time and at runtime") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = packed struct { a: u4, b: u4 };
+        const t = fn(): u4 { const s: S = @fromBackingInt(@as(u8, 0x21)); return s.b; };
+        const v = t();
+        pub const main = fn(): i32 {
+            let n: u8 = 0x31;
+            let s: S = @fromBackingInt(n);
+            return v + s.b;
+        };
+    )") == 5);
+}
+
+TEST_CASE("A compile-time `@bitCast` of an array past 128 bits reads its bytes") {
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): u32 {
+            let mut a: [32]mut u8 = @splat(0);
+            a[28] = 7;
+            let words: [8]u32 = @bitCast(a);
+            return words[7];
+        };
+        const v = t();
+        pub const main = fn(): i32 { return @intCast(v); };
+    )") == 7);
+}
+
+TEST_CASE("`@bitCast` rejects pointers, bools and enums, and undefined elements at compile time") {
+    CHECK(helpers::raised("const g: i32 = 1; const f = fn(): usize { return @bitCast(^g); };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(): u8 { return @bitCast(true); };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(
+        helpers::raised("const E = enum : u8 { a }; const f = fn(): u8 { return @bitCast(E.a); };",
+                        sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const t = fn(): u16 { const a: [2]u8 = .{ 1, undefined }; return @bitCast(a); };
+        const v = t();
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 } // namespace ghoti::tests

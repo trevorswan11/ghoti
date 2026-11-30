@@ -341,9 +341,7 @@ auto analyzer::vector_binary(const binary_info& info,
         if (elements.size() == len) {
             return operand{pool.intern(ip::aggregate_value{std::move(elements)}, result_type)};
         }
-        if (is_comptime() || !gir_fn_) {
-            return comp_.unsupported(u_, src, "a vector lane that doesn't fold");
-        }
+        if (is_comptime() || !gir_fn_) { return comp_.needs_runtime(u_, src); }
     }
 
     TRY(require_runtime(src));
@@ -426,7 +424,12 @@ auto analyzer::vector_unary(tag t, const operand& value, const source& src) -> r
     // `NEG` is signed-only, so an unsigned `-%v` is the wrapping `0 -% v` it means
     if (sema::is_integer(lane.get_kind()) && !sema::is_signed_integer(lane)) {
         if (t != tag::neg_wrap) {
-            return comp_.unsupported(u_, src, "negating a vector of unsigned integers");
+            return comp_.report(u_,
+                                src,
+                                sema::error::OPERATOR_TYPE_MISMATCH,
+                                fmt::format("Negating '{}' overflows for every lane but zero; use "
+                                            "`-%` to wrap",
+                                            comp_.ctx().type_display_name(result_type)));
         }
 
         const auto zero{
@@ -555,9 +558,7 @@ auto analyzer::builtin_reduce(gsl::span<const ref> args, const source& src) -> r
                                        .wrapping = sema::is_integer(lane.get_kind())};
                 const auto value{TRY(fold_binary(info, lane, operand{folded}, operand{next}, src))};
                 const auto known{value ? comptime_value(*value) : stdx::none};
-                if (!known) {
-                    return comp_.unsupported(u_, src, "a `@reduce` lane that doesn't fold");
-                }
+                ASSERT(known, "an operation on two known lanes folds");
                 folded = *known;
                 continue;
             }
@@ -567,9 +568,7 @@ auto analyzer::builtin_reduce(gsl::span<const ref> args, const source& src) -> r
             const auto compared{TRY(fold_binary(less, lane, operand{next}, operand{folded}, src))};
             const auto known{compared ? comptime_value(*compared) : stdx::none};
             const auto is_less{known ? pool.value_at(*known).data.as_opt<bool>() : stdx::none};
-            if (!is_less) {
-                return comp_.unsupported(u_, src, "a `@reduce` lane that doesn't fold");
-            }
+            ASSERT(is_less, "comparing two known lanes folds");
             if (*is_less == (*op_name == "min")) { folded = next; }
         }
 

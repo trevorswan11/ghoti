@@ -202,7 +202,7 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     }
 
     if (!from) { from = TRY(associated_type(*rewrap, "From", src)); }
-    if (!from) { UNREACHABLE("a `Rewrappable` impl is checked to give `From`"); }
+    ASSERT(from, "a `Rewrappable` impl is checked to give `From`");
 
     auto& residual{*shape.residual};
     if (!sema::is_same_unqualified(residual, *from) && !sema::is_assignable(residual, *from) &&
@@ -285,9 +285,7 @@ auto analyzer::unwrap_value(inst_id inst, const operand& op) -> result<operand> 
     if (flow.known && !flow.known->is_break) {
         const auto referent{flow.known->payload ? comptime_referent(operand{*flow.known->payload})
                                                 : stdx::none};
-        if (!referent) {
-            return comp_.unsupported(u_, src, "an unwrap of this payload at compile time");
-        }
+        if (!referent) { return comp_.needs_runtime(u_, src); }
         return operand{*referent};
     }
 
@@ -374,9 +372,7 @@ auto analyzer::comptime_flow(ref                 operand_ref,
     const auto branched{TRY(call_impl_method(*shape.applied, "branch", std::move(args), src))};
     const auto flow{comptime_value(branched)};
     const auto un{flow ? pool.value_at(*flow).data.as_opt<ip::union_value>() : stdx::none};
-    if (!un) {
-        return comp_.unsupported(u_, src, "an unwrap whose `branch` isn't known at compile time");
-    }
+    if (!un) { return comp_.needs_runtime(u_, src); }
 
     return flow_result{
         .slot     = {},
@@ -433,9 +429,7 @@ auto analyzer::known_capture(const ast::capture_t& capture,
     const auto   payload{flow.known->payload ? operand{*flow.known->payload} : void_value()};
     if (capture.modifier.is_value()) {
         const auto referent{comptime_referent(payload)};
-        if (!referent) {
-            return comp_.unsupported(u_, src, "an unwrap of this payload at compile time");
-        }
+        if (!referent) { return comp_.needs_runtime(u_, src); }
         return operand{*referent};
     }
 
@@ -446,9 +440,7 @@ auto analyzer::known_capture(const ast::capture_t& capture,
     const auto address{known && !pool.is_type(*known)
                            ? pool.value_at(*known).data.as_opt<ip::address_value>()
                            : stdx::none};
-    if (!address) {
-        return comp_.unsupported(u_, src, "an unwrap of this payload at compile time");
-    }
+    if (!address) { return comp_.needs_runtime(u_, src); }
     return operand{pool.intern(ip::address_value{*address}, cap_type)};
 }
 
@@ -564,7 +556,7 @@ auto analyzer::analyze_unwrap_branch(inst_id inst) -> result<operand> {
 
 auto analyzer::analyze_residual(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    if (propagations_.empty()) { UNREACHABLE("AstGen only places a residual inside a `?`"); }
+    ASSERT(!propagations_.empty(), "AstGen only places a residual inside a `?`");
     auto& p{propagations_.back()};
     auto& residual_type{*p.shape.residual};
 
@@ -618,7 +610,7 @@ auto analyzer::analyze_ret_failure(inst_id inst) -> result<operand> {
 auto analyzer::analyze_failure_is_set(inst_id inst) -> result<operand> {
     const auto of{as_inst(mod().data_of(inst).un.operand)};
     const auto found{of ? failures_.find(*of) : failures_.end()};
-    if (found == failures_.end()) { UNREACHABLE("AstGen checks a failure after its return"); }
+    ASSERT(found != failures_.end(), "AstGen checks a failure after its return");
     const auto& failure{found->second};
     if (!failure || failure->flow.known) {
         const bool failed{failure && failure->flow.known->is_break};
@@ -631,9 +623,8 @@ auto analyzer::analyze_failure_is_set(inst_id inst) -> result<operand> {
 auto analyzer::analyze_failure_residual(inst_id inst) -> result<operand> {
     const auto of{as_inst(mod().data_of(inst).un.operand)};
     const auto found{of ? failures_.find(*of) : failures_.end()};
-    if (found == failures_.end() || !found->second) {
-        UNREACHABLE("AstGen reads a residual only after a failure");
-    }
+    ASSERT(found != failures_.end() && found->second,
+           "AstGen reads a residual only after a failure");
 
     const auto& failure{*found->second};
     if (!failure.flow.known && failure.shape.residual->get_kind() == sema::type_kind::VOID_) {
@@ -644,9 +635,8 @@ auto analyzer::analyze_failure_residual(inst_id inst) -> result<operand> {
 
 auto analyzer::analyze_ret_residual(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    if (propagations_.empty() || !propagations_.back().rewrapped) {
-        UNREACHABLE("AstGen only returns a residual inside a rewrapping `?`");
-    }
+    ASSERT(!propagations_.empty() && propagations_.back().rewrapped,
+           "AstGen only returns a residual inside a rewrapping `?`");
 
     const auto& rewrapped{*propagations_.back().rewrapped};
     auto&       ret{*fn_->return_type};

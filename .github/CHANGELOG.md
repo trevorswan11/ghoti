@@ -1071,6 +1071,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Also an `auto` return of an untyped `.{ ... }` or `.name`, and `break` or `continue` out of a `comptime` block into a runtime loop
     - Also a cast around a one-argument `@as`, which gives it no type to take, and a `^.{ .x = ... }` slice literal with field names
     - Also a module-level declaration of an untyped `.{ ... }` used where it needs a type
+    - Also two modules exporting one symbol (`DUPLICATE_SYMBOL`), a `@bitCast` of a pointer, a `bool` or an enum, a parameter of a compile-time-only type named through an alias, a module-level `let` of an untyped value, a `comptime` pack, an `impl` bound that names no interface, and a parameterized impl whose target isn't a constructor called with its parameters
+    - Also a variant pattern on a type that isn't a tagged union, a match guard or pattern that returns, `-v` of an unsigned vector, an inferred cast compared with an untyped value, an enum value past 64 bits, `@This()` in an interface or impl outside a method, and a target the `builtin` enums don't list
+    - Every remaining stop is now handled, an error, or an internal assert, so a correct program no longer stops with "Sema doesn't analyze ... yet"
 - An untyped `.{ ... }` passed to an `auto` parameter says it has no type to take, instead of comparing two `undefined` types
 
 ## Testing
@@ -1110,6 +1113,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An impl target can fix some of its constructor's arguments, as in `impl(T: type) I for Pair(T, i32)`, which covers only the instances whose fixed arguments match; two impls covering one instance are `DUPLICATE_IMPL`
 - `[n]mut? T` arrays work wherever `[]mut? T` slices do, as in `fn(a: &mut? [2]mut? i32): &mut? i32`
 - At compile time, a `[]mut` coercion of a `let mut` array views it, so writes through the slice reach the array
+- At compile time, `@bitCast` converts packed structs and unions both ways and arrays of any size on any target, and reading another field of a packed union reinterprets its bits, as in Zig
+- `@fromBackingInt` makes a packed struct or union, and a compile-time `@memset` fills floats, bools, enums, packed values and every part of a struct or array element
+- A compile-time `for (a) |&x|` captures a known array's elements, and a compile-time `for` reads a slice of compile-time memory
+- A compile-time `match` reads through a reference, captures a known value by reference, and matches reference fields and known slices
+- A loop condition that returns or breaks leaves the loop, at compile time and at runtime
+- `@TypeOf` of an operand that never finishes, like `unreachable`, is `noreturn`, and `@typeInfo` of a function whose body isn't analyzed yet folds its attributes
+- One module-level declaration may hold several function literals, as in `[2]fn(x: i32): i32{ fn..., fn... }` or a struct of function fields
+- A vector type takes an initializer of its lanes: `V{ 1, 2 }`
+- A global struct whose field is a slice of an anonymous array keeps that array, and a `let mut` global's address is indexed where the global lives
 - At compile time, a cast of an `undefined` value or lane gives an `undefined` result, `@boolFromInt` of a known address is `true`, `@backingInt` of a packed value is its bits, and `@constCast` / `@volatileCast` keep the value they're given
 - At compile time, `@memset` fills wider integer elements with the byte repeated, a pointer to an array indexes it, and an element pointer can be sliced
 - A test can be named by what it tests: `test Allocator.free "releases the terminator" { }`, or just `test Allocator.free { }` (#503)

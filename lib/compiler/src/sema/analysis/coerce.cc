@@ -336,7 +336,11 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (const auto known{comptime_value(op)}; known && is_comptime()) {
             if (!target.is_constant()) {
                 if (gir_fn_) { return comp_.needs_runtime(u_, src); }
-                return comp_.unsupported(u_, src, "a mutable slice of a compile-time array");
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::ASSIGNMENT_TO_CONST,
+                                    "A `[]mut` can't view a known array, which nothing may "
+                                    "write; declare the array `let mut`");
             }
 
             return comptime_slice_of(*known, from, target);
@@ -655,7 +659,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
             return *slice_value;
         }
 
-        return comp_.unsupported(u_, src, "a `^.{ ... }` at compile time");
+        UNREACHABLE("a known array literal is a slice of the array it builds");
     }
 
     // A known array lives in a hidden read-only global, so the slice may outlive the expression
@@ -953,7 +957,11 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
         }
 
         if (is_untyped_literal(arrivals.front().value)) {
-            return comp_.unsupported(u_, src, "an untyped literal with no type to take");
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                "Untyped values from more than one branch need a type to take; "
+                                "write the result's type");
         }
 
         auto& untyped{type_of(op)};
@@ -969,11 +977,21 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     return op;
 }
 
-auto analyzer::stored_pointee(const ip::address_value& address, sema::type& type, const source& src)
-    -> result<gir::value> {
+auto analyzer::stored_pointee(const ip::address_value& address, sema::type& type) -> gir::value {
     const auto pointee_type{sema::pointee_of(type)};
-    if (address.pointee.size() != 1 || !pointee_type) {
-        return comp_.unsupported(u_, src, "the address of a value with no runtime storage");
+    ASSERT(pointee_type && !address.pointee.empty(), "a known address reaches what it points at");
+
+    // An address of several elements, like a known slice's `.ptr`, points into a hidden array
+    if (address.pointee.size() > 1) {
+        auto&                                array{comp_.ctx().get_array(
+            sema::types::mut::CONSTANT, false, address.pointee.size(), *pointee_type)};
+        std::vector<stdx::option<ip::index>> elements{address.pointee.begin(),
+                                                      address.pointee.end()};
+        auto                                 name{comp_.literal_global_name("ref_lit")};
+        auto& global{comp_.gir().add_global(name, array, true, stdx::none, gir::linkage::INTERNAL)};
+        global.const_init.emplace(
+            comp_.constants().intern(ip::aggregate_value{std::move(elements)}, array));
+        return gir::value{builder_.emit_global_addr(std::move(name), type, true), type};
     }
 
     // A typed value is hoisted into a hidden read-only global
@@ -1029,7 +1047,11 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         }
 
         if (data.is<ip::memory_value>()) {
-            return comp_.unsupported(u_, src, "a compile-time address used at runtime");
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_MUT_ADDRESS_OF,
+                                "An address of compile-time memory can't reach runtime code, "
+                                "which has no storage for it; copy the value out instead");
         }
 
         if (data.is<ip::aggregate_value>() || data.is<ip::union_value>()) {
@@ -1048,7 +1070,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
 
         if (const auto address{data.as_opt<ip::address_value>()}) {
             TRY(require_runtime(src));
-            return stored_pointee(*address, type_of(typed), src);
+            return stored_pointee(*address, type_of(typed));
         }
 
         if (const auto text{data.as_opt<std::string>()};
@@ -1062,7 +1084,11 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
 
     if (typed.is<anon_init>() || typed.is<enum_literal>() || typed.is<implicit_call>() ||
         typed.is<implicit_unwrap>()) {
-        return comp_.unsupported(u_, src, "an untyped literal with no type to take");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "An untyped `.{ ... }` or `.name` needs a type to take here; write "
+                            "its type, as in `T{ ... }` or `T.name`");
     }
 
     // A function item's value is its code address, named by its symbol
@@ -1081,7 +1107,10 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
                             "'rest...', or an `unroll for` iterable");
     }
 
-    return comp_.unsupported(u_, src, "a function or place used as a runtime value");
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        "A module, a generic function or a type has no runtime value");
 }
 
 auto analyzer::materialize_merge(merge_ref m, sema::type& type, const source& src)
@@ -1150,7 +1179,12 @@ auto analyzer::union_tag_as_enum(const operand& op,
     const auto  slot{op.as_opt<slot_value>()};
     if (const auto known{slot && slot->known ? slot->known : comptime_value(op)}) {
         const auto un{pool.value_at(*known).data.as_opt<ip::union_value>()};
-        if (!un) { return comp_.unsupported(u_, src, "a union's tag of this value"); }
+        if (!un) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "reading an undefined union's tag at compile time");
+        }
         return enum_constant(enum_type, std::string{un->active_field}, src);
     }
 

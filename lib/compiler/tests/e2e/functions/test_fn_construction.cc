@@ -93,4 +93,40 @@ TEST_CASE("`@Fn` rejects an erased descriptor with a non-C calling convention") 
                           sema::error::CALLCONV_REQUIRES_EXTERN_FN));
 }
 
+TEST_CASE("Every function literal in one module-level declaration is a function of its own") {
+    CHECK(helpers::compile_and_run(R"(
+        const k: i32 = 2;
+        const S = struct { f: fn(x: i32): i32, g: fn(x: i32): i32 };
+        const s: S = .{ .f = fn(x: i32): i32 { return x; }, .g = fn(x: i32): i32 { return x * 3; } };
+        const fs = [2]fn(x: i32): i32{
+            fn(x: i32): i32 { return x + k; },
+            fn(x: i32): i32 { return x * k; },
+        };
+        pub const main = fn(): i32 { return s.f(1) + s.g(2) + fs[0](1) * 10 + fs[1](3) * 20; };
+    )") == 157);
+}
+
+TEST_CASE("A parameter of a compile-time-only type named through an alias is an error") {
+    CHECK(helpers::raised(
+        "const C = comptime_int; const f = fn(x: C): i32 { return 1; }; const v = f(1);",
+        sema::error::COMPILE_TIME_ONLY_VALUE));
+}
+
+TEST_CASE("A module-level `let` of an untyped value needs a type") {
+    CHECK(helpers::raised("let s = ^.{ 1, 2 }; const f = fn(): []i32 { return s; };",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("Two modules exporting one symbol is an error") {
+    CHECK(helpers::raised(
+        R"(
+            import "other.gh" as other;
+            pub export const shared = fn(): i32 { return 2; };
+            pub const main = fn(): i32 { return other.shared() + shared(); };
+        )",
+        sema::error::DUPLICATE_SYMBOL,
+        {helpers::mock_file{
+            "other.gh", "pub export const shared = fn(): i32 { return 1; };", "other"}}));
+}
+
 } // namespace ghoti::tests

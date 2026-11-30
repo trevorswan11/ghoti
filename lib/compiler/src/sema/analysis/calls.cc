@@ -146,7 +146,11 @@ auto analyzer::call_expanding(const operand&       callee,
     const auto generic{callee.as_opt<generic_ref>()};
     const auto function{callee.as_opt<function_ref>()};
     if (!generic && !function) {
-        return comp_.unsupported(u_, src, "a pack expansion into this callee");
+        return comp_.report(u_,
+                            src,
+                            sema::error::PACK_USE_OUT_OF_POSITION,
+                            "A pack is spread only into a call of a function or generic named "
+                            "directly");
     }
 
     auto values{TRY(expanded_args(args, pack_mask, src))};
@@ -256,9 +260,8 @@ auto analyzer::call_operand(const operand&       callee,
                                             comp_.ctx().type_display_name(callee_type)));
         }
 
-        if (!fn_type || is_comptime()) {
-            return comp_.unsupported(u_, src, "a call through a value");
-        }
+        // A function value only the running program holds is called when the code runs
+        if (!fn_type || is_comptime()) { return comp_.needs_runtime(u_, src); }
 
         return call_value(TRY(as_runtime(callee, src)), *fn_type, args, src);
     }
@@ -310,7 +313,19 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         }
 
         const auto owner{receiver_type(object)};
-        if (!owner) { return comp_.unsupported(u_, src, "a call through a field"); }
+        if (!owner) {
+            if (object.is<pack_ref>()) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::PACK_USE_OUT_OF_POSITION,
+                                    "A parameter pack is not a value; use 'rest.len', 'rest[k]', "
+                                    "'rest...', or an `unroll for` iterable");
+            }
+            return comp_.report(u_,
+                                src,
+                                sema::error::NON_CALLABLE_EXPRESSION,
+                                fmt::format("'{}' has no method to call", name));
+        }
 
         // `s.f()` of a field holding a function calls through the function value
         const auto st{owner->get_data().as_opt<sema::types::struct_t>()};
@@ -342,7 +357,12 @@ auto analyzer::field_call_unmodified(inst_id              inst,
     }
 
     const auto fn{member.as_opt<function_ref>()};
-    if (!fn) { return comp_.unsupported(u_, src, "a call through a member value"); }
+    if (!fn) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("Member '{}' is not callable", name));
+    }
 
     // A plain type's static function is called by name, a ctor instance's or a method directly
     const auto n{comp_.nominal_of(owner)};
@@ -530,7 +550,11 @@ auto analyzer::call_with(instance&            target,
 
     TRY(require_runtime(src));
     if (!target.comptime_env.empty()) {
-        return comp_.unsupported(u_, src, "a compile-time closure called at runtime");
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_MUT_ADDRESS_OF,
+                            "A closure made at compile time borrows compile-time memory, so "
+                            "runtime code can't call it");
     }
 
     comp_.request_body(target);

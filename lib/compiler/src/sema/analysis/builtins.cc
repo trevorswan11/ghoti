@@ -277,7 +277,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     default:                           break;
     }
 
-    return comp_.unsupported(u_, src, fmt::format("the `{}` builtin", syntax::builtin_name(which)));
+    UNREACHABLE("AstGen lowers `@call` and `@TypeOf` to instructions of their own");
 }
 
 auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
@@ -293,7 +293,7 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
     std::vector<source>             sources;
     for (u32 i{0}; i < count; ++i) {
         const auto body{rec.body_field()};
-        const auto value{TRY(unevaluated(body, src))};
+        const auto value{TRY(unevaluated(body))};
 
         // A type operand's type is the type itself
         const auto known{comptime_value(value)};
@@ -324,18 +324,24 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
     return interned_type(**peer);
 }
 
-auto analyzer::unevaluated(gsl::span<const inst_id> body, const source& src) -> result<operand> {
+auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
+    // An operand that never finishes, like `unreachable` or a `return`, is a `noreturn`
+    const auto never_yields{[&] -> operand {
+        jump_.reset();
+        return operand{gir::value{gir::local_id{}, builtin(sema::type_kind::NORETURN)}};
+    }};
+
     // Outside a function, read only the type unless it uses a signature parameter
     if (!gir_fn_ && !binds_runtime_) {
         const auto outer{std::exchange(only_types_, true)};
         const auto restore{gsl::finally([&] { only_types_ = outer; })};
         const auto out{TRY(analyze_body(body))};
-        if (!out.yielded) { return comp_.unsupported(u_, src, "an operand that doesn't yield"); }
+        if (!out.yielded) { return never_yields(); }
         return *out.yielded;
     }
 
     const auto out{TRY(analyze_unemitted(body))};
-    if (!out.yielded) { return comp_.unsupported(u_, src, "an operand that doesn't yield"); }
+    if (!out.yielded) { return never_yields(); }
     return *out.yielded;
 }
 
@@ -678,7 +684,13 @@ auto analyzer::builtin_tag_name(gsl::span<const ref> args, const source& src) ->
     }
 
     const auto variant{variant_name(*index)};
-    if (!variant) { return comp_.unsupported(u_, src, "a `@tagName` of this value"); }
+    if (!variant) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("'{}' holds a value with no variant name",
+                                        comp_.ctx().type_display_name(type)));
+    }
     return comp_.constants().intern(std::string{*variant}, name_type);
 }
 
@@ -924,7 +936,10 @@ auto analyzer::builtin_this(const source& src) -> result<operand> {
         }
     }()};
     if (mod().tag_of(*owner) == tag::interface_decl || mod().tag_of(*owner) == tag::impl_decl) {
-        return comp_.unsupported(u_, src, "`@This` in an interface or impl");
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "@This() in an interface or impl names a type only inside a method");
     }
 
     // A member runs inside a comptime call of its own, but its type was declared outside it
@@ -1459,7 +1474,12 @@ auto analyzer::builtin_int_type(gsl::span<const ref> args, const source& src) ->
     const auto sign_index{comptime_value(sign_field)};
     const auto bits{bits_index ? int_of(pool.value_at(*bits_index)) : stdx::none};
     const auto sign{sign_index ? variant_name(*sign_index) : stdx::none};
-    if (!bits || !sign) { return comp_.unsupported(u_, src, "an `@Int` descriptor it can't read"); }
+    if (!bits || !sign) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`@Int` needs its descriptor's `bits` and `signedness` set");
+    }
 
     const bool is_signed{*sign == "signed"};
     const auto width{bits->to_u128()};
@@ -1482,7 +1502,12 @@ auto analyzer::builtin_float_type(gsl::span<const ref> args, const source& src) 
     const auto bits_field{TRY(comptime_field(desc, "bits", src))};
     const auto bits_index{comptime_value(bits_field)};
     const auto bits{bits_index ? int_of(comp_.constants().value_at(*bits_index)) : stdx::none};
-    if (!bits) { return comp_.unsupported(u_, src, "a `@Float` descriptor it can't read"); }
+    if (!bits) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "`@Float` needs its descriptor's `bits` set");
+    }
 
     const auto width{bits->to_u128().value_or(0)};
     const auto kind{[&] -> stdx::option<sema::type_kind> {
@@ -1667,8 +1692,12 @@ auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> res
     const auto& en{enum_type.get_data().as<sema::types::enum_t>()};
     const bool  listed{std::ranges::contains(en.variant_names, member)};
     if (!listed) {
-        return comp_.unsupported(
-            u_, src, fmt::format("a target the `{}` enum doesn't list", enum_name));
+        return comp_.report(
+            u_,
+            src,
+            sema::error::UNSUPPORTED_TARGET,
+            fmt::format(
+                "The target's {} '{}' isn't one `builtin.{}` lists", enum_name, member, enum_name));
     }
 
     return enum_constant(enum_type, member, src);
