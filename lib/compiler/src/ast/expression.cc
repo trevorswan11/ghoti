@@ -405,13 +405,20 @@ auto call_expr::parse(syntax::parser& parser, expr_handle function)
         const bool opens_capture{parser.in_pattern() &&
                                  (parser.peek_token_is(syntax::token_type_t::BW_OR) ||
                                   parser.peek_token_is(syntax::token_type_t::UNDERSCORE))};
+        const auto argument_start{parser.get_peek_token()};
+        if (const auto failed{parser.failed_argument(argument_start)}) {
+            return stdx::err{*failed};
+        }
         if (auto expr_error{try_parse_expr_argument()}) {
             // A capture is never a type, so its own error is the one to report
             if (opens_capture) { return stdx::err{std::move(*expr_error)}; }
 
             // Neither parse fits: the expression's error pinpoints the mistake far more often
             auto type_arg{explicit_type::parse(parser)};
-            if (!type_arg) { return stdx::err{std::move(*expr_error)}; }
+            if (!type_arg) {
+                parser.note_failed_argument(argument_start, *expr_error);
+                return stdx::err{std::move(*expr_error)};
+            }
             arguments.emplace_back(*type_arg);
             pack_expansions.emplace_back(false);
         } else if (parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {

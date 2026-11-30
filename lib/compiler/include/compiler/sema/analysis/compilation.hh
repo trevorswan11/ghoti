@@ -619,10 +619,12 @@ class compilation {
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
     eval_limits                                                       limits_;
-    stdx::option<runtime_site>                                        runtime_site_;
-    u32                                                               next_frame_{0};
-    u32                                                               literal_globals_{0};
-    std::vector<gsl::not_null<nominal*>>                              nominals_;
+    // How many aggregates' fields are resolving inside one another
+    usize                                fields_depth_{0};
+    stdx::option<runtime_site>           runtime_site_;
+    u32                                  next_frame_{0};
+    u32                                  literal_globals_{0};
+    std::vector<gsl::not_null<nominal*>> nominals_;
     ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
     ankerl::unordered_dense::map<nominal_key, u32, nominal_key_hash> nominal_ids_;
     // The `builtin` module, lowered here since the program's modules don't import it
@@ -638,6 +640,8 @@ class compilation {
         bool_starts_;
     // Each GIR symbol a declaration claimed, with the unit and declaration that claimed it
     ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> symbols_;
+    // Each name an `export("...")` gives the linker, with the declaration that gave it
+    ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> exported_names_;
     stdx::option<scoped_names>                                         declared_names_;
     ankerl::unordered_dense::map<u64, u32>                             scope_numbers_;
     // The declarations whose symbols are being chosen, innermost last

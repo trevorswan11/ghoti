@@ -47,6 +47,8 @@ namespace {
 
 constexpr std::string_view DEFAULT_COMPILE_ERROR{"compilation aborted by @compileError"};
 constexpr std::string_view DEFAULT_ASSERT_FAILURE{"Compile-time assertion failed"};
+// The deepest `@setEvalRecursionLimit` goes, since compile-time calls nest on the native stack
+constexpr usize MAX_EVAL_RECURSION{1'000};
 
 // The text of a string literal argument, none for any other argument
 [[nodiscard]] auto string_literal(const module_t& m, gsl::span<const ref> args, usize index)
@@ -553,8 +555,14 @@ auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool 
         const auto limit{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
         const auto small{limit ? limit->to_i128() : stdx::none};
         if (small && *small > 0) {
-            auto& limits{comp_.limits()};
-            (recursion ? limits.recursion : limits.unroll) = static_cast<usize>(*small);
+            // Each compile-time call nests on the compiler's own stack, which holds about this many
+            auto&      limits{comp_.limits()};
+            const auto wanted{static_cast<usize>(*small)};
+            if (recursion) {
+                limits.recursion = std::min(wanted, MAX_EVAL_RECURSION);
+            } else {
+                limits.unroll = wanted;
+            }
         }
     }
 

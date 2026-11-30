@@ -1208,6 +1208,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `let p: ^i32 = ^mut a` kept the initializer's `^mut i32`, so the binding could be written through; an annotated pointer, reference or slice binding now has the written type, as does `const P: ^i32 = ^mut g` (#560)
 - Fixed: a module-level `const` array of `mut` elements and a string literal coerced to a `[]mut T`, which wrote into read-only memory (#564)
     - A local `[N]mut T` array's elements are writable through an index and a pointer too, as they already were through a slice and a `for` capture, even under a `let`
+- Fixed: a syntax error inside nested call arguments took exponential time to report, since each argument was parsed again as a type, so a half-typed expression a few calls deep stalled the compiler and the LSP (#574)
+    - A valid chain of more than about 500 nested calls reports `EXPRESSION_NESTED_TOO_DEEPLY` instead of never finishing
+- Fixed: a type constructor nesting itself, as `struct { v: W(W(T)) }`, overflowed the compiler's stack; more than 64 aggregates resolving inside one another is a `CYCLIC_DEPENDENCY` (#568)
+- Fixed: a generic whose instance makes a new instance, as `f(n)` calling `f(n + 1)`, never finished compiling; a chain of instances longer than the eval recursion limit is `COMPTIME_RECURSION_LIMIT_EXCEEDED` (#569)
+- Fixed: an impl missing a method crashed the compiler when coerced to a `dyn` before anything else checked it; it reports `MISSING_IMPL_METHOD` (#570)
+- Fixed: a slice pattern binding the whole value, as `.{ .len = 1.. } |w| => ...`, with an arm needing a checked conversion emitted invalid code (#571)
+- Fixed: slicing an array of `void` failed LLVM verification (#572)
+- Fixed: two declarations with the same `export("sym")` crashed codegen; it is `DUPLICATE_SYMBOL`, for functions and data alike (#573)
+- Fixed: `@setEvalRecursionLimit` above what the compiler's stack holds overflowed it; the limit is held at 1000 (#575)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

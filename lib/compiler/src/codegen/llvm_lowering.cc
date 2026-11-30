@@ -1992,6 +1992,12 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
         }
     }
 
+    // Zero-sized elements, as a `[N]void`'s, all sit at the base address
+    if (source_elem_ty->isVoidTy()) {
+        if (inst.result) { set_local(*inst.result, base_ptr); }
+        return base_ptr;
+    }
+
     auto* gep{builder_.CreateInBoundsGEP(source_elem_ty, base_ptr, indices, "geptmp")};
     if (inst.result) { set_local(*inst.result, gep); }
     return gep;

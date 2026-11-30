@@ -395,13 +395,27 @@ auto compilation::versioned_name(const generic_fn& g) -> std::string {
     return index == 0 ? g.name : fmt::format("{}_v{}", g.name, index + 1);
 }
 
-auto analyzer::note_made_at(instance& made, const source& src) -> void {
-    if (made.made_at) { return; }
+auto analyzer::note_made_at(instance& made, const source& src) -> result<void> {
+    if (made.made_at) { return {}; }
     made.made_at.emplace(instance_use{
         .u   = &u_,
         .src = src,
         .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
     });
+
+    // Each instance making a new one, as `f(n)` calling `f(n + 1)`, would never end
+    made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
+    if (made.made_depth > comp_.limits().recursion) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                            fmt::format("'{}' is instantiated through a chain of more than {} "
+                                        "instances, each made by the last; give the recursion "
+                                        "an end that doesn't make a new instance",
+                                        made.source_name,
+                                        comp_.limits().recursion));
+    }
+    return {};
 }
 
 auto compilation::instance_for(generic_fn& g, generic_binding binding)
@@ -977,7 +991,7 @@ auto analyzer::call_generic(generic_fn&              g,
     }
 
     auto& target{*TRY(comp_.instance_for(g, std::move(binding)))};
-    note_made_at(target, src);
+    TRY(note_made_at(target, src));
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined
     std::vector<operand> values;
