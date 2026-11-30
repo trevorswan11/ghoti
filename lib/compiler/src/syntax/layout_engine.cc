@@ -118,15 +118,16 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                     return;
                 }
 
-                // A content is flat when it fits, the last one with what follows the fill, and runs
-                // one indent in once a separator has broken
+                // A content is flat when it fits and runs one indent in once a separator has broken
                 const auto inner{static_cast<u16>(indent_cols + indent_spaces_)};
                 const auto content_indent{fill_broken ? inner : indent_cols};
                 const auto content{f.parts[fill_from]};
-                const auto after_fill{gsl::span<const layout_command>{stack}};
-                const bool last{fill_from + 1 == f.parts.size()};
-                const auto content_mode{
-                    fits_all(current_width, {content}, last ? after_fill : decltype(after_fill){})
+
+                using command_span = gsl::span<const layout_command>;
+                const command_span after_fill{stack};
+                const bool         last{fill_from + 1 == f.parts.size()};
+                const auto         content_mode{
+                    fits_all(current_width, {content}, last ? after_fill : command_span{})
                         ? layout_mode::FLAT
                         : layout_mode::BREAK};
                 if (last) {
@@ -134,14 +135,11 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                     return;
                 }
 
-                // A separator stays flat when the next content fits after it too. A content with a
-                // head moves whole to the next line when it fits there, and otherwise stays when
-                // its head does, to break inside
+                // Keep separator flat if next fits; move whole content to next line if it fits
                 const auto separator{f.parts[fill_from + 1]};
                 const auto head{f.heads[fill_from / 2]};
                 const auto next{f.parts[fill_from + 2]};
-                const auto next_rest{fill_from + 3 == f.parts.size() ? after_fill
-                                                                     : decltype(after_fill){}};
+                const auto next_rest{fill_from + 3 == f.parts.size() ? after_fill : command_span{}};
                 const bool stays{[&] {
                     if (fits_all(current_width, {content, separator, next}, next_rest)) {
                         return true;
@@ -152,7 +150,7 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                     return fits_all(current_width, {content, separator, *head}, {});
                 }()};
                 const auto separator_mode{stays ? layout_mode::FLAT : layout_mode::BREAK};
-                stack.push_back(
+                stack.emplace_back<layout_command>(
                     {.doc         = doc,
                      .indent_cols = indent_cols,
                      .mode        = mode,

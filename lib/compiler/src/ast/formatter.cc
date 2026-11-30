@@ -1624,9 +1624,7 @@ auto formatter::visit(node_id id, const binary_expr& node) -> syntax::doc_id {
     }
     std::ranges::reverse(operators);
 
-    // Each operand but the last carries its operator, and a separator breaks only where the next
-    // operand doesn't fit. A parenthesized chain stays on the line, as `z * (s3 +`, when its first
-    // line fits there, to break inside
+    // All but the last carries its operator, and a separator breaks if the next operand doesn't fit
     std::vector<syntax::doc_id>               parts;
     std::vector<stdx::option<syntax::doc_id>> heads;
     auto                                      operand{format(first)};
@@ -1653,8 +1651,7 @@ auto formatter::visit(node_id id, const binary_expr& node) -> syntax::doc_id {
 }
 
 auto formatter::chain_head(syntax::doc_id operand) -> stdx::option<syntax::doc_id> {
-    // A parenthesized chain is `(`, its group of operands, and `)`; ids are copied out first, since
-    // adding a doc may move the docs
+    // A parenthesized chain is `(`, its group of operands, and `)`
     const auto outer{doc_manager_[operand].as_opt<syntax::docs::concat>()};
     if (!outer || outer->children.size() != 3) { return stdx::none; }
     const auto open{outer->children[0]};

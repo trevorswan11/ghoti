@@ -65,18 +65,13 @@ struct verbatim {
     std::string_view text;
 };
 
-// Alternating contents and separators. Broken, each separator breaks only when the content after it
-// doesn't fit on the line, so as many contents as fit share one. A broken separator starts its line
-// one indent in, and so does every content once one has
+// Alternating contents and separators
 struct fill {
-    std::vector<doc_id> parts;
-    // Per separator, the start of the content after it to fit instead of all of it, which keeps a
-    // content that breaks inside on the line when its first line fits
+    std::vector<doc_id>               parts;
     std::vector<stdx::option<doc_id>> heads;
 };
 
-// The value after an `=`: kept on the line when it fits there, moved whole to the next line one
-// indent in when it fits there instead, and otherwise kept on the line to break inside
+// The value after an `=`
 struct assigned {
     doc_id value;
 };
@@ -142,18 +137,17 @@ class doc_manager {
     [[nodiscard]] auto verbatim(std::string_view source_lines) -> syntax::doc_id;
     [[nodiscard]] auto if_break(syntax::doc_id when_broken, syntax::doc_id when_flat)
         -> syntax::doc_id;
-    // `parts` alternate contents and separators, starting and ending with a content, and `heads`
-    // has one entry per separator
+    // // `parts` alternates content and content-bounded separators, `heads` one per sep
     [[nodiscard]] auto fill(std::vector<syntax::doc_id>               parts,
                             std::vector<stdx::option<syntax::doc_id>> heads) -> syntax::doc_id;
     // A value placed after an `=`, with the space or line break before it
     [[nodiscard]] auto assigned(syntax::doc_id value) -> syntax::doc_id;
 
-    // True if `id` renders across multiple lines regardless of the width it's placed at
     // Whether `id` always ends in a hard line break, like a `\` multiline string does
     [[nodiscard]] auto ends_with_hard_line(syntax::doc_id id) const noexcept -> bool;
     // `id` without that final hard line break, so a caller can end the line at its own indent
     [[nodiscard]] auto without_trailing_hard_line(syntax::doc_id id) -> syntax::doc_id;
+    // True if `id` renders across multiple lines regardless of the width it's placed at
     [[nodiscard]] auto contains_hard_break(syntax::doc_id id, bool nested = false) const noexcept
         -> bool;
 
