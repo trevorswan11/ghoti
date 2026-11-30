@@ -282,7 +282,7 @@ auto compilation::collides(const std::string& name, bool function) -> result<boo
     if (count > 1 || found->second.size() < 2) { return count > 1; }
     for (const auto& c : found->second) {
         if (c.certain || is_named(c)) { continue; }
-        const auto& u{units_[c.unit]};
+        const auto& u{*units_[c.unit]};
         // A `const` still resolving is on the way to what is being named
         auto& state{decls_[c.unit][std::to_underlying(c.decl)]};
         if (state.status == decl_status::IN_PROGRESS) {
@@ -344,7 +344,7 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
             for (const auto member : ns->decls) { self(u, member); }
         }
     }};
-    for (const auto& u : units_) {
+    for (const auto& u : units()) {
         for (const auto decl : u.uir->root_namespace().decls) { scan(u, decl); }
     }
 
@@ -652,7 +652,7 @@ auto compilation::declare_function(const unit&           u,
 
     auto  symbol{TRY(member_symbol(u, decl, func, member))};
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner         = &units_[u.index],
+        .owner         = units_[u.index],
         .decl          = decl,
         .func          = func,
         .symbol        = std::move(symbol),
@@ -735,7 +735,7 @@ auto compilation::declare_extern(const unit& u, decl_id decl, sema::type& type) 
 
     // Its body is the linker's, so nothing is queued for it
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner         = &units_[u.index],
+        .owner         = units_[u.index],
         .decl          = decl,
         .func          = inst_id{0},
         .symbol        = name,

@@ -150,7 +150,7 @@ auto compilation::declare_nominal(const unit&            u,
     auto& type{*ctx_.pool[type_key]};
     type.set_symbol_table_idx(NOMINAL_TABLE_BASE + id);
     auto& n{*nominals_.emplace_back(arena_.make<nominal>(nominal{
-        .owner       = &units_[u.index],
+        .owner       = units_[u.index],
         .inst        = inst,
         .type        = &type,
         .name        = std::string{default_name(kind)},

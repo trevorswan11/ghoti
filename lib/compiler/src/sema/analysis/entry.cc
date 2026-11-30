@@ -246,12 +246,13 @@ auto analyzer::known_text(ip::index value) -> stdx::option<std::string> {
 auto compilation::test_units() const -> std::vector<bool> {
     // Tests are found through the imports written in another discovered module's tests
     std::vector<bool> found(units_.size(), false);
+    const auto        all{units()};
     const auto        root{std::ranges::find_if(
-        units_, [&](const unit& u) { return u.source.get() == prog_.root.get(); })};
-    if (root == units_.end()) { return found; }
+        all, [&](const unit& u) { return u.source.get() == prog_.root.get(); })};
+    if (root == all.end()) { return found; }
 
     std::vector<gsl::not_null<const unit*>> frontier{&*root};
-    found[root->index] = true;
+    found[(*root).index] = true;
     while (!frontier.empty()) {
         const auto& u{*frontier.back()};
         frontier.pop_back();
@@ -278,7 +279,7 @@ auto compilation::test_units() const -> std::vector<bool> {
                            info.node.get_kind() == stmt.get_kind();
                 })};
                 if (import == imports.end() || !import->path) { continue; }
-                for (const auto& target : units_) {
+                for (const auto& target : units()) {
                     if (target.source->path != *import->path || found[target.index]) { continue; }
                     found[target.index] = true;
                     frontier.emplace_back(&target);
@@ -300,7 +301,7 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
 
     // Every test is a `fn(): bool` of its own
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
-        .owner       = &units_[u.index],
+        .owner       = units_[u.index],
         .decl        = decl,
         .func        = body.front(),
         .symbol      = fmt::format("__ghoti_test_fn_{}", tests_++),
@@ -545,16 +546,17 @@ auto analyzer::analyze_unused(inst_id inst) -> result<operand> {
 }
 
 auto compilation::root_unit() const -> const unit& {
+    const auto all{units()};
     const auto root{std::ranges::find_if(
-        units_, [&](const unit& u) { return u.source.get() == prog_.root.get(); })};
-    ASSERT(root != units_.end(), "the root module is lowered");
+        all, [&](const unit& u) { return u.source.get() == prog_.root.get(); })};
+    ASSERT(root != all.end(), "the root module is lowered");
     return *root;
 }
 
 auto compilation::start_unit() const -> stdx::option<const unit&> {
-    const auto start{
-        std::ranges::find_if(units_, [](const unit& u) { return u.source->is_start; })};
-    if (start == units_.end()) { return stdx::none; }
+    const auto all{units()};
+    const auto start{std::ranges::find_if(all, [](const unit& u) { return u.source->is_start; })};
+    if (start == all.end()) { return stdx::none; }
     return *start;
 }
 
@@ -605,14 +607,18 @@ auto analyzer::builtin_entry_test_runner(const source& src) -> result<operand> {
     constexpr std::string_view RUNNER{"test_runner"};
     if (auto own{comp_.named_decl(comp_.root_unit(), RUNNER, src)}) { return std::move(*own); }
     if (const auto std_mod{comp_.ctx().modules.find_loaded_library_module("std")}) {
-        for (const auto& u : comp_.units()) {
-            if (u.source.get() != &*std_mod) { continue; }
-            const auto testing{comp_.named_decl(u, "testing", src)};
+        // Found before analyzing, since an analysis can add units
+        const auto all{comp_.units()};
+        const auto std_unit{
+            std::ranges::find_if(all, [&](const unit& u) { return u.source.get() == &*std_mod; })};
+        if (std_unit != all.end()) {
+            const auto testing{comp_.named_decl(*std_unit, "testing", src)};
             const auto testing_mod{testing && *testing ? (*testing)->as_opt<module_ref>()
                                                        : stdx::none};
-            if (!testing_mod) { break; }
-            if (auto runner{comp_.named_decl(*testing_mod->target, RUNNER, src)}) {
-                return std::move(*runner);
+            if (testing_mod) {
+                if (auto runner{comp_.named_decl(*testing_mod->target, RUNNER, src)}) {
+                    return std::move(*runner);
+                }
             }
         }
     }

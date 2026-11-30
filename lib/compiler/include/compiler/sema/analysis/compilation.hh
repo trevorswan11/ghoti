@@ -2,7 +2,7 @@
 
 #include <array>
 #include <atomic>
-#include <deque>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <magic_enum/magic_enum.hpp>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -189,7 +190,10 @@ class compilation {
     // The program's root module and its entry code, when it is attached
     [[nodiscard]] auto root_unit() const -> const unit&;
     [[nodiscard]] auto start_unit() const -> stdx::option<const unit&>;
-    [[nodiscard]] auto units() const noexcept -> const std::deque<unit>& { return units_; }
+    [[nodiscard]] auto units() const noexcept {
+        return units_ | std::views::transform(
+                            [](gsl::not_null<const unit*> u) -> const unit& { return *u; });
+    }
     // A module-level declaration of `u` named `name`, analyzed
     [[nodiscard]] auto named_decl(const unit& u, std::string_view name, const source& use)
         -> stdx::option<result<operand>>;
@@ -517,14 +521,17 @@ class compilation {
     [[nodiscard]] auto root_values() -> ankerl::unordered_dense::map<std::string, ip::index>;
     // Notes naming the compile-time calls in progress, innermost first
     auto add_call_notes(sema::diagnostic& d) const -> void;
+    // Makes a unit for `uir` in the arena, with its declarations unanalyzed
+    auto add_unit(mod::module_t& source, const module_t& uir) -> const unit&;
 
   private:
     sema::context&  ctx_;
     const program&  prog_;
     analyze_options opts_;
-    // Deques, since the math kernels add units mid-analysis and both are held by reference
-    std::deque<unit>                    units_;
-    std::deque<std::vector<decl_state>> decls_;
+    // Units live in the arena, since the math kernels add them mid-analysis and nominals and
+    // instances point at them
+    std::vector<gsl::not_null<const unit*>> units_;
+    std::vector<std::vector<decl_state>>    decls_;
     // Instances and nominals are referenced by address, so the arena keeps them in place
     ghoti::arena                          arena_;
     std::vector<gsl::not_null<instance*>> instances_;
@@ -569,10 +576,9 @@ class compilation {
     u32                   vtables_{0};
     stdx::option<lowered> prelude_;
     stdx::option<u32>     prelude_unit_;
-    // compiler_rt's math kernels, lowered on the first fold that runs one
-    std::deque<lowered_module> kernel_modules_;
-    // Per math function, the unit of its kernel file once loaded
-    std::array<stdx::option<u32>, static_cast<usize>(math_function::TRUNC) + 1> kernel_units_{};
+    // Per math function, the unit of its kernel file once loaded. The lowered kernels live in
+    // the arena
+    std::array<stdx::option<u32>, magic_enum::enum_count<math_function>()> kernel_units_{};
     // The first unit added mid-analysis, whose symbols are always qualified since the names
     // already handed out never saw them
     stdx::option<u32> late_units_from_;
