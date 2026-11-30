@@ -1446,12 +1446,13 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             return TRY(value_of_bits(wrap_int(bits, width, false), field_type, src));
         }
 
-        // An untagged union's fields share its bytes, so one of the same size reads them as
-        // its own type, as at runtime
+        // An untagged union's fields share its bytes
         if (un->active_field != name && ut.is_untagged && !un->payload.empty()) {
             const auto active{std::ranges::find(ut.field_names, un->active_field)};
             auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
             auto&      field_type{ut.type_at(index)};
+
+            // One of the same size reads them as its own type
             const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
             if (gir::size_of(active_type, layout) == gir::size_of(field_type, layout)) {
                 const auto bits{TRY(bits_of(un->payload.front(), active_type, src))};
