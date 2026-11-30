@@ -505,8 +505,7 @@ auto analyzer::builtin_set_runtime_safety(gsl::span<const ref> args, const sourc
 
 auto analyzer::builtin_compile_error(gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    // Inside a function the message names it, as `@expect` does, though the entry code's errors
-    // point at `main` instead
+    // Inside a function the message names it
     const auto reached{[&](std::string message) {
         if (fn_ && !u_.source->is_start) {
             message = fmt::format("{}: {}", comp_.qualified_name(*fn_), message);
