@@ -421,7 +421,7 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     const auto object{TRY(resolve(object_ref, src_of(inst)))};
     if (const auto m{object.as_opt<module_ref>()}) {
         const auto decl{module_decl(*m, name)};
-        if (auto testing{decl ? testing_name(*m->target, *decl) : stdx::none}) {
+        if (auto testing{decl ? testing_use_name(*m->target, *decl, value) : stdx::none}) {
             testing_refs_.insert_or_assign(inst, std::move(*testing));
         }
     }

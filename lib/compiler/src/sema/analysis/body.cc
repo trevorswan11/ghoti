@@ -542,7 +542,7 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
     }
 
     // A `@[testing]` function may only be named to be called
-    if (!testing_refs_.empty() && resolving_callee_ != inst) {
+    if (!testing_refs_.empty() && resolving_callee_ != inst && aliased_ != inst) {
         TRY(check_testing_ref(inst, false));
     }
 

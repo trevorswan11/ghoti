@@ -670,7 +670,7 @@ auto compilation::declare_function(const unit&           u,
         .scope         = member.scope,
         .attributes    = folded,
     }))};
-    request_body(fn);
+    if (!member.on_use) { request_body(fn); }
     return function_ref{&fn};
 }
 
@@ -852,7 +852,13 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         if (!infers) { declared.emplace(type); }
     }
 
-    const auto value{eval_comptime(mod().body(d.value_body))};
+    // A `const` naming a `@[testing]` function is an alias, which keeps its restriction
+    const auto value_body{mod().body(d.value_body)};
+    if (d.has(decl_flags::CONSTANT) && !value_body.empty() &&
+        mod().tag_of(value_body.back()) == tag::yield) {
+        aliased_ = as_inst(mod().data_of(value_body.back()).un.operand);
+    }
+    const auto value{eval_comptime(value_body)};
     if (!value && value.error() == stop::RUNTIME) {
         return comp_.report_runtime_need(
             u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});

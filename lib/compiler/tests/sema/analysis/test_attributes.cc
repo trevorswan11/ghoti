@@ -90,4 +90,21 @@ TEST_CASE("A `@[testing]` function is called directly, by a test or another one"
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
+TEST_CASE("A `const` naming a `@[testing]` function aliases it, keeping its restriction") {
+    constexpr std::string_view HELPER{R"(
+        @[testing] const helper = fn(): void { @expect(true); };
+        pub const alias = helper;
+    )"};
+    const auto                 errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(test { alias(); })").empty());
+    CHECK(errors(R"(
+        const plain = fn(): void { alias(); };
+        test { plain(); }
+    )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(test { let f = alias; f(); })") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(const kept: [1]fn(): void = .{ helper }; test {})") ==
+          std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
 } // namespace ghoti::tests

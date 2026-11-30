@@ -1051,4 +1051,28 @@ TEST_CASE("A parameterized impl's target calls a constructor with its parameters
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A parameterized impl's method is analyzed only for a target that uses it") {
+    CHECK(helpers::compile_and_run(R"(
+        const Show = interface { const show = fn(&self): i32; };
+        const Get = interface { const get = fn(&self): i32; };
+        const Box = fn(comptime T: type): type { return struct { v: T, n: i32 }; };
+        const show_value = fn(value: auto): i32 {
+            if comptime (@TypeOf(value) == i32) return value;
+            @compileError("no show for " ++ @typeName(@TypeOf(value)));
+        };
+        impl(T: type) Show for Box(T) {
+            const show = fn(&self): i32 { return show_value(self.v) + 1; };
+        }
+        impl(T: type) Get for Box(T) {
+            const get = fn(&self): i32 { return self.n; };
+        }
+        const S = struct { x: u8 };
+        pub const main = fn(): i32 {
+            const b: Box(S) = .{ .v = .{ .x = 1 }, .n = 3 };
+            const c: Box(i32) = .{ .v = 4, .n = 0 };
+            return b.get() + c.show();
+        };
+    )") == 8);
+}
+
 } // namespace ghoti::tests

@@ -317,6 +317,7 @@ auto compilation::impl_context(impl_instance& applied) -> member_context {
         .self_type     = *applied.target,
         .symbol_prefix = applied.prefix,
         .scope         = nominal_of(*applied.target),
+        .on_use        = !applied.params.empty(),
     };
 }
 

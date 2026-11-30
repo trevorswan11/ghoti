@@ -1414,7 +1414,7 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
                                   : comp_.analyze_decl(u_, decl, src))};
     warn_deprecated_decl(u_, decl, src);
     if (value.is<function_ref>() || value.is<generic_ref>()) {
-        if (auto name{testing_name(u_, decl)}) {
+        if (auto name{testing_use_name(u_, decl, value)}) {
             testing_refs_.insert_or_assign(inst, std::move(*name));
         }
     }

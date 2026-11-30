@@ -1410,6 +1410,10 @@ class analyzer {
     auto note_declared_name(ast::node_id name, sema::type& type) -> void;
     // A reference to a `@[testing]` function, which only a test or another one may call directly
     [[nodiscard]] auto testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string>;
+    // The name `decl` restricts its uses under, when it is a `@[testing]` function or an alias of
+    // one
+    [[nodiscard]] auto testing_use_name(const unit& owner, decl_id decl, const operand& value)
+        -> stdx::option<std::string>;
     [[nodiscard]] auto check_testing_use(std::string_view name, bool called, const source& src)
         -> result<void>;
     // Checks a use of the reference `inst` made, when it names a `@[testing]` function
@@ -1934,11 +1938,15 @@ class analyzer {
     // References to `@[testing]` functions by name, and the callee a call is resolving
     ankerl::unordered_dense::map<inst_id, std::string> testing_refs_;
     stdx::option<inst_id>                              resolving_callee_;
-    stdx::option<nominal&>                             scope_;
-    stdx::option<sema::type&>                          self_type_;
-    std::string                                        symbol_prefix_;
-    u32                                                frame_;
-    u32                                                runtime_depth_{0};
+    // What a module-level `const` yields, which may alias a `@[testing]` function
+    stdx::option<inst_id>     aliased_;
+    stdx::option<nominal&>    scope_;
+    stdx::option<sema::type&> self_type_;
+    std::string               symbol_prefix_;
+    // The declared function's body waits for a use, as a parameterized impl's methods do
+    bool on_use_{false};
+    u32  frame_;
+    u32  runtime_depth_{0};
     // The arms being analyzed that a known condition skips
     u32                untaken_{0};
     u32                alloc_base_;
