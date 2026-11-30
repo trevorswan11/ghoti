@@ -14,11 +14,10 @@
 namespace ghoti::tests {
 
 TEST_CASE("Test shadowing") {
-    helpers::expect_diagnostics(
-        R"(const a = 2; test "foo" { let a = 3; })",
-        sema::diagnostic{"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
-                         sema::error::SHADOWING_DECLARATION,
-                         std::pair{0UZ, 30UZ}});
+    helpers::expect_diagnostics(R"(const a = 2; test "foo" { let a = 3; })",
+                                sema::diagnostic{"Attempt to shadow identifier 'a'",
+                                                 sema::error::SHADOWING_DECLARATION,
+                                                 std::pair{0UZ, 30UZ}});
 }
 
 TEST_CASE("Illegal test location") {

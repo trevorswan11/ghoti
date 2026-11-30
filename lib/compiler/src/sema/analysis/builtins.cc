@@ -1316,13 +1316,17 @@ auto analyzer::builtin_return_address(gsl::span<const ref> args, const source& s
     return gir::value{*result, usize_type};
 }
 
-auto analyzer::builtin_name_location(const source& src) -> source_location {
+auto analyzer::builtin_name_source(const source& src) -> source {
     // A check is located at the builtin's name, not its call
     const auto callee{src.as_opt<ast::node_id>().and_then([&](ast::node_id id) {
         return u_.source->ast.get_as_opt<ast::call_expr>(id).transform(
             [](const ast::call_expr& call) { return source{call.function}; });
     })};
-    return comp_.location_of(u_, callee.value_or(src)).one_based();
+    return callee.value_or(src);
+}
+
+auto analyzer::builtin_name_location(const source& src) -> source_location {
+    return comp_.location_of(u_, builtin_name_source(src)).one_based();
 }
 
 auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool require)

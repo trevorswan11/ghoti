@@ -31,7 +31,7 @@ auto check_lowering(std::string_view input, std::vector<sema::diagnostic> expect
 auto check_lowers(std::string_view input) -> void { check_lowering(input, {}); }
 
 [[nodiscard]] auto expected_diag(usize col) -> sema::diagnostic {
-    return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
+    return {"Attempt to shadow identifier 'a'",
             sema::error::SHADOWING_DECLARATION,
             std::pair{0UZ, col}};
 }
@@ -47,7 +47,7 @@ auto check_lowers(std::string_view input) -> void { check_lowering(input, {}); }
 
 TEST_CASE("A local may not take a name a later module declaration takes") {
     check_lowering("const f = fn(): i32 { let later = 2; return later; };\nconst later = 5;",
-                   {{"Attempt to shadow identifier 'later'; previous declaration here: 2:7",
+                   {{"Attempt to shadow identifier 'later'",
                      error::SHADOWING_DECLARATION,
                      std::pair{0UZ, 26UZ}}});
 }
@@ -74,31 +74,25 @@ TEST_CASE("An errdefer copied onto a later exit doesn't shadow what that exit de
 TEST_CASE("An errdefer capture still may not shadow an earlier name") {
     check_lowering(
         "const f = fn(x: auto): @TypeOf(x) { let e = 1; _ = e; errdefer |e| {} return x; };",
-        {{"Attempt to shadow identifier 'e'; previous declaration here: 1:41",
-          error::SHADOWING_DECLARATION,
-          std::pair{0UZ, 64UZ}}});
+        {{"Attempt to shadow identifier 'e'", error::SHADOWING_DECLARATION, std::pair{0UZ, 64UZ}}});
 }
 
 TEST_CASE("An inner local may not take a name its enclosing block already declares") {
-    check_lowering("const f = fn(): i32 { let x = 2; { let x = 1; _ = x; } return x; };",
-                   {{"Attempt to shadow identifier 'x'; previous declaration here: 1:27",
-                     error::SHADOWING_DECLARATION,
-                     std::pair{0UZ, 39UZ}}});
+    check_lowering(
+        "const f = fn(): i32 { let x = 2; { let x = 1; _ = x; } return x; };",
+        {{"Attempt to shadow identifier 'x'", error::SHADOWING_DECLARATION, std::pair{0UZ, 39UZ}}});
 }
 
 TEST_CASE("A member declared after a local of the same name is still shadowed") {
     check_lowering(
         "const S = struct { pub const f = fn(): i32 { let k = 1; return k; }; pub const k = 3; };",
-        {{"Attempt to shadow identifier 'k'; previous declaration here: 1:80",
-          error::SHADOWING_DECLARATION,
-          std::pair{0UZ, 49UZ}}});
+        {{"Attempt to shadow identifier 'k'", error::SHADOWING_DECLARATION, std::pair{0UZ, 49UZ}}});
 }
 
 TEST_CASE("A shadowing local still binds, so its uses report nothing more") {
-    check_lowering("const x = 1;\nconst f = fn(): i32 { let x = 2; return x + x; };",
-                   {{"Attempt to shadow identifier 'x'; previous declaration here: 1:7",
-                     error::SHADOWING_DECLARATION,
-                     std::pair{1UZ, 26UZ}}});
+    check_lowering(
+        "const x = 1;\nconst f = fn(): i32 { let x = 2; return x + x; };",
+        {{"Attempt to shadow identifier 'x'", error::SHADOWING_DECLARATION, std::pair{1UZ, 26UZ}}});
 }
 
 TEST_CASE("The prelude's module name can't be shadowed") {
@@ -110,10 +104,9 @@ TEST_CASE("The prelude's module name can't be shadowed") {
 
 TEST_CASE("Members may reuse an outer name but not their own type's") {
     check_lowers("const k = 1;\nconst S = struct { pub const k = 2; };");
-    check_lowering("const S = struct { pub const S = 2; };",
-                   {{"Attempt to shadow identifier 'S'; previous declaration here: 1:7",
-                     error::SHADOWING_DECLARATION,
-                     std::pair{0UZ, 29UZ}}});
+    check_lowering(
+        "const S = struct { pub const S = 2; };",
+        {{"Attempt to shadow identifier 'S'", error::SHADOWING_DECLARATION, std::pair{0UZ, 29UZ}}});
 }
 
 TEST_CASE("A bodyless signature's parameter names bind nothing a body reads") {
@@ -233,7 +226,7 @@ TEST_CASE("Match dispatch shadowing") {
     helpers::expect_diagnostics(
         "const a = match (e) { b => |c| { let mut c: i32 = undefined; } }; const b = 1; const e = "
         "2;",
-        sema::diagnostic{"Attempt to shadow identifier 'c'; previous declaration here: 1:29",
+        sema::diagnostic{"Attempt to shadow identifier 'c'",
                          sema::error::SHADOWING_DECLARATION,
                          std::pair{0UZ, 41UZ}});
 }
@@ -267,17 +260,16 @@ TEST_CASE("Comptime function declaration") {
 TEST_CASE("Defer statements respect identifier collection rules") {
     helpers::expect_diagnostics(
         "pub const main = fn(args: [][:0]u8): i32 { defer { let mut main: i32 = undefined; } };",
-        sema::diagnostic{"Attempt to shadow identifier 'main'; previous declaration here: 1:11",
+        sema::diagnostic{"Attempt to shadow identifier 'main'",
                          sema::error::SHADOWING_DECLARATION,
                          std::pair{0UZ, 59UZ}});
 }
 
 TEST_CASE("Function basic param redeclaration") {
-    helpers::expect_diagnostics(
-        "const f = fn(f: bool): void {};",
-        sema::diagnostic{"Attempt to shadow identifier 'f'; previous declaration here: 1:7",
-                         sema::error::SHADOWING_DECLARATION,
-                         std::pair{0UZ, 13UZ}});
+    helpers::expect_diagnostics("const f = fn(f: bool): void {};",
+                                sema::diagnostic{"Attempt to shadow identifier 'f'",
+                                                 sema::error::SHADOWING_DECLARATION,
+                                                 std::pair{0UZ, 13UZ}});
 }
 
 TEST_CASE("Module-scope-only modifiers are rejected on a function-local declaration") {
@@ -307,32 +299,29 @@ TEST_CASE("Aggregate static members keep their visibility modifier inside a type
 }
 
 TEST_CASE("Function self param redeclaration") {
-    helpers::expect_diagnostics(
-        "const f = fn(f): void {};",
-        sema::diagnostic{"Attempt to shadow identifier 'f'; previous declaration here: 1:7",
-                         sema::error::SHADOWING_DECLARATION,
-                         std::pair{0UZ, 13UZ}});
+    helpers::expect_diagnostics("const f = fn(f): void {};",
+                                sema::diagnostic{"Attempt to shadow identifier 'f'",
+                                                 sema::error::SHADOWING_DECLARATION,
+                                                 std::pair{0UZ, 13UZ}});
 }
 
 TEST_CASE("Function local param redeclaration") {
-    helpers::expect_diagnostics(
-        "const f = fn(a, a: bool): void {};",
-        sema::diagnostic{"Redeclaration of symbol 'a'; previous declaration here: 1:14",
-                         sema::error::IDENTIFIER_REDECLARATION,
-                         std::pair{0UZ, 16UZ}});
+    helpers::expect_diagnostics("const f = fn(a, a: bool): void {};",
+                                sema::diagnostic{"Redeclaration of symbol 'a'",
+                                                 sema::error::IDENTIFIER_REDECLARATION,
+                                                 std::pair{0UZ, 16UZ}});
 }
 
 TEST_CASE("Function block shadowing") {
-    helpers::expect_diagnostics(
-        "const f = fn(): void { let mut f = 3; };",
-        sema::diagnostic{"Attempt to shadow identifier 'f'; previous declaration here: 1:7",
-                         sema::error::SHADOWING_DECLARATION,
-                         std::pair{0UZ, 31UZ}});
+    helpers::expect_diagnostics("const f = fn(): void { let mut f = 3; };",
+                                sema::diagnostic{"Attempt to shadow identifier 'f'",
+                                                 sema::error::SHADOWING_DECLARATION,
+                                                 std::pair{0UZ, 31UZ}});
 }
 
 TEST_CASE("Shadowing member/field declarations") {
     const auto expected_diag = [](usize col) -> sema::diagnostic {
-        return {"Attempt to shadow identifier 'a'; previous declaration here: 1:7",
+        return {"Attempt to shadow identifier 'a'",
                 sema::error::SHADOWING_DECLARATION,
                 std::pair{0UZ, col}};
     };

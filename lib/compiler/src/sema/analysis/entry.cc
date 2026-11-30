@@ -56,10 +56,8 @@ auto compilation::add_export(const unit& u, function_export exported, const sour
             return report(u,
                           src,
                           sema::error::TYPE_MISMATCH,
-                          fmt::format("The symbol '{}' is already exported at {}:{}",
-                                      exported.name,
-                                      earlier->site.line,
-                                      earlier->site.column));
+                          fmt::format("The symbol '{}' is already exported", exported.name),
+                          diagnostic_note{.text = "the first export is here", .at = earlier->site});
         }
     }
 
@@ -220,16 +218,17 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
         comp_.ctx().user_main_name = std::string{fn_name};
     }
 
-    TRY(comp_.add_export(u_,
-                         {
-                             .fn         = &fn,
-                             .name       = std::move(*name),
-                             .weak       = variant("linkage") == "weak",
-                             .visibility = visibility,
-                             .site       = builtin_name_location(src),
-                             .from_start = from_start,
-                         },
-                         options_src));
+    TRY(comp_.add_export(
+        u_,
+        {
+            .fn         = &fn,
+            .name       = std::move(*name),
+            .weak       = variant("linkage") == "weak",
+            .visibility = visibility,
+            .site = located_span{u_.source->path, comp_.span_of(u_, builtin_name_source(src))},
+            .from_start = from_start,
+        },
+        options_src));
     return void_value();
 }
 

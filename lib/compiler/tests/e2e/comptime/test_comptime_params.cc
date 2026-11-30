@@ -322,13 +322,11 @@ TEST_CASE("a `comptime T: type` parameter is not replaced by a later module type
             return @intCast(i32, id(u64, 300) - 290);
         };
     )"};
-    helpers::check_astgen_against(
-        source,
-        {},
-        std::vector<sema::diagnostic>{
-            {"Attempt to shadow identifier 'T'; previous declaration here: 3:15",
-             sema::error::SHADOWING_DECLARATION,
-             std::pair{1UZ, 31UZ}}});
+    helpers::check_astgen_against(source,
+                                  {},
+                                  std::vector<sema::diagnostic>{{"Attempt to shadow identifier 'T'",
+                                                                 sema::error::SHADOWING_DECLARATION,
+                                                                 std::pair{1UZ, 31UZ}}});
 }
 
 TEST_CASE("an impl parameter is not replaced by a later module type of that name") {
@@ -347,16 +345,14 @@ TEST_CASE("an impl parameter is not replaced by a later module type of that name
             return w.show();
         };
     )"};
-    helpers::check_astgen_against(
-        source,
-        {},
-        std::vector<sema::diagnostic>{
-            {"Attempt to shadow identifier 'E'; previous declaration here: 10:15",
-             sema::error::SHADOWING_DECLARATION,
-             std::pair{2UZ, 33UZ}},
-            {"Attempt to shadow identifier 'E'; previous declaration here: 10:15",
-             sema::error::SHADOWING_DECLARATION,
-             std::pair{3UZ, 13UZ}}});
+    helpers::check_astgen_against(source,
+                                  {},
+                                  std::vector<sema::diagnostic>{{"Attempt to shadow identifier 'E'",
+                                                                 sema::error::SHADOWING_DECLARATION,
+                                                                 std::pair{2UZ, 33UZ}},
+                                                                {"Attempt to shadow identifier 'E'",
+                                                                 sema::error::SHADOWING_DECLARATION,
+                                                                 std::pair{3UZ, 13UZ}}});
 }
 
 } // namespace ghoti::tests

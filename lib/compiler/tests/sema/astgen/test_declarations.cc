@@ -21,13 +21,12 @@ TEST_CASE("Discard statement collection") {
 }
 
 TEST_CASE("Duplicate identifiers") {
-    helpers::expect_diagnostics(
-        "const a = 2; import a;",
-        helpers::make_vector<mock_file>(
-            mock_file{.path = "a.gh", .source = "const foo = 1;", .name = "a"}),
-        sema::diagnostic{"Redeclaration of symbol 'a'; previous declaration here: 1:7",
-                         sema::error::IDENTIFIER_REDECLARATION,
-                         std::pair{0UZ, 13UZ}});
+    helpers::expect_diagnostics("const a = 2; import a;",
+                                helpers::make_vector<mock_file>(mock_file{
+                                    .path = "a.gh", .source = "const foo = 1;", .name = "a"}),
+                                sema::diagnostic{"Redeclaration of symbol 'a'",
+                                                 sema::error::IDENTIFIER_REDECLARATION,
+                                                 std::pair{0UZ, 13UZ}});
 }
 
 TEST_CASE("Semantically illegal statements") {

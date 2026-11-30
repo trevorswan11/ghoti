@@ -1710,6 +1710,8 @@ class analyzer {
                                         sema::type&    type,
                                         sema::type&    name_type,
                                         const source&  src) -> result<operand>;
+    // The builtin's name in a call to it, where its checks are located
+    [[nodiscard]] auto builtin_name_source(const source& src) -> source;
     [[nodiscard]] auto builtin_name_location(const source& src) -> source_location;
     // `@expect` / `@require`, a test check whose failure calls a weak handler
     [[nodiscard]] auto builtin_expect(gsl::span<const ref> args, const source& src, bool require)

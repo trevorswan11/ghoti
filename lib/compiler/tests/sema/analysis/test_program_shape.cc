@@ -125,7 +125,17 @@ TEST_CASE("`@export` rejects a symbol exported twice and what isn't a function")
             @export(a, .{ .name = "same" });
             @export(b, .{ .name = "same" });
         )")};
-        CHECK(run.messages().front().starts_with("The symbol 'same' is already exported at"));
+        CHECK(run.messages().front() == "The symbol 'same' is already exported");
+        const auto& notes{run.out().diagnostics[0].get_notes()};
+        REQUIRE(notes.size() == 1);
+        CHECK(notes[0].text == "the first export is here");
+        REQUIRE(notes[0].at);
+        // The note marks the other `@export`, whichever of the two is reported
+        const auto reported{run.out().diagnostics[0].location()};
+        REQUIRE(reported);
+        CHECK(notes[0].at->span.start.line != reported->line);
+        CHECK((notes[0].at->span.start.line == 3 || notes[0].at->span.start.line == 4));
+        CHECK(notes[0].at->span.start.column == 12);
     }
 
     SECTION("not a function") {

@@ -137,22 +137,32 @@ auto compilation::check_impls(sema::type&                                    tar
                 continue;
             }
             const auto& u{*later.entry->owner};
+            const auto& first{*applied[j]->entry->owner};
             DISCARD(report(u,
                            u.uir->src_of(later.entry->inst),
                            sema::error::DUPLICATE_IMPL,
                            fmt::format("`{}` already implements `{}`",
                                        ctx.type_display_name(target),
-                                       ctx.type_display_name(*later.interface))));
+                                       ctx.type_display_name(*later.interface)),
+                           located_note(first,
+                                        first.uir->src_of(applied[j]->entry->inst),
+                                        "the first impl is here")));
             break;
         }
     }
 
     // An inherent impl adds members of its own, which no other member may share
-    std::vector<std::string_view> names;
+    struct member_name {
+        std::string_view           name;
+        gsl::not_null<const unit*> owner;
+        decl_id                    decl;
+    };
+    std::vector<member_name> names;
     if (const auto n{nominal_of(target)}) {
         if (const auto ns{n->owner->uir->namespace_of(n->inst)}) {
             for (const auto decl : ns->decls) {
-                names.emplace_back(n->owner->uir->string(n->owner->uir->decl_at(decl).name));
+                names.push_back(
+                    {n->owner->uir->string(n->owner->uir->decl_at(decl).name), n->owner, decl});
             }
         }
     }
@@ -164,16 +174,21 @@ auto compilation::check_impls(sema::type&                                    tar
         if (!ns) { continue; }
         for (const auto decl : ns->decls) {
             const auto name{m.string(m.decl_at(decl).name)};
-            if (std::ranges::contains(names, name)) {
+            if (const auto earlier{std::ranges::find(names, name, &member_name::name)};
+                earlier != names.end()) {
+                const auto& owner{*earlier->owner};
                 DISCARD(report(u,
                                source{*m.decl_at(decl).node},
                                sema::error::DUPLICATE_MEMBER,
                                fmt::format("`{}` is already a member of `{}`",
                                            name,
-                                           ctx.type_display_name(target))));
+                                           ctx.type_display_name(target)),
+                               located_note(owner,
+                                            source{*owner.uir->decl_at(earlier->decl).node},
+                                            "the other member is here")));
                 continue;
             }
-            names.emplace_back(name);
+            names.push_back({name, &u, decl});
         }
     }
 
