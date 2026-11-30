@@ -271,7 +271,7 @@ TEST_CASE("an unchanged import keeps its diagnostics across rebuilds and reflect
     dir.write("dep.gh", R"(
         pub const S = struct {
             @cfg(ptr_bits == 7) { unused: NoSuchType }
-            else                { n: i32 }
+            else                { pub n: i32 }
         };
         pub const bad: i32 = true;
     )");
@@ -288,7 +288,8 @@ TEST_CASE("an unchanged import keeps its diagnostics across rebuilds and reflect
         CHECK(UNWRAP(find(touched, root)).empty());
     }
 
-    const auto fixed{store.update(dep, "pub const S = struct { n: i32 }; pub const bad: i32 = 1;")};
+    const auto fixed{
+        store.update(dep, "pub const S = struct { pub n: i32 }; pub const bad: i32 = 1;")};
     CHECK(UNWRAP(find(fixed, dep)).empty());
     CHECK(UNWRAP(find(fixed, root)).empty());
 }
