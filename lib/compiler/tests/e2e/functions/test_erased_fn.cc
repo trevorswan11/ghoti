@@ -248,8 +248,8 @@ TEST_CASE("a call result is called directly, chained through returned callables"
 }
 
 TEST_CASE("A borrowing closure can't escape however the returned value holds it (#566)") {
-    // Through a `let` erased into `fn(...)`
-    CHECK(helpers::raised(R"(
+    SECTION("Through a `let` erased into `fn(...)`") {
+        CHECK(helpers::raised(R"(
         const mk = fn(): fn(x: i32): i32 {
             let mut k: i32 = 3;
             let f = fn(x: i32): i32 { k += 1; return x * k; };
@@ -258,9 +258,11 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
         };
         pub const main = fn(): i32 { let s = mk(); return s(4); };
     )",
-                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
-    // In a struct field
-    CHECK(helpers::raised(R"(
+                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
+    }
+
+    SECTION("In a struct field") {
+        CHECK(helpers::raised(R"(
         const H = struct { f: fn(x: i32): i32 };
         const mk = fn(): H {
             let mut k: i32 = 3;
@@ -268,24 +270,29 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
         };
         pub const main = fn(): i32 { let s = mk(); return s.f(4); };
     )",
-                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
-    // In an array element
-    CHECK(helpers::raised(R"(
+                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
+    }
+
+    SECTION("In an array element") {
+        CHECK(helpers::raised(R"(
         const mk = fn(): [1]fn(x: i32): i32 {
             let mut k: i32 = 3;
             return .{ fn(x: i32): i32 { k += 1; return x * k; } };
         };
         pub const main = fn(): i32 { let s = mk(); return s[0](4); };
     )",
-                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
-    // A `move fn` copies what it captures, so it may leave
-    CHECK(helpers::compile_and_run(R"(
+                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
+    }
+
+    SECTION("A `move fn` copies what it captures, so it may leave") {
+        CHECK(helpers::compile_and_run(R"(
         const mk = fn(): auto {
             let k: i32 = 3;
             return move fn(x: i32): i32 { return x * k; };
         };
         pub const main = fn(): i32 { let s = mk(); return s(4); };
     )") == 12);
+    }
 }
 
 } // namespace ghoti::tests
