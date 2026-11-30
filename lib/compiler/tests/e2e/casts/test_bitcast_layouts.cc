@@ -53,7 +53,7 @@ TEST_CASE("A compile-time `@bitCast` lays lanes out by the target's byte order")
         @assert(wide[150] == 1 and wide[49] == 0, "wide");
         @assert(halves[0] == 9 and halves[1] == 7, "halves");
     )"));
-    // Lane zero is the most significant on a big-endian target, as LLVM lays it out
+
     CHECK(folds_on("powerpc64-unknown-linux-gnu", R"(
         @assert(word == 0x01020304, "word");
         @assert(byte == 0x80, "byte");
