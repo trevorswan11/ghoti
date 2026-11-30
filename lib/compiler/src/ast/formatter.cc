@@ -1267,8 +1267,17 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
+    // A lone argument that breaks on lines of its own, or an aggregate literal that would, hugs
+    // the parentheses, so a second pass finds nothing left to change
+    const bool lone_aggregate{lead == 0 && node.arguments.size() == 1 && !node.args_force_break &&
+                              node.arguments.front()
+                                  .as_opt<expr_handle>()
+                                  .transform([](expr_handle h) {
+                                      return h.get_kind() == node_kind::INITIALIZER_EXPRESSION;
+                                  })
+                                  .value_or(false)};
     if (args.items.size() == 1 && !args.has_comments &&
-        doc_manager_.contains_hard_break(args.items[0])) {
+        (lone_aggregate || doc_manager_.contains_hard_break(args.items[0]))) {
         return doc_manager_.concat({
             callee,
             doc_manager_.text("("),

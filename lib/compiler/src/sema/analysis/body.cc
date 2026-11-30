@@ -126,6 +126,25 @@ auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
     return denoted_type(value, src);
 }
 
+auto analyzer::check_naked_body() -> result<void> {
+    // A naked function has no prologue to give ordinary code a frame, so only assembly may run
+    const auto node{src_of(fn_->func).as_opt<ast::node_id>()};
+    const auto literal{node ? u_.source->ast.get_as_opt<ast::function_expr>(*node) : stdx::none};
+    if (!literal || !literal->body) { return {}; }
+    const auto& ast{u_.source->ast};
+    for (const auto statement : ast.get_as<ast::block_stmt>(*literal->body).statements) {
+        const ast::node_id id{statement};
+        const auto         stmt{ast.get_as_opt<ast::expr_stmt>(id)};
+        if (stmt && stmt->expression.get_kind() == ast::node_kind::ASM_EXPRESSION) { continue; }
+        return comp_.report(u_,
+                            source{id},
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            "A '@[naked]' function's body may only hold inline assembly, since it "
+                            "has no prologue to give other code a frame");
+    }
+    return {};
+}
+
 auto analyzer::analyze_function() -> result<void> {
     PROFILE_FUNCTION();
     ASSERT(fn_ && gir_fn_, "a function analysis has a function");
@@ -218,6 +237,7 @@ auto analyzer::analyze_function() -> result<void> {
     }
 
     gir_fn_->set_attributes(*fn_->attributes);
+    if (fn_->attributes->naked) { TRY(check_naked_body()); }
 
     // `@setEval*Limit` in the body scopes over the rest of it
     const auto saved{comp_.limits()};

@@ -1642,4 +1642,24 @@ TEST_CASE("formatter keeps a comment after an operator in a chain") {
     round_trips("const x = a + // why\n    b + c;\n");
 }
 
+TEST_CASE("A call's lone aggregate argument hugs the parentheses in one pass (#593)") {
+    const std::string_view long_call{
+        "const P = @Struct(.{ .fields = ^.{ .{ .name = \"x\", .type = i32 }, .{ .name = \"x\", "
+        ".type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });\n"};
+    const auto once{helpers::format_source(long_call)};
+    CHECK(once == R"(const P = @Struct(.{
+    .fields = ^.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } },
+    .is_extern = false,
+    .is_packed = false,
+    .backing_bits = 0,
+});
+)");
+    CHECK(helpers::format_source(once) == once);
+
+    // One that fits stays on its line, and a written trailing comma keeps its own line
+    round_trips("const x = f(.{ .a = 1 });");
+    CHECK(helpers::format_source("const x = f(.{ .a = 1 },);\n") ==
+          "const x = f(\n    .{ .a = 1 },\n);\n");
+}
+
 } // namespace ghoti::tests

@@ -353,7 +353,7 @@ TEST_CASE("Type checker store and assignment validation") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'bool' to 'i32' (conversion from 'bool' to "
+                "Cannot assign 'bool' to 'i32' (conversion from 'bool' to "
                 "'i32' maps false/true to 0/1; use @intFromBool for an explicit conversion)",
                 sema::error::TYPE_MISMATCH,
                 std::pair{3UZ, 16UZ}});
@@ -387,7 +387,7 @@ TEST_CASE("Type checker store and assignment validation") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'bool' to 'i32' (conversion from 'bool' to "
+                "Cannot assign 'bool' to 'i32' (conversion from 'bool' to "
                 "'i32' maps false/true to 0/1; use @intFromBool for an explicit conversion)",
                 sema::error::TYPE_MISMATCH,
                 std::pair{2UZ, 16UZ}});
@@ -484,7 +484,7 @@ TEST_CASE("Type checker store and assignment validation") {
                 let mut m: [2]mut ^mut u8 = arr;
             };
         )",
-            sema::diagnostic{"Type mismatch in store: cannot assign '[2]^u8' to '[2]mut ^mut u8'",
+            sema::diagnostic{"Cannot assign '[2]^u8' to '[2]mut ^mut u8'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 44UZ}});
     }
@@ -497,7 +497,7 @@ TEST_CASE("Type checker store and assignment validation") {
                 let mut m: [2][]mut u8 = arr;
             };
         )",
-            sema::diagnostic{"Type mismatch in store: cannot assign '[2][]u8' to '[2][]mut u8'",
+            sema::diagnostic{"Cannot assign '[2][]u8' to '[2][]mut u8'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 41UZ}});
     }
@@ -510,7 +510,7 @@ TEST_CASE("Type checker store and assignment validation") {
                 let s: []mut u8 = arr;
             };
         )",
-            sema::diagnostic{"Type mismatch in store: cannot assign '[3]u8' to '[]mut u8'",
+            sema::diagnostic{"Cannot assign '[3]u8' to '[]mut u8'",
                              sema::error::TYPE_MISMATCH,
                              std::pair{3UZ, 16UZ}});
     }

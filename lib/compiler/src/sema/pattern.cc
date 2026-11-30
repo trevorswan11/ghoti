@@ -456,7 +456,13 @@ class elaborator {
         out->lo = lo ? *lo : bounds->lo;
         out->hi = hi ? (inclusive ? *hi : *hi - one) : bounds->hi;
         if (out->hi < out->lo) {
-            return make_sema_err("Range pattern is empty; its lower bound exceeds its upper bound",
+            return make_sema_err(!inclusive && hi && *hi == out->lo
+                                     ? fmt::format("Range pattern `{0}..{0}` is empty, since `..` "
+                                                   "stops before its upper bound; write "
+                                                   "`{0}..={0}` to match `{0}`",
+                                                   out->lo.to_string())
+                                     : std::string{"Range pattern is empty; its lower bound "
+                                                   "exceeds its upper bound"},
                                  error::ILLEGAL_MATCH_PATTERN,
                                  location_of(id));
         }

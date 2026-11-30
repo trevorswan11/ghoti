@@ -1127,8 +1127,11 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
                                         is_pointer ? "the address of" : "a reference to"));
     }
 
-    // A value with no place of its own lives only as long as its expression
-    const bool temporary{!target.is<place>() && !target.is<slot_value>() &&
+    // A value with no place of its own lives only as long as its expression, unless a binding
+    // names it
+    const auto named_inst{as_inst(operand_ref)};
+    const bool named{named_inst && is_binding(mod().tag_of(*named_inst))};
+    const bool temporary{!named && !target.is<place>() && !target.is<slot_value>() &&
                          !target.is<global_ref>()};
     if (is_mut && !slot.is_mutable && temporary) {
         return comp_.report(u_,
