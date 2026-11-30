@@ -885,8 +885,7 @@ auto analyzer::fold_binary(const binary_info& info,
         return operand{intern_int(pool, *value, peer)};
     }
 
-    // A typed fold that overflows or shifts too far is an error, as in Zig. Any other fault is
-    // left to the runtime instruction, which checks it, unless there is no runtime to leave it to
+    // Typed overflow/overshift errors, other faults defer to runtime if available
     const auto op{semantics::int_op_of(info.kind, info.wrapping, info.saturating)};
     if (!op) { return stdx::none; }
     const auto domain{domain_of(peer)};
