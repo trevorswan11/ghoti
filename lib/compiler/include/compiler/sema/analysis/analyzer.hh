@@ -108,9 +108,9 @@ class analyzer {
         -> result<gsl::not_null<sema::type*>>;
     [[nodiscard]] auto eval_type(gsl::span<const inst_id> body, const source& src)
         -> result<gsl::not_null<sema::type*>>;
-    // Analyzes the function's parameters and body into its GIR function
     // A `@[naked]` body holds only inline assembly
     [[nodiscard]] auto check_naked_body() -> result<void>;
+    // Analyzes the function's parameters and body into its GIR function
     [[nodiscard]] auto analyze_function() -> result<void>;
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
