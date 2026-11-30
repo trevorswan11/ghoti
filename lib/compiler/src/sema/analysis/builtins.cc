@@ -1000,8 +1000,9 @@ auto analyzer::builtin_c_va(syntax::builtin_t which, gsl::span<const ref> args, 
 
     auto& result_type{which == syntax::builtin_t::C_VA_ARG ? *TRY(resolve_type(args[1], src))
                                                            : builtin(sema::type_kind::VOID_)};
+    // A top-level statement is checked outside any function
     if (which == syntax::builtin_t::C_VA_START &&
-        !fn_->type->get_data().as<sema::types::function>().is_variadic) {
+        (!fn_ || !fn_->type->get_data().as<sema::types::function>().is_variadic)) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,

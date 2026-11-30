@@ -65,4 +65,30 @@ TEST_CASE("An untyped `undefined` passed to a runtime `auto` parameter compiles 
     )") == 3);
 }
 
+TEST_CASE("`@cVaStart` in a top-level statement is reported, not an empty optional (#613)") {
+    CHECK(helpers::raised(R"(
+        let mut storage: [4]mut usize = undefined;
+        @cVaStart(@ptrCast(^mut opaque, ^mut storage));
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("An `undefined` type argument is an error only where it's used, as in Zig (#614)") {
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(comptime T: type, x: i32): i32 { return x; };
+        pub const main = fn(): i32 { return f(undefined, 1); };
+    )") == 1);
+    CHECK(helpers::compile_and_run(R"(
+        const M: type = undefined;
+        const f = fn(comptime T: type, x: i32): i32 { return x; };
+        pub const main = fn(): i32 { return f(M, 2); };
+    )") == 2);
+    CHECK(helpers::raised(R"(
+        const f = fn(comptime T: type, x: i32): i32 { return x + @as(i32, @sizeOf(T)); };
+        pub const main = fn(): i32 { return f(undefined, 1); };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

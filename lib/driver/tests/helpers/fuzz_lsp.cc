@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -11,9 +12,11 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 namespace ghoti::tests::fuzz {
@@ -249,6 +252,34 @@ auto try_remove(const std::filesystem::path& path) -> void {
     std::filesystem::remove(path, ec);
 }
 
+// A framed message's JSON body, which isn't an object when the message isn't whole. A JSON value is
+// copied with `=`, since braces would wrap it in an array
+[[nodiscard]] auto body_of(std::string_view message) -> nlohmann::json {
+    const auto start{message.find("\r\n\r\n")};
+    if (start == std::string_view::npos) { return nullptr; }
+    return nlohmann::json::parse(message.substr(start + 4), nullptr, false);
+}
+
+// Where the whole document text sits in a message, a `didOpen`'s or a full `didChange`'s
+[[nodiscard]] auto text_slot(nlohmann::json& json) -> nlohmann::json* {
+    const auto method{json.value("method", std::string{})};
+    if (!json.contains("params") || !json["params"].is_object()) { return nullptr; }
+    auto& params{json["params"]};
+    if (method == "textDocument/didOpen" && params.contains("textDocument") &&
+        params["textDocument"].is_object()) {
+        auto& document{params["textDocument"]};
+        if (document.contains("text") && document["text"].is_string()) { return &document["text"]; }
+    }
+    if (method == "textDocument/didChange" && params.contains("contentChanges")) {
+        auto& changes{params["contentChanges"]};
+        if (changes.is_array() && changes.size() == 1 && !changes[0].contains("range") &&
+            changes[0].contains("text") && changes[0]["text"].is_string()) {
+            return &changes[0]["text"];
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 auto lsp_script(std::string_view     program,
@@ -256,6 +287,63 @@ auto lsp_script(std::string_view     program,
                 const fragment_pool& pool,
                 std::mt19937_64&     rng) -> std::string {
     return session{std::string{program}, std::string{uri}, pool, rng}.script();
+}
+
+auto split_session(std::string_view script) -> std::vector<std::string> {
+    constexpr std::string_view HEADER{"Content-Length: "};
+    std::vector<std::string>   messages;
+    usize                      at{0};
+    while (at < script.size()) {
+        const auto header{script.find(HEADER, at)};
+        const auto body{script.find("\r\n\r\n", at)};
+        if (header != at || body == std::string_view::npos) { break; }
+        usize      length{0};
+        const auto digits{script.substr(at + HEADER.size(), body - at - HEADER.size())};
+        std::from_chars(digits.data(), digits.data() + digits.size(), length);
+        const auto end{std::min(script.size(), body + 4 + length)};
+        messages.emplace_back(script.substr(at, end - at));
+        at = end;
+    }
+
+    // Whatever doesn't parse as frames stays as one last unit, so nothing is lost
+    if (at < script.size()) { messages.emplace_back(script.substr(at)); }
+    return messages;
+}
+
+auto without_one_change(std::string_view message) -> std::vector<std::string> {
+    auto json = body_of(message);
+    if (!json.is_object() || json.value("method", std::string{}) != "textDocument/didChange" ||
+        !json["params"].is_object()) {
+        return {};
+    }
+    const auto& changes = json["params"]["contentChanges"];
+    if (!changes.is_array() || changes.size() < 2) { return {}; }
+
+    std::vector<std::string> candidates;
+    for (usize drop{0}; drop < changes.size(); ++drop) {
+        auto  fewer = json;
+        auto& kept{fewer["params"]["contentChanges"]};
+        kept.erase(kept.begin() + static_cast<isize>(drop));
+        candidates.emplace_back(frame(fewer));
+    }
+    return candidates;
+}
+
+auto document_text(std::string_view message) -> stdx::option<std::string> {
+    auto json = body_of(message);
+    if (!json.is_object()) { return stdx::none; }
+    const auto* slot{text_slot(json)};
+    if (!slot) { return stdx::none; }
+    return slot->get<std::string>();
+}
+
+auto with_document_text(std::string_view message, std::string_view text) -> std::string {
+    auto json = body_of(message);
+    if (!json.is_object()) { return std::string{message}; }
+    auto* slot{text_slot(json)};
+    if (!slot) { return std::string{message}; }
+    *slot = std::string{text};
+    return frame(json);
 }
 
 auto session_uri(const harness& h, std::string_view name) -> std::string {
