@@ -89,8 +89,7 @@ class compilation {
     [[nodiscard]] auto constants() noexcept -> ip::pool& { return ctx_.pool.intern(); }
     [[nodiscard]] auto gir() noexcept -> gir::module_t& { return gir_; }
     [[nodiscard]] auto ptr_bits() const noexcept -> u32 { return ptr_bits_; }
-    // Whether the innermost declaration being resolved is a module-level initializer, which
-    // may not write a module-level `comptime let mut`
+    // True if resolving a module-level initializer, which cannot mutate `comptime let mut`
     [[nodiscard]] auto in_initializer() const noexcept -> bool {
         return !initializers_.empty() && initializers_.back();
     }
@@ -387,8 +386,7 @@ class compilation {
     }
     // A store makes impure every call in progress that didn't make the allocation
     auto note_store(const comptime_place& p) -> void;
-    // A read of a module-level `comptime let mut`, whose value a later write can change, so no
-    // call in progress may be memoized
+    // Reads a module-level `comptime let mut` (mutable later), preventing call memoization
     auto               note_read(const comptime_place& p) -> void;
     [[nodiscard]] auto next_frame() noexcept -> u32 { return next_frame_++; }
 
