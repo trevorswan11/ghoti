@@ -935,11 +935,19 @@ auto analyzer::builtin_this(const source& src) -> result<operand> {
         default:              return sema::type_kind::STRUCT;
         }
     }()};
-    if (mod().tag_of(*owner) == tag::interface_decl || mod().tag_of(*owner) == tag::impl_decl) {
+    // An impl's members see its target through their impl, but an interface has no one type
+    if (mod().tag_of(*owner) == tag::interface_decl) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            "@This() in an interface or impl names a type only inside a method");
+                            "@This() in an interface names a type only inside a method");
+    }
+    // Only a name lookup probing every candidate reads a parameterized impl's member outside it
+    if (mod().tag_of(*owner) == tag::impl_decl) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "@This() in an impl names its target only where the impl applies");
     }
 
     // A member runs inside a comptime call of its own, but its type was declared outside it

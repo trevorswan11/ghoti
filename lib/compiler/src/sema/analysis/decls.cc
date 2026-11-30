@@ -670,6 +670,7 @@ auto compilation::declare_function(const unit&           u,
         .self_type     = member.self_type,
         .self_modifier = self_modifier,
         .scope         = member.scope,
+        .impl          = member.impl,
         .attributes    = folded,
     }))};
     if (!member.on_use) { request_body(fn); }

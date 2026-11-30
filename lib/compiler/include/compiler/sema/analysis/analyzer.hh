@@ -152,6 +152,8 @@ class analyzer {
     [[nodiscard]] auto collect_returns() -> std::vector<gsl::not_null<sema::type*>>;
     // Binds a comptime parameter of a runtime body, giving an aggregate a slot runtime reads use
     [[nodiscard]] auto bind_comptime_param(inst_id param, ip::index value) -> result<void>;
+    // Binds a `comptime` pack to its known values
+    auto bind_comptime_pack(inst_id param, gsl::span<const ip::index> values) -> void;
     // A module-level declaration's value, emitting its GIR global when it has one
     [[nodiscard]] auto analyze_decl(decl_id decl) -> result<operand>;
     [[nodiscard]] auto decl_value(decl_id decl) -> result<operand>;
@@ -1945,10 +1947,11 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, std::string> testing_refs_;
     stdx::option<inst_id>                              resolving_callee_;
     // What a module-level `const` yields, which may alias a `@[testing]` function
-    stdx::option<inst_id>     aliased_;
-    stdx::option<nominal&>    scope_;
-    stdx::option<sema::type&> self_type_;
-    std::string               symbol_prefix_;
+    stdx::option<inst_id>        aliased_;
+    stdx::option<nominal&>       scope_;
+    stdx::option<sema::type&>    self_type_;
+    stdx::option<impl_instance&> impl_;
+    std::string                  symbol_prefix_;
     // The declared function's body waits for a use, as a parameterized impl's methods do
     bool on_use_{false};
     u32  frame_;

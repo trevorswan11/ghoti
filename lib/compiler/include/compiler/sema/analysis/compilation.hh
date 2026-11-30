@@ -227,6 +227,8 @@ class compilation {
     auto register_impl(const unit& u, decl_id decl) -> void;
     // Analyzes a plain impl's members, which are roots as every non-generic declaration is
     auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
+    // A plain impl applied to its one target
+    [[nodiscard]] auto plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>>;
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
@@ -271,6 +273,9 @@ class compilation {
 
     // A member declaration of `n`, analyzed per instance when a comptime call created `n`
     [[nodiscard]] auto analyze_member(nominal& n, decl_id decl, const source& use)
+        -> result<operand>;
+    // An impl member declaration, analyzed once per target
+    [[nodiscard]] auto analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
         -> result<operand>;
     // What a function declared in `n`'s namespace sees of it
     [[nodiscard]] auto member_context_of(nominal& n) -> member_context;
@@ -471,9 +476,6 @@ class compilation {
     [[nodiscard]] auto impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>>;
     [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
         -> std::string;
-    // An impl member declaration, analyzed once per target
-    [[nodiscard]] auto analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
-        -> result<operand>;
     // Binds an impl's parameters and target in the analyzer of one of its members
     auto enter_impl(impl_instance& applied, analyzer& a) -> void;
     // What an impl's member functions see of their target

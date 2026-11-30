@@ -27,6 +27,8 @@ enum class decl_status : u8 {
     FAILED,
 };
 
+struct impl_instance;
+
 struct decl_state {
     decl_status           status{decl_status::UNRESOLVED};
     stdx::option<operand> value{};
@@ -42,6 +44,8 @@ struct param_binding {
     bool has_slot;
     // A pack's GIR parameters, one per value it holds
     stdx::option<usize> pack_size{};
+    // A `comptime` pack's values, which take no GIR parameters
+    std::vector<ip::index> pack_values{};
 };
 
 // A closure's environment, and the field each capture slot reads
@@ -90,6 +94,8 @@ struct instance {
     stdx::option<ast::type_modifier::modifier> self_modifier{};
     // The type whose namespace declares the function
     stdx::option<nominal&> scope{};
+    // The applied impl declaring a method, whose sibling members its body reads
+    stdx::option<impl_instance&> impl{};
     // Its folded attributes, once known
     stdx::option<sema::resolved_attributes> attributes{};
     // A closure's body takes its environment first
@@ -130,14 +136,15 @@ struct attribute_site {
 
 // A function declaration with comptime, `auto` or `type` parameters
 struct generic_fn {
-    gsl::not_null<const unit*> owner;
-    decl_id                    decl;
-    inst_id                    func;
-    std::string                name;
-    bool                       weak{false};
-    std::vector<ip::index>     captures{};
-    stdx::option<sema::type&>  self_type{};
-    stdx::option<nominal&>     scope{};
+    gsl::not_null<const unit*>   owner;
+    decl_id                      decl;
+    inst_id                      func;
+    std::string                  name;
+    bool                         weak{false};
+    std::vector<ip::index>       captures{};
+    stdx::option<sema::type&>    self_type{};
+    stdx::option<nominal&>       scope{};
+    stdx::option<impl_instance&> impl{};
     // The ctor instance declaring it, which its instances' symbols end with
     stdx::option<sema::type&> enclosing{};
     // A local generic's captures, which every instance takes first
@@ -165,6 +172,8 @@ struct member_context {
     // The prefix a ctor instance's members are named under: `Box__u8`
     std::string_view       symbol_prefix{};
     stdx::option<nominal&> scope{};
+    // The impl applied whose members a body reads, as a method reads a sibling `const`
+    stdx::option<impl_instance&> impl{};
     // The whole symbol, for a function no declaration names: an interface's default method
     std::string_view symbol{};
     // A body analyzed only once something uses it, like a parameterized impl's methods
