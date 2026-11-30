@@ -240,6 +240,24 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
+    // Two exports giving the linker one name would define it twice
+    if (d.has(decl_flags::EXPORT)) {
+        const std::string linked{d.link_name.len != 0 ? std::string{u.uir->string(d.link_name)}
+                                                      : symbol};
+        const auto [at, first]{exported_names_.try_emplace(linked, u.index, decl)};
+        if (!first && at->second != std::pair{u.index, decl}) {
+            const auto& owner{*units_[at->second.first]};
+            const auto  node{owner.uir->decl_at(at->second.second).node};
+            return report(u,
+                          src,
+                          sema::error::DUPLICATE_SYMBOL,
+                          fmt::format("The symbol '{}' is already exported", linked),
+                          node ? stdx::option<diagnostic_note>{located_note(
+                                     owner, source{*node}, "the first export is here")}
+                               : stdx::none);
+        }
+    }
+
     // Only a name an outside contract fixes can meet another declaration's
     const auto [it, fresh]{symbols_.try_emplace(symbol, u.index, decl)};
     if (!fresh && it->second != std::pair{u.index, decl}) {

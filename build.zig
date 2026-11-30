@@ -591,6 +591,7 @@ fn addArtifacts(
             },
         });
         compiler_tests.root_module.linkLibrary(libcompiler);
+        compiler_tests.stack_size = 64 * 1024 * 1024;
 
         // Real C on the other side of the C ABI interop tests, installed where the tests find it
         const cabi_fixture = b.addObject(.{

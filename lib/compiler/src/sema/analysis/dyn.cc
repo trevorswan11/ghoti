@@ -131,7 +131,16 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
     for (const auto& method : interface_methods(*iface)) {
         const auto member{TRY(impl_member(applied, method.name, at_impl))};
         const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
-        ASSERT(fn, "conformance checks an impl gives each interface method a function");
+        // A `dyn` may be built before anything checked the impl, so a gap is reported here too
+        if (!fn) {
+            return report(impl_unit,
+                          at_impl,
+                          sema::error::MISSING_IMPL_METHOD,
+                          fmt::format("`{}` does not implement `{}`: missing method `{}`",
+                                      ctx_.type_display_name(*applied.target),
+                                      ctx_.type_display_name(*applied.interface),
+                                      method.name));
+        }
 
         request_body(*fn->fn);
         vtable.slots.emplace_back(fn->fn->symbol);

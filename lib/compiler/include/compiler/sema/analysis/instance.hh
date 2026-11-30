@@ -122,6 +122,8 @@ struct instance {
     bool is_test{false};
     // Where a generic's instance was first called, which its errors point back to
     stdx::option<instance_use> made_at{};
+    // How many instances made one another on the way to this one
+    usize made_depth{0};
 };
 
 // One `@[...]` entry with the operands of its arguments

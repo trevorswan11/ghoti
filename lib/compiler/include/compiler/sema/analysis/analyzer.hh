@@ -433,8 +433,8 @@ class analyzer {
     [[nodiscard]] auto comptime_closure(inst_id inst) -> result<operand>;
     // A closure of a runtime body, its environment built here
     [[nodiscard]] auto local_closure(inst_id inst) -> result<operand>;
-    // Records the call that first made a generic's instance, which its errors point back to
-    auto note_made_at(instance& made, const source& src) -> void;
+    // Tracks a generic instance's first call site for errors and enforces recursion limits
+    [[nodiscard]] auto note_made_at(instance& made, const source& src) -> result<void>;
     // A closure's value: its environment, built here or known at compile time
     [[nodiscard]] auto closure_value(inst_id inst) -> result<operand>;
     // The value a capture slot the body reads elsewhere holds in `captures`

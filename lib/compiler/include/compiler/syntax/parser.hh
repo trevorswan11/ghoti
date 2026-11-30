@@ -230,6 +230,16 @@ class parser {
         return current_token_;
     }
     [[nodiscard]] auto get_peek_token() const noexcept -> const token_t& { return peek_token_; }
+
+    // Args failing both expr and type parses report here rather than reparsing each level
+    [[nodiscard]] auto failed_argument(const token_t& start) const -> stdx::option<diagnostic> {
+        const auto found{failed_arguments_.find(start.slice.data())};
+        if (found == failed_arguments_.end()) { return stdx::none; }
+        return found->second;
+    }
+    auto note_failed_argument(const token_t& start, const diagnostic& error) -> void {
+        failed_arguments_.insert_or_assign(start.slice.data(), error);
+    }
     [[nodiscard]] auto in_pattern() const noexcept -> bool { return in_pattern_; }
     [[nodiscard]] auto in_function_body() const noexcept -> bool { return block_depth_ > 0; }
     // A name for a value a destructuring takes apart, which no source can spell
@@ -546,6 +556,9 @@ class parser {
     // expression
     usize          delimiter_depth_{0};
     stdx::opt_size type_expression_depth_;
+
+    // By where each starts in the source
+    ankerl::unordered_dense::map<const char*, diagnostic> failed_arguments_;
 };
 
 } // namespace ghoti::syntax

@@ -638,6 +638,8 @@ class compilation {
         bool_starts_;
     // Each GIR symbol a declaration claimed, with the unit and declaration that claimed it
     ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> symbols_;
+    // Each name an `export("...")` gives the linker, with the declaration that gave it
+    ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> exported_names_;
     stdx::option<scoped_names>                                         declared_names_;
     ankerl::unordered_dense::map<u64, u32>                             scope_numbers_;
     // The declarations whose symbols are being chosen, innermost last
@@ -653,6 +655,8 @@ class compilation {
     std::vector<gsl::not_null<const instance*>>                    bodies_;
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
+    // How many aggregates' fields are resolving inside one another
+    usize fields_depth_{0};
 };
 
 } // namespace ghoti::sema::analysis

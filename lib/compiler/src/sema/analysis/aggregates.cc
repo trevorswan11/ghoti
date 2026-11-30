@@ -8,6 +8,7 @@
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/hash.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -47,6 +48,8 @@ namespace {
 // Keeps nominal keys apart from the keys of types that carry a real symbol table index
 constexpr u64   NOMINAL_MARKER{0x7569725f6e6f6d69};
 constexpr usize NOMINAL_TABLE_BASE{usize{1} << 48};
+// Nested by-value aggregates each recurse on the native stack, so keep this well below it
+constexpr usize MAX_FIELDS_DEPTH{64};
 
 // The items with each `@cfg` group's selected arm spliced in where AstGen put them
 template <typename Item, typename Group>
@@ -221,6 +224,19 @@ auto compilation::require_fields(const unit& u, const source& use, sema::type& t
                       fmt::format("'{}' is used during its own resolution", n->name));
     case nominal_state::DECLARED: break;
     }
+
+    // Self-nesting type ctors (e.g. `W(W(T))`) grow each level, evading the cycle check
+    if (fields_depth_ >= MAX_FIELDS_DEPTH) {
+        return report(u,
+                      use,
+                      sema::error::CYCLIC_DEPENDENCY,
+                      fmt::format("'{}' nests more than {} types deep, each holding the next by "
+                                  "value",
+                                  n->name,
+                                  MAX_FIELDS_DEPTH));
+    }
+    ++fields_depth_;
+    const auto leave{gsl::finally([this] { --fields_depth_; })};
 
     n->state = nominal_state::FIELDS_RESOLVING;
     analyzer a{*this, *n->owner};

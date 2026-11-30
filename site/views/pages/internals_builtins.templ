@@ -227,7 +227,7 @@ pub const AtomicRmwOp = enum {
 	<p>Explicit alignment is an attribute, not a builtin: write <code>{ "@[align(N)]" }</code> before a field or declaration (<code>{ "@[align(16)] data: [4]f32" }</code>). See the attributes section of the <a href="/doc/syntax/declarations">declarations</a> page.</p>
 	<h3>{ "@setEvalRecursionLimit" }</h3>
 	<pre><code class="language-ghoti">{ `@setEvalRecursionLimit(limit: usize): void` }</code></pre>
-	<p>Sets the maximum recursion depth limit for compile-time expression evaluation.</p>
+	<p>Sets the maximum recursion depth limit for compile-time expression evaluation. The default is 256, and a limit above 1000 is held at 1000, since each compile-time call nests on the compiler's own stack. The same limit bounds a chain of generic instances each made by the one before, as <code>f(n)</code> calling <code>f(n + 1)</code>.</p>
 	<h3>{ "@export" }</h3>
 	<pre><code class="language-ghoti">{ `@export(function: auto, options: builtin.ExportOptions): void` }</code></pre>
 	<p>Defines <code>function</code>, a function declared with <code>const</code>, under the symbol <code>options.name</code>. <code>options.linkage</code> is <code>.strong</code> (the default) or <code>.weak</code>, which lets another definition of the symbol replace this one at link time, and <code>options.visibility</code> is <code>.default</code>, <code>.hidden</code>, or <code>.protected</code> (ELF only), as for the <code>{ `@[visibility(...)]` }</code> attribute.</p>

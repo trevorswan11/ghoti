@@ -199,6 +199,14 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         const auto value{stored ? as_runtime(*stored, arrival.src) : stdx::err{stored.error()}};
         if (value) { builder_.emit_store(slot, *value); }
         builder_.set_splice(false);
+
+        // Branching conversions shift the arm's merge jump to the check
+        auto& started{*gir_fn_->get_segment(arrival.seg)};
+        if (auto& ended{*builder_.get_segment()}; &ended != &started && started.has_terminator()) {
+            auto& from{started.get_instructions()};
+            ended.get_instructions().emplace_back(from.back());
+            from.pop_back();
+        }
         if (!value) {
             switch_to(merge);
             return stdx::err{value.error()};
