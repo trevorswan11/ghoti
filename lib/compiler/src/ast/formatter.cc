@@ -1267,8 +1267,7 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    // A lone argument that breaks on lines of its own, or an aggregate literal that would, hugs
-    // the parentheses, so a second pass finds nothing left to change
+    // Multi-line lone args or aggregate literals hug parentheses so pass two is a no-op
     const bool lone_aggregate{lead == 0 && node.arguments.size() == 1 && !node.args_force_break &&
                               node.arguments.front()
                                   .as_opt<expr_handle>()
