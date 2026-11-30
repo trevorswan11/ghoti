@@ -5,7 +5,7 @@ templ SyntaxFunctionsPage() {
 	<ul>
 		<li>Functions are defined using the standard declaration syntax</li>
 		<li>Function types can be aliased with a <code>const</code> declaration, e.g. <code>const Callback = fn(status: i32): void;</code></li>
-		<li>Function parameters are immutable by default</li>
+		<li>A by-value parameter is a local copy the function may reassign or write fields of, which the caller never sees</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
@@ -20,7 +20,7 @@ templ SyntaxFunctionsPage() {
 		<li>
 			Without any type modifiers, parameters are passed by value
 			<ul>
-				<li>All parameters are implicitly constant values</li>
+				<li>A parameter is a mutable local initialized with the argument, so <code>a = 5</code>, <code>a += 1</code>, <code>s.x = 5</code> and <code>^mut a</code> all work on the copy; a <code>let</code> local and a loop capture stay immutable</li>
 			</ul>
 		</li>
 		<li>
@@ -120,6 +120,7 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 			<ul>
 				<li>A closure implicitly captures referenced values by mutable reference if the value is used in mutable contexts</li>
 				<li>Non-value objects that can be trivially copied and are not mutated in the closure are copied</li>
+				<li>The copy is taken where the closure is made, so a closure that only reads a variable keeps that value even after the enclosing function reassigns it, while one that writes the variable sees every later change: <code>{ "let get = fn(): i32 { return n; };" }</code> made before <code>n = 5;</code> still returns the old <code>n</code>. Mark the closure <code>move fn</code> to copy deliberately, or write the variable inside it to share it</li>
 			</ul>
 		</li>
 		<li>
@@ -204,7 +205,7 @@ const count = fn(xs: []auto, keep: impl Fn(x: auto): bool): usize { ... };` }
 				<li>A closure can expand or iterate a slice of either pack, like <code>{ "rest[1..]..." }</code> or <code>{ "unroll for (rest[1..])" }</code></li>
 			</ul>
 		</li>
-		<li>Inside a generic function, <code>{ "@fnCtx()" }</code> names the generic itself, so each recursive call instantiates for its own arguments</li>
+		<li>Inside a generic function, the generic's own name names the generic itself, so each recursive call instantiates for its own arguments</li>
 		<li>A generic method can also be called as <code>{ "Type.method(obj, args...)" }</code>, or through a value of it, with <code>obj</code> as the receiver</li>
 	</ul>
 	<pre>
@@ -224,7 +225,7 @@ let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(
 	<ul>
 		<li>Builtin functions are prefixed with the <code>{ "@" }</code> symbol and are always camelCase</li>
 		<li>Builtin functions can run at compile time or runtime depending on the context, and will attempt to lower to the most efficient instructions when possible</li>
-		<li>Anonymous functions or closures can use the <code>{ "@fnCtx()" }</code> builtin to obtain a handle to the enclosing function for self-recursion.</li>
+		<li>Every function, closure and local generic calls itself by its own name: bind an anonymous function literal to a <code>const</code> or <code>let</code> to let it recurse</li>
 	</ul>
 	<h2>Calling</h2>
 	<ul>
