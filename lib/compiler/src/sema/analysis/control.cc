@@ -603,8 +603,7 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
     }};
     const bool generic{comp_.closure_generic(type_of(value)).has_value()};
 
-    // A literal of this function that borrows its frame can't leave it, however the returned
-    // value carries it: as itself, through a `let`, erased into `fn(...)`, or in a field or element
+    // Frame-borrowing literals cannot escape via returns, `let`s, `fn(...)`, or aggregates
     for (const auto literal : closures_reached(written)) {
         const auto made{values_.find(literal)};
         if (made == values_.end()) { continue; }
