@@ -318,8 +318,7 @@ auto with_type(std::string_view text, std::string_view type) -> std::string {
     return out;
 }
 
-// Scalars carried through vectors, arrays, closures, unions, loops and `match`, so folding those
-// paths must agree with running them
+// Scalars carried through vectors, arrays, closures, unions, loops and `match`
 auto composite_routes() -> std::vector<diff::expr_template> {
     std::vector<diff::expr_template> templates;
     const auto                       add{
