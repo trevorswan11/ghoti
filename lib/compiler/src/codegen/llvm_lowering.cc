@@ -104,7 +104,7 @@ auto apply_visibility(llvm::GlobalValue& value, stdx::option<ast::symbol_visibil
     if (const auto v{data.as_opt<u64>()}) { return static_cast<i128>(*v); }
     if (const auto v{data.as_opt<i128>()}) { return *v; }
     if (const auto v{data.as_opt<u128>()}) { return static_cast<i128>(*v); }
-    if (const auto e{data.as_opt<ip::enum_value>()}) { return static_cast<i128>(e->value); }
+    if (const auto e{data.as_opt<ip::enum_value>()}) { return e->value.to_i128(); }
     return stdx::none;
 }
 
@@ -1065,7 +1065,8 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
     if (const auto f{data.as_opt<f128>()}) { return float_constant(*f, ty); }
     if (const auto b{data.as_opt<bool>()}) { return llvm::ConstantInt::getBool(context_, *b); }
     if (const auto e{data.as_opt<ip::enum_value>()}) {
-        return llvm::ConstantInt::get(ty, static_cast<u64>(e->value), true);
+        const auto width{ty->getIntegerBitWidth()};
+        return llvm::ConstantInt::get(context_, llvm::APInt(width, e->value.to_words(width)));
     }
     if (const auto s{data.as_opt<std::string>()}) {
         if (auto* callable{const_callable(*s, sema_ty, ty)}) { return callable; }

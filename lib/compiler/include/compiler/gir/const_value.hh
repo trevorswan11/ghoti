@@ -53,7 +53,7 @@ struct const_struct {
 
 struct const_enum {
     std::string        name;
-    i64                value{0};
+    big_int            value{};
     [[nodiscard]] auto operator==(const const_enum&) const noexcept -> bool = default;
 };
 
@@ -180,7 +180,7 @@ class const_value {
         if (is<u64>()) { return static_cast<i128>(as<u64>()); }
         if (is<i128>()) { return as<i128>(); }
         if (is<u128>()) { return static_cast<i128>(as<u128>()); }
-        if (is<const_enum>()) { return as<const_enum>().value; }
+        if (is<const_enum>()) { return as<const_enum>().value.to_i128(); }
         return stdx::none;
     }
 
@@ -223,7 +223,7 @@ class const_value {
             if (const auto val{as<i128>()}; val >= 0) { return static_cast<u128>(val); }
         }
         if (const auto en{as_opt<const_enum>()}) {
-            if (en->value >= 0) { return static_cast<u128>(en->value); }
+            if (!en->value.is_negative()) { return en->value.to_u128(); }
         }
         return stdx::none;
     }

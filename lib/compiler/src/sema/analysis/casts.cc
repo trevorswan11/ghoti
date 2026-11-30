@@ -828,7 +828,8 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
     if (const auto e{data.as_opt<ip::enum_value>()}) {
         const auto backing{comp_.ctx().backing_int_type(type, comp_.ptr_bits())};
         const auto bits{backing ? domain_of(*backing).bits : 64};
-        const auto low{static_cast<u128>(static_cast<i128>(e->value))};
+        const auto words{e->value.to_words(128)};
+        const auto low{(u128{words[1]} << 64) | u128{words[0]}};
         return bits >= 128 ? low : low & ((u128{1} << bits) - 1);
     }
     if (data.is<ip::void_value>()) { return u128{0}; }
@@ -1066,9 +1067,7 @@ auto analyzer::fold_cast(builtin_t         which,
 
         const auto n{comp_.nominal_of(target)};
         ASSERT(n && exact, "Sema declares every enum it reaches, and the operand is an integer");
-        const auto  small{exact->to_i128()};
-        const bool  variant{small &&
-                            std::ranges::contains(n->enum_values, static_cast<i64>(*small))};
+        const bool  variant{std::ranges::contains(n->enum_values, *exact)};
         const auto& en{target.get_data().as<sema::types::enum_t>()};
         if (!variant && !en.non_exhaustive) {
             return comp_.report(
@@ -1078,7 +1077,7 @@ auto analyzer::fold_cast(builtin_t         which,
                 fmt::format("{} is not a value of enum '{}'", exact->to_string(), display(target)));
         }
 
-        return pool.intern(static_cast<i64>(*small), target);
+        return intern_int(pool, *exact, target);
     }
     case builtin_t::BIT_CAST: {
         // An array or vector reinterprets its elements' bits end to end, a packed type its fields'
@@ -1581,8 +1580,7 @@ auto analyzer::enum_cast_guard(const operand&    cast,
     // A value known at compile time to land on a variant needs no check
     if (const auto known{speculated_value(operand_ref, src)}) {
         const auto exact{int_of(comp_.constants().value_at(*known))};
-        const auto small{exact ? exact->to_i128() : stdx::none};
-        if (small && std::ranges::contains(n->enum_values, static_cast<i64>(*small))) { return {}; }
+        if (exact && std::ranges::contains(n->enum_values, *exact)) { return {}; }
     }
 
     // Valid when the raw value is any variant's, compared in the enum's own integer type
@@ -1592,8 +1590,8 @@ auto analyzer::enum_cast_guard(const operand&    cast,
     const gir::value         raw{builder_.emit_cast(instruction_kind::BIT_CAST, *value, underlying),
                                  underlying};
     stdx::option<gir::value> ok;
-    for (const auto variant : n->enum_values) {
-        const auto rhs{constant(pool.intern(static_cast<u64>(variant), underlying), underlying)};
+    for (const auto& variant : n->enum_values) {
+        const auto       rhs{constant(intern_int(pool, variant, underlying), underlying)};
         const gir::value eq{builder_.emit_binary(instruction_kind::EQ, raw, rhs, bool_type),
                             bool_type};
         ok.emplace(ok ? gir::value{builder_.emit_binary(instruction_kind::OR, *ok, eq, bool_type),

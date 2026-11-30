@@ -661,6 +661,9 @@ class analyzer {
     [[nodiscard]] auto pointer_place(const operand& ptr, const source& src) -> result<place>;
     [[nodiscard]] auto field_index(sema::type& type, std::string_view name, const source& src)
         -> result<usize>;
+    // Whether a struct's field only exists at compile time, like a `comptime_int` or a `type`
+    [[nodiscard]] static auto comptime_only_field(const sema::type& type, std::string_view name)
+        -> bool;
     // A field's type as a place reaches it, with an array's elements mutable through a mutable one
     [[nodiscard]] auto mutable_view(sema::type& field, bool through_mutable) -> sema::type&;
     // An array field's type with immutable elements

@@ -179,15 +179,13 @@ TEST_CASE("`@typeInfo` of a function whose body isn't analyzed yet folds its att
     )") == 2);
 }
 
-TEST_CASE("Reflection reports enum values it can't name or hold") {
+TEST_CASE("Reflection reports enum values it can't name") {
     CHECK(helpers::raised(R"(
         const E = enum : u8 { a, b, _ };
         const t = fn(): usize { const e: E = @fromBackingInt(9); return @tagName(e).len; };
         const v = t();
     )",
                           sema::error::COMPTIME_EVALUATION_FAILED));
-    CHECK(helpers::raised("const E = enum : u128 { a = 1 << 100 }; const e: E = .a;",
-                          sema::error::LITERAL_OUT_OF_RANGE));
 }
 
 TEST_CASE("A known struct's function field is called at compile time") {

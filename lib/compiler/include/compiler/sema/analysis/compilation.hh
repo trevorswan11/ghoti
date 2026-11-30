@@ -383,7 +383,7 @@ class compilation {
     // An enum with no declaration in any AST, its variants given here
     auto synthesize_enum(nominal&                                    n,
                          gsl::span<const std::string>                names,
-                         std::vector<i64>                            values,
+                         std::vector<big_int>                        values,
                          sema::type&                                 underlying,
                          bool                                        non_exhaustive,
                          gsl::span<const gsl::not_null<sema::type*>> merged_from) -> void;

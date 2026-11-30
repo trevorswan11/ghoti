@@ -36,27 +36,6 @@ namespace {
     return ut && !ut->is_untagged;
 }
 
-// Whether a value of the type holds a `type`, so it exists only at compile time
-[[nodiscard]] auto holds_type(const sema::type& type, u32 depth = 0) -> bool {
-    if (depth > 8) { return false; }
-    if (type.get_kind() == sema::type_kind::TYPE) { return true; }
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
-        return holds_type(arr->underlying, depth + 1);
-    }
-
-    if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
-        return holds_type(s->underlying, depth + 1);
-    }
-
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
-        return std::ranges::any_of(st->fields, [&](stdx::option<sema::type&> field) {
-            return field && holds_type(*field, depth + 1);
-        });
-    }
-
-    return false;
-}
-
 } // namespace
 
 auto analyzer::spill(const gir::value& v, sema::type& type, bool to_entry) -> place {
@@ -323,6 +302,14 @@ auto analyzer::field_index(sema::type& type, std::string_view name, const source
                                     name));
 }
 
+auto analyzer::comptime_only_field(const sema::type& type, std::string_view name) -> bool {
+    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    const auto at{st ? index_of(st->field_names, name) : stdx::none};
+    const auto field{at ? st->fields[*at] : stdx::none};
+    return field &&
+           (sema::is_comptime_numeric(field->get_kind()) || sema::holds_type_values(*field));
+}
+
 auto analyzer::mutable_view(sema::type& field, bool through_mutable) -> sema::type& {
     // An array field reached through a mutable place has mutable elements
     const auto array{field.get_data().as_opt<sema::types::array>()};
@@ -501,7 +488,9 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
         }
     }
 
-    if (const auto g{object.as_opt<global_const>()}; g && is_comptime()) {
+    // A field that only exists at compile time has no storage to read
+    if (const auto g{object.as_opt<global_const>()};
+        g && (is_comptime() || comptime_only_field(*g->type, name))) {
         return comptime_field(g->value, name, src);
     }
 
@@ -605,7 +594,8 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
         return comptime_field(*known, name, src);
     }
 
-    if (const auto g{object.as_opt<global_const>()}; g && is_comptime() && !assigned) {
+    if (const auto g{object.as_opt<global_const>()};
+        g && !assigned && (is_comptime() || comptime_only_field(*g->type, name))) {
         return comptime_field(g->value, name, src);
     }
 
@@ -866,7 +856,9 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     // A global's address is indexed where the global is stored, unless its value is known too
     const auto address{known_data ? known_data->data.as_opt<ip::address_value>() : stdx::none};
     const bool storage{address && address->pointee.empty()};
-    if (index && ((!text && !storage) || is_comptime())) {
+    // Elements that only exist at compile time, like `comptime_int` fields, have no storage
+    const bool comptime_only{sema::holds_type_values(type_of(object))};
+    if (index && ((!text && !storage) || is_comptime() || comptime_only)) {
         if (const auto at{comptime_value(TRY(resolve_value(d.bin.rhs, src)))}) {
             return comptime_elem(*index, *at, src);
         }
@@ -911,7 +903,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     }
 
     // An element of a known value read at compile time is that element
-    if (is_comptime() || holds_type(type_of(object))) {
+    if (is_comptime() || sema::holds_type_values(type_of(object))) {
         const auto global{object.as_opt<global_const>()};
         const auto known{global ? stdx::option<ip::index>{global->value}
                                 : comptime_value(held_address(object))};

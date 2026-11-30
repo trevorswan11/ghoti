@@ -16,6 +16,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -37,7 +38,7 @@ struct nominal {
     // Created inside a comptime call, whose instance its members would need
     bool in_call{false};
     // An enum's value for each variant, in declaration order
-    std::vector<i64> enum_values{};
+    std::vector<big_int> enum_values{};
     // The comptime values its `capture`s read
     std::vector<ip::index> captures{};
     // The call instance's symbol, which its members are named under

@@ -682,27 +682,38 @@ auto type_pool::strip_modifiers(const type& old_type, types::mutability_modifier
     return new_type;
 }
 
-auto holds_type_values(const type& t) noexcept -> bool {
+namespace {
+
+// A self-referential type, like a struct holding a slice of itself, stops at the depth limit
+auto holds_type_values_at(const type& t, u32 depth) noexcept -> bool {
+    constexpr u32 DEPTH_LIMIT{8};
+    if (depth > DEPTH_LIMIT) { return false; }
     // An enum literal has no runtime form either, until it becomes an enum
     if (t.get_kind() == type_kind::ENUM_LITERAL) { return true; }
     const auto& data{t.get_data()};
     // A not-yet-folded `[N]T` or type-constructor call shares the `type` kind without being one
     if (const auto deferred{data.as_opt<types::deferred_array>()}) {
-        return holds_type_values(deferred->underlying);
+        return holds_type_values_at(deferred->underlying, depth + 1);
     }
     if (t.get_kind() == type_kind::TYPE) { return !data.is<types::deferred_call>(); }
-    if (const auto arr{data.as_opt<types::array>()}) { return holds_type_values(arr->underlying); }
-    if (const auto slice{data.as_opt<types::slice>()}) {
-        return holds_type_values(slice->underlying);
-    }
-    const auto any_field{[](gsl::span<stdx::option<type&>> fields) {
-        return std::ranges::any_of(fields,
-                                   [](stdx::option<type&> f) { return holds_type_values(*f); });
+
+    // An element or field of untyped number has no runtime form
+    const auto member{[&](const type& m) {
+        return is_comptime_numeric(m.get_kind()) || holds_type_values_at(m, depth + 1);
+    }};
+    if (const auto arr{data.as_opt<types::array>()}) { return member(arr->underlying); }
+    if (const auto slice{data.as_opt<types::slice>()}) { return member(slice->underlying); }
+    const auto any_field{[&](gsl::span<stdx::option<type&>> fields) {
+        return std::ranges::any_of(fields, [&](stdx::option<type&> f) { return f && member(*f); });
     }};
     if (const auto st{data.as_opt<types::struct_t>()}) { return any_field(st->fields); }
     if (const auto ut{data.as_opt<types::union_t>()}) { return any_field(ut->fields); }
     return false;
 }
+
+} // namespace
+
+auto holds_type_values(const type& t) noexcept -> bool { return holds_type_values_at(t, 0); }
 
 auto is_comptime_aggregate(const type& t) noexcept -> bool {
     if (t.get_kind() == type_kind::TYPE && !t.get_data().is<types::deferred_array>()) {

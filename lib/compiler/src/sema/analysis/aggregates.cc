@@ -574,18 +574,8 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
                                 messages::value_out_of_range(ctx, next, underlying));
         }
 
-        const auto small{next.to_i128()};
-        if (!small || *small > std::numeric_limits<i64>::max() ||
-            *small < std::numeric_limits<i64>::min()) {
-            return comp_.report(
-                u_,
-                src,
-                sema::error::LITERAL_OUT_OF_RANGE,
-                fmt::format("An enum value must fit in 64 bits; {} doesn't", next.to_string()));
-        }
-
         // Each variant names a value of its own
-        if (std::ranges::contains(n.enum_values, static_cast<i64>(*small))) {
+        if (std::ranges::contains(n.enum_values, next)) {
             return comp_.report(
                 u_,
                 src,
@@ -593,7 +583,7 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
                 fmt::format("Two enum variants share the value {}", next.to_string()));
         }
 
-        n.enum_values.emplace_back(static_cast<i64>(*small));
+        n.enum_values.emplace_back(next);
         next = next + big_int{i128{1}};
     }
 
@@ -624,7 +614,7 @@ auto analyzer::enum_constant(sema::type& enum_type, std::string_view name, const
     for (usize i{0}; i < en.variant_names.size(); ++i) {
         if (en.variant_names[i] != name) { continue; }
         ASSERT(n, "Sema declares every nominal type it reaches");
-        return comp_.constants().intern(n->enum_values[i], enum_type);
+        return intern_int(comp_.constants(), n->enum_values[i], enum_type);
     }
 
     return comp_.report(u_,
@@ -639,9 +629,8 @@ auto analyzer::variant_name(ip::index value) -> stdx::option<std::string_view> {
     const auto& v{comp_.constants().value_at(value)};
     const auto  number{int_of(v)};
     const auto  n{v.type ? comp_.nominal_of(*v.type) : stdx::none};
-    const auto  small{number ? number->to_i128() : stdx::none};
-    if (!n || !small || v.type->get_kind() != sema::type_kind::ENUM) { return stdx::none; }
-    const auto at{std::ranges::find(n->enum_values, static_cast<i64>(*small))};
+    if (!n || !number || v.type->get_kind() != sema::type_kind::ENUM) { return stdx::none; }
+    const auto at{std::ranges::find(n->enum_values, *number)};
     if (at == n->enum_values.end()) { return stdx::none; }
     const auto& names{v.type->get_data().as<sema::types::enum_t>().variant_names};
     return names[static_cast<usize>(at - n->enum_values.begin())];
