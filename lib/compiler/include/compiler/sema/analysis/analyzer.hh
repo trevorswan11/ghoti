@@ -1410,8 +1410,7 @@ class analyzer {
     auto note_declared_name(ast::node_id name, sema::type& type) -> void;
     // A reference to a `@[testing]` function, which only a test or another one may call directly
     [[nodiscard]] auto testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string>;
-    // The name `decl` restricts its uses under, when it is a `@[testing]` function or an alias of
-    // one
+    // What `decl` restricts its uses under, when it's a `@[testing]` function or an alias of one
     [[nodiscard]] auto testing_use_name(const unit& owner, decl_id decl, const operand& value)
         -> stdx::option<std::string>;
     [[nodiscard]] auto check_testing_use(std::string_view name, bool called, const source& src)
