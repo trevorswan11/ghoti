@@ -393,7 +393,13 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                "Range pattern is empty; its lower bound exceeds its upper bound");
+                                !inclusive && hi && out->hi + big_int{i128{1}} == out->lo
+                                    ? fmt::format("Range pattern `{0}..{0}` is empty, since `..` "
+                                                  "stops before its upper bound; write `{0}..={0}` "
+                                                  "to match `{0}`",
+                                                  out->lo.to_string())
+                                    : std::string{"Range pattern is empty; its lower bound exceeds "
+                                                  "its upper bound"});
         }
 
         return out;

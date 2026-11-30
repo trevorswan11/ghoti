@@ -95,6 +95,8 @@ struct int_suffix {
 
     const char head{suffix.front()};
     const auto rest{stdx::string::substr(suffix, 1)};
+    // `u0` is a type, whose one value is `0`
+    if (head == 'u' && rest == "0") { return int_suffix{.width = u16{0}, .is_signed = false}; }
     if ((head == 'u' || head == 'i') && all_digits(rest) && rest.front() != '0') {
         const auto width{parse_width(rest)};
         if (width == 0) {
@@ -303,6 +305,24 @@ auto float_literal_expr::parse(syntax::parser& parser)
             }
         }();
         mantissa = stdx::string::substr(slice, 0, pos);
+    }
+
+    // A `.` is always followed by a digit, so `1.e5` is written `1.0e5`, as `1.` is `1.0`
+    if (const auto dot{mantissa.find('.')};
+        dot != std::string_view::npos &&
+        (dot + 1 >= mantissa.size() || !std::isxdigit(static_cast<u8>(mantissa[dot + 1])) ||
+         (!hex && !std::isdigit(static_cast<u8>(mantissa[dot + 1]))))) {
+        return make_syntax_err("A '.' in a number needs a digit after it, as in `1.0e5`",
+                               syntax::error::INVALID_NUMBER_LITERAL,
+                               start_token);
+    }
+
+    // An integer suffix can't follow a float, which keeps its own `f<width>` suffix
+    if (!hex && mantissa.find_first_of("uUiIzZ") != std::string_view::npos) {
+        return make_syntax_err("A float literal can't take an integer suffix; use a float suffix "
+                               "like `f32`, or write an integer",
+                               syntax::error::INVALID_NUMBER_LITERAL,
+                               start_token);
     }
 
     const auto parsed{f128::parse(without_separators(mantissa))};

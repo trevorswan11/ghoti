@@ -707,9 +707,9 @@ TEST_CASE("A vector initializer's values have to be the lane type") {
             "pub const f = fn(): void {{ let b: @Vector(2, i32) = .{{ {}, 20 }}; }};", init))};
         CHECK(diags.message_contains(needle));
     }};
-    check("\"s\"", "cannot assign '[1:0]u8' to 'i32'");
-    check("1.5", "cannot assign 'comptime_float' to 'i32'");
-    check("true", "cannot assign 'bool' to 'i32'");
+    check("\"s\"", "Cannot assign '[1:0]u8' to 'i32'");
+    check("1.5", "Cannot assign 'comptime_float' to 'i32'");
+    check("true", "Cannot assign 'bool' to 'i32'");
 }
 
 } // namespace ghoti::tests

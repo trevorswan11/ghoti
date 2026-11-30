@@ -71,7 +71,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'usize' to 'u8' (narrowing conversion from "
+                "Cannot assign 'usize' to 'u8' (narrowing conversion from "
                 "'usize' to 'u8' may truncate high bits; use @intCast for a checked conversion or "
                 "@truncate to discard high bits)",
                 sema::error::TYPE_MISMATCH,
@@ -87,7 +87,7 @@ TEST_CASE("comptime-fits coercion diagnostics in type checker (D3)") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'i32' to 'u32' (conversion from 'i32' to "
+                "Cannot assign 'i32' to 'u32' (conversion from 'i32' to "
                 "'u32' changes signedness and may change the represented value; use @intCast for a "
                 "checked conversion or @bitCast to reinterpret the bits)",
                 sema::error::TYPE_MISMATCH,

@@ -1228,6 +1228,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: reading an untagged union's other field at compile time was an error, though it reinterprets the bytes at runtime; a field of the same size now reads them at compile time too (#581)
 - **Breaking:** a field without `pub` can't be named in an initializer from another module, as it already couldn't be read; a default still fills it (#582)
     - std's `File.handle` and `FailingAllocator`'s `Config` fields are `pub`, since std's own modules and its users set them
+- A store of the wrong type says `Cannot assign 'X' to 'Y'`, without the IR term "Type mismatch in store" (#583)
+- An integer suffix on a float literal, as `1.5z` or `1e2u8`, says so instead of reporting an overflow (#583)
+- `0u0` is a literal, since `u0` is a type (#583)
+- **Breaking:** a `.` in a number needs a digit after it, so `1.e5` is written `1.0e5`, as `1.` already had to be, and as in Zig (#583)
+- `&mut a` or `^mut a` of a named immutable binding says the value is immutable instead of calling it a temporary (#583)
+- An exclusive range pattern with equal bounds, as `5..5`, suggests `5..=5` instead of saying its lower bound exceeds its upper one (#583)
+- **Breaking:** a `@[naked]` function's body may only hold inline assembly, as documented (#583)
+- A declaration exported as `main` in a module that declares `main` is an error, as `@export` already made it (#583)
+- Fixed: `ghoti fmt` needed two passes on a call whose only argument is a long aggregate literal; such an argument hugs the parentheses in one (#593)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

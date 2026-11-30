@@ -244,6 +244,20 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     if (d.has(decl_flags::EXPORT)) {
         const std::string linked{d.link_name.len != 0 ? std::string{u.uir->string(d.link_name)}
                                                       : symbol};
+
+        // As with `@export`, a module declaring `main` has its entry point already
+        const auto& root{u.uir->root_namespace().decls};
+        if (linked == "main" && name != "main" && std::ranges::any_of(root, [&](decl_id id) {
+                return u.uir->string(u.uir->decl_at(id).name) == "main";
+            })) {
+            return report(u,
+                          src,
+                          sema::error::TYPE_MISMATCH,
+                          fmt::format("'{}' can't be exported as 'main' because this module "
+                                      "already declares 'main'",
+                                      name));
+        }
+
         const auto [at, first]{exported_names_.try_emplace(linked, u.index, decl)};
         if (!first && at->second != std::pair{u.index, decl}) {
             const auto& owner{*units_[at->second.first]};

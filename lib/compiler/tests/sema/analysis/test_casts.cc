@@ -315,7 +315,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'i64' to 'i32' (narrowing conversion from "
+                "Cannot assign 'i64' to 'i32' (narrowing conversion from "
                 "'i64' to 'i32' may truncate high bits; use @intCast for a checked conversion or "
                 "@truncate to discard high bits)",
                 sema::error::TYPE_MISMATCH,
@@ -331,7 +331,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'u32' to 'i32' (conversion from 'u32' to "
+                "Cannot assign 'u32' to 'i32' (conversion from 'u32' to "
                 "'i32' changes signedness and may change the represented value; use @intCast for a "
                 "checked conversion or @bitCast to reinterpret the bits)",
                 sema::error::TYPE_MISMATCH,
@@ -346,7 +346,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'u64' to 'i32' (conversion from 'u64' to "
+                "Cannot assign 'u64' to 'i32' (conversion from 'u64' to "
                 "'i32' narrows width and changes signedness; use @intCast for a checked conversion "
                 "or @truncate to discard high bits)",
                 sema::error::TYPE_MISMATCH,
@@ -361,7 +361,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'i16' to 'u32' (conversion from signed "
+                "Cannot assign 'i16' to 'u32' (conversion from signed "
                 "'i16' "
                 "to unsigned 'u32' cannot represent negative values; use @intCast for a checked "
                 "conversion)",
@@ -377,7 +377,7 @@ TEST_CASE("Cast rejection diagnostics in type checker") {
             };
         )",
             sema::diagnostic{
-                "Type mismatch in store: cannot assign 'f64' to 'f32' (narrowing conversion from "
+                "Cannot assign 'f64' to 'f32' (narrowing conversion from "
                 "'f64' to 'f32' may lose precision; use @floatCast for an explicit conversion)",
                 sema::error::TYPE_MISMATCH,
                 std::pair{2UZ, 33UZ}});
@@ -601,7 +601,7 @@ TEST_CASE("Non-widenable implicit integer narrowing fails without @as") {
         };
     )",
         sema::diagnostic{
-            "Type mismatch in store: cannot assign 'u64' to 'u8' (narrowing conversion from 'u64' "
+            "Cannot assign 'u64' to 'u8' (narrowing conversion from 'u64' "
             "to 'u8' may truncate high bits; use @intCast for a checked conversion or @truncate to "
             "discard high bits)",
             sema::error::TYPE_MISMATCH,
@@ -657,9 +657,8 @@ TEST_CASE("Implicit reference type construction via declaration is rejected") {
             let mut r_var: &i32 = x;
         };
     )",
-        sema::diagnostic{"Type mismatch in store: cannot assign 'i32' to '&i32'",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{3UZ, 34UZ}});
+        sema::diagnostic{
+            "Cannot assign 'i32' to '&i32'", sema::error::TYPE_MISMATCH, std::pair{3UZ, 34UZ}});
 }
 
 TEST_CASE("Explicit reference construction in struct field initialization") {

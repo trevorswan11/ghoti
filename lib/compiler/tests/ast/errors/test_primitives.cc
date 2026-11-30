@@ -17,11 +17,27 @@ TEST_CASE("Removed and malformed literal suffixes are rejected") {
 
     helpers::test_parser_fail("42u;", err(needs_width, syntax::error::INVALID_NUMBER_LITERAL));
     helpers::test_parser_fail("42i;", err(needs_width, syntax::error::INVALID_NUMBER_LITERAL));
-    helpers::test_parser_fail("42u0;", err(needs_width, syntax::error::INVALID_NUMBER_LITERAL));
+    helpers::test_parser_fail("42i0;", err(needs_width, syntax::error::INVALID_NUMBER_LITERAL));
     helpers::test_parser_fail(
         "1.0f;",
         err("float literal suffix needs a width, e.g. 1.0f32; valid widths are 16/32/64/80/128",
             syntax::error::FLOAT_OVERFLOW));
+
+    // An integer suffix on a float says so, instead of calling the literal an overflow
+    constexpr auto int_on_float{"A float literal can't take an integer suffix; use a float suffix "
+                                "like `f32`, or write an integer"};
+    helpers::test_parser_fail("1.5z;", err(int_on_float, syntax::error::INVALID_NUMBER_LITERAL));
+    helpers::test_parser_fail("1e2u8;", err(int_on_float, syntax::error::INVALID_NUMBER_LITERAL));
+
+    // A `.` needs a digit after it, as in Zig
+    helpers::test_parser_fail("1.e5;",
+                              err("A '.' in a number needs a digit after it, as in `1.0e5`",
+                                  syntax::error::INVALID_NUMBER_LITERAL));
+}
+
+TEST_CASE("`u0` is a literal suffix, since `u0` is a type") {
+    ghoti::arena arena;
+    DISCARD(helpers::parse("const z = 0u0;", arena));
 }
 
 TEST_CASE("Character escape errors") {
