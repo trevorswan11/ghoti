@@ -13,11 +13,11 @@ const max_int = std.math.max_int;
 pub const Config = struct {
     /// The number of successful allocations you can expect from this
     /// allocator. The next allocation will fail.
-    fail_index: std.Option(usize) = .empty,
+    pub fail_index: std.Option(usize) = .empty,
 
     /// Number of successful resizes to expect from this allocator. The
     /// next resize (or remap) will fail.
-    resize_fail_index: std.Option(usize) = .empty,
+    pub resize_fail_index: std.Option(usize) = .empty,
 };
 
 pub const FailingAllocator = fn(comptime config: Config): type {

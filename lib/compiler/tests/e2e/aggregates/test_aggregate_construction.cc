@@ -374,6 +374,7 @@ constexpr std::string_view SYNTHESIZED_SHAPES{R"(
     pub const Copied = @Struct(@typeInfo(Written).@"struct");
 
     pub const make = fn(): Shape { return .{ .hidden = 30, .shown = 12 }; };
+    pub const copied = fn(): Copied { return .{ .hidden = 1, .shown = 40 }; };
     pub const read_hidden = fn(s: Shape): i32 { return s.hidden; };
 )"};
 
@@ -409,7 +410,7 @@ TEST_CASE("`@typeInfo` reports field visibility so a `@Struct` round-trip keeps 
             let mut flags: i32 = 0;
             if (!fields[0].is_pub) { flags += 1; }
             if (fields[1].is_pub) { flags += 2; }
-            let c: shapes.Copied = .{ .hidden = 1, .shown = 40 };
+            let c = shapes.copied();
             return flags * 10 + c.shown;
         };
     )",

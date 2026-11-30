@@ -52,7 +52,7 @@ TEST_CASE("An import's declarations are reached through its module") {
             pub const K: i32 = 3;
             pub let mut counter: i32 = 0;
             pub const twice = fn(x: i32): i32 { return x * 2; };
-            pub const Point = struct { x: i32, pub const get = fn(self): i32 { return self.x; }; };
+            pub const Point = struct { pub x: i32, pub const get = fn(self): i32 { return self.x; }; };
         )"},
     })};
     CHECK(outcome.built);

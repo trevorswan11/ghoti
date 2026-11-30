@@ -686,6 +686,9 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     // A use from another module is located at what it reaches in that module
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
     if (ns) {
+        // An impl may declare the same member again, which is reported even when the type's own
+        // member is the one read
+        TRY(comp_.scan_impls(owner));
         const auto& owner_mod{*n->owner->uir};
         for (const auto decl : ns->decls) {
             if (owner_mod.string(owner_mod.decl_at(decl).name) == name) {
@@ -712,12 +715,36 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         }
     }
 
-    // A member an impl adds to the type
+    // A member an impl adds to the type, which two interfaces' impls make ambiguous
+    stdx::option<operand>              found;
+    stdx::option<const impl_instance&> found_in;
     for (const auto applied : TRY(comp_.impls_of(owner))) {
         const auto& impl_unit{*applied->entry->owner};
         const auto& use{&impl_unit == &u_ ? src : impl_unit.uir->src_of(applied->entry->inst)};
-        if (const auto member{TRY(comp_.impl_member(*applied, name, use))}) { return *member; }
+        const auto  member{TRY(comp_.impl_member(*applied, name, use))};
+        if (!member) { continue; }
+        if (!found) {
+            found.emplace(*member);
+            found_in.emplace(*applied);
+            continue;
+        }
+        if (found_in->interface && applied->interface) {
+            auto& ctx{comp_.ctx()};
+            return comp_.report(
+                u_,
+                src,
+                sema::error::AMBIGUOUS_METHOD,
+                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`; name the one meant, "
+                            "as in `{}.{}(...)`",
+                            ctx.type_display_name(owner),
+                            name,
+                            ctx.type_display_name(*found_in->interface),
+                            ctx.type_display_name(*applied->interface),
+                            ctx.type_display_name(*found_in->interface),
+                            name));
+        }
     }
+    if (found) { return *found; }
 
     // A field belongs to each value of the type, not to the type
     if (n) { TRY(comp_.require_fields(u_, src, owner)); }

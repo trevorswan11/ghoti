@@ -380,7 +380,7 @@ TEST_CASE("aggregate member function implementation calling a local generic func
 TEST_CASE("cross-module aggregate impl with generic member functions") {
     constexpr std::string_view math_gh{R"(
         pub const Box = struct {
-            value: i32,
+            pub value: i32,
         };
         impl Box {
             pub const transform = fn(&self, comptime T: type, f: fn(x: i32): T): T {

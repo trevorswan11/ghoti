@@ -485,12 +485,19 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::dyn_type:           return analyze_dyn_type(inst);
 
     case tag::implicit_access:    return enum_literal{inst};
-    case tag::undeclared:
+    case tag::undeclared:         {
+        // In an impl's method, a name it doesn't declare may be its interface's associated item
+        const auto name{mod().string(mod().data_of(inst).str)};
+        if (fn_ && fn_->impl) {
+            if (const auto item{TRY(comp_.default_associated(*fn_->impl, name, src_of(inst)))}) {
+                return *item;
+            }
+        }
         return comp_.report(u_,
                             src_of(inst),
                             sema::error::UNDECLARED_IDENTIFIER,
-                            fmt::format("Use of undeclared identifier '{}'",
-                                        mod().string(mod().data_of(inst).str)));
+                            fmt::format("Use of undeclared identifier '{}'", name));
+    }
     case tag::init_struct: return analyze_init_struct(inst);
     case tag::init_array:  return analyze_init_array(inst);
     case tag::array_lit:   return analyze_array_lit(inst);

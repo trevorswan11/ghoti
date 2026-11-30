@@ -459,6 +459,13 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         std::vector<inst_id> iface;
         if (impl.interface_type) { iface = type_body(*impl.interface_type); }
         const auto target{type_body(impl.target_type)};
+
+        // A name the impl doesn't declare may be one of its interface's associated items, which
+        // may live in another module, so Sema resolves it
+        if (impl.interface_type) { ++interface_impl_depth_; }
+        const auto leave{gsl::finally([&] {
+            if (impl.interface_type) { --interface_impl_depth_; }
+        })};
         const auto decls{namespace_members(inst, impl.members)};
 
         auto record{writer()};

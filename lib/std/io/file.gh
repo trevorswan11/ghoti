@@ -14,7 +14,7 @@ pub const OpenFlags = struct {
 };
 
 pub const File = struct {
-    handle: os.Handle,
+    pub handle: os.Handle,
 
     /// Opens a file at the provided `path` with the options in `flags`
     pub const open = fn(path: [:0]u8, flags: OpenFlags): Result(File, io.Error) {
