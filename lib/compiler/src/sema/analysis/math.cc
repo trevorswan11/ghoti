@@ -427,7 +427,7 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
     const auto name{syntax::builtin_name(which)};
     auto&      type{type_of(arg)};
 
-    // An untyped operand computes in f128, as in Zig, and rounds like any untyped float later
+    // An untyped operand computes in f128 and rounds like any untyped float later
     if (const auto known{comptime_value(arg)};
         known && sema::is_comptime_numeric(type.get_kind())) {
         const auto& value{comp_.constants().value_at(*known)};

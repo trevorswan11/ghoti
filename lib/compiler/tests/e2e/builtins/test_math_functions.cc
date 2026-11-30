@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,7 +27,6 @@ auto run_with_builtins(std::string_view source) -> void {
 } // namespace
 
 TEST_CASE("untyped math builtins fold in f128 and round where they land") {
-    // The f128 kernels round to these, which are also mpmath's results rounded to nearest
     CHECK(helpers::compile_and_run(R"(
         const e: f64 = @exp(1.0);
         const root: f64 = @sqrt(2.0);
@@ -72,7 +70,6 @@ TEST_CASE("`@trunc` rounds toward zero at runtime, in scalars and vectors") {
 }
 
 TEST_CASE("an untyped math result rounds like any untyped float") {
-    // Both are the f128 result rounded to f32, as in Zig
     CHECK(helpers::compile_and_run(R"(
         const untyped = @sin(0.1);
         const later: f32 = untyped;
@@ -163,7 +160,6 @@ TEST_CASE("runtime math calls the target's routines, never LLVM's foldable intri
 }
 
 TEST_CASE("runtime math matches compile-time math") {
-    // A typed fold runs compiler_rt's kernel, so it is the call's result to the bit (#456)
     run_with_builtins(R"(
         let mut one: f64 = 1.0;
         let mut tenth: f32 = 0.1f32;

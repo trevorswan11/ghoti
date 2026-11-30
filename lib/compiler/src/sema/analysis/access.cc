@@ -842,12 +842,11 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return load_comptime(*element);
     }
 
-    // An array reached through a pointer or reference to comptime memory, or kept there, reads its
-    // element there. A slot holding the pointer is the pointer's, as when the element is written
     if (const auto memory{memory_target(object)}) {
         const auto element{TRY(pointee_elem_place(*memory, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());
     }
+    // Arrays in or via comptime memory read there, while a pointer slot is its own
     if (const auto memory{object.as_opt<comptime_place>()}) {
         const auto element{TRY(comptime_elem_place(*memory, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());

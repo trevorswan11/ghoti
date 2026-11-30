@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +11,7 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -41,6 +43,7 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/diagnostic.hh"
+#include "support/float_math.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -105,7 +108,7 @@ auto compilation::math_kernel(math_function    function,
                               const source&    use) -> result<gsl::not_null<instance*>> {
     auto& loaded{kernel_units_[static_cast<usize>(function)]};
     if (!loaded) {
-        // Only the builtin's own file and what it imports, like `exp.gh` for `@exp`
+        // Only the builtin's own file and what it imports
         const auto core{mod::find_core()};
         const auto path{core.transform([&](const std::filesystem::path& c) {
             return c.parent_path() / "kernels" / fmt::format("{}.gh", math_function_name(function));

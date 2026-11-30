@@ -278,8 +278,6 @@ auto float_casts() -> std::vector<diff::expr_template> {
     return templates;
 }
 
-// A fold runs compiler_rt's kernel, so the two agree to the bit (#456). `@exp` past the range is
-// a fold error but an infinity at runtime.
 auto math_functions() -> std::vector<diff::expr_template> {
     std::vector<diff::expr_template> templates;
     for (const auto& type : diff::host_float_types()) {
