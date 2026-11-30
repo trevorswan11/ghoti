@@ -1774,20 +1774,16 @@ class analyzer {
                                       const source&     src) -> result<void>;
     // The bits `@bitCast` reinterprets in a `t`, none for a type with no fixed bit layout
     [[nodiscard]] auto bit_width(const sema::type& t) const -> stdx::option<u64>;
-    // A known value's bits, an array's first element lowest, and the value those bits make
+    // A known value's bits as one integer of its bit width, laid out as `@bitCast` reads it
     [[nodiscard]] auto bits_of(ip::index value, const sema::type& type, const source& src)
-        -> result<u128>;
-    [[nodiscard]] auto value_of_bits(u128 bits, sema::type& type, const source& src)
+        -> result<big_int>;
+    [[nodiscard]] auto value_of_bits(const big_int& bits, sema::type& type, const source& src)
         -> result<ip::index>;
-    // The bytes a known value is stored as in the target's byte order, and the value they make
+    // Where lane `i` of `len` lanes `width` bits wide lies, by the target's byte order
+    [[nodiscard]] auto lane_offset(usize i, usize len, u64 width) const -> u64;
     // The value a `@memset` writes into a `type`, the byte repeated through every part
     [[nodiscard]] auto filled_value(sema::type& type, u8 byte, const source& src)
         -> result<ip::index>;
-    [[nodiscard]] auto bytes_of(ip::index value, const sema::type& type, const source& src)
-        -> result<stdx::option<std::vector<u8>>>;
-    [[nodiscard]] auto value_of_bytes(gsl::span<const u8> bytes,
-                                      sema::type&         type,
-                                      const source&       src) -> result<stdx::option<ip::index>>;
     // Panics unless the integer fits the target, where the cast could lose it
     [[nodiscard]] auto int_cast_guard(const gir::value& value,
                                       const sema::type& target,

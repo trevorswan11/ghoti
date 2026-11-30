@@ -1457,9 +1457,8 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
             const auto payload{un->payload.front()};
             const auto bits{TRY(bits_of(payload, active_type, src))};
             auto&      field_type{ut.type_at(index)};
-            const auto width{sema::packed_field_bits(field_type, comp_.ptr_bits()).value_or(128)};
-            const auto mask{width >= 128 ? ~u128{0} : (u128{1} << width) - 1};
-            return TRY(value_of_bits(bits & mask, field_type, src));
+            const auto width{sema::packed_field_bits(field_type, comp_.ptr_bits()).value_or(0)};
+            return TRY(value_of_bits(wrap_int(bits, width, false), field_type, src));
         }
 
         if (un->active_field != name) {

@@ -323,7 +323,7 @@ auto analyzer::filled_value(sema::type& type, u8 byte, const source& src) -> res
     }
 
     const auto width{bit_width(type)};
-    if (!width || *width % 8 != 0 || *width > 128) {
+    if (!width || *width % 8 != 0) {
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
@@ -331,8 +331,8 @@ auto analyzer::filled_value(sema::type& type, u8 byte, const source& src) -> res
                                         comp_.ctx().type_display_name(type)));
     }
 
-    u128 pattern{0};
-    for (u64 k{0}; k < *width / 8; ++k) { pattern |= u128{byte} << (k * 8); }
+    big_int pattern{};
+    for (u64 k{0}; k < *width / 8; ++k) { pattern = pattern | big_int{u128{byte}}.shl(k * 8); }
     return value_of_bits(pattern, type, src);
 }
 
