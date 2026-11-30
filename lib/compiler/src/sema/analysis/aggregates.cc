@@ -686,8 +686,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     // A use from another module is located at what it reaches in that module
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
     if (ns) {
-        // An impl may declare the same member again, which is reported even when the type's own
-        // member is the one read
+        // Impls redeclaring an existing member report an error even when the own member is read
         TRY(comp_.scan_impls(owner));
         const auto& owner_mod{*n->owner->uir};
         for (const auto decl : ns->decls) {
