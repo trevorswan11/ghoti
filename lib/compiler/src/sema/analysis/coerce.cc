@@ -294,8 +294,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (from.get_kind() == sema::type_kind::ARRAY && !sema::is_assignable(from, target)) {
             return stdx::option<operand>{};
         }
-        // A pointer, reference or slice takes the target's qualifiers, so `let p: ^i32 = ^mut a`
-        // can't be written through
+        // A pointer, reference or slice takes the target's qualifiers
         const bool is_view{sema::pointee_of(from) || from.get_kind() == sema::type_kind::SLICE};
         if (const auto value{op.as_opt<gir::value>()}; value && is_view) {
             return operand{gir::value{value->data, target}};
@@ -371,8 +370,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
                 return array_as_slice(*stored, from, target, !is_constant_global(*stored));
             }
 
-            // A `[N]mut` array's elements are writable wherever it lives, unless that is a
-            // constant global's read-only storage
+            // `[N]mut` elements are writable wherever stored, except in read-only globals
             const auto base{TRY(operand_address(op, src))};
             return array_as_slice(base.address,
                                   from,
@@ -484,8 +482,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return operand{gir::value::constant(pool, *f, target).constant_index()};
         }
 
-        // A string's bytes view as a read-only byte slice, a sentinel one only from a sentinel
-        // string
+        // A string's bytes view as a read-only slice, a sentinel one only from a sentinel string
         if (const auto text{v.data.as_opt<std::string>()};
             text && target.get_kind() == sema::type_kind::SLICE && target.is_constant()) {
             const auto& slice{target.get_data().as<sema::types::slice>()};
