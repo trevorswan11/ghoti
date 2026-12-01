@@ -758,8 +758,14 @@ auto random_value(const scalar_type& type, std::mt19937_64& rng) -> u128 {
     const u128 raw{(u128{rng()} << 64) | u128{rng()}};
     if (!type.is_float()) { return raw & type.mask(); }
     // Half anywhere, half near 1.0 where rounding is interesting
-    if (rng() % 2 == 0) { return raw & type.mask(); }
     const auto layout{layout_of(type)};
+    if (rng() % 2 == 0) {
+        // An f80 whose integer bit disagrees with its exponent has no meaning targets agree on
+        if (!layout.explicit_integer_bit) { return raw & type.mask(); }
+        const auto exponent{(raw >> layout.mantissa_bits) & ones(layout.exponent_bits)};
+        const bool negative{((raw >> (layout.mantissa_bits + layout.exponent_bits)) & 1) != 0};
+        return float_bits(type, negative, exponent, raw);
+    }
     const u128 bias{ones(static_cast<u16>(layout.exponent_bits - 1))};
     const auto exponent{bias - 8 + u128{rng() % 17}};
     return float_bits(type, rng() % 2 == 0, exponent, raw);
