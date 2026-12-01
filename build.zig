@@ -131,10 +131,8 @@ pub fn build(b: *std.Build) !void {
     const llvm_root = b.dependency("llvm", .{}).builder.build_root.path orelse "";
     _ = try stdx.steps.addPrune(b, .{
         .runner = stdx_dep.artifact("prune"),
-        .protected_roots = if (llvm_root.len > 0) &.{
-            llvm_root,
-            b.install_prefix,
-        } else &.{b.install_prefix},
+        .protected_roots = if (llvm_root.len > 0) &.{llvm_root} else &.{},
+        .prune_install = false,
     });
 
     if (stdx.KcovBuilder.allowedTarget(b.graph.host)) {
