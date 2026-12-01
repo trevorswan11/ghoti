@@ -318,6 +318,16 @@ auto analyzer::require_comptime(const operand& op, const source& src) -> result<
     return comp_.needs_runtime(u_, src);
 }
 
+auto analyzer::require_comptime_int(const operand& op, const source& src) -> result<big_int> {
+    const auto index{TRY(require_comptime(op, src))};
+    if (const auto number{int_of(comp_.constants(), index)}) { return *number; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::COMPTIME_EVALUATION_FAILED,
+                        fmt::format("'{}' must be a known integer, not undefined",
+                                    comp_.ctx().type_display_name(type_of(op))));
+}
+
 auto analyzer::at_comptime_boundary(result<operand> value, const source& src) -> result<operand> {
     // A `@skip` the evaluation ran skips the test here
     if (!value && value.error() == stop::SKIP) {

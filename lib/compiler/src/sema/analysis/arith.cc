@@ -1395,8 +1395,15 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
 
     // A known left side decides alone, or leaves the right side as the result
     if (const auto index{is_pointer(lhs) ? stdx::none : comptime_value(lhs)}) {
-        const bool known{*pool.value_at(*index).data.as_opt<bool>()};
-        if (known != is_and) { return lhs; }
+        const auto known{pool.value_at(*index).data.as_opt<bool>()};
+        if (!known) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("operator '{}' can't branch on an undefined 'bool'",
+                                            is_and ? "and" : "or"));
+        }
+        if (*known != is_and) { return lhs; }
         const auto out{TRY(analyze_body(rhs_body))};
 
         // A right side that returns or traps leaves nothing after it to read the result

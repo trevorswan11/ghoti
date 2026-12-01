@@ -534,10 +534,16 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     if (const auto value{op.as_opt<gir::value>()}) {
-        // An untyped number read at runtime from its slot is used as the target's
+        // An untyped number has no runtime form of its own to convert from, as one read from a
+        // field of a runtime struct
         if (sema::is_comptime_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&
             !sema::is_comptime_numeric(target.get_kind())) {
-            return operand{gir::value{value->data, target}};
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("a '{}' must be known at compile time to become '{}'",
+                                            comp_.ctx().type_display_name(from),
+                                            comp_.ctx().type_display_name(target)));
         }
 
         if (sema::is_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&

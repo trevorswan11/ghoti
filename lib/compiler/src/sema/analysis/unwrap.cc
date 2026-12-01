@@ -220,7 +220,8 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     }
 
     if (!from) { from = TRY(associated_type(*rewrap, "From", src)); }
-    ASSERT(from, "a `Rewrappable` impl is checked to give `From`");
+    // An impl without a `From` type is reported by its conformance check
+    if (!from) { return stdx::err{stop::POISON}; }
 
     auto& residual{*shape.residual};
     if (!sema::is_same_unqualified(residual, *from) && !sema::is_assignable(residual, *from) &&
@@ -667,8 +668,9 @@ auto analyzer::analyze_failure_residual(inst_id inst) -> result<operand> {
 
 auto analyzer::analyze_ret_residual(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    ASSERT(!propagations_.empty() && propagations_.back().rewrapped,
-           "AstGen only returns a residual inside a rewrapping `?`");
+    ASSERT(!propagations_.empty(), "AstGen only returns a residual inside a `?`");
+    // A residual that couldn't be rebuilt was reported, as an impl missing `from_residual`
+    if (!propagations_.back().rewrapped) { return stdx::err{stop::POISON}; }
 
     if (const auto& failure{propagations_.back().test_failure}) {
         if (is_comptime()) {

@@ -1854,6 +1854,9 @@ class analyzer {
     // Comptime knownness
     // The operand's comptime value, or the runtime need when it has none
     [[nodiscard]] auto require_comptime(const operand& op, const source& src) -> result<ip::index>;
+    // The integer a compile-time-known value holds, reporting one that is `undefined`
+    [[nodiscard]] auto require_comptime_int(const operand& op, const source& src)
+        -> result<big_int>;
     // `r` evaluated at compile time, running its instructions again when they were runtime
     [[nodiscard]] auto reevaluate(ref r, const source& src) -> result<operand>;
 
