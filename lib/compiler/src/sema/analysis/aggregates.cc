@@ -210,6 +210,11 @@ auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
     ctx_.user_type_names.insert_or_assign(n->type.get(), lasting_name(n->name));
 }
 
+auto compilation::is_anonymous(const sema::type& t) -> bool {
+    const auto n{nominal_of(t)};
+    return n && n->name == default_name(t.get_kind());
+}
+
 auto compilation::require_fields(const unit& u, const source& use, sema::type& t) -> result<void> {
     const auto n{nominal_of(t)};
     if (!n) { return {}; }

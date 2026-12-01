@@ -280,6 +280,8 @@ class formatter {
                              bool             pad,
                              bool             trailing_comma,
                              bool             force_break) -> syntax::doc_id;
+    // Whether an item always breaks, as a block does, which breaks its list from the first pass
+    [[nodiscard]] auto any_item_breaks(const commented_items& list) const -> bool;
     // A parameter's type, with an `impl` bound in place of the `auto` it desugared to
     auto format_param_type(explicit_type_id type, syntax::doc_id bound) -> syntax::doc_id;
 

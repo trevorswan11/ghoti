@@ -226,7 +226,8 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
     const auto stored{TRY(coerce_to(value, *alloc.type, src, {.what = use_site::kind::STORE}))};
 
     // `alloc` may have moved while coercing
-    comp_.alloc_at(p).value = *comptime_value(stored);
+    const auto known{TRY(require_comptime(stored, src))};
+    comp_.alloc_at(p).value = known;
     comp_.note_store(p);
     return {};
 }

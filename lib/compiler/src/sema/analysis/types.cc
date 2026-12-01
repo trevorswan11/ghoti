@@ -263,6 +263,19 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
         return interned_type(elem);
     }
 
+    // An element type written in the slice, as `[]struct { ... }`, has nothing else to resolve it,
+    // though a field's slice needs no layout of its elements, which may still be resolving
+    if (t == tag::slice_type && !comp_.resolving_fields()) {
+        sema::type* held{&elem};
+        while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
+            held = &arr->underlying;
+        }
+        const auto n{comp_.nominal_of(*held)};
+        if (n && n->state == nominal_state::DECLARED && comp_.is_anonymous(*held)) {
+            TRY(comp_.require_fields(u_, src, *held));
+        }
+    }
+
     switch (t) {
     case tag::ptr_type: return interned_type(ctx.get_pointer(mut, elem, alignment));
     case tag::ref_type: return interned_type(ctx.get_reference(mut, elem));

@@ -393,6 +393,11 @@ auto formatter::format_commented_items(
     return list;
 }
 
+auto formatter::any_item_breaks(const commented_items& list) const -> bool {
+    return std::ranges::any_of(
+        list.items, [&](syntax::doc_id item) { return doc_manager_.contains_hard_break(item); });
+}
+
 auto formatter::commented_delimited(std::string_view open,
                                     std::string_view close,
                                     commented_items  list,
@@ -520,10 +525,12 @@ auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
     }
 
     // `a, b, c => ` when it fits on one line, else one alternative per line and `=>` on its own
+    // A guard can't follow a trailing comma, which would read it as another alternative
     const auto sep{doc_manager_.concat({doc_manager_.text(","), doc_manager_.line()})};
-    const auto trailer{
-        doc_manager_.if_break(doc_manager_.concat({doc_manager_.text(","), doc_manager_.line()}),
-                              doc_manager_.text(" "))};
+    const auto trailer{guard ? doc_manager_.line()
+                             : doc_manager_.if_break(doc_manager_.concat({doc_manager_.text(","),
+                                                                          doc_manager_.line()}),
+                                                     doc_manager_.text(" "))};
     return doc_manager_.concat({
         doc_manager_.group(
             doc_manager_.concat({doc_manager_.join(std::move(alternatives), sep), trailer}),
@@ -1334,10 +1341,7 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
     }
 
     // An argument that always breaks breaks the list, as it will once a trailing comma is added
-    const bool breaks{node.args_force_break ||
-                      std::ranges::any_of(args.items, [&](syntax::doc_id item) {
-                          return doc_manager_.contains_hard_break(item);
-                      })};
+    const bool breaks{node.args_force_break || any_item_breaks(args)};
 
     // One that opens with a bracket hugs when its first line fits
     const auto expanded{doc_manager_.concat({

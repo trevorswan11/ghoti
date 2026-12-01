@@ -1292,6 +1292,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an `impl` bound whose expression isn't a plain name, as `impl (~0)`, crashed the compiler reading the function's parameters (#674)
 - Fixed: `@bitCast` of an untyped integer to a type with no bit layout crashed the compiler, and an anonymous `packed struct` target was rejected as having none (#675)
 - Fixed: a bit-packed struct constant stored in a global, as `const word = P{ .a = 7 };`, was emitted as zero (#676)
+- Fixed: a slice of an anonymous `struct` or `enum`, as `[]mut struct { ... }`, never resolved its element type, and storing to an element or `@memset` crashed the compiler (#680)
+- Fixed: `@ptrFromInt` with a non-integer operand, as an array or a float, crashed in LLVM; it's reported (#681)
+- Fixed: storing a function into a mutable compile-time local crashed the compiler (#682)
+- Fixed: `ghoti fmt` broke a guarded match arm with several patterns with a trailing comma before `if`, which reparsed the guard as another pattern (#683)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

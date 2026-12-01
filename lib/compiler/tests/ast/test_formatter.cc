@@ -1830,6 +1830,16 @@ TEST_CASE("A comment by a match's closing brace takes no arm comma (#668)") {
                 "inside\n    } // after\n};");
 }
 
+TEST_CASE("A broken match arm with a guard takes no comma before it (#683)") {
+    const auto once{helpers::format_source(
+        "const f = fn(): void {\n    match (x) { 0{0, }, 0 if v => 0, _ => 1 }\n};\n")};
+    CHECK(once.contains("        0\n        if v => 0,\n"));
+    CHECK(helpers::format_source(once) == once);
+    round_trips(
+        "const f = fn(): void {\n    match (x) {\n        0, 1 if v => 0,\n        _ => 1,\n    "
+        "}\n};");
+}
+
 TEST_CASE("A member access on an integer literal keeps it apart from the dot (#642)") {
     CHECK(helpers::format_source("const T = [2] 0 .X{ 1, 2 };\n") ==
           "const T = [2](0).X{ 1, 2 };\n");

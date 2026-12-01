@@ -444,6 +444,10 @@ class compilation {
     // Resolves `t`'s fields the first time something needs them, detecting cycles
     [[nodiscard]] auto require_fields(const unit& u, const source& use, sema::type& t)
         -> result<void>;
+    // Whether some type's fields are being resolved, which a slice field's element waits out
+    [[nodiscard]] auto resolving_fields() const noexcept -> bool { return fields_depth_ != 0; }
+    // Whether `t` is a struct, union or enum no declaration has named
+    [[nodiscard]] auto is_anonymous(const sema::type& t) -> bool;
 
     // A declaration of the compiler's `builtin` module, analyzed the first time `use` needs it
     [[nodiscard]] auto prelude_decl(std::string_view name, const unit& user, const source& use)
