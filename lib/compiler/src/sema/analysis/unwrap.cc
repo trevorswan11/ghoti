@@ -79,7 +79,8 @@ auto analyzer::call_impl_method(impl_instance&       applied,
         }
     }
 
-    UNREACHABLE("an impl's members are checked against the interface's functions");
+    // A use can reach an impl missing the method before its conformance check, which reports it
+    return stdx::err{stop::POISON};
 }
 
 auto analyzer::is_rewrappable(sema::type& type, const source& src) -> result<bool> {
@@ -629,7 +630,8 @@ auto analyzer::analyze_ret_failure(inst_id inst) -> result<operand> {
 auto analyzer::analyze_failure_is_set(inst_id inst) -> result<operand> {
     const auto of{as_inst(mod().data_of(inst).un.operand)};
     const auto found{of ? failures_.find(*of) : failures_.end()};
-    ASSERT(found != failures_.end(), "AstGen checks a failure after its return");
+    // A return whose value failed recorded nothing, and was reported
+    if (found == failures_.end()) { return stdx::err{stop::POISON}; }
     const auto& failure{found->second};
     if (!failure || failure->flow.known) {
         const bool failed{failure && failure->flow.known->is_break};
@@ -642,8 +644,8 @@ auto analyzer::analyze_failure_is_set(inst_id inst) -> result<operand> {
 auto analyzer::analyze_failure_residual(inst_id inst) -> result<operand> {
     const auto of{as_inst(mod().data_of(inst).un.operand)};
     const auto found{of ? failures_.find(*of) : failures_.end()};
-    ASSERT(found != failures_.end() && found->second,
-           "AstGen reads a residual only after a failure");
+    if (found == failures_.end()) { return stdx::err{stop::POISON}; }
+    ASSERT(found->second, "AstGen reads a residual only after a failure");
 
     const auto& failure{*found->second};
     if (!failure.flow.known && failure.shape.residual->get_kind() == sema::type_kind::VOID_) {

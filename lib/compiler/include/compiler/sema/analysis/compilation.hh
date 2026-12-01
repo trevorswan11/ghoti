@@ -149,6 +149,10 @@ class compilation {
     [[nodiscard]] auto closure_generic(const sema::type& type) -> stdx::option<generic_fn&>;
     // The type a generic function's value has, a function type holding what it captures
     [[nodiscard]] auto generic_value_type(generic_fn& g) -> result<gsl::not_null<sema::type*>>;
+    // A generic that captures nothing as a compile-time value, which a closure may capture
+    [[nodiscard]] auto generic_value(generic_fn& g) -> result<ip::index>;
+    // The generic a compile-time value from `generic_value` names
+    [[nodiscard]] auto known_generic(ip::index value) -> stdx::option<generic_fn&>;
     // A fresh function type of `signature` that `g`'s values have
     [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
     // `signature` taking an environment of `env_type` by `&mut` first

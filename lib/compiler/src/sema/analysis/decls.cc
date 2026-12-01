@@ -593,6 +593,7 @@ auto compilation::declare_function(const unit&           u,
                               "Self parameters may only be used inside member functions");
             }
             self_modifier.emplace(mod_kind);
+            sig.bind(param, operand{gir::value{gir::local_id{}, *self}});
             param_types.emplace_back(self.get());
             continue;
         }

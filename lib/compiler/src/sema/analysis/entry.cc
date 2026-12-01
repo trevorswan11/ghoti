@@ -233,7 +233,15 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
 }
 
 auto analyzer::known_text(ip::index value) -> stdx::option<std::string> {
-    const auto& data{comp_.constants().value_at(value).data};
+    if (comp_.constants().is_type(value)) { return stdx::none; }
+
+    // A function's value is its symbol, which isn't text
+    const auto& known{comp_.constants().value_at(value)};
+    const auto  kind{known.type.transform([](const sema::type& t) { return t.get_kind(); })};
+    if (kind == sema::type_kind::FUNCTION || kind == sema::type_kind::CLOSURE) {
+        return stdx::none;
+    }
+    const auto& data{known.data};
     if (const auto text{data.as_opt<std::string>()}) { return *text; }
     if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
         return known_bytes(*agg, comp_.ctx().get_int(8, false));

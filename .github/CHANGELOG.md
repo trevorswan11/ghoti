@@ -1256,6 +1256,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a call to a C-variadic function that sema tried to fold at compile time, as `let x: i32 = sum(1, 2)`, crashed the compiler; it runs at runtime
 - Fixed: `ghoti fmt` broke an earlier group, as `W(` in `let b: W(T) = .{ ... }` or `i >` in `if (i > n) return g(...)`, when a later list on its line broke anyway, then left it whole on a second pass; it now looks ahead and keeps it whole in one pass (#623)
 - Fixed: a parameter or return type reading a runtime parameter's value, as `fn(n: i32): n`, crashed the compiler in a function type or a `match` pattern and gave a misleading error in a function; it is reported as needing a `comptime` parameter (#624)
+- Fixed: a closure capturing a local generic function, as `let g = fn(y: auto): i32 { return f(y); }` over a generic `f`, crashed the compiler (#627)
+- Fixed: `@embed` of a type or a function crashed the compiler; it is the usual "must be a compile-time string" error (#628)
+- Fixed: a generic function's parameter or return type reading a runtime parameter's value, as `fn(&self, rest...): self`, crashed the compiler or was accepted; it is reported like a non-generic function's (#629)
+- Fixed: `!` or `?` through an `Unwrappable` impl missing `branch` crashed the compiler before the impl's missing member was reported (#631)
+- Fixed: a return whose value failed, in a function with an `errdefer`, crashed the compiler after reporting the value's error (#634)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
