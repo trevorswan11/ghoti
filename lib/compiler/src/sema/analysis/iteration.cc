@@ -213,8 +213,7 @@ auto analyzer::comptime_slice(ref               object_ref,
         return operand{memory_slice(*view, lo, hi)};
     }
 
-    // A slice of a global array, or of an array in one, is the address of its first element and
-    // a length
+    // A slice of a global array or nested array is its first element address and length
     if (const auto global{viewed.as_opt<global_ref>()}; global && !gir_fn_) {
         auto&      global_type{*global->type};
         const auto arr{global_type.get_data().as_opt<sema::types::array>()};
