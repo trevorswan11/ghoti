@@ -312,8 +312,10 @@ class parser {
 
     [[nodiscard]] auto get_ast() noexcept -> ast::AST& { return *ast_; }
 
-    // Attaches any pending `///` lines sitting directly above `name` and below `floor_line`
-    auto attach_member_doc(ast::identifier_handle name, usize floor_line) -> void;
+    // Attaches any pending `///` lines sitting directly above `name` and below `floor_line`, or
+    // trailing on its line or the member's last line `end_line`
+    auto attach_member_doc(ast::identifier_handle name, usize floor_line, usize end_line = 0)
+        -> void;
 
     template <ast::NodeData N> [[nodiscard]] constexpr auto get_node(ast::node_id id) -> const N& {
         return ast_->get_as<N>(id);

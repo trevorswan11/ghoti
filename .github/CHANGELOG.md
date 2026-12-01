@@ -1280,6 +1280,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a `?` whose return type's `builtin.Rewrappable` impl has neither `from_residual` nor a `From` type crashed the compiler; the impl's missing members are reported (#656)
 - Fixed: `undefined` as an enum variant's value, or as a compile-time `bool` that `and`/`or` branch on, crashed the compiler instead of being reported (#657)
 - Fixed: a `comptime_int` or `comptime_float` field read from a runtime struct reached codegen reinterpreted as its target type and failed LLVM verification; it is reported, since the number has no runtime form (#658)
+- Fixed: `ghoti fmt` printed a range's `..` right before an operand starting with `.`, as in `0[.. .pos]`, without a space, so it lexed as `...` (#659)
+- Fixed: `ghoti fmt` moved a member's trailing `///` to the last line of its broken value, where it was rejected as misplaced; a member's trailing doc comment may sit on its last line (#660)
+- Fixed: `ghoti fmt` broke the lines before a call whose later argument holds a block on its first pass and joined them on the next; such an argument breaks the list from the start (#661)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

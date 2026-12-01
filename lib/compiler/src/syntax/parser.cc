@@ -306,15 +306,18 @@ auto parser::skip_failed_statement(const checkpoint& stmt_start) -> void {
     }
 }
 
-auto parser::attach_member_doc(ast::identifier_handle name, usize floor_line) -> void {
+auto parser::attach_member_doc(ast::identifier_handle name, usize floor_line, usize end_line)
+    -> void {
     if (!ast_ || pending_docs_.empty()) { return; }
     const auto name_line{ast_->location_of(name).line};
 
     // Leading `///` lines sit between the aggregate's opening keyword (`floor_line`) and the
-    // member; a trailing `///` sits on the member's own line (`X = 1, /// note`).
+    // member; a trailing `///` sits on the member's own line (`X = 1, /// note`). A member
+    // whose value spans lines can also trail one on its last line
     std::vector<pending_doc> owned;
     std::erase_if(pending_docs_, [&](const pending_doc& doc) -> bool {
-        if ((doc.line > floor_line && doc.line < name_line) || doc.line == name_line) {
+        if ((doc.line > floor_line && doc.line < name_line) || doc.line == name_line ||
+            (end_line != 0 && doc.line == end_line)) {
             owned.emplace_back(doc);
             return true;
         }
