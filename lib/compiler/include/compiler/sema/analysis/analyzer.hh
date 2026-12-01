@@ -1912,6 +1912,8 @@ class analyzer {
     std::vector<target>                                                   targets_;
     std::vector<pending_merge>                                            merges_;
     std::vector<std::vector<operand>>                                     packs_;
+    // The instructions `reevaluate` is running again, innermost last
+    std::vector<inst_id>                                                  reevaluating_;
     std::vector<propagation>                                              propagations_;
     ankerl::unordered_dense::map<inst_id, stdx::option<returned_failure>> failures_;
     // The loops being unrolled into a runtime body, innermost last

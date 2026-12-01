@@ -1881,7 +1881,12 @@ auto replace_all(piped_process& proc, std::string_view uri, i32 version, std::st
 auto shut_down(piped_process& proc) -> void {
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 99}, {"method", "shutdown"}});
-    const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+
+    // Diagnostics still being published come first, and must be drained so the server can exit
+    auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    while (!shutdown_resp.contains("id")) {
+        shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    }
     CHECK(shutdown_resp.at("id") == 99);
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
@@ -1951,6 +1956,39 @@ TEST_CASE("ghoti lsp answers a request it was asked to cancel exactly once") {
 
     lsp::write_message(proc->stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc->close_stdin_and_wait()) == 0);
+}
+
+TEST_CASE("ghoti lsp analyzes code reading a missing import without verifying its GIR (#647)") {
+    // The missing `ryu` poisons the generic instance silently, since its load error was reported
+    constexpr std::string_view uri{"file:///test_e2e_missing_import.gh"};
+    auto                       proc{start_with_document("0", uri, R"(import std;
+import ryu;
+const Result = std.Result;
+const Error = std.fmt.Error;
+const DecimalInt = FloatDecimal = ryu.to_decimal;
+const Mode = enum { scientific, decimal };
+const Options = struct {
+    mode: Mode = scientific,
+    precision: (usize) = empty};
+const render = fn(buf: []u8, value: auto, options: Options): Result([]u8, Error) {
+    const T = (@TypeOf(value));
+    const Wide = DecimalInt()((T));
+    return match (options.mode) {
+        .scientific => (Wide),
+        .decimal => 0};
+};
+@[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
+    let mut buf: [6000]mut u8 = undefined;
+    match (render(buf[..], value, .{})) {
+        .ok => |s| @expect(std.mem.eql(u8, expected, s)),
+        .err => @expect(false),
+    }
+};
+test "render f32" {
+    check(f32, 0, "0e0");
+}
+)")};
+    shut_down(*proc);
 }
 
 } // namespace ghoti::tests

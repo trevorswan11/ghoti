@@ -1270,6 +1270,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` printed a member access on an integer literal as `0.x`, which lexes as a float; it is `(0).x` (#642)
 - Fixed: `ghoti fmt` expanded a lone `match` argument on the first pass and hugged it on the second (#643)
 - Fixed: `ghoti fmt`'s layout measured a partly laid out fill from its start when deciding a later group, so an argument list after an operator broke on one pass and not the next (#644)
+- Fixed: evaluating a closure that captures its own `let` at compile time, as `comptime pick` for `let pick = fn(...) { return pick(x) + log; }`, overflowed the compiler's stack; it can't be evaluated at compile time (#646)
+- Fixed: the language server's Debug and fuzz builds aborted in the GIR verifier when a missing import left a generic instance half-built; GIR is verified only when no module is already in error (#647)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
