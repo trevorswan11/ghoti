@@ -178,6 +178,7 @@ pub const Stat = struct {
 pub const main = fn(): i32 {
     return if (Color.red == Color.red) 0 else 1;
 };
+pub const make = fn(): i32 { const s = Stat{ .dev = 1, .mode = 2 }; return s.dev; };
 )"};
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -226,6 +227,8 @@ pub const main = fn(): i32 {
     // ... a trailing same-line `///` on a variant and on a struct field is surfaced too.
     CHECK(hover_at(4, 3, 5).contains("the cool one"));
     CHECK(hover_at(5, 6, 5).contains("device id"));
+    // A local of a declared struct type hovers as the type's name (#704)
+    CHECK(hover_at(6, 12, 35) == "Stat");
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 9}, {"method", "shutdown"}});

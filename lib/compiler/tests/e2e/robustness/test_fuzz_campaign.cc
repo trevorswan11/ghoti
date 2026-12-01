@@ -652,4 +652,109 @@ TEST_CASE("A & pattern matches through a reference and a ^ pattern through a poi
                           sema::error::ILLEGAL_MATCH_PATTERN));
 }
 
+TEST_CASE("Every address of a module constant is its global's (#700)") {
+    CHECK(helpers::compile_and_run(R"(
+        const G: i32 = 4;
+        pub const main = fn(): i32 { const p: ^i32 = ^G; return if (p == ^G) 1 else 2; };
+    )") == 1);
+    CHECK(helpers::compile_and_run(R"(
+        const G: i32 = 4;
+        const S = struct { p: ^i32 };
+        const pick = fn(s: S): i32 { return match (s) { .{ .p = ^G } => 3, _ => 5 }; };
+        pub const main = fn(): i32 {
+            let local: i32 = 4;
+            return pick(.{ .p = ^G }) + pick(.{ .p = ^local });
+        };
+    )") == 8);
+}
+
+TEST_CASE("A slice of a type holding the slicing one by value is no cycle (#685)") {
+    CHECK(helpers::compile_and_run(R"(
+        const A = struct { b: []B };
+        const B = struct { x: A };
+        pub const main = fn(): i32 { let b: B = undefined; _ = b; return 3; };
+    )") == 3);
+    CHECK(helpers::raised(R"(
+        const A = struct { b: B };
+        const B = struct { x: A };
+        pub const main = fn(): i32 { let b: B = undefined; _ = b; return 3; };
+    )",
+                          sema::error::CYCLIC_DEPENDENCY));
+}
+
+TEST_CASE("A field store to an undefined @This() in a type constructor folds (#701)") {
+    CHECK(helpers::compile_and_run(R"(
+        const List = fn(comptime T: type): type {
+            return struct {
+                items: []T,
+                n: T,
+                pub const init = fn(): @This() {
+                    let mut self: @This() = undefined;
+                    self.items = ^.{ 4, 5 };
+                    self.n = 2;
+                    return self;
+                };
+            };
+        };
+        pub const main = fn(): i32 { const l = List(i32).init(); return l.items[1] + l.n; };
+    )") == 7);
+}
+
+TEST_CASE("A method call numbers its arguments from the first one written (#702)") {
+    CHECK(helpers::type_check_diags(R"(
+        const S = struct { v: i32, pub const get = fn(self, k: i32): i32 { return self.v + k; }; };
+        pub const main = fn(): i32 { const s: S = .{ .v = 1 }; return s.get(true); };
+    )")
+              .message_contains("Argument 1 of type 'bool'"));
+
+    // A generic method, whose receiver its binding also skips
+    const auto generic{helpers::type_check_diags(R"(
+        const S = struct {
+            v: i32,
+            pub const put = fn(self, comptime T: type, k: T): i32 { return self.v + @intCast(i32, k); };
+            pub const two = fn(self, a: i32, b: auto): i32 { _ = b; return self.v + a; };
+        };
+        pub const main = fn(): i32 {
+            const s: S = .{ .v = 1 };
+            return s.put(u8, true) + s.two(true, 1) + s.two(1);
+        };
+    )")};
+    CHECK(generic.message_contains("Argument 2 of type 'bool' is not assignable to parameter type "
+                                   "'u8' in call to 'S.put'"));
+    CHECK(generic.message_contains("Argument 1 of type 'bool' is not assignable to parameter type "
+                                   "'i32' in call to 'S.two'"));
+    CHECK(generic.message_contains("Expected 2 arguments, found 1"));
+}
+
+TEST_CASE("A type constructor's method is named by its type in diagnostics (#703)") {
+    const auto diags{helpers::type_check_diags(R"(
+        const Box = fn(comptime T: type): type {
+            return struct { v: T, pub const init = fn(w: T): @This() { return .{ .v = w }; }; };
+        };
+        pub const main = fn(): i32 { return Box(i32).init(true).v; };
+    )")};
+    CHECK(diags.message_contains("in call to 'Box(i32).init'"));
+    CHECK_FALSE(diags.message_contains("Box__"));
+}
+
+TEST_CASE("A mismatched argument for an imported generic's auto parameter is reported (#705)") {
+    CHECK(helpers::raised(
+        R"(
+        import lib;
+        pub const main = fn(): i32 { lib.free(0); return 0; };
+    )",
+        sema::error::TYPE_MISMATCH,
+        {helpers::mock_file{
+            "lib.gh", "pub const free = fn(mem: []mut auto): void { _ = mem; };", "lib"}}));
+}
+
+TEST_CASE("Comparing a float with a very wide comptime_int finishes (#706)") {
+    CHECK(helpers::raised(
+        "pub const main = fn(): i32 { const f = 0.5 > 1 << 0x336761; return if (f) 1 else 2; };",
+        sema::error::LITERAL_OUT_OF_RANGE));
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 { return if (0.5 < 1 << 200) 4 else 6; };
+    )") == 4);
+}
+
 } // namespace ghoti::tests

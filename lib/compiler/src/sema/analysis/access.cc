@@ -160,6 +160,12 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
                             "A function has no storage to address here; take `^f` for its code");
     }
 
+    // A module constant is addressed where its global lives, so every address of it is the same
+    if (const auto decl{declared_global(r)}; decl && op.is<ip::index>()) {
+        const auto symbol{comp_.lasting_name(TRY(global_symbol(*decl, src)))};
+        return global_place(symbol, type_of(op), false);
+    }
+
     // A value with no storage is spilled into a slot
     const auto inst{as_inst(r)};
     const bool binding{inst && is_binding(mod().tag_of(*inst))};

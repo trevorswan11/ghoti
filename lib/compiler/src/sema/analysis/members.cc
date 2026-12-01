@@ -397,6 +397,7 @@ auto analyzer::call_method(sema::type&          owner,
         values.emplace_back(call_arg{.value = TRY(receiver(*how, *self, object_ref, src)).value});
         for (auto& arg : TRY(spread())) { values.emplace_back(std::move(arg)); }
 
+        receiver_first_ = true;
         if (!memory_place(values.front().value) || is_comptime()) {
             return call_generic(g, std::move(values), src, src);
         }
@@ -450,6 +451,7 @@ auto analyzer::call_method(sema::type&          owner,
 
     // A method given compile-time memory runs at compile time, where alone it may write it
     const auto result{TRY([&] {
+        receiver_first_ = true;
         if (!memory_place(self.value) || is_comptime()) {
             return call_with(method, std::move(values), src, false);
         }

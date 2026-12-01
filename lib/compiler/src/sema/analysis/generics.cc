@@ -42,6 +42,14 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
+// The name a generic's instances are written with, `Type.name` for a member of a type
+[[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
+    if (!g.local_name.empty()) { return std::string{g.local_name}; }
+    const auto name{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)};
+    if (g.scope) { return fmt::format("{}.{}", g.scope->name, name); }
+    return std::string{name};
+}
+
 // The well-known type a parameter's or return's type body yields directly, if any
 [[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
     -> stdx::option<well_known> {
@@ -461,9 +469,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
             ret.get_kind() == sema::type_kind::TYPE || sema::is_comptime_numeric(ret.get_kind()),
         .bindings      = std::move(binding.bindings),
         .infers_return = binding.infers_return,
-        .source_name   = g.local_name.empty()
-                             ? std::string{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)}
-                             : std::string{g.local_name},
+        .source_name   = generic_source_name(g),
         .captures      = g.captures,
         .self_type     = g.self_type,
         .self_modifier = binding.self_modifier,
@@ -603,8 +609,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 for (usize j{i}; j < args.size(); ++j) {
                     const use_site use{
                         .what      = use_site::kind::ARGUMENT,
-                        .arg_index = j + 1,
-                        .callee    = g.name,
+                        .arg_index = written_arg(j),
+                        .callee    = comp_.lasting_name(generic_source_name(g)),
                     };
                     const auto index{TRY(comptime_argument(args[j], declared, use, src))};
                     auto&      type{declared ? *declared : type_of(operand{index})};
@@ -698,8 +704,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if ((param_flags & flags::PARAM_COMPTIME) != 0 || binds_type || comptime_numeric_arg) {
             const use_site use{
                 .what      = use_site::kind::ARGUMENT,
-                .arg_index = i + 1,
-                .callee    = g.name,
+                .arg_index = written_arg(i),
+                .callee    = comp_.lasting_name(generic_source_name(g)),
             };
             const auto index{TRY(comptime_argument(
                 args[i], declared, use, src, inferred_comptime_reason(*g.owner, g.func, param)))};
@@ -742,8 +748,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                 sema::error::TYPE_MISMATCH,
                                 fmt::format("Argument {} of '{}' is a type, which only a "
                                             "'comptime' parameter takes",
-                                            i + 1,
-                                            g.name));
+                                            written_arg(i),
+                                            generic_source_name(g)));
         }
 
         if (is_auto && arg.is<anon_init>()) {
@@ -761,10 +767,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                 fmt::format("Argument {} is an enum literal, which only exists at "
                                             "compile time; make the parameter `comptime`, or pass "
                                             "an enum value",
-                                            i + 1));
+                                            written_arg(i)));
         }
 
-        auto& type{declared ? *TRY(matched_type(*declared, arg, param_src)) : inferred_type(arg)};
+        auto& type{declared ? *TRY(matched_type(*declared, arg, src)) : inferred_type(arg)};
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {
@@ -942,12 +948,20 @@ auto analyzer::comptime_argument(const call_arg&           arg,
     return *comptime_value(checked);
 }
 
+auto analyzer::written_arg(usize i) const -> usize {
+    return std::max<usize>(i + 1 - (binding_receiver_ ? 1 : 0), 1);
+}
+
 auto analyzer::call_generic(generic_fn&              g,
                             std::vector<call_arg>    args,
                             const source&            src,
                             const source&            callee_src,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
+    // A method's receiver comes first, which the call didn't list
+    const bool    receiver{std::exchange(receiver_first_, false)};
+    const auto    outer{std::exchange(binding_receiver_, receiver)};
+    const auto    restore{gsl::finally([&] { binding_receiver_ = outer; })};
     const auto&   m{*g.owner->uir};
     record_reader rec{m, m.data_of(g.func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
@@ -966,6 +980,7 @@ auto analyzer::call_generic(generic_fn&              g,
     if (has_pack ? args.size() + 1 < param_count : args.size() < param_count) {
         const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
         if (const auto wrapper{TRY(default_wrapper(*g.owner, g.decl, written, src))}) {
+            receiver_first_ = receiver;
             if (const auto other{wrapper->as_opt<generic_ref>()}) {
                 return call_generic(*other->fn, std::move(args), src, callee_src, env);
             }
@@ -975,6 +990,7 @@ auto analyzer::call_generic(generic_fn&              g,
                 for (auto& arg : args) { values.emplace_back(std::move(arg.value)); }
                 return call_following_poly(*fn->fn, std::move(values), src, false);
             }
+            receiver_first_ = false;
         }
     }
 
@@ -984,8 +1000,8 @@ auto analyzer::call_generic(generic_fn&              g,
                             sema::error::ARITY_MISMATCH,
                             fmt::format("Expected {}{} arguments, found {}",
                                         has_pack ? "at least " : "",
-                                        has_pack ? param_count - 1 : param_count,
-                                        args.size()));
+                                        (has_pack ? param_count - 1 : param_count) - receiver,
+                                        args.size() - receiver));
     }
 
     auto binding{TRY(bind_generic(g, args, src))};
@@ -1025,7 +1041,8 @@ auto analyzer::call_generic(generic_fn&              g,
     }
 
     ASSERT(!target.env || env, "a capturing local generic is called through its binding");
-    call_env_ = env;
+    call_env_       = env;
+    receiver_first_ = receiver;
     return call_following_poly(target, std::move(values), src, false);
 }
 

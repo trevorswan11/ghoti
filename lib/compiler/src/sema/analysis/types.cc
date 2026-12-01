@@ -90,6 +90,10 @@ auto float_of_int(const big_int& value, float_format format) -> f128 {
         return gir::semantics::float_from_int({.bits = 128, .is_signed = false}, *wide, format);
     }
 
+    // Past every format's exponent range the value is infinite, so its digits are never written
+    constexpr u64 F128_MAX_BITS{16'385};
+    if (value.signed_bits() > F128_MAX_BITS) { return f128::infinity(value.is_negative()); }
+
     // Past 128 bits the digits round once, as a literal's do
     return f128::parse(value.to_string(), format).value;
 }

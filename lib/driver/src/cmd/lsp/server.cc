@@ -185,8 +185,8 @@ auto callable_params_for(const mod::module_t& entry, ast::node_id id)
 // `fn(a: i32, b: i32 = a * 2): i32`, naming each parameter (and its default) when the declaration
 // wrote the names down
 auto render_hover_type(const sema::type&                                      type,
-                       const stdx::option<std::vector<sema::callable_param>>& names)
-    -> std::string {
+                       const stdx::option<std::vector<sema::callable_param>>& names,
+                       const sema::type_name_map& type_names) -> std::string {
     gsl::not_null<const sema::type*> target{&type};
     std::string_view                 prefix;
     if (const auto p{type.get_data().as_opt<sema::types::pointer>()}) {
@@ -197,20 +197,20 @@ auto render_hover_type(const sema::type&                                      ty
         target = &cl->signature;
     }
     const auto fn{target->get_data().as_opt<sema::types::function>()};
-    if (!fn || !names || names->size() != fn->params.size()) { return type.to_string(); }
+    if (!fn || !names || names->size() != fn->params.size()) { return type.to_string(type_names); }
 
     std::vector<std::string> params;
     for (usize i{0}; i < fn->params.size(); ++i) {
         const auto& param{(*names)[i]};
         params.emplace_back(fmt::format("{}: {}{}{}",
                                         param.name,
-                                        fn->params[i]->to_string(),
+                                        fn->params[i]->to_string(type_names),
                                         param.default_value.empty() ? "" : " = ",
                                         param.default_value));
     }
     if (fn->is_variadic) { params.emplace_back("..."); }
     return fmt::format(
-        "{}fn({}): {}", prefix, fmt::join(params, ", "), fn->return_type.to_string());
+        "{}fn({}): {}", prefix, fmt::join(params, ", "), fn->return_type.to_string(type_names));
 }
 
 // The id of a request, absent for a notification
@@ -574,7 +574,8 @@ auto lsp_server::handle_hover(const nlohmann::json& message, lsp::analysis_snaps
     if (const auto note{deprecation_note_for(entry_module, *id)}) {
         doc = doc ? fmt::format("{}\n\n{}", *note, *doc) : *note;
     }
-    const auto rendered{render_hover_type(*type, callable_params_for(entry_module, *id))};
+    const auto rendered{render_hover_type(
+        *type, callable_params_for(entry_module, *id), snap.ctx().user_type_names)};
 
     std::string signature{rendered};
     if (const auto ident{entry_module.ast.get_as_opt<ast::identifier_expr>(*id)};

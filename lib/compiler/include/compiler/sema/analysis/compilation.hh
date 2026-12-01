@@ -346,6 +346,8 @@ class compilation {
     [[nodiscard]] auto function_named(std::string_view symbol) -> stdx::option<instance&>;
     // `module.Type.name` for a function, as a failed check reports where it is
     [[nodiscard]] auto qualified_name(const instance& fn) const -> std::string;
+    // `Type.name` for a member function and `name` for any other, as a call's errors name it
+    [[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;
     // A use of a deprecated name, a warning or an error by the deprecation policy, once a site
     auto report_deprecated(const unit& u, const source& src, std::string message) -> void;
 
@@ -511,10 +513,19 @@ class compilation {
         stdx::option<diagnostic_note> through_let{};
     };
 
+    // A declared type whose fields wait for the types resolving theirs to finish
+    struct pending_fields {
+        gsl::not_null<const unit*> u;
+        source                     use;
+        gsl::not_null<sema::type*> type;
+    };
+
     // A finished call's value, or none for one whose failure was already reported
     using memo_entry = stdx::option<operand>;
 
   private:
+    // Resolves the fields of each type declared while others resolved theirs
+    auto resolve_pending_fields() -> void;
     // A copy of `fn` over the known `captures`, named for `named` and a value of `type`
     [[nodiscard]] auto comptime_copy(const instance&                fn,
                                      std::vector<ip::index>         captures,
@@ -676,6 +687,8 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> scanned_impls_;
     // How many aggregates' fields are resolving inside one another
     usize fields_depth_{0};
+    // Types declared while fields resolved, which may hold the resolving ones by value
+    std::vector<pending_fields> pending_fields_;
 };
 
 } // namespace ghoti::sema::analysis
