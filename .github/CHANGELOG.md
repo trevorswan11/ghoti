@@ -1263,6 +1263,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a return whose value failed, in a function with an `errdefer`, crashed the compiler after reporting the value's error (#634)
 - Fixed: a `&T` or `^T` became a `&dyn I` even when `T` had no `impl I`, so the program crashed at runtime or the compiler crashed in LLVM; it is a type error (#630)
 - Fixed: a range used as a value, as `let t = 4..1000000`, took minutes to compile and a huge one hung; one past 2^20 values is an error, and a long constant array is copied from a hidden read-only global instead of stored element by element (#632)
+- Fixed: `ghoti fmt` dropped `move` and attributes from a bodiless `fn` type (#638)
+- Fixed: `ghoti fmt` let a comment in an empty block, as `if (c) { // done` with `}` on the next line, swallow the closing brace (#639)
+- Fixed: `ghoti fmt` moved a trailing comment after a one-line interface inside its braces; an interface member's own trailing comment now breaks the body, like a struct field's (#640)
+- Fixed: `ghoti fmt` printed an `if` used as a callee or a binary operator's left operand without parentheses, so it reparsed with the rest inside its body (#641)
+- Fixed: `ghoti fmt` printed a member access on an integer literal as `0.x`, which lexes as a float; it is `(0).x` (#642)
+- Fixed: `ghoti fmt` expanded a lone `match` argument on the first pass and hugged it on the second (#643)
+- Fixed: `ghoti fmt`'s layout measured a partly laid out fill from its start when deciding a later group, so an argument list after an operator broke on one pass and not the next (#644)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

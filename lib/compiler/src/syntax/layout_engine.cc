@@ -255,6 +255,16 @@ auto layout_engine::fits_all(u32                             current_width,
     }
     if (shift) { return measure_line({rest.begin(), rest.end()}, remaining, *shift); }
     for (const auto& command : rest | std::views::reverse) {
+        // A fill partway through goes on from the part it stopped at
+        if (const auto start{resumed_part(command)}) {
+            const auto& parts{doc_manager_[command.doc].as_opt<docs::fill>()->parts};
+            for (usize i{*start}; i < parts.size(); ++i) {
+                if (const auto done{measure_until_break(parts[i], command.mode, remaining)}) {
+                    return *done;
+                }
+            }
+            continue;
+        }
         if (const auto done{measure_until_break(command.doc, command.mode, remaining)}) {
             return *done;
         }
@@ -262,13 +272,25 @@ auto layout_engine::fits_all(u32                             current_width,
     return true;
 }
 
+auto layout_engine::resumed_part(const layout_command& command) const -> stdx::option<usize> {
+    if (command.fill_from == 0 && !command.after_content) { return stdx::none; }
+    if (!doc_manager_[command.doc].as_opt<docs::fill>()) { return stdx::none; }
+    return command.after_content ? command.fill_from + 1 : command.fill_from;
+}
+
 auto layout_engine::measure_line(std::vector<layout_command> pending,
                                  i64                         width_left,
                                  stdx::option<i64>           shift) const -> bool {
     const auto push{[&](doc_id doc, layout_mode mode) { pending.emplace_back(doc, 0, mode); }};
     while (!pending.empty()) {
-        const auto [doc, mode]{std::pair{pending.back().doc, pending.back().mode}};
+        const auto command{pending.back()};
+        const auto [doc, mode]{std::pair{command.doc, command.mode}};
         pending.pop_back();
+        if (const auto start{resumed_part(command)}) {
+            const auto& parts{doc_manager_[doc].as_opt<docs::fill>()->parts};
+            for (usize i{parts.size()}; i > *start; --i) { push(parts[i - 1], mode); }
+            continue;
+        }
         const auto done{doc_manager_[doc].visit(
             [&](docs::text t) -> stdx::option<bool> {
                 width_left -= static_cast<i64>(display_width(t.text));
