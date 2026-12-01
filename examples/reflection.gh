@@ -1,7 +1,7 @@
 import std;
 
 const Point = @Struct(.{
-    .fields = ^.{
+    .fields = &.{
         .{ .name = "x", .type = i32 },
         .{ .name = "y", .type = i32 },
         .{

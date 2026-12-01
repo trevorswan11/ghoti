@@ -436,7 +436,7 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
     )");
     CHECK(helpers::raised(R"(
         const Bad = @Struct(.{
-            .fields = ^.{ .{ .name = "a", .@"type" = u8, .alignment = 3 } },
+            .fields = &.{ .{ .name = "a", .@"type" = u8, .alignment = 3 } },
             .is_extern = false,
             .is_packed = false,
             .backing_bits = 0,

@@ -612,7 +612,7 @@ TEST_CASE("A parameterized `impl` targeting a `@Struct`-built generic type const
     CHECK(helpers::compile_and_run(R"(
         const Point = fn(comptime T: type, comptime default_z: T): type {
             return @Struct(.{
-                .fields = ^.{
+                .fields = &.{
                     .{ .name = "x", .@"type" = T },
                     .{ .name = "y", .@"type" = T },
                     .{ .name = "z", .@"type" = T, .default_value = @ptrCast(^opaque, ^default_z) },

@@ -239,7 +239,7 @@ struct cast_ref {
     inst_id inst;
 };
 
-// `^.{ ... }`, an array literal whose element type comes from the slice it is used as
+// `&.{ ... }`, an array literal whose element type comes from the slice it is used as
 struct slice_literal {
     inst_id init;
 };
@@ -267,6 +267,6 @@ using operand = stdx::variant<ip::index,       // a comptime value
                               pack_ref,        // a pack parameter's values
                               implicit_call,   // a `.name(args)` waiting for its type
                               implicit_unwrap, // a `.name(args)?` waiting for its payload type
-                              slice_literal>;  // a `^.{ ... }` waiting for its slice type
+                              slice_literal>;  // a `&.{ ... }` waiting for its slice type
 
 } // namespace ghoti::sema::analysis

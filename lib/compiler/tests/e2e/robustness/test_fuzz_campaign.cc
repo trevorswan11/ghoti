@@ -690,7 +690,7 @@ TEST_CASE("A field store to an undefined @This() in a type constructor folds (#7
                 n: T,
                 pub const init = fn(): @This() {
                     let mut self: @This() = undefined;
-                    self.items = ^.{ 4, 5 };
+                    self.items = &.{ 4, 5 };
                     self.n = 2;
                     return self;
                 };

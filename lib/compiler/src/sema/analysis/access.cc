@@ -1056,8 +1056,22 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
                                         address_type);
     }
 
-    // `^.{ ... }` is an array backing the slice it is used as
-    if (const auto init{target.as_opt<anon_init>()}; init && is_pointer) {
+    // `&.{ ... }` is an array backing the slice it is used as, whose elements are constant
+    if (const auto init{target.as_opt<anon_init>()}) {
+        if (is_pointer) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                "a slice literal is written `&.{ ... }`; `^` would take a raw "
+                                "pointer to a temporary");
+        }
+        if (is_mut) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                "the elements of `&.{ ... }` are constant, so it has no `&mut`; "
+                                "give it a `let mut` array to slice");
+        }
         return slice_literal{init->inst};
     }
 

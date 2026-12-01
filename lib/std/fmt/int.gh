@@ -135,7 +135,7 @@ pub const format = fn(
                 if (value > 255) break :blk .fail(.bad_arg);
             }
 
-            break :blk std.fmt.pad(w, spec, ^.{ @intCast(u8, value) }, .left);
+            break :blk std.fmt.pad(w, spec, &.{ @intCast(u8, value) }, .left);
         },
         .e => .fail(.unsupported),
         .s, .f, .p => .fail(.bad_spec),

@@ -207,15 +207,22 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     if (const auto lit{op.as_opt<slice_literal>()}) {
-        if (target.get_kind() != sema::type_kind::SLICE) { return stdx::none; }
+        if (target.is_poison()) { return stdx::err{stop::POISON}; }
+        if (target.get_kind() != sema::type_kind::SLICE) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("`&.{{ ... }}` makes a slice, not a '{}'",
+                                            comp_.ctx().type_display_name(target)));
+        }
 
         // The sugar only makes a slice of constant elements
         if (!target.is_constant()) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
-                                fmt::format("Only struct and union types may be used in "
-                                            "initializer expressions; found '{}'",
+                                fmt::format("the elements of `&.{{ ... }}` are constant, so it "
+                                            "can't be a '{}'",
                                             comp_.ctx().type_display_name(target)));
         }
         return slice_literal_as(*lit, target, src);
@@ -690,7 +697,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            "A `^.{ ... }` slice lists its elements by position, not by field "
+                            "A `&.{ ... }` slice lists its elements by position, not by field "
                             "names");
     }
 
@@ -1000,6 +1007,13 @@ auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
 
 auto analyzer::concrete(const operand& op, const source& src) -> result<operand> {
     if (const auto cast{op.as_opt<cast_ref>()}) { return cast_target_inferred(*cast, stdx::none); }
+    if (op.is<slice_literal>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "`&.{ ... }` needs a slice type to take, as in `const s: []T = &.{ ... "
+                            "};`");
+    }
     if (const auto init{op.as_opt<anon_init>()}; init && mod().tag_of(init->inst) == tag::range) {
         return range_value(init->inst, stdx::none, src);
     }

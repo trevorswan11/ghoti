@@ -26,13 +26,13 @@ namespace {
 
 } // namespace
 
-TEST_CASE("`^.{ ... }` backs a slice with a known global or a runtime slot") {
+TEST_CASE("`&.{ ... }` backs a slice with a known global or a runtime slot") {
     const auto outcome{built_source(R"(
         const take = fn(body: []u8): u8 { return body[0]; };
-        pub const known = fn(): u8 { return take(^.{ 4, 5 }); };
-        pub const runtime = fn(v: u32): u8 { return take(^.{ @intCast(u8, v) }); };
+        pub const known = fn(): u8 { return take(&.{ 4, 5 }); };
+        pub const runtime = fn(v: u32): u8 { return take(&.{ @intCast(u8, v) }); };
         pub const bound = fn(): u8 {
-            let s: []u8 = ^.{ 1, 2, 3 };
+            let s: []u8 = &.{ 1, 2, 3 };
             return s[2];
         };
     )")};
@@ -296,7 +296,7 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
         const DEFAULT_Y: i32 = 99;
         const Point = fn(comptime T: type, comptime default_z: T): type {
             return @Struct(.{
-                .fields = ^.{
+                .fields = &.{
                     .{ .name = "x", .@"type" = T },
                     .{ .name = "y", .@"type" = T, .default_value = @ptrCast(^opaque, ^DEFAULT_Y) },
                     .{ .name = "z", .@"type" = T, .default_value = @ptrCast(^opaque, ^default_z) },

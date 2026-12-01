@@ -63,11 +63,11 @@ TEST_CASE("`@Struct` constructs a struct type from a `StructInfo` descriptor") {
     )") == 30);
 }
 
-TEST_CASE("`@Struct` accepts a `^.{...}` slice literal for its `fields` descriptor") {
+TEST_CASE("`@Struct` accepts a `&.{...}` slice literal for its `fields` descriptor") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             const T = @Struct(.{
-                .fields = ^.{
+                .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32 },
                     .{ .name = "z", .@"type" = i32, .default_value = @ptrCast(^opaque, ^1) },
@@ -145,7 +145,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<comptime parameter>` inside a 
     CHECK(helpers::compile_and_run(R"(
         const Point = fn(comptime T: type, comptime default_z: T): type {
             return @Struct(.{
-                .fields = ^.{
+                .fields = &.{
                     .{ .name = "x", .@"type" = T },
                     .{ .name = "y", .@"type" = T },
                     .{ .name = "z", .@"type" = T, .default_value = @ptrCast(^opaque, ^default_z) },
@@ -361,7 +361,7 @@ namespace {
 
 constexpr std::string_view SYNTHESIZED_SHAPES{R"(
     pub const Shape = @Struct(.{
-        .fields = ^.{
+        .fields = &.{
             .{ .name = "hidden", .type = i32 },
             .{ .name = "shown", .type = i32, .is_pub = true },
         },

@@ -1123,6 +1123,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 
 ## Language
+- A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
+    - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
 - A pack spreads into a method's or a type function's arguments: `s.add(xs...)`, `S.sum(xs...)`
 - An `and` / `or` whose right side returns or traps, as in `a or unreachable`, keeps the short-circuit result
