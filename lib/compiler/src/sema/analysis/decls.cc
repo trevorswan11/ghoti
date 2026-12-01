@@ -829,7 +829,7 @@ auto analyzer::comptime_global(const decl& d, const source& src) -> result<opera
     // Any compile-time evaluation of the program may write it
     auto place{comp_.new_alloc({
         .type                = type_of(value),
-        .value               = *known,
+        .contents            = {.whole = *known, .parts = {}},
         .frame               = frame_,
         .runtime_depth       = 0,
         .keeps_comptime_type = true,

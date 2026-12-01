@@ -69,10 +69,11 @@ templ SyntaxMatchPage() {
 		<li><code>|name|</code> binds what's there, in any capture form (<code>|&amp;mut v|</code>), and <code>_</code> ignores it</li>
 		<li><code>{ "pattern |name|" }</code> tests a value and binds the whole of it. On a variant with a payload, write <code>{ ".ok(_) |whole|" }</code>, since <code>{ ".ok(|v|)" }</code> binds the payload</li>
 		<li>
-			Patterns look through a <code>&amp;T</code> on their own, but a <code>^T</code> only through a written <code>&amp;</code>
+			Patterns look through a <code>&amp;T</code> on their own, but a <code>^T</code> only through a written <code>^</code>, the operator that takes a pointer
 			<ul>
-				<li><code>{ "&pattern" }</code> matches what a pointer or reference reaches: <code>{ ".{ .next = &.some(|n|) }" }</code>, <code>{ "&(1..=3)" }</code>, <code>{ "&_" }</code></li>
-				<li><code>{ "&mut pattern" }</code> also requires that it reaches a mutable value, so a capture inside it can write through (<code>{ "&mut |&mut v|" }</code>)</li>
+				<li><code>{ "^pattern" }</code> matches what a pointer reaches: <code>{ ".{ .next = ^.some(|n|) }" }</code>, <code>{ "^(1..=3)" }</code>, <code>{ "^_" }</code></li>
+				<li><code>{ "&pattern" }</code> does the same through a reference, where it's optional</li>
+				<li><code>{ "^mut pattern" }</code> and <code>{ "&mut pattern" }</code> also require that it reaches a mutable value, so a capture inside can write through (<code>{ "^mut |&mut v|" }</code>)</li>
 				<li>A pointer can otherwise only be captured or compared with a constant, as <code>{ "^GLOBAL" }</code></li>
 			</ul>
 		</li>

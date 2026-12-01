@@ -1170,6 +1170,18 @@ class analyzer {
                                       const operand&        value,
                                       const source&         src) -> result<void>;
     [[nodiscard]] auto load_comptime(const comptime_place& p) -> operand;
+    // Element `step` of compile-time memory's whole value, undefined where nothing set it
+    [[nodiscard]] auto contents_element(stdx::option<ip::index> whole,
+                                        sema::type&             container,
+                                        const comptime_step&    step) -> ip::index;
+    // Stores `value` at `path` in compile-time memory, touching only what the path reaches
+    [[nodiscard]] auto store_contents(comptime_contents&             node,
+                                      sema::type&                    type,
+                                      gsl::span<const comptime_step> path,
+                                      ip::index                      value,
+                                      const source&                  src) -> result<void>;
+    // Compile-time memory's whole value, built from its stored parts and kept whole after
+    [[nodiscard]] auto materialize(comptime_contents& node, sema::type& type) -> ip::index;
     // The writable run of compile-time memory a range copy or `@memset` fills
     [[nodiscard]] auto comptime_range(const operand& dest, std::string_view what, const source& src)
         -> result<memory_view>;
@@ -1971,6 +1983,8 @@ class analyzer {
     stdx::option<bool> scrutinee_through_ref_;
     // How many references or pointers the pattern being built is reached through
     u32 deref_depth_{0};
+    // The instruction last analyzed, which an error with no source of its own points at
+    stdx::option<source> last_src_;
     // Nonzero inside a comptime body of a runtime function, where nothing may emit GIR
     usize comptime_depth_{0};
     // Inside a signature's `@TypeOf`, which reads a runtime parameter's type only

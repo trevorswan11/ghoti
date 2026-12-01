@@ -695,13 +695,13 @@ class tree_builder {
         }
 
         const auto first_step{tree_.occurrences[parts.front().first].step};
-        // A reference is matched through unwritten, a pointer only through a written `&`
+        // A reference is matched through unwritten, a pointer only through a written `^`
         if (first_step == step_kind::DEREF) {
             const auto& inner{parts.front().second};
             if (tree_.occurrences[occ].value_type->get_kind() != type_kind::POINTER) {
                 return inner;
             }
-            return inner.contains("..") ? fmt::format("&({})", inner) : fmt::format("&{}", inner);
+            return inner.contains("..") ? fmt::format("^({})", inner) : fmt::format("^{}", inner);
         }
         if (first_step == step_kind::PAYLOAD) {
             return fmt::format("{}({})", label, parts.front().second);

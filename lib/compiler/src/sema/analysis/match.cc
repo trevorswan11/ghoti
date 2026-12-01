@@ -178,15 +178,32 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
     auto&       pool{comp_.constants()};
     const auto  t{mod().tag_of(pat)};
 
-    // A `&pat` matches `pat` through a reference or pointer, a `&mut pat` only a mutable one
-    const auto through{[&](bool referent_mutable) -> result<inst_id> {
+    // `&pat` matches `pat` through a reference and `^pat` through a pointer, and with `mut` only
+    // one reaching a mutable value
+    const auto through{[&](bool reaches_pointer, bool referent_mutable) -> result<inst_id> {
         const auto bits{mod().data_of(pat).un.aux};
+        const bool pointer_pattern{(bits & flags::PAT_THROUGH_POINTER) != 0};
+        const auto op{pointer_pattern ? "^" : "&"};
+        if (pointer_pattern != reaches_pointer) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_MATCH_PATTERN,
+                fmt::format("A `{}` pattern matches through a {}, but '{}' is a {}; "
+                            "write `{}` instead",
+                            op,
+                            pointer_pattern ? "pointer" : "reference",
+                            comp_.ctx().type_display_name(type),
+                            reaches_pointer ? "pointer" : "reference",
+                            reaches_pointer ? "^" : "&"));
+        }
         if ((bits & flags::MUT) != 0 && (bits & flags::POLY) == 0 && !referent_mutable) {
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_MATCH_PATTERN,
-                                fmt::format("A `&mut` pattern needs to reach a mutable value, but "
+                                fmt::format("A `{}mut` pattern needs to reach a mutable value, but "
                                             "'{}' reaches a constant one",
+                                            op,
                                             comp_.ctx().type_display_name(type)));
         }
         return *as_inst(mod().data_of(pat).un.operand);
@@ -207,7 +224,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         }
 
         auto&      referent{referenced->underlying};
-        const auto inner{t == tag::pat_deref ? TRY(through(!type.is_constant())) : pat};
+        const auto inner{t == tag::pat_deref ? TRY(through(false, !type.is_constant())) : pat};
         ++deref_depth_;
         const auto leave_deref{gsl::finally([this] { --deref_depth_; })};
         auto       sub{TRY(pattern_node(inner, referent, type.is_constant(), top_level))};
@@ -425,10 +442,10 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         return out;
     }
     case tag::pat_deref: {
-        // A pointer is opaque to every other pattern, so `&pat` is how one matches what it reaches
+        // A pointer is opaque to every other pattern, so `^pat` is how one matches what it reaches
         if (const auto ptr{type.get_data().as_opt<sema::types::pointer>()}) {
             auto&      pointee{ptr->underlying};
-            const auto inner{TRY(through(!type.is_constant()))};
+            const auto inner{TRY(through(true, !type.is_constant()))};
             ++deref_depth_;
             const auto leave_deref{gsl::finally([this] { --deref_depth_; })};
             auto       sub{TRY(pattern_node(inner, pointee, type.is_constant(), top_level))};
@@ -439,15 +456,19 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
 
         // A scrutinee reached through a reference was already looked through
         if (top_level && scrutinee_through_ref_) {
-            const auto inner{TRY(through(*scrutinee_through_ref_))};
+            const auto inner{TRY(through(false, *scrutinee_through_ref_))};
             return pattern_node(inner, type, place_is_const, top_level);
         }
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_MATCH_PATTERN,
-                            fmt::format("A `&` pattern matches through a reference or pointer, "
-                                        "but '{}' is neither",
-                                        comp_.ctx().type_display_name(type)));
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ILLEGAL_MATCH_PATTERN,
+            fmt::format("A `{}` pattern matches through a {}, but '{}' is neither "
+                        "a reference nor a pointer",
+                        (mod().data_of(pat).un.aux & flags::PAT_THROUGH_POINTER) != 0 ? "^" : "&",
+                        (mod().data_of(pat).un.aux & flags::PAT_THROUGH_POINTER) != 0 ? "pointer"
+                                                                                      : "reference",
+                        comp_.ctx().type_display_name(type)));
     }
     default: break;
     }
@@ -1600,10 +1621,10 @@ auto analyzer::comptime_scrutinee(ref operand_ref, const operand& scrutinee, con
     // Anything else is taken apart in a copy, which only read-only captures may alias
     const auto value{comptime_value(scrutinee)};
     if (!value) { return stdx::none; }
-    return comptime_alias{.place  = comp_.new_alloc({.type                = type,
-                                                     .value               = *value,
-                                                     .frame               = frame_,
-                                                     .runtime_depth       = runtime_depth_,
+    return comptime_alias{.place  = comp_.new_alloc({.type          = type,
+                                                     .contents      = {.whole = *value, .parts = {}},
+                                                     .frame         = frame_,
+                                                     .runtime_depth = runtime_depth_,
                                                      .keeps_comptime_type = false}),
                           .access = {.is_const = true, .is_addressable = false, .is_poly = false}};
 }

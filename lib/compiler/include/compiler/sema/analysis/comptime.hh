@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gsl/pointers>
@@ -14,11 +15,18 @@
 
 namespace ghoti::sema::analysis {
 
+// What compile-time memory holds: a whole value, none while it is undefined, and over it each
+// element or field stored since, so a store into a long array touches only that element
+struct comptime_contents {
+    stdx::option<ip::index>                        whole;
+    std::vector<std::pair<u32, comptime_contents>> parts; // sorted by element
+};
+
 // Mutable compile-time state, which only stores change
 struct comptime_alloc {
     // None until an untyped allocation's first store gives it one
     stdx::option<sema::type&> type;
-    stdx::option<ip::index>   value;
+    comptime_contents         contents;
     // The analysis that owns it, which alone may store to it
     u32 frame;
     // The runtime branches around its declaration, which a store may not add to

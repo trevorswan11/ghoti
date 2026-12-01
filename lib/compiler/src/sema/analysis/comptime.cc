@@ -289,7 +289,7 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
             values_.insert_or_assign(param,
                                      operand{comp_.new_alloc({
                                          .type                = type,
-                                         .value               = index,
+                                         .contents            = {.whole = index, .parts = {}},
                                          .frame               = frame_,
                                          .runtime_depth       = runtime_depth_,
                                          .keeps_comptime_type = false,

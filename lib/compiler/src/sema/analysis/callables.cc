@@ -524,7 +524,7 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
         if (at && moves) {
             env.emplace_back(operand{comp_.new_alloc({
                 .type                = type_of(target),
-                .value               = comptime_value(load_comptime(*at)),
+                .contents            = {.whole = comptime_value(load_comptime(*at)), .parts = {}},
                 .frame               = frame_,
                 .runtime_depth       = runtime_depth_,
                 .keeps_comptime_type = false,

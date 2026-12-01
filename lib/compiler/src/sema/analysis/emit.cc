@@ -33,6 +33,7 @@ auto analyzer::new_segment() -> gir::segment_id { return gir_fn_->add_segment().
 auto analyzer::emit_goto(gir::segment_id seg) -> void { builder_.emit_goto(seg); }
 
 auto analyzer::set_location(const source& src) -> void {
+    last_src_.emplace(src);
     if (gir_fn_) { builder_.set_location(comp_.location_of(u_, src)); }
 }
 
