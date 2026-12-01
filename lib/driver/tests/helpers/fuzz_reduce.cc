@@ -70,6 +70,7 @@ class reducer {
     }
 
     // Removes ever smaller chunks of units while the case keeps failing, like ddmin's complements
+    // https://xuhongxu.com/articles/delta-debugging/ddmin.html
     [[nodiscard]] auto remove_chunks(std::vector<std::string> units) -> std::vector<std::string> {
         usize parts{2};
         while (units.size() >= 2 && !out_of_time()) {
