@@ -1262,6 +1262,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `!` or `?` through an `Unwrappable` impl missing `branch` crashed the compiler before the impl's missing member was reported (#631)
 - Fixed: a return whose value failed, in a function with an `errdefer`, crashed the compiler after reporting the value's error (#634)
 - Fixed: a `&T` or `^T` became a `&dyn I` even when `T` had no `impl I`, so the program crashed at runtime or the compiler crashed in LLVM; it is a type error (#630)
+- Fixed: a range used as a value, as `let t = 4..1000000`, took minutes to compile and a huge one hung; one past 2^20 values is an error, and a long constant array is copied from a hidden read-only global instead of stored element by element (#632)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
