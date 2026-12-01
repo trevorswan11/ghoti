@@ -30,6 +30,27 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
+// The fewest elements an array of numbers has before it is read from a global
+constexpr usize HOISTED_ARRAY_MIN{16};
+
+// Whether every element of `agg`, an array of integers, floats or bools, is a known number
+[[nodiscard]] auto is_plain_number_array(const ip::pool&            pool,
+                                         const ip::aggregate_value& agg,
+                                         const sema::type&          type) -> bool {
+    const auto& arr{type.get_data().as<sema::types::array>()};
+    const auto  kind{arr.underlying.get_kind()};
+    if (arr.null_terminated || sema::is_vector(arr.underlying) ||
+        (!sema::is_integer(kind) && !sema::is_float(kind) && kind != sema::type_kind::BOOL)) {
+        return false;
+    }
+    return std::ranges::all_of(agg.elements, [&](const stdx::option<ip::index>& e) {
+        if (!e || pool.is_type(*e)) { return false; }
+        const auto& data{pool.value_at(*e).data};
+        return data.is<i64>() || data.is<u64>() || data.is<i128>() || data.is<u128>() ||
+               data.is<big_int>() || data.is<f128>() || data.is<bool>();
+    });
+}
+
 // One `.name = value` entry of a struct initializer
 struct named_value {
     std::string_view name;
@@ -518,6 +539,16 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
     }
 
     if (is_bit_packed(type)) { return materialize_packed(value, type, src); }
+
+    // A long array of numbers is read from a hidden read-only global, not stored element by element
+    if (const auto agg{value.data.as_opt<ip::aggregate_value>()};
+        agg && type.get_kind() == sema::type_kind::ARRAY &&
+        agg->elements.size() >= HOISTED_ARRAY_MIN && is_plain_number_array(pool, *agg, type)) {
+        auto  name{comp_.literal_global_name("arr_lit")};
+        auto& global{comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
+        global.const_init.emplace(index);
+        return load(global_place(name, type, false));
+    }
     if (const auto agg{value.data.as_opt<ip::aggregate_value>()}) {
         const auto slot{builder_.emit_alloca(type)};
         for (usize i{0}; i < agg->elements.size(); ++i) {

@@ -35,6 +35,9 @@ namespace {
 
 using gir::instruction_kind;
 
+// The most values a range used as a value, an array of them, may hold
+constexpr usize MAX_RANGE_VALUES{usize{1} << 20};
+
 // A range's bounds as its record lists them
 struct range_bounds {
     stdx::option<ref> lo;
@@ -136,16 +139,40 @@ auto analyzer::range_value(inst_id inst, stdx::option<sema::type&> elem, const s
     }()};
 
     // A range whose start is past its end counts down
-    const bool                           down{first > last};
-    const big_int                        one{u128{1}};
-    std::vector<stdx::option<ip::index>> values;
-    for (auto at{first}; down ? (bounds.inclusive ? at >= last : at > last)
-                              : (bounds.inclusive ? at <= last : at < last);
-         at = down ? at - one : at + one) {
+    const bool    down{first > last};
+    const big_int one{u128{1}};
+    const auto    span{down ? first - last : last - first};
+    const auto    count{bounds.inclusive ? span + one : span};
+    if (count > big_int{u128{MAX_RANGE_VALUES}}) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::RANGE_VALUE_TOO_LARGE,
+                            fmt::format("A range used as a value is an array of every value it "
+                                        "takes, and this one has {}, more than {}; iterate it "
+                                        "with `for` instead",
+                                        count.to_string(),
+                                        MAX_RANGE_VALUES));
+    }
+
+    // An integer element fits every value when it fits both ends, so only the ends are coerced
+    const auto typed_at{[&](const big_int& at) -> result<ip::index> {
         const auto untyped{intern_int(pool, at, builtin(sema::type_kind::COMPTIME_INT))};
         const auto typed{
             TRY(coerce_to(operand{untyped}, element, src, {.what = use_site::kind::STORE}))};
-        values.emplace_back(*comptime_value(typed));
+        return *comptime_value(typed);
+    }};
+    const bool integer{sema::is_integer(element.get_kind())};
+    if (integer && !count.is_zero()) {
+        DISCARD(TRY(typed_at(first)));
+        DISCARD(TRY(typed_at(down ? first - (count - one) : first + (count - one))));
+    }
+
+    std::vector<stdx::option<ip::index>> values;
+    values.reserve(static_cast<usize>(*count.to_u128()));
+    for (auto at{first}; down ? (bounds.inclusive ? at >= last : at > last)
+                              : (bounds.inclusive ? at <= last : at < last);
+         at = down ? at - one : at + one) {
+        values.emplace_back(integer ? intern_int(pool, at, element) : TRY(typed_at(at)));
     }
 
     auto& array{comp_.ctx().get_array(sema::types::mut::CONSTANT, false, values.size(), element)};

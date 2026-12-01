@@ -105,6 +105,32 @@ TEST_CASE("A pointer becomes a `dyn` only for a type that implements its interfa
     )") == 7);
 }
 
+TEST_CASE("A range used as a value is bounded and built from a constant (#632)") {
+    CHECK(helpers::raised("const T = 4..4000000000000000000000;\n"
+                          "pub const main = fn(): i32 { return @intCast(T[3]); };",
+                          sema::error::RANGE_VALUE_TOO_LARGE));
+    CHECK(helpers::raised("pub const main = fn(): i32 { let t: [3]u8 = 254..257; return t[0]; };",
+                          sema::error::LITERAL_OUT_OF_RANGE));
+
+    // A long one is copied from a hidden global, so it compiles quickly and reads back right
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 { const t = 4..100000; return @intCast(t[99995] % 100); };
+    )") == 99);
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 { let t: [20]f32 = 1..21; return @intFromFloat(t[19]); };
+    )") == 20);
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut t: [20]mut u8 = 0..20;
+            t[1] = 40;
+            return @intCast(t[1] + t[19]);
+        };
+    )") == 59);
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 { let t = 30..=10; return @intCast(t[20]); };
+    )") == 10);
+}
+
 TEST_CASE("A failing return value under errdefer is reported, not an assert (#634)") {
     CHECK(helpers::raised(R"(
         const R = union(enum) { ok: i32, err: u8 };

@@ -149,6 +149,7 @@ enum class error : u8 {
     TYPE_CAPTURES_RUNTIME_VALUE,
     NOT_A_METHOD,
     DUPLICATE_SYMBOL,
+    RANGE_VALUE_TOO_LARGE,
 };
 
 using diagnostic  = diagnostic<error>;
