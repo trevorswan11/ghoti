@@ -136,9 +136,8 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
     }
 
     test FailingAllocator "fails on the configured allocation" {
-        let mut state: FailingAllocator(
-            .{ .fail_index = .of(2uz) }
-        ) = .init(std.heap.page_allocator);
+        let mut state: FailingAllocator(.{ .fail_index = .of(2uz) }) =
+            .init(std.heap.page_allocator);
         let a = state.allocator();
 
         let first = a.create(i32)!;
@@ -158,9 +157,8 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
     }
 
     test FailingAllocator "fails on the configured resize" {
-        let mut state: FailingAllocator(
-            .{ .resize_fail_index = .of(1uz) }
-        ) = .init(std.heap.page_allocator);
+        let mut state: FailingAllocator(.{ .resize_fail_index = .of(1uz) }) =
+            .init(std.heap.page_allocator);
         let a = state.allocator();
 
         let slice = a.alloc(u8, 8uz)!;

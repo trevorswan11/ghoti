@@ -1734,6 +1734,62 @@ TEST_CASE("A group stays flat when a later list on its line breaks either way (#
     CHECK(signature.contains("\n): R(Handle) {\n"));
 }
 
+TEST_CASE("A value moves under its `=` before a call in the type breaks (#669)") {
+    const auto once{helpers::format_source(
+        "pub const f = fn(): void { { let expected_order: stdOption(Order) = if (expected_unord) "
+        ".empty else match (std0) { 0 => 0 }; } };\n")};
+    CHECK(once.contains("        let expected_order: stdOption(Order) =\n"
+                        "            if (expected_unord) .empty else match (std0) { 0 => 0 };\n"));
+    CHECK(helpers::format_source(once) == once);
+
+    // An attribute takes its own line instead, and a lone name never moves
+    const auto attributed{helpers::format_source(
+        "const f = fn(): void { @[align(@alignOf(Dst))] let result: DstRep = abs_result | "
+        "@truncate(DstRep, sign >> @intCast(src_bits - dst_bits)); };\n")};
+    CHECK(attributed.contains("    @[align(@alignOf(Dst))]\n    let result: DstRep = abs_result"));
+    CHECK(helpers::format_source(attributed) == attributed);
+    const auto stepped{helpers::format_source(
+        "const f = fn(): void { if comptime (has_chunks) { while (i + chunk_size <= n and "
+        "!bytes_differ(chunk_size, a + i, b + i)) : (i += chunk_size) {} } };\n")};
+    CHECK(stepped.contains(": (i += chunk_size) {}"));
+    CHECK(helpers::format_source(stepped) == stepped);
+}
+
+TEST_CASE("A list that can never fit is measured broken by what comes before it (#677)") {
+    const auto once{helpers::format_source(
+        "const f = fn(): i32 {\n    if (@byteSwap() != 0x100f0e0d0c0b0a090807060504030201) if "
+        "(@byteSwap(floor_f32(-1.3) == "
+        "-[_]u128{x0000000180000000FFFFFFFF00000001x00000000000000000000000000000000x00000000800000"
+        "0000000000FFFFFFFF}) ) {  }\n};\n")};
+    CHECK(once.contains("    if (@byteSwap() != 0x100f0e0d0c0b0a090807060504030201) if "));
+    CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("A list holding a block doesn't break the call before it (#684)") {
+    const auto once{helpers::format_source(
+        "pub const test_fn = fn():([_]@TypeOf(0){ undefined, fn():([_]0(undefined){ undefined, "
+        "undefined }) {\n                0;\n            } }) ;\n")};
+    CHECK(once.contains("pub const test_fn = fn(): ([_]@TypeOf(0){\n"));
+    CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("A group stays flat only when its own lists do, so their commas don't change it") {
+    // A comparison that keeps its operator on the line keeps its call flat too
+    const auto compared{helpers::format_source(
+        "pub const main = fn(): i32 {\n    if (@tan(big) != @tan(@bitCast(f32, 0x61ac20b0u32)))\n"
+        "    if (@cos(@\"👨‍👩‍👧\") != @cos(@as(f80, 0.75)) or comptime @log((two)) != "
+        "@log(@as(f128, 3.0))) { return 7; }\n    return 0;\n};\n")};
+    CHECK(helpers::format_source(compared) == compared);
+
+    // An operator stays on its line when the call after it breaks either way
+    const auto chained{helpers::format_source(
+        "const f = fn(comptime T: type): void {\n    if comptime (fn(): i32 {\n        return "
+        "0;\n    } or info.int.signedness != .unsigned) @compileError(\"log2_int requires an "
+        "unsigned integer, got \" + main = fn(): i32 + @typeName(T));\n};\n")};
+    CHECK(chained.contains("    } or info.int.signedness != .unsigned) @compileError(\n"));
+    CHECK(helpers::format_source(chained) == chained);
+}
+
 TEST_CASE("A lone argument ending in an aggregate hugs the parentheses in one pass") {
     const auto once{helpers::format_source(
         "const x = g(0 == [_]u128{ 0, 0x00000000000000000000000000000001, "

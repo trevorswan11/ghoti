@@ -274,9 +274,8 @@ test FixedBufferAllocator "as a backing allocator" {
     let mut words = [8uz]mut u64{ 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64 };
     let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 64uz);
     let mut fba = FixedBufferAllocator.init(bytes);
-    let mut failing: std.testing.FailingAllocator(
-        .{ .fail_index = .of(2uz) }
-    ) = .init(fba.allocator());
+    let mut failing: std.testing.FailingAllocator(.{ .fail_index = .of(2uz) }) =
+        .init(fba.allocator());
     let a = failing.allocator();
 
     let x = a.alloc(u32, 4uz)!;

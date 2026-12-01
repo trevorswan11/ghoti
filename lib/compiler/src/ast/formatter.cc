@@ -1092,7 +1092,7 @@ auto formatter::with_attributes(const stdx::option<attribute_list>& attributes, 
     -> syntax::doc_id {
     if (!attributes) { return head; }
     const auto separator{attributes->force_break ? doc_manager_.hard_line() : doc_manager_.line()};
-    return doc_manager_.group(
+    return doc_manager_.prefix_group(
         doc_manager_.concat({attribute_list_doc(*attributes), separator, head}),
         attributes->force_break);
 }

@@ -52,6 +52,7 @@ auto layout_engine::lay_out(layout_state& state,
         fmt::print(os, "\n");
         pending_cols  = cols;
         current_width = cols;
+        ++state.lines;
     };
 
     const auto space = [&] {
@@ -86,11 +87,20 @@ auto layout_engine::lay_out(layout_state& state,
                     if (!lookahead || !measure(g.child, width_left)) { return false; }
                     const auto flat_end{static_cast<i64>(max_width_) - width_left};
                     const auto broken{static_cast<i64>(broken_end(state, g.child, indent_cols))};
-                    return fits_all(current_width, {g.child}, stack, broken - flat_end);
+                    // Its own groups must stay flat too, or one breaking takes a trailing comma
+                    // that forces it, and the group with it, to break the next time around
+                    return fits_all(current_width, {g.child}, stack, broken - flat_end) &&
+                           stays_flat(state, g.child, indent_cols);
                 }};
                 // Trailing commas on forced-break successors lock in `fits_once_broken` on pass 2
-                const bool flat{!g.force_break &&
-                                (fits(current_width, g.child, stack) || fits_once_broken())};
+                // A prefix's group measures the rest of its line with nothing after it breaking
+                const auto fits_here{[&] {
+                    if (!g.flat_rest) { return fits(current_width, g.child, stack); }
+                    auto width_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
+                    return measure(g.child, width_left) &&
+                           measure_line(stack, {}, width_left, line_rule::FLAT, 0);
+                }};
+                const bool flat{!g.force_break && (fits_here() || fits_once_broken())};
                 stack.emplace_back(
                     g.child, indent_cols, flat ? layout_mode::FLAT : layout_mode::BREAK);
             },
@@ -119,7 +129,10 @@ auto layout_engine::lay_out(layout_state& state,
                 // The source lines carry their own indent
                 pending_cols = 0;
                 for (usize i{0}; const auto line : v.text | std::views::split('\n')) {
-                    if (i++ != 0) { fmt::print(os, "\n"); }
+                    if (i++ != 0) {
+                        fmt::print(os, "\n");
+                        ++state.lines;
+                    }
                     std::string_view text{line.begin(), line.end()};
                     if (text.ends_with('\r')) { text.remove_suffix(1); }
                     fmt::print(os, "{}", text);
@@ -147,6 +160,30 @@ auto layout_engine::lay_out(layout_state& state,
                 const auto         next{last ? content : f.parts[fill_from + 2]};
                 const auto next_rest{fill_from + 3 == f.parts.size() ? after_fill : command_span{}};
 
+                // Whether what follows the next content breaks wherever the separator puts it, so
+                // breaking the separator wouldn't make it fit, as `fits_once_broken` is for a group
+                const auto rest_breaks_either_way{[&](bool with_content) {
+                    if (next_rest.empty()) { return false; }
+                    auto flat_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
+                    if (with_content && !measure(content, flat_left)) { return false; }
+                    if (!measure(separator, flat_left)) { return false; }
+                    const auto next_from{
+                        static_cast<u32>(static_cast<i64>(max_width_) - flat_left)};
+                    if (!measure(next, flat_left)) { return false; }
+                    auto broken_left{static_cast<i64>(max_width_) - static_cast<i64>(inner)};
+                    if (!measure(next, broken_left)) { return false; }
+                    const auto shift{flat_left - broken_left};
+                    const bool rest_fits{
+                        with_content
+                            ? fits_all(current_width, {content, separator, next}, next_rest, shift)
+                            : fits_all(current_width, {separator, next}, next_rest, shift)};
+
+                    // The next content must stay on the line itself, as a flat group's own do
+                    auto from{state};
+                    from.current_width = next_from;
+                    return rest_fits && stays_flat(from, next, content_indent);
+                }};
+
                 // Keep a separator flat if the next content fits after it
                 const auto separator_stays{[&](bool with_content) {
                     const auto fits_line{[&](doc_id last_doc, command_span rest) {
@@ -155,6 +192,7 @@ auto layout_engine::lay_out(layout_state& state,
                                    : fits_all(current_width, {separator, last_doc}, rest);
                     }};
                     if (fits_line(next, next_rest)) { return true; }
+                    if (rest_breaks_either_way(with_content)) { return true; }
 
                     // A content with a head breaks before it when it fits whole on the next line
                     if (!head) { return false; }
@@ -238,6 +276,16 @@ auto layout_engine::broken_end(const layout_state& state, doc_id child, u16 inde
     return simulated.current_width;
 }
 
+auto layout_engine::stays_flat(const layout_state& state, doc_id child, u16 indent_cols) const
+    -> bool {
+    auto simulated{state};
+    simulated.lines = 0;
+    simulated.stack.emplace_back(child, indent_cols, layout_mode::FLAT);
+    std::ostream discard{nullptr};
+    lay_out(simulated, state.stack.size(), discard, true);
+    return simulated.lines == 0;
+}
+
 auto layout_engine::fits(u32                             current_width,
                          doc_id                          doc,
                          gsl::span<const layout_command> rest) const noexcept -> bool {
@@ -253,23 +301,9 @@ auto layout_engine::fits_all(u32                             current_width,
     for (const auto doc : docs) {
         if (!measure(doc, remaining)) { return false; }
     }
-    if (shift) { return measure_line({rest.begin(), rest.end()}, remaining, *shift); }
-    for (const auto& command : rest | std::views::reverse) {
-        // A fill partway through goes on from the part it stopped at
-        if (const auto start{resumed_part(command)}) {
-            const auto& parts{doc_manager_[command.doc].as_opt<docs::fill>()->parts};
-            for (usize i{*start}; i < parts.size(); ++i) {
-                if (const auto done{measure_until_break(parts[i], command.mode, remaining)}) {
-                    return *done;
-                }
-            }
-            continue;
-        }
-        if (const auto done{measure_until_break(command.doc, command.mode, remaining)}) {
-            return *done;
-        }
-    }
-    return true;
+    // The rest of the line is measured as the printer lays it out
+    return measure_line(
+        rest, {}, remaining, shift ? line_rule::SHIFTED : line_rule::PRINTED, shift.value_or(0));
 }
 
 auto layout_engine::resumed_part(const layout_command& command) const -> stdx::option<usize> {
@@ -278,14 +312,43 @@ auto layout_engine::resumed_part(const layout_command& command) const -> stdx::o
     return command.after_content ? command.fill_from + 1 : command.fill_from;
 }
 
-auto layout_engine::measure_line(std::vector<layout_command> pending,
-                                 i64                         width_left,
-                                 stdx::option<i64>           shift) const -> bool {
+auto layout_engine::measure_line(gsl::span<const layout_command> base,
+                                 std::vector<layout_command>     pending,
+                                 i64                             width_left,
+                                 line_rule                       rule,
+                                 i64                             shift) const -> bool {
     const auto push{[&](doc_id doc, layout_mode mode) { pending.emplace_back(doc, 0, mode); }};
-    while (!pending.empty()) {
-        const auto command{pending.back()};
+    // What a doc leaves pending is measured before the commands under it
+    const auto next{[&] {
+        if (!pending.empty()) {
+            const auto command{pending.back()};
+            pending.pop_back();
+            return command;
+        }
+        const auto command{base.back()};
+        base = base.first(base.size() - 1);
+        return command;
+    }};
+    // Whether everything from `doc` to the line's end fits flat, `shift` columns further in
+    const auto fits_flat{[&](doc_id doc) {
+        auto rest{pending};
+        rest.emplace_back(doc, 0, layout_mode::FLAT);
+        return measure_line(base, std::move(rest), width_left - shift, line_rule::FLAT, 0);
+    }};
+    // Whether a doc can't be flat on any line, as with a hard break or more than a line of text
+    const auto never_flat{[&](doc_id doc) {
+        auto whole_line{static_cast<i64>(max_width_)};
+        return !measure(doc, whole_line);
+    }};
+    // Whether a group breaks: shifted, when the rest of the line overflows with it flat, and
+    // printed, when it's never flat
+    const auto group_breaks{[&](doc_id child) {
+        if (rule == line_rule::SHIFTED) { return !fits_flat(child); }
+        return rule == line_rule::PRINTED && never_flat(child);
+    }};
+    while (!pending.empty() || !base.empty()) {
+        const auto command{next()};
         const auto [doc, mode]{std::pair{command.doc, command.mode}};
-        pending.pop_back();
         if (const auto start{resumed_part(command)}) {
             const auto& parts{doc_manager_[doc].as_opt<docs::fill>()->parts};
             for (usize i{parts.size()}; i > *start; --i) { push(parts[i - 1], mode); }
@@ -307,12 +370,8 @@ auto layout_engine::measure_line(std::vector<layout_command> pending,
             [&](docs::group g) -> stdx::option<bool> {
                 // Starting where the decided group broke, a group that overflows its line breaks
                 auto child_mode{g.force_break ? layout_mode::BREAK : mode};
-                if (shift && child_mode == layout_mode::FLAT) {
-                    auto doomed{pending};
-                    doomed.emplace_back(g.child, 0, layout_mode::FLAT);
-                    if (!measure_line(std::move(doomed), width_left - *shift, stdx::none)) {
-                        child_mode = layout_mode::BREAK;
-                    }
+                if (child_mode == layout_mode::FLAT && group_breaks(g.child)) {
+                    child_mode = layout_mode::BREAK;
                 }
                 push(g.child, child_mode);
                 return stdx::none;
@@ -349,6 +408,14 @@ auto layout_engine::measure_line(std::vector<layout_command> pending,
             [&](docs::assigned a) -> stdx::option<bool> {
                 width_left -= 1;
                 if (width_left < 0) { return false; }
+                // A value that can't follow its `=` flat starts the next line, if it's flat there.
+                // A lone name or literal never moves, since breaking something before it reads
+                // better
+                const bool lone{doc_manager_[a.value].as_opt<docs::text>().has_value()};
+                if (rule != line_rule::FLAT && !lone && !fits_flat(a.value) &&
+                    !never_flat(a.value)) {
+                    return true;
+                }
                 push(a.value, mode);
                 return stdx::none;
             },

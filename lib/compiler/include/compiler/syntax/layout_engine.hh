@@ -33,6 +33,8 @@ struct layout_state {
     std::vector<layout_command> stack;
     u32                         current_width{0};
     u16                         pending_cols{0};
+    // How many line breaks were printed
+    u32 lines{0};
 };
 
 class layout_engine {
@@ -48,10 +50,20 @@ class layout_engine {
     auto render(doc_id root, std::ostream& os) -> void;
 
   private:
+    // What measuring the rest of a line breaks besides the commands' own modes
+    enum class line_rule : u8 {
+        FLAT,    // Nothing, every group as its command lays it out
+        PRINTED, // A group that's never flat, and an assigned value that can't follow its `=`
+        SHIFTED, // Each group, or assigned value, whose rest of the line overflows with it flat
+    };
+
+  private:
     // Renders until `until` commands are left. A simulation renders without `lookahead`
     auto lay_out(layout_state& state, usize until, std::ostream& os, bool lookahead) const -> void;
     // The column a group's last line ends at when it's laid out broken
     auto broken_end(const layout_state& state, doc_id child, u16 indent_cols) const -> u32;
+    // Whether a flat group's own groups all stay flat as well, so it's printed on one line
+    auto stays_flat(const layout_state& state, doc_id child, u16 indent_cols) const -> bool;
 
     // True if `doc` and trailing same-line commands in `rest` (innermost last) fit flat
     auto fits(u32 current_width, doc_id doc, gsl::span<const layout_command> rest) const noexcept
@@ -67,10 +79,13 @@ class layout_engine {
         -> stdx::option<bool>;
     // The part a fill partway through goes on from, when `command` is one
     auto resumed_part(const layout_command& command) const -> stdx::option<usize>;
-    // Measures what's pending on the line until its first break, as `fits_all` does with `shift`
-    auto measure_line(std::vector<layout_command> pending,
-                      i64                         width_left,
-                      stdx::option<i64>           shift) const -> bool;
+    // Measures `pending`, then `base` (innermost last), until the line's first break, with what
+    // `rule` breaks on the way. A shifted line continues `shift` columns further in
+    auto measure_line(gsl::span<const layout_command> base,
+                      std::vector<layout_command>     pending,
+                      i64                             width_left,
+                      line_rule                       rule,
+                      i64                             shift) const -> bool;
 
   private:
     doc_manager& doc_manager_;

@@ -1314,6 +1314,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the language server's hover showed `struct` for a local of a declared struct type instead of the type's name (#704)
 - Fixed: a mismatched argument for an imported generic's `auto` parameter crashed the language server, reported against the wrong file (#705)
 - Fixed: comparing a float with a very wide `comptime_int`, as `0.5 > 1 << 0x336761`, never finished (#706)
+- Fixed: `ghoti fmt` measured the rest of a line as if nothing after a group could break, so it broke a call in a declaration's type instead of moving the value under its `=`, and broke a list it could have kept on the line when a later list could never fit or held a block, which a second pass undid (#669, #677, #684)
+    - A group or a binary operator stays on its line when what follows breaks either way only if its own lists stay flat too, so the trailing comma a broken list takes no longer changes the layout on the next pass
+    - An attribute still takes its own line before the value after it moves
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
