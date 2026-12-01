@@ -1304,7 +1304,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a huge `comptime let mut` array, as `[4294967296]mut u32`, never finished building; one holding more than 2^20 elements is reported (#694)
 - Fixed: an unrolled `for` over a type crashed the compiler instead of being reported (#695)
 - Fixed: an inherent `impl` of a type's member, as `impl C.N {}`, overflowed the compiler's stack (#696)
-- Fixed: a `&` pattern in a `match`, as `&mut _`, crashed the compiler; patterns already match through references, so it's reported (#697)
+- Fixed: a `&` pattern in a `match`, as `&mut _`, crashed the compiler; `&pattern` now matches what a reference or pointer reaches, the only way a pattern looks through a `^T`, and `&mut pattern` requires that it reaches a mutable value (#697)
 - Fixed: `ghoti fmt` moved `comptime` after a labeled block's label, as `blk: comptime { ... }`, which didn't parse everywhere `comptime blk: { ... }` did (#698)
 
 ## Builtins

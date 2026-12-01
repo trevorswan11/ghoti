@@ -61,6 +61,8 @@ struct capture_site {
     type&          value_type;
     bool           place_is_const{false};
     bool           place_is_bit_packed{false};
+    // Reached through a reference or pointer, whose memory is its own, whatever holds it
+    bool behind_deref{false};
 };
 
 struct node {

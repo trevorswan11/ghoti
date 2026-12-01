@@ -1966,6 +1966,11 @@ class analyzer {
     std::vector<place> packed_parents_;
     // The pattern each opaque pattern node was built from, by its AST node
     ankerl::unordered_dense::map<usize, inst_id> opaque_patterns_;
+    // Whether the match being built reaches its scrutinee through a reference, mutable or not,
+    // which a top-level `&` pattern names
+    stdx::option<bool> scrutinee_through_ref_;
+    // How many references or pointers the pattern being built is reached through
+    u32 deref_depth_{0};
     // Nonzero inside a comptime body of a runtime function, where nothing may emit GIR
     usize comptime_depth_{0};
     // Inside a signature's `@TypeOf`, which reads a runtime parameter's type only

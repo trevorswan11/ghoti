@@ -545,15 +545,66 @@ TEST_CASE("An impl of a type's member doesn't recurse forever (#696)") {
     )") == 4);
 }
 
-TEST_CASE("A & match pattern is a diagnostic (#697)") {
+TEST_CASE("A & pattern matches through a reference or pointer (#697)") {
+    // Through a reference scrutinee, which every pattern already looks through
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32 };
+        const pick = fn(r: &S): i32 { return match (r) { &.{ .a = 5 } => 1, _ => 2 }; };
+        pub const main = fn(): i32 { let s = S{ .a = 5 }; return pick(&s) * 10 + pick(&S{ .a = 6 }); };
+    )") == 12);
+
+    // Through a pointer, which no other pattern looks through
+    CHECK(helpers::compile_and_run(R"(
+        const O = union(enum) { some: i32, none: void };
+        const S = struct { p: ^i32, o: ^O };
+        const pick = fn(s: S): i32 {
+            return match (s) {
+                .{ .p = &(1..=3), .o = &.some(|x|) } => x,
+                .{ .p = &4, .o = &_ } => 40,
+                .{ .p = &_, .o = &.none } => 50,
+                _ => 60,
+            };
+        };
+        pub const main = fn(): i32 {
+            let mut v: i32 = 2;
+            let mut o = O{ .some = 8 };
+            return pick(.{ .p = ^v, .o = ^o });
+        };
+    )") == 8);
+
+    // `&mut` writes through a mutable pointer
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { p: ^mut i32 };
+        const bump = fn(s: S): void { match (s) { .{ .p = &mut |&mut x| } => { x += 5; }, } };
+        pub const main = fn(): i32 { let mut v: i32 = 2; bump(.{ .p = ^mut v }); return v; };
+    )") == 7);
+
+    // A compile-time reference
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32 };
+        const v = S{ .a = 5 };
+        const k = match (&v) { &.{ .a = 5 } => 3, _ => 4 };
+        pub const main = fn(): i32 { return k; };
+    )") == 3);
+
     CHECK(helpers::raised(
         "const pick = fn(n: i32): i32 { return match (n) { 1 => 10, &mut _ => 9 }; };",
         sema::error::ILLEGAL_MATCH_PATTERN));
     CHECK(helpers::raised(R"(
         const S = struct { a: i32 };
-        const pick = fn(r: &S): i32 { return match (r) { &.{ .a = 5 } => 1, _ => 2 }; };
+        const pick = fn(r: &S): i32 { return match (r) { &mut .{ .a = 5 } => 1, _ => 2 }; };
     )",
                           sema::error::ILLEGAL_MATCH_PATTERN));
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^i32 };
+        const bump = fn(s: S): void { match (s) { .{ .p = &|&mut x| } => { x += 5; }, } };
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^i32 };
+        const pick = fn(s: S): i32 { return match (s) { .{ .p = &(1..=3) } => 1 }; };
+    )",
+                          sema::error::MISSING_FIELD));
 }
 
 } // namespace ghoti::tests

@@ -178,6 +178,20 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
     auto&       pool{comp_.constants()};
     const auto  t{mod().tag_of(pat)};
 
+    // A `&pat` matches `pat` through a reference or pointer, a `&mut pat` only a mutable one
+    const auto through{[&](bool referent_mutable) -> result<inst_id> {
+        const auto bits{mod().data_of(pat).un.aux};
+        if ((bits & flags::MUT) != 0 && (bits & flags::POLY) == 0 && !referent_mutable) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                fmt::format("A `&mut` pattern needs to reach a mutable value, but "
+                                            "'{}' reaches a constant one",
+                                            comp_.ctx().type_display_name(type)));
+        }
+        return *as_inst(mod().data_of(pat).un.operand);
+    }};
+
     // A `&T` is looked through by everything but a capture of the reference itself
     if (const auto referenced{type.get_data().as_opt<sema::types::reference>()};
         referenced && t != tag::pat_capture && t != tag::pat_wildcard) {
@@ -185,15 +199,19 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
             const auto& d{mod().data_of(pat)};
             auto inner{TRY(pattern_node(*as_inst(d.bin.lhs), type, place_is_const, top_level))};
             if (const auto cap{as_inst(d.bin.rhs)}) {
-                inner->captures.emplace_back(pattern_capture(*cap), type, place_is_const, false);
+                inner->captures.emplace_back(
+                    pattern_capture(*cap), type, place_is_const, false, deref_depth_ > 0);
             }
 
             return inner;
         }
 
-        auto& referent{referenced->underlying};
-        auto  sub{TRY(pattern_node(pat, referent, type.is_constant(), top_level))};
-        auto  out{make_node(pattern::node_kind::DEREF, type)};
+        auto&      referent{referenced->underlying};
+        const auto inner{t == tag::pat_deref ? TRY(through(!type.is_constant())) : pat};
+        ++deref_depth_;
+        const auto leave_deref{gsl::finally([this] { --deref_depth_; })};
+        auto       sub{TRY(pattern_node(inner, referent, type.is_constant(), top_level))};
+        auto       out{make_node(pattern::node_kind::DEREF, type)};
         out->children.emplace_back(0, "", referent, false, std::move(sub));
         return out;
     }
@@ -206,7 +224,8 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         const auto sub{rec.ref_field()};
         auto       out{sub ? TRY(pattern_node(*as_inst(*sub), type, place_is_const, top_level))
                            : make_node(pattern::node_kind::WILDCARD, type)};
-        out->captures.emplace_back(pattern_capture(pat), type, place_is_const, false);
+        out->captures.emplace_back(
+            pattern_capture(pat), type, place_is_const, false, deref_depth_ > 0);
         return out;
     }
     case tag::pat_bound: {
@@ -237,7 +256,8 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
 
         auto out{TRY(pattern_node(inner_pat, type, place_is_const, top_level))};
         if (const auto cap{as_inst(d.bin.rhs)}) {
-            out->captures.emplace_back(pattern_capture(*cap), type, place_is_const, false);
+            out->captures.emplace_back(
+                pattern_capture(*cap), type, place_is_const, false, deref_depth_ > 0);
         }
 
         return out;
@@ -404,12 +424,31 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
 
         return out;
     }
-    case tag::pat_deref:
+    case tag::pat_deref: {
+        // A pointer is opaque to every other pattern, so `&pat` is how one matches what it reaches
+        if (const auto ptr{type.get_data().as_opt<sema::types::pointer>()}) {
+            auto&      pointee{ptr->underlying};
+            const auto inner{TRY(through(!type.is_constant()))};
+            ++deref_depth_;
+            const auto leave_deref{gsl::finally([this] { --deref_depth_; })};
+            auto       sub{TRY(pattern_node(inner, pointee, type.is_constant(), top_level))};
+            auto       out{make_node(pattern::node_kind::DEREF, type)};
+            out->children.emplace_back(0, "", pointee, false, std::move(sub));
+            return out;
+        }
+
+        // A scrutinee reached through a reference was already looked through
+        if (top_level && scrutinee_through_ref_) {
+            const auto inner{TRY(through(*scrutinee_through_ref_))};
+            return pattern_node(inner, type, place_is_const, top_level);
+        }
         return comp_.report(u_,
                             src,
                             sema::error::ILLEGAL_MATCH_PATTERN,
-                            "A pattern already matches through a reference, so it takes no `&`; "
-                            "write the pattern without it");
+                            fmt::format("A `&` pattern matches through a reference or pointer, "
+                                        "but '{}' is neither",
+                                        comp_.ctx().type_display_name(type)));
+    }
     default: break;
     }
 
@@ -911,6 +950,16 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
 
     auto&      matched_type{type_of(scrutinee)};
     const bool through_ref{matched_type.get_kind() == sema::type_kind::REFERENCE};
+    // A compile-time reference was already read through above, which a `&` pattern names too
+    auto&      given_type{type_of(given)};
+    const auto ref_type{through_ref ? stdx::option<sema::type&>{matched_type}
+                        : given_type.get_kind() == sema::type_kind::REFERENCE
+                            ? stdx::option<sema::type&>{given_type}
+                            : stdx::none};
+    const auto outer_ref{
+        std::exchange(scrutinee_through_ref_,
+                      ref_type ? stdx::option<bool>{!ref_type->is_constant()} : stdx::none)};
+    const auto restore_ref{gsl::finally([&] { scrutinee_through_ref_ = outer_ref; })};
 
     auto& type{through_ref ? *sema::pointee_of(matched_type) : matched_type};
     TRY(check_match_subject(type, src));
@@ -1636,8 +1685,8 @@ auto analyzer::capture_type(const pattern::capture_site& site, capture_access ro
     const bool wants_mutable{modifier.is_mutable_ref() || modifier.is_mutable_ptr()};
     return alias_type(modifier,
                       site.value_type,
-                      {.is_const       = root.is_const || site.place_is_const,
-                       .is_addressable = root.is_addressable || !wants_mutable,
+                      {.is_const = site.place_is_const || (!site.behind_deref && root.is_const),
+                       .is_addressable = site.behind_deref || root.is_addressable || !wants_mutable,
                        .is_poly        = root.is_poly},
                       "value",
                       *site.capture.payload);
