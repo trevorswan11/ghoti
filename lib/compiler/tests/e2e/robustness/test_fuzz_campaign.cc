@@ -169,4 +169,79 @@ TEST_CASE("A failing return value under errdefer is reported, not an assert (#63
                           sema::error::LITERAL_OUT_OF_RANGE));
 }
 
+TEST_CASE("A type where a compile-time integer belongs is a diagnostic (#649)") {
+    CHECK(helpers::raised(R"(
+        const build = fn(): u8 { let buf: [4]mut u8 = .{ 0, 0, 0, 0 }; return buf[i32]; };
+        const x = build();
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(p: ^align(u32) u32): u32 { return 0; };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const V = @Vector(u32, 0);", sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("Compile-time patterns before a runtime-valued one keep their order (#650)") {
+    CHECK(helpers::compile_and_run(R"(
+        const k = fn(n: i32, m: i32): i32 { return match (n) { 0, m => 1, 5 => 2, _ => 3 }; };
+        pub const main = fn(): i32 { return k(0, 9) * 100 + k(9, 9) * 10 + k(5, 9); };
+    )") == 112);
+    CHECK(helpers::compile_and_run(R"(
+        const k = fn(n: i32, m: i32): i32 { return match (n) { 1, 2, m => 1, 3 => 2, _ => 3 }; };
+        pub const main = fn(): i32 { return k(2, 9) * 100 + k(3, 3) * 10 + k(4, 9); };
+    )") == 113);
+    CHECK(helpers::raised("const k = fn(n: i32, m: i32): i32 { return match (n) { 0, m => 1 }; };",
+                          sema::error::MISSING_FIELD));
+}
+
+TEST_CASE("An anonymous type only in a signature still gets its fields (#651)") {
+    CHECK(helpers::compile_and_run(R"(
+        const a = fn(x: i32, b: union(enum) { b: void }): i32 { return x; };
+        const s = fn(x: [2]struct { b: i32 }): i32 { return 0; };
+        const e = fn(x: enum { b }): struct { c: u8 } { return undefined; };
+        pub const main = fn(): i32 { return 4; };
+    )") == 4);
+}
+
+TEST_CASE("errdefer needs a result that can be tested for a failure (#652)") {
+    constexpr std::string_view rewrap{R"(
+        const R = union(enum) { ok: i32, err: u8 };
+        impl builtin.Rewrappable for R {
+            const From = u8;
+            pub const from_residual = fn(r: u8): @This() { return .{ .err = r }; };
+        }
+    )"};
+    CHECK(
+        helpers::raised(fmt::format("{}const f = fn(): R {{ errdefer _ = 0; return R{{ .ok = 1 }}; "
+                                    "}};\npub const main = fn(): i32 {{ _ = f(); return 0; }};",
+                                    rewrap),
+                        sema::error::ERRDEFER_IN_INFALLIBLE_FN));
+    CHECK(helpers::raised(R"(
+        const f = fn(): auto { errdefer _ = 0; return 1; };
+        pub const main = fn(): i32 { _ = f(); return 0; };
+    )",
+                          sema::error::ERRDEFER_IN_INFALLIBLE_FN));
+
+    // An inferred result that is fallible runs its errdefer on a failure
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        impl builtin.Unwrappable for R {{
+            const Output = i32;
+            const Residual = u8;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, u8) {{
+                return match (self) {{
+                    .ok => |&mut? v| .{{ .@"continue" = v }},
+                    .err => |e| .{{ .@"break" = e }},
+                }};
+            }};
+        }}
+        let mut hits: i32 = 0;
+        const f = fn(n: i32): auto {{
+            errdefer |e| hits += @as(i32, e);
+            if (n > 0) {{ return R{{ .err = 7 }}; }}
+            return R{{ .ok = n }};
+        }};
+        pub const main = fn(): i32 {{ _ = f(1); _ = f(0); return hits; }};
+    )",
+                                               rewrap)) == 7);
+}
+
 } // namespace ghoti::tests

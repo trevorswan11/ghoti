@@ -172,6 +172,17 @@ auto analyzer::analyze_function() -> result<void> {
     rec.skip_u32().skip_u32();
     const auto attrs{rec.body_field()};
 
+    // A type written in the signature alone, like an unread `struct { ... }` parameter, still
+    // needs its fields for the function to be emitted
+    const auto settle{[&](this const auto& self, sema::type& type) -> result<void> {
+        if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+            return self(arr->underlying);
+        }
+        return comp_.require_fields(u_, src_of(fn_->func), type);
+    }};
+    for (const auto param : fn_->params) { TRY(settle(*param)); }
+    TRY(settle(*fn_->return_type));
+
     // A closure's body takes its environment before its own parameters
     stdx::option<gir::value> env_self;
     if (fn_->env) {

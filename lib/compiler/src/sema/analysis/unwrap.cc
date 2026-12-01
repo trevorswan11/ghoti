@@ -87,6 +87,10 @@ auto analyzer::is_rewrappable(sema::type& type, const source& src) -> result<boo
     return TRY(prelude_impl(unref(type), "Rewrappable", src)).has_value();
 }
 
+auto analyzer::is_unwrappable(sema::type& type, const source& src) -> result<bool> {
+    return TRY(unwrap_shape_of(type, src)).has_value();
+}
+
 auto analyzer::unwrap_shape_of(sema::type& operand_type, const source& src)
     -> result<stdx::option<unwrap_shape>> {
     auto&      target{unref(operand_type)};
@@ -615,11 +619,18 @@ auto analyzer::analyze_ret_failure(inst_id inst) -> result<operand> {
     const auto operand_ref{mod().data_of(inst).un.operand};
     const auto value{TRY(resolve_value(operand_ref, src))};
 
-    // A return type that isn't `Unwrappable` never fails
-    const auto shape{TRY(unwrap_shape_of(*fn_->return_type, src))};
+    // A written return type was checked with its declaration, but an inferred one is known here
+    auto&      returned{fn_->return_type->get_kind() == sema::type_kind::AUTO ? type_of(value)
+                                                                              : *fn_->return_type};
+    const auto shape{TRY(unwrap_shape_of(returned, src))};
     if (!shape) {
-        failures_.insert_or_assign(inst, stdx::none);
-        return void_value();
+        return comp_.report(u_,
+                            src,
+                            sema::error::ERRDEFER_IN_INFALLIBLE_FN,
+                            fmt::format("errdefer can only be used in a function returning a "
+                                        "fallible type, but '{}' does not implement "
+                                        "'builtin.Unwrappable'",
+                                        comp_.ctx().type_display_name(returned)));
     }
 
     const auto flow{TRY(emit_flow(operand_ref, value, *shape, src))};

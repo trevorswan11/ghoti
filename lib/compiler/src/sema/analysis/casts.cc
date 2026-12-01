@@ -442,7 +442,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         if (known && from.get_kind() == sema::type_kind::COMPTIME_INT) {
             const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
             const auto bits{gir::size_of(target, layout) * 8};
-            const auto exact{*int_of(comp_.constants().value_at(*known))};
+            const auto exact{*int_of(comp_.constants(), *known)};
             auto&      width{comp_.ctx().get_int(static_cast<u16>(bits), exact.is_negative())};
             const auto widened{TRY(coerce_to(value, width, src, {.what = use_site::kind::STORE}))};
             runtime = TRY(as_runtime(widened, src));
@@ -832,9 +832,7 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
         return big_int{number->encode(*sema::float_format_of(type))};
     }
 
-    if (const auto exact{int_of(pool.value_at(value))}) {
-        return bit_pattern(*exact, domain_of(type).bits);
-    }
+    if (const auto exact{int_of(pool, value)}) { return bit_pattern(*exact, domain_of(type).bits); }
 
     // An enum field is its backing integer, a `void` one no bits at all
     if (const auto e{data.as_opt<ip::enum_value>()}) {
@@ -1148,7 +1146,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             if (const auto lanes{lanes_of(value, vec->len)}; lanes && is_comptime()) {
                 std::vector<stdx::option<ip::index>> out;
                 for (const auto lane : *lanes) {
-                    const auto exact{int_of(pool.value_at(lane))};
+                    const auto exact{int_of(pool, lane)};
                     ASSERT(exact, "'@boolFromInt' checks its lanes are integers");
                     out.emplace_back(pool.intern(!(*exact == big_int{u128{0}}), bool_type));
                 }
@@ -1208,7 +1206,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         // A known address has no number at compile time
         if (known) {
             // An address made from an integer is that integer, read at runtime in a function
-            if (const auto number{int_of(pool.value_at(*known))}) {
+            if (const auto number{int_of(pool, *known)}) {
                 if (!is_comptime()) {
                     return cast_value(instruction_kind::INT_FROM_PTR,
                                       constant(*known, from),
@@ -1466,7 +1464,7 @@ auto analyzer::enum_cast_guard(const operand&    cast,
 
     // A value known at compile time to land on a variant needs no check
     if (const auto known{speculated_value(operand_ref, src)}) {
-        const auto exact{int_of(comp_.constants().value_at(*known))};
+        const auto exact{int_of(comp_.constants(), *known)};
         if (exact && std::ranges::contains(n->enum_values, *exact)) { return {}; }
     }
 

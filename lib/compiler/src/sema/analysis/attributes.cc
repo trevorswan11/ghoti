@@ -103,7 +103,7 @@ auto analyzer::attribute_variant(const attribute_item& item, ref arg, std::strin
 auto analyzer::attribute_alignment(const attribute_item& item) -> stdx::option<sema::alignment> {
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
     const auto  index{attribute_value(item.args.front(), stdx::none, src)};
-    const auto  exact{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
+    const auto  exact{index ? int_of(comp_.constants(), *index) : stdx::none};
     const auto  small{exact ? exact->to_i128() : stdx::none};
     if (small && *small > 0 && (*small & (*small - 1)) == 0 &&
         *small <= std::numeric_limits<u32>::max()) {

@@ -713,6 +713,8 @@ class tree_builder {
     }
 
     auto fail(gsl::span<const witness_step> path) -> usize {
+        // Rows written before an opaque one fall through to the rows from it on
+        if (!fallbacks_.empty()) { return fallbacks_.back(); }
         if (tree_.missing.size() < 8) {
             auto text{render(0, path)};
             if (std::ranges::any_of(path, [](const witness_step& s) { return s.occ != 0; })) {
@@ -742,7 +744,12 @@ class tree_builder {
 
         const auto holds_opaque{std::ranges::any_of(
             rows, [&](const row& r) { return r.cells[col_idx]->kind == node_kind::OPAQUE; })};
-        if (holds_opaque) { return sequence(std::move(rows), std::move(columns), col_idx, path); }
+        if (holds_opaque) {
+            if (first.cells[col_idx]->kind != node_kind::OPAQUE) {
+                return before_opaque(std::move(rows), std::move(columns), col_idx, path);
+            }
+            return sequence(std::move(rows), std::move(columns), col_idx, path);
+        }
 
         switch (first.cells[col_idx]->kind) {
         case node_kind::RECORD:
@@ -1127,6 +1134,23 @@ class tree_builder {
         return lo == hi ? lo.to_string() : fmt::format("{}..={}", lo.to_string(), hi.to_string());
     }
 
+    // The rows before the first opaque one decide as usual, and what none of them matches goes on
+    // to the rows from it on
+    auto before_opaque(std::vector<row>           rows,
+                       std::vector<usize>         columns,
+                       usize                      col,
+                       std::vector<witness_step>& path) -> usize {
+        const auto       opaque{std::ranges::find_if(
+            rows, [&](const row& r) { return r.cells[col]->kind == node_kind::OPAQUE; })};
+        std::vector<row> rest(std::make_move_iterator(opaque), std::make_move_iterator(rows.end()));
+        rows.erase(opaque, rows.end());
+
+        fallbacks_.emplace_back(decide(std::move(rest), columns, path));
+        const auto out{decide(std::move(rows), std::move(columns), path)};
+        fallbacks_.pop_back();
+        return out;
+    }
+
     // An opaque pattern can overlap anything, so rows are tried strictly one at a time
     auto sequence(std::vector<row>           rows,
                   std::vector<usize>         columns,
@@ -1151,6 +1175,7 @@ class tree_builder {
     u32                   ptr_bits_;
     decision_tree         tree_;
     std::vector<node_ptr> wildcards_;
+    std::vector<usize>    fallbacks_;
 };
 
 } // namespace

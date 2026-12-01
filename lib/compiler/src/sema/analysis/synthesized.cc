@@ -356,7 +356,7 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
         const auto value_index{TRY(known_field(*element, "value", src))};
         const auto name{name_index ? pool.value_at(*name_index).data.as_opt<std::string>()
                                    : stdx::none};
-        const auto value{value_index ? int_of(pool.value_at(*value_index)) : stdx::none};
+        const auto value{value_index ? int_of(pool, *value_index) : stdx::none};
         if (!name || !value) {
             return failed("every element of 'fields' needs a compile-time 'name' and 'value'");
         }
@@ -442,7 +442,7 @@ auto analyzer::descriptor_fields(ip::index        desc,
         }
 
         const auto align_index{TRY(known_field(*element, "alignment", src))};
-        const auto requested{align_index ? int_of(pool.value_at(*align_index)) : stdx::none};
+        const auto requested{align_index ? int_of(pool, *align_index) : stdx::none};
         const auto alignment{requested ? requested->to_u128().value_or(0) : u128{0}};
         if (alignment != 0 && (alignment & (alignment - 1)) != 0) {
             return failed(fmt::format("field '{}' alignment {} is not a power of two",

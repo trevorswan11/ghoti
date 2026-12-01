@@ -274,7 +274,7 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
 auto analyzer::alignment_of(ref value_ref, const source& src) -> result<sema::alignment> {
     const auto value{TRY(resolve_value(value_ref, src))};
     const auto known{comptime_value(value)};
-    return checked_alignment(known ? int_of(comp_.constants().value_at(*known)) : stdx::none, src);
+    return checked_alignment(known ? int_of(comp_.constants(), *known) : stdx::none, src);
 }
 
 auto analyzer::checked_alignment(stdx::option<big_int> number, const source& src)
@@ -391,7 +391,7 @@ auto analyzer::array_length(ref len_ref, const source& src) -> result<usize> {
     const auto len{TRY(known)};
     auto&      usize_type{builtin(sema::type_kind::USIZE)};
     const auto coerced{TRY(coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
-    const auto value{int_of(comp_.constants().value_at(TRY(require_comptime(coerced, src))))};
+    const auto value{int_of(comp_.constants(), TRY(require_comptime(coerced, src)))};
     const auto small{value ? value->to_u128() : stdx::none};
     // A length an earlier error left without a value has none to give
     if (!small || *small > static_cast<u128>(std::numeric_limits<usize>::max())) {

@@ -112,7 +112,7 @@ auto analyzer::range_value(inst_id inst, stdx::option<sema::type&> elem, const s
                                 sema::error::TYPE_USED_AS_VALUE,
                                 "A range bound must be a value, not a type");
         }
-        if (!value || !comptime_value(*value) || !int_of(pool.value_at(*comptime_value(*value)))) {
+        if (!value || !comptime_value(*value) || !int_of(pool, *comptime_value(*value))) {
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_OPEN_RANGE,
@@ -124,8 +124,8 @@ auto analyzer::range_value(inst_id inst, stdx::option<sema::type&> elem, const s
     }};
     const auto lo{TRY(bound(*bounds.lo))};
     const auto hi{TRY(bound(*bounds.hi))};
-    const auto first{*int_of(pool.value_at(*comptime_value(lo)))};
-    const auto last{*int_of(pool.value_at(*comptime_value(hi)))};
+    const auto first{*int_of(pool, *comptime_value(lo))};
+    const auto last{*int_of(pool, *comptime_value(hi))};
 
     // The element type is the one asked for, else a typed bound's, else an untyped one's default
     auto& element{[&]() -> sema::type& {
@@ -205,7 +205,7 @@ auto analyzer::comptime_slice(ref               object_ref,
         const auto value{TRY(resolve_value(*r, src))};
         const auto typed{TRY(coerce_to(
             value, builtin(sema::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
-        const auto number{int_of(pool.value_at(TRY(require_comptime(typed, src))))};
+        const auto number{int_of(pool, TRY(require_comptime(typed, src)))};
         const auto small{number ? number->to_u128() : stdx::none};
         return small ? static_cast<usize>(*small) : usize{0};
     }};
@@ -339,7 +339,7 @@ auto analyzer::pack_slice(pack_ref          pack,
         }()};
         if (!value && value.error() != stop::RUNTIME) { return stdx::err{value.error()}; }
         const auto known{value ? comptime_value(*value) : stdx::none};
-        const auto exact{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+        const auto exact{known ? int_of(comp_.constants(), *known) : stdx::none};
         const auto small{exact ? exact->to_i128() : stdx::none};
         if (!small) {
             return comp_.report(
@@ -408,7 +408,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
         const auto known_bound{[&](ref r) -> result<stdx::option<big_int>> {
             const auto value{comptime_value(TRY(resolve_value(r, src)))};
             if (!value || comp_.constants().is_type(*value)) { return stdx::option<big_int>{}; }
-            return int_of(comp_.constants().value_at(*value));
+            return int_of(comp_.constants(), *value);
         }};
         const auto lo{TRY(known_bound(*lo_ref))};
         const auto hi{TRY(known_bound(*hi_ref))};
@@ -500,7 +500,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
     }()};
     if (known_length && hi_ref) {
         const auto known{speculated_value(*hi_ref, src)};
-        const auto end{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+        const auto end{known ? int_of(comp_.constants(), *known) : stdx::none};
         const auto small{end ? end->to_u128() : stdx::none};
         if (small && *small + (inclusive ? 1U : 0U) > *known_length) {
             return comp_.report(u_,
@@ -517,7 +517,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
     // Constant bounds give the slice a constant length, which a range copy checks statically
     const auto constant_of{[&](const gir::value& v) -> stdx::option<u64> {
         if (!v.is_constant()) { return stdx::none; }
-        const auto n{int_of(comp_.constants().value_at(v.constant_index()))};
+        const auto n{int_of(comp_.constants(), v.constant_index())};
         const auto small{n ? n->to_u128() : stdx::none};
         if (!small) { return stdx::none; }
         return static_cast<u64>(*small);
@@ -569,7 +569,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
 auto analyzer::known_range(const range_operands& r, bool inclusive) -> stdx::option<value_range> {
     const auto known{[&](const stdx::option<operand>& bound) -> stdx::option<big_int> {
         const auto index{bound ? comptime_value(*bound) : stdx::none};
-        return index ? int_of(comp_.constants().value_at(*index)) : stdx::none;
+        return index ? int_of(comp_.constants(), *index) : stdx::none;
     }};
     const auto start{r.lo ? known(r.lo) : stdx::option<big_int>{big_int{i128{0}}}};
     const auto end{known(r.hi)};
@@ -595,7 +595,7 @@ auto analyzer::counter_type(const range_operands& r) -> sema::type& {
         (!r.hi || type_of(*r.hi).get_kind() == sema::type_kind::COMPTIME_INT)) {
         const auto negative{[&](const stdx::option<operand>& bound) {
             const auto index{bound ? comptime_value(*bound) : stdx::none};
-            const auto value{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
+            const auto value{index ? int_of(comp_.constants(), *index) : stdx::none};
             return value && value->is_negative();
         }};
         elem = &builtin(negative(r.lo) || negative(r.hi) ? sema::type_kind::ISIZE
@@ -646,7 +646,7 @@ auto analyzer::run_for(inst_id                  inst,
         if (unrolled && !comptime_value(op)) {
             return not_static("range bounds must be compile-time constant");
         }
-        return *int_of(pool.value_at(TRY(require_comptime(op, src))));
+        return *int_of(pool, TRY(require_comptime(op, src)));
     }};
     const auto aliased{[&](usize at) {
         const auto modifier{captures.modifiers[at]};
@@ -1002,7 +1002,7 @@ auto analyzer::analyze_for(inst_id inst) -> result<operand> {
             builder_.emit_store(slot, start);
             if (!r.hi) {
                 const auto lo_index{r.lo ? comptime_value(*r.lo) : stdx::none};
-                const auto lo{lo_index ? int_of(pool.value_at(*lo_index))
+                const auto lo{lo_index ? int_of(pool, *lo_index)
                                        : stdx::option<big_int>{big_int{i128{0}}}};
                 if (lo) { open_starts.emplace_back(infos.size(), *lo); }
             }

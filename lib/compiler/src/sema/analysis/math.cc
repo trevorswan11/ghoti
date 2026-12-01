@@ -99,7 +99,7 @@ auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<ope
         if (comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
             return operand{comp_.constants().intern(ip::undefined_value{}, type)};
         }
-        const auto value{int_of(comp_.constants().value_at(*known))};
+        const auto value{int_of(comp_.constants(), *known)};
         ASSERT(value, "a known integer operand that isn't undefined is a number");
         if (!folds_exactly(type)) {
             const auto swapped{
@@ -130,7 +130,7 @@ auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const s
     if (kind == sema::type_kind::COMPTIME_INT) {
         auto&      i32_type{ctx.get_int(32, true)};
         const auto known{comptime_value(arg)};
-        const auto value{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+        const auto value{known ? int_of(comp_.constants(), *known) : stdx::none};
         if (!value || !value->fits(32, true)) {
             return comp_.report(u_,
                                 src,
@@ -162,7 +162,7 @@ auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const s
         if (comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
             return operand{comp_.constants().intern(ip::undefined_value{}, result_type)};
         }
-        const auto value{int_of(comp_.constants().value_at(*known))};
+        const auto value{int_of(comp_.constants(), *known)};
         ASSERT(value, "a known integer operand that isn't undefined is a number");
         if (!folds_exactly(type)) {
             return operand{intern_int(

@@ -141,6 +141,8 @@ class analyzer {
     [[nodiscard]] auto writes_reference(ref r) const -> bool;
     // Whether a type implements `builtin.Rewrappable`, so a failure can be returned as one
     [[nodiscard]] auto is_rewrappable(sema::type& type, const source& src) -> result<bool>;
+    // Whether a type implements `builtin.Unwrappable`, so a value of it can be tested for a failure
+    [[nodiscard]] auto is_unwrappable(sema::type& type, const source& src) -> result<bool>;
     // Reports a function-only attribute on an interface member that has no body
     auto check_bodyless_attributes(gsl::span<const inst_id> attrs) -> void;
     // Reports `mut?` outside a function's parameters, result, and locals

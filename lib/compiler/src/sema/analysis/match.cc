@@ -332,7 +332,7 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
             return out;
         }
 
-        const auto number{int_of(pool.value_at(value))};
+        const auto number{int_of(pool, value)};
         if (!number) { return opaque_pattern(pat, type, true); }
         if (type.get_kind() == sema::type_kind::ENUM) {
             const auto n{comp_.nominal_of(type)};
@@ -382,10 +382,10 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         }
 
         auto out{make_node(pattern::node_kind::INT_RANGE, type)};
-        out->lo = lo ? *int_of(pool.value_at(*lo)) : min;
+        out->lo = lo ? *int_of(pool, *lo) : min;
         out->hi = max;
         if (hi) {
-            const auto last{*int_of(pool.value_at(*hi))};
+            const auto last{*int_of(pool, *hi)};
             out->hi = inclusive ? last : last - big_int{i128{1}};
         }
 
@@ -598,8 +598,8 @@ auto analyzer::known_opaque(const pattern::node& node, ip::index value, const so
                    &pool.type_at(bound) == &pool.type_at(value);
         }
 
-        const auto lhs{int_of(pool.value_at(bound))};
-        const auto rhs{int_of(pool.value_at(value))};
+        const auto lhs{int_of(pool, bound)};
+        const auto rhs{int_of(pool, value)};
         if (!lhs || !rhs) { return undefined_match(src); }
         return *lhs == *rhs;
     }
@@ -607,11 +607,11 @@ auto analyzer::known_opaque(const pattern::node& node, ip::index value, const so
     const auto lo_body{rec.body_field()};
     const auto hi_body{rec.body_field()};
     const bool inclusive{(rec.u32_field() & flags::INCLUSIVE) != 0};
-    const auto at{int_of(pool.value_at(value))};
+    const auto at{int_of(pool, value)};
     if (!at) { return undefined_match(src); }
-    if (!lo_body.empty() && *at < *int_of(pool.value_at(TRY(side(lo_body))))) { return false; }
+    if (!lo_body.empty() && *at < *int_of(pool, TRY(side(lo_body)))) { return false; }
     if (!hi_body.empty()) {
-        const auto hi{*int_of(pool.value_at(TRY(side(hi_body))))};
+        const auto hi{*int_of(pool, TRY(side(hi_body)))};
         if (inclusive ? hi < *at : !(*at < hi)) { return false; }
     }
 
@@ -1141,8 +1141,8 @@ auto analyzer::match_by_value(const std::vector<match_arm>& arms,
                    &pool.type_at(pattern) == &pool.type_at(value);
         }
 
-        const auto lhs{int_of(pool.value_at(pattern))};
-        const auto rhs{int_of(pool.value_at(value))};
+        const auto lhs{int_of(pool, pattern)};
+        const auto rhs{int_of(pool, value)};
         return lhs && rhs && *lhs == *rhs;
     }};
 
@@ -1181,11 +1181,11 @@ auto analyzer::match_by_value(const std::vector<match_arm>& arms,
                     [&](gsl::span<const inst_id> body) -> result<stdx::option<big_int>> {
                         const auto known{comptime_value(TRY(pattern_operand(body, src_of(pat))))};
                         if (!known || pool.is_type(*known)) { return stdx::option<big_int>{}; }
-                        return int_of(pool.value_at(*known));
+                        return int_of(pool, *known);
                     }};
                 const auto lo{TRY(bound(lo_body))};
                 const auto hi{TRY(bound(hi_body))};
-                const auto at{pool.is_type(value) ? stdx::none : int_of(pool.value_at(value))};
+                const auto at{pool.is_type(value) ? stdx::none : int_of(pool, value)};
                 if (lo && hi && at && *at >= *lo && (inclusive ? *at <= *hi : *at < *hi)) {
                     hit = true;
                     break;

@@ -68,6 +68,8 @@ namespace ghoti::sema::analysis {
 }
 // An integer constant's value, none for any other kind of constant
 [[nodiscard]] auto int_of(const ip::value& v) -> stdx::option<big_int>;
+// The integer an interned constant holds, none for a type or any other kind of constant
+[[nodiscard]] auto int_of(const ip::pool& pool, ip::index i) -> stdx::option<big_int>;
 
 // The name a call's errors give its callee, an instance's as the source writes it
 [[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;

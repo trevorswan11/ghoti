@@ -742,9 +742,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     const bool safety{runtime_safety()};
 
     // A known index past a known length is an error now, a sentinel slot still readable
-    const auto known{index.is_constant()
-                         ? int_of(comp_.constants().value_at(index.constant_index()))
-                         : stdx::none};
+    const auto known{index.is_constant() ? int_of(comp_.constants(), index.constant_index())
+                                         : stdx::none};
     const auto out_of_bounds{[&](u64 len, bool sentinel) -> result<void> {
         const auto small{known ? known->to_i128() : stdx::none};
         const i128 readable{static_cast<i128>(len) + (sentinel ? 1 : 0)};
@@ -932,8 +931,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
             const auto at{TRY(resolve_value(index_ref, src))};
             const auto index{TRY(coerce_to(
                 at, builtin(sema::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
-            const auto number{
-                int_of(comp_.constants().value_at(TRY(require_comptime(index, src))))};
+            const auto number{int_of(comp_.constants(), TRY(require_comptime(index, src)))};
             const auto small{number ? number->to_u128() : stdx::none};
             if (!small || *small >= arr->len) {
                 return comp_.report(u_,
@@ -1343,7 +1341,7 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         if (!r) { return i128{0}; }
         const auto bound{resolve(*r, src)};
         const auto index{bound ? comptime_value(*bound) : stdx::option<ip::index>{}};
-        const auto exact{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
+        const auto exact{index ? int_of(comp_.constants(), *index) : stdx::none};
         return exact ? exact->to_i128() : stdx::none;
     }};
     // An open end is the end of the array sliced
@@ -1607,7 +1605,7 @@ auto element_type_of(sema::type& t) -> stdx::option<sema::type&> {
 
 auto analyzer::pack_elem(pack_ref pack, ref at_ref, const source& src) -> result<operand> {
     const auto at{comptime_value(TRY(resolve_value(at_ref, src)))};
-    const auto exact{at ? int_of(comp_.constants().value_at(*at)) : stdx::none};
+    const auto exact{at ? int_of(comp_.constants(), *at) : stdx::none};
     const auto small{exact ? exact->to_i128() : stdx::none};
     const auto name{indexed_pack_name(src)};
     if (!small) {
@@ -1658,7 +1656,7 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
     const auto& value{pool.value_at(object)};
     const auto  agg{value.data.as_opt<ip::aggregate_value>()};
     const auto  text{value.data.as_opt<std::string>()};
-    const auto  index{int_of(pool.value_at(at))};
+    const auto  index{int_of(pool, at)};
     const auto  elem_type{value.type ? element_type_of(*value.type) : stdx::none};
 
     // A known address of a sequence's elements, like a known slice's `.ptr`, reads one of them

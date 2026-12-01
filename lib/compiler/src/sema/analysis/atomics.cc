@@ -72,7 +72,7 @@ auto analyzer::atomic_enum_arg(builtin_t            which,
     if (!value && value.error() != stop::RUNTIME) { return stdx::err{value.error()}; }
     const auto known{value ? *value : stdx::none};
     const auto variant{known ? variant_name(*known) : stdx::none};
-    const auto number{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+    const auto number{known ? int_of(comp_.constants(), *known) : stdx::none};
     if (!variant || !number) {
         return comp_.report(
             u_,

@@ -1272,6 +1272,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt`'s layout measured a partly laid out fill from its start when deciding a later group, so an argument list after an operator broke on one pass and not the next (#644)
 - Fixed: evaluating a closure that captures its own `let` at compile time, as `comptime pick` for `let pick = fn(...) { return pick(x) + log; }`, overflowed the compiler's stack; it can't be evaluated at compile time (#646)
 - Fixed: the language server's Debug and fuzz builds aborted in the GIR verifier when a missing import left a generic instance half-built; GIR is verified only when no module is already in error (#647)
+- Fixed: a type where a compile-time integer belongs, as in `buf[i32]`, `align(u32)` or `@Vector(u32, 0)`, crashed the compiler instead of being reported (#649)
+- Fixed: a match whose arm lists a compile-time pattern before a runtime-valued one, as `0, m => ...`, crashed the compiler; the patterns are tried in order (#650)
+- Fixed: an anonymous `struct`, `union` or `enum` written only in a function's signature, and never read in its body, crashed codegen (#651)
+- Fixed: `errdefer` crashed the compiler in a function returning `auto`, or a type that implements `builtin.Rewrappable` but not `builtin.Unwrappable`; an inferred fallible result now runs its `errdefer`, and the rest are reported (#652)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

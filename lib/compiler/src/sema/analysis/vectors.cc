@@ -312,7 +312,7 @@ auto analyzer::vector_binary(const binary_info& info,
         sema::is_integer(lane.get_kind())) {
         const auto domain{domain_of(lane)};
         for (const auto amount : *known_r) {
-            const auto exact{int_of(pool.value_at(amount))};
+            const auto exact{int_of(pool, amount)};
             const auto small{exact ? exact->to_i128() : stdx::none};
             if (!small) { continue; }
             const auto probe{
@@ -456,7 +456,7 @@ auto analyzer::vector_lane(const operand& vector, ref index_ref, const source& s
 
     // A known index past the lanes is an error wherever it is read
     const auto known_at{comptime_value(at)};
-    const auto i{known_at ? int_of(comp_.constants().value_at(*known_at)) : stdx::none};
+    const auto i{known_at ? int_of(comp_.constants(), *known_at) : stdx::none};
     const auto small{i ? i->to_u128() : stdx::none};
     if (i && (!small || *small >= vec.len)) {
         return comp_.report(
@@ -650,7 +650,7 @@ auto analyzer::builtin_shuffle(gsl::span<const ref> args, const source& src) -> 
     const auto                     b_len{static_cast<i64>(b_vec->len)};
     for (usize i{0}; i < agg->elements.size(); ++i) {
         const auto element{agg->elements[i]};
-        const auto exact{element ? int_of(pool.value_at(*element)) : stdx::none};
+        const auto exact{element ? int_of(pool, *element) : stdx::none};
         const auto small{exact ? exact->to_i128() : stdx::none};
         if (!small) {
             entries.emplace_back(stdx::none);
