@@ -165,9 +165,7 @@ test "compare f32" {
             let expected_unord = i == 0 or j == 0;
             @expect(expected_unord == unord_f32(arg_i, arg_j));
 
-            let expected_order: std.Option(
-                Order
-            ) = if (expected_unord) .empty
+            let expected_order: std.Option(Order) = if (expected_unord) .empty
                 else match (std.math.order(i - @intFromBool(i >= 9), j - @intFromBool(j >= 9))) {
                     .lt => .of(.lt),
                     .eq => .of(.eq),
@@ -226,9 +224,7 @@ test "compare f64" {
             let expected_unord = i == 0 or j == 0;
             @expect(expected_unord == unord_f64(arg_i, arg_j));
 
-            let expected_order: std.Option(
-                Order
-            ) = if (expected_unord) .empty
+            let expected_order: std.Option(Order) = if (expected_unord) .empty
                 else match (std.math.order(i - @intFromBool(i >= 9), j - @intFromBool(j >= 9))) {
                     .lt => .of(.lt),
                     .eq => .of(.eq),

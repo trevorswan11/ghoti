@@ -598,7 +598,7 @@ auto compilation::declare_function(const unit&           u,
         }
 
         ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
-        auto& type{*TRY(sig.eval_type(type_body, param_src))};
+        auto& type{*TRY(sig.signature_type(type_body, param_src))};
         TRY(sig.check_storable(type, param_src));
         TRY(sig.check_passable(type, param_src));
         const bool is_void{type.get_kind() == sema::type_kind::VOID_};
@@ -617,7 +617,7 @@ auto compilation::declare_function(const unit&           u,
         param_types.emplace_back(&type);
     }
 
-    auto& return_type{*TRY(sig.eval_type(ret, src))};
+    auto& return_type{*TRY(sig.signature_type(ret, src))};
     TRY(sig.check_storable(return_type, src));
     TRY(sig.check_passable(return_type, src));
 
@@ -734,11 +734,13 @@ auto compilation::function_type_of(const unit& u, inst_id func, const member_con
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
         const auto type_body{p.body_field()};
-        param_types.emplace_back(TRY(sig.eval_type(type_body, m.src_of(param))));
+        param_types.emplace_back(TRY(sig.signature_type(type_body, m.src_of(param))));
         TRY(sig.check_passable(*param_types.back(), m.src_of(param)));
+        // A later type may ask a parameter's type but never its value
+        sig.bind(param, operand{gir::value{gir::local_id{}, *param_types.back()}});
     }
 
-    auto& return_type{*TRY(sig.eval_type(ret, src))};
+    auto& return_type{*TRY(sig.signature_type(ret, src))};
     TRY(sig.check_passable(return_type, src));
     auto span{ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }

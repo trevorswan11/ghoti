@@ -1713,6 +1713,27 @@ TEST_CASE("A lone bracketed argument hugs alike whether the source broke it or n
     CHECK(helpers::format_source(long_head, 60) == long_head);
 }
 
+TEST_CASE("A group stays flat when a later list on its line breaks either way (#623)") {
+    const auto typed{helpers::format_source(
+        "const f = fn(): void { let mut buffered: BufferedWriter(std.io.FixedBufferStream) = .{ "
+        ".inner = std.io.FixedBufferStream.init(&storage), .end = 0, .capacity = storage.len * 2 "
+        "}; };\n")};
+    CHECK(typed.contains("    let mut buffered: BufferedWriter(std.io.FixedBufferStream) = .{\n"));
+    CHECK(helpers::format_source(typed) == typed);
+
+    const auto head{helpers::format_source("const f = fn(): i32 { if (i > limit) return g(i32, "
+                                           "first_over(170141183460469231731687303715884105727u8) "
+                                           "+ first_over(1000u32)) - 1000; };\n")};
+    CHECK(head.contains("    if (i > limit) return g(\n"));
+    CHECK(helpers::format_source(head) == head);
+
+    // A later group that fits once the earlier one breaks still makes it break
+    const auto signature{helpers::format_source(
+        "pub const open = fn(path: [:0]u8, access: u32, share: u32, disposition: u32, flags: u32): "
+        "R(Handle) {\n    return;\n};\n")};
+    CHECK(signature.contains("\n): R(Handle) {\n"));
+}
+
 TEST_CASE("A lone argument ending in an aggregate hugs the parentheses in one pass") {
     const auto once{helpers::format_source(
         "const x = g(0 == [_]u128{ 0, 0x00000000000000000000000000000001, "

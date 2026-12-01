@@ -108,6 +108,9 @@ class analyzer {
         -> result<gsl::not_null<sema::type*>>;
     [[nodiscard]] auto eval_type(gsl::span<const inst_id> body, const source& src)
         -> result<gsl::not_null<sema::type*>>;
+    // A parameter or return type, which may ask a runtime parameter's type but not its value
+    [[nodiscard]] auto signature_type(gsl::span<const inst_id> body, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     // A `@[naked]` body holds only inline assembly
     [[nodiscard]] auto check_naked_body() -> result<void>;
     // Analyzes the function's parameters and body into its GIR function

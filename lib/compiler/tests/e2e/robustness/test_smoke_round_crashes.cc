@@ -91,4 +91,29 @@ TEST_CASE("An `undefined` type argument is an error only where it's used, as in 
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A signature type can't read a runtime parameter's value (#624)") {
+    CHECK(helpers::raised(R"(
+        const T = fn(i32: u0): void;
+        pub const main = fn(): i32 { return match (T) { fn(n: i32): n => 1, _ => 0 }; };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 { const F = fn(n: i32): n; _ = F; return 0; };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+    CHECK(helpers::raised(R"(
+        const f = fn(n: i32): n { return n; };
+        pub const main = fn(): i32 { return f(1); };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+
+    // Its type alone is fine
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const F = fn(n: i32): @TypeOf(n);
+            return match (F) { fn(a: i32): i32 => 1, _ => 0 };
+        };
+    )") == 1);
+}
+
 } // namespace ghoti::tests
