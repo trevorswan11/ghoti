@@ -83,6 +83,7 @@ struct scope {
     bool             is_boundary{false};  // a function, or an aggregate's namespace
     bool             is_aggregate{false}; // members reached through a type, exempt from shadowing
     bool             moves{false};
+    bool             is_impl{false}; // an impl's namespace, a module-level item with no captures
     std::string_view type_name{}; // the aggregate's declared name, which members can't take
 
     std::vector<binding>                                            bindings;

@@ -339,7 +339,9 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
     TRY(reject_resolving_elements(type, src));
 
     // A by-value field of a type still resolving its own fields can never be sized
-    if (type.get_kind() == sema::type_kind::STRUCT || type.get_kind() == sema::type_kind::UNION) {
+    const bool aggregate{type.get_kind() == sema::type_kind::STRUCT ||
+                         type.get_kind() == sema::type_kind::UNION};
+    if (aggregate) {
         if (const auto inner{comp_.nominal_of(type)};
             inner && inner->state == nominal_state::FIELDS_RESOLVING) {
             return comp_.report(
@@ -349,8 +351,17 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
                 fmt::format("Field '{}' has an incomplete type; creates an infinite size cycle",
                             name));
         }
+    }
 
-        TRY(comp_.require_fields(u_, src, type));
+    // What the field holds by value, an array's elements included, is sized with it
+    sema::type* held{&type};
+    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
+        held = &arr->underlying;
+    }
+    if (const auto kind{held->get_kind()}; kind == sema::type_kind::ENUM ||
+                                           kind == sema::type_kind::STRUCT ||
+                                           kind == sema::type_kind::UNION) {
+        TRY(comp_.require_fields(u_, src, *held));
     }
 
     return &type;

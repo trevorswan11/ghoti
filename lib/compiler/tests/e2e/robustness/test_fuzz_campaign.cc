@@ -289,4 +289,64 @@ TEST_CASE("An untyped number read from a runtime struct is reported (#658)") {
     )") == 6);
 }
 
+TEST_CASE("A field's anonymous enum and array-held aggregates are resolved with it (#664)") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: enum { x, y } };
+        pub const main = fn(): i32 { let s: S = .{ .a = .y }; return if (s.a == .y) 1 else 0; };
+    )") == 1);
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: [2]struct { b: i32 }, c: [0]enum { a } };
+        const fill = fn(a: []mut S): void { @memset(a, undefined); };
+        pub const main = fn(): i32 {
+            let s: S = .{ .a = .{ .{ .b = 3 }, .{ .b = 4 } }, .c = undefined };
+            return s.a[1].b;
+        };
+    )") == 4);
+}
+
+TEST_CASE("An interface method type reading a parameter is reported, not an assert (#665)") {
+    CHECK(helpers::raised("const Iter = interface { const next = fn(Item): Item; };",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+    CHECK(helpers::raised("const I = interface { const next = fn(&self, x: i32): x; };",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+
+    // A generic method is typed per call, and a plain one still checks
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface {
+            const pick = fn(&self, comptime T: type, x: T): T;
+            const next = fn(&self, x: i32): i32;
+        };
+        const S = struct { v: i32 };
+        impl I for S {
+            pub const pick = fn(&self, comptime T: type, x: T): T { return x; };
+            pub const next = fn(&self, x: i32): i32 { return x + self.v; };
+        }
+        pub const main = fn(): i32 { let s = S{ .v = 1 }; return s.next(s.pick(i32, 2)); };
+    )") == 3);
+}
+
+TEST_CASE("An impl can't name a type local to the function it's written in (#666)") {
+    CHECK(helpers::raised(R"(
+        const F = interface { const f = fn(&self): i32; };
+        pub const main = fn(): i32 {
+            const Point = struct { x: i32 };
+            impl F for Point { pub const f = fn(&self): i32 { return self.x; }; }
+            let p = Point{ .x = 9 };
+            return p.f();
+        };
+    )",
+                          sema::error::ORPHAN_IMPL));
+
+    // One for a module-level type may still be written there
+    CHECK(helpers::compile_and_run(R"(
+        const F = interface { const f = fn(&self): i32; };
+        const Point = struct { x: i32 };
+        pub const main = fn(): i32 {
+            impl F for Point { pub const f = fn(&self): i32 { return self.x; }; }
+            let p = Point{ .x = 9 };
+            return p.f();
+        };
+    )") == 9);
+}
+
 } // namespace ghoti::tests

@@ -450,6 +450,8 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
     {
         const scope_guard scoped{*this, scope_kind::NAMESPACE};
         scoped.get().is_aggregate = true;
+        scoped.get().is_boundary  = true;
+        scoped.get().is_impl      = true;
 
         std::vector<inst_id> params;
         {
