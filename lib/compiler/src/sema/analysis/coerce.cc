@@ -534,8 +534,18 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     }
 
     if (const auto value{op.as_opt<gir::value>()}) {
-        // An untyped number has no runtime form of its own to convert from, as one read from a
-        // field of a runtime struct
+        // An untyped number read at runtime, as through a global's `&22`, is held as an `i32` or
+        // an `f64`, and converts from that, though a float can't become an integer unseen
+        const bool untyped_int{from.get_kind() == sema::type_kind::COMPTIME_INT};
+        if (sema::is_comptime_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&
+            !sema::is_comptime_numeric(target.get_kind()) &&
+            (untyped_int || sema::is_float(target.get_kind()))) {
+            TRY(require_runtime(src));
+            const auto kind{untyped_int && !sema::is_float(target.get_kind())
+                                ? gir::instruction_kind::INT_CAST
+                                : gir::instruction_kind::WIDEN_CAST};
+            return operand{gir::value{builder_.emit_cast(kind, *value, target), target}};
+        }
         if (sema::is_comptime_numeric(from.get_kind()) && sema::is_numeric(target.get_kind()) &&
             !sema::is_comptime_numeric(target.get_kind())) {
             return comp_.report(u_,

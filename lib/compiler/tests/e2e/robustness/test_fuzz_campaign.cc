@@ -277,9 +277,19 @@ TEST_CASE("An untyped number read from a runtime struct is reported (#658)") {
     CHECK(helpers::raised("const S = struct { a: comptime_float };\n"
                           "const get = fn(s: S): u8 { return s.a; };",
                           sema::error::COMPTIME_EVALUATION_FAILED));
-    CHECK(helpers::raised("const S = struct { a: comptime_int };\n"
-                          "const get = fn(s: S): i64 { return s.a; };",
-                          sema::error::COMPTIME_EVALUATION_FAILED));
+
+    // An untyped integer is held as an `i32`, which converts to the target, as a global's `&22`
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: comptime_int };
+        const get = fn(s: S): u8 { return s.a; };
+        const N = &-3;
+        pub const main = fn(): i32 { const x: i64 = N; return get(.{ .a = 200 }) + @as(i32, @intCast(x)); };
+    )") == 197);
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: comptime_float };
+        const get = fn(s: S): f32 { return s.a; };
+        pub const main = fn(): i32 { return @intFromFloat(get(.{ .a = 2.5 }) * 2.0); };
+    )") == 5);
 
     // A compile-time one is still known
     CHECK(helpers::compile_and_run(R"(
@@ -346,6 +356,66 @@ TEST_CASE("An impl can't name a type local to the function it's written in (#666
             let p = Point{ .x = 9 };
             return p.f();
         };
+    )") == 9);
+}
+
+TEST_CASE("A large zero-size array is passed without visiting each element (#672)") {
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(x: [2147483648]u0, y: i32): [3]u0 { _ = x; _ = y; return undefined; };
+        const g = fn(y: i32, e: struct {}): i32 { _ = e; return y; };
+        pub const main = fn(): i32 { _ = f(undefined, 5); return g(5, .{}); };
+    )") == 5);
+}
+
+TEST_CASE("Generic recursion past the limit stops however many calls make it (#673)") {
+    CHECK(helpers::raised(R"(
+        const f = fn(comptime n: usize): usize { _ = f(n + 1); return f(n + 1); };
+        pub const main = fn(): i32 { return @intCast(f(0)); };
+    )",
+                          sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+}
+
+TEST_CASE("An impl bound expression doesn't read as a parameter (#674)") {
+    CHECK(helpers::compile_and_run(R"(
+        const use = fn(x: impl (~0)): void {};
+        pub const main = fn(): i32 { return 2; };
+    )") == 2);
+}
+
+TEST_CASE("@bitCast of an untyped integer needs a target with a bit layout (#675)") {
+    CHECK(helpers::raised("const word: enum { b } = @bitCast(0);", sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const word: struct { a: i32 } = @bitCast(0);",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const p: packed struct { a: i32 } = @bitCast(@as(i32, 7));
+            return p.a;
+        };
+    )") == 7);
+}
+
+TEST_CASE("A bit-packed struct constant global keeps its fields' bits (#676)") {
+    CHECK(helpers::compile_and_run(R"(
+        const P = packed struct { a: i32 };
+        const word = P{ .a = 7 };
+        pub const main = fn(): i32 { return word.a; };
+    )") == 7);
+    CHECK(helpers::compile_and_run(R"(
+        const P = packed struct { a: u4, b: bool, c: u3 };
+        const w = P{ .a = 5, .b = true, .c = 6 };
+        pub const main = fn(): i32 { return @as(u8, @bitCast(w)); };
+    )") == 213);
+    CHECK(helpers::compile_and_run(R"(
+        const Q = packed struct { x: u2, y: u6 };
+        const P = packed struct { q: Q, f: f32 };
+        const w = P{ .q = .{ .x = 3, .y = 1 }, .f = 1.5 };
+        pub const main = fn(): i32 {
+            return @as(i32, w.q.x) * 10 + @as(i32, w.q.y) + @intFromFloat(w.f * 100.0);
+        };
+    )") == 181);
+    CHECK(helpers::compile_and_run(R"(
+        const word: packed struct { a: i32 } = @bitCast(9);
+        pub const main = fn(): i32 { return word.a; };
     )") == 9);
 }
 

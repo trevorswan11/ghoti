@@ -396,16 +396,20 @@ auto compilation::versioned_name(const generic_fn& g) -> std::string {
 }
 
 auto analyzer::note_made_at(instance& made, const source& src) -> result<void> {
-    if (made.made_at) { return {}; }
-    made.made_at.emplace(instance_use{
-        .u   = &u_,
-        .src = src,
-        .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
-    });
+    if (!made.made_at) {
+        made.made_at.emplace(instance_use{
+            .u   = &u_,
+            .src = src,
+            .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
+        });
+        made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
+    }
 
-    // Each instance making a new one, as `f(n)` calling `f(n + 1)`, would never end
-    made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
+    // Each instance making a new one, as `f(n)` calling `f(n + 1)`, would never end, and using one
+    // past the limit again would only go on deeper
     if (made.made_depth > comp_.limits().recursion) {
+        if (made.depth_reported) { return stdx::err{stop::POISON}; }
+        made.depth_reported = !comp_.speculating();
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,

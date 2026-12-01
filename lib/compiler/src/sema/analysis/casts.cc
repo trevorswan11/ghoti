@@ -247,6 +247,8 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
 
     auto& from{type_of(value)};
     if (from.is_poison() || target.is_poison()) { return stdx::err{stop::POISON}; }
+    // A type written in the cast alone, as `packed struct { ... }`, is laid out before its bits
+    TRY(comp_.require_fields(u_, src, target));
     TRY(reject_runtime_to_comptime(value, target, src));
 
     if (which != builtin_t::SPLAT && which != builtin_t::BIT_CAST &&
@@ -637,7 +639,8 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     // An untyped float has the bit pattern of an `f64`, an untyped integer takes the target's
     const auto& source_type{
         from.get_kind() == sema::type_kind::COMPTIME_FLOAT ? builtin(sema::type_kind::F64) : from};
-    if (from.get_kind() == sema::type_kind::COMPTIME_INT) { return {}; }
+    const bool untyped_int{from.get_kind() == sema::type_kind::COMPTIME_INT};
+    if (untyped_int && bit_width(target)) { return {}; }
 
     // An aggregate only has a bit pattern to reinterpret when it is bit-packed
     const auto is_aggregate{[](const sema::type& t) {
@@ -648,12 +651,13 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
         const auto from_bits{bit_width(source_type)};
         const auto to_bits{bit_width(target)};
         if (!from_bits || !to_bits) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("`@bitCast` needs types with a defined bit layout; "
-                                            "'{}' is not a packed struct or union",
-                                            display(from_bits ? target : source_type)));
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("`@bitCast` needs types with a defined bit layout; "
+                            "'{}' is not a packed struct or union",
+                            display(from_bits || untyped_int ? target : source_type)));
         }
 
         if (*from_bits != *to_bits) {
@@ -674,7 +678,7 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     const auto from_bits{bit_width(source_type)};
     const auto to_bits{bit_width(target)};
     if (!from_bits || !to_bits) {
-        const auto& layoutless{from_bits ? target : source_type};
+        const auto& layoutless{from_bits || untyped_int ? target : source_type};
         const bool  is_enum{layoutless.get_kind() == sema::type_kind::ENUM};
         return comp_.report(u_,
                             src,

@@ -292,11 +292,22 @@ class classifier {
         return {.kind = pass_kind::DIRECT, .original = original, .parts = {}, .offsets = {}};
     }
 
+    // An aggregate holding no bytes travels as one empty struct, since the backend would otherwise
+    // split it into each of its elements, however many
+    [[nodiscard]] auto empty_aggregate(llvm::Type* ty) const -> stdx::option<value_plan> {
+        if (!is_by_value_aggregate(ty) || alloc_size(ty) != 0) { return stdx::none; }
+        if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}; st && st->getNumElements() == 0) {
+            return direct(ty);
+        }
+        return coerced(ty, {llvm::StructType::get(context_)});
+    }
+
     [[nodiscard]] static auto memory(llvm::Type* original, pass_kind kind) -> value_plan {
         return {.kind = kind, .original = original, .parts = {}, .offsets = {}};
     }
 
     [[nodiscard]] auto plan_return(abi_model model, llvm::Type* ty) const -> value_plan {
+        if (const auto empty{empty_aggregate(ty)}) { return *empty; }
         if (model == abi_model::WIN64 && is_wide_integer(ty)) { return win64_wide_return(ty); }
         if (!is_by_value_aggregate(ty) || alloc_size(ty) == 0) { return direct(ty); }
         switch (model) {
@@ -319,6 +330,7 @@ class classifier {
     [[nodiscard]] auto
     plan_param(abi_model model, llvm::Type* ty, register_budget& budget, bool fixed) const
         -> value_plan {
+        if (const auto empty{empty_aggregate(ty)}) { return *empty; }
         if (model == abi_model::WIN64 && is_wide_integer(ty)) {
             return memory(ty, pass_kind::INDIRECT);
         }
@@ -422,7 +434,9 @@ class classifier {
                 collect_leaves(field.type, base + field.offset, out);
             }
         } else if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+            // Zero-size elements hold nothing, however many there are
             const auto stride{alloc_size(arr->getElementType())};
+            if (stride == 0) { return; }
             for (u64 i{0}; i < arr->getNumElements(); ++i) {
                 collect_leaves(arr->getElementType(), base + (i * stride), out);
             }
@@ -864,6 +878,7 @@ class classifier {
         }
         if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             const auto stride{alloc_size(arr->getElementType())};
+            if (stride == 0) { return true; }
             for (u64 i{0}; i < arr->getNumElements(); ++i) {
                 if (!riscv_gather(arr->getElementType(), offset + (i * stride), fields)) {
                     return false;

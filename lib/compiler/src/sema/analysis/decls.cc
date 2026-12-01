@@ -499,7 +499,7 @@ auto compilation::declare_function(const unit&           u,
     const auto&   d{m.decl_at(decl)};
     const auto&   src{m.src_of(func)};
     record_reader rec{m, m.data_of(func).pl.extra};
-    const auto    params{rec.body_field()};
+    const auto    params{params_of(m, rec.body_field())};
     const auto    ret{rec.body_field()};
     const auto    fn_body{rec.body_field()};
     const auto    conv{static_cast<ast::calling_convention>(rec.u32_field())};
@@ -728,7 +728,7 @@ auto compilation::function_type_of(const unit& u, inst_id func, const member_con
     const auto&   m{*u.uir};
     const auto&   src{m.src_of(func)};
     record_reader rec{m, m.data_of(func).pl.extra};
-    const auto    params{rec.body_field()};
+    const auto    params{params_of(m, rec.body_field())};
     const auto    ret{rec.body_field()};
     rec.skip_body();
     const auto conv{static_cast<ast::calling_convention>(rec.u32_field())};

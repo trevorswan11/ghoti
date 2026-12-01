@@ -144,6 +144,7 @@ reinterpret_constant(llvm::Constant* source, llvm::Type* ty, u64 offset, const l
     }
     if (auto* at{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
         const auto stride{dl.getTypeAllocSize(at->getElementType()).getFixedValue()};
+        if (stride == 0) { return llvm::Constant::getNullValue(ty); }
         std::vector<llvm::Constant*> elems;
         for (u64 i{0}; i < at->getNumElements(); ++i) {
             elems.emplace_back(
@@ -1281,6 +1282,35 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
             for (const auto& e : agg->elements) { pointee.emplace_back(*e); }
             if (auto* c{anonymous_pointee(pointee, *sema_ty, ty)}) { return c; }
         }
+        // A bit-packed struct is one integer, its fields' bits laid end to end from the lowest
+        const auto packed{sema_ty ? sema_ty->get_data().as_opt<sema::types::struct_t>()
+                                  : stdx::none};
+        if (packed && packed->is_bit_packed() && ty->isIntegerTy()) {
+            const auto& dl{llvm_module_->getDataLayout()};
+            const auto  width{ty->getIntegerBitWidth()};
+            const auto  ptr_bits{dl.getPointerSizeInBits()};
+            llvm::APInt bits{width, 0};
+            u32         offset{0};
+            for (usize i{0}; i < packed->fields.size(); ++i) {
+                const auto field_bits{static_cast<u32>(
+                    sema::packed_field_bits(*packed->fields[i], ptr_bits).value_or(0))};
+                if (field_bits != 0 && i < agg->elements.size() && agg->elements[i]) {
+                    auto* field_ty{llvm::IntegerType::get(context_, field_bits)};
+                    auto* field{
+                        const_to_llvm(*agg->elements[i], types_.translate(*packed->fields[i]))};
+                    if (field && field->getType() != field_ty) {
+                        field = llvm::ConstantFoldCastOperand(
+                            llvm::Instruction::BitCast, field, field_ty, dl);
+                    }
+                    if (const auto* number{llvm::dyn_cast_if_present<llvm::ConstantInt>(field)}) {
+                        bits |= number->getValue().zextOrTrunc(width).shl(offset);
+                    }
+                }
+                offset += field_bits;
+            }
+            return llvm::ConstantInt::get(ty, bits);
+        }
+
         // A closure's environment lays out its captures like a struct's fields
         const auto field_count{[&] -> stdx::option<usize> {
             if (!sema_ty) { return stdx::none; }
