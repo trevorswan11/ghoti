@@ -131,9 +131,7 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                 const auto         next{last ? content : f.parts[fill_from + 2]};
                 const auto next_rest{fill_from + 3 == f.parts.size() ? after_fill : command_span{}};
 
-                // Keep a separator flat if the next content fits after it, measured with the
-                // content when it's still flat. A content with a head breaks before it when it fits
-                // whole on the next line
+                // Keep a separator flat if the next content fits after it
                 const auto separator_stays{[&](bool with_content) {
                     const auto fits_line{[&](doc_id last_doc, command_span rest) {
                         return with_content
@@ -141,6 +139,8 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                                    : fits_all(current_width, {separator, last_doc}, rest);
                     }};
                     if (fits_line(next, next_rest)) { return true; }
+
+                    // A content with a head breaks before it when it fits whole on the next line
                     if (!head) { return false; }
                     if (fits_all(static_cast<u32>(inner), {next}, next_rest)) { return false; }
                     return fits_line(*head, {});
@@ -204,8 +204,7 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                 stack.emplace_back(a.value, indent_cols, mode);
             },
             [&](docs::hug h) {
-                // Hugging needs its first line to fit. A mode handed down from outside a group says
-                // nothing about this line, so it is measured either way
+                // Hugging needs its first line to fit
                 auto width_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
                 const bool first_line_fits{
                     measure_until_break(h.hugged, layout_mode::BREAK, width_left).value_or(true)};

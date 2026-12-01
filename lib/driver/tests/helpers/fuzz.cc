@@ -693,8 +693,7 @@ auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_p
     return cases;
 }
 
-// ` (before -> after)` from `fmt --verbose`'s first differing syntax tree dump lines, without the
-// tree drawing in front of each node
+// ` (before -> after)` from first differing syntax tree dump lines minus the tree drawing
 [[nodiscard]] auto changed_nodes(std::string_view output) -> stdx::option<std::string> {
     const auto node_after{[&](std::string_view label) -> stdx::option<std::string_view> {
         const auto at{output.find(label)};

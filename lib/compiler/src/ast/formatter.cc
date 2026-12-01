@@ -1299,8 +1299,7 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    // A lone argument ending in an aggregate literal, or one that always breaks (a block, a
-    // multiline string), hugs the parentheses
+    // A lone argument ending in an aggregate literal or that always breaks  hugs the parentheses
     const auto lone{lead == 0 && node.arguments.size() == 1 && !node.args_force_break
                         ? node.arguments.front().as_opt<expr_handle>()
                         : stdx::none};
@@ -1314,8 +1313,7 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         return hugged;
     }
 
-    // One that opens with a bracket hugs when its first line fits, `f(g(` with `g`'s arguments
-    // below, which the layout decides alike whether the source broke it or not
+    // One that opens with a bracket hugs when its first line fits
     const auto expanded{doc_manager_.concat({
         callee,
         commented_delimited("(", ")", std::move(args), false, true, node.args_force_break),

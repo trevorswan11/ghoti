@@ -213,6 +213,19 @@ class parser {
         bool           outside_functions_{false};
     };
 
+    // While alive, an `impl I` type may stand for `auto`
+    class impl_sugar_scope {
+      public:
+        explicit impl_sugar_scope(parser& p)
+            : parser_{p}, outer_{std::exchange(p.impl_sugar_allowed_, true)} {}
+        ~impl_sugar_scope() { parser_.impl_sugar_allowed_ = outer_; }
+        MAKE_PINNED(impl_sugar_scope);
+
+      private:
+        parser& parser_;
+        bool    outer_;
+    };
+
   public:
     parser() noexcept = default;
     explicit parser(std::string_view input) noexcept { reset(input); }
@@ -376,20 +389,6 @@ class parser {
         pending_impl_bound_.reset();
         return out;
     }
-
-    // While alive, an `impl I` type may stand for `auto`, as it does in a parameter's or a return
-    // type. Anywhere else nothing would take its bound
-    class impl_sugar_scope {
-      public:
-        explicit impl_sugar_scope(parser& p)
-            : parser_{p}, outer_{std::exchange(p.impl_sugar_allowed_, true)} {}
-        ~impl_sugar_scope() { parser_.impl_sugar_allowed_ = outer_; }
-        MAKE_PINNED(impl_sugar_scope);
-
-      private:
-        parser& parser_;
-        bool    outer_;
-    };
 
     [[nodiscard]] auto impl_sugar_allowed() const noexcept -> bool { return impl_sugar_allowed_; }
 

@@ -36,9 +36,7 @@ struct indent {
 struct group {
     doc_id child;
     bool   force_break{false};
-    // Broken only because the source left a trailing comma, which formatting adds to any list it
-    // breaks. Reading it as a hard break would make layout depend on an earlier pass
-    bool hinted{false};
+    bool   hinted{false}; // Broken only because the source left a trailing comma
 };
 
 struct line_or_space {
@@ -79,11 +77,10 @@ struct assigned {
     doc_id value;
 };
 
-// `hugged` when its first line fits, else `expanded`: `f(g(` on one line with `g`'s arguments
-// below, or `f(` with `g(...)` on a line of its own. Both read the same when flat
+// `f(g(` on one line with `g`'s arguments below, or `f(` with `g(...)` on a new line
 struct hug {
-    doc_id hugged;
-    doc_id expanded;
+    doc_id hugged;   // Active when the first line fits
+    doc_id expanded; // Active when the the first line doesn't fit
 };
 
 } // namespace docs

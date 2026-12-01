@@ -13,6 +13,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/attributes.hh"
