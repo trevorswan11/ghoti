@@ -51,7 +51,7 @@ auto format_constant(const ip::pool& constants, ip::index at) -> std::string {
         // A global's address initializer is its symbol, moved into its elements when sliced
         [](const ip::address_value& a) -> std::string {
             auto text{fmt::format("&@{}", a.symbol)};
-            if (a.offset != 0) { text += fmt::format("+{}", a.offset); }
+            for (const auto step : a.path) { text += fmt::format("[{}]", step); }
             if (a.len) { text += fmt::format("[..{}]", *a.len); }
             return text;
         },

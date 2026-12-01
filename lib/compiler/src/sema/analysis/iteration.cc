@@ -213,7 +213,8 @@ auto analyzer::comptime_slice(ref               object_ref,
         return operand{memory_slice(*view, lo, hi)};
     }
 
-    // A slice of a global array is its address moved to the first element, and a length
+    // A slice of a global array, or of an array in one, is the address of its first element and
+    // a length
     if (const auto global{viewed.as_opt<global_ref>()}; global && !gir_fn_) {
         auto&      global_type{*global->type};
         const auto arr{global_type.get_data().as_opt<sema::types::array>()};
@@ -221,9 +222,11 @@ auto analyzer::comptime_slice(ref               object_ref,
         const auto [lo, hi]{TRY(range(arr->len))};
         const auto mut{global_type.is_constant() ? sema::types::mut::CONSTANT
                                                  : sema::types::mut::MUTABLE};
+        auto       path{global->path};
+        path.emplace_back(lo);
         return operand{pool.intern(ip::address_value{.symbol  = std::string{global->symbol},
                                                      .pointee = {},
-                                                     .offset  = lo,
+                                                     .path    = std::move(path),
                                                      .len     = u64{hi - lo}},
                                    ctx.get_slice(mut, false, arr->underlying))};
     }

@@ -195,6 +195,48 @@ TEST_CASE("A module-level slice of a global array is bounds checked (#592)") {
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("A module-level initializer addresses fields and elements inside globals (#592)") {
+    CHECK(helpers::compile_and_run(R"(
+        const G = struct { a: [3]mut i32, b: i32 };
+        let mut g = G{ .a = [3]mut i32{ 1, 2, 3 }, .b = 4 };
+        let mut arr = [3]mut i32{ 1, 2, 3 };
+        let mut pe: ^mut i32 = ^mut arr[1];
+        let mut pf: ^mut i32 = ^mut g.b;
+        let mut s: []mut i32 = g.a[1..];
+        pub const main = fn(): i32 {
+            *pe = 20;
+            *pf = 40;
+            s[1] = 30;
+            return arr[1] + g.b + g.a[2] + @as(i32, @intCast(s.len));
+        };
+    )") == 20 + 40 + 30 + 2);
+    CHECK(helpers::compile_and_run(R"(
+        const In = struct { x: i32, ys: [2]mut i32 };
+        const Out = struct { pad: u8, in: In, list: [2]In };
+        let mut o = Out{
+            .pad = 1,
+            .in = .{ .x = 5, .ys = [2]mut i32{ 6, 7 } },
+            .list = .{ .{ .x = 8, .ys = [2]mut i32{ 9, 10 } }, .{ .x = 11, .ys = [2]mut i32{ 12, 13 } } },
+        };
+        let mut px: ^mut i32 = ^mut o.in.x;
+        let mut py: ^mut i32 = ^mut o.list[1].ys[1];
+        let ro: ^i32 = ^o.list[0].x;
+        let tail: []mut i32 = o.in.ys[1..];
+        pub const main = fn(): i32 {
+            *px = 50;
+            *py = 100;
+            tail[0] = 70;
+            return o.in.x + o.list[1].ys[1] + *ro + o.in.ys[1] - 100;
+        };
+    )") == 50 + 100 + 8 + 70 - 100);
+    CHECK(helpers::raised(R"(
+        let mut arr = [3]mut i32{ 1, 2, 3 };
+        let mut p: ^mut i32 = ^mut arr[5];
+        pub const main = fn(): i32 { return *p; };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 TEST_CASE("Globals hold each other's addresses (#592)") {
     CHECK(helpers::compile_and_run(R"(
         const N = struct { v: i32, next: ^N };

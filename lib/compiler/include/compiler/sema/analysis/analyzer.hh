@@ -1118,8 +1118,8 @@ class analyzer {
     [[nodiscard]] auto assemble_slice(const gir::value& ptr,
                                       const gir::value& len,
                                       sema::type&       slice_type) -> gir::value;
-    // The runtime value of a global array's elements from an offset, as a pointer or a slice
-    [[nodiscard]] auto global_elements(const ip::address_value& address, sema::type& type)
+    // The runtime address of a part of a global, or a slice of elements from there
+    [[nodiscard]] auto global_part(const ip::address_value& address, sema::type& type)
         -> gir::value;
     [[nodiscard]] auto as_runtime(const operand& op, const source& src) -> result<gir::value>;
     // The runtime address of a compile-time address that names no global

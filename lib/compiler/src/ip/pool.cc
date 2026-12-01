@@ -82,7 +82,7 @@ class key_writer {
     auto write(const address_value& v) -> void {
         text(v.symbol);
         elements(v.pointee);
-        fmt::format_to(std::back_inserter(key_), "+{}", v.offset);
+        fmt::format_to(std::back_inserter(key_), "+[{}]", fmt::join(v.path, ","));
         if (v.len) { fmt::format_to(std::back_inserter(key_), "#{}", *v.len); }
     }
     auto write(const memory_value& v) -> void {

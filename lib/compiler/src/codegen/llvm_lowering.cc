@@ -1070,13 +1070,26 @@ auto llvm_lowering::union_payload_bytes(ip::index at, usize size) const -> std::
     return ghoti::codegen::union_payload_bytes(constants().value_at(at), size);
 }
 
-auto llvm_lowering::element_address(const ip::address_value& addr, llvm::Type* ty)
-    -> llvm::Constant* {
+auto llvm_lowering::part_address(const ip::address_value& addr, llvm::Type* ty) -> llvm::Constant* {
     auto* gv{llvm::dyn_cast_or_null<llvm::GlobalVariable>(resolve_named_constant(addr.symbol))};
     if (!gv) { return nullptr; }
-    auto*                          usize_ty{types_.get_usize_ty()};
-    std::array<llvm::Constant*, 2> indices{llvm::ConstantInt::get(usize_ty, 0),
-                                           llvm::ConstantInt::get(usize_ty, addr.offset)};
+
+    // Each step indexes the type it reaches, a struct by its lowered field and an array by element
+    auto*                        usize_ty{types_.get_usize_ty()};
+    std::vector<llvm::Constant*> indices{llvm::ConstantInt::get(usize_ty, 0)};
+    auto*                        at{gv->getValueType()};
+    for (const auto step : addr.path) {
+        if (auto* st{llvm::dyn_cast<llvm::StructType>(at)}) {
+            const auto field{types_.struct_field_index(st, static_cast<u32>(step))};
+            indices.emplace_back(llvm::ConstantInt::get(types_.get_int32_ty(), field));
+            at = st->getElementType(field);
+        } else if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(at)}) {
+            indices.emplace_back(llvm::ConstantInt::get(usize_ty, step));
+            at = arr->getElementType();
+        } else {
+            return nullptr;
+        }
+    }
     auto* first{llvm::ConstantExpr::getInBoundsGetElementPtr(gv->getValueType(), gv, indices)};
     if (!addr.len) { return first; }
     auto* st{llvm::dyn_cast<llvm::StructType>(ty)};
@@ -1168,8 +1181,8 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
         return llvm::Constant::getNullValue(ty);
     }
     if (const auto addr{data.as_opt<ip::address_value>()}) {
-        if (addr->offset != 0 || addr->len) {
-            if (auto* c{element_address(*addr, ty)}) { return c; }
+        if (!addr->path.empty() || addr->len) {
+            if (auto* c{part_address(*addr, ty)}) { return c; }
             return llvm::Constant::getNullValue(ty);
         }
         if (ty->isPointerTy()) {

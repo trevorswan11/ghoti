@@ -75,8 +75,8 @@ struct const_addr {
     // The pointee's own folded value, when known at compile time. Empty when `symbol` alone
     // identifies the address, or when the pointee's value genuinely isn't const-known.
     std::vector<const_value> pointee;
-    // Elements into the array `symbol` holds, and the slice length when this is a slice of them
-    u64                offset{0};
+    // Field and element indices to a part of what `symbol` holds, and a slice's length from there
+    std::vector<u64>   path{};
     stdx::option<u64>  len{};
     [[nodiscard]] auto operator==(const const_addr& other) const noexcept -> bool;
 };

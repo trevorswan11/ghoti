@@ -50,7 +50,7 @@ auto const_closure::operator==(const const_closure& other) const noexcept -> boo
 }
 
 auto const_addr::operator==(const const_addr& other) const noexcept -> bool {
-    return symbol == other.symbol && pointee == other.pointee && offset == other.offset &&
+    return symbol == other.symbol && pointee == other.pointee && path == other.path &&
            len == other.len;
 }
 
@@ -139,7 +139,7 @@ auto const_value::intern(ip::pool& pool) const -> stdx::option<ip::index> {
         [&](const const_addr& addr) -> result {
             const auto pointee{intern_all(pool, addr.pointee)};
             if (!pointee) { return stdx::none; }
-            return pool.intern(ip::address_value{addr.symbol, *pointee, addr.offset, addr.len},
+            return pool.intern(ip::address_value{addr.symbol, *pointee, addr.path, addr.len},
                                type_);
         },
         [&](const const_dyn_fat_ptr& dyn) -> result {
@@ -184,7 +184,7 @@ auto const_value::intern_or_zero(ip::pool& pool) const -> ip::index {
         },
         [&](const const_addr& addr) {
             return pool.intern(
-                ip::address_value{addr.symbol, all(addr.pointee), addr.offset, addr.len}, type_);
+                ip::address_value{addr.symbol, all(addr.pointee), addr.path, addr.len}, type_);
         },
         [&](const const_closure&) { return zero(); },
         [&](const const_ref&) { return zero(); },
@@ -221,8 +221,7 @@ auto const_value::from_interned(const ip::pool& pool, ip::index at) -> const_val
         },
         [&](const ip::address_value& addr) {
             return const_value{
-                const_addr{addr.symbol, from_all(pool, addr.pointee), addr.offset, addr.len},
-                v.type};
+                const_addr{addr.symbol, from_all(pool, addr.pointee), addr.path, addr.len}, v.type};
         },
         [&](const ip::dyn_value& dyn) {
             return const_value{const_dyn_fat_ptr{dyn.data_symbol, dyn.vtable_symbol}, v.type};
