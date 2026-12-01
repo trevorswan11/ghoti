@@ -240,15 +240,31 @@ auto compilation::check_interface(nominal& iface) -> void {
                 return static_cast<syntax::builtin_t>(call.u32_field()) == syntax::builtin_t::THIS;
             });
         }};
-        const auto check{[&](gsl::span<const inst_id> body, const source& at) {
-            if (body.empty() || names_this(body)) { return; }
-            const auto type{sig.eval_type(body, at)};
-            if (type) { DISCARD(sig.check_storable(**type, at)); }
-        }};
+        const auto check{
+            [&](gsl::span<const inst_id> body, const source& at) -> stdx::option<sema::type&> {
+                if (body.empty() || names_this(body)) { return stdx::none; }
+                const auto type{sig.signature_type(body, at)};
+                if (!type) { return stdx::none; }
+                DISCARD(sig.check_storable(**type, at));
+                return stdx::option<sema::type&>{**type};
+            }};
+        // A generic method's types depend on what each call binds
+        const auto generic{std::ranges::any_of(params, [&](inst_id param) {
+            record_reader p{m, m.data_of(param).pl.extra};
+            p.skip_str().skip_body().skip_body();
+            return (p.u32_field() & (flags::PARAM_COMPTIME | flags::PARAM_PACK)) != 0;
+        })};
+        if (generic) { continue; }
+
         for (const auto param : params) {
             record_reader p{m, m.data_of(param).pl.extra};
             p.skip_str();
-            check(p.body_field(), m.src_of(param));
+            const auto type{check(p.body_field(), m.src_of(param))};
+
+            // A later type may ask a parameter's type but never its value, and `self`'s type is
+            // the implementer's, which nothing here can name
+            auto& bound{type ? *type : ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};
+            sig.bind(param, operand{gir::value{gir::local_id{}, bound}});
         }
         check(ret, m.src_of(method.func));
     }

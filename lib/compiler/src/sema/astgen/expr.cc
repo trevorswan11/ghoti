@@ -274,6 +274,15 @@ auto generator::identifier(source src, source_location at, std::string_view name
         case binding_kind::VALUE:
         case binding_kind::PLACE: {
             const bool is_place{b.kind == binding_kind::PLACE};
+            // An impl applies wherever its target is used, so it can't reach into a function
+            if (std::ranges::any_of(hit->crossed, [](const auto& s) { return s->is_impl; })) {
+                report(at,
+                       sema::error::ORPHAN_IMPL,
+                       "An `impl` is a module-level item, so it can't name '{}', which is local "
+                       "to the enclosing function; declare it at module level",
+                       name);
+                return {to_ref(well_known::undefined), false};
+            }
             if (!hit->crossed.empty()) {
                 const bool loaded{is_place && u == use::VALUE};
                 return {capture_ref(*hit, u, src), is_place && !loaded};
