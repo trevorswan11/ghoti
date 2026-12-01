@@ -567,7 +567,7 @@ auto analyzer::builtin_reduce(gsl::span<const ref> args, const source& src) -> r
             const binary_info less{.kind = gir::instruction_kind::LT, .cls = op_class::ORDERING};
             const auto compared{TRY(fold_binary(less, lane, operand{next}, operand{folded}, src))};
             const auto known{compared ? comptime_value(*compared) : stdx::none};
-            const auto is_less{known ? pool.value_at(*known).data.as_opt<bool>() : stdx::none};
+            const auto is_less{known ? known_as<bool>(pool, *known) : stdx::none};
             ASSERT(is_less, "comparing two known lanes folds");
             if (*is_less == (*op_name == "min")) { folded = next; }
         }
@@ -631,8 +631,7 @@ auto analyzer::builtin_shuffle(gsl::span<const ref> args, const source& src) -> 
     }
 
     const auto known_mask{built_value(mask)};
-    const auto agg{known_mask ? pool.value_at(*known_mask).data.as_opt<ip::aggregate_value>()
-                              : stdx::none};
+    const auto agg{known_mask ? known_as<ip::aggregate_value>(pool, *known_mask) : stdx::none};
     if (!agg || agg->elements.empty()) {
         return fail(2, "the mask must be a compile-time array of lane indices");
     }

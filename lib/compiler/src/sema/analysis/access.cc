@@ -1232,12 +1232,12 @@ auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {
             }
         } else if (!known) {
             return stdx::none;
-        } else if (const auto text{pool.value_at(*known).data.as_opt<std::string>()}) {
+        } else if (const auto text{known_as<std::string>(pool, *known)}) {
             const std::string bytes{*text};
             for (const char c : bytes) {
                 elements.emplace_back(pool.intern(u64{static_cast<u8>(c)}, slice->underlying));
             }
-        } else if (const auto agg{pool.value_at(*known).data.as_opt<ip::aggregate_value>()}) {
+        } else if (const auto agg{known_as<ip::aggregate_value>(pool, *known)}) {
             elements = agg->elements;
         } else {
             return stdx::none;
@@ -1250,8 +1250,7 @@ auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {
 
     // An `undefined` pointer reads an `undefined` value
     const auto pointee{sema::pointee_of(type)};
-    if (known && pointee && !pool.is_type(*known) &&
-        pool.value_at(*known).data.is<ip::undefined_value>()) {
+    if (known && pointee && !pool.is_type(*known) && known_is<ip::undefined_value>(pool, *known)) {
         return operand{pool.intern(ip::undefined_value{}, *pointee)};
     }
 
@@ -1420,7 +1419,7 @@ auto analyzer::entry_aggregate(const operand& op, const source& src)
     -> result<stdx::option<place>> {
     const auto known{op.as_opt<ip::index>()};
     if (!known || !gir_fn_ || is_comptime() || comp_.constants().is_type(*known) ||
-        !comp_.constants().value_at(*known).data.is<ip::aggregate_value>()) {
+        !known_is<ip::aggregate_value>(comp_.constants(), *known)) {
         return stdx::none;
     }
 

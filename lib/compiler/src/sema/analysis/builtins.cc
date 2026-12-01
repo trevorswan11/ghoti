@@ -492,7 +492,7 @@ auto analyzer::builtin_set_runtime_safety(gsl::span<const ref> args, const sourc
     const auto arg_at{arg_src(src, 0).value_or(src)};
     const auto given{TRY(resolve_value(args[0], src))};
     const auto known{comptime_value(given)};
-    const auto enabled{known ? comp_.constants().value_at(*known).data.as_opt<bool>() : stdx::none};
+    const auto enabled{known ? known_as<bool>(comp_.constants(), *known) : stdx::none};
     if (!enabled) {
         return comp_.report(u_,
                             arg_at,
@@ -1079,8 +1079,9 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
         }()};
         const auto known{value ? comptime_value(*value) : stdx::none};
         if (!known || comp_.constants().is_type(*known)) { return stdx::option<std::string>{}; }
-        return comp_.constants().value_at(*known).data.as_opt<std::string>().transform(
-            [](const std::string& s) { return s; });
+        return known_as<std::string>(comp_.constants(), *known).transform([](const std::string& s) {
+            return s;
+        });
     }())};
     if (!name) {
         return comp_.report(u_,
@@ -1152,8 +1153,7 @@ auto analyzer::field_name_of(ref name_ref, const source& src) -> result<std::str
     }
 
     const auto known{comptime_value(name_value)};
-    const auto name{known ? comp_.constants().value_at(*known).data.as_opt<std::string>()
-                          : stdx::none};
+    const auto name{known ? known_as<std::string>(comp_.constants(), *known) : stdx::none};
     if (!name) {
         return comp_.report(u_,
                             src,
@@ -1196,7 +1196,7 @@ auto analyzer::field_name_arg(ref arg, const source& src) -> result<stdx::option
     if (!given && given.error() != stop::RUNTIME) { return stdx::err{given.error()}; }
     const auto known{given ? comptime_value(*given) : stdx::none};
     if (!known || comp_.constants().is_type(*known)) { return stdx::option<std::string>{}; }
-    const auto text{comp_.constants().value_at(*known).data.as_opt<std::string>()};
+    const auto text{known_as<std::string>(comp_.constants(), *known)};
     return text ? stdx::option<std::string>{*text} : stdx::none;
 }
 
@@ -1435,7 +1435,7 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
 
     // A condition known to hold needs no check, one known to fail never runs
     if (const auto known{speculated_value(args.front(), src)}) {
-        const auto held{comp_.constants().value_at(*known).data.as_opt<bool>()};
+        const auto held{known_as<bool>(comp_.constants(), *known)};
         if (held && *held) { return void_value(); }
         // An arm a known condition skips never runs it
         if (held && untaken_ > 0) { return void_value(); }
@@ -1585,7 +1585,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     }};
     const auto flag{[&](std::string_view field) -> result<bool> {
         const auto known{TRY(known_field(desc, field, src))};
-        const auto value{known ? pool.value_at(*known).data.as_opt<bool>() : stdx::none};
+        const auto value{known ? known_as<bool>(pool, *known) : stdx::none};
         if (!value) { return missing(field); }
         return *value;
     }};
@@ -1643,13 +1643,13 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
     }};
     const auto flag{[&](std::string_view field) -> result<bool> {
         const auto known{TRY(known_field(desc, field, src))};
-        const auto value{known ? pool.value_at(*known).data.as_opt<bool>() : stdx::none};
+        const auto value{known ? known_as<bool>(pool, *known) : stdx::none};
         if (!value) { return missing(field); }
         return *value;
     }};
 
     const auto params_index{TRY(known_field(desc, "params", src))};
-    const auto params{params_index ? pool.value_at(*params_index).data.as_opt<ip::aggregate_value>()
+    const auto params{params_index ? known_as<ip::aggregate_value>(pool, *params_index)
                                    : stdx::none};
     if (!params) { return missing("params"); }
     const std::vector<stdx::option<ip::index>> elements{params->elements};
@@ -1812,7 +1812,7 @@ auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> re
     } else if (!args.empty()) {
         const auto value{TRY(resolve_value(args.front(), src))};
         const auto known{comptime_value(value)};
-        const auto text_value{known ? comp_.constants().value_at(*known).data.as_opt<std::string>()
+        const auto text_value{known ? known_as<std::string>(comp_.constants(), *known)
                                     : stdx::none};
         if (!text_value) {
             return comp_.report(u_,

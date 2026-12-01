@@ -263,18 +263,7 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
         return interned_type(elem);
     }
 
-    // An element type written in the slice, as `[]struct { ... }`, has nothing else to resolve it,
-    // though a field's slice needs no layout of its elements, which may still be resolving
-    if (t == tag::slice_type && !comp_.resolving_fields()) {
-        sema::type* held{&elem};
-        while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
-            held = &arr->underlying;
-        }
-        const auto n{comp_.nominal_of(*held)};
-        if (n && n->state == nominal_state::DECLARED && comp_.is_anonymous(*held)) {
-            TRY(comp_.require_fields(u_, src, *held));
-        }
-    }
+    if (t == tag::slice_type) { TRY(resolve_anonymous_element(elem, src)); }
 
     switch (t) {
     case tag::ptr_type: return interned_type(ctx.get_pointer(mut, elem, alignment));
@@ -353,6 +342,20 @@ auto analyzer::analyze_fn_type(inst_id inst) -> result<operand> {
     return interned_type(fn_type);
 }
 
+auto analyzer::resolve_anonymous_element(sema::type& elem, const source& src) -> result<void> {
+    // An element type written in the slice or array, as `[]struct { ... }`, has nothing else to
+    // resolve it, though a field needs no layout of a slice's elements, which may still be
+    // resolving, and resolves an array's elements itself
+    if (comp_.resolving_fields()) { return {}; }
+    sema::type* held{&elem};
+    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
+        held = &arr->underlying;
+    }
+    const auto n{comp_.nominal_of(*held)};
+    if (!n || n->state != nominal_state::DECLARED || !comp_.is_anonymous(*held)) { return {}; }
+    return comp_.require_fields(u_, src, *held);
+}
+
 auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
@@ -367,6 +370,7 @@ auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
                             "`[_]` takes its length from the items of an initializer it starts");
     }
     const auto len{TRY(array_length(*len_ref, src))};
+    TRY(resolve_anonymous_element(elem, src));
     TRY(check_storable(elem, src));
     TRY(check_inhabited(elem, src));
     if (writes_reference(elem_ref)) { TRY(check_element(elem, src)); }

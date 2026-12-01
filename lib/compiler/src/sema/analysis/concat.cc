@@ -10,6 +10,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
@@ -88,8 +89,8 @@ auto analyzer::analyze_concat(inst_id inst) -> result<operand> {
     }
 
     // Reading both before interning, which may move what the pool holds
-    const auto lhs_text{pool.value_at(*lhs_known).data.as_opt<std::string>()};
-    const auto rhs_text{pool.value_at(*rhs_known).data.as_opt<std::string>()};
+    const auto lhs_text{known_as<std::string>(pool, *lhs_known)};
+    const auto rhs_text{known_as<std::string>(pool, *rhs_known)};
     // Strings join into an array of bytes, not a string
     const auto items_of{[&](ip::index known, const stdx::option<std::string>& text)
                             -> stdx::option<std::vector<stdx::option<ip::index>>> {

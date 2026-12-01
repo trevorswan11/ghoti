@@ -352,7 +352,7 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
 auto analyzer::comptime_dyn_object(const operand& op) -> stdx::option<ip::index> {
     const auto known{comptime_value(op)};
     if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
-    const auto dyn{comp_.constants().value_at(*known).data.as_opt<ip::dyn_value>()};
+    const auto dyn{known_as<ip::dyn_value>(comp_.constants(), *known)};
     return dyn ? dyn->object : stdx::none;
 }
 
@@ -426,10 +426,9 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
     // A global's address and its vtable are both symbols, so the pair is a constant
     if (is_comptime()) {
         const auto known{comptime_value(op)};
-        const auto address{known
-                               ? comp_.constants().value_at(*known).data.as_opt<ip::address_value>()
-                               : stdx::none};
-        const bool memory{known && comp_.constants().value_at(*known).data.is<ip::memory_value>()};
+        const auto address{known ? known_as<ip::address_value>(comp_.constants(), *known)
+                                 : stdx::none};
+        const bool memory{known && known_is<ip::memory_value>(comp_.constants(), *known)};
         if (!memory && !address) { return comp_.needs_runtime(u_, src); }
 
         // A value with no symbol of its own is kept whole, its calls dispatched to the impl

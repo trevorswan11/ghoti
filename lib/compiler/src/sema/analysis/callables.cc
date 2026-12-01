@@ -607,6 +607,15 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         // A captured place is borrowed, or copied by a `move fn`
         if (by_ref) {
             const auto target{TRY(resolve(value_ref, src))};
+            // A `comptime let mut` has no runtime place for a function to write through
+            if (target.is<comptime_place>()) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
+                                    fmt::format("A function can't write the `comptime let mut` "
+                                                "'{}', which only compile-time code can change",
+                                                name));
+            }
             const auto at{target.as_opt<place>()};
             ASSERT(at && at->is_mutable && !at->pending,
                    "AstGen borrows only a `let mut` local the closure writes");

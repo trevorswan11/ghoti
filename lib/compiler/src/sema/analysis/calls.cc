@@ -86,7 +86,7 @@ auto analyzer::with_modifier(stdx::option<ref>                       modifier,
         if (const auto literal{value->as_opt<enum_literal>()}) {
             name = literal_name(*literal);
         } else if (const auto index{comptime_value(*value)}) {
-            if (const auto e{comp_.constants().value_at(*index).data.as_opt<ip::enum_value>()}) {
+            if (const auto e{known_as<ip::enum_value>(comp_.constants(), *index)}) {
                 name = e->name;
             }
         }

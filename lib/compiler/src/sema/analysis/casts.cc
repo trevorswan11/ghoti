@@ -1429,8 +1429,7 @@ auto analyzer::align_cast_guard(stdx::option<gir::value> ptr,
     if (alignment <= TRY(effective_alignment(have.underlying, have.alignment, src))) { return {}; }
 
     // An address made from an integer is checked here, any other only once it runs
-    if (const auto address{known ? comp_.constants().value_at(*known).data.as_opt<u64>()
-                                 : stdx::none}) {
+    if (const auto address{known ? known_as<u64>(comp_.constants(), *known) : stdx::none}) {
         if (*address % sema::to_bytes(alignment) == 0) { return {}; }
         return comp_.report(u_,
                             src,

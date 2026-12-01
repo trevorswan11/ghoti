@@ -280,7 +280,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         sema::is_comptime_numeric(from_pointee->get_kind())) {
         if (const auto known{comptime_value(op)}) {
             auto&      pool{comp_.constants()};
-            const auto address{pool.value_at(*known).data.as_opt<ip::address_value>()};
+            const auto address{known_as<ip::address_value>(pool, *known)};
             if (address && address->pointee.size() == 1 && address->symbol.empty()) {
                 const auto pointee{address->pointee.front()};
                 const auto converted{TRY(coerce_to(
@@ -411,7 +411,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         // A known array a runtime body slices is built, then copied into a slot of its own
         if (const auto known{comptime_value(op)};
             !comp_.constants().is_type(*known) &&
-            comp_.constants().value_at(*known).data.is<ip::aggregate_value>()) {
+            known_is<ip::aggregate_value>(comp_.constants(), *known)) {
             const auto built{TRY(as_runtime(op, src))};
             const auto slot{spill(built, from, false)};
             return array_as_slice(slot.address, from, target, true);
@@ -652,7 +652,7 @@ auto analyzer::known_bytes(const ip::aggregate_value& agg, sema::type& elem)
     std::string text;
     for (const auto element : agg.elements) {
         if (!element) { return stdx::none; }
-        const auto byte{comp_.constants().value_at(*element).data.as_opt<u64>()};
+        const auto byte{known_as<u64>(comp_.constants(), *element)};
         if (!byte || *byte > 0xFF) { return stdx::none; }
         text += static_cast<char>(*byte);
     }
@@ -766,7 +766,7 @@ auto analyzer::comptime_referent(const operand& op) -> stdx::option<ip::index> {
     if (const auto memory{memory_place(op)}) { return comptime_value(load_comptime(*memory)); }
     const auto known{comptime_value(op)};
     if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
-    const auto address{comp_.constants().value_at(*known).data.as_opt<ip::address_value>()};
+    const auto address{known_as<ip::address_value>(comp_.constants(), *known)};
     if (!address || address->pointee.size() != 1) { return stdx::none; }
     return address->pointee.front();
 }
@@ -1259,7 +1259,7 @@ auto analyzer::union_tag_as_enum(const operand& op,
     auto&       pool{comp_.constants()};
     const auto  slot{op.as_opt<slot_value>()};
     if (const auto known{slot && slot->known ? slot->known : comptime_value(op)}) {
-        const auto un{pool.value_at(*known).data.as_opt<ip::union_value>()};
+        const auto un{known_as<ip::union_value>(pool, *known)};
         if (!un) {
             return comp_.report(u_,
                                 src,

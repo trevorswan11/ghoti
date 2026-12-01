@@ -96,7 +96,7 @@ auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<ope
 
     if (const auto known{comptime_value(arg)}) {
         // An undefined operand gives an undefined result
-        if (comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+        if (known_is<ip::undefined_value>(comp_.constants(), *known)) {
             return operand{comp_.constants().intern(ip::undefined_value{}, type)};
         }
         const auto value{int_of(comp_.constants(), *known)};
@@ -159,7 +159,7 @@ auto analyzer::bit_count_of(syntax::builtin_t which, const operand& arg, const s
                                                     : semantics::int_unary_op::POPCOUNT};
     if (const auto known{comptime_value(arg)}) {
         // An undefined operand gives an undefined result
-        if (comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+        if (known_is<ip::undefined_value>(comp_.constants(), *known)) {
             return operand{comp_.constants().intern(ip::undefined_value{}, result_type)};
         }
         const auto value{int_of(comp_.constants(), *known)};
@@ -483,7 +483,7 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
     const auto function{*semantics::math_function_of(which)};
     if (const auto known{comptime_value(arg)}) {
         // A typed operand's result is rounded once, into its own format
-        const auto input{comp_.constants().value_at(*known).data.as_opt<f128>()};
+        const auto input{known_as<f128>(comp_.constants(), *known)};
         const auto format{sema::float_format_of(type)};
         if (!input) { return operand{comp_.constants().intern(ip::undefined_value{}, type)}; }
         ASSERT(format, "a typed float has a format");
@@ -539,7 +539,7 @@ auto analyzer::fold_math(math_function function, f128 x, sema::type& type, const
     const auto out{TRY(call_with(kernel, {operand{arg}}, src, false))};
     const auto known{comptime_value(out)};
     ASSERT(known, "a kernel run at compile time on a known float returns one");
-    const auto value{pool.value_at(*known).data.as_opt<f128>()};
+    const auto value{known_as<f128>(pool, *known)};
     ASSERT(value, "a math kernel returns a float");
     return *value;
 }
@@ -579,9 +579,9 @@ auto analyzer::mul_add_of(sema::type& type, gsl::span<const operand> values, con
     const auto c{comptime_value(typed[2])};
     if (a && b && c) {
         if (const auto format{sema::float_format_of(type)}) {
-            const auto fa{pool.value_at(*a).data.as_opt<f128>()};
-            const auto fb{pool.value_at(*b).data.as_opt<f128>()};
-            const auto fc{pool.value_at(*c).data.as_opt<f128>()};
+            const auto fa{known_as<f128>(pool, *a)};
+            const auto fb{known_as<f128>(pool, *b)};
+            const auto fc{known_as<f128>(pool, *c)};
             if (!fa || !fb || !fc) { return operand{pool.intern(ip::undefined_value{}, type)}; }
             const f128 x{*fa};
             const f128 y{*fb};

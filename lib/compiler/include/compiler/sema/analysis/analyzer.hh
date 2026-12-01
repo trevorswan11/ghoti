@@ -510,6 +510,8 @@ class analyzer {
     // `^T`, `&T` and `[]T`
     [[nodiscard]] auto analyze_elem_type(inst_id inst, tag t) -> result<operand>;
     [[nodiscard]] auto analyze_array_type(inst_id inst) -> result<operand>;
+    // Resolves an anonymous element type written in a slice or array, which nothing else resolves
+    auto resolve_anonymous_element(sema::type& elem, const source& src) -> result<void>;
     [[nodiscard]] auto analyze_fn_type(inst_id inst) -> result<operand>;
     // An `align(n)`'s `n`, a power of two known at compile time
     [[nodiscard]] auto alignment_of(ref value_ref, const source& src) -> result<sema::alignment>;

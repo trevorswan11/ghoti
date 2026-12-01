@@ -1296,6 +1296,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `@ptrFromInt` with a non-integer operand, as an array or a float, crashed in LLVM; it's reported (#681)
 - Fixed: storing a function into a mutable compile-time local crashed the compiler (#682)
 - Fixed: `ghoti fmt` broke a guarded match arm with several patterns with a trailing comma before `if`, which reparsed the guard as another pattern (#683)
+- Fixed: a type where a compile-time value is read, as a `@call` modifier, crashed the compiler instead of being reported (#687)
+- Fixed: an array of an anonymous `struct`, `union` or `enum`, as `[_]union(enum) { ... }{}`, never resolved its element type and crashed codegen (#688)
+- Fixed: a function literal writing a `comptime let mut` crashed the compiler; it's reported, since only compile-time code can change one (#689)
+- Fixed: a function literal in a declaration's labeled block could be declared twice under one symbol, which the GIR verifier rejected (#690)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

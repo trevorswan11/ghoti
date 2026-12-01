@@ -19,6 +19,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -390,7 +391,7 @@ auto analyzer::comptime_flow(ref                 operand_ref,
     args.emplace_back(memory_address(*place, self_ref));
     const auto branched{TRY(call_impl_method(*shape.applied, "branch", std::move(args), src))};
     const auto flow{comptime_value(branched)};
-    const auto un{flow ? pool.value_at(*flow).data.as_opt<ip::union_value>() : stdx::none};
+    const auto un{flow ? known_as<ip::union_value>(pool, *flow) : stdx::none};
     if (!un) { return comp_.needs_runtime(u_, src); }
 
     return flow_result{
@@ -456,9 +457,8 @@ auto analyzer::known_capture(const ast::capture_t& capture,
     if (const auto at{memory_place(payload)}) { return operand{memory_address(*at, cap_type)}; }
     auto&      pool{comp_.constants()};
     const auto known{comptime_value(payload)};
-    const auto address{known && !pool.is_type(*known)
-                           ? pool.value_at(*known).data.as_opt<ip::address_value>()
-                           : stdx::none};
+    const auto address{known && !pool.is_type(*known) ? known_as<ip::address_value>(pool, *known)
+                                                      : stdx::none};
     if (!address) { return comp_.needs_runtime(u_, src); }
     return operand{pool.intern(ip::address_value{*address}, cap_type)};
 }
