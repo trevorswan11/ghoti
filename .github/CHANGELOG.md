@@ -1247,6 +1247,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an untyped `undefined` passed to a runtime `auto` parameter crashed codegen; the parameter carries nothing, like `void` (#610)
 - Fixed: `ghoti fmt` changed the meaning of a let-else whose `else` is a statement, a `comptime` pack parameter, and a raw name spelled like a C type, as `@"c_int"` (#611)
 - Fixed: `ghoti fmt` needed two passes on a lone argument ending in an aggregate literal, as `g(0 == [_]u8{ ... })` (#612)
+- Fixed: `@cVaStart` in a top-level statement crashed the compiler, which the language server reached while checking a half-typed file; it is reported (#613)
+- Fixed: an `undefined` argument to a `comptime T: type` parameter crashed the compiler; as in Zig, it is an error only where the function uses `T` (#614)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

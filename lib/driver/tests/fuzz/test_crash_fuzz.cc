@@ -276,13 +276,25 @@ TEST_CASE("Crash fuzz replay", "[.fuzz-replay]") {
 }
 
 // `zig build fuzz-reduce -Dfuzz-case=<file>`: shrinks one crashing case for `GHOTI_FUZZ_MINUTES`,
-// writing `<name>.min.gh` next to it
+// writing `<name>.min.gh` next to it, or `<name>.min.lsp` for a language server session
 TEST_CASE("Crash fuzz reduce", "[.fuzz-reduce]") {
     const auto file{get_env("GHOTI_FUZZ_CASE")};
     if (!file) { SKIP("set GHOTI_FUZZ_CASE"); }
     const std::filesystem::path path{*file};
     const auto                  h{fuzz::harness::from_env()};
     REQUIRE(std::filesystem::exists(h.ghoti));
+
+    if (path.extension() == ".lsp") {
+        const auto script{path_utils::read_file(path)};
+        const auto budget{std::max(minutes_from_env(), std::chrono::minutes{1})};
+        const auto small{fuzz::reduce_session(
+            h, path.stem().string(), script, std::chrono::steady_clock::now() + budget)};
+        REQUIRE(small);
+        const auto out_path{path.parent_path() / fmt::format("{}.min.lsp", path.stem().string())};
+        std::ofstream{out_path, std::ios::binary} << *small;
+        fmt::println("{} -> {} bytes: {}", script.size(), small->size(), out_path.string());
+        return;
+    }
 
     const fuzz::fuzz_case c{path.stem().string(), path_utils::read_file(path)};
     const auto            budget{std::max(minutes_from_env(), std::chrono::minutes{1})};

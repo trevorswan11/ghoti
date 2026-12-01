@@ -14,6 +14,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "helpers/fuzz_lsp.hh"
 #include "helpers/fuzz_syntax.hh"
 #include "support/string_utils.hh"
 
@@ -23,6 +24,10 @@ namespace {
 
 // Node edits tried per round, largest first
 constexpr usize NODE_CANDIDATES{64};
+
+// The messages a reduced session keeps at each end: the handshake, then shutdown and exit
+constexpr usize PINNED_HEAD{2};
+constexpr usize PINNED_TAIL{2};
 
 [[nodiscard]] auto concat(const std::vector<std::string>& units) -> std::string {
     std::string out;
@@ -65,6 +70,7 @@ class reducer {
     }
 
     // Removes ever smaller chunks of units while the case keeps failing, like ddmin's complements
+    // https://xuhongxu.com/articles/delta-debugging/ddmin.html
     [[nodiscard]] auto remove_chunks(std::vector<std::string> units) -> std::vector<std::string> {
         usize parts{2};
         while (units.size() >= 2 && !out_of_time()) {
@@ -122,7 +128,26 @@ class reducer {
     std::chrono::steady_clock::time_point deadline_;
 };
 
+// A harness whose failing candidates land in a scratch dir instead of next to the real crashes
+[[nodiscard]] auto scratch_for(const harness& h, std::string_view name) -> harness {
+    harness scratch{h};
+    scratch.cases_dir = h.work_dir / fmt::format("reduce_{}", name);
+    std::filesystem::create_directories(scratch.cases_dir);
+    return scratch;
+}
+
+auto remove_dir(const std::filesystem::path& dir) -> void {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
 } // namespace
+
+auto remove_units(std::vector<std::string>              units,
+                  const first_failing_fn&               first_failing,
+                  std::chrono::steady_clock::time_point deadline) -> std::vector<std::string> {
+    return reducer{first_failing, deadline}.remove_chunks(std::move(units));
+}
 
 auto reduce_source(std::string                           source,
                    const first_failing_fn&               first_failing,
@@ -139,14 +164,8 @@ auto reduce_source(std::string                           source,
 
 auto reduce(const harness& h, const fuzz_case& c, std::chrono::steady_clock::time_point deadline)
     -> stdx::option<fuzz_case> {
-    // Candidates that still fail land in a scratch dir instead of next to the real crashes
-    harness scratch{h};
-    scratch.cases_dir = h.work_dir / fmt::format("reduce_{}", c.name);
-    std::filesystem::create_directories(scratch.cases_dir);
-    const auto cleanup{[&] {
-        std::error_code ec;
-        std::filesystem::remove_all(scratch.cases_dir, ec);
-    }};
+    const auto scratch{scratch_for(h, c.name)};
+    const auto cleanup{[&] { remove_dir(scratch.cases_dir); }};
 
     const auto first{scratch.run_one(c)};
     if (!first.is_bug()) {
@@ -180,6 +199,110 @@ auto reduce(const harness& h, const fuzz_case& c, std::chrono::steady_clock::tim
     auto source{reduce_source(c.source, first_failing, deadline)};
     cleanup();
     return fuzz_case{fmt::format("{}.min{}", base, suffix), std::move(source)};
+}
+
+auto reduce_session(const harness&                        h,
+                    std::string_view                      name,
+                    std::string_view                      script,
+                    std::chrono::steady_clock::time_point deadline) -> stdx::option<std::string> {
+    const auto scratch{scratch_for(h, name)};
+    const auto cleanup{[&] { remove_dir(scratch.cases_dir); }};
+    const auto first{run_lsp(scratch, name, script)};
+    if (!is_compiler_bug(first)) {
+        cleanup();
+        return stdx::none;
+    }
+
+    const auto       target{signature(first)};
+    usize            next{0};
+    first_failing_fn first_failing{
+        [&](const std::vector<std::string>& candidates) -> stdx::option<usize> {
+            for (usize i{0}; i < candidates.size(); i += scratch.jobs) {
+                const auto           count{std::min(candidates.size() - i, scratch.jobs)};
+                const auto           from{std::exchange(next, next + count)};
+                std::vector<outcome> runs(count);
+                for_each_parallel(count, scratch.jobs, [&](usize j) {
+                    runs[j] =
+                        run_lsp(scratch, fmt::format("{}_m{}", name, from + j), candidates[i + j]);
+                });
+                for (usize j{0}; j < count; ++j) {
+                    if (is_compiler_bug(runs[j]) && signature(runs[j]) == target) { return i + j; }
+                }
+                if (std::chrono::steady_clock::now() >= deadline) { break; }
+            }
+            return stdx::none;
+        }};
+
+    // The handshake and the shutdown stay, so every candidate is a session the server finishes
+    auto messages{split_session(script)};
+    if (messages.size() <= PINNED_HEAD + PINNED_TAIL) {
+        cleanup();
+        return std::string{script};
+    }
+    const std::vector<std::string> head{messages.begin(),
+                                        messages.begin() + static_cast<isize>(PINNED_HEAD)};
+    const std::vector<std::string> tail{messages.end() - static_cast<isize>(PINNED_TAIL),
+                                        messages.end()};
+    std::vector<std::string>       middle{messages.begin() + static_cast<isize>(PINNED_HEAD),
+                                          messages.end() - static_cast<isize>(PINNED_TAIL)};
+    const auto                     session_of{[&](const std::vector<std::string>& part) {
+        return concat(head) + concat(part) + concat(tail);
+    }};
+
+    // Candidates for one message, each tried as the session with that message replaced
+    const auto replacing{[&](usize at) -> first_failing_fn {
+        return [&, at](const std::vector<std::string>& candidates) {
+            std::vector<std::string> sessions;
+            for (const auto& candidate : candidates) {
+                auto part{middle};
+                part[at] = candidate;
+                sessions.emplace_back(session_of(part));
+            }
+            return first_failing(sessions);
+        };
+    }};
+
+    const auto out_of_time{[&] { return std::chrono::steady_clock::now() >= deadline; }};
+    for (auto size{session_of(middle).size()}, before{size + 1}; size < before && !out_of_time();
+         size = session_of(middle).size()) {
+        before = size;
+        middle = remove_units(
+            std::move(middle),
+            [&](const std::vector<std::string>& candidates) {
+                std::vector<std::string> sessions;
+                for (const auto& candidate : candidates) {
+                    sessions.emplace_back(concat(head) + candidate + concat(tail));
+                }
+                return first_failing(sessions);
+            },
+            deadline);
+
+        for (usize m{0}; m < middle.size() && !out_of_time(); ++m) {
+            for (auto fewer{without_one_change(middle[m])}; !fewer.empty();
+                 fewer = without_one_change(middle[m])) {
+                const auto found{replacing(m)(fewer)};
+                if (!found) { break; }
+                middle[m] = std::move(fewer[*found]);
+            }
+        }
+
+        for (usize m{0}; m < middle.size() && !out_of_time(); ++m) {
+            const auto text{document_text(middle[m])};
+            if (!text) { continue; }
+            const auto message{middle[m]};
+            const auto texts_fail{[&](const std::vector<std::string>& texts) {
+                std::vector<std::string> candidates;
+                for (const auto& t : texts) {
+                    candidates.emplace_back(with_document_text(message, t));
+                }
+                return replacing(m)(candidates);
+            }};
+            middle[m] = with_document_text(message, reduce_source(*text, texts_fail, deadline));
+        }
+    }
+
+    cleanup();
+    return session_of(middle);
 }
 
 } // namespace ghoti::tests::fuzz

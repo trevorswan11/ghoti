@@ -710,8 +710,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             if (binds_type) {
                 // A type parameter keeps a slot of its own, which every call leaves undefined
                 binding.slots.emplace_back(&type);
+                // An `undefined` type, as in Zig, is an error only where the body uses it
                 binding.mangled_params.emplace_back(
-                    comp_.mangle_type(comp_.constants().type_at(index)));
+                    comp_.constants().is_type(index)
+                        ? comp_.mangle_type(comp_.constants().type_at(index))
+                        : std::string{"undefined"});
                 continue;
             }
 

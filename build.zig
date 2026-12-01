@@ -53,6 +53,7 @@ pub fn build(b: *std.Build) !void {
     fuzz_flags.appendSlice(&.{
         "-DGHOTI_RELEASE",
         "-DGHOTI_FUZZ", // keep the GIR verifier on
+        "-g", // so a failed assertion's stack trace names functions and lines
         "-fsanitize-coverage=trace-pc-guard",
         "-fno-autolink", // off so the coverage flag doesn't pull in a sanitizer runtime, since support has the hooks
     });
@@ -106,6 +107,7 @@ pub fn build(b: *std.Build) !void {
             .auto_install = false,
             .stdx_dep = fuzz_stdx_dep,
             .kaleidoscope = false,
+            .stack_traces = true,
         });
         tests.addFuzzSteps(b, fuzz_artifacts.ghoti);
     }
@@ -182,6 +184,7 @@ pub const ProjectPaths = struct {
     };
     const ghoti = "ghoti/main.cc";
     const ghoti_dir = "ghoti/";
+    const stack_trace = "tools/fuzz_stack_trace.zig";
 
     const support: Project = .{
         .inc = "lib/support/include/",
@@ -199,6 +202,7 @@ pub const ProjectPaths = struct {
             .zig = &.{
                 "build.zig",
                 "build.zig.zon",
+                stack_trace,
                 site ++ "rebuild.zig",
                 third_party ++ "go/SiteBuilder.zig",
             },
@@ -282,7 +286,7 @@ const TestArtifacts = struct {
         const fuzz_minutes = b.option(u32, "fuzz-minutes", "Time budget for the fuzz steps (default: 20)") orelse 20;
         const fuzz_dir = b.option([]const u8, "fuzz-dir", "Where the fuzz steps keep their corpus and crashes (default: zig-out/fuzz)");
         const fuzz_replay = b.option([]const u8, "fuzz-replay", "Rerun every .gh file in this directory through fuzz-crash instead of mutating");
-        const fuzz_case = b.option([]const u8, "fuzz-case", "The crashing .gh file fuzz-reduce shrinks");
+        const fuzz_case = b.option([]const u8, "fuzz-case", "The crashing .gh file or .lsp session fuzz-reduce shrinks");
 
         // Random-seed differential rounds for a time budget
         const semantics = b.addRunArtifact(self.compiler_tests);
@@ -293,9 +297,11 @@ const TestArtifacts = struct {
         const semantics_step = b.step("fuzz-semantics", "Check compile-time folding against runtime results on random operands");
         semantics_step.dependOn(&semantics.step);
 
+        // Its own name gives it its own pdb beside it, which its stack traces read
         const fuzz_name = b.fmt("ghoti-fuzz{s}", .{fuzz_ghoti.rootModuleTarget().exeFileExt()});
-        // Its pdb would replace the main build's, which has the same name. Debuggers find it in the cache
-        const install_fuzz_ghoti = b.addInstallArtifact(fuzz_ghoti, .{ .dest_sub_path = fuzz_name, .pdb_dir = .disabled });
+        fuzz_ghoti.name = "ghoti-fuzz";
+        fuzz_ghoti.out_filename = fuzz_name;
+        const install_fuzz_ghoti = b.addInstallArtifact(fuzz_ghoti, .{});
         const absolute = struct {
             fn path(owner: *std.Build, p: []const u8) []const u8 {
                 return if (std.fs.path.isAbsolute(p)) p else owner.pathFromRoot(p);
@@ -362,6 +368,8 @@ fn addArtifacts(
         profile: bool = false,
         // False for a second host build, since kaleidoscope's options can only be declared once
         kaleidoscope: bool = true,
+        // Whether `std::terminate`, as a failed assertion, prints a stack trace first
+        stack_traces: bool = false,
     },
 ) !struct {
     libsupport: *std.Build.Step.Compile,
@@ -526,6 +534,16 @@ fn addArtifacts(
     });
     // Deeply nested (or recursively instantiated) source recurses deeply through every pass
     ghoti.stack_size = 64 * 1024 * 1024;
+    if (config.stack_traces) {
+        ghoti.root_module.addObject(b.addObject(.{
+            .name = "stack_trace",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(ProjectPaths.stack_trace),
+                .target = target,
+                .optimize = config.optimize,
+            }),
+        }));
+    }
     try stdx.DepStamp.add(b, ghoti, &(ProjectPaths.driver_deps ++ .{ProjectPaths.ghoti_dir}));
     if (config.auto_install) b.installArtifact(ghoti);
     if (config.cdb_steps) |cdb_steps| cdb_steps.append(&ghoti.step);

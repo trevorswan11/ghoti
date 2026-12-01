@@ -1,3 +1,4 @@
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -7,10 +8,13 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "helpers/fuzz.hh"
 #include "helpers/fuzz_lsp.hh"
+#include "helpers/fuzz_reduce.hh"
 #include "helpers/fuzz_syntax.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -143,6 +147,53 @@ TEST_CASE("Language server scripts are framed sessions") {
     CHECK(script.contains(R"("method":"initialize")"));
     CHECK(script.contains(R"("method":"shutdown")"));
     CHECK(last.contains(R"("method":"exit")"));
+}
+
+TEST_CASE("Language server scripts split into messages a reducer can edit") {
+    fuzz::fragment_pool pool;
+    pool.add(PROGRAM, fuzz::node_spans(PROGRAM));
+    std::mt19937_64 rng{3};
+    const auto      script{fuzz::lsp_script(PROGRAM, "file:///x.gh", pool, rng)};
+    const auto      messages{fuzz::split_session(script)};
+    REQUIRE(messages.size() >= 7);
+    std::string joined;
+    for (const auto& message : messages) { joined += message; }
+    CHECK(joined == script);
+
+    // The `didOpen` carries the whole program, which can be swapped for another text
+    const auto open{messages[2]};
+    REQUIRE(fuzz::document_text(open) == std::string{PROGRAM});
+    const auto swapped{fuzz::with_document_text(open, "const x = 1;")};
+    CHECK(fuzz::document_text(swapped) == std::string{"const x = 1;"});
+    CHECK(fuzz::split_session(swapped).size() == 1);
+    CHECK_FALSE(fuzz::document_text(messages.front()));
+}
+
+TEST_CASE("A multi-change edit offers each change dropped") {
+    const std::string body{
+        R"({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///x.gh","version":2},"contentChanges":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"a"},{"range":{"start":{"line":0,"character":1},"end":{"line":0,"character":1}},"text":"b"}]}})"};
+    const auto message{fmt::format("Content-Length: {}\r\n\r\n{}", body.size(), body)};
+    const auto fewer{fuzz::without_one_change(message)};
+    REQUIRE(fewer.size() == 2);
+    CHECK(fewer[0].contains(R"("text":"b")"));
+    CHECK_FALSE(fewer[0].contains(R"("text":"a")"));
+    CHECK(fewer[1].contains(R"("text":"a")"));
+    CHECK(fuzz::without_one_change(fewer[0]).empty());
+    CHECK_FALSE(fuzz::document_text(message));
+}
+
+TEST_CASE("Removing units keeps only the ones a failure needs") {
+    const std::vector<std::string> units{"a", "b", "BUG", "c", "d", "e", "f", "g"};
+    const auto                     kept{fuzz::remove_units(
+        units,
+        [](const std::vector<std::string>& candidates) -> stdx::option<usize> {
+            for (usize i{0}; i < candidates.size(); ++i) {
+                if (candidates[i].contains("BUG")) { return i; }
+            }
+            return stdx::none;
+        },
+        std::chrono::steady_clock::now() + std::chrono::minutes{1})};
+    CHECK(kept == std::vector<std::string>{"BUG"});
 }
 
 } // namespace ghoti::tests
