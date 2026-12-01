@@ -1783,6 +1783,15 @@ TEST_CASE("The rest of a line goes on from where a broken fill stopped (#644)") 
     CHECK(helpers::format_source(once) == once);
 }
 
+TEST_CASE(
+    "An if expression as an assignment target or a postfix operand keeps its grouping (#653)") {
+    CHECK(helpers::format_source("const f = fn(): void {\n    return if (c) 0; = 0;\n};\n") ==
+          "const f = fn(): void {\n    return (if (c) 0) = 0;\n};\n");
+    CHECK(helpers::format_source("const f = fn(): void {\n    (^if (c) 0;?);\n};\n") ==
+          "const f = fn(): void {\n    (^(if (c) 0)?);\n};\n");
+    round_trips("const f = fn(): void {\n    x = (if (c) 0 else 1)?;\n};");
+}
+
 TEST_CASE("A member access on an integer literal keeps it apart from the dot (#642)") {
     CHECK(helpers::format_source("const T = [2] 0 .X{ 1, 2 };\n") ==
           "const T = [2](0).X{ 1, 2 };\n");

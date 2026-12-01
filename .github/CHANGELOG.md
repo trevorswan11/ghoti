@@ -1276,6 +1276,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a match whose arm lists a compile-time pattern before a runtime-valued one, as `0, m => ...`, crashed the compiler; the patterns are tried in order (#650)
 - Fixed: an anonymous `struct`, `union` or `enum` written only in a function's signature, and never read in its body, crashed codegen (#651)
 - Fixed: `errdefer` crashed the compiler in a function returning `auto`, or a type that implements `builtin.Rewrappable` but not `builtin.Unwrappable`; an inferred fallible result now runs its `errdefer`, and the rest are reported (#652)
+- Fixed: `ghoti fmt` printed an `if` used as an assignment target, a postfix `?`, `!`, `++` or `--` operand, or a range's start without parentheses, so it reparsed with the rest inside its body (#653)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
