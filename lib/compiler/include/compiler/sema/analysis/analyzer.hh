@@ -121,6 +121,8 @@ class analyzer {
     // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
     [[nodiscard]] auto reject_type_holding(const sema::type& type, const source& src)
         -> result<void>;
+    // Reports a compile-time value that is a type where a loop iterates or reads its items
+    [[nodiscard]] auto reject_type_iterable(ip::index known, const source& src) -> result<void>;
     // Reports a C boundary passing an aggregate by value on a target with no C ABI model
     [[nodiscard]] auto check_c_abi_model(const sema::type& fn_type, const source& src)
         -> result<void>;
@@ -1168,6 +1170,18 @@ class analyzer {
                                       const operand&        value,
                                       const source&         src) -> result<void>;
     [[nodiscard]] auto load_comptime(const comptime_place& p) -> operand;
+    // Element `step` of compile-time memory's whole value, undefined where nothing set it
+    [[nodiscard]] auto contents_element(stdx::option<ip::index> whole,
+                                        sema::type&             container,
+                                        const comptime_step&    step) -> ip::index;
+    // Stores `value` at `path` in compile-time memory, touching only what the path reaches
+    [[nodiscard]] auto store_contents(comptime_contents&             node,
+                                      sema::type&                    type,
+                                      gsl::span<const comptime_step> path,
+                                      ip::index                      value,
+                                      const source&                  src) -> result<void>;
+    // Compile-time memory's whole value, built from its stored parts and kept whole after
+    [[nodiscard]] auto materialize(comptime_contents& node, sema::type& type) -> ip::index;
     // The writable run of compile-time memory a range copy or `@memset` fills
     [[nodiscard]] auto comptime_range(const operand& dest, std::string_view what, const source& src)
         -> result<memory_view>;
@@ -1964,6 +1978,13 @@ class analyzer {
     std::vector<place> packed_parents_;
     // The pattern each opaque pattern node was built from, by its AST node
     ankerl::unordered_dense::map<usize, inst_id> opaque_patterns_;
+    // Whether the match being built reaches its scrutinee through a reference, mutable or not,
+    // which a top-level `&` pattern names
+    stdx::option<bool> scrutinee_through_ref_;
+    // How many references or pointers the pattern being built is reached through
+    u32 deref_depth_{0};
+    // The instruction last analyzed, which an error with no source of its own points at
+    stdx::option<source> last_src_;
     // Nonzero inside a comptime body of a runtime function, where nothing may emit GIR
     usize comptime_depth_{0};
     // Inside a signature's `@TypeOf`, which reads a runtime parameter's type only

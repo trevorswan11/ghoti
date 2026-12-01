@@ -967,9 +967,26 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
         for (const auto& [name, sub] : entries) { record.str_field(name).ref_field(sub); }
         return add_pl(tag::pat_init, record, id);
     }
-    if (const auto ref_pattern{ast_.get_as_opt<ast::reference_expr>(id)};
-        ref_pattern && is_structural_pattern(ref_pattern->rhs)) {
-        return add_un(tag::pat_deref, pattern(ref_pattern->rhs, slots), 0, id);
+    // `&pat` matches through a reference and `^pat` through a pointer, while `^CONST` compares an
+    // address, so only a pattern naming no storage goes through: a shape, a variant, or a literal
+    const auto ref_pattern{ast_.get_as_opt<ast::reference_expr>(id)};
+    const auto ptr_pattern{ast_.get_as_opt<ast::address_of_expr>(id)};
+    if (ref_pattern || ptr_pattern) {
+        const ast::node_id inner{ref_pattern ? ref_pattern->rhs : ptr_pattern->rhs};
+        const auto         variant{ast_.get_as_opt<ast::call_expr>(inner)};
+        const bool         literal{inner.get_kind() == ast::node_kind::IMPLICIT_ACCESS_EXPRESSION ||
+                                   inner.get_kind() == ast::node_kind::INT_LITERAL_EXPRESSION ||
+                                   inner.get_kind() == ast::node_kind::FLOAT_LITERAL_EXPRESSION ||
+                                   inner.get_kind() == ast::node_kind::BOOL_EXPRESSION};
+        if (is_structural_pattern(inner) || literal || inner.is<ast::reference_expr>() ||
+            inner.is<ast::address_of_expr>() ||
+            (variant && variant->function.any<ast::implicit_access_expr, ast::dot_expr>())) {
+            const auto through{ptr_pattern ? flags::PAT_THROUGH_POINTER : 0U};
+            return add_un(tag::pat_deref,
+                          pattern(inner, slots),
+                          reference_flags(id.get_token_type()) | through,
+                          id);
+        }
     }
     if (const auto call_pattern{ast_.get_as_opt<ast::call_expr>(id)};
         call_pattern && call_pattern->function.any<ast::implicit_access_expr, ast::dot_expr>()) {

@@ -290,6 +290,9 @@ enum : u32 {
     // deref's aux: the pointee as a place to store through, not a value read from it
     DEREF_PLACE = 1U << 0,
 
+    // pat_deref's aux, beside `MUT` and `POLY`: a `^pat` through a pointer, not a `&pat`
+    PAT_THROUGH_POINTER = 1U << 3,
+
     // a capture's `by_ref` word
     CAPTURE_BY_REF = 1U << 0,
     CAPTURE_UNREAD = 1U << 1, // only its type or `.len` is read, never its value

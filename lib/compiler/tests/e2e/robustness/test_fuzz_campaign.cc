@@ -496,4 +496,160 @@ TEST_CASE("A function literal in a labeled block is declared once (#690)") {
     )") == 5);
 }
 
+TEST_CASE("A wide compile-time integer interns in linear time (#693)") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const folded = @max(0, 1 << 140) > 1 << 0x336761;
+            return if (folded) 1 else 7;
+        };
+    )") == 7);
+}
+
+TEST_CASE("Compile-time memory stores only what's written to it (#694)") {
+    // Undefined memory costs nothing, and each store touches only its element
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const sq = comptime blk: {
+                let mut acc: [4294967296]mut u32 = undefined;
+                for (0..200) |i| { acc[i] = @intCast(i * i); }
+                break :blk acc[7] + acc[3];
+            };
+            return @intCast(sq);
+        };
+    )") == 58);
+    CHECK(helpers::compile_and_run(R"(
+        const P = struct { a: i32, b: [3]i32 };
+        const U = union(enum) { x: i32, y: [2]i32 };
+        pub const main = fn(): i32 {
+            const v = comptime blk: {
+                let mut p: [2]P = undefined;
+                p[1].b[2] = 5;
+                p[1].a = 2;
+                p[0] = .{ .a = 1, .b = .{ 0, 0, 0 } };
+                break :blk p;
+            };
+            const w = comptime blk: {
+                let mut u: [2]U = undefined;
+                u[0] = .{ .y = .{ 1, 2 } };
+                u[0].y[1] = 7;
+                break :blk u[0].y[1];
+            };
+            return v[1].b[2] * 10 + v[1].a + v[0].a + w * 10;
+        };
+    )") == 123);
+
+    // Reading a huge one whole would make it one constant of every element
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            const sq = comptime blk: {
+                let mut acc: [4294967296]mut u32 = undefined;
+                acc[3] = 9;
+                break :blk acc;
+            };
+            return @intCast(sq[3]);
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const sq = comptime blk: {
+                let mut acc: [1000][4]mut u32 = undefined;
+                acc[3][1] = 9;
+                break :blk acc[3][1];
+            };
+            return @intCast(sq);
+        };
+    )") == 9);
+}
+
+TEST_CASE("An unrolled for over a type is a diagnostic (#695)") {
+    CHECK(helpers::raised("const f = fn(): void { unroll for (i32) |v| { _ = v; } };",
+                          sema::error::TYPE_USED_AS_VALUE));
+}
+
+TEST_CASE("An impl of a type's member doesn't recurse forever (#696)") {
+    CHECK(helpers::raised("const C = struct {};\nimpl C.N {}", sema::error::UNDECLARED_IDENTIFIER));
+    CHECK(helpers::compile_and_run(R"(
+        const F = interface { const f = fn(&self): i32; };
+        const C = struct { x: i32, pub const N = struct {}; };
+        impl F for C { pub const f = fn(&self): i32 { return self.x; }; }
+        impl C.N {}
+        pub const main = fn(): i32 { let c = C{ .x = 4 }; return c.f(); };
+    )") == 4);
+}
+
+TEST_CASE("A & pattern matches through a reference and a ^ pattern through a pointer (#697)") {
+    // Through a reference scrutinee, which every pattern already looks through
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32 };
+        const pick = fn(r: &S): i32 { return match (r) { &.{ .a = 5 } => 1, _ => 2 }; };
+        pub const main = fn(): i32 { let s = S{ .a = 5 }; return pick(&s) * 10 + pick(&S{ .a = 6 }); };
+    )") == 12);
+
+    // Through a pointer, which no other pattern looks through
+    CHECK(helpers::compile_and_run(R"(
+        const O = union(enum) { some: i32, none: void };
+        const S = struct { p: ^i32, o: ^O };
+        const pick = fn(s: S): i32 {
+            return match (s) {
+                .{ .p = ^(1..=3), .o = ^.some(|x|) } => x,
+                .{ .p = ^4, .o = ^_ } => 40,
+                .{ .p = ^_, .o = ^.none } => 50,
+                _ => 60,
+            };
+        };
+        pub const main = fn(): i32 {
+            let mut v: i32 = 2;
+            let mut o = O{ .some = 8 };
+            return pick(.{ .p = ^v, .o = ^o });
+        };
+    )") == 8);
+
+    // `^mut` writes through a mutable pointer
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { p: ^mut i32 };
+        const bump = fn(s: S): void { match (s) { .{ .p = ^mut |&mut x| } => { x += 5; }, } };
+        pub const main = fn(): i32 { let mut v: i32 = 2; bump(.{ .p = ^mut v }); return v; };
+    )") == 7);
+
+    // A compile-time reference
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32 };
+        const v = S{ .a = 5 };
+        const k = match (&v) { &.{ .a = 5 } => 3, _ => 4 };
+        pub const main = fn(): i32 { return k; };
+    )") == 3);
+
+    CHECK(helpers::raised(
+        "const pick = fn(n: i32): i32 { return match (n) { 1 => 10, &mut _ => 9 }; };",
+        sema::error::ILLEGAL_MATCH_PATTERN));
+    CHECK(helpers::raised(R"(
+        const S = struct { a: i32 };
+        const pick = fn(r: &S): i32 { return match (r) { &mut .{ .a = 5 } => 1, _ => 2 }; };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^i32 };
+        const bump = fn(s: S): void { match (s) { .{ .p = ^|&mut x| } => { x += 5; }, } };
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^i32 };
+        const pick = fn(s: S): i32 { return match (s) { .{ .p = ^(1..=3) } => 1 }; };
+    )",
+                          sema::error::MISSING_FIELD));
+
+    // Each operator matches through what it takes: `&` a reference, `^` a pointer
+    CHECK(helpers::raised(R"(
+        const S = struct { p: ^i32 };
+        const pick = fn(s: S): i32 { return match (s) { .{ .p = &_ } => 1 }; };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+    CHECK(helpers::raised(R"(
+        const S = struct { a: i32 };
+        const pick = fn(r: &S): i32 { return match (r) { ^.{ .a = 5 } => 1, _ => 2 }; };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+}
+
 } // namespace ghoti::tests

@@ -61,7 +61,13 @@ class key_writer {
     auto write(u64 v) -> void { fmt::format_to(std::back_inserter(key_), "{}", v); }
     auto write(const i128& v) -> void { fmt::format_to(std::back_inserter(key_), "{}", v); }
     auto write(const u128& v) -> void { fmt::format_to(std::back_inserter(key_), "{}", v); }
-    auto write(const big_int& v) -> void { key_ += v.to_string(); }
+    // By its limbs, since decimal digits take time quadratic in a wide value's size
+    auto write(const big_int& v) -> void {
+        key_ += v.is_negative() ? '-' : '+';
+        for (const auto limb : v.magnitude().limbs()) {
+            fmt::format_to(std::back_inserter(key_), "{:x},", limb);
+        }
+    }
     // By bit pattern, so `-0.0` and `0.0` stay apart and a NaN matches itself
     auto write(const f128& v) -> void { fmt::format_to(std::back_inserter(key_), "{}", v.bits()); }
     auto write(bool v) -> void { key_ += v ? '1' : '0'; }

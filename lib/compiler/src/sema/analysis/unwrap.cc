@@ -379,7 +379,7 @@ auto analyzer::comptime_flow(ref                 operand_ref,
         const auto known{TRY(require_comptime(read, src))};
         place = comp_.new_alloc({
             .type                = target,
-            .value               = known,
+            .contents            = {.whole = known, .parts = {}},
             .frame               = frame_,
             .runtime_depth       = runtime_depth_,
             .keeps_comptime_type = false,

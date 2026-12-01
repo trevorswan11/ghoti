@@ -41,6 +41,8 @@ constexpr std::string_view ASSIGN_NOT_FOLDABLE{
     "`comptime let mut` assignment must be known at compile time"};
 constexpr std::string_view STORE_UNDER_RUNTIME{
     "`comptime let mut` assignment depends on a runtime condition"};
+// Compile-time memory read whole becomes one constant holding each of its elements
+constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
 
 // A binding's written type, none when it is `auto` and takes its initializer's
 [[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
@@ -88,7 +90,7 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
     if (is_comptime_alloc || is_comptime()) {
         return comp_.new_alloc({
             .type                = type,
-            .value               = stdx::none,
+            .contents            = {},
             .frame               = frame_,
             .runtime_depth       = runtime_depth_,
             .keeps_comptime_type = is_comptime_alloc,
@@ -169,7 +171,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
                             std::string{STORE_UNDER_RUNTIME});
     }
 
-    // An element or field is stored by rebuilding the value around it
+    // An element or field is stored in place, over what the memory held
     if (!p.path.empty()) {
         auto&      element_type{*p.path.back().type};
         const auto stored{[&] {
@@ -180,9 +182,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
         const auto element{TRY(require_comptime(typed, src))};
         const auto whole_type{comp_.alloc_at(p).type};
         ASSERT(whole_type, "only typed compile-time memory has elements");
-        const auto rebuilt{
-            TRY(with_element(comp_.alloc_at(p).value, *whole_type, p.path, element, src))};
-        comp_.alloc_at(p).value = rebuilt;
+        TRY(store_contents(comp_.alloc_at(p).contents, *whole_type, p.path, element, src));
         comp_.note_store(p);
         return {};
     }
@@ -227,7 +227,7 @@ auto analyzer::store_comptime(const comptime_place& p, const operand& value, con
 
     // `alloc` may have moved while coercing
     const auto known{TRY(require_comptime(stored, src))};
-    comp_.alloc_at(p).value = known;
+    comp_.alloc_at(p).contents = comptime_contents{.whole = known, .parts = {}};
     comp_.note_store(p);
     return {};
 }
@@ -386,33 +386,128 @@ auto analyzer::load_comptime(const comptime_place& p) -> operand {
     auto& pool{comp_.constants()};
     auto& alloc{comp_.alloc_at(p)};
     auto& type{alloc.type.value_or(builtin(sema::type_kind::UNDEFINED))};
-    auto  value{alloc.value.value_or(pool.intern(ip::undefined_value{}, type))};
-    auto* container{&type};
+
+    // Stored parts are read where they are, and what's under them from the whole value
+    comptime_contents*      node{&alloc.contents};
+    stdx::option<ip::index> value;
+    auto*                   container{&type};
     for (const auto& step : p.path) {
-        const auto& data{pool.value_at(value).data};
-        const auto  ut{container->get_data().as_opt<sema::types::union_t>()};
+        if (node) {
+            const auto part{std::ranges::find(
+                node->parts, step.index, &std::pair<u32, comptime_contents>::first)};
+            if (part != node->parts.end()) {
+                node      = &part->second;
+                container = step.type.get();
+                continue;
+            }
+            value = node->whole;
+            node  = nullptr;
+        }
+        value     = contents_element(value, *container, step);
         container = step.type.get();
-
-        // A union's field holds its payload while it is the active one
-        if (const auto un{data.as_opt<ip::union_value>()}; un && ut) {
-            const bool active{step.index < ut->field_names.size() &&
-                              un->active_field == ut->field_names[step.index]};
-            value = active && !un->payload.empty() ? un->payload.front()
-                                                   : pool.intern(ip::undefined_value{}, *step.type);
-            continue;
-        }
-
-        if (const auto agg{data.as_opt<ip::aggregate_value>()};
-            agg && step.index < agg->elements.size() && agg->elements[step.index]) {
-            value = *agg->elements[step.index];
-        } else if (const auto text{data.as_opt<std::string>()}; text && step.index < text->size()) {
-            const auto byte{static_cast<u8>((*text)[step.index])};
-            value = intern_int(pool, big_int{static_cast<u128>(byte)}, *step.type);
-        } else {
-            value = pool.intern(ip::undefined_value{}, *step.type);
-        }
     }
-    return value;
+    if (node) { return materialize(*node, *container); }
+    return value.value_or(pool.intern(ip::undefined_value{}, *container));
+}
+
+auto analyzer::contents_element(stdx::option<ip::index> whole,
+                                sema::type&             container,
+                                const comptime_step&    step) -> ip::index {
+    auto& pool{comp_.constants()};
+    if (!whole || pool.is_type(*whole)) { return pool.intern(ip::undefined_value{}, *step.type); }
+    const auto& data{pool.value_at(*whole).data};
+
+    // A union's field holds its payload while it is the active one
+    const auto ut{container.get_data().as_opt<sema::types::union_t>()};
+    if (const auto un{data.as_opt<ip::union_value>()}; un && ut) {
+        const bool active{step.index < ut->field_names.size() &&
+                          un->active_field == ut->field_names[step.index]};
+        return active && !un->payload.empty() ? un->payload.front()
+                                              : pool.intern(ip::undefined_value{}, *step.type);
+    }
+
+    if (const auto agg{data.as_opt<ip::aggregate_value>()};
+        agg && step.index < agg->elements.size() && agg->elements[step.index]) {
+        return *agg->elements[step.index];
+    }
+    if (const auto text{data.as_opt<std::string>()}; text && step.index < text->size()) {
+        const auto byte{static_cast<u8>((*text)[step.index])};
+        return intern_int(pool, big_int{static_cast<u128>(byte)}, *step.type);
+    }
+    return pool.intern(ip::undefined_value{}, *step.type);
+}
+
+auto analyzer::store_contents(comptime_contents&             node,
+                              sema::type&                    type,
+                              gsl::span<const comptime_step> path,
+                              ip::index                      value,
+                              const source&                  src) -> result<void> {
+    if (path.empty()) {
+        node = comptime_contents{.whole = value, .parts = {}};
+        return {};
+    }
+
+    // A union's payload is whichever field was stored last, so it's rebuilt whole
+    if (type.get_kind() == sema::type_kind::UNION) {
+        const auto whole{materialize(node, type)};
+        node = comptime_contents{.whole = TRY(with_element(whole, type, path, value, src)),
+                                 .parts = {}};
+        return {};
+    }
+
+    // An array, vector or struct keeps the element apart from what the memory held before
+    const auto& step{path.front()};
+    auto        part{std::ranges::lower_bound(
+        node.parts, step.index, {}, &std::pair<u32, comptime_contents>::first)};
+    if (part == node.parts.end() || part->first != step.index) {
+        part = node.parts.emplace(
+            part,
+            step.index,
+            comptime_contents{.whole = contents_element(node.whole, type, step), .parts = {}});
+    }
+    return store_contents(part->second, *step.type, path.subspan(1), value, src);
+}
+
+auto analyzer::materialize(comptime_contents& node, sema::type& type) -> ip::index {
+    auto& pool{comp_.constants()};
+    if (node.parts.empty()) {
+        return node.whole.value_or(pool.intern(ip::undefined_value{}, type));
+    }
+
+    // Each element's type, from the array, vector or struct holding them
+    std::vector<stdx::option<sema::type&>> types;
+    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+        if (arr->len > MAX_MATERIALIZED_ELEMENTS) {
+            ASSERT(last_src_, "compile-time memory is read while an instruction is analyzed");
+            DISCARD(comp_.report(u_,
+                                 *last_src_,
+                                 sema::error::COMPTIME_EVALUATION_FAILED,
+                                 fmt::format("A compile-time '{}' is too long to read whole; read "
+                                             "its elements one at a time",
+                                             comp_.ctx().type_display_name(type))));
+            return pool.intern(ip::undefined_value{}, comp_.ctx().get_poison());
+        }
+        types.assign(arr->len, arr->underlying);
+    } else if (const auto vec{type.get_data().as_opt<sema::types::vector>()}) {
+        types.assign(vec->len, vec->underlying);
+    } else if (const auto st{type.get_data().as_opt<sema::types::struct_t>()}) {
+        types.assign(st->fields.begin(), st->fields.end());
+    } else {
+        UNREACHABLE("only arrays, vectors and structs keep their stored parts apart");
+    }
+
+    std::vector<stdx::option<ip::index>> elements(types.size());
+    for (usize i{0}; i < types.size(); ++i) {
+        if (!types[i]) { continue; }
+        elements[i] =
+            contents_element(node.whole, type, comptime_step{static_cast<u32>(i), &*types[i]});
+    }
+    for (auto& [index, part] : node.parts) { elements[index] = materialize(part, *types[index]); }
+
+    // Read whole once, it's kept whole until the next store into it
+    node = comptime_contents{.whole = pool.intern(ip::aggregate_value{std::move(elements)}, type),
+                             .parts = {}};
+    return *node.whole;
 }
 
 auto analyzer::comptime_copy(const comptime_place& p, const source& src) -> result<place> {
@@ -906,7 +1001,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         if (type.get_kind() == sema::type_kind::ARRAY && !type.is_constant()) {
             return comp_.new_alloc({
                 .type                = type,
-                .value               = TRY(require_comptime(value, src)),
+                .contents            = {.whole = TRY(require_comptime(value, src)), .parts = {}},
                 .frame               = frame_,
                 .runtime_depth       = runtime_depth_,
                 .keeps_comptime_type = false,
