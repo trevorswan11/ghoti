@@ -1286,6 +1286,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an anonymous `enum` as a struct field's type, or a struct, union or enum held through an array field, was never resolved, and laying the struct out crashed the compiler (#664)
 - Fixed: an interface method whose parameter or return type reads one of its parameters, as `fn(Item): Item`, crashed the compiler; it's reported like a function's (#665)
 - Fixed: an `impl` written in a function for a type local to that function crashed the compiler; an `impl` is a module-level item, so naming the function's locals is reported (#666)
+- Fixed: `ghoti fmt` moved a comment written after a `match`'s closing `}` inside it, and gave a comment inside a match the arm comma (`// note,`), adding another on every pass (#668)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

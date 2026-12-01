@@ -1815,6 +1815,21 @@ TEST_CASE("An argument holding a block breaks its call's list on the first pass 
     CHECK(helpers::format_source(once) == once);
 }
 
+TEST_CASE("A comment after a one-line empty block stays after it (#667)") {
+    CHECK(helpers::format_source("const f = fn(): void {\n    if (c) {\n    } // brace\n};\n") ==
+          "const f = fn(): void {\n    if (c) {} // brace\n};\n");
+    round_trips("const f = fn(): void {\n    if (c) {} // brace\n};");
+    round_trips("const f = fn(): void {\n    if (c) { // head\n    }\n};");
+}
+
+TEST_CASE("A comment by a match's closing brace takes no arm comma (#668)") {
+    CHECK(helpers::format_source(
+              "const f = fn(): void {\n    match (x) {\n        _ => 0,\n    }// 16\n};\n") ==
+          "const f = fn(): void {\n    match (x) {\n        _ => 0,\n    } // 16\n};\n");
+    round_trips("const f = fn(): void {\n    match (x) {\n        _ => 0, // own\n        // "
+                "inside\n    } // after\n};");
+}
+
 TEST_CASE("A member access on an integer literal keeps it apart from the dot (#642)") {
     CHECK(helpers::format_source("const T = [2] 0 .X{ 1, 2 };\n") ==
           "const T = [2](0).X{ 1, 2 };\n");
