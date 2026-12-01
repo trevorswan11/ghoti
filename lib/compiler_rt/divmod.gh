@@ -742,9 +742,8 @@ const udivmod = fn(comptime T: type, dividend: T, divisor: T, maybe_rem: ^mut T)
     }
 
     // Normalize b: shift left by s so bn_hi has its MSB set
-    let sr: Log2Int(
-        HalfT
-    ) = @intCast(half_bits - @as(std.math.IntFittingRange(0, half_bits), @intCast(s)));
+    let sr: Log2Int(HalfT) =
+        @intCast(half_bits - @as(std.math.IntFittingRange(0, half_bits), @intCast(s)));
     let bn_hi: HalfT = (b[1] << s) | (b[0] >> sr);
 
     // Trial numerator: the top (half_bits + s) bits of (a << s), as [a2:a1].
