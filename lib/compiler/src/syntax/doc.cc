@@ -29,6 +29,10 @@ auto doc_manager::group(doc_id child, bool force_break, bool hinted) -> doc_id {
     return add<docs::group>(child, force_break, hinted);
 }
 
+auto doc_manager::prefix_group(doc_id child, bool force_break) -> doc_id {
+    return add<docs::group>(child, force_break, false, true);
+}
+
 auto doc_manager::hug(doc_id hugged, doc_id expanded) -> doc_id {
     return add<docs::hug>(hugged, expanded);
 }
@@ -108,7 +112,8 @@ auto doc_manager::without_trailing_hard_line(doc_id id) -> doc_id {
         return nest(without_trailing_hard_line(i->child));
     }
     if (const auto g{node.as_opt<docs::group>()}) {
-        return group(without_trailing_hard_line(g->child), g->force_break, g->hinted);
+        return add<docs::group>(
+            without_trailing_hard_line(g->child), g->force_break, g->hinted, g->flat_rest);
     }
     return id;
 }
