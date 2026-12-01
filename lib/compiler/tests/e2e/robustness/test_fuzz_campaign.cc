@@ -83,6 +83,28 @@ TEST_CASE("An unwrap through an impl missing `branch` is reported, not an assert
                           sema::error::MISSING_IMPL_METHOD));
 }
 
+TEST_CASE("A pointer becomes a `dyn` only for a type that implements its interface (#630)") {
+    CHECK(helpers::raised(R"(
+        const A = interface { pub const total = fn(&self): i32; };
+        const S = struct { s: i32, pub const total = fn(&self): i32 { return self.s; }; };
+        pub const main = fn(): i32 { let s = S{ .s = 7 }; let v: &dyn A = &s; return v.total(); };
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const A = interface { pub const add = fn(&mut self, n: i32): void; };
+        const S = struct { s: i32 };
+        const fill = fn(a: &mut dyn A): void { a.add(1); };
+        pub const main = fn(): i32 { let mut s = S{ .s = 0 }; fill(&mut s); return 0; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::compile_and_run(R"(
+        const A = interface { pub const total = fn(&self): i32; };
+        const S = struct { s: i32 };
+        impl A for S { pub const total = fn(&self): i32 { return self.s; }; }
+        pub const main = fn(): i32 { let s = S{ .s = 7 }; let v: &dyn A = &s; return v.total(); };
+    )") == 7);
+}
+
 TEST_CASE("A failing return value under errdefer is reported, not an assert (#634)") {
     CHECK(helpers::raised(R"(
         const R = union(enum) { ok: i32, err: u8 };

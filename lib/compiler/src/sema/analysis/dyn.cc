@@ -390,7 +390,17 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
     const auto impls{TRY(comp_.impls_of(*concrete))};
     const auto applied{
         std::ranges::find_if(impls, [&](const auto impl) { return impl->interface == iface; })};
-    if (applied == impls.end()) { return stdx::option<operand>{}; }
+    // A pointer's type alone admits any aggregate, so the missing impl is reported here
+    if (applied == impls.end()) {
+        auto& ctx{comp_.ctx()};
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'{}' does not implement '{}', so it can't become a '{}'",
+                                        ctx.type_display_name(*concrete),
+                                        ctx.type_display_name(iface),
+                                        ctx.type_display_name(target)));
+    }
 
     // Each associated type the `dyn` pins must be the one the impl binds
     const auto& bound{dyn->get_data().as<sema::types::dyn_t>().assoc_bindings};
