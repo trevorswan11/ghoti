@@ -1854,17 +1854,24 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
 
     const bool brace_on_own_line{
         node.arms.empty() || match_end.line > ast_.end_location_of(node.arms.back().dispatch).line};
-    auto dangling{brace_on_own_line ? consume_dangling_comments(match_end.line)
-                                    : doc_manager_.nil()};
-    if (dangling != doc_manager_.nil()) {
-        arms.emplace_back(dangling);
-        arm_trailers.emplace_back(doc_manager_.nil());
-    }
-
-    return doc_manager_.concat({
+    // Only what comes before the closing brace, whose column is just before the match's end
+    auto       dangling{brace_on_own_line
+                            ? consume_dangling_comments(match_end.line, match_end.column - 1)
+                            : doc_manager_.nil()};
+    const auto head{doc_manager_.concat({
         doc_manager_.text(node.is_comptime ? "match comptime (" : "match ("),
         format(node.matcher),
         doc_manager_.text(") "),
+    })};
+
+    // A comment isn't an arm, so it follows the last arm's comma rather than taking one itself
+    if (dangling != doc_manager_.nil() && !arm_trailers.empty()) {
+        arm_trailers.back() =
+            doc_manager_.concat({arm_trailers.back(), doc_manager_.hard_line(), dangling});
+    }
+
+    return doc_manager_.concat({
+        head,
         doc_manager_.delimited(
             "{", "}", std::move(arms), std::move(arm_trailers), true, true, node.arms_force_break),
     });
@@ -2131,7 +2138,10 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
     const auto& block_start{ast_.location_of(id)};
     const auto& block_end{ast_.end_location_of(id)};
 
-    auto header_trailing{consume_trailing_comment(block_start.line)};
+    // A comment after a one-line block's `}` trails the block, not its opening brace
+    auto header_trailing{block_end.line > block_start.line
+                             ? consume_trailing_comment(block_start.line)
+                             : doc_manager_.nil()};
 
     std::vector<syntax::doc_id> body;
     stdx::option<node_id>       previous;
