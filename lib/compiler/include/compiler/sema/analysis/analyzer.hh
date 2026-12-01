@@ -121,6 +121,8 @@ class analyzer {
     // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
     [[nodiscard]] auto reject_type_holding(const sema::type& type, const source& src)
         -> result<void>;
+    // Reports a compile-time value that is a type where a loop iterates or reads its items
+    [[nodiscard]] auto reject_type_iterable(ip::index known, const source& src) -> result<void>;
     // Reports a C boundary passing an aggregate by value on a target with no C ABI model
     [[nodiscard]] auto check_c_abi_model(const sema::type& fn_type, const source& src)
         -> result<void>;

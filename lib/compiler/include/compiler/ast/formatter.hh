@@ -297,6 +297,8 @@ class formatter {
     std::vector<usize>        line_starts_;
     // An `impl` parameter's bound, rendered where its desugared `auto` sits (`[]impl I`)
     stdx::option<syntax::doc_id> auto_replacement_;
+    // A labeled `comptime` block, whose `comptime` goes before its label (`comptime blk: {`)
+    bool label_wrote_comptime_{false};
 };
 
 } // namespace ghoti::ast

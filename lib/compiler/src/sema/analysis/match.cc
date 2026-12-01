@@ -404,6 +404,12 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
 
         return out;
     }
+    case tag::pat_deref:
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "A pattern already matches through a reference, so it takes no `&`; "
+                            "write the pattern without it");
     default: break;
     }
 

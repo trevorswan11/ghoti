@@ -1813,8 +1813,14 @@ auto formatter::visit(node_id id, const initializer_expr& node) -> syntax::doc_i
 
 auto formatter::visit(node_id, const label_expr& node) -> syntax::doc_id {
     if (node.name) {
+        // `comptime blk: { ... }` keeps `comptime` ahead of the label, where it's written
+        const bool comptime_block{node.is_comptime(ast_)};
+        label_wrote_comptime_ = comptime_block;
         return doc_manager_.concat(
-            {format(*node.name), doc_manager_.text(": "), format(node.body)});
+            {comptime_block ? doc_manager_.text("comptime ") : doc_manager_.nil(),
+             format(*node.name),
+             doc_manager_.text(": "),
+             format(node.body)});
     }
     return format(node.body);
 }
@@ -2141,6 +2147,7 @@ auto formatter::visit(node_id, const cfg_stmt& node) -> syntax::doc_id {
 auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
     const auto& block_start{ast_.location_of(id)};
     const auto& block_end{ast_.end_location_of(id)};
+    const bool  writes_comptime{node.is_comptime && !std::exchange(label_wrote_comptime_, false)};
 
     // A comment after a one-line block's `}` trails the block, not its opening brace
     auto header_trailing{block_end.line > block_start.line
@@ -2196,7 +2203,7 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
         body.emplace_back(dangling);
     }
 
-    const auto open_brace{node.is_comptime ? "comptime {" : "{"};
+    const auto open_brace{writes_comptime ? "comptime {" : "{"};
     if (body.empty()) {
         // A `//` comment runs to the end of its line, so the brace goes on the next
         if (header_trailing != doc_manager_.nil()) {
@@ -2205,7 +2212,7 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
                                         doc_manager_.hard_line(),
                                         doc_manager_.text("}")});
         }
-        return doc_manager_.text(node.is_comptime ? "comptime {}" : "{}");
+        return doc_manager_.text(writes_comptime ? "comptime {}" : "{}");
     }
 
     std::vector<syntax::doc_id> open_parts;

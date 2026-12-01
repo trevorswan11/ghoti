@@ -496,4 +496,64 @@ TEST_CASE("A function literal in a labeled block is declared once (#690)") {
     )") == 5);
 }
 
+TEST_CASE("A wide compile-time integer interns in linear time (#693)") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const folded = @max(0, 1 << 140) > 1 << 0x336761;
+            return if (folded) 1 else 7;
+        };
+    )") == 7);
+}
+
+TEST_CASE("A huge compile-time array is reported rather than built (#694)") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            const sq = comptime blk: {
+                let mut acc: [4294967296]mut u32 = undefined;
+                acc[3] = 9;
+                break :blk acc[3];
+            };
+            return @intCast(sq);
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const sq = comptime blk: {
+                let mut acc: [1000][4]mut u32 = undefined;
+                acc[3][1] = 9;
+                break :blk acc[3][1];
+            };
+            return @intCast(sq);
+        };
+    )") == 9);
+}
+
+TEST_CASE("An unrolled for over a type is a diagnostic (#695)") {
+    CHECK(helpers::raised("const f = fn(): void { unroll for (i32) |v| { _ = v; } };",
+                          sema::error::TYPE_USED_AS_VALUE));
+}
+
+TEST_CASE("An impl of a type's member doesn't recurse forever (#696)") {
+    CHECK(helpers::raised("const C = struct {};\nimpl C.N {}", sema::error::UNDECLARED_IDENTIFIER));
+    CHECK(helpers::compile_and_run(R"(
+        const F = interface { const f = fn(&self): i32; };
+        const C = struct { x: i32, pub const N = struct {}; };
+        impl F for C { pub const f = fn(&self): i32 { return self.x; }; }
+        impl C.N {}
+        pub const main = fn(): i32 { let c = C{ .x = 4 }; return c.f(); };
+    )") == 4);
+}
+
+TEST_CASE("A & match pattern is a diagnostic (#697)") {
+    CHECK(helpers::raised(
+        "const pick = fn(n: i32): i32 { return match (n) { 1 => 10, &mut _ => 9 }; };",
+        sema::error::ILLEGAL_MATCH_PATTERN));
+    CHECK(helpers::raised(R"(
+        const S = struct { a: i32 };
+        const pick = fn(r: &S): i32 { return match (r) { &.{ .a = 5 } => 1, _ => 2 }; };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+}
+
 } // namespace ghoti::tests

@@ -41,6 +41,8 @@ constexpr std::string_view ASSIGN_NOT_FOLDABLE{
     "`comptime let mut` assignment must be known at compile time"};
 constexpr std::string_view STORE_UNDER_RUNTIME{
     "`comptime let mut` assignment depends on a runtime condition"};
+// Each element of compile-time memory is its own constant, so a huge array would take ages
+constexpr u128 MAX_COMPTIME_ELEMENTS{u128{1} << 20};
 
 // A binding's written type, none when it is `auto` and takes its initializer's
 [[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
@@ -84,8 +86,23 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
     stdx::option<sema::type&> type;
     if (type_ref) { type.emplace(*TRY(resolve_type(*type_ref, src))); }
 
-    // Mutable state at compile time lives in a comptime allocation
+    // Mutable state at compile time lives in a comptime allocation, which holds each element
     if (is_comptime_alloc || is_comptime()) {
+        u128 elements{1};
+        for (auto* held{type ? &*type : nullptr}; held;) {
+            const auto arr{held->get_data().as_opt<sema::types::array>()};
+            if (!arr) { break; }
+            elements *= arr->len;
+            held = &arr->underlying;
+        }
+        if (elements > MAX_COMPTIME_ELEMENTS) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("A compile-time '{}' holds more than {} elements",
+                                            comp_.ctx().type_display_name(*type),
+                                            MAX_COMPTIME_ELEMENTS));
+        }
         return comp_.new_alloc({
             .type                = type,
             .value               = stdx::none,

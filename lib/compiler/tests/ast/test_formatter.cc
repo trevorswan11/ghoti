@@ -1830,6 +1830,13 @@ TEST_CASE("A comment by a match's closing brace takes no arm comma (#668)") {
                 "inside\n    } // after\n};");
 }
 
+TEST_CASE("A labeled comptime block keeps comptime ahead of its label (#698)") {
+    CHECK(helpers::format_source("const f = fn(): comptime blk: {\n};\n") ==
+          "const f = fn(): comptime blk: {};\n");
+    round_trips("const x = comptime blk: {\n    break :blk 1;\n};");
+    round_trips("const y = blk: {\n    break :blk comptime {\n        2;\n    };\n};");
+}
+
 TEST_CASE("A broken match arm with a guard takes no comma before it (#683)") {
     const auto once{helpers::format_source(
         "const f = fn(): void {\n    match (x) { 0{0, }, 0 if v => 0, _ => 1 }\n};\n")};

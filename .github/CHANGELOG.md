@@ -1300,6 +1300,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an array of an anonymous `struct`, `union` or `enum`, as `[_]union(enum) { ... }{}`, never resolved its element type and crashed codegen (#688)
 - Fixed: a function literal writing a `comptime let mut` crashed the compiler; it's reported, since only compile-time code can change one (#689)
 - Fixed: a function literal in a declaration's labeled block could be declared twice under one symbol, which the GIR verifier rejected (#690)
+- Fixed: interning a wide compile-time integer took time quadratic in its size, as `1 << 0x336761` never finishing; it's keyed by its limbs instead of its decimal digits (#693)
+- Fixed: a huge `comptime let mut` array, as `[4294967296]mut u32`, never finished building; one holding more than 2^20 elements is reported (#694)
+- Fixed: an unrolled `for` over a type crashed the compiler instead of being reported (#695)
+- Fixed: an inherent `impl` of a type's member, as `impl C.N {}`, overflowed the compiler's stack (#696)
+- Fixed: a `&` pattern in a `match`, as `&mut _`, crashed the compiler; patterns already match through references, so it's reported (#697)
+- Fixed: `ghoti fmt` moved `comptime` after a labeled block's label, as `blk: comptime { ... }`, which didn't parse everywhere `comptime blk: { ... }` did (#698)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

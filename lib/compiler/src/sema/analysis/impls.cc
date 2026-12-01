@@ -296,11 +296,11 @@ auto compilation::impls_of(sema::type& target)
             continue;
         }
 
+        // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
+        // inside `C`, which doesn't count the impl still being matched
+        impl_instances_.emplace(key, stdx::none);
         const auto params{TRY(impl_params_for(*entry, target))};
-        if (!params) {
-            impl_instances_.emplace(key, stdx::none);
-            continue;
-        }
+        if (!params) { continue; }
 
         auto& applied{*arena_.make<impl_instance>(impl_instance{
             .entry     = entry,
@@ -309,7 +309,7 @@ auto compilation::impls_of(sema::type& target)
             .interface = TRY(impl_interface(*entry)),
             .prefix    = impl_symbol_prefix(*entry, target),
         })};
-        impl_instances_.emplace(key, applied);
+        impl_instances_.insert_or_assign(key, applied);
         found.emplace_back(&applied);
     }
 

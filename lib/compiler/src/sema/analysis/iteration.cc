@@ -54,6 +54,16 @@ struct range_bounds {
 
 } // namespace
 
+auto analyzer::reject_type_iterable(ip::index known, const source& src) -> result<void> {
+    auto& pool{comp_.constants()};
+    if (!pool.is_type(known)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_USED_AS_VALUE,
+                        fmt::format("'{}' is a type, not a value to iterate",
+                                    comp_.ctx().type_display_name(pool.type_at(known))));
+}
+
 auto analyzer::analyze_range(inst_id inst) -> result<operand> {
     // The `for` that iterates a range reads its bounds itself
     auto rec{record(inst)};
@@ -273,6 +283,7 @@ auto analyzer::comptime_slice(ref               object_ref,
     if (!known) { known = comptime_value(object); }
     if (!known) { return comp_.needs_runtime(u_, src); }
 
+    TRY(reject_type_iterable(*known, src));
     // Reading the object's parts before interning, which may move what the pool holds
     auto&       type{pool.value_at(*known).type.value_or(builtin(sema::type_kind::VOID_))};
     const auto& data{pool.value_at(*known).data};
@@ -721,6 +732,7 @@ auto analyzer::run_for(inst_id                  inst,
                     return not_static("iterable must be a compile-time-known array/slice value");
                 }
 
+                TRY(reject_type_iterable(*known, src));
                 const auto& data{pool.value_at(*known).data};
                 const auto  agg{data.as_opt<ip::aggregate_value>().transform(
                     [](const ip::aggregate_value& a) { return a; })};
@@ -804,6 +816,7 @@ auto analyzer::run_for(inst_id                  inst,
         }
 
         const auto container{known ? *known : TRY(require_comptime(given, src))};
+        TRY(reject_type_iterable(container, src));
         // Copied out, since interning the elements below may move the pool's entries
         const auto& value{pool.value_at(container)};
         const auto  agg{value.data.as_opt<ip::aggregate_value>().transform(
