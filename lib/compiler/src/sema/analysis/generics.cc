@@ -576,6 +576,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                     "Self parameters may only be used inside member functions");
             }
             binding.self_modifier.emplace(how);
+            sig.bind(param, operand{gir::value{gir::local_id{}, *self}});
             binding.key.args.emplace_back(interned_type(*self));
             binding.bindings.emplace_back<param_binding>({.value = stdx::none, .has_slot = true});
             binding.slots.emplace_back(self.get());
@@ -590,7 +591,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             const bool                untyped{type_body.empty() ||
                                               written_type(m, type_body) == well_known::auto_type};
             stdx::option<sema::type&> declared;
-            if (!untyped) { declared.emplace(*TRY(sig.eval_type(type_body, param_src))); }
+            if (!untyped) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
             // A `comptime` pack binds each argument's value, like a run of `comptime x: auto`
             if ((param_flags & flags::PARAM_COMPTIME) != 0) {
@@ -666,7 +667,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         const bool                is_auto{written_type(m, type_body) == well_known::auto_type ||
                                           is_impl_fn(m, type_body)};
         stdx::option<sema::type&> declared;
-        if (!is_auto) { declared.emplace(*TRY(sig.eval_type(type_body, param_src))); }
+        if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
         // An `impl Fn(...)` parameter takes a callable of exactly that signature
         if (is_impl_fn(m, type_body)) {
@@ -816,7 +817,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         return binding;
     }
 
-    binding.return_type.emplace(*TRY(sig.eval_type(ret, m.src_of(g.func))));
+    binding.return_type.emplace(*TRY(sig.signature_type(ret, m.src_of(g.func))));
     return binding;
 }
 

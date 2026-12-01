@@ -209,6 +209,21 @@ auto compilation::generic_value_type(generic_fn& g) -> result<gsl::not_null<sema
     return &new_generic_value(g, *signature);
 }
 
+auto compilation::generic_value(generic_fn& g) -> result<ip::index> {
+    ASSERT(!g.env, "a capturing generic's value is its environment");
+    auto& type{*TRY(generic_value_type(g))};
+    return constants().intern(fmt::format("gfn.{}", g.value_id), type);
+}
+
+auto compilation::known_generic(ip::index value) -> stdx::option<generic_fn&> {
+    if (constants().is_type(value)) { return stdx::none; }
+    const auto type{constants().value_at(value).type};
+    if (!type || !type->is_generic_value()) { return stdx::none; }
+    const auto g{closure_generic(*type)};
+    if (!g || g->env) { return stdx::none; }
+    return g;
+}
+
 auto compilation::with_environment(sema::type& signature, sema::type& env_type) -> sema::type& {
     const auto& sig{signature.get_data().as<sema::types::function>()};
     auto        params{ctx_.pool.get_many_unsafe(sig.params.size() + 1)};
@@ -659,6 +674,9 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         // A local function is captured as its value, which a call goes through
         if (const auto fn{value.as_opt<function_ref>()}; fn && !index) {
             index = comp_.function_value(*fn->fn);
+        }
+        if (const auto g{value.as_opt<generic_ref>()}; g && !index && !g->fn->env) {
+            index = TRY(comp_.generic_value(*g->fn));
         }
 
         // A runtime parameter is stored, though a compile-time call knows its value

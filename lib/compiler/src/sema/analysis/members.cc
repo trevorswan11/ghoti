@@ -119,6 +119,7 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
     // A runtime value captured is read only when the code runs
     if (index >= captures_.size()) { return comp_.needs_runtime(u_, src_of(inst)); }
 
+    if (const auto g{comp_.known_generic(captures_[index])}) { return generic_ref{&*g}; }
     return operand{captures_[index]};
 }
 
