@@ -65,6 +65,8 @@ class layout_engine {
     // Measures `doc` in `mode` to first break: true on break, false on overflow, none on end
     auto measure_until_break(doc_id doc, layout_mode mode, i64& width_left) const noexcept
         -> stdx::option<bool>;
+    // The part a fill partway through goes on from, when `command` is one
+    auto resumed_part(const layout_command& command) const -> stdx::option<usize>;
     // Measures what's pending on the line until its first break, as `fits_all` does with `shift`
     auto measure_line(std::vector<layout_command> pending,
                       i64                         width_left,

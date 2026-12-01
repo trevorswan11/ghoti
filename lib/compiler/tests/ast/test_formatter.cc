@@ -1741,4 +1741,52 @@ TEST_CASE("A lone argument ending in an aggregate hugs the parentheses in one pa
     CHECK(helpers::format_source(once) == once);
 }
 
+TEST_CASE("A bodiless function type keeps `move` (#638)") {
+    round_trips("const f = fn(): auto {\n    return move fn(): i32;\n};");
+}
+
+TEST_CASE("A comment in an empty block keeps the closing brace on its own line (#639)") {
+    round_trips("const f = fn(): void {\n    if (c) { // done\n    }\n};");
+    round_trips("const I = interface {\n    const g = fn(): void {\n        if (c) { // done\n"
+                "        }\n    };\n};");
+}
+
+TEST_CASE("A comment after a one-line interface stays after it (#640)") {
+    round_trips(
+        "const f = fn(): void {\n    const I = interface { const g = fn(): void; }; // note\n};");
+
+    // A member's own comment breaks the body so the comment ends the member's line
+    round_trips("const I = interface {\n    const g = fn(): void; // note\n};");
+}
+
+TEST_CASE("An if expression followed by an operator or a call keeps its grouping (#641)") {
+    CHECK(helpers::format_source("const f = fn(): void {\n    return if (c) 0;();\n};\n") ==
+          "const f = fn(): void {\n    return (if (c) 0)();\n};\n");
+    CHECK(helpers::format_source("const f = fn(): void {\n    x = if (c) 0 ;^1;\n};\n") ==
+          "const f = fn(): void {\n    x = (if (c) 0) ^ 1;\n};\n");
+    round_trips("const f = fn(): void {\n    x = (if (c) 0 else 1) + 2;\n};");
+    round_trips("const f = fn(): void {\n    x = 2 + if (c) 0 else 1;\n};");
+}
+
+TEST_CASE("A lone match argument formats alike on both passes (#643)") {
+    const auto once{helpers::format_source(
+        "const f = fn(): void {\n    0(match (s.seek(5)) { .ok => 0, .err => 0 | 0 == "
+        ".invalid_inpute == .invalid_input });\n};\n")};
+    CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("The rest of a line goes on from where a broken fill stopped (#644)") {
+    const auto once{helpers::format_source(
+        "const f = fn(): void {\n    return [_]@TypeOf(0){ 0, 0 }{ .width = .of(0), .zero = true } "
+        "+ @intCast(i32, s.len) + 0[0] + 00;\n};\n")};
+    CHECK(once.contains("+ @intCast(i32, s.len) + 0[0] +\n"));
+    CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("A member access on an integer literal keeps it apart from the dot (#642)") {
+    CHECK(helpers::format_source("const T = [2] 0 .X{ 1, 2 };\n") ==
+          "const T = [2](0).X{ 1, 2 };\n");
+    round_trips("const T = [2](0).X{ 1, 2 };");
+}
+
 } // namespace ghoti::tests

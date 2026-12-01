@@ -93,7 +93,12 @@ class formatter {
     [[nodiscard]] auto format_struct(const struct_expr& node) -> syntax::doc_id;
     [[nodiscard]] auto format_union(const union_expr& node) -> syntax::doc_id;
     [[nodiscard]] auto format_enum(const enum_expr& node) -> syntax::doc_id;
-    [[nodiscard]] auto format_interface(const interface_expr& node) -> syntax::doc_id;
+    // `expr` formatted where an operator or a postfix follows it
+    [[nodiscard]] auto operand(node_id id) -> syntax::doc_id;
+    // The object of a `.` access, kept apart from the `.`
+    [[nodiscard]] auto member_object(node_id id) -> syntax::doc_id;
+    [[nodiscard]] auto format_interface(const interface_expr& node, usize close_line)
+        -> syntax::doc_id;
 
     // The members, with the aggregate's `test` blocks placed among them by line
     auto format_members(std::vector<syntax::doc_id>&                      entries,
