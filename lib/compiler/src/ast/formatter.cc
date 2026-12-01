@@ -1642,7 +1642,7 @@ auto formatter::visit(node_id, const infinite_loop_expr& node) -> syntax::doc_id
 }
 
 auto formatter::visit(node_id id, const assignment_expr& node) -> syntax::doc_id {
-    const auto lhs{format(node.lhs)};
+    const auto lhs{operand(node.lhs)};
     const auto comment{consume_operator_comment(ast_.end_location_of(node.lhs).line, node.rhs)};
     if (comment == doc_manager_.nil()) {
         return doc_manager_.concat({lhs,
@@ -1749,7 +1749,7 @@ auto formatter::visit(node_id, const dot_expr& node) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id id, const range_expr& node) -> syntax::doc_id {
-    return doc_manager_.concat({node.lhs ? format(*node.lhs) : doc_manager_.nil(),
+    return doc_manager_.concat({node.lhs ? operand(*node.lhs) : doc_manager_.nil(),
                                 doc_manager_.text(operator_spelling(id.get_token_type())),
                                 node.rhs ? format(*node.rhs) : doc_manager_.nil()});
 }
@@ -1883,13 +1883,13 @@ auto formatter::visit(node_id id, const unary_expr& node) -> syntax::doc_id {
 
 auto formatter::visit(node_id id, const unwrap_expr& node) -> syntax::doc_id {
     return doc_manager_.concat(
-        {format(node.operand), doc_manager_.text(operator_spelling(id.get_token_type()))});
+        {operand(node.operand), doc_manager_.text(operator_spelling(id.get_token_type()))});
 }
 
 auto formatter::visit(node_id id, const step_expr& node) -> syntax::doc_id {
     const auto op{doc_manager_.text(operator_spelling(id.get_token_type()))};
     if (node.is_prefix) { return doc_manager_.concat({op, format(node.operand)}); }
-    return doc_manager_.concat({format(node.operand), op});
+    return doc_manager_.concat({operand(node.operand), op});
 }
 
 auto formatter::visit(node_id, const implicit_access_expr& node) -> syntax::doc_id {
