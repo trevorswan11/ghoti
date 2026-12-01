@@ -246,6 +246,8 @@ class formatter {
         -> stdx::option<usize>;
     // Whether a type's source text ends in `"`, as a raw identifier `@"..."` does
     [[nodiscard]] auto written_raw(explicit_type_id id) const -> bool;
+    // Whether the source puts a `.` right after the operator `op` that follows `from`
+    [[nodiscard]] auto dot_follows(const source_location& from, std::string_view op) const -> bool;
     // Lines `first` through `last` of the source, without the final line break
     [[nodiscard]] auto source_lines(usize first, usize last) const -> std::string_view;
 

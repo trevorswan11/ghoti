@@ -1792,6 +1792,29 @@ TEST_CASE(
     round_trips("const f = fn(): void {\n    x = (if (c) 0 else 1)?;\n};");
 }
 
+TEST_CASE("A range keeps a space before an operand starting with a dot (#659)") {
+    CHECK(helpers::format_source("const f = fn(): void {\n    _ = 0[.. .pos];\n};\n") ==
+          "const f = fn(): void {\n    _ = 0[.. .pos];\n};\n");
+    CHECK(helpers::format_source("const f = fn(): void {\n    x = (a)..  .b;\n};\n") ==
+          "const f = fn(): void {\n    x = (a).. .b;\n};\n");
+    round_trips("const f = fn(): void {\n    for (0..b.len) |i| {}\n    x = a..=.c;\n};");
+}
+
+TEST_CASE("A member's trailing doc comment can follow its broken value (#660)") {
+    const auto once{
+        helpers::format_source("const E = enum : i32 {\n    A = 0{0, }/// progress\n};\n")};
+    CHECK(once == "const E = enum : i32 {\n    A = 0{\n        0,\n    }, /// progress\n};\n");
+    CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("An argument holding a block breaks its call's list on the first pass (#661)") {
+    const auto once{helpers::format_source(
+        "const f = fn(): void {\n    if (@bitCast(u64, 0) != 0)\n    if (@bitCast(0, 0) != "
+        "0x3ff6a09e667f3bcdu64)\n    if (@bitCast(u0, if (0) { 0; }) = 0) {}\n};\n")};
+    CHECK(once.contains("if (@bitCast(u64, 0) != 0) if"));
+    CHECK(helpers::format_source(once) == once);
+}
+
 TEST_CASE("A member access on an integer literal keeps it apart from the dot (#642)") {
     CHECK(helpers::format_source("const T = [2] 0 .X{ 1, 2 };\n") ==
           "const T = [2](0).X{ 1, 2 };\n");

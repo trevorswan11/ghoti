@@ -292,6 +292,21 @@ auto formatter::written_raw(explicit_type_id id) const -> bool {
     return at > 0 && at <= source_.size() && source_[at - 1] == '"';
 }
 
+auto formatter::dot_follows(const source_location& from, std::string_view op) const -> bool {
+    if (from.line >= line_starts_.size()) { return false; }
+    auto       at{line_starts_[from.line] + from.column};
+    const auto skip{[&](std::string_view chars) {
+        while (at < source_.size() && chars.contains(source_[at])) { ++at; }
+    }};
+
+    // Past the closing parentheses and blanks before the operator, then past it and its blanks
+    skip(" \t\r\n)");
+    if (!source_.substr(std::min(at, source_.size())).starts_with(op)) { return false; }
+    at += op.size();
+    skip(" \t\r\n");
+    return at < source_.size() && source_[at] == '.';
+}
+
 auto formatter::source_lines(usize first, usize last) const -> std::string_view {
     ASSERT(first <= last && last < line_starts_.size(), "Source line out of range");
     const auto begin{line_starts_[first]};
@@ -1318,10 +1333,16 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         return hugged;
     }
 
+    // An argument that always breaks breaks the list, as it will once a trailing comma is added
+    const bool breaks{node.args_force_break ||
+                      std::ranges::any_of(args.items, [&](syntax::doc_id item) {
+                          return doc_manager_.contains_hard_break(item);
+                      })};
+
     // One that opens with a bracket hugs when its first line fits
     const auto expanded{doc_manager_.concat({
         callee,
-        commented_delimited("(", ")", std::move(args), false, true, node.args_force_break),
+        commented_delimited("(", ")", std::move(args), false, true, breaks),
     })};
     if (lone_item && lone && opens_bracket(*lone)) { return doc_manager_.hug(hugged, expanded); }
     return expanded;
@@ -1749,8 +1770,14 @@ auto formatter::visit(node_id, const dot_expr& node) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id id, const range_expr& node) -> syntax::doc_id {
+    // `..` right before a `.` would lex as `...`
+    const auto op{operator_spelling(id.get_token_type())};
+    const bool gap{
+        node.rhs && op.ends_with('.') &&
+        dot_follows(node.lhs ? ast_.end_location_of(*node.lhs) : ast_.location_of(id), op)};
     return doc_manager_.concat({node.lhs ? operand(*node.lhs) : doc_manager_.nil(),
-                                doc_manager_.text(operator_spelling(id.get_token_type())),
+                                doc_manager_.text(op),
+                                gap ? doc_manager_.text(" ") : doc_manager_.nil(),
                                 node.rhs ? format(*node.rhs) : doc_manager_.nil()});
 }
 

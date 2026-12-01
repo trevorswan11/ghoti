@@ -808,7 +808,8 @@ auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
         // No comma means that its the end or that there is a decl list starting
         const bool had_comma{parser.peek_token_is(syntax::token_type_t::COMMA)};
         if (had_comma) { parser.advance(); }
-        parser.attach_member_doc(ident, doc_floor); // a trailing `///` is siphoned only now
+        // A trailing `///` is siphoned only now, on the name's line or the member's last
+        parser.attach_member_doc(ident, doc_floor, parser.get_current_token().line);
         if (!had_comma) { break; }
         // A comma right before `}` is a trailing comma: keep one variant per line.
         force_break |= parser.peek_token_is(syntax::token_type_t::RBRACE);
@@ -2737,7 +2738,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
         // No comma means that its the end or that there is a decl list starting
         const bool had_comma{parser.peek_token_is(syntax::token_type_t::COMMA)};
         if (had_comma) { parser.advance(); }
-        parser.attach_member_doc(ident, doc_floor); // a trailing `///` is siphoned only now
+        // A trailing `///` is siphoned only now, on the name's line or the member's last
+        parser.attach_member_doc(ident, doc_floor, parser.get_current_token().line);
         if (!had_comma) { break; }
         // A comma right before `}` is a trailing comma: keep one field per line.
         fields_force_break |= parser.peek_token_is(syntax::token_type_t::RBRACE);
@@ -2832,7 +2834,8 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
         // No comma means that its the end or that there is a decl list starting
         const bool had_comma{parser.peek_token_is(syntax::token_type_t::COMMA)};
         if (had_comma) { parser.advance(); }
-        parser.attach_member_doc(ident, doc_floor); // a trailing `///` is siphoned only now
+        // A trailing `///` is siphoned only now, on the name's line or the member's last
+        parser.attach_member_doc(ident, doc_floor, parser.get_current_token().line);
         if (!had_comma) { break; }
         // A comma right before `}` is a trailing comma: keep one field per line.
         fields_force_break |= parser.peek_token_is(syntax::token_type_t::RBRACE);
