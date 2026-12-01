@@ -1,8 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
-#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -58,15 +56,6 @@ TEST_CASE("`@implements` takes a value for its type (#591)") {
             return if (@implements(a, I1) and !@implements(a, I2) and @implements(A, I1)) 0 else 1;
         };
     )") == 0);
-}
-
-TEST_CASE("A module-level initializer slicing a mutable global is reported, not a crash (#592)") {
-    CHECK(helpers::raised(R"(
-        let mut arr = [3]mut i32{ 1, 2, 3 };
-        let mut s: []mut i32 = arr[1..];
-        pub const main = fn(): i32 { return s[0]; };
-    )",
-                          sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 } // namespace ghoti::tests

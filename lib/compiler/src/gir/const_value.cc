@@ -50,7 +50,8 @@ auto const_closure::operator==(const const_closure& other) const noexcept -> boo
 }
 
 auto const_addr::operator==(const const_addr& other) const noexcept -> bool {
-    return symbol == other.symbol && pointee == other.pointee;
+    return symbol == other.symbol && pointee == other.pointee && path == other.path &&
+           len == other.len;
 }
 
 auto const_value::as_bytes_opt() const -> stdx::option<std::string> {
@@ -138,7 +139,8 @@ auto const_value::intern(ip::pool& pool) const -> stdx::option<ip::index> {
         [&](const const_addr& addr) -> result {
             const auto pointee{intern_all(pool, addr.pointee)};
             if (!pointee) { return stdx::none; }
-            return pool.intern(ip::address_value{addr.symbol, *pointee}, type_);
+            return pool.intern(ip::address_value{addr.symbol, *pointee, addr.path, addr.len},
+                               type_);
         },
         [&](const const_dyn_fat_ptr& dyn) -> result {
             return pool.intern(ip::dyn_value{dyn.data_symbol, dyn.vtable_symbol}, type_);
@@ -181,7 +183,8 @@ auto const_value::intern_or_zero(ip::pool& pool) const -> ip::index {
             return pool.intern(ip::union_value{un.active_field, all(un.payload)}, type_);
         },
         [&](const const_addr& addr) {
-            return pool.intern(ip::address_value{addr.symbol, all(addr.pointee)}, type_);
+            return pool.intern(
+                ip::address_value{addr.symbol, all(addr.pointee), addr.path, addr.len}, type_);
         },
         [&](const const_closure&) { return zero(); },
         [&](const const_ref&) { return zero(); },
@@ -217,7 +220,8 @@ auto const_value::from_interned(const ip::pool& pool, ip::index at) -> const_val
             return const_value{const_union{un.active_field, from_all(pool, un.payload)}, v.type};
         },
         [&](const ip::address_value& addr) {
-            return const_value{const_addr{addr.symbol, from_all(pool, addr.pointee)}, v.type};
+            return const_value{
+                const_addr{addr.symbol, from_all(pool, addr.pointee), addr.path, addr.len}, v.type};
         },
         [&](const ip::dyn_value& dyn) {
             return const_value{const_dyn_fat_ptr{dyn.data_symbol, dyn.vtable_symbol}, v.type};

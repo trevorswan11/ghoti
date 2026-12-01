@@ -68,6 +68,8 @@ struct union_value {
 struct address_value {
     std::string        symbol;
     std::vector<index> pointee;
+    std::vector<u64>   path{}; // A path of field and element indices
+    stdx::option<u64>  len{};  // Makes it a slice of the elements
     [[nodiscard]] auto operator==(const address_value&) const noexcept -> bool = default;
 };
 

@@ -293,6 +293,8 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         safety_scopes_.pop_back();
     })};
 
+    if (!gir_fn_) { note_addressed_decls(body); }
+
     // A `dyn` receiver's vtable entry is loaded before the call's arguments
     if (!is_comptime()) {
         for (const auto inst : body) {

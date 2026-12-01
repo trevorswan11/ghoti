@@ -1459,6 +1459,9 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     // A sibling member of an applied impl or a ctor instance's type is that one's
     const bool in_impl{impl_ && d.owner == impl_->entry->inst && &u_ == impl_->entry->owner.get()};
     const bool in_scope{scope_ && d.owner == scope_->inst};
+    if (!in_impl && !in_scope) {
+        if (const auto early{TRY(resolving_global(inst, decl, src))}) { return *early; }
+    }
     const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*impl_, decl, src)
                          : in_scope ? comp_.analyze_member(*scope_, decl, src)
                                     : comp_.analyze_decl(u_, decl, src))};
@@ -1470,6 +1473,39 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     }
 
     return declaration_use(value, as_place, src);
+}
+
+auto analyzer::note_addressed_decls(gsl::span<const inst_id> body) -> void {
+    for (const auto inst : body) {
+        const auto t{mod().tag_of(inst)};
+        if (t != tag::address_of && t != tag::ref_of) { continue; }
+        auto       rec{record(inst)};
+        const auto target{as_inst(*rec.ref_field())};
+        const auto bits{rec.u32_field()};
+        if (target &&
+            (mod().tag_of(*target) == tag::decl_val || mod().tag_of(*target) == tag::decl_ref)) {
+            addressed_decls_.insert_or_assign(*target, (bits & flags::MUT) != 0);
+        }
+    }
+}
+
+auto analyzer::resolving_global(inst_id inst, decl_id decl, const source& src)
+    -> result<stdx::option<operand>> {
+    // Globals pointing at each other each need only the other's type and symbol, not its value
+    const auto  addressed{addressed_decls_.find(inst)};
+    const auto& d{mod().decl_at(decl)};
+    if (gir_fn_ || addressed == addressed_decls_.end() || !comp_.is_resolving(u_, decl) ||
+        !d.type_body || (d.has(decl_flags::COMPTIME) && d.has(decl_flags::MUT)) ||
+        (addressed->second && !d.has(decl_flags::MUT))) {
+        return stdx::option<operand>{};
+    }
+
+    auto& type{*TRY(eval_type(mod().body(d.type_body), src))};
+    if (type.get_kind() == sema::type_kind::AUTO || type.get_kind() == sema::type_kind::TYPE) {
+        return stdx::option<operand>{};
+    }
+    const auto symbol{TRY(global_symbol(decl, src))};
+    return stdx::option<operand>{global_ref{comp_.lasting_name(symbol), &type}};
 }
 
 auto analyzer::declaration_use(const operand& value, bool as_place, const source& src)

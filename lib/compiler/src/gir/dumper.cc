@@ -48,8 +48,12 @@ auto format_constant(const ip::pool& constants, ip::index at) -> std::string {
         [](const ip::union_value&) -> std::string {
             UNREACHABLE("A union constant is never an operand");
         },
-        [](const ip::address_value&) -> std::string {
-            UNREACHABLE("An address constant is never an operand");
+        // A global's address initializer is its symbol, moved into its elements when sliced
+        [](const ip::address_value& a) -> std::string {
+            auto text{fmt::format("&@{}", a.symbol)};
+            for (const auto step : a.path) { text += fmt::format("[{}]", step); }
+            if (a.len) { text += fmt::format("[..{}]", *a.len); }
+            return text;
         },
         [](const ip::memory_value&) -> std::string {
             UNREACHABLE("Compile-time memory is never an operand");

@@ -109,6 +109,8 @@ class llvm_lowering {
     auto lower_dyn_vtables(const gir::module_t& gir_mod) -> void;
     // A folded initializer the pool holds at `at`, as an LLVM constant of `ty`
     auto const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constant*;
+    // The address of a part of a global, or a `{ptr, len}` slice of elements from there
+    auto part_address(const ip::address_value& addr, llvm::Type* ty) -> llvm::Constant*;
     // A known address with no symbol, its pointee kept in a private constant global
     auto               anonymous_pointee(gsl::span<const ip::index> pointee,
                                          const sema::type&          type,

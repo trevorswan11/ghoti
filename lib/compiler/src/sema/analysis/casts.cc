@@ -1338,14 +1338,7 @@ auto analyzer::slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<
     const auto ptr_value{TRY(as_runtime(ptr, src))};
     const auto len_usize{TRY(coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
     const auto len_value{TRY(as_runtime(len_usize, src))};
-    const auto slot{builder_.emit_alloca(slice_type)};
-    const auto ptr_field{builder_.emit_get_element_ptr(
-        gir::value{slot, slice_type}, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
-    builder_.emit_store(gir::value{ptr_field, ptr_type}, ptr_value).is_initializer = true;
-    const auto len_field{builder_.emit_get_element_ptr(
-        gir::value{slot, slice_type}, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
-    builder_.emit_store(gir::value{len_field, usize_type}, len_value).is_initializer = true;
-    return gir::value{builder_.emit_load(gir::value{slot, slice_type}, slice_type), slice_type};
+    return assemble_slice(gir::value{ptr_value.data, ptr_type}, len_value, slice_type);
 }
 
 auto analyzer::int_cast_guard(const gir::value& value, const sema::type& target, const source& src)

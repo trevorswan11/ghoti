@@ -19,7 +19,6 @@
 #include "compiler/sema/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
-#include "support/float_math.hh"
 #include "support/int128.hh"
 
 namespace ghoti {
@@ -75,7 +74,10 @@ struct const_addr {
     // The pointee's own folded value, when known at compile time. Empty when `symbol` alone
     // identifies the address, or when the pointee's value genuinely isn't const-known.
     std::vector<const_value> pointee;
-    [[nodiscard]] auto       operator==(const const_addr& other) const noexcept -> bool;
+    // Field and element indices to a part of what `symbol` holds, and a slice's length from there
+    std::vector<u64>   path{};
+    stdx::option<u64>  len{};
+    [[nodiscard]] auto operator==(const const_addr& other) const noexcept -> bool;
 };
 
 // One step from a compile-time place into a part of it

@@ -724,17 +724,21 @@ auto analyzer::slice_of_array(const gir::value& address, sema::type& from) -> re
     const auto  mut{from.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE};
     auto&       ptr_type{ctx.get_pointer(mut, arr.underlying)};
     auto&       slice_type{ctx.get_slice(mut, arr.null_terminated, arr.underlying)};
-    auto&       usize_type{builtin(sema::type_kind::USIZE)};
-    const auto  slot{builder_.emit_alloca(slice_type)};
     const auto  elem0{builder_.emit_get_element_ptr(address, {usize_constant(0)}, ptr_type)};
-    const auto  ptr_field{builder_.emit_get_element_ptr(
+    return assemble_slice(gir::value{elem0, ptr_type}, usize_constant(arr.len), slice_type);
+}
+
+auto analyzer::assemble_slice(const gir::value& ptr, const gir::value& len, sema::type& slice_type)
+    -> gir::value {
+    auto&      ptr_type{*ptr.type};
+    auto&      usize_type{builtin(sema::type_kind::USIZE)};
+    const auto slot{builder_.emit_alloca(slice_type)};
+    const auto ptr_field{builder_.emit_get_element_ptr(
         gir::value{slot, slice_type}, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
-    builder_.emit_store(gir::value{ptr_field, ptr_type}, gir::value{elem0, ptr_type})
-        .is_initializer = true;
+    builder_.emit_store(gir::value{ptr_field, ptr_type}, ptr).is_initializer = true;
     const auto len_field{builder_.emit_get_element_ptr(
         gir::value{slot, slice_type}, {usize_constant(SLICE_LEN_FIELD)}, usize_type)};
-    builder_.emit_store(gir::value{len_field, usize_type}, usize_constant(arr.len)).is_initializer =
-        true;
+    builder_.emit_store(gir::value{len_field, usize_type}, len).is_initializer = true;
     return gir::value{builder_.emit_load(gir::value{slot, slice_type}, slice_type), slice_type};
 }
 
@@ -1008,6 +1012,31 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     return op;
 }
 
+auto analyzer::global_part(const ip::address_value& address, sema::type& type) -> gir::value {
+    const auto globals{comp_.gir().get_globals()};
+    const auto global{std::ranges::find_if(globals, [&](const auto g) {
+        return g->name == address.symbol || g->link_name == address.symbol;
+    })};
+    ASSERT(global != globals.end(), "an address of a part of a global names the global");
+
+    // Each step indexes the part reached so far, a struct by field and an array by element
+    auto* at{&(*global)->type};
+    auto  part{builder_.emit_global_addr(address.symbol, *at, type.is_constant())};
+    for (const auto step : address.path) {
+        auto& next{at->get_kind() == sema::type_kind::STRUCT
+                       ? at->get_data().as<sema::types::struct_t>().type_at(step)
+                       : at->get_data().as<sema::types::array>().underlying};
+        part = builder_.emit_get_element_ptr(gir::value{part, *at}, {usize_constant(step)}, next);
+        at   = &next;
+    }
+
+    const auto slice{type.get_data().as_opt<sema::types::slice>()};
+    if (!slice || !address.len) { return gir::value{part, type}; }
+    const auto mut{type.is_constant() ? sema::types::mut::CONSTANT : sema::types::mut::MUTABLE};
+    auto&      ptr_type{comp_.ctx().get_pointer(mut, slice->underlying)};
+    return assemble_slice(gir::value{part, ptr_type}, usize_constant(*address.len), type);
+}
+
 auto analyzer::stored_pointee(const ip::address_value& address, sema::type& type) -> gir::value {
     const auto pointee_type{sema::pointee_of(type)};
     ASSERT(pointee_type && !address.pointee.empty(), "a known address reaches what it points at");
@@ -1094,7 +1123,8 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         if (const auto address{data.as_opt<ip::address_value>()};
             address && !address->symbol.empty()) {
             TRY(require_runtime(src));
-            auto&             type{type_of(typed)};
+            auto& type{type_of(typed)};
+            if (!address->path.empty() || address->len) { return global_part(*address, type); }
             const std::string symbol{address->symbol};
             return gir::value{builder_.emit_global_addr(symbol, type, type.is_constant()), type};
         }

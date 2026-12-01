@@ -149,6 +149,8 @@ struct merge_ref {
 struct global_ref {
     std::string_view           symbol;
     gsl::not_null<sema::type*> type;
+    // Field and element indices to the part of it a module initializer names, of type `type`
+    std::vector<u64> path{};
 };
 
 // One step from a comptime value into one of its elements or fields

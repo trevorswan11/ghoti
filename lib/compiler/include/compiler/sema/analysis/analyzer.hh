@@ -1114,6 +1114,13 @@ class analyzer {
     // The slice viewing all of the array at `address`
     [[nodiscard]] auto slice_of_array(const gir::value& address, sema::type& from)
         -> result<gir::value>;
+    // A `slice_type` value of `len` elements from `ptr`
+    [[nodiscard]] auto assemble_slice(const gir::value& ptr,
+                                      const gir::value& len,
+                                      sema::type&       slice_type) -> gir::value;
+    // The runtime address of a part of a global, or a slice of elements from there
+    [[nodiscard]] auto global_part(const ip::address_value& address, sema::type& type)
+        -> gir::value;
     [[nodiscard]] auto as_runtime(const operand& op, const source& src) -> result<gir::value>;
     // The runtime address of a compile-time address that names no global
     [[nodiscard]] auto stored_pointee(const ip::address_value& address, sema::type& type)
@@ -1215,6 +1222,11 @@ class analyzer {
     [[nodiscard]] auto store_destination(const operand& target, const source& src) -> result<place>;
     [[nodiscard]] auto analyze_load(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_decl_val(inst_id inst, bool as_place) -> result<operand>;
+    // Notes the declarations a module initializer's body takes the address of
+    auto note_addressed_decls(gsl::span<const inst_id> body) -> void;
+    // A global still being resolved, addressed by its declared type alone, none when it can't be
+    [[nodiscard]] auto resolving_global(inst_id inst, decl_id decl, const source& src)
+        -> result<stdx::option<operand>>;
     // A declaration's value where it is used: a `let mut` global's place, or its value loaded
     [[nodiscard]] auto declaration_use(const operand& value, bool as_place, const source& src)
         -> result<operand>;
@@ -1923,6 +1935,8 @@ class analyzer {
     // Calls an `if` tests, which fold when they can run at compile time
     ankerl::unordered_dense::set<inst_id> tested_calls_;
     ankerl::unordered_dense::set<inst_id> comptime_tests_;
+    // Declaration uses a module initializer addresses, and whether the address is `mut`
+    ankerl::unordered_dense::map<inst_id, bool> addressed_decls_;
     // The `dyn` call whose arguments start at each instruction, and the entries loaded for them
     ankerl::unordered_dense::map<inst_id, inst_id>   dyn_receivers_;
     ankerl::unordered_dense::map<inst_id, dyn_entry> dyn_entries_;

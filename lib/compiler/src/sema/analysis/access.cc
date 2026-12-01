@@ -610,6 +610,19 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
         return comptime_field_place(*memory, name, src);
     }
 
+    // A module initializer may name a field of a global to take its address
+    if (const auto global{object.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
+        auto& type{*global->type};
+        if (type.get_kind() == sema::type_kind::STRUCT && !is_bit_packed(type)) {
+            const auto field_at{TRY(field_index(type, name, src))};
+            auto& field{mutable_view(type.get_data().as<sema::types::struct_t>().type_at(field_at),
+                                     !type.is_constant())};
+            auto  path{global->path};
+            path.emplace_back(field_at);
+            return global_ref{global->symbol, &field, std::move(path)};
+        }
+    }
+
     if (is_comptime()) {
         // A slice or array has only `.len` and `.ptr`
         auto&      viewed{type_of(object)};
@@ -913,6 +926,29 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         return comptime_elem_place(*memory, index_ref, src);
     }
 
+    // A module initializer may take the address of a global array at a known index
+    if (const auto global{object.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
+        if (const auto arr{global->type->get_data().as_opt<sema::types::array>()}) {
+            const auto at{TRY(resolve_value(index_ref, src))};
+            const auto index{TRY(coerce_to(
+                at, builtin(sema::type_kind::USIZE), src, {.what = use_site::kind::STORE}))};
+            const auto number{
+                int_of(comp_.constants().value_at(TRY(require_comptime(index, src))))};
+            const auto small{number ? number->to_u128() : stdx::none};
+            if (!small || *small >= arr->len) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_EVALUATION_FAILED,
+                                    fmt::format("index {} is out of bounds for length {}",
+                                                number ? number->to_string() : "?",
+                                                arr->len));
+            }
+            auto path{global->path};
+            path.emplace_back(static_cast<u64>(*small));
+            return global_ref{global->symbol, &arr->underlying, std::move(path)};
+        }
+    }
+
     if (is_comptime()) {
         // Only an aggregate or a view has elements at all
         auto&      viewed{type_of(object)};
@@ -1010,8 +1046,10 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
         auto& pointee{*global->type};
         auto& address_type{is_pointer ? ctx.get_pointer(mut, pointee)
                                       : ctx.get_reference(mut, pointee)};
-        return comp_.constants().intern(
-            ip::address_value{.symbol = std::string{global->symbol}, .pointee = {}}, address_type);
+        return comp_.constants().intern(ip::address_value{.symbol  = std::string{global->symbol},
+                                                          .pointee = {},
+                                                          .path    = global->path},
+                                        address_type);
     }
 
     // `^.{ ... }` is an array backing the slice it is used as
