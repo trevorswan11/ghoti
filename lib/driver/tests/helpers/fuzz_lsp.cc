@@ -252,8 +252,7 @@ auto try_remove(const std::filesystem::path& path) -> void {
     std::filesystem::remove(path, ec);
 }
 
-// A framed message's JSON body, which isn't an object when the message isn't whole. A JSON value is
-// copied with `=`, since braces would wrap it in an array
+// A framed message's JSON body, which isn't an object when the message isn't whole
 [[nodiscard]] auto body_of(std::string_view message) -> nlohmann::json {
     const auto start{message.find("\r\n\r\n")};
     if (start == std::string_view::npos) { return nullptr; }
