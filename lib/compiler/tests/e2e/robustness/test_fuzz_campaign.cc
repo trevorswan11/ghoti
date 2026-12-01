@@ -419,4 +419,39 @@ TEST_CASE("A bit-packed struct constant global keeps its fields' bits (#676)") {
     )") == 9);
 }
 
+TEST_CASE("A slice of an anonymous struct or enum resolves its element (#680)") {
+    CHECK(helpers::compile_and_run(R"(
+        const fill = fn(a: []mut enum { x, y }): void { @memset(a, undefined); };
+        const store = fn(a: []mut struct { x: i32 }): i32 {
+            a[0] = undefined;
+            a[1] = .{ .x = 6 };
+            return a[1].x;
+        };
+        pub const main = fn(): i32 { return 6; };
+    )") == 6);
+
+    // A struct's own slice field still needs no layout of what it holds
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: []struct { s: S }, n: i32 };
+        pub const main = fn(): i32 { let s: S = .{ .a = undefined, .n = 4 }; return s.n; };
+    )") == 4);
+}
+
+TEST_CASE("@ptrFromInt takes an integer address (#681)") {
+    for (const auto* arg : {"[_]u64{}", "1.5", "true"}) {
+        CHECK(helpers::raised(fmt::format("pub const main = fn(): i32 {{ let p = "
+                                          "@ptrFromInt(^u32, {}); _ = p; return 0; }};",
+                                          arg),
+                              sema::error::TYPE_MISMATCH));
+    }
+}
+
+TEST_CASE("A function may be stored into a compile-time local (#682)") {
+    CHECK(helpers::compile_and_run(R"(
+        const g = fn(): i32 { return 3; };
+        const pick = fn(): i32 { comptime { let mut f = g; f = g; _ = f; } return g(); };
+        pub const main = fn(): i32 { return pick(); };
+    )") == 3);
+}
+
 } // namespace ghoti::tests

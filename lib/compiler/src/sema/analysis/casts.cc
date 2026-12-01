@@ -404,6 +404,11 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         if (target.get_kind() != sema::type_kind::POINTER) {
             return mismatch(fmt::format("Expected a pointer type; found '{}'", display(target)));
         }
+        if (!sema::is_integer(from.get_kind()) &&
+            from.get_kind() != sema::type_kind::COMPTIME_INT) {
+            return mismatch(fmt::format(
+                "`@ptrFromInt` operand must be an integer address; found '{}'", display(from)));
+        }
         break;
     default: UNREACHABLE("`apply_cast` checks only the casts `builtin_cast` sends it");
     }
