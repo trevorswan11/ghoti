@@ -70,6 +70,17 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto int_of(const ip::value& v) -> stdx::option<big_int>;
 // The integer an interned constant holds, none for a type or any other kind of constant
 [[nodiscard]] auto int_of(const ip::pool& pool, ip::index i) -> stdx::option<big_int>;
+// An interned constant's data as a `T`, none for a type or a constant holding something else
+template <typename T>
+[[nodiscard]] auto known_as(const ip::pool& pool, ip::index i)
+    -> decltype(pool.value_at(i).data.template as_opt<T>()) {
+    if (pool.is_type(i)) { return {}; }
+    return pool.value_at(i).data.template as_opt<T>();
+}
+// Whether an interned constant holds a `T`, which a type never does
+template <typename T> [[nodiscard]] auto known_is(const ip::pool& pool, ip::index i) -> bool {
+    return !pool.is_type(i) && pool.value_at(i).data.template is<T>();
+}
 
 // The name a call's errors give its callee, an instance's as the source writes it
 [[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;

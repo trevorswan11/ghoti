@@ -70,7 +70,7 @@ auto analyzer::attribute_bool(const attribute_item& item) -> bool {
     if (item.args.empty()) { return true; }
     const auto& src{attribute_arg_src(item.args.front(), item.src)};
     const auto  index{attribute_value(item.args.front(), builtin(sema::type_kind::BOOL), src)};
-    const auto  folded{index ? comp_.constants().value_at(*index).data.as_opt<bool>() : stdx::none};
+    const auto  folded{index ? known_as<bool>(comp_.constants(), *index) : stdx::none};
     if (folded) { return *folded; }
     DISCARD(comp_.report(u_,
                          src,

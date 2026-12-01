@@ -333,11 +333,10 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
     if (!tag_index || !pool.is_type(*tag_index)) {
         return failed("descriptor is missing 'tag_type'");
     }
-    const auto fields{fields_index ? pool.value_at(*fields_index).data.as_opt<ip::aggregate_value>()
+    const auto fields{fields_index ? known_as<ip::aggregate_value>(pool, *fields_index)
                                    : stdx::none};
     if (!fields) { return failed("descriptor is missing 'fields'"); }
-    const auto exhaustive{exhaustive_index ? pool.value_at(*exhaustive_index).data.as_opt<bool>()
-                                           : stdx::none};
+    const auto exhaustive{exhaustive_index ? known_as<bool>(pool, *exhaustive_index) : stdx::none};
     if (!exhaustive) { return failed("descriptor is missing 'exhaustive'"); }
 
     // Reading the fields can intern, which may move what the pool holds
@@ -354,8 +353,7 @@ auto analyzer::builtin_enum(inst_id inst, gsl::span<const ref> args, const sourc
 
         const auto name_index{TRY(known_field(*element, "name", src))};
         const auto value_index{TRY(known_field(*element, "value", src))};
-        const auto name{name_index ? pool.value_at(*name_index).data.as_opt<std::string>()
-                                   : stdx::none};
+        const auto name{name_index ? known_as<std::string>(pool, *name_index) : stdx::none};
         const auto value{value_index ? int_of(pool, *value_index) : stdx::none};
         if (!name || !value) {
             return failed("every element of 'fields' needs a compile-time 'name' and 'value'");
@@ -389,7 +387,7 @@ auto analyzer::descriptor_fields(ip::index        desc,
     }};
 
     const auto fields_index{TRY(known_field(desc, "fields", src))};
-    const auto fields{fields_index ? pool.value_at(*fields_index).data.as_opt<ip::aggregate_value>()
+    const auto fields{fields_index ? known_as<ip::aggregate_value>(pool, *fields_index)
                                    : stdx::none};
     if (!fields) { return failed("descriptor is missing 'fields'"); }
 
@@ -402,8 +400,7 @@ auto analyzer::descriptor_fields(ip::index        desc,
         if (!element) { return failed(missing); }
         const auto name_index{TRY(known_field(*element, "name", src))};
         const auto type_index{TRY(known_field(*element, "type", src))};
-        const auto name{name_index ? pool.value_at(*name_index).data.as_opt<std::string>()
-                                   : stdx::none};
+        const auto name{name_index ? known_as<std::string>(pool, *name_index) : stdx::none};
         if (!name || !type_index || !pool.is_type(*type_index)) { return failed(missing); }
 
         // A built field obeys what a written one does
@@ -451,7 +448,7 @@ auto analyzer::descriptor_fields(ip::index        desc,
         }
 
         const auto pub_index{TRY(known_field(*element, "is_pub", src))};
-        const auto is_pub{pub_index ? pool.value_at(*pub_index).data.as_opt<bool>() : stdx::none};
+        const auto is_pub{pub_index ? known_as<bool>(pool, *pub_index) : stdx::none};
         if (alignment != 0) { field.alignment = sema::make_alignment(static_cast<u64>(alignment)); }
         field.is_public = is_pub && *is_pub;
         out.emplace_back(std::move(field));
@@ -466,10 +463,8 @@ auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const sou
     auto&      pool{comp_.constants()};
     const auto is_extern_index{TRY(known_field(desc, "is_extern", src))};
     const auto is_packed_index{TRY(known_field(desc, "is_packed", src))};
-    const auto is_extern{is_extern_index ? pool.value_at(*is_extern_index).data.as_opt<bool>()
-                                         : stdx::none};
-    const auto is_packed{is_packed_index ? pool.value_at(*is_packed_index).data.as_opt<bool>()
-                                         : stdx::none};
+    const auto is_extern{is_extern_index ? known_as<bool>(pool, *is_extern_index) : stdx::none};
+    const auto is_packed{is_packed_index ? known_as<bool>(pool, *is_packed_index) : stdx::none};
     if (!is_extern || !is_packed) {
         return comp_.report(u_,
                             src,
@@ -490,7 +485,7 @@ auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const sour
     auto&      pool{comp_.constants()};
     const auto read_bool{[&](std::string_view name) -> result<stdx::option<bool>> {
         const auto index{TRY(known_field(desc, name, src))};
-        const auto value{index ? pool.value_at(*index).data.as_opt<bool>() : stdx::none};
+        const auto value{index ? known_as<bool>(pool, *index) : stdx::none};
         return value ? stdx::option<bool>{*value} : stdx::option<bool>{};
     }};
     const auto is_extern{TRY(read_bool("is_extern"))};

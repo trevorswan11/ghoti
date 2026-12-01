@@ -169,6 +169,19 @@ auto analyzer::take_declaring() -> decl_id {
 auto analyzer::declare_further_literal(inst_id func, member_context member) -> result<operand> {
     const auto name{mod().string(mod().decl_at(*declared_).name)};
     member.symbol = comp_.lasting_name(fmt::format("{}.literal{}", name, std::to_underlying(func)));
+
+    // The declaration's value may be analyzed again, which finds the literal already declared,
+    // or declares it anew with other captures under a symbol of its own
+    const auto base{member.symbol};
+    for (usize again{1};; ++again) {
+        const auto existing{comp_.function_named(member.symbol)};
+        if (!existing) { break; }
+        if (existing->func == func && existing->owner->index == u_.index &&
+            existing->captures == member.captures) {
+            return function_ref{&*existing};
+        }
+        member.symbol = comp_.lasting_name(fmt::format("{}_{}", base, again));
+    }
     const auto declared{TRY(comp_.declare_function(u_, *declared_, func, member))};
     if (const auto fn{declared.as_opt<function_ref>()}) { comp_.request_body(*fn->fn); }
     return declared;

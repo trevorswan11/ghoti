@@ -454,4 +454,46 @@ TEST_CASE("A function may be stored into a compile-time local (#682)") {
     )") == 3);
 }
 
+TEST_CASE("A type read as a compile-time value is a diagnostic (#687)") {
+    CHECK(helpers::raised("const f = fn(): i32 { return @call(i32, f, .{}); };",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("An array of an anonymous struct, union or enum resolves its element (#688)") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let a = [_]union(enum) { b: void, c: i32 }{ .{ .c = 3 }, .{ .b = {} } };
+            let e: [2]enum { x, y } = undefined;
+            _ = e;
+            return a[0].c;
+        };
+    )") == 3);
+}
+
+TEST_CASE("A function can't write a comptime let mut (#689)") {
+    CHECK(helpers::raised(R"(
+        const f = fn(): i32 {
+            comptime let mut n = 0;
+            const g = fn(): void { n = 1; };
+            _ = g;
+            return 0;
+        };
+    )",
+                          sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE));
+}
+
+TEST_CASE("A function literal in a labeled block is declared once (#690)") {
+    CHECK(helpers::compile_and_run(R"(
+        const add = blk: {
+            let k = 2;
+            break :blk fn(x: i32): i32 { return k + x; };
+        };
+        const odd = blk: {
+            let k = 0;
+            fn(x: i32): i32 { return k + x; }
+        };
+        pub const main = fn(): i32 { return add(3); };
+    )") == 5);
+}
+
 } // namespace ghoti::tests

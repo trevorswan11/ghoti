@@ -151,8 +151,7 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
         return attribute_value(args[1], options_type, options_src);
     }()};
     auto&       pool{comp_.constants()};
-    const auto  agg{options ? pool.value_at(*options).data.as_opt<ip::aggregate_value>()
-                            : stdx::none};
+    const auto  agg{options ? known_as<ip::aggregate_value>(pool, *options) : stdx::none};
     const auto  field{[&](std::string_view name) -> stdx::option<ip::index> {
         const auto at{field_index(options_type, name, options_src)};
         if (!agg || !at || *at >= agg->elements.size()) { return stdx::none; }
@@ -433,7 +432,7 @@ auto analyzer::comptime_expect(gsl::span<const ref> args, const source& src, boo
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
     const auto cond{TRY(resolve_value(args.front(), src))};
     const auto known{comptime_value(TRY(coerce_to(cond, bool_type, src, {})))};
-    const auto held{known ? comp_.constants().value_at(*known).data.as_opt<bool>() : stdx::none};
+    const auto held{known ? known_as<bool>(comp_.constants(), *known) : stdx::none};
     if (!held) { return comp_.needs_runtime(u_, src); }
     if (*held) {
         return require ? void_value() : operand{comp_.constants().intern(true, bool_type)};

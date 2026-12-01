@@ -63,7 +63,7 @@ auto analyzer::reject_untyped_undefined(const operand& value, const source& src)
     const auto known{comptime_value(value)};
     if (type_of(value).get_kind() != sema::type_kind::UNDEFINED || !known ||
         comp_.constants().is_type(*known) ||
-        !comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+        !known_is<ip::undefined_value>(comp_.constants(), *known)) {
         return {};
     }
 
@@ -433,7 +433,7 @@ auto analyzer::memory_place(const operand& op) -> stdx::option<comptime_place> {
     const auto index{comptime_value(op)};
     auto&      pool{comp_.constants()};
     if (!index || pool.is_type(*index)) { return stdx::none; }
-    const auto memory{pool.value_at(*index).data.as_opt<ip::memory_value>()};
+    const auto memory{known_as<ip::memory_value>(pool, *index)};
     if (!memory) { return stdx::none; }
 
     // Each step's type, from the array, struct or union holding it
@@ -609,7 +609,7 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
         const std::string       name{ut->field_names[step.index]};
         stdx::option<ip::index> held;
         if (current) {
-            const auto un{pool.value_at(*current).data.as_opt<ip::union_value>()};
+            const auto un{known_as<ip::union_value>(pool, *current)};
             if (un && un->active_field == name && !un->payload.empty()) {
                 held = un->payload.front();
             }
@@ -920,8 +920,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
 
         // A known vector is built where it is bound
         const auto known{comptime_value(value)};
-        if (known && !alignment &&
-            !comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+        if (known && !alignment && !known_is<ip::undefined_value>(comp_.constants(), *known)) {
             return bind_known_vector(*known, src);
         }
     }
@@ -957,13 +956,13 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     // An `undefined` initializer leaves the fresh slot as it is
     const auto slot{builder_.emit_alloca(type, {}, false, alignment)};
     const auto init_index{comptime_value(init)};
-    if (!init_index || !comp_.constants().value_at(*init_index).data.is<ip::undefined_value>()) {
+    if (!init_index || !known_is<ip::undefined_value>(comp_.constants(), *init_index)) {
         builder_.emit_store(slot, TRY(as_runtime(value, src))).is_initializer = true;
     }
 
     // An immutable binding of a known value reads as that value at compile time
-    const bool undefined_init{
-        init_index && comp_.constants().value_at(*init_index).data.is<ip::undefined_value>()};
+    const bool undefined_init{init_index &&
+                              known_is<ip::undefined_value>(comp_.constants(), *init_index)};
     // A closure's environment is a body's `&mut self`, so its binding is always writable
     return slot_value{.address    = gir::value{slot, type},
                       .type       = &type,
@@ -1120,7 +1119,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     // A known vector in a runtime body is built where it is declared
     const auto vector_value{comptime_value(yielded)};
     if (vector_value && gir_fn_ && !is_comptime() && sema::is_vector(type_of(yielded)) &&
-        !comp_.constants().value_at(*vector_value).data.is<ip::undefined_value>()) {
+        !known_is<ip::undefined_value>(comp_.constants(), *vector_value)) {
         return bind_known_vector(*vector_value, src);
     }
 
@@ -1385,7 +1384,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
 
     // Storing `undefined` leaves the slot as it is, so nothing is emitted
     const auto known{comptime_value(value)};
-    if (!known || !comp_.constants().value_at(*known).data.is<ip::undefined_value>()) {
+    if (!known || !known_is<ip::undefined_value>(comp_.constants(), *known)) {
         const auto runtime{TRY(as_runtime(stored, src))};
         if (destination.packed) {
             packed_store(destination, runtime);

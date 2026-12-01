@@ -21,6 +21,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
@@ -321,7 +322,7 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     // With a known `bool` condition only the taken arm reaches the merge
     stdx::option<bool> known;
     if (const auto index{comptime_value(cond)}) {
-        if (const auto b{comp_.constants().value_at(*index).data.as_opt<bool>()}) { known = *b; }
+        if (const auto b{known_as<bool>(comp_.constants(), *index)}) { known = *b; }
     }
 
     // A statement `if` whose condition folds through immutable bindings takes one arm
@@ -829,8 +830,7 @@ auto analyzer::folded_condition(ref cond, const source& src) -> stdx::option<boo
     if (reaches_call(cond)) { return stdx::option<bool>{}; }
     const auto index{speculated_value(cond, src)};
     if (!index) { return stdx::option<bool>{}; }
-    return comp_.constants().value_at(*index).data.as_opt<bool>().transform(
-        [](bool b) { return b; });
+    return known_as<bool>(comp_.constants(), *index).transform([](bool b) { return b; });
 }
 
 auto analyzer::speculated_value(ref r, const source& src) -> stdx::option<ip::index> {

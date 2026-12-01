@@ -743,7 +743,7 @@ auto analyzer::compare_tag(const binary_info& info,
     auto&      pool{comp_.constants()};
 
     if (const auto known{comptime_value(tagged)}) {
-        const auto un{pool.value_at(*known).data.as_opt<ip::union_value>()};
+        const auto un{known_as<ip::union_value>(pool, *known)};
         if (!un) {
             return comp_.report(u_,
                                 src,
@@ -1210,7 +1210,7 @@ auto analyzer::unary_of(inst_id inst, tag t, const operand& operand_value) -> re
         // `!p` of a pointer tests it against null, at runtime even when the pointer is known
         if (const auto known{comptime_value(operand_value)};
             type.get_kind() == sema::type_kind::POINTER && known && is_comptime()) {
-            const bool null{pool.value_at(*known).data.is<ip::nullptr_value>()};
+            const bool null{known_is<ip::nullptr_value>(pool, *known)};
             return operand{pool.intern(null, builtin(sema::type_kind::BOOL))};
         }
 
@@ -1395,7 +1395,7 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
 
     // A known left side decides alone, or leaves the right side as the result
     if (const auto index{is_pointer(lhs) ? stdx::none : comptime_value(lhs)}) {
-        const auto known{pool.value_at(*index).data.as_opt<bool>()};
+        const auto known{known_as<bool>(pool, *index)};
         if (!known) {
             return comp_.report(u_,
                                 src,
