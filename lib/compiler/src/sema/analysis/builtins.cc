@@ -552,7 +552,7 @@ auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool 
     if (!args.empty()) {
         const auto value{resolve_value(args.front(), src)};
         const auto index{value ? comptime_value(*value) : stdx::none};
-        const auto limit{index ? int_of(comp_.constants().value_at(*index)) : stdx::none};
+        const auto limit{index ? int_of(comp_.constants(), *index) : stdx::none};
         const auto small{limit ? limit->to_i128() : stdx::none};
         if (small && *small > 0) {
             // Each compile-time call nests on the compiler's own stack, which holds about this many
@@ -855,7 +855,7 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
     if (const auto index{comptime_value(value)};
         index && from.get_kind() == sema::type_kind::COMPTIME_INT &&
         sema::is_unsigned_integer(target) && domain_of(target).bits < 127) {
-        const auto exact{int_of(comp_.constants().value_at(*index))};
+        const auto exact{int_of(comp_.constants(), *index)};
         const auto small{exact ? exact->to_i128() : stdx::none};
         const i128 span{i128{1} << domain_of(target).bits};
         if (small && *small < 0 && *small >= -(span / 2)) {
@@ -876,7 +876,7 @@ auto analyzer::as_to(sema::type& target, ref value_ref, const source& src) -> re
 
         if (target.get_kind() == sema::type_kind::COMPTIME_INT &&
             sema::is_integer(from.get_kind())) {
-            if (const auto exact{int_of(pool.value_at(*index))}) {
+            if (const auto exact{int_of(pool, *index)}) {
                 return operand{intern_int(pool, *exact, target)};
             }
         }
@@ -1505,7 +1505,7 @@ auto analyzer::builtin_int_type(gsl::span<const ref> args, const source& src) ->
     const auto sign_field{TRY(comptime_field(desc, "signedness", src))};
     const auto bits_index{comptime_value(bits_field)};
     const auto sign_index{comptime_value(sign_field)};
-    const auto bits{bits_index ? int_of(pool.value_at(*bits_index)) : stdx::none};
+    const auto bits{bits_index ? int_of(pool, *bits_index) : stdx::none};
     const auto sign{sign_index ? variant_name(*sign_index) : stdx::none};
     if (!bits || !sign) {
         return comp_.report(u_,
@@ -1534,7 +1534,7 @@ auto analyzer::builtin_float_type(gsl::span<const ref> args, const source& src) 
     const auto desc{TRY(descriptor(args, "@Float", "FloatInfo", src))};
     const auto bits_field{TRY(comptime_field(desc, "bits", src))};
     const auto bits_index{comptime_value(bits_field)};
-    const auto bits{bits_index ? int_of(comp_.constants().value_at(*bits_index)) : stdx::none};
+    const auto bits{bits_index ? int_of(comp_.constants(), *bits_index) : stdx::none};
     if (!bits) {
         return comp_.report(u_,
                             src,
@@ -1599,7 +1599,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     // A nonzero `alignment` is an `align(n)`, which a reference can't take
     const auto alignment{[&] -> result<stdx::option<sema::alignment>> {
         const auto known{TRY(known_field(desc, "alignment", src))};
-        const auto value{known ? int_of(pool.value_at(*known)) : stdx::none};
+        const auto value{known ? int_of(pool, *known) : stdx::none};
         if (!value || value->is_zero()) { return stdx::none; }
         if (which == builtin_t::REFERENCE) {
             return comp_.report(u_,
@@ -1622,7 +1622,7 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     }
 
     const auto len_index{TRY(known_field(desc, "len", src))};
-    const auto len{len_index ? int_of(pool.value_at(*len_index)) : stdx::none};
+    const auto len{len_index ? int_of(pool, *len_index) : stdx::none};
     const auto small{len ? len->to_u128() : stdx::none};
     if (!small) { return missing("len"); }
     return interned_type(
@@ -1759,14 +1759,14 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
         const auto desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
         const auto len_index{TRY(known_field(desc, "len", src))};
         const auto child_index{TRY(known_field(desc, "child", src))};
-        if (len_index) { len = int_of(pool.value_at(*len_index)); }
+        if (len_index) { len = int_of(pool, *len_index); }
         if (!len) { return unknown(0, "'len' field"); }
         if (!child_index || !pool.is_type(*child_index)) { return unknown(0, "'child' field"); }
         lane.emplace(pool.type_at(*child_index));
     } else {
         const auto count{TRY(resolve_value(args[0], src))};
         const auto count_index{comptime_value(count)};
-        if (count_index) { len = int_of(pool.value_at(*count_index)); }
+        if (count_index) { len = int_of(pool, *count_index); }
         if (!len) { return unknown(0, "lane count"); }
         lane.emplace(*TRY(resolve_type(args[1], arg_src(1))));
     }

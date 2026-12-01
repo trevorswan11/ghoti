@@ -622,16 +622,22 @@ auto compilation::declare_function(const unit&           u,
     TRY(sig.check_storable(return_type, src));
     TRY(sig.check_passable(return_type, src));
 
-    // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry
+    // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
+    // `Unwrappable` one can be tested for
     if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !return_type.is_generic_value() &&
-        return_type.get_kind() != sema::type_kind::AUTO &&
-        !TRY(sig.is_rewrappable(return_type, src))) {
-        return report(u,
-                      src,
-                      sema::error::ERRDEFER_IN_INFALLIBLE_FN,
-                      fmt::format("errdefer can only be used in a function returning a fallible "
-                                  "type, but '{}' does not implement 'builtin.Rewrappable'",
-                                  ctx_.type_display_name(return_type)));
+        return_type.get_kind() != sema::type_kind::AUTO) {
+        const auto missing{!TRY(sig.is_rewrappable(return_type, src))   ? "Rewrappable"
+                           : !TRY(sig.is_unwrappable(return_type, src)) ? "Unwrappable"
+                                                                        : nullptr};
+        if (missing) {
+            return report(u,
+                          src,
+                          sema::error::ERRDEFER_IN_INFALLIBLE_FN,
+                          fmt::format("errdefer can only be used in a function returning a "
+                                      "fallible type, but '{}' does not implement 'builtin.{}'",
+                                      ctx_.type_display_name(return_type),
+                                      missing));
+        }
     }
 
     // A `mut?` result takes its mutability from a `mut?` parameter, so it needs one

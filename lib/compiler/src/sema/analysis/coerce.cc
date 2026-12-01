@@ -73,6 +73,10 @@ auto int_of(const ip::value& v) -> stdx::option<big_int> {
         [](const auto&) -> stdx::option<big_int> { return stdx::none; });
 }
 
+auto int_of(const ip::pool& pool, ip::index i) -> stdx::option<big_int> {
+    return pool.is_type(i) ? stdx::none : int_of(pool.value_at(i));
+}
+
 auto decays_to(const sema::type& from, const sema::type& to) -> bool {
     const auto from_array{from.get_data().as_opt<sema::types::array>()};
     const auto to_array{to.get_data().as_opt<sema::types::array>()};

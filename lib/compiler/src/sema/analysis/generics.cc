@@ -487,7 +487,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
 }
 
 auto analyzer::fitted_int_type(ip::index value) -> sema::type& {
-    const auto big{int_of(comp_.constants().value_at(value))};
+    const auto big{int_of(comp_.constants(), value)};
     auto&      ctx{comp_.ctx()};
     if (!big || big->fits(32, true)) { return ctx.get_int(32, true); }
     for (const auto [bits, is_signed] : {std::pair<u16, bool>{64, true},
@@ -1064,9 +1064,8 @@ auto analyzer::pack_element_type(const operand& arg) -> sema::type& {
         return builtin(sema::type_kind::F64);
     }
     const auto known{comptime_value(arg)};
-    const auto exact{known && !comp_.constants().is_type(*known)
-                         ? int_of(comp_.constants().value_at(*known))
-                         : stdx::none};
+    const auto exact{known && !comp_.constants().is_type(*known) ? int_of(comp_.constants(), *known)
+                                                                 : stdx::none};
     if (type.get_kind() != sema::type_kind::COMPTIME_INT || !exact) { return type; }
 
     // An untyped integer takes the first of these that holds it

@@ -208,7 +208,7 @@ auto analyzer::ranged_arithmetic(const binary_info& info,
     const auto& other{lhs_slot ? rhs : lhs};
     if (type_of(other).get_kind() != sema::type_kind::COMPTIME_INT) { return stdx::none; }
     const auto known{comptime_value(other)};
-    const auto constant_value{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+    const auto constant_value{known ? int_of(comp_.constants(), *known) : stdx::none};
     if (!constant_value) { return stdx::none; }
 
     const auto& c{*constant_value};
@@ -548,7 +548,7 @@ auto analyzer::compare_out_of_range(const binary_info& info, const operand& lhs,
             return stdx::none;
         }
 
-        const auto exact{int_of(comp_.constants().value_at(*known))};
+        const auto exact{int_of(comp_.constants(), *known)};
         if (!exact || sema::comptime_int_fits(*exact, type, comp_.ptr_bits())) {
             return stdx::none;
         }
@@ -996,7 +996,7 @@ auto analyzer::analyze_shift(inst_id            inst,
     gir::value amount{};
     if (const auto index{comptime_value(rhs)}) {
         // An untyped amount takes the shifted type, clamped to its width
-        const auto exact{int_of(comp_.constants().value_at(*index))};
+        const auto exact{int_of(comp_.constants(), *index)};
         const auto domain{domain_of(shifted)};
         const auto small{exact ? exact->to_i128() : stdx::none};
         if (!small) {
@@ -1045,8 +1045,8 @@ auto analyzer::fold_shift(const binary_info& info,
                           const source&      src) -> result<operand> {
     auto&      pool{comp_.constants()};
     auto&      shifted{type_of(lhs)};
-    const auto value{int_of(pool.value_at(*comptime_value(lhs)))};
-    const auto amount{int_of(pool.value_at(*comptime_value(rhs)))};
+    const auto value{int_of(pool, *comptime_value(lhs))};
+    const auto amount{int_of(pool, *comptime_value(rhs))};
     if (!value || !amount) {
         return comp_.report(u_,
                             src,

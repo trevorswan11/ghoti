@@ -367,7 +367,7 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
     // Each element is the byte repeated through its width, as the runtime fill writes it
     operand filled{byte};
     if (!sema::is_same_unqualified(*into.elem, ctx.get_int(8, false))) {
-        const auto known{int_of(pool.value_at(TRY(require_comptime(byte, src))))};
+        const auto known{int_of(pool, TRY(require_comptime(byte, src)))};
         filled = operand{TRY(filled_value(*into.elem, static_cast<u8>(*known->to_u128()), src))};
     }
 
@@ -546,7 +546,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     if (!view) { return stdx::option<comptime_place>{}; }
 
     const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
-    const auto number{at ? int_of(comp_.constants().value_at(*at)) : stdx::none};
+    const auto number{at ? int_of(comp_.constants(), *at) : stdx::none};
     const auto small{number ? number->to_u128() : stdx::none};
     if (!small) { return comp_.needs_runtime(u_, src); }
     if (*small >= view->len) {
@@ -670,7 +670,7 @@ auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const 
     }
 
     const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
-    const auto index{at ? int_of(comp_.constants().value_at(*at)) : stdx::none};
+    const auto index{at ? int_of(comp_.constants(), *at) : stdx::none};
     if (!index) {
         return comp_.report(u_,
                             src,
@@ -686,14 +686,24 @@ auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const 
 
 auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const source& src)
     -> result<operand> {
-    const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
+    const auto index{TRY(resolve_value(index_ref, src))};
+    auto&      index_type{type_of(index)};
+    if (index_type.is_poison()) { return stdx::err{stop::POISON}; }
+    if (!sema::is_integer(index_type.get_kind()) &&
+        index_type.get_kind() != sema::type_kind::COMPTIME_INT) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("An index must be an integer; found '{}'",
+                                        comp_.ctx().type_display_name(index_type)));
+    }
+    const auto at{comptime_value(index)};
     auto&      container{type_of(operand{p})};
     const auto arr{container.get_data().as_opt<sema::types::array>()};
     const auto vec{container.get_data().as_opt<sema::types::vector>()};
-    const auto small{at ? int_of(comp_.constants().value_at(*at)).and_then([](const big_int& b) {
-        return b.to_i128();
-    })
-                        : stdx::none};
+    const auto small{
+        at ? int_of(comp_.constants(), *at).and_then([](const big_int& b) { return b.to_i128(); })
+           : stdx::none};
     // A runtime index can't pick which compile-time element a store writes
     if ((arr || vec) && !at) {
         return comp_.report(u_,
@@ -782,7 +792,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         auto& stored_as{comp_.ctx().default_concrete(builtin(sema::type_kind::COMPTIME_INT))};
         for (const auto& arrival : merges_[m->index].arrivals) {
             const auto known{comptime_value(arrival.value)};
-            const auto value{known ? int_of(comp_.constants().value_at(*known)) : stdx::none};
+            const auto value{known ? int_of(comp_.constants(), *known) : stdx::none};
             if (value && type_of(arrival.value).get_kind() == sema::type_kind::COMPTIME_INT &&
                 !sema::comptime_int_fits(*value, stored_as, comp_.ptr_bits())) {
                 return comp_.report(
