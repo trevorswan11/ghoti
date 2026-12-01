@@ -926,8 +926,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         return comptime_elem_place(*memory, index_ref, src);
     }
 
-    // A module initializer may name an element of a global array, at a known index, to take its
-    // address
+    // A module initializer may take the address of a global array at a known index
     if (const auto global{object.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
         if (const auto arr{global->type->get_data().as_opt<sema::types::array>()}) {
             const auto at{TRY(resolve_value(index_ref, src))};
