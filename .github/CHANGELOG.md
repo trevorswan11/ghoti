@@ -1261,6 +1261,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a generic function's parameter or return type reading a runtime parameter's value, as `fn(&self, rest...): self`, crashed the compiler or was accepted; it is reported like a non-generic function's (#629)
 - Fixed: `!` or `?` through an `Unwrappable` impl missing `branch` crashed the compiler before the impl's missing member was reported (#631)
 - Fixed: a return whose value failed, in a function with an `errdefer`, crashed the compiler after reporting the value's error (#634)
+- Fixed: a `&T` or `^T` became a `&dyn I` even when `T` had no `impl I`, so the program crashed at runtime or the compiler crashed in LLVM; it is a type error (#630)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
