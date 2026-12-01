@@ -26,9 +26,7 @@ auto format_source(std::string_view src, u16 max_width, u16 indent_spaces) -> st
     ghoti::arena arena;
     auto         ast{parse(src, arena)};
 
-    std::ostringstream os;
-    ast::formatter{ast, os, max_width, indent_spaces, src}.format();
-    return os.str();
+    return ast::formatter::settled(ast, src, max_width, indent_spaces);
 }
 
 auto round_trips(std::string_view src) -> void {

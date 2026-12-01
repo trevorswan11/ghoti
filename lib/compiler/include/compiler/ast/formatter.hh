@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <ostream>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,13 @@ class formatter {
     }
 
     auto format() -> void;
+
+    // `ast`, parsed from `source`, formatted and then formatted again from its own output until
+    // that stops changing. A list broken for width takes a trailing comma, which forces it broken
+    // the next time, so what's measured around it can settle differently on a second pass
+    [[nodiscard]] static auto
+    settled(const AST& ast, std::string_view source, u16 max_width = 100, u16 indent_spaces = 4)
+        -> std::string;
 
   private:
     struct comment_item {
@@ -143,7 +151,13 @@ class formatter {
     // Keeps `@[...]` beside `head` when both fit on one line, otherwise puts it on its own line
     [[nodiscard]] auto with_attributes(const stdx::option<attribute_list>& attributes,
                                        syntax::doc_id                      head) -> syntax::doc_id;
-    [[nodiscard]] auto tail_clause(node_id stmt) -> syntax::doc_id;
+    // A statement body ending the construct `owner`, or a match arm, whose `;` is left to the
+    // statement around it when that writes one there
+    [[nodiscard]] auto tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id;
+    // `doc()` formatted for `expr`, which a `;` follows, so a body ending it leaves that `;` out
+    [[nodiscard]] auto format_before_semicolon(node_id                                expr,
+                                               const std::function<syntax::doc_id()>& doc)
+        -> syntax::doc_id;
     // ` = value` for an `=` on `operator_line`, with a multiline string value starting its own
     // line so its lines align
     [[nodiscard]] auto assigned_value(usize operator_line, node_id value) -> syntax::doc_id;
@@ -299,6 +313,9 @@ class formatter {
     stdx::option<syntax::doc_id> auto_replacement_;
     // A labeled `comptime` block, whose `comptime` goes before its label (`comptime blk: {`)
     bool label_wrote_comptime_{false};
+    // Where the expression of the statement being formatted ends, when the statement writes the
+    // `;` after it, which a body ending there leaves to it
+    stdx::option<source_location> semicolon_after_{};
 };
 
 } // namespace ghoti::ast

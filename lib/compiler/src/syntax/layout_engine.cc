@@ -420,7 +420,12 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                 return stdx::none;
             },
             [&](docs::hug h) -> stdx::option<bool> {
-                push(h.hugged, mode);
+                // The printer hugs only when the hugged first line fits, and expands otherwise
+                auto       first_line{width_left - (rule == line_rule::SHIFTED ? shift : 0)};
+                const bool hugs{
+                    rule == line_rule::FLAT ||
+                    measure_until_break(h.hugged, layout_mode::BREAK, first_line).value_or(true)};
+                push(hugs ? h.hugged : h.expanded, mode);
                 return stdx::none;
             })};
         if (done) { return *done; }
