@@ -80,9 +80,7 @@ auto layout_engine::lay_out(layout_state& state,
                 stack.emplace_back(i.child, static_cast<u16>(indent_cols + indent_spaces_), mode);
             },
             [&](docs::group g) {
-                // A group that fits alone but not with what follows stays flat when what follows
-                // breaks before the line ends even once this group breaks. A later group that
-                // breaks either way gets a trailing comma, which makes the next pass decide so too
+                // True if `g.child` fits alone and `stack` breaks before overflow even if broken
                 const auto fits_once_broken{[&] {
                     auto width_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
                     if (!lookahead || !measure(g.child, width_left)) { return false; }
@@ -90,6 +88,7 @@ auto layout_engine::lay_out(layout_state& state,
                     const auto broken{static_cast<i64>(broken_end(state, g.child, indent_cols))};
                     return fits_all(current_width, {g.child}, stack, broken - flat_end);
                 }};
+                // Trailing commas on forced-break successors lock in `fits_once_broken` on pass 2
                 const bool flat{!g.force_break &&
                                 (fits(current_width, g.child, stack) || fits_once_broken())};
                 stack.emplace_back(
@@ -284,8 +283,7 @@ auto layout_engine::measure_line(std::vector<layout_command> pending,
                 return stdx::none;
             },
             [&](docs::group g) -> stdx::option<bool> {
-                // Where it starts once the group being decided broke, a group that can't fit flat
-                // with the rest of its line there breaks either way
+                // Starting where the decided group broke, a group that overflows its line breaks
                 auto child_mode{g.force_break ? layout_mode::BREAK : mode};
                 if (shift && child_mode == layout_mode::FLAT) {
                     auto doomed{pending};
