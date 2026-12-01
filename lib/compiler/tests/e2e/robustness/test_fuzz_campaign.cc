@@ -131,6 +131,18 @@ TEST_CASE("A range used as a value is bounded and built from a constant (#632)")
     )") == 10);
 }
 
+TEST_CASE("A closure capturing its own binding has no compile-time value (#646)") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let log = 0;
+            let pick = fn(x: i32): i32 { return pick(x) + log; };
+            comptime pick;
+            return 0;
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 TEST_CASE("A failing return value under errdefer is reported, not an assert (#634)") {
     CHECK(helpers::raised(R"(
         const R = union(enum) { ok: i32, err: u8 };

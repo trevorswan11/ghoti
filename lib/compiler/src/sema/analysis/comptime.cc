@@ -579,6 +579,11 @@ auto analyzer::reevaluate(ref r, const source& src) -> result<operand> {
     const auto  operands{reevaluable_operands(mod(), *inst)};
     if (!operands) { return comp_.needs_runtime(u_, inst_src); }
 
+    // A value that depends on itself, like a closure capturing its own `let`, has no known value
+    if (std::ranges::contains(reevaluating_, *inst)) { return comp_.needs_runtime(u_, inst_src); }
+    reevaluating_.emplace_back(*inst);
+    const auto leave{gsl::finally([&] { reevaluating_.pop_back(); })};
+
     // Each runtime operand is run again first, then this instruction on their comptime values
     std::vector<std::pair<inst_id, operand>> saved;
     const auto                               restore{gsl::finally([&] {
