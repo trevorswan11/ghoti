@@ -244,4 +244,49 @@ TEST_CASE("errdefer needs a result that can be tested for a failure (#652)") {
                                                rewrap)) == 7);
 }
 
+TEST_CASE("A `?` through an incomplete Rewrappable impl is reported, not an assert (#656)") {
+    for (const auto* from : {"const From = 0;", "const From = u8;"}) {
+        CHECK(helpers::raised(fmt::format(R"(
+            const Custom = union(enum) {{ failure: u8 }};
+            impl builtin.Unwrappable for Custom {{ const Output = i32; const Residual = u8; }}
+            impl builtin.Rewrappable for Custom {{ {} }}
+            const step = fn(x: i32): Custom {{ return .{{ .failure = 1 }}; }};
+            const run = fn(): Custom {{ _ = step(0)?; return .{{ .failure = 0 }}; }};
+        )",
+                                          from),
+                              sema::error::MISSING_IMPL_METHOD));
+    }
+}
+
+TEST_CASE("An undefined compile-time value is reported where a known one is needed (#657)") {
+    CHECK(helpers::raised("const E = enum : u32 { A = undefined, B };\nconst x = E.B;",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised(R"(
+        const f = fn(comptime s: bool): i32 { if (s and true) { return 1; } return 0; };
+        pub const main = fn(): i32 { return f(undefined); };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised(R"(
+        const f = fn(comptime s: bool): i32 { if (s or false) { return 1; } return 0; };
+        pub const main = fn(): i32 { return f(undefined); };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("An untyped number read from a runtime struct is reported (#658)") {
+    CHECK(helpers::raised("const S = struct { a: comptime_float };\n"
+                          "const get = fn(s: S): u8 { return s.a; };",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised("const S = struct { a: comptime_int };\n"
+                          "const get = fn(s: S): i64 { return s.a; };",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+
+    // A compile-time one is still known
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: comptime_int };
+        const s = S{ .a = 6 };
+        pub const main = fn(): i32 { return s.a; };
+    )") == 6);
+}
+
 } // namespace ghoti::tests

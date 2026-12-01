@@ -589,7 +589,7 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
             const auto  value{TRY(eval_comptime(value_body))};
             const auto  typed{
                 TRY(coerce_to(value, underlying, value_src, {.what = use_site::kind::STORE}))};
-            next = *int_of(comp_.constants(), TRY(require_comptime(typed, value_src)));
+            next = TRY(require_comptime_int(typed, value_src));
         } else if (!sema::comptime_int_fits(next, underlying, comp_.ptr_bits())) {
             return comp_.report(u_,
                                 src,

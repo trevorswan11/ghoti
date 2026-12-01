@@ -1277,6 +1277,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an anonymous `struct`, `union` or `enum` written only in a function's signature, and never read in its body, crashed codegen (#651)
 - Fixed: `errdefer` crashed the compiler in a function returning `auto`, or a type that implements `builtin.Rewrappable` but not `builtin.Unwrappable`; an inferred fallible result now runs its `errdefer`, and the rest are reported (#652)
 - Fixed: `ghoti fmt` printed an `if` used as an assignment target, a postfix `?`, `!`, `++` or `--` operand, or a range's start without parentheses, so it reparsed with the rest inside its body (#653)
+- Fixed: a `?` whose return type's `builtin.Rewrappable` impl has neither `from_residual` nor a `From` type crashed the compiler; the impl's missing members are reported (#656)
+- Fixed: `undefined` as an enum variant's value, or as a compile-time `bool` that `and`/`or` branch on, crashed the compiler instead of being reported (#657)
+- Fixed: a `comptime_int` or `comptime_float` field read from a runtime struct reached codegen reinterpreted as its target type and failed LLVM verification; it is reported, since the number has no runtime form (#658)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

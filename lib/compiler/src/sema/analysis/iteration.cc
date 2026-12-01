@@ -646,7 +646,7 @@ auto analyzer::run_for(inst_id                  inst,
         if (unrolled && !comptime_value(op)) {
             return not_static("range bounds must be compile-time constant");
         }
-        return *int_of(pool, TRY(require_comptime(op, src)));
+        return require_comptime_int(op, src);
     }};
     const auto aliased{[&](usize at) {
         const auto modifier{captures.modifiers[at]};
