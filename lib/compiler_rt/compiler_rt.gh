@@ -55,8 +55,7 @@ pub const is_arch_eabi = @cfgValue(
 
 pub const want_aeabi = @cfgValue((arch == .arm or arch == .thumb) and
     (is_arch_eabi or abi == .musleabi or abi == .musleabihf or abi == .gnueabi or
-        abi == .gnueabihf or
-        abi == .android));
+        abi == .gnueabihf or abi == .android));
 
 pub const is_os_darwin = @cfgValue(os == .macos);
 

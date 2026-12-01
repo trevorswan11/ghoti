@@ -239,6 +239,8 @@ class formatter {
     // Index of the first unconsumed own-line `// ghoti fmt: <state>` comment before `before_line`
     [[nodiscard]] auto find_fmt_marker(usize from, usize before_line, std::string_view state) const
         -> stdx::option<usize>;
+    // Whether a type's source text ends in `"`, as a raw identifier `@"..."` does
+    [[nodiscard]] auto written_raw(explicit_type_id id) const -> bool;
     // Lines `first` through `last` of the source, without the final line break
     [[nodiscard]] auto source_lines(usize first, usize last) const -> std::string_view;
 
@@ -255,6 +257,8 @@ class formatter {
     // Whether `expr` ends in an aggregate literal, which a lone call argument hugs the parentheses
     // around: `.{ ... }`, `[_]T{ ... }`, or an operator chain whose last operand is one
     [[nodiscard]] auto ends_with_aggregate(expr_handle expr) const -> bool;
+    // Whether an expression's first line ends in an opening bracket when it breaks
+    [[nodiscard]] auto opens_bracket(expr_handle expr) const -> bool;
     // Renders `count` comma-separated items that close on `close_line`. Each keeps the own-line
     // comments above it, the comment ending its line goes after its comma, and comments left
     // before the closing delimiter follow the last item.

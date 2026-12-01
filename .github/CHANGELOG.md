@@ -1249,6 +1249,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` needed two passes on a lone argument ending in an aggregate literal, as `g(0 == [_]u8{ ... })` (#612)
 - Fixed: `@cVaStart` in a top-level statement crashed the compiler, which the language server reached while checking a half-typed file; it is reported (#613)
 - Fixed: an `undefined` argument to a `comptime T: type` parameter crashed the compiler; as in Zig, it is an error only where the function uses `T` (#614)
+- Fixed: `ghoti fmt` dropped the `@"..."` of a raw name under a pointer or reference type, as `^@"a b"` (#619)
+- `impl` is written only in a parameter's type or an `impl Fn(...)` return type; elsewhere, as `f(impl i32)`, it is a syntax error instead of a silent `auto` (#619)
+- `ghoti fmt` refusing to change a file's meaning names that as a formatter bug instead of an unknown internal error (#620)
+- Fixed: `ghoti fmt` laid out a broken operand followed by an operator, and a lone call argument, differently on a second pass; it now decides both from the layout alone, so `f(g(` hugs whenever its first line fits and `) + rest` follows a broken operand's closing bracket (#621)
+- Fixed: a call to a C-variadic function that sema tried to fold at compile time, as `let x: i32 = sum(1, 2)`, crashed the compiler; it runs at runtime
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

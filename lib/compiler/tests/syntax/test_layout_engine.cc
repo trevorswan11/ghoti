@@ -225,4 +225,31 @@ TEST_CASE("layout_engine assigned value stays, moves to the next line, or breaks
     CHECK(helpers::render_docs(m, root, 14) == "let x = aaaa\n    bbbb cccc;");
 }
 
+TEST_CASE("layout_engine hugs when the hugged doc's first line fits, else expands") {
+    syntax::doc_manager m;
+    const auto          make{[&](std::string_view head) {
+        const auto inner{
+            m.add<docs::group>(m.add<docs::concat>(helpers::make_vector<syntax::doc_id>(
+                m.add<docs::text>("g("),
+                m.add<docs::indent>(m.add<docs::concat>(helpers::make_vector<syntax::doc_id>(
+                    m.add<docs::soft_line>(), m.add<docs::text>("argument_one, argument_two")))),
+                m.add<docs::soft_line>(),
+                m.add<docs::text>(")"))))};
+        const auto hugged{m.add<docs::concat>(helpers::make_vector<syntax::doc_id>(
+            m.add<docs::text>(head), m.add<docs::text>("("), inner, m.add<docs::text>(")")))};
+        const auto expanded{m.add<docs::concat>(helpers::make_vector<syntax::doc_id>(
+            m.add<docs::text>(head),
+            m.add<docs::text>("("),
+            m.add<docs::indent>(m.add<docs::concat>(
+                helpers::make_vector<syntax::doc_id>(m.add<docs::hard_line>(), inner))),
+            m.add<docs::hard_line>(),
+            m.add<docs::text>(")")))};
+        return m.add<docs::group>(m.add<docs::hug>(hugged, expanded), true);
+    }};
+
+    CHECK(helpers::render_docs(m, make("f"), 20) == "f(g(\n    argument_one, argument_two\n))");
+    CHECK(helpers::render_docs(m, make("a_long_function_name"), 20) ==
+          "a_long_function_name(\n    g(\n        argument_one, argument_two\n    )\n)");
+}
+
 } // namespace ghoti::tests

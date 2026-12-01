@@ -25,8 +25,12 @@ auto doc_manager::concat(std::vector<doc_id> parts) -> doc_id {
     return add<docs::concat>(std::move(parts));
 }
 
-auto doc_manager::group(doc_id child, bool force_break) -> doc_id {
-    return add<docs::group>(child, force_break);
+auto doc_manager::group(doc_id child, bool force_break, bool hinted) -> doc_id {
+    return add<docs::group>(child, force_break, hinted);
+}
+
+auto doc_manager::hug(doc_id hugged, doc_id expanded) -> doc_id {
+    return add<docs::hug>(hugged, expanded);
 }
 
 auto doc_manager::nest(doc_id child) -> doc_id { return add<docs::indent>(child); }
@@ -81,6 +85,7 @@ auto doc_manager::ends_with_hard_line(doc_id id) const noexcept -> bool {
         [&](docs::group g) { return ends_with_hard_line(g.child); },
         [&](docs::align a) { return ends_with_hard_line(a.child); },
         [&](docs::assigned a) { return ends_with_hard_line(a.value); },
+        [&](docs::hug h) { return ends_with_hard_line(h.hugged); },
         [&](const docs::fill& f) { return ends_with_hard_line(f.parts.back()); },
         [&](docs::hard_line) { return true; },
         [&](const auto&) { return false; });
@@ -103,7 +108,7 @@ auto doc_manager::without_trailing_hard_line(doc_id id) -> doc_id {
         return nest(without_trailing_hard_line(i->child));
     }
     if (const auto g{node.as_opt<docs::group>()}) {
-        return group(without_trailing_hard_line(g->child), g->force_break);
+        return group(without_trailing_hard_line(g->child), g->force_break, g->hinted);
     }
     return id;
 }
@@ -116,7 +121,9 @@ auto doc_manager::contains_hard_break(doc_id id, bool nested) const noexcept -> 
                 c.children, [&](doc_id child) { return contains_hard_break(child, nested); });
         },
         [&](docs::indent i) { return contains_hard_break(i.child, true); },
-        [&](docs::group g) { return g.force_break || contains_hard_break(g.child, nested); },
+        [&](docs::group g) {
+            return (g.force_break && !g.hinted) || contains_hard_break(g.child, nested);
+        },
         [&](docs::line_or_space) { return false; },
         [&](docs::hard_line) { return nested; },
         [&](docs::soft_line) { return false; },
@@ -128,7 +135,8 @@ auto doc_manager::contains_hard_break(doc_id id, bool nested) const noexcept -> 
             return std::ranges::any_of(
                 f.parts, [&](doc_id part) { return contains_hard_break(part, nested); });
         },
-        [&](docs::assigned a) { return contains_hard_break(a.value, nested); });
+        [&](docs::assigned a) { return contains_hard_break(a.value, nested); },
+        [&](docs::hug h) { return contains_hard_break(h.hugged, nested); });
 }
 
 auto doc_manager::delimited(std::string_view    open,
@@ -146,7 +154,8 @@ auto doc_manager::delimited(std::string_view    open,
                             std::vector<doc_id> item_trailers,
                             bool                pad,
                             bool                trailing_comma,
-                            bool                force_break) -> doc_id {
+                            bool                force_break,
+                            bool                hinted) -> doc_id {
     if (items.empty()) { return owned(fmt::format("{}{}", open, close)); }
     const auto edge{pad ? line() : soft_line()};
 
@@ -183,7 +192,8 @@ auto doc_manager::delimited(std::string_view    open,
                      edge,
                      text(close),
                  }),
-                 force_break || has_trailers || last_ends_line);
+                 force_break || has_trailers || last_ends_line,
+                 hinted && !has_trailers && !last_ends_line);
 }
 
 } // namespace ghoti::syntax

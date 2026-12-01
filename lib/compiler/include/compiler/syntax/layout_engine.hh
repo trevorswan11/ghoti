@@ -24,6 +24,7 @@ struct layout_command {
     // The part a broken fill continues from, and whether one of its separators broke before it
     u32  fill_from{0};
     bool fill_broken{false};
+    bool after_content{false}; // Whether the content at `fill_from` is printed already
 };
 
 class layout_engine {

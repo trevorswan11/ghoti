@@ -697,11 +697,6 @@ TEST_CASE("fuzz-found crashes on invalid code are errors") {
         pub const f = fn(): void { asm { template: "nop", inputs: ("r" = _), options: (volatile) }; };
     )",
                           sema::error::ILLEGAL_INLINE_ASM));
-    CHECK(helpers::raised(R"(
-        const f = fn(s: i32): void {};
-        pub const main = fn(): i32 { let a: i32 = 1; f(impl a); return 0; };
-    )",
-                          sema::error::TYPE_USED_AS_VALUE));
     // `.field` alone has no value to read the field from
     CHECK(helpers::raised(R"(
         const P = packed struct { head: u8, b: u8 };

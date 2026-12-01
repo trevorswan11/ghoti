@@ -500,7 +500,9 @@ auto analyzer::call_with(instance&            target,
     if (calling_) { callees_.insert_or_assign(*calling_, &target); }
     if (target.env && is_comptime()) { return comp_.needs_runtime(u_, src); }
     TRY(comp_.infer_return(target, u_, src));
-    if (target.linkage == gir::linkage::EXTERN && is_comptime()) {
+    // A C-variadic body reads its extra arguments through a runtime `va_list`
+    const bool variadic{target.type->get_data().as<sema::types::function>().is_variadic};
+    if ((target.linkage == gir::linkage::EXTERN || variadic) && is_comptime()) {
         return comp_.needs_runtime(u_, src);
     }
 

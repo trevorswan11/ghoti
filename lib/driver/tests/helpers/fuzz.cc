@@ -269,7 +269,7 @@ constexpr std::array QUALIFIERS{
 };
 
 // The markers a compiler crash leaves in its output
-constexpr std::array<std::string_view, 12> CRASH_LITERALS{
+constexpr std::array<std::string_view, 13> CRASH_LITERALS{
     "Assertion failed",
     "unreachable reached",
     "LLVM ERROR",
@@ -282,6 +282,8 @@ constexpr std::array<std::string_view, 12> CRASH_LITERALS{
     "module verification failed",
     "Something went wrong internally",
     "Attempt to access empty optional",
+    // `ghoti fmt` refusing output that would mean something else, which is a formatter bug
+    "would change its meaning",
 };
 
 [[nodiscard]] auto pick(std::mt19937_64& rng, usize count) -> usize {
@@ -691,6 +693,21 @@ auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_p
     return cases;
 }
 
+// ` (before -> after)` from first differing syntax tree dump lines minus the tree drawing
+[[nodiscard]] auto changed_nodes(std::string_view output) -> stdx::option<std::string> {
+    const auto node_after{[&](std::string_view label) -> stdx::option<std::string_view> {
+        const auto at{output.find(label)};
+        if (at == std::string_view::npos) { return stdx::none; }
+        auto from{at + label.size()};
+        while (from < output.size() && !string_utils::is_word(output[from])) { ++from; }
+        return stdx::string::substr(output, from, line_end(output, from) - from);
+    }};
+    const auto before{node_after("before:")};
+    const auto after{node_after("after:")};
+    if (!before || !after) { return stdx::none; }
+    return fmt::format(" ({} -> {})", *before, *after);
+}
+
 auto find_crash_marker(std::string_view output) -> stdx::option<usize> {
     stdx::option<usize> first;
     for (const auto literal : CRASH_LITERALS) {
@@ -737,6 +754,9 @@ auto signature(const outcome& run) -> std::string {
             blanked += 'N';
             while (i + 1 < line.size() && string_utils::is_digit(line[i + 1])) { ++i; }
         }
+
+        // A changed meaning is told apart by the syntax tree nodes it changed
+        if (const auto nodes{changed_nodes(output.substr(*marker))}) { blanked += *nodes; }
         return fmt::format("{}{}", prefix, blanked.substr(0, SIGNATURE_LENGTH));
     }
 
@@ -884,7 +904,7 @@ auto harness::run_one(const fuzz_case& c) const -> case_run {
     // The formatter's own check catches a changed meaning, and a second pass catches instability
     if (check_format && !run.is_bug()) {
         write_file(copy_path, c.source);
-        const std::vector<std::string> fmt_args{"fmt", "-w", copy_path.string()};
+        const std::vector<std::string> fmt_args{"fmt", "-w", "--verbose", copy_path.string()};
         auto first{run_command(c.name, fmt_args, stdx::none, coverage_of("fmt"))};
         first.check = oracle::FORMAT;
         collect("fmt");

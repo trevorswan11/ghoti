@@ -118,7 +118,11 @@ auto formatter::failed() -> stdx::result<void, clap::error> {
     // A formatter that would change a file's meaning has a bug, which the warnings alone undersell
     if (changed_meaning_) {
         return clap::fatal_error(
-            error_stream_, GHOTI_UNKNOWN_ERROR, clap::error::FORMATTING_FAILED);
+            error_stream_,
+            fmt::format("the formatter would have changed a file's meaning, which is a bug in the "
+                        "formatter. Submit a bug report with the file at {}",
+                        GHOTI_ISSUES_URL),
+            clap::error::FORMATTING_FAILED);
     }
     return stdx::err{clap::error::FORMATTING_FAILED};
 }

@@ -213,6 +213,19 @@ class parser {
         bool           outside_functions_{false};
     };
 
+    // While alive, an `impl I` type may stand for `auto`
+    class impl_sugar_scope {
+      public:
+        explicit impl_sugar_scope(parser& p)
+            : parser_{p}, outer_{std::exchange(p.impl_sugar_allowed_, true)} {}
+        ~impl_sugar_scope() { parser_.impl_sugar_allowed_ = outer_; }
+        MAKE_PINNED(impl_sugar_scope);
+
+      private:
+        parser& parser_;
+        bool    outer_;
+    };
+
   public:
     parser() noexcept = default;
     explicit parser(std::string_view input) noexcept { reset(input); }
@@ -377,6 +390,8 @@ class parser {
         return out;
     }
 
+    [[nodiscard]] auto impl_sugar_allowed() const noexcept -> bool { return impl_sugar_allowed_; }
+
     // The next function literal belongs to a `const` declaration
     auto arm_comptime_param_inference() noexcept -> void { infer_next_fn_params_ = true; }
 
@@ -529,6 +544,7 @@ class parser {
     depth_counter           nesting_depth_;
 
     stdx::option<std::vector<ast::explicit_type_id>> pending_impl_bound_;
+    bool                                             impl_sugar_allowed_{false};
     depth_counter                                    test_block_depth_;
     depth_counter                                    type_only_depth_;
 

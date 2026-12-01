@@ -1671,6 +1671,48 @@ TEST_CASE("Formatting keeps the meaning of the fuzzer's first smoke-round cases"
     round_trips("const f = fn(): void {\n    _ = @\"c_int\";\n};");
 }
 
+TEST_CASE("A raw name under a pointer or reference type keeps its quotes (#619)") {
+    round_trips("const f = fn(p: ^@\"a b\"): i32 {\n    return 0;\n};");
+    round_trips("const f = fn(p: &@\"x y\", q: ^mut @\"z w\"): void {};");
+    round_trips("let p: ^@\"i32\" = undefined;");
+    round_trips("let p: ^mut i32 = undefined;");
+    round_trips("let x: @TypeOf = 1;");
+    round_trips("let p: ^@TypeOf = undefined;");
+}
+
+TEST_CASE("An operator after a broken operand follows its closing bracket in one pass (#621)") {
+    const auto once{helpers::format_source(
+        "const f = fn(): u128 {\n    return apply(&c, [_]u128{0x00000000800000000000000180000000, "
+        "0x000000008000000000000000FFFFFFFF, 0x00000000000000000000000000000001}) + apply(&f, "
+        "2);\n};\n")};
+    CHECK(once.contains("    ) + apply(&f, 2);\n"));
+    CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("A lone bracketed argument hugs alike whether the source broke it or not (#621)") {
+    const std::string_view flat{"const t = fn(): void {\n    @expect(std.mem.eql(u8, "
+                                "\"340282366920938463463374607431768211455-9223372036854775809\", "
+                                "backing[..stream.pos]));\n};\n"};
+    const auto             once{helpers::format_source(flat)};
+    CHECK(once == R"(const t = fn(): void {
+    @expect(std.mem.eql(
+        u8,
+        "340282366920938463463374607431768211455-9223372036854775809",
+        backing[..stream.pos],
+    ));
+};
+)");
+    CHECK(helpers::format_source(once) == once);
+
+    // A head too long to hug puts the argument on a line of its own
+    const auto long_head{helpers::format_source(
+        "const t = check_that_this_function_name_is_long(another_function_with_a_long_name_x("
+        "argument_one, argument_two));\n",
+        60)};
+    CHECK(long_head.starts_with("const t = check_that_this_function_name_is_long(\n"));
+    CHECK(helpers::format_source(long_head, 60) == long_head);
+}
+
 TEST_CASE("A lone argument ending in an aggregate hugs the parentheses in one pass") {
     const auto once{helpers::format_source(
         "const x = g(0 == [_]u128{ 0, 0x00000000000000000000000000000001, "

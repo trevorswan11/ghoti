@@ -57,6 +57,16 @@ TEST_CASE("variadic arguments undergo C's default argument promotions") {
     )") == 206);
 }
 
+TEST_CASE("A C-variadic call is never folded at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const sum = fn(n: i32, ...): i1 { return 0; };
+        pub const main = fn(): i32 {
+            let x: i32 = sum(1, 2);
+            return x + 3;
+        };
+    )") == 3);
+}
+
 TEST_CASE("C va builtins reject misuse instead of miscompiling") {
     CHECK(helpers::raised(R"(
         const f = fn(n: i32, ...): void { @cVaStart(n); };

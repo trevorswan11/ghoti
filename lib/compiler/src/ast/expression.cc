@@ -13,6 +13,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/attributes.hh"
@@ -1152,7 +1153,10 @@ auto parse_function_header(syntax::parser& parser)
                 parser.advance();
                 is_pack = true;
             } else {
-                const auto [param_type, initialized]{TRY(explicit_type::parse_opt_init(parser))};
+                const auto [param_type, initialized]{TRY([&] {
+                    const syntax::parser::impl_sugar_scope impl_sugar{parser};
+                    return explicit_type::parse_opt_init(parser);
+                }())};
                 if (!param_type) {
                     return make_syntax_err("Function parameters must be explicitly typed",
                                            syntax::error::MISSING_EXPLICIT_TYPE,
@@ -1250,7 +1254,10 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
     const auto conv{TRY(try_parse_callconv(parser))};
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     // A `fn(...): R` return type leaves the following `{` for this literal's own body
-    const auto return_type{TRY(explicit_type::parse(parser, true))};
+    const auto return_type{TRY([&] {
+        const syntax::parser::impl_sugar_scope impl_sugar{parser};
+        return explicit_type::parse(parser, true);
+    }())};
     // An `impl Fn(...)` return is `auto` with an unbound constraint, unreachable next fn
     DISCARD(parser.take_pending_impl_bound());
 
@@ -3126,7 +3133,10 @@ namespace {
     auto                                 header{TRY(parse_function_header(parser))};
     TRY(try_parse_callconv(parser));
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
-    const auto return_type{TRY(explicit_type::parse(parser, true))};
+    const auto return_type{TRY([&] {
+        const syntax::parser::impl_sugar_scope impl_sugar{parser};
+        return explicit_type::parse(parser, true);
+    }())};
     return std::pair{std::move(header), return_type};
 }
 
