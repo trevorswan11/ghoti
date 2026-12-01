@@ -5,7 +5,6 @@
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
-// Bugs the phase 15 fuzzing campaign (#626) found; each must now compile or be a clean diagnostic
 namespace ghoti::tests {
 
 TEST_CASE("A closure may capture a local generic (#627)") {
