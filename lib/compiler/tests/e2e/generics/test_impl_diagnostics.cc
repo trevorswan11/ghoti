@@ -78,16 +78,16 @@ TEST_CASE("An impl for a builtin type dispatches through `impl` bounds and `dyn`
 
 TEST_CASE("`@Struct` checks its fields like a written struct (#580)") {
     CHECK(helpers::raised(R"(
-        const P = @Struct(.{ .fields = ^.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )",
                           sema::error::DUPLICATE_FIELD));
     helpers::expect_compile_error(R"(
-        const P = @Struct(.{ .fields = ^.{ .{ .name = "", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        const P = @Struct(.{ .fields = &.{ .{ .name = "", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )");
     helpers::expect_compile_error(R"(
-        const P = @Struct(.{ .fields = ^.{ .{ .name = "x", .type = noreturn } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = noreturn } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )");
 }

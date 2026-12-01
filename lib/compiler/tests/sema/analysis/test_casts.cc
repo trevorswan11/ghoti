@@ -1095,7 +1095,7 @@ TEST_CASE("Compile-time casts of known values fold") {
 TEST_CASE("A cast around an inferred `@as` and a slice literal by field names are rejected") {
     CHECK(helpers::raised("const f = fn(x: i32): u8 { return @intCast(@as(x)); };",
                           sema::error::TYPE_MISMATCH));
-    CHECK(helpers::raised("const f = fn(): void { const s: []i32 = ^.{ .x = 1 }; };",
+    CHECK(helpers::raised("const f = fn(): void { const s: []i32 = &.{ .x = 1 }; };",
                           sema::error::TYPE_MISMATCH));
 }
 

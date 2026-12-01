@@ -7,10 +7,10 @@
 
 namespace ghoti::tests {
 
-TEST_CASE("`^.{...}` decays a const-evaluatable literal into a slice returned from a function") {
+TEST_CASE("`&.{...}` decays a const-evaluatable literal into a slice returned from a function") {
     CHECK(helpers::compile_and_run(R"(
         const get_slice = fn(): []i32 {
-            return ^.{1, 2, 3};
+            return &.{1, 2, 3};
         };
         pub const main = fn(): i32 {
             let s = get_slice();
@@ -20,10 +20,10 @@ TEST_CASE("`^.{...}` decays a const-evaluatable literal into a slice returned fr
     )") == 6);
 }
 
-TEST_CASE("`^.{...}` slice survives being returned past its originating call frame") {
+TEST_CASE("`&.{...}` slice survives being returned past its originating call frame") {
     CHECK(helpers::compile_and_run(R"(
         const get_slice = fn(): []i32 {
-            return ^.{7, 8, 9};
+            return &.{7, 8, 9};
         };
         const first = fn(s: []i32): i32 {
             return s[0];
@@ -34,10 +34,10 @@ TEST_CASE("`^.{...}` slice survives being returned past its originating call fra
     )") == 7);
 }
 
-TEST_CASE("`^.{...}` works with runtime (non-constant) element values") {
+TEST_CASE("`&.{...}` works with runtime (non-constant) element values") {
     CHECK(helpers::compile_and_run(R"(
         const make = fn(x: i32, y: i32): []i32 {
-            return ^.{x, y, x + y};
+            return &.{x, y, x + y};
         };
         pub const main = fn(): i32 {
             let s = make(10, 20);
@@ -46,30 +46,30 @@ TEST_CASE("`^.{...}` works with runtime (non-constant) element values") {
     )") == 60);
 }
 
-TEST_CASE("`^.{...}` works as a direct call argument") {
+TEST_CASE("`&.{...}` works as a direct call argument") {
     CHECK(helpers::compile_and_run(R"(
         const sum = fn(s: []i32): i32 {
             return s[0] + s[1] + s[2];
         };
         pub const main = fn(): i32 {
-            return sum(^.{1, 2, 3});
+            return sum(&.{1, 2, 3});
         };
     )") == 6);
 }
 
-TEST_CASE("`^.{...}` works for a local slice-typed decl") {
+TEST_CASE("`&.{...}` works for a local slice-typed decl") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let s: []i32 = ^.{4, 5, 6};
+            let s: []i32 = &.{4, 5, 6};
             return s[0] + s[1] + s[2];
         };
     )") == 15);
 }
 
-TEST_CASE("`^mut .{...}` is rejected; the sugar only applies to a `const`-element slice") {
+TEST_CASE("`&mut .{...}` is rejected; the sugar only applies to a `const`-element slice") {
     helpers::expect_compile_error(R"(
         pub const main = fn(): i32 {
-            let s: []mut i32 = ^mut .{1, 2, 3};
+            let s: []mut i32 = &mut .{1, 2, 3};
             return s[0];
         };
     )");
@@ -85,6 +85,26 @@ TEST_CASE("Ordinary `^expr` on a real local variable is unaffected by the litera
             return deref(^x);
         };
     )") == 42);
+}
+
+TEST_CASE("`^.{...}` is rejected in favor of `&.{...}`") {
+    const auto diags{helpers::type_check_diags(R"(
+        const take = fn(s: []i32): i32 { return s[0]; };
+        pub const main = fn(): i32 { return take(^.{ 1, 2 }); };
+    )")};
+    CHECK(diags.message_contains("a slice literal is written `&.{ ... }`"));
+}
+
+TEST_CASE("`&.{...}` reports a missing or non-slice destination") {
+    CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const p = &.{ 1, 2 }; _ = p; "
+                                    "return 0; };")
+              .message_contains("`&.{ ... }` needs a slice type to take"));
+    CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const q: ^[2]i32 = &.{ 1, 2 }; "
+                                    "return q[0]; };")
+              .message_contains("`&.{ ... }` makes a slice, not a '^[2]i32'"));
+    CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const s: []mut i32 = &.{ 1, 2 "
+                                    "}; return s[0]; };")
+              .message_contains("the elements of `&.{ ... }` are constant"));
 }
 
 } // namespace ghoti::tests

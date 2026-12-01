@@ -113,7 +113,7 @@ TEST_CASE("A parameter of a compile-time-only type named through an alias is an 
 }
 
 TEST_CASE("A module-level `let` of an untyped value needs a type") {
-    CHECK(helpers::raised("let s = ^.{ 1, 2 }; const f = fn(): []i32 { return s; };",
+    CHECK(helpers::raised("let s = &.{ 1, 2 }; const f = fn(): []i32 { return s; };",
                           sema::error::TYPE_MISMATCH));
 }
 

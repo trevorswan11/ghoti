@@ -1123,7 +1123,7 @@ TEST_CASE("a `let` binding cannot hold an aggregate of `type`s") {
     helpers::expect_accepted("const ts = [_]type{ i32, u8 };");
     helpers::expect_accepted("const ts = [_]type{ i32, u8 };");
     helpers::expect_accepted("const ts: [2]type = .{ i32, u8 };");
-    helpers::expect_accepted("const ts: []type = ^.{ i32, u8 };");
+    helpers::expect_accepted("const ts: []type = &.{ i32, u8 };");
     helpers::expect_accepted("const S = struct { t: type }; const s = S{ .t = i32 };");
 }
 

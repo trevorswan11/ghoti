@@ -1644,11 +1644,11 @@ TEST_CASE("formatter keeps a comment after an operator in a chain") {
 
 TEST_CASE("A call's lone aggregate argument hugs the parentheses in one pass (#593)") {
     const std::string_view long_call{
-        "const P = @Struct(.{ .fields = ^.{ .{ .name = \"x\", .type = i32 }, .{ .name = \"x\", "
+        "const P = @Struct(.{ .fields = &.{ .{ .name = \"x\", .type = i32 }, .{ .name = \"x\", "
         ".type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });\n"};
     const auto once{helpers::format_source(long_call)};
     CHECK(once == R"(const P = @Struct(.{
-    .fields = ^.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } },
+    .fields = &.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } },
     .is_extern = false,
     .is_packed = false,
     .backing_bits = 0,

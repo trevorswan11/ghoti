@@ -81,6 +81,14 @@ let mut a: &[]&^mut T; // Analogous slice type` }
 				<li>A raw pointer to an array (<code>^[N]T</code>) does not coerce to a slice. Use <code>{ "@sliceFromPtr" }</code> or slice the array with a range instead</li>
 			</ul>
 		</li>
+		<li>
+			A slice literal, <code>{ "&.{ a, b, c }" }</code>, makes a slice over an array of those elements
+			<ul>
+				<li>It takes its element type from the slice it's used as: <code>{ "const s: []u8 = &.{ 1, 2, 3 };" }</code>, or <code>{ "take(&.{ x, y })" }</code> for a <code>[]T</code> parameter</li>
+				<li>Its elements are constant, so it only makes a <code>[]T</code>, never a <code>[]mut T</code>, and <code>{ "&mut .{ ... }" }</code> is an error</li>
+				<li>It's written with <code>&amp;</code>, as a reference to an array is what coerces to a slice. <code>{ "^.{ ... }" }</code> is an error</li>
+			</ul>
+		</li>
 	</ul>
 	<h2>Indexing</h2>
 	<ul>

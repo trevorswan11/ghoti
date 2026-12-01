@@ -980,6 +980,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
                             "an untyped `.{ ... }` has no type of its own, so a 'let' or 'let mut' "
                             "binding needs one written, as in `let x: T = .{ ... };`");
     }
+    if (!type_ref && init.is<slice_literal>()) { return stdx::err{concrete(init, src).error()}; }
 
     auto                      value{init};
     stdx::option<sema::type&> declared;
@@ -1159,7 +1160,8 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
         yielded = TRY(std::move(typed));
     } else if (const auto range{yielded.as_opt<anon_init>()};
-               yielded.is<cast_ref>() || (range && mod().tag_of(range->inst) == tag::range)) {
+               yielded.is<cast_ref>() || yielded.is<slice_literal>() ||
+               (range && mod().tag_of(range->inst) == tag::range)) {
         const auto scope{comptime_scope()};
         yielded = TRY(concrete(yielded, init_src));
     }
