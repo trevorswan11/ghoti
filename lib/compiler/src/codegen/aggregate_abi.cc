@@ -33,6 +33,7 @@ class aggregate_lowering {
           copier_{module} {}
 
     auto run() -> bool {
+        drop_empty_copies();
         rewrite_signatures();
         rewrite_calls();
         rewrite_copies();
@@ -181,6 +182,30 @@ class aggregate_lowering {
             copied_from.erase(std::ranges::unique(copied_from).begin(), copied_from.end());
             for (auto* arg : copied_from) { aggregate_copier::erase_if_dead(arg); }
         }
+    }
+
+    // A value holding no bytes moves nothing, and the backend would split a load or store of one
+    // into each of its elements, however many
+    auto drop_empty_copies() -> void {
+        PROFILE_FUNCTION();
+        const auto                      is_empty{[&](llvm::Type* ty) {
+            return ty->isAggregateType() && ty->isSized() &&
+                   layout_.getTypeAllocSize(ty).getFixedValue() == 0;
+        }};
+        std::vector<llvm::Instruction*> dead;
+        for (auto& fn : module_) {
+            for (auto& inst : llvm::instructions(fn)) {
+                if (auto* store{llvm::dyn_cast<llvm::StoreInst>(&inst)};
+                    store && is_empty(store->getValueOperand()->getType())) {
+                    dead.emplace_back(store);
+                } else if (auto* load{llvm::dyn_cast<llvm::LoadInst>(&inst)};
+                           load && is_empty(load->getType())) {
+                    load->replaceAllUsesWith(llvm::UndefValue::get(load->getType()));
+                    dead.emplace_back(load);
+                }
+            }
+        }
+        for (auto* inst : dead) { inst->eraseFromParent(); }
     }
 
     // Any remaining whole-aggregate store of a large value becomes a byte copy

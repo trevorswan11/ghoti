@@ -124,6 +124,8 @@ struct instance {
     stdx::option<instance_use> made_at{};
     // How many instances made one another on the way to this one
     usize made_depth{0};
+    // Whether going past the recursion limit to make this instance was reported
+    bool depth_reported{false};
 };
 
 // One `@[...]` entry with the operands of its arguments

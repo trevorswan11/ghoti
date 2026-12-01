@@ -1279,7 +1279,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` printed an `if` used as an assignment target, a postfix `?`, `!`, `++` or `--` operand, or a range's start without parentheses, so it reparsed with the rest inside its body (#653)
 - Fixed: a `?` whose return type's `builtin.Rewrappable` impl has neither `from_residual` nor a `From` type crashed the compiler; the impl's missing members are reported (#656)
 - Fixed: `undefined` as an enum variant's value, or as a compile-time `bool` that `and`/`or` branch on, crashed the compiler instead of being reported (#657)
-- Fixed: a `comptime_int` or `comptime_float` field read from a runtime struct reached codegen reinterpreted as its target type and failed LLVM verification; it is reported, since the number has no runtime form (#658)
+- Fixed: a `comptime_int` or `comptime_float` field read from a runtime struct reached codegen reinterpreted as its target type and failed LLVM verification; an untyped integer converts from the `i32` it's held as, an untyped float to a float, and a float to an integer is reported (#658)
 - Fixed: `ghoti fmt` printed a range's `..` right before an operand starting with `.`, as in `0[.. .pos]`, without a space, so it lexed as `...` (#659)
 - Fixed: `ghoti fmt` moved a member's trailing `///` to the last line of its broken value, where it was rejected as misplaced; a member's trailing doc comment may sit on its last line (#660)
 - Fixed: `ghoti fmt` broke the lines before a call whose later argument holds a block on its first pass and joined them on the next; such an argument breaks the list from the start (#661)
@@ -1287,6 +1287,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an interface method whose parameter or return type reads one of its parameters, as `fn(Item): Item`, crashed the compiler; it's reported like a function's (#665)
 - Fixed: an `impl` written in a function for a type local to that function crashed the compiler; an `impl` is a module-level item, so naming the function's locals is reported (#666)
 - Fixed: `ghoti fmt` moved a comment written after a `match`'s closing `}` inside it, and gave a comment inside a match the arm comma (`// note,`), adding another on every pass (#668)
+- Fixed: passing a large zero-size array by value, as a `[2147483648]u0`, took time in LLVM's backend linear in its length; an aggregate holding no bytes travels as one empty struct and its loads and stores are dropped (#672)
+- Fixed: a generic making a new instance of itself twice per instance never stopped, since the second call reused the instance past the recursion limit; it's reported once, as with one call (#673)
+- Fixed: an `impl` bound whose expression isn't a plain name, as `impl (~0)`, crashed the compiler reading the function's parameters (#674)
+- Fixed: `@bitCast` of an untyped integer to a type with no bit layout crashed the compiler, and an anonymous `packed struct` target was rejected as having none (#675)
+- Fixed: a bit-packed struct constant stored in a global, as `const word = P{ .a = 7 };`, was emitted as zero (#676)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
