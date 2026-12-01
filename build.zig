@@ -391,6 +391,7 @@ fn addArtifacts(
         \\Something went wrong internally that isn't reported through an error message.
         \\Submit a bug report by opening an issue at https://github.com/trevorswan11/ghoti/issues/new/choose
         ,
+        .GHOTI_ISSUES_URL = "https://github.com/trevorswan11/ghoti/issues/new/choose",
         .GHOTI_GIT_INFO = if (config.packaging) stdx.utils.getGitInfo(b) else "dev",
         .GHOTI_WINDOWS = target.result.os.tag == .windows,
         .GHOTI_LINUX = target.result.os.tag == .linux,

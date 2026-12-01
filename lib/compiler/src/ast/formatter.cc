@@ -285,6 +285,13 @@ auto formatter::find_fmt_marker(usize from, usize before_line, std::string_view 
     return stdx::none;
 }
 
+auto formatter::written_raw(explicit_type_id id) const -> bool {
+    const auto& end{ast_.end_location_of(id)};
+    if (end.line >= line_starts_.size()) { return false; }
+    const auto at{line_starts_[end.line] + end.column};
+    return at > 0 && at <= source_.size() && source_[at - 1] == '"';
+}
+
 auto formatter::source_lines(usize first, usize last) const -> std::string_view {
     ASSERT(first <= last && last < line_starts_.size(), "Source line out of range");
     const auto begin{line_starts_[first]};
@@ -383,7 +390,8 @@ auto formatter::commented_delimited(std::string_view open,
                                   std::move(list.trailers),
                                   pad,
                                   trailing_comma,
-                                  force_break || list.has_comments);
+                                  force_break || list.has_comments,
+                                  force_break && !list.has_comments);
 }
 
 auto formatter::format() -> void {
@@ -1247,6 +1255,20 @@ auto formatter::ends_with_aggregate(expr_handle expr) const -> bool {
     }
 }
 
+auto formatter::opens_bracket(expr_handle expr) const -> bool {
+    switch (expr.get_kind()) {
+    case node_kind::CALL_EXPRESSION:
+    case node_kind::INITIALIZER_EXPRESSION:
+    case node_kind::FUNCTION_EXPRESSION:    return true;
+    case node_kind::ARRAY_EXPRESSION: return !ast_.get_as<array_expr>(node_id{expr}).is_type_expr;
+    case node_kind::BINARY_EXPRESSION:
+        return opens_bracket(ast_.get_as<binary_expr>(node_id{expr}).lhs);
+    case node_kind::DOT_EXPRESSION:
+        return opens_bracket(ast_.get_as<dot_expr>(node_id{expr}).object);
+    default: return false;
+    }
+}
+
 auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
     // `@call(modifier, f, args...)`: the modifier and the callee lead the argument list
     const usize lead{node.modifier ? 2UZ : 0UZ};
@@ -1277,25 +1299,29 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    // Multi-line lone args or ones ending in an aggregate literal hug parentheses so pass two is a
-    // no-op
+    // A lone argument ending in an aggregate literal, or one that always breaks (a block, a
+    // multiline string), hugs the parentheses
     const auto lone{lead == 0 && node.arguments.size() == 1 && !node.args_force_break
                         ? node.arguments.front().as_opt<expr_handle>()
                         : stdx::none};
-    const bool lone_aggregate{lone && ends_with_aggregate(*lone)};
-    if (args.items.size() == 1 && !args.has_comments &&
-        (lone_aggregate || doc_manager_.contains_hard_break(args.items[0]))) {
-        return doc_manager_.concat({
-            callee,
-            doc_manager_.text("("),
-            args.items[0],
-            doc_manager_.text(")"),
-        });
+    const bool lone_item{args.items.size() == 1 && !args.has_comments};
+    const auto hugged{
+        lone_item ? doc_manager_.concat(
+                        {callee, doc_manager_.text("("), args.items[0], doc_manager_.text(")")})
+                  : doc_manager_.nil()};
+    if (lone_item &&
+        ((lone && ends_with_aggregate(*lone)) || doc_manager_.contains_hard_break(args.items[0]))) {
+        return hugged;
     }
-    return doc_manager_.concat({
+
+    // One that opens with a bracket hugs when its first line fits, `f(g(` with `g`'s arguments
+    // below, which the layout decides alike whether the source broke it or not
+    const auto expanded{doc_manager_.concat({
         callee,
         commented_delimited("(", ")", std::move(args), false, true, node.args_force_break),
-    });
+    })};
+    if (lone_item && lone && opens_bracket(*lone)) { return doc_manager_.hug(hugged, expanded); }
+    return expanded;
 }
 
 auto formatter::visit(node_id, const do_while_loop_expr& node) -> syntax::doc_id {
@@ -1652,17 +1678,15 @@ auto formatter::visit(node_id id, const binary_expr& node) -> syntax::doc_id {
         const auto& binary{ast_.get_as<binary_expr>(op)};
         const auto  rhs{node_id{binary.rhs}};
         const auto  comment{consume_operator_comment(ast_.end_location_of(binary.lhs).line, rhs)};
-        const bool  after_block{comment == doc_manager_.nil() &&
-                                doc_manager_.contains_hard_break(operand)};
         parts.emplace_back(
             doc_manager_.concat({operand,
                                  doc_manager_.text(" "),
                                  doc_manager_.text(operator_spelling(op.get_token_type()))}));
         force_break = force_break || comment != doc_manager_.nil();
 
-        // After a block, like a closure's body, the operator and its operand follow the brace
+        // After an operand that broke, like a closure's body, the fill decides from its last line
         operand = format(rhs);
-        parts.emplace_back(after_block ? doc_manager_.text(" ") : operand_break(comment));
+        parts.emplace_back(operand_break(comment));
         heads.emplace_back(comment == doc_manager_.nil() ? chain_head(operand) : stdx::none);
     }
     parts.emplace_back(operand);
@@ -2291,8 +2315,9 @@ auto formatter::visit(explicit_type_id id, const identifier_expr& node) -> synta
     if (auto_replacement_ && id.get_token_type() == syntax::token_type_t::AUTO_TYPE) {
         return with_modifier(id, *std::exchange(auto_replacement_, stdx::none));
     }
-    if (id.get_token_type() == syntax::token_type_t::IDENT &&
-        syntax::identifier_needs_raw(node.name)) {
+    // A modified type records its modifier's token, so its source says whether the name was raw
+    if (syntax::identifier_needs_raw(node.name) &&
+        (id.get_token_type() == syntax::token_type_t::IDENT || written_raw(id))) {
         return with_modifier(id, doc_manager_.owned(raw_identifier(node.name)));
     }
     return with_modifier(id, doc_manager_.text(node.name));

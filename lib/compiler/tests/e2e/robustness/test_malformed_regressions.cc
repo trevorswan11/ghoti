@@ -231,12 +231,6 @@ TEST_CASE("Atomic builtins reject a value for `T` and a type for an operand") {
 TEST_CASE("@cVaArg reads a concrete value type") {
     helpers::expect_compile_error(R"(
         const f = fn(ap: ^mut opaque, ...): void {
-            let val: i32 = @cVaArg(ap, impl i32);
-            _ = val;
-        };
-    )");
-    helpers::expect_compile_error(R"(
-        const f = fn(ap: ^mut opaque, ...): void {
             let val: i32 = @cVaArg(ap, 3);
             _ = val;
         };
@@ -560,10 +554,8 @@ TEST_CASE("Math builtins take values, not types") {
 }
 
 TEST_CASE("Target builtins take values and never types") {
-    for (const auto* stmt : {"@branchHint(impl likely);",
-                             "@branchHint(u8);",
-                             "@setRuntimeSafety(bool);",
-                             "@setEvalUnrollLimit(u32);"}) {
+    for (const auto* stmt :
+         {"@branchHint(u8);", "@setRuntimeSafety(bool);", "@setEvalUnrollLimit(u32);"}) {
         CHECK(helpers::raised(
             fmt::format("pub const f = fn(c: bool): i32 {{ if (c) {{ {} return 1; }} return 0; }};",
                         stmt),

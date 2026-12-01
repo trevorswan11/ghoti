@@ -162,6 +162,10 @@ TEST_CASE("Fuzz crash classification") {
         CHECK(fuzz::is_compiler_bug(run_with(14U, "", fuzz::oracle::FORMAT)));
         CHECK(fuzz::is_compiler_bug(
             run_with(19U, "error: Something went wrong internally", fuzz::oracle::FORMAT)));
+        CHECK(fuzz::is_compiler_bug(run_with(
+            19U,
+            "warning: file 'x.gh' was not formatted, since formatting it would change its meaning",
+            fuzz::oracle::FORMAT)));
         CHECK_FALSE(fuzz::is_compiler_bug(run_with(0U, "", fuzz::oracle::LSP)));
         CHECK(fuzz::is_compiler_bug(run_with(18U, "", fuzz::oracle::LSP)));
     }
@@ -171,6 +175,21 @@ TEST_CASE("Fuzz crash classification") {
         run.flagged = true;
         CHECK(fuzz::is_compiler_bug(run));
         CHECK(fuzz::signature(run) == "fmt: formatting again changes line N");
+    }
+
+    SECTION("A changed meaning's signature names the syntax tree nodes it changed") {
+        const auto run{
+            run_with(19U,
+                     "warning: file 'c1.gh' was not formatted, since formatting it would "
+                     "change its meaning: the syntax trees first differ at line 39 of "
+                     "their dumps:\n"
+                     "    before: │   └─ ExplicitType (modifier: VALUE)\n"
+                     "    after:  │   └─ IdentifierExpression: auto\n"
+                     "error: the formatter would have changed a file's meaning",
+                     fuzz::oracle::FORMAT)};
+        CHECK(fuzz::signature(run) ==
+              "fmt: would change its meaning: the syntax trees first differ at line N of their "
+              "dumps: (ExplicitType (modifier: VALUE) -> IdentifierExpression: auto)");
     }
 }
 

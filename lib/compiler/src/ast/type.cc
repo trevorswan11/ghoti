@@ -307,7 +307,12 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     // `auto`, stashing the bound for `function_expr::parse` to attach to its parameter.
     if (parser.peek_token_is(syntax::token_type_t::IMPL)) {
         parser.advance(); // current == impl
-        const auto                    impl_token{parser.get_current_token()};
+        const auto impl_token{parser.get_current_token()};
+        if (!parser.impl_sugar_allowed()) {
+            return make_syntax_err("`impl` may only be a parameter's or a return type",
+                                   syntax::error::MISPLACED_IMPL_TYPE,
+                                   impl_token);
+        }
         std::vector<explicit_type_id> interfaces;
         // `impl Fn(...): R`: any callable with exactly that signature, `auto` where it deduces
         if (auto fn_type{TRY(try_parse_dyn_fn(parser, allow_trailing_brace))}) {

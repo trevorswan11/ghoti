@@ -36,6 +36,9 @@ struct indent {
 struct group {
     doc_id child;
     bool   force_break{false};
+    // Broken only because the source left a trailing comma, which formatting adds to any list it
+    // breaks. Reading it as a hard break would make layout depend on an earlier pass
+    bool hinted{false};
 };
 
 struct line_or_space {
@@ -76,6 +79,13 @@ struct assigned {
     doc_id value;
 };
 
+// `hugged` when its first line fits, else `expanded`: `f(g(` on one line with `g`'s arguments
+// below, or `f(` with `g(...)` on a line of its own. Both read the same when flat
+struct hug {
+    doc_id hugged;
+    doc_id expanded;
+};
+
 } // namespace docs
 
 using doc_t = stdx::variant<docs::text,
@@ -90,7 +100,8 @@ using doc_t = stdx::variant<docs::text,
                             docs::line_suffix,
                             docs::verbatim,
                             docs::fill,
-                            docs::assigned>;
+                            docs::assigned,
+                            docs::hug>;
 
 class doc_manager {
   public:
@@ -124,8 +135,10 @@ class doc_manager {
     [[nodiscard]] auto text(std::string_view s) -> syntax::doc_id;
     [[nodiscard]] auto owned(const std::string& s) -> syntax::doc_id;
     [[nodiscard]] auto concat(std::vector<syntax::doc_id> parts) -> syntax::doc_id;
-    [[nodiscard]] auto group(syntax::doc_id child, bool force_break = false) -> syntax::doc_id;
+    [[nodiscard]] auto group(syntax::doc_id child, bool force_break = false, bool hinted = false)
+        -> syntax::doc_id;
     [[nodiscard]] auto nest(syntax::doc_id child) -> syntax::doc_id;
+    [[nodiscard]] auto hug(syntax::doc_id hugged, syntax::doc_id expanded) -> syntax::doc_id;
 
     // space when flat, newline when broken
     [[nodiscard]] auto line() -> syntax::doc_id;
@@ -164,14 +177,16 @@ class doc_manager {
                                  bool                        force_break = false) -> syntax::doc_id;
 
     // As above, but `item_trailers[i]` (a trailing line comment, or `nil()`) is placed right after
-    // item `i`'s separator comma. Any non-nil trailer forces the list to break.
+    // item `i`'s separator comma. Any non-nil trailer forces the list to break. `hinted` says the
+    // only thing forcing it is the source's trailing comma
     [[nodiscard]] auto delimited(std::string_view            open,
                                  std::string_view            close,
                                  std::vector<syntax::doc_id> items,
                                  std::vector<syntax::doc_id> item_trailers,
                                  bool                        pad,
                                  bool                        trailing_comma,
-                                 bool                        force_break = false) -> syntax::doc_id;
+                                 bool                        force_break = false,
+                                 bool                        hinted      = false) -> syntax::doc_id;
 
   private:
     roots_t            roots_;

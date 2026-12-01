@@ -182,4 +182,16 @@ TEST_CASE("Discarded function type parameters") {
             std::pair{0UZ, 14UZ}});
 }
 
+TEST_CASE("`impl` is only a parameter's or a return type (#619)") {
+    helpers::test_parser_fail(
+        "let x: impl I = 1;",
+        syntax::diagnostic{"`impl` may only be a parameter's or a return type",
+                           syntax::error::MISPLACED_IMPL_TYPE,
+                           std::pair{0UZ, 7UZ}});
+    helpers::test_parser_fail("f(impl a);",
+                              syntax::diagnostic{"Expected an expression, found 'impl'",
+                                                 syntax::error::MISSING_PREFIX_PARSER,
+                                                 std::pair{0UZ, 2UZ}});
+}
+
 } // namespace ghoti::tests

@@ -111,6 +111,7 @@ enum class error : u8 {
     MALFORMED_CALL_BUILTIN,
     MISPLACED_DOC_COMMENT,
     FN_PARAMETER_DEFAULT_NOT_TRAILING,
+    MISPLACED_IMPL_TYPE,
 };
 
 using diagnostic  = diagnostic<error>;
