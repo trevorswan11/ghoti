@@ -829,6 +829,7 @@ auto analyzer::comptime_field_place(const comptime_place& p,
                                     std::string_view      name,
                                     const source&         src) -> result<operand> {
     auto& container{type_of(operand{p})};
+    TRY(comp_.require_fields(u_, src, container));
     if (const auto ut{container.get_data().as_opt<sema::types::union_t>()}) {
         const auto index{TRY(field_index(container, name, src))};
         auto       inner{p};

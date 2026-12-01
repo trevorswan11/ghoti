@@ -61,6 +61,8 @@ class analysis_snapshot {
     [[nodiscard]] auto module_of(const std::filesystem::path& path) -> stdx::option<mod::module_t&>;
 
     [[nodiscard]] auto manager() -> const mod::module_manager& { return session_->get_manager(); }
+    // The analysis's types, which name the declared ones
+    [[nodiscard]] auto ctx() -> const sema::context& { return session_->get_ctx(); }
 
     // The text `path` had in this revision, which every location in it is measured against
     [[nodiscard]] auto text_of(const std::filesystem::path& path) -> stdx::option<std::string>;

@@ -497,6 +497,10 @@ auto analyzer::call_with(instance&            target,
                          const source&        src,
                          bool                 through_member) -> result<operand> {
     const auto env{std::exchange(call_env_, stdx::none)};
+    // A method's receiver comes before what the call lists, which is numbered from its own first
+    const usize receiver{std::exchange(receiver_first_, false) ? 1U : 0U};
+    const auto  arg_index{
+        [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
     if (calling_) { callees_.insert_or_assign(*calling_, &target); }
     if (target.env && is_comptime()) { return comp_.needs_runtime(u_, src); }
     TRY(comp_.infer_return(target, u_, src));
@@ -523,8 +527,8 @@ auto analyzer::call_with(instance&            target,
                                                  *target.params[i],
                                                  src,
                                                  {.what      = use_site::kind::ARGUMENT,
-                                                  .arg_index = written_position(target, i),
-                                                  .callee    = callee_name(target)}))};
+                                                  .arg_index = arg_index(i),
+                                                  .callee    = comp_.callee_name(target)}))};
                 values.emplace_back(TRY(require_comptime(coerced, src)));
             }
 
@@ -563,8 +567,8 @@ auto analyzer::call_with(instance&            target,
                                          param,
                                          src,
                                          {.what      = use_site::kind::ARGUMENT,
-                                          .arg_index = written_position(target, i),
-                                          .callee    = callee_name(target)}))};
+                                          .arg_index = arg_index(i),
+                                          .callee    = comp_.callee_name(target)}))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 
@@ -602,10 +606,6 @@ auto analyzer::call_with(instance&            target,
     }
     if (!result) { return void_value(); }
     return gir::value{*result, ret};
-}
-
-auto callee_name(const instance& fn) -> std::string_view {
-    return fn.source_name.empty() ? std::string_view{fn.symbol} : std::string_view{fn.source_name};
 }
 
 auto written_position(const instance& fn, usize slot) -> usize {

@@ -1306,6 +1306,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an inherent `impl` of a type's member, as `impl C.N {}`, overflowed the compiler's stack (#696)
 - Fixed: a `&` pattern in a `match`, as `&mut _`, crashed the compiler; `^pattern` now matches what a pointer reaches, the only way a pattern looks through a `^T`, `&pattern` does the same through a reference, and `^mut`/`&mut` require that it reaches a mutable value (#697)
 - Fixed: `ghoti fmt` moved `comptime` after a labeled block's label, as `blk: comptime { ... }`, which didn't parse everywhere `comptime blk: { ... }` did (#698)
+- Fixed: a struct holding a slice of a struct that holds it by value, as `A { b: []B }` with `B { x: A }`, was rejected as an infinite size cycle; a type named while another resolves its fields now resolves its own afterwards (#685)
+- Fixed: each `^G` of a module-level scalar `const` addressed its own copy, so `^G == ^G` was false and a `^G` pattern never matched; it's the constant's global (#700)
+- Fixed: a field store to an `undefined` `@This()` local in a type constructor's method, as `self.n = 5`, reported that the field didn't exist when the call ran at compile time (#701)
+- Fixed: a method call's argument errors counted `self`, so `s.get(true)` reported "Argument 2" (#702)
+- Fixed: a call's argument errors named a type constructor's method by its mangled symbol, as `Box__i32.init`, and a plain type's by its bare name; both are `Type.name`, as `Box(i32).init` (#703)
+- Fixed: the language server's hover showed `struct` for a local of a declared struct type instead of the type's name (#704)
+- Fixed: a mismatched argument for an imported generic's `auto` parameter crashed the language server, reported against the wrong file (#705)
+- Fixed: comparing a float with a very wide `comptime_int`, as `0.5 > 1 << 0x336761`, never finished (#706)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

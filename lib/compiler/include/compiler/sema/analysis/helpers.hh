@@ -82,8 +82,6 @@ template <typename T> [[nodiscard]] auto known_is(const ip::pool& pool, ip::inde
     return !pool.is_type(i) && pool.value_at(i).data.template is<T>();
 }
 
-// The name a call's errors give its callee, an instance's as the source writes it
-[[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;
 // The position a call writes the argument for parameter slot `slot` at, from 1
 [[nodiscard]] auto written_position(const instance& fn, usize slot) -> usize;
 

@@ -241,13 +241,13 @@ auto compilation::require_fields(const unit& u, const source& use, sema::type& t
                                   MAX_FIELDS_DEPTH));
     }
     ++fields_depth_;
-    const auto leave{gsl::finally([this] { --fields_depth_; })};
-
     n->state = nominal_state::FIELDS_RESOLVING;
     analyzer a{*this, *n->owner};
     a.enter(*n);
     const auto resolved{a.resolve_fields(*n)};
+    --fields_depth_;
     n->state = resolved ? nominal_state::RESOLVED : nominal_state::FAILED;
+    if (fields_depth_ == 0) { resolve_pending_fields(); }
     if (!resolved) { return stdx::err{resolved.error()}; }
 
     // A qualified twin made before the fields resolved holds the payload from then
@@ -262,6 +262,14 @@ auto compilation::require_fields(const unit& u, const source& use, sema::type& t
     }
 
     return {};
+}
+
+auto compilation::resolve_pending_fields() -> void {
+    while (!pending_fields_.empty()) {
+        const auto next{pending_fields_.back()};
+        pending_fields_.pop_back();
+        DISCARD(require_fields(*next.u, next.use, *next.type));
+    }
 }
 
 auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand> {

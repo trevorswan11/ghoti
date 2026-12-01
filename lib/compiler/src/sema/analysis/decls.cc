@@ -176,10 +176,15 @@ auto compilation::resolve_decl(
     state.value.emplace(*value);
 
     // A type declared here is named for the declaration and resolves its fields once the
-    // declaration can be named by them
+    // declaration can be named by them. Named while other fields resolve, it may hold those types
+    // by value, so its own wait for them
     if (const auto type{declared_type(u, d.value_body, *value)}) {
         name_nominal(*type, u.uir->string(d.name));
-        DISCARD(require_fields(u, use, *type));
+        if (resolving_fields()) {
+            pending_fields_.push_back({.u = &u, .use = use, .type = &*type});
+        } else {
+            DISCARD(require_fields(u, use, *type));
+        }
     }
 
     return *value;

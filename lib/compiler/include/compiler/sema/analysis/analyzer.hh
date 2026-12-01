@@ -1389,6 +1389,8 @@ class analyzer {
         -> result<operand>;
 
     // Generic calls (generics.cc)
+    // The position a generic call writes its argument `i` at, from 1, past a method's receiver
+    [[nodiscard]] auto written_arg(usize i) const -> usize;
     // A local generic's call passes the address of the environment it was called through
     [[nodiscard]] auto call_generic(generic_fn&              g,
                                     std::vector<call_arg>    args,
@@ -1999,6 +2001,10 @@ class analyzer {
     std::vector<stdx::option<operand>> env_values_;
     // The environment the next call of a local generic's instance takes first
     stdx::option<gir::value> call_env_;
+    // Whether the next call's first argument is a method's receiver, which the call didn't list
+    bool receiver_first_{false};
+    // Whether the generic call binding its arguments has a receiver first
+    bool binding_receiver_{false};
     // The frame whose compile-time memory a compile-time closure's body may store to
     stdx::option<u32> env_frame_;
     // The call instruction being analyzed, and the function each call reached
