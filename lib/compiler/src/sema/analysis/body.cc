@@ -126,6 +126,18 @@ auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
     return denoted_type(value, src);
 }
 
+auto analyzer::signature_type(gsl::span<const inst_id> body, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    auto type{eval_type(body, src)};
+    if (type || type.error() != stop::RUNTIME) { return type; }
+    return comp_.report_runtime_need(u_,
+                                     stdx::none,
+                                     sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
+                                     "A parameter or return type is known at compile time, so it "
+                                     "can't use a runtime parameter's value; mark the parameter "
+                                     "`comptime`");
+}
+
 auto analyzer::check_naked_body() -> result<void> {
     // A naked function has no prologue to give ordinary code a frame, so only assembly may run
     const auto node{src_of(fn_->func).as_opt<ast::node_id>()};

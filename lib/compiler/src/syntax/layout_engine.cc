@@ -5,6 +5,7 @@
 #include <ostream>
 #include <ranges>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -25,13 +26,21 @@ auto layout_engine::render(std::ostream& os) -> void {
 }
 
 auto layout_engine::render(doc_id root, std::ostream& os) -> void {
-    u32                         current_width{0};
-    u16                         pending_cols{0};
-    std::vector<layout_command> stack{{
-        .doc         = root,
-        .indent_cols = 0,
-        .mode        = layout_mode::FLAT,
-    }};
+    layout_state state{.stack = {{
+                           .doc         = root,
+                           .indent_cols = 0,
+                           .mode        = layout_mode::FLAT,
+                       }}};
+    lay_out(state, 0, os, true);
+}
+
+auto layout_engine::lay_out(layout_state& state,
+                            usize         until,
+                            std::ostream& os,
+                            bool          lookahead) const -> void {
+    auto& stack{state.stack};
+    auto& current_width{state.current_width};
+    auto& pending_cols{state.pending_cols};
 
     const auto flush_indent = [&] {
         if (pending_cols == 0) { return; }
@@ -51,7 +60,7 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
         ++current_width;
     };
 
-    while (!stack.empty()) {
+    while (stack.size() > until) {
         auto [doc, indent_cols, mode, fill_from, fill_broken, after_content]{stack.back()};
         stack.pop_back();
 
@@ -71,12 +80,20 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
                 stack.emplace_back(i.child, static_cast<u16>(indent_cols + indent_spaces_), mode);
             },
             [&](docs::group g) {
-                auto fit_mode{layout_mode::BREAK};
-                // Test if the group fits horizontally in flat mode
-                if (!g.force_break && fits(current_width, g.child, stack)) {
-                    fit_mode = layout_mode::FLAT;
-                }
-                stack.emplace_back(g.child, indent_cols, fit_mode);
+                // A group that fits alone but not with what follows stays flat when what follows
+                // breaks before the line ends even once this group breaks. A later group that
+                // breaks either way gets a trailing comma, which makes the next pass decide so too
+                const auto fits_once_broken{[&] {
+                    auto width_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
+                    if (!lookahead || !measure(g.child, width_left)) { return false; }
+                    const auto flat_end{static_cast<i64>(max_width_) - width_left};
+                    const auto broken{static_cast<i64>(broken_end(state, g.child, indent_cols))};
+                    return fits_all(current_width, {g.child}, stack, broken - flat_end);
+                }};
+                const bool flat{!g.force_break &&
+                                (fits(current_width, g.child, stack) || fits_once_broken())};
+                stack.emplace_back(
+                    g.child, indent_cols, flat ? layout_mode::FLAT : layout_mode::BREAK);
             },
             [&](docs::line_or_space l) {
                 if (mode == layout_mode::FLAT) {
@@ -213,6 +230,15 @@ auto layout_engine::render(doc_id root, std::ostream& os) -> void {
     }
 }
 
+auto layout_engine::broken_end(const layout_state& state, doc_id child, u16 indent_cols) const
+    -> u32 {
+    auto simulated{state};
+    simulated.stack.emplace_back(child, indent_cols, layout_mode::BREAK);
+    std::ostream discard{nullptr};
+    lay_out(simulated, state.stack.size(), discard, false);
+    return simulated.current_width;
+}
+
 auto layout_engine::fits(u32                             current_width,
                          doc_id                          doc,
                          gsl::span<const layout_command> rest) const noexcept -> bool {
@@ -221,16 +247,96 @@ auto layout_engine::fits(u32                             current_width,
 
 auto layout_engine::fits_all(u32                             current_width,
                              std::initializer_list<doc_id>   docs,
-                             gsl::span<const layout_command> rest) const noexcept -> bool {
+                             gsl::span<const layout_command> rest,
+                             stdx::option<i64>               shift) const noexcept -> bool {
     auto remaining{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
     if (remaining < 0) { return false; }
     for (const auto doc : docs) {
         if (!measure(doc, remaining)) { return false; }
     }
+    if (shift) { return measure_line({rest.begin(), rest.end()}, remaining, *shift); }
     for (const auto& command : rest | std::views::reverse) {
         if (const auto done{measure_until_break(command.doc, command.mode, remaining)}) {
             return *done;
         }
+    }
+    return true;
+}
+
+auto layout_engine::measure_line(std::vector<layout_command> pending,
+                                 i64                         width_left,
+                                 stdx::option<i64>           shift) const -> bool {
+    const auto push{[&](doc_id doc, layout_mode mode) { pending.emplace_back(doc, 0, mode); }};
+    while (!pending.empty()) {
+        const auto [doc, mode]{std::pair{pending.back().doc, pending.back().mode}};
+        pending.pop_back();
+        const auto done{doc_manager_[doc].visit(
+            [&](docs::text t) -> stdx::option<bool> {
+                width_left -= static_cast<i64>(display_width(t.text));
+                return width_left < 0 ? stdx::option<bool>{false} : stdx::none;
+            },
+            [&](const docs::concat& c) -> stdx::option<bool> {
+                for (const auto child : c.children | std::views::reverse) { push(child, mode); }
+                return stdx::none;
+            },
+            [&](docs::indent i) -> stdx::option<bool> {
+                push(i.child, mode);
+                return stdx::none;
+            },
+            [&](docs::group g) -> stdx::option<bool> {
+                // Where it starts once the group being decided broke, a group that can't fit flat
+                // with the rest of its line there breaks either way
+                auto child_mode{g.force_break ? layout_mode::BREAK : mode};
+                if (shift && child_mode == layout_mode::FLAT) {
+                    auto doomed{pending};
+                    doomed.emplace_back(g.child, 0, layout_mode::FLAT);
+                    if (!measure_line(std::move(doomed), width_left - *shift, stdx::none)) {
+                        child_mode = layout_mode::BREAK;
+                    }
+                }
+                push(g.child, child_mode);
+                return stdx::none;
+            },
+            [&](docs::line_or_space l) -> stdx::option<bool> {
+                if (mode == layout_mode::BREAK) { return true; }
+                width_left -= static_cast<i64>(l.space_text.size());
+                return width_left < 0 ? stdx::option<bool>{false} : stdx::none;
+            },
+            [&](docs::hard_line) -> stdx::option<bool> { return true; },
+            [&](docs::soft_line) -> stdx::option<bool> {
+                return mode == layout_mode::BREAK ? stdx::option<bool>{true} : stdx::none;
+            },
+            [&](docs::if_break b) -> stdx::option<bool> {
+                push(mode == layout_mode::BREAK ? b.when_broken : b.when_flat, mode);
+                return stdx::none;
+            },
+            [&](docs::align a) -> stdx::option<bool> {
+                push(a.child, mode);
+                return stdx::none;
+            },
+            [&](docs::line_suffix) -> stdx::option<bool> { return stdx::none; },
+            [&](docs::verbatim v) -> stdx::option<bool> {
+                const auto first_line{stdx::string::substr(v.text, 0, v.text.find('\n'))};
+                width_left -= static_cast<i64>(display_width(first_line));
+                if (width_left < 0) { return false; }
+                if (first_line.size() != v.text.size()) { return true; }
+                return stdx::none;
+            },
+            [&](const docs::fill& f) -> stdx::option<bool> {
+                for (const auto part : f.parts | std::views::reverse) { push(part, mode); }
+                return stdx::none;
+            },
+            [&](docs::assigned a) -> stdx::option<bool> {
+                width_left -= 1;
+                if (width_left < 0) { return false; }
+                push(a.value, mode);
+                return stdx::none;
+            },
+            [&](docs::hug h) -> stdx::option<bool> {
+                push(h.hugged, mode);
+                return stdx::none;
+            })};
+        if (done) { return *done; }
     }
     return true;
 }

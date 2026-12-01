@@ -1254,6 +1254,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `ghoti fmt` refusing to change a file's meaning names that as a formatter bug instead of an unknown internal error (#620)
 - Fixed: `ghoti fmt` laid out a broken operand followed by an operator, and a lone call argument, differently on a second pass; it now decides both from the layout alone, so `f(g(` hugs whenever its first line fits and `) + rest` follows a broken operand's closing bracket (#621)
 - Fixed: a call to a C-variadic function that sema tried to fold at compile time, as `let x: i32 = sum(1, 2)`, crashed the compiler; it runs at runtime
+- Fixed: `ghoti fmt` broke an earlier group, as `W(` in `let b: W(T) = .{ ... }` or `i >` in `if (i > n) return g(...)`, when a later list on its line broke anyway, then left it whole on a second pass; it now looks ahead and keeps it whole in one pass (#623)
+- Fixed: a parameter or return type reading a runtime parameter's value, as `fn(n: i32): n`, crashed the compiler in a function type or a `match` pattern and gave a misleading error in a function; it is reported as needing a `comptime` parameter (#624)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
