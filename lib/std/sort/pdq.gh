@@ -1,0 +1,318 @@
+//! Pattern-defeating quicksort.
+//!
+//! Based on: https://codeberg.org/ziglang/zig/src/tag/0.16.0/lib/std/sort/pdq.zig
+//! Zig is licensed under the MIT license
+import std;
+
+const sort = std.sort;
+
+/// Unstable in-place sort. O(n) best case, O(n log n) average and worst case, O(log n) stack memory.
+/// The fastest general-purpose sort here.
+pub const pdq = fn(
+    comptime T: type,
+    items: []mut T,
+    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+): void {
+    pdq_context(0, items.len, sort.slice_context(T, items, less_than));
+};
+
+const Hint = enum { increasing, decreasing, unknown };
+
+const Range = struct {
+    a: usize,
+    b: usize,
+    limit: usize,
+};
+
+/// `pdq` over the index range `[a, b)` of `context`
+pub const pdq_context = fn(a: usize, b: usize, context: auto): void {
+    // Ranges up to this length are insertion sorted
+    const max_insertion = 24uz;
+    if (b - a <= max_insertion) return sort.insertion_context(a, b, context);
+
+    // The number of imbalanced partitions allowed before falling back to heapsort, the floor power
+    // of two of the length plus one
+    let max_limit =
+        (1uz << @intCast(std.math.Log2Int(usize), @bitSizeOf(usize) - 1 - @clz(b - a))) + 1;
+
+    // The smaller side is pushed and the larger one looped on, so the stack depth is at most log2(n)
+    let mut stack: [@bitSizeOf(usize)]mut Range = undefined;
+    let mut range: Range = .{ .a = a, .b = b, .limit = max_limit };
+    let mut top: usize = 0;
+
+    while (true) {
+        let mut was_balanced = true;
+        let mut was_partitioned = true;
+
+        while (true) {
+            let len = range.b - range.a;
+
+            if (len <= max_insertion) {
+                sort.insertion_context(range.a, range.b, context);
+                break;
+            }
+
+            // Too many bad pivots, so heapsort guarantees O(n log n)
+            if (range.limit == 0) {
+                sort.heap_context(range.a, range.b, context);
+                break;
+            }
+
+            // After an imbalanced partition, shuffle some items to try for a better pivot
+            if (!was_balanced) {
+                break_patterns(range.a, range.b, context);
+                range.limit -= 1;
+            }
+
+            let choice = choose_pivot(range.a, range.b, context);
+            let mut pivot = choice.pivot;
+            let mut hint = choice.hint;
+
+            // Every pivot comparison swapped, so the range is likely descending. Reverse it
+            if (hint == .decreasing) {
+                reverse_range(range.a, range.b, context);
+                pivot = (range.b - 1) - (pivot - range.a);
+                hint = .increasing;
+            }
+
+            // The range looks sorted, so try finishing it with a few shifts
+            if (was_balanced and was_partitioned and hint == .increasing) {
+                if (partial_insertion_sort(range.a, range.b, context)) break;
+            }
+
+            // A pivot no greater than the item before the range is the range's minimum. Split off
+            // the items equal to it, which is the common case with many duplicates
+            if (range.a > a and !context.less_than(range.a - 1, pivot)) {
+                range.a = partition_equal(range.a, range.b, pivot, context);
+                continue;
+            }
+
+            let part = partition(range.a, range.b, pivot, context);
+            let mid = part.mid;
+            was_partitioned = part.already_partitioned;
+
+            let left_len = mid - range.a;
+            let right_len = range.b - mid;
+            let balanced_threshold = len / 8;
+            if (left_len < right_len) {
+                was_balanced = left_len >= balanced_threshold;
+                stack[top] = .{ .a = range.a, .b = mid, .limit = range.limit };
+                top += 1;
+                range.a = mid + 1;
+            } else {
+                was_balanced = right_len >= balanced_threshold;
+                stack[top] = .{ .a = mid + 1, .b = range.b, .limit = range.limit };
+                top += 1;
+                range.b = mid;
+            }
+        }
+
+        if (top == 0) break;
+        top -= 1;
+        range = stack[top];
+    }
+};
+
+const Partition = struct {
+    /// Where the pivot ended up
+    mid: usize,
+    /// Whether no items had to move
+    already_partitioned: bool,
+};
+
+/// Partitions `[a, b)` into the items less than the pivot, then the pivot, then the rest
+const partition = fn(a: usize, b: usize, pivot: usize, context: auto): Partition {
+    // Park the pivot at the front
+    context.swap(a, pivot);
+
+    let mut i = a + 1;
+    let mut j = b - 1;
+
+    while (i <= j and context.less_than(i, a)) {
+        i += 1;
+    }
+    while (i <= j and !context.less_than(j, a)) {
+        j -= 1;
+    }
+
+    // Nothing to swap
+    if (i > j) {
+        context.swap(j, a);
+        return .{ .mid = j, .already_partitioned = true };
+    }
+
+    context.swap(i, j);
+    i += 1;
+    j -= 1;
+
+    while (true) {
+        while (i <= j and context.less_than(i, a)) {
+            i += 1;
+        }
+        while (i <= j and !context.less_than(j, a)) {
+            j -= 1;
+        }
+        if (i > j) break;
+
+        context.swap(i, j);
+        i += 1;
+        j -= 1;
+    }
+
+    context.swap(j, a);
+    return .{ .mid = j, .already_partitioned = false };
+};
+
+/// Partitions `[a, b)` into the items equal to the pivot, then the items greater than it, and
+/// returns where the greater items start. No item in the range may be less than the pivot
+const partition_equal = fn(a: usize, b: usize, pivot: usize, context: auto): usize {
+    context.swap(a, pivot);
+
+    let mut i = a + 1;
+    let mut j = b - 1;
+
+    while (true) {
+        while (i <= j and !context.less_than(a, i)) {
+            i += 1;
+        }
+        while (i <= j and context.less_than(a, j)) {
+            j -= 1;
+        }
+        if (i > j) break;
+
+        context.swap(i, j);
+        i += 1;
+        j -= 1;
+    }
+
+    return i;
+};
+
+/// Shifts a few out-of-order items into place. O(n), and returns whether `[a, b)` ended up sorted
+const partial_insertion_sort = fn(a: usize, b: usize, context: auto): bool {
+    @branchHint(.cold);
+
+    // The most adjacent out-of-order pairs that get shifted
+    const max_steps = 5;
+    // Shorter ranges aren't worth shifting
+    const shortest_shifting = 50uz;
+
+    let mut i = a + 1;
+    for (0..max_steps) |_| {
+        // Find the next adjacent out-of-order pair
+        while (i < b and !context.less_than(i, i - 1)) {
+            i += 1;
+        }
+
+        if (i == b) return true;
+        if (b - a < shortest_shifting) return false;
+
+        // Put the pair in order
+        context.swap(i, i - 1);
+
+        // Shift the smaller item left
+        if (i - a >= 2) {
+            let mut j = i - 1;
+            while (j > a) : (j -= 1) {
+                if (!context.less_than(j, j - 1)) break;
+                context.swap(j, j - 1);
+            }
+        }
+
+        // Shift the greater item right
+        if (b - i >= 2) {
+            let mut j = i + 1;
+            while (j < b) : (j += 1) {
+                if (!context.less_than(j, j - 1)) break;
+                context.swap(j, j - 1);
+            }
+        }
+    }
+
+    return false;
+};
+
+/// Swaps a few items around the middle with pseudorandom ones
+const break_patterns = fn(a: usize, b: usize, context: auto): void {
+    @branchHint(.cold);
+
+    let len = b - a;
+    if (len < 8) return;
+
+    let mut rand = @intCast(u64, len);
+    // The ceiling power of two of the length
+    let modulus = 1u64 << @intCast(u6, 64 - @clz(@intCast(u64, len - 1)));
+
+    let mut i = a + (len / 4) * 2 - 1;
+    while (i <= a + (len / 4) * 2 + 1) : (i += 1) {
+        // xorshift64
+        rand ^= rand << 13;
+        rand ^= rand >> 7;
+        rand ^= rand << 17;
+
+        let mut other = @intCast(usize, rand & (modulus - 1));
+        if (other >= len) other -= len;
+        context.swap(i, a + other);
+    }
+};
+
+const PivotChoice = struct {
+    pivot: usize,
+    hint: Hint,
+};
+
+/// Picks a pivot in `[a, b)` from the medians of a few samples, and guesses how sorted the range is
+const choose_pivot = fn(a: usize, b: usize, context: auto): PivotChoice {
+    // Long ranges take the median of three medians (Tukey's ninther)
+    const shortest_ninther = 50uz;
+    // Every comparison swapped
+    const max_swaps = 4uz * 3;
+
+    let len = b - a;
+    let i = a + len / 4 * 1;
+    let j = a + len / 4 * 2;
+    let k = a + len / 4 * 3;
+    let mut swaps: usize = 0;
+
+    if (len >= 8) {
+        if (len >= shortest_ninther) {
+            swaps += sort3(i - 1, i, i + 1, context);
+            swaps += sort3(j - 1, j, j + 1, context);
+            swaps += sort3(k - 1, k, k + 1, context);
+        }
+        // The median of `i`, `j`, and `k` lands in `j`
+        swaps += sort3(i, j, k, context);
+    }
+
+    let hint: Hint =
+        if (swaps == 0) .increasing else if (swaps == max_swaps) .decreasing else .unknown;
+    return .{ .pivot = j, .hint = hint };
+};
+
+/// Sorts the items at `a`, `b`, and `c`, and returns how many swaps that took
+const sort3 = fn(a: usize, b: usize, c: usize, context: auto): usize {
+    let mut swaps: usize = 0;
+    if (context.less_than(b, a)) {
+        swaps += 1;
+        context.swap(b, a);
+    }
+    if (context.less_than(c, b)) {
+        swaps += 1;
+        context.swap(c, b);
+    }
+    if (context.less_than(b, a)) {
+        swaps += 1;
+        context.swap(b, a);
+    }
+    return swaps;
+};
+
+const reverse_range = fn(a: usize, b: usize, context: auto): void {
+    let mut i = a;
+    let mut j = b - 1;
+    while (i < j) {
+        context.swap(i, j);
+        i += 1;
+        j -= 1;
+    }
+};

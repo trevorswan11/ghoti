@@ -1,0 +1,117 @@
+//! Stable in-place merge sort: insertion sorted blocks merged pairwise by SymMerge.
+//!
+//! Based on: https://cs.opensource.google/go/go/+/refs/tags/go1.23.0:src/sort/sort.go (`Stable`)
+//! Go is licensed under the BSD-3-Clause license
+//! SymMerge: Pok-Son Kim and Arne Kutzner, "Stable Minimum Storage Merging by Symmetric Comparisons"
+import std;
+
+const sort = std.sort;
+
+/// Stable in-place sort. O(n log n) comparisons, O(n log^2 n) swaps, O(log n) stack memory.
+/// Items that compare equal keep their relative order.
+pub const stable = fn(
+    comptime T: type,
+    items: []mut T,
+    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+): void {
+    stable_context(0, items.len, sort.slice_context(T, items, less_than));
+};
+
+/// `stable` over the index range `[a, b)` of `context`. Needs only `less_than` and `swap`
+pub const stable_context = fn(a: usize, b: usize, context: auto): void {
+    @assert(a <= b);
+    const block_size = 20uz;
+
+    // Insertion sort each block
+    let mut start = a;
+    while (b - start > block_size) : (start += block_size) {
+        sort.insertion_context(start, start + block_size, context);
+    }
+    sort.insertion_context(start, b, context);
+
+    // Merge sorted runs pairwise, doubling the run length each pass
+    let mut run = block_size;
+    while (run < b - a) : (run *= 2) {
+        start = a;
+        while (b - start > 2 * run) : (start += 2 * run) {
+            sym_merge(start, start + run, start + 2 * run, context);
+        }
+        if (b - start > run) sym_merge(start, start + run, b, context);
+    }
+};
+
+/// Merges the sorted runs `[a, m)` and `[m, b)` in place
+const sym_merge = fn(a: usize, m: usize, b: usize, context: auto): void {
+    // A lone item on the left is inserted after every item that isn't greater than it
+    if (m - a == 1) {
+        let mut i = m;
+        let mut j = b;
+        while (i < j) {
+            let h = i + (j - i) / 2;
+            if (context.less_than(h, a)) i = h + 1 else j = h;
+        }
+        let mut k = a;
+        while (k + 1 < i) : (k += 1) {
+            context.swap(k, k + 1);
+        }
+        return;
+    }
+
+    // A lone item on the right is inserted before every item that is greater than it
+    if (b - m == 1) {
+        let mut i = a;
+        let mut j = m;
+        while (i < j) {
+            let h = i + (j - i) / 2;
+            if (!context.less_than(m, h)) i = h + 1 else j = h;
+        }
+        let mut k = m;
+        while (k > i) : (k -= 1) {
+            context.swap(k, k - 1);
+        }
+        return;
+    }
+
+    // Find the split around the midpoint that, once rotated, leaves two smaller merges
+    let mid = a + (b - a) / 2;
+    let n = mid + m;
+    let mut start: usize = a;
+    let mut r: usize = m;
+    if (m > mid) {
+        start = n - b;
+        r = mid;
+    }
+    let p = n - 1;
+    while (start < r) {
+        let c = start + (r - start) / 2;
+        if (!context.less_than(p - c, c)) start = c + 1 else r = c;
+    }
+
+    let end = n - start;
+    if (start < m and m < end) rotate(start, m, end, context);
+    if (a < start and start < mid) sym_merge(a, start, mid, context);
+    if (mid < end and end < b) sym_merge(mid, end, b, context);
+};
+
+/// Swaps the `n` items starting at `a` with the `n` items starting at `b`
+const swap_range = fn(a: usize, b: usize, n: usize, context: auto): void {
+    for (0..n) |i| {
+        context.swap(a + i, b + i);
+    }
+};
+
+/// Rotates `[a, b)` so that `[m, b)` comes before `[a, m)`
+const rotate = fn(a: usize, m: usize, b: usize, context: auto): void {
+    let mut i = m - a;
+    let mut j = b - m;
+    while (i != j) {
+        if (i > j) {
+            swap_range(m - i, m, j, context);
+            i -= j;
+        } else {
+            swap_range(m - i, m + j - i, i, context);
+            j -= i;
+        }
+    }
+    swap_range(m - i, m, i, context);
+};
