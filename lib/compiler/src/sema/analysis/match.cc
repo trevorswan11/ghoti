@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1370,21 +1371,76 @@ auto analyzer::subjects_pattern(inst_id pat, gsl::span<const match_subject> subj
 
 void analyzer::warn_aliased_subjects(gsl::span<const match_subject>         subjects,
                                      const std::vector<pattern::row_input>& rows) {
-    // The variable a value names, read in place by a match
-    const auto storage{[&](ref r) -> stdx::option<inst_id> {
-        auto inst{as_inst(r)};
-        if (inst && mod().tag_of(*inst) == tag::load) {
-            inst = as_inst(mod().data_of(*inst).un.operand);
+    // The variable a value is read from, and the fields and elements taken on the way to it. A
+    // reference held by a `let` leads to what it refers to
+    struct place_path {
+        inst_id                  root;
+        std::vector<std::string> steps;
+    };
+    // An index known at compile time is the same step wherever it's written
+    const auto index_step{[&](ref index) {
+        const auto known{resolve(index, subjects.front().src)};
+        const auto value{known ? comptime_value(*known) : stdx::none};
+        const auto number{value ? int_of(comp_.constants(), *value) : stdx::none};
+        return number ? fmt::format("[{}]", number->to_string())
+                      : fmt::format("[?{}]", static_cast<u32>(index));
+    }};
+    const auto path_of{[&](ref r) -> stdx::option<place_path> {
+        std::vector<std::string> steps;
+        auto                     inst{as_inst(r)};
+        while (inst) {
+            switch (mod().tag_of(*inst)) {
+            case tag::load:      inst = as_inst(mod().data_of(*inst).un.operand); continue;
+            case tag::ref_of:    inst = as_inst(*record(*inst).ref_field()); continue;
+            case tag::field_val:
+            case tag::field_ptr: {
+                auto       field{record(*inst)};
+                const auto object{*field.ref_field()};
+                steps.emplace_back(fmt::format(".{}", field.str_field()));
+                inst = as_inst(object);
+                continue;
+            }
+            case tag::elem_ptr: {
+                auto       elem{record(*inst)};
+                const auto object{*elem.ref_field()};
+                steps.emplace_back(index_step(*elem.ref_field()));
+                inst = as_inst(object);
+                continue;
+            }
+            case tag::elem_val: {
+                const auto& d{mod().data_of(*inst)};
+                steps.emplace_back(index_step(d.bin.rhs));
+                inst = as_inst(d.bin.lhs);
+                continue;
+            }
+            case tag::let_value: {
+                auto let{record(*inst)};
+                let.skip_str().skip_ref();
+                const auto init{let.ref_field().and_then([](ref v) { return as_inst(v); })};
+                if (init && mod().tag_of(*init) == tag::ref_of) {
+                    inst = init;
+                    continue;
+                }
+                break;
+            }
+            case tag::param:
+            case tag::alloc_mut:
+            case tag::bind:
+            case tag::decl_val:  break;
+            default:             return stdx::none;
+            }
+            std::ranges::reverse(steps);
+            return place_path{.root = *inst, .steps = std::move(steps)};
         }
-        if (!inst) { return stdx::none; }
-        switch (mod().tag_of(*inst)) {
-        case tag::param:
-        case tag::let_value:
-        case tag::alloc_mut:
-        case tag::bind:
-        case tag::decl_val:  return inst;
-        default:             return stdx::none;
-        }
+        return stdx::none;
+    }};
+
+    // Two places overlap when one is the other or holds it
+    const auto overlap{[](const place_path& lhs, const place_path& rhs) {
+        if (lhs.root != rhs.root) { return false; }
+        const auto common{std::min(lhs.steps.size(), rhs.steps.size())};
+        return std::ranges::equal(lhs.steps | std::views::take(common),
+                                  rhs.steps | std::views::take(common));
     }};
 
     std::vector<bool> writes(subjects.size(), false);
@@ -1401,17 +1457,18 @@ void analyzer::warn_aliased_subjects(gsl::span<const match_subject>         subj
         }
     }
 
+    std::vector<stdx::option<place_path>> paths;
+    for (const auto& s : subjects) { paths.emplace_back(path_of(s.operand_ref)); }
     for (usize j{1}; j < subjects.size(); ++j) {
-        const auto later{storage(subjects[j].operand_ref)};
-        if (!later) { continue; }
+        if (!paths[j]) { continue; }
         for (usize i{0}; i < j; ++i) {
-            if (storage(subjects[i].operand_ref) != later) { continue; }
+            if (!paths[i] || !overlap(*paths[i], *paths[j])) { continue; }
             if (!(writes[i] && aliases[j]) && !(writes[j] && aliases[i])) { continue; }
             comp_.report_warning(u_,
                                  subjects[j].src,
                                  sema::error::ALIASED_MUTABLE_CAPTURE,
-                                 "This match lists the same variable twice, so a `&mut` capture "
-                                 "of one changes what the other's captures see");
+                                 "This match lists the same place twice, so a `&mut` capture of "
+                                 "one changes what the other's captures see");
             return;
         }
     }

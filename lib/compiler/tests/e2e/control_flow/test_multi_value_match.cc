@@ -196,7 +196,129 @@ TEST_CASE("A match on several values captures each where it lives") {
         )")};
         CHECK(warned.codes().empty());
         REQUIRE(warned.warnings().size() == 1);
-        CHECK(warned.warnings().front().contains("lists the same variable twice"));
+        CHECK(warned.warnings().front().contains("lists the same place twice"));
+    }
+
+    SECTION("places that overlap warn, and disjoint ones don't") {
+        const auto                 warns{[](std::string_view setup, std::string_view values) {
+            const helpers::analysis_run run_{fmt::format(R"(
+                {}
+                const S = struct {{ a: O, b: O }};
+                pub const main = fn(): i32 {{
+                    {}
+                    match (.{{ {} }}) {{
+                        .{{ .some(|&mut x|), .some(|&y|) }} => x.count += y.count,
+                        _ => {{}},
+                    }}
+                    return 0;
+                }};
+            )",
+                                                         SLOTS,
+                                                         setup,
+                                                         values)};
+            INFO(fmt::format("{}", fmt::join(run_.messages(), "\n")));
+            REQUIRE(run_.codes().empty());
+            return !run_.warnings().empty();
+        }};
+        constexpr std::string_view fields{"let mut s: S = .{ .a = .none, .b = .none };"};
+        constexpr std::string_view items{"let mut xs = [_]mut O{ .none, .none };"};
+        CHECK(warns(fields, "s.a, s.a"));
+        CHECK_FALSE(warns(fields, "s.a, s.b"));
+        CHECK(warns("let mut p: O = .none; let r = &mut p;", "r, p"));
+        CHECK(warns(items, "xs[0], xs[0]"));
+        CHECK_FALSE(warns(items, "xs[0], xs[1]"));
+        CHECK_FALSE(
+            warns("let mut xs = [_]mut O{ .none, .none }; let i: usize = 0;", "xs[i], xs[1]"));
+    }
+
+    SECTION("a value that contains another overlaps it") {
+        const helpers::analysis_run run_{fmt::format("{}\n{}", SLOTS, R"(
+            const S = struct { a: O, b: O };
+            pub const main = fn(): i32 {
+                let mut s: S = .{ .a = .none, .b = .none };
+                match (.{ s, s.a }) {
+                    .{ .{ .a = .some(|&mut x|) }, .some(|&y|) } => x.count += y.count,
+                    _ => {},
+                }
+                return 0;
+            };
+        )")};
+        CHECK(run_.codes().empty());
+        CHECK(run_.warnings().size() == 1);
+    }
+}
+
+TEST_CASE("A match on several values works with every kind of value") {
+    SECTION("in a generic function, per instantiation") {
+        CHECK(helpers::compile_and_run(R"(
+            const Opt = fn(comptime T: type): type { return union(enum) { none: void, some: T }; };
+            const both = fn(comptime T: type, a: Opt(T), b: Opt(T)): T {
+                return match (.{ a, b }) {
+                    .{ .some(|x|), .some(|y|) } => x + y,
+                    .{ .some(|x|), .none }, .{ .none, .some(|x|) } => x,
+                    .{ .none, .none } => 0,
+                };
+            };
+            pub const main = fn(): i32 {
+                const a: Opt(i32) = .{ .some = 2 };
+                const b: Opt(i32) = .{ .some = 3 };
+                const n: Opt(u8) = .none;
+                const s: Opt(u8) = .{ .some = 7 };
+                if (both(i32, a, b) != 5 or both(u8, n, s) != 7) return 1;
+                return if (both(u8, n, n) == 0) 0 else 2;
+            };
+        )") == 0);
+    }
+
+    SECTION("bit-packed fields, captured by value only") {
+        constexpr std::string_view packed_struct{
+            "const F = packed struct { pub a: u3, pub b: u5 };"};
+        CHECK(helpers::compile_and_run(fmt::format("{}\n{}", packed_struct, R"(
+            const f = fn(x: F, y: F): u8 {
+                return match (.{ x, y }) {
+                    .{ .{ .a = 1, .b = |b| }, .{ .a = |a| } } => @intCast(u8, b) + @intCast(u8, a),
+                    _ => 0,
+                };
+            };
+            pub const main = fn(): i32 {
+                let x: F = .{ .a = 1, .b = 9 };
+                let y: F = .{ .a = 4, .b = 0 };
+                return if (f(x, y) == 13) 0 else 1;
+            };
+        )")) == 0);
+        CHECK(helpers::raised(fmt::format("{}\n{}", packed_struct, R"(
+            pub const main = fn(): i32 {
+                let mut x: F = .{ .a = 1, .b = 2 };
+                let mut y: F = x;
+                match (.{ x, y }) {
+                    .{ .{ .a = |&mut a| }, _ } => a = 2,
+                    _ => {},
+                }
+                return 0;
+            };
+        )"),
+                              sema::error::ILLEGAL_MATCH_PATTERN));
+    }
+
+    SECTION("a value reached through a reference, with a written `&`") {
+        CHECK(run(R"(
+            const f = fn(a: &O, b: O): i32 {
+                return match (.{ a, b }) {
+                    .{ &.some(|x|), .some(|y|) } => x.count + y.count,
+                    _ => 0,
+                };
+            };
+            pub const main = fn(): i32 { return f(&five, one) - 6; };
+        )") == 0);
+    }
+
+    SECTION("a pointer is rejected, and a float needs a pattern for every other value") {
+        CHECK(diags("const f = fn(p: ^O, b: O): i32 { return match (.{ p, b }) { _ => 1 }; };")
+                  .message_contains("found '^O'"));
+        CHECK(
+            diags("const f = fn(x: f64, b: bool): i32 { return match (.{ x, b }) { .{ 1.0, true } "
+                  "=> 1, .{ _, false } => 2 }; };")
+                .message_contains("missing: .{ _, true }"));
     }
 }
 
