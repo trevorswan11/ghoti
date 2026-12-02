@@ -42,7 +42,8 @@ const Writer = std.io.Writer;
 const Result = std.Result;
 
 /// Every `std.io.Error`, so a failed write keeps its cause, and the failures of formatting itself
-pub const Error = ParseIntError || std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
+pub const Error =
+    ParseIntError || std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
 
 /// Implemented by types that format themselves inside a `{}`
 pub const Format = interface {
