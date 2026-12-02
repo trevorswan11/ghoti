@@ -12,7 +12,7 @@ const sort = std.sort;
 pub const stable = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
 ): void {
     stable_context(0, items.len, sort.slice_context(T, items, less_than));
 };

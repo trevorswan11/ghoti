@@ -45,7 +45,7 @@ pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
 pub const slice_context = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
 ): SliceContext(T, @TypeOf(less_than)) {
     return .{ .items = items, .less_than_fn = less_than };
 };
@@ -55,7 +55,7 @@ pub const slice_context = fn(
 pub const insertion = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
 ): void {
     insertion_context(0, items.len, slice_context(T, items, less_than));
 };
@@ -76,7 +76,7 @@ pub const insertion_context = fn(a: usize, b: usize, context: auto): void {
 pub const heap = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
 ): void {
     heap_context(0, items.len, slice_context(T, items, less_than));
 };
@@ -119,7 +119,7 @@ const sift_down = fn(a: usize, target: usize, b: usize, context: auto): void {
 pub const is_sorted = fn(
     comptime T: type,
     items: []T,
-    less_than: impl Fn(lhs: auto, rhs: auto): bool,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
 ): bool {
     let mut i: usize = 1;
     while (i < items.len) : (i += 1) {
@@ -169,8 +169,12 @@ const Algorithm = enum { insertion, heap, pdq, stable };
 
 const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
 
-@[testing]
-const run = fn(comptime T: type, algorithm: Algorithm, items: []mut T, less_than: auto): void {
+@[testing] const run = fn(
+    comptime T: type,
+    algorithm: Algorithm,
+    items: []mut T,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
+): void {
     match (algorithm) {
         .insertion => insertion(T, items, less_than),
         .heap => heap(T, items, less_than),
