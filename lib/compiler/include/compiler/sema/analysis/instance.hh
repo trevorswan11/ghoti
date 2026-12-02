@@ -116,6 +116,8 @@ struct instance {
     stdx::option<u32> self_capture{};
     // The local generic an instance's own name reads as, rather than the instance
     stdx::option<generic_fn&> self_generic{};
+    // The generic it is an instance of
+    stdx::option<const generic_fn&> from_generic{};
     // Packs captured only for their length, by slot, as `undefined` values of their types
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
     // A `test` block's body, which may call `@[testing]` functions
@@ -178,9 +180,11 @@ struct generic_fn {
     stdx::option<u32> self_capture{};
     // A local generic's binding, which its instances are reported by
     std::string_view local_name{};
-    // Its instances chained past the recursion limit, so no new one is made: each would only
-    // start another chain toward the same limit
+    // Its instances chained past the recursion limit, or made too many of one another, so no new
+    // one is made: each would only start another chain toward the same limit
     bool runaway{false};
+    // How many of its instances were made by one of its own instances
+    usize self_made{0};
 };
 
 // What a function declared inside a type sees of it

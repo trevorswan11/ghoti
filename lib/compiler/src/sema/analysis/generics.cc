@@ -42,6 +42,9 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
+// How many instances of itself a generic may make for each level of the recursion limit
+constexpr usize SELF_MADE_PER_DEPTH{16};
+
 // The name a generic's instances are written with, `Type.name` for a member of a type
 [[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
     if (!g.local_name.empty()) { return std::string{g.local_name}; }
@@ -411,6 +414,23 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
             .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
         });
         made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
+
+        // A recursion stepping several ways reaches every mix of its steps before any one chain
+        // is deep enough to stop it, so a generic may only make so many instances of itself
+        const bool self_made{fn_ && fn_->from_generic && &*fn_->from_generic == &g};
+        if (self_made && ++g.self_made > comp_.limits().recursion * SELF_MADE_PER_DEPTH &&
+            !comp_.speculating()) {
+            g.runaway           = true;
+            made.depth_reported = true;
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                                fmt::format("'{}' made more than {} instances of itself; give the "
+                                            "recursion an end that doesn't make a new instance, "
+                                            "or raise the limit with `@setEvalRecursionLimit`",
+                                            made.source_name,
+                                            comp_.limits().recursion * SELF_MADE_PER_DEPTH));
+        }
     }
 
     // Each instance making a new one, as `f(n)` calling `f(n + 1)`, would never end, and using one
@@ -479,6 +499,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
 
     fn.comptime_env = g.comptime_env;
     fn.env_frame    = g.env_frame;
+    fn.from_generic.emplace(g);
     if (g.self_capture) {
         fn.self_capture = g.self_capture;
         fn.self_generic.emplace(g);
