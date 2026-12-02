@@ -118,7 +118,8 @@ auto compilation::analyze_decl(const unit& u, decl_id decl, const source& use) -
 }
 
 auto compilation::analyze_member(nominal& n, decl_id decl, const source& use) -> result<operand> {
-    if (!n.in_call) { return analyze_decl(*n.owner, decl, use); }
+    // A type with captured values, as one written in a generic's body, reads them in its members
+    if (!n.in_call && n.symbol_prefix.empty()) { return analyze_decl(*n.owner, decl, use); }
     return resolve_decl(
         *n.owner,
         decl,
@@ -209,7 +210,7 @@ auto compilation::declared_type(const unit&                   u,
 
 auto compilation::analyze_members(const unit& u, sema::type& owner) -> void {
     const auto n{nominal_of(owner)};
-    if (!n || n->in_call) { return; }
+    if (!n || n->in_call || !n->symbol_prefix.empty()) { return; }
     if (owner.get_kind() == sema::type_kind::INTERFACE) {
         check_interface(*n);
         return;

@@ -287,18 +287,38 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
 
         // `.name` against a tagged union names one of its fields
         if (const auto ut{type.get_data().as_opt<sema::types::union_t>()}) {
-            if (!ut->is_untagged && !body.empty() &&
-                mod().tag_of(body.front()) != tag::implicit_access) {
+            ASSERT(!ut->is_untagged && !body.empty(),
+                   "only a tagged union is matched, by a variant pattern with its name");
+
+            // A qualified `U.none` names the variant through the union type itself
+            std::string name;
+            if (mod().tag_of(body.front()) == tag::implicit_access) {
+                name = mod().string(mod().data_of(body.front()).str);
+            } else if (const auto yielded{mod().tag_of(body.back()) == tag::yield
+                                              ? as_inst(mod().data_of(body.back()).un.operand)
+                                              : stdx::none};
+                       yielded && mod().tag_of(*yielded) == tag::field_val) {
+                auto       field{record(*yielded)};
+                const auto object_ref{*field.ref_field()};
+                const auto field_name{field.str_field()};
+                const auto scope{comptime_scope()};
+                const auto at{std::ranges::find(body, *yielded)};
+                DISCARD(TRY(
+                    analyze_body(body.first(static_cast<usize>(std::distance(body.begin(), at))))));
+                const auto object{comptime_value(TRY(resolve(object_ref, src)))};
+                if (object && pool.is_type(*object) &&
+                    sema::is_same_unqualified(pool.type_at(*object), type)) {
+                    name = field_name;
+                }
+            }
+            if (name.empty()) {
                 return comp_.report(
                     u_,
                     src,
                     sema::error::ILLEGAL_MATCH_PATTERN,
                     "Match arm may only name a variant of the union in this context");
             }
-            ASSERT(!ut->is_untagged && !body.empty(),
-                   "only a tagged union is matched, by a variant pattern with its name");
 
-            const auto name{mod().string(mod().data_of(body.front()).str)};
             const auto index{TRY(field_index(type, name, src))};
             auto&      payload{ut->type_at(index)};
             auto       out{make_node(pattern::node_kind::VARIANT, type)};
@@ -412,6 +432,18 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
                                       : TRY(known_pattern(lo_body, type, src))};
         const auto hi{hi_body.empty() ? stdx::option<ip::index>{}
                                       : TRY(known_pattern(hi_body, type, src))};
+
+        // An end is a number, which a type passed through for a type match never is
+        for (const auto end : {lo, hi}) {
+            if (end && pool.is_type(*end)) {
+                return comp_.report(
+                    u_,
+                    src,
+                    sema::error::ILLEGAL_MATCH_PATTERN,
+                    fmt::format("A range pattern's ends are values; found the type '{}'",
+                                comp_.ctx().type_display_name(pool.type_at(*end))));
+            }
+        }
 
         // An end only known at runtime is compared there
         if ((!lo_body.empty() && !lo) || (!hi_body.empty() && !hi)) {

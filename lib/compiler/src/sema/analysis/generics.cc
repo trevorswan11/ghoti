@@ -42,6 +42,9 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
+// How many instances of itself a generic may make for each level of the recursion limit
+constexpr usize SELF_MADE_PER_DEPTH{16};
+
 // The name a generic's instances are written with, `Type.name` for a member of a type
 [[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
     if (!g.local_name.empty()) { return std::string{g.local_name}; }
@@ -403,7 +406,7 @@ auto compilation::versioned_name(const generic_fn& g) -> std::string {
     return index == 0 ? g.name : fmt::format("{}_v{}", g.name, index + 1);
 }
 
-auto analyzer::note_made_at(instance& made, const source& src) -> result<void> {
+auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) -> result<void> {
     if (!made.made_at) {
         made.made_at.emplace(instance_use{
             .u   = &u_,
@@ -411,13 +414,29 @@ auto analyzer::note_made_at(instance& made, const source& src) -> result<void> {
             .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
         });
         made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
+
+        // Multi-way recursion explodes combinatorially before depth limits, so cap instances
+        const bool self_made{fn_ && fn_->from_generic && &*fn_->from_generic == &g};
+        if (self_made && ++g.self_made > comp_.limits().recursion * SELF_MADE_PER_DEPTH &&
+            !comp_.speculating()) {
+            g.runaway           = true;
+            made.depth_reported = true;
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                                fmt::format("'{}' made more than {} instances of itself; give the "
+                                            "recursion an end that doesn't make a new instance, "
+                                            "or raise the limit with `@setEvalRecursionLimit`",
+                                            made.source_name,
+                                            comp_.limits().recursion * SELF_MADE_PER_DEPTH));
+        }
     }
 
-    // Each instance making a new one, as `f(n)` calling `f(n + 1)`, would never end, and using one
-    // past the limit again would only go on deeper
+    // Unbounded instantiation (like `f(n)` calling `f(n + 1)`) never halts if reused at limit
     if (made.made_depth > comp_.limits().recursion) {
         if (made.depth_reported) { return stdx::err{stop::POISON}; }
         made.depth_reported = !comp_.speculating();
+        g.runaway |= made.depth_reported;
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
@@ -478,6 +497,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
 
     fn.comptime_env = g.comptime_env;
     fn.env_frame    = g.env_frame;
+    fn.from_generic.emplace(g);
     if (g.self_capture) {
         fn.self_capture = g.self_capture;
         fn.self_generic.emplace(g);
@@ -561,12 +581,24 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     analyzer sig{comp_, *g.owner};
     sig.enter(member_context{
         .captures = g.captures, .self_type = g.self_type, .scope = g.scope, .impl = g.impl});
+    // Bounds reading earlier params (e.g. `impl Fn(x: T)`) defer until prior params bind
+    std::vector<inst_id> pending;
+    const auto           prepare_pending{[&] {
+        std::erase_if(pending, [&](inst_id inst) {
+            const auto before{comp_.speculate()};
+            if (sig.prepare(inst)) { return true; }
+            comp_.abandon(before);
+            return false;
+        });
+    }};
     for (const auto inst : param_body) {
-        if (m.tag_of(inst) != tag::param) { TRY(sig.prepare(inst)); }
+        if (m.tag_of(inst) != tag::param) { pending.emplace_back(inst); }
     }
+    prepare_pending();
 
     generic_binding binding{.key = {.fn = &g, .args = {}}};
     for (usize i{0}; i < params.size(); ++i) {
+        prepare_pending();
         const auto    param{params[i]};
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
@@ -827,6 +859,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                                             : std::move(spelled));
     }
 
+    // With every parameter bound, what still can't be known is an error of its own
+    for (const auto inst : pending) { TRY(sig.prepare(inst)); }
+
     if (written_type(m, ret) == well_known::auto_type) {
         binding.infers_return = true;
         binding.return_type.emplace(builtin(sema::type_kind::AUTO));
@@ -1020,8 +1055,10 @@ auto analyzer::call_generic(generic_fn&              g,
         return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
     }
 
+    // A recursion that ran past the limit has reported it, and any new instance would go on
+    if (g.runaway && !comp_.has_instance(binding.key)) { return stdx::err{stop::POISON}; }
     auto& target{*TRY(comp_.instance_for(g, std::move(binding)))};
-    TRY(note_made_at(target, src));
+    TRY(note_made_at(g, target, src));
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined
     std::vector<operand> values;

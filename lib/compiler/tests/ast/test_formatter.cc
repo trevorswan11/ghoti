@@ -1967,4 +1967,10 @@ TEST_CASE("A comment after a one-line block's `}` stays after it as the block br
     round_trips("const f = fn(): i32 {\n    return 1; // stays\n};");
 }
 
+TEST_CASE("Positional `.name` entries in `.{ ... }` round-trip (#748)") {
+    round_trips("const xs: [2]C = .{ .red, .green };");
+    round_trips("const v = match (xs) {\n    .{ .none, _ } => 1,\n    _ => 0,\n};");
+    round_trips("const p: P = .{ .x = 1, .y = .red };");
+}
+
 } // namespace ghoti::tests

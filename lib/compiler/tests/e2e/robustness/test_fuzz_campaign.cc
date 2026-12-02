@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
@@ -774,6 +777,139 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
         const x = t();
         pub const main = fn(): i32 { return x; };
     )") == 1);
+}
+
+TEST_CASE("An impl Fn bound may name an earlier parameter's type (#746)") {
+    CHECK(helpers::compile_and_run(R"(
+        const pick = fn(comptime T: type, a: T, b: T, less: impl Fn(lhs: T, rhs: T): bool): T {
+            return if (less(a, b)) a else b;
+        };
+        pub const main = fn(): i32 { return pick(i32, 4, 9, fn(l: i32, r: i32): bool { return l < r; }); };
+    )") == 4);
+    CHECK(helpers::raised(R"(
+        const pick = fn(comptime T: type, a: T, less: impl Fn(x: T): bool): T { return a; };
+        pub const main = fn(): i32 { return pick(i32, 4, fn(l: u8): bool { return l < 9; }); };
+    )",
+                          sema::error::UNSATISFIED_BOUND));
+}
+
+TEST_CASE("A struct written in a generic's body is one type per captured value (#747)") {
+    CHECK(helpers::compile_and_run(R"(
+        const k = fn(comptime T: type): usize { return struct { const n = @sizeOf(T); }.n; };
+        pub const main = fn(): i32 { return @intCast(k(u32) * 10 + k(u8)); };
+    )") == 41);
+    CHECK(helpers::compile_and_run(R"(
+        const asc = fn(comptime T: type): fn(a: T, b: T): bool {
+            return struct { const inner = fn(a: T, b: T): bool { return a < b; }; }.inner;
+        };
+        pub const main = fn(): i32 { return if (asc(i32)(1, 2)) 7 else 0; };
+    )") == 7);
+    // Through a `const`, each instance still gets a type, and a static, of its own
+    CHECK(helpers::compile_and_run(R"(
+        const k = fn(comptime T: type, v: T): T {
+            const S = struct { let mut last: T = undefined; };
+            S.last = v;
+            return S.last;
+        };
+        pub const main = fn(): i32 { return @intCast(k(u8, 2)) + k(i32, 40); };
+    )") == 42);
+}
+
+TEST_CASE("A positional `.name` entry in `.{ ... }` is a value, not a field (#748)") {
+    CHECK(helpers::compile_and_run(R"(
+        const C = enum { red, green };
+        pub const main = fn(): i32 { const xs: [2]C = .{ .red, .green }; return if (xs[1] == .green) 5 else 0; };
+    )") == 5);
+    CHECK(helpers::compile_and_run(R"(
+        const O = union(enum) { none: void, some: i32 };
+        pub const main = fn(): i32 {
+            const xs: [2]O = .{ .none, .{ .some = 4 } };
+            return match (xs) { .{ .none, .some(|v|) } => v, .{ .none, _ } => 9, _ => 0 };
+        };
+    )") == 4);
+}
+
+TEST_CASE("A qualified variant with no payload is a pattern (#749)") {
+    CHECK(helpers::compile_and_run(R"(
+        const U = union(enum) { none: void, some: i32 };
+        pub const main = fn(): i32 {
+            const a: U = .none;
+            const b: U = .{ .some = 8 };
+            const f = fn(o: U): i32 { return match (o) { U.none => 3, U.some(|v|) => v }; };
+            return f(a) * 10 + f(b);
+        };
+    )") == 38);
+    CHECK(helpers::raised(R"(
+        const U = union(enum) { none: void, some: i32 };
+        const V = union(enum) { none: void };
+        pub const main = fn(): i32 { const o: U = .none; return match (o) { V.none => 3, _ => 1 }; };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+}
+
+TEST_CASE("@llvmIntrinsic rejects a type with no size (#739)") {
+    CHECK(helpers::raised(R"(
+        pub const f = fn(a: @Vector(2, f64)): u32 {
+            return @bitCast(@llvmIntrinsic("llvm.x86.sse2.movmsk.pd", u0, a));
+        };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::INVALID_LLVM_INTRINSIC));
+    CHECK(helpers::raised(R"(
+        pub const f = fn(): void {
+            const z: u0 = 0;
+            _ = @llvmIntrinsic("llvm.x86.sse2.movmsk.pd", i32, z);
+        };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::INVALID_LLVM_INTRINSIC));
+}
+
+TEST_CASE("A range pattern with a type for an end is reported (#740)") {
+    CHECK(helpers::raised(R"(
+        const f = fn(x: i8): i32 { return match (x) { ..u128 => 1, 0 => 2, 1.. => 3 }; };
+        pub const main = fn(): i32 { return f(0); };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+}
+
+TEST_CASE("A recursion past the instance limit stops making new instances (#741)") {
+    // Two different steps reach every combination of them before any chain hits the limit
+    const auto two{helpers::type_check_diags(R"(
+        const g = fn(comptime x: i64): i64 { return g(x - 128) + g(x - 7); };
+        pub const main = fn(): i32 { return @intCast(g(0)); };
+    )")};
+    REQUIRE_FALSE(two.codes.empty());
+    CHECK(std::ranges::all_of(two.codes, [](sema::error code) {
+        return code == sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED;
+    }));
+
+    // Three steps make millions of combinations, so the generic's own budget stops it
+    const auto three{helpers::type_check_diags(R"(
+        const g = fn(comptime x: i64): i64 { return g(x - 128) + g(x - 7) + g(x - 3); };
+        pub const main = fn(): i32 { return @intCast(g(0)); };
+    )")};
+    CHECK(three.message_contains("made more than 4096 instances of itself"));
+
+    // A recursion that ends stays well inside the budget
+    CHECK(helpers::compile_and_run(R"(
+        const fib = fn(comptime n: i64): i64 {
+            if comptime (n < 2) return n;
+            return fib(n - 1) + fib(n - 2);
+        };
+        pub const main = fn(): i32 { return @intCast(fib(20) % 200); };
+    )") == 6'765 % 200);
+}
+
+TEST_CASE("A slice field of a compile-time `let mut` reads its len (#742)") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { buf: []u8, i: usize };
+        const n = blk: {
+            let mut s: S = .{ .buf = "abc", .i = 0 };
+            break :blk s.buf.len;
+        };
+        pub const main = fn(): i32 { return @intCast(n); };
+    )") == 3);
 }
 
 TEST_CASE("A pack in a generic's signature is read by length and element type (#734)") {
