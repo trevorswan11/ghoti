@@ -32,6 +32,34 @@ test digit_to_char {
     @expect(digit_to_char(35, .lower) == 'z');
 }
 
+/// The value of `c` as a digit in `base`, which must be in [2, 36].
+/// Digits past 9 are letters in either case. The inverse of `digit_to_char`
+pub const char_to_digit = fn(c: u8, base: u8): std.Option(u8) {
+    @assert(base >= 2 and base <= 36, "char_to_digit base must be in [2, 36]");
+    let value: u8 = match (c) {
+        '0'..='9' => c - '0',
+        'a'..='z' => c - 'a' + 10,
+        'A'..='Z' => c - 'A' + 10,
+        _ => return .empty,
+    };
+    if (value >= base) return .empty;
+    return .of(value);
+};
+
+test char_to_digit {
+    @expect(char_to_digit('0', 10).eq(0u8));
+    @expect(char_to_digit('9', 10).eq(9u8));
+    @expect(char_to_digit('a', 16).eq(10u8));
+    @expect(char_to_digit('F', 16).eq(15u8));
+    @expect(char_to_digit('z', 36).eq(35u8));
+    @expect(char_to_digit('Z', 36).eq(35u8));
+    @expect(char_to_digit('2', 2) == .none);
+    @expect(char_to_digit('a', 10) == .none);
+    @expect(char_to_digit('_', 36) == .none);
+    @expect(char_to_digit('-', 10) == .none);
+    @expect(char_to_digit(' ', 10) == .none);
+}
+
 /// Formats an integer in an explicit radix and case.
 /// Only the padding, sign, and alt fields of `spec` are used, `spec.kind` is ignored
 pub const format_radix = fn(

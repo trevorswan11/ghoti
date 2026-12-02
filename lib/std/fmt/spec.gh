@@ -224,13 +224,13 @@ test is_digit "at compile time" {
     @expect(da == false);
 }
 
-/// Parses a decimal integer from a slice of ASCII digit bytes at compile time.
+/// Parses a width, precision, or argument index that `is_digit` has already scanned,
+/// rejecting one too large for `usize`
 pub const parse_usize = fn(comptime digits: []u8): usize {
-    comptime let mut n: usize = 0;
-    unroll for (digits) |c| {
-        n = n * 10 + @intCast(usize, c - '0');
-    }
-    return n;
+    return match comptime (std.fmt.parse_int(usize, digits, 10)) {
+        .ok => |n| n,
+        .err => @compileError("bad spec: number does not fit in usize"),
+    };
 };
 
 test parse_usize "at compile time" {
@@ -240,6 +240,8 @@ test parse_usize "at compile time" {
     @expect(n42 == 42);
     const n1234 = parse_usize("1234");
     @expect(n1234 == 1234);
+    const n32 = parse_usize("4294967295");
+    @expect(n32 == std.math.max_int(u32));
 }
 
 pub const next_placeholder = fn(comptime fmt: []u8, comptime from: usize): usize {
