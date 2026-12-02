@@ -1646,6 +1646,21 @@ auto llvm_lowering::lower_function(const gir::function& fn) -> llvm::Function* {
         }
     }
 
+    // A whole aggregate loaded for nothing, as a value only sliced is, does nothing. x86's
+    // unoptimized instruction selection splits it into a value per element, which overflows past
+    // 65535 of them
+    std::vector<llvm::LoadInst*> dead_loads;
+    for (auto& bb : *llvm_fn) {
+        for (auto& inst : bb) {
+            if (auto* load{llvm::dyn_cast<llvm::LoadInst>(&inst)};
+                load && load->use_empty() && !load->isVolatile() &&
+                load->getType()->isAggregateType()) {
+                dead_loads.emplace_back(load);
+            }
+        }
+    }
+    for (auto* load : dead_loads) { load->eraseFromParent(); }
+
     return llvm_fn;
 }
 

@@ -93,6 +93,29 @@ TEST_CASE("An asm operand of a type with no size is rejected (#722)") {
         R"(let mut r: u8 = 0; asm { template: "", outputs: ("={al}" = r), options: (volatile) };)"));
 }
 
+TEST_CASE("A COFF asm branch to a numeric address is rejected (#727)") {
+    const auto first{
+        [](std::string_view body, std::string_view triple) -> stdx::option<sema::error> {
+            const auto src{fmt::format("pub const f = fn(): void {{ {} }};", body)};
+            auto [codes, _]{helpers::resolve_diags_for_target(src, triple)};
+            if (codes.empty()) { return stdx::none; }
+            return codes[0];
+        }};
+    constexpr std::string_view windows{"x86_64-pc-windows-msvc"};
+
+    CHECK(first(R"(asm { template: "jmp 0x10", options: (volatile) };)", windows) ==
+          sema::error::ILLEGAL_INLINE_ASM);
+    CHECK(first(R"(asm { template: "nop\ncall 16", options: (volatile) };)", windows) ==
+          sema::error::ILLEGAL_INLINE_ASM);
+
+    // Local labels, register targets and other formats are fine
+    CHECK_FALSE(
+        first(R"(asm { template: "1:\njb 1b\nja 2f\n2:", options: (volatile) };)", windows));
+    CHECK_FALSE(first(R"(asm { template: "jmp *%rax", options: (volatile) };)", windows));
+    CHECK_FALSE(
+        first(R"(asm { template: "jmp 0x10", options: (volatile) };)", "x86_64-unknown-linux-gnu"));
+}
+
 TEST_CASE("Operand constraints must be single well-formed constraints of their direction") {
     CHECK(resolve_asm_error(
               R"(asm { template: "syscall", inputs: ("r11{rdx}" = n), options: (volatile) };)") ==

@@ -1959,4 +1959,12 @@ TEST_CASE("An integer literal in an impl head keeps apart from the dot with a sp
     round_trips("impl 0 .X for 1 .Y {}");
 }
 
+TEST_CASE("A comment after a one-line block's `}` stays after it as the block breaks (#725)") {
+    CHECK(helpers::format_source("const f = fn(): i32 { return 1; }; /// t\n") ==
+          "const f = fn(): i32 {\n    return 1;\n}; /// t\n");
+    CHECK(helpers::format_source("const f = fn(): i32 { return 1; }; // c\n") ==
+          "const f = fn(): i32 {\n    return 1;\n}; // c\n");
+    round_trips("const f = fn(): i32 {\n    return 1; // stays\n};");
+}
+
 } // namespace ghoti::tests

@@ -103,6 +103,14 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
     DISCARD(m.set_sema_type_if(*name, type_of(value)));
 }
 
+auto analyzer::note_resolved_member(const source& src, const operand& member) -> void {
+    if (!comp_.indexing()) { return; }
+    auto&      m{*u_.source};
+    const auto name{named_identifier(m, src, true)};
+    // `.name` hovered first as the literal it's written as, so its member's type replaces that
+    if (name) { m.set_sema_type(*name, type_of(member)); }
+}
+
 auto analyzer::note_member(const source&                       src,
                            mod::module_t&                      owner,
                            ast::node_id                        name,

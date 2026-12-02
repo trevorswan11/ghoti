@@ -776,6 +776,27 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
     )") == 1);
 }
 
+TEST_CASE("An interface method may not share another member's name (#726)") {
+    // The method returning its own name's associated type used to recurse without end
+    CHECK(helpers::raised(R"(
+        const Get = interface { Out: type; const Out = fn(): Out; };
+        const S = struct { x: u32 };
+        impl Get for S {}
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::IDENTIFIER_REDECLARATION));
+    CHECK(helpers::raised(R"(
+        const Get = interface { const f = fn(): i32; const f = fn(): i32; };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::IDENTIFIER_REDECLARATION));
+    CHECK(helpers::raised(R"(
+        const Get = interface { const N: i32; const N = fn(): i32; };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::IDENTIFIER_REDECLARATION));
+}
+
 TEST_CASE("A closure returning comptime_int that captures runtime values is reported (#720)") {
     CHECK(helpers::raised(R"(
         pub const main = fn(): i32 {

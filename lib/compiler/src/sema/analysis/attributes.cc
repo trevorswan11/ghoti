@@ -450,7 +450,7 @@ auto analyzer::check_testing_use(std::string_view name, bool called, const sourc
 
 auto analyzer::check_testing_ref(inst_id inst, bool called) -> result<void> {
     const auto found{testing_refs_.find(inst)};
-    if (found == testing_refs_.end()) { return {}; }
+    if (found == testing_refs_.end() || naming_test_subject_) { return {}; }
     return check_testing_use(found->second, called, src_of(inst));
 }
 

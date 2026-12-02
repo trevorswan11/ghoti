@@ -1457,6 +1457,7 @@ class analyzer {
     // The LSP index (index.cc): a name's type, and the declaration a member access reaches
     auto note_type(inst_id inst, const operand& value) -> void;
     auto note_type_at(const source& src, const operand& value) -> void;
+    auto note_resolved_member(const source& src, const operand& member) -> void;
     auto note_member(const source&                       src,
                      mod::module_t&                      owner,
                      ast::node_id                        name,
@@ -2023,6 +2024,8 @@ class analyzer {
     // References to `@[testing]` functions by name, and the callee a call is resolving
     ankerl::unordered_dense::map<inst_id, std::string> testing_refs_;
     stdx::option<inst_id>                              resolving_callee_;
+    // Analyzing the subject a test names, which may be a `@[testing]` function
+    bool naming_test_subject_{false};
     // What a module-level `const` yields, which may alias a `@[testing]` function
     stdx::option<inst_id>        aliased_;
     stdx::option<nominal&>       scope_;

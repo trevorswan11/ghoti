@@ -3,6 +3,7 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
@@ -369,7 +370,27 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
         std::vector<inst_id> attrs{};
     };
     std::vector<method_record> methods;
+    // A method shares the names its associated items and the other methods take
+    std::vector<std::pair<std::string_view, source_location>> named;
+    for (const auto& assoc : node.assoc_types) {
+        named.emplace_back(name_of(assoc.name), location_of(assoc.name));
+    }
+    for (const auto& assoc : node.assoc_consts) {
+        named.emplace_back(name_of(assoc.name), location_of(assoc.name));
+    }
     for (const auto& method : node.methods) {
+        const auto name{name_of(method.name)};
+        if (const auto taken{std::ranges::find(named, name, &decltype(named)::value_type::first)};
+            taken != named.end()) {
+            report_redeclared(location_of(method.name),
+                              sema::error::IDENTIFIER_REDECLARATION,
+                              fmt::format("Redeclaration of symbol '{}'", name),
+                              name,
+                              taken->second);
+            continue;
+        }
+        named.emplace_back(name, location_of(method.name));
+
         method_record record{
             .name = name_of(method.name),
             .bits = method.is_public() ? flags::PUBLIC : 0U,
