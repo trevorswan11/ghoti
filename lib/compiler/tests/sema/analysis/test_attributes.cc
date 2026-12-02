@@ -90,6 +90,17 @@ TEST_CASE("A `@[testing]` function is called directly, by a test or another one"
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
+TEST_CASE("A test may name a `@[testing]` function as its subject (#729)") {
+    constexpr std::string_view HELPER{"@[testing] const helper = fn(): i32 { return 1; };\n"};
+    const auto                 errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(test helper { @expect(helper() == 1); })").empty());
+    CHECK(errors(R"(test helper "named" { @expect(helper() == 1); })").empty());
+    // Only the name is exempt: its body still can't take the function as a value
+    CHECK(errors(R"(test helper { let f = helper; @expect(f() == 1); })") ==
+          std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
 TEST_CASE("A `const` naming a `@[testing]` function aliases it, keeping its restriction") {
     constexpr std::string_view HELPER{R"(
         @[testing] const helper = fn(): void { @expect(true); };

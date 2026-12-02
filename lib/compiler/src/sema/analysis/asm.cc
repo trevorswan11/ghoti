@@ -8,6 +8,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <llvm/IR/InlineAsm.h>
+#include <llvm/TargetParser/Triple.h>
 #include <stdx/enum.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -39,6 +40,35 @@ namespace {
 
 // The written node a source names, its own location when it isn't a node
 [[nodiscard]] auto node_source(ast::node_id id) -> source { return source{id}; }
+
+// Whether `operand` is a numeric address, not a local label like `1b` or `2f`
+[[nodiscard]] auto is_numeric_address(std::string_view operand) -> bool {
+    const auto digit{[](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; }};
+    if (operand.empty() || !digit(operand.front())) { return false; }
+    if (operand.starts_with("0x") || operand.starts_with("0X")) { return true; }
+    const auto end{std::ranges::find_if_not(operand, digit)};
+    return end == operand.end() || std::string_view{" \t#"}.contains(*end);
+}
+
+// The first x86 statement that branches straight to a numeric address, as `jmp 0x10` does
+[[nodiscard]] auto absolute_branch(std::string_view tmpl) -> stdx::option<std::string_view> {
+    while (!tmpl.empty()) {
+        const auto cut{tmpl.find_first_of("\n;")};
+        auto       stmt{tmpl.substr(0, cut)};
+        tmpl.remove_prefix(cut == std::string_view::npos ? tmpl.size() : cut + 1);
+
+        const auto blank{std::string_view{" \t\r"}};
+        stmt.remove_prefix(std::min(stmt.find_first_not_of(blank), stmt.size()));
+        const auto mnemonic{stmt.substr(0, stmt.find_first_of(blank))};
+        auto       operand{stmt.substr(mnemonic.size())};
+        operand.remove_prefix(std::min(operand.find_first_not_of(blank), operand.size()));
+
+        const bool branch{mnemonic.starts_with('j') || mnemonic.starts_with("call") ||
+                          mnemonic.starts_with("loop")};
+        if (branch && is_numeric_address(operand)) { return stmt; }
+    }
+    return stdx::none;
+}
 
 } // namespace
 
@@ -150,6 +180,18 @@ auto analyzer::check_asm_form(const source& src) -> result<void> {
                                     "given (outputs are numbered first, then inputs)",
                                     index,
                                     operands));
+        }
+    }
+
+    // A COFF object can't relocate a branch against a bare address, which LLVM asserts on
+    const auto triple{codegen::resolve_target_triple(comp_.ctx().target_opts.triple_str)};
+    if (triple.isOSBinFormatCOFF() && triple.isX86()) {
+        if (const auto stmt{absolute_branch(tmpl)}) {
+            return fail(src,
+                        fmt::format("asm branch '{}' targets a numeric address, which a COFF "
+                                    "object can't relocate; branch to a label or through a "
+                                    "register",
+                                    *stmt));
         }
     }
 

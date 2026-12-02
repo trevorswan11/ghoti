@@ -179,6 +179,12 @@ pub const main = fn(): i32 {
     return if (Color.red == Color.red) 0 else 1;
 };
 pub const make = fn(): i32 { const s = Stat{ .dev = 1, .mode = 2 }; return s.dev; };
+pub const Pt = struct {
+    x: i32,
+    /// Builds a Pt.
+    pub const of = fn(a: i32, b: i32): Pt { return .{ .x = a + b }; };
+};
+pub const build = fn(): i32 { const t: Pt = .of(1, 2); return t.x; };
 )"};
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -229,6 +235,42 @@ pub const make = fn(): i32 { const s = Stat{ .dev = 1, .mode = 2 }; return s.dev
     CHECK(hover_at(5, 6, 5).contains("device id"));
     // A local of a declared struct type hovers as the type's name (#704)
     CHECK(hover_at(6, 12, 35) == "Stat");
+    // A local set by `.of(...)` hovers as its own type, and `.of` as the member it calls (#730)
+    CHECK(hover_at(7, 18, 36) == "Pt");
+    const auto member{hover_at(8, 18, 45)};
+    CHECK(member.contains("Builds a Pt."));
+    CHECK(member.contains("fn(a: i32, b: i32)"));
+
+    // `.of(...)`'s argument count is reported on the call, not the whole statement
+    constexpr std::string_view bad_uri{"file:///test_e2e_implicit_call.gh"};
+    lsp::write_message(proc.stdin_stream(),
+                       {
+                           {"jsonrpc", "2.0"},
+                           {"method", "textDocument/didOpen"},
+                           {"params",
+                            {{"textDocument",
+                              {{"uri", bad_uri},
+                               {"languageId", "ghoti"},
+                               {"version", 1},
+                               {"text",
+                                "const Pt = struct {\n    x: i32,\n    pub const of = fn(a: i32, "
+                                "b: i32): Pt { return .{ .x = a + b }; };\n};\npub const main = "
+                                "fn(): i32 { const t: Pt = .of(1); return t.x; };\n"}}}}},
+                       });
+    // The server normalizes the URI, giving it a drive on Windows, so it's matched by file name
+    nlohmann::json published;
+    while (true) {
+        published = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+        if (published.value("method", "") == "textDocument/publishDiagnostics" &&
+            published.at("params").at("uri").get<std::string>().ends_with(
+                "/test_e2e_implicit_call.gh")) {
+            break;
+        }
+    }
+    const auto& diags{published.at("params").at("diagnostics")};
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].at("range").at("start") == nlohmann::json{{"line", 4}, {"character", 43}});
+    CHECK(diags[0].at("range").at("end") == nlohmann::json{{"line", 4}, {"character", 46}});
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 9}, {"method", "shutdown"}});

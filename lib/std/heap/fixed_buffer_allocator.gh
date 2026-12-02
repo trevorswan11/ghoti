@@ -173,7 +173,7 @@ test FixedBufferAllocator "unaligned buffers are aligned by address" {
     // Start one byte in, so index 0 is misaligned for u64.
     let mut fba = FixedBufferAllocator.new(bytes[1uz..]);
     let a = fba.allocator();
-    let p = a.create(u64)!;
+    let p = a.create(u64)?;
     @expect(Alignment.of(u64).check(@intFromPtr(p)));
     @expect(@intFromPtr(p) == @intFromPtr(bytes.ptr) + 8uz, "skips to the next aligned address");
     @expect(fba.end_index == 15uz);
@@ -185,7 +185,7 @@ test FixedBufferAllocator "running out fails cleanly" {
     let mut fba = FixedBufferAllocator.new(bytes);
     let a = fba.allocator();
 
-    let x = a.create(u64)!;
+    let x = a.create(u64)?;
     *x = 0xEEEEEEEEEEEEEEEEu64;
     @expect(a.create(u64) == .err);
     @expect(a.alloc(u8, 1uz) == .err);
@@ -198,10 +198,10 @@ test FixedBufferAllocator "reset reuses the buffer" {
     let mut fba = FixedBufferAllocator.new(bytes);
     let a = fba.allocator();
 
-    let x = a.create(u64)!;
+    let x = a.create(u64)?;
     *x = 0xEEEEEEEEEEEEEEEEu64;
     fba.reset();
-    let y = a.create(u64)!;
+    let y = a.create(u64)?;
     *y = 0xFFFFFFFFFFFFFFFFu64;
     @expect(x == y, "the same memory is handed out again");
     @expect(*x == 0xFFFFFFFFFFFFFFFFu64);
@@ -212,8 +212,8 @@ test FixedBufferAllocator "realloc grows the last allocation in place" {
     let mut fba = FixedBufferAllocator.new(@sliceFromPtr(@ptrCast(^mut u8, ^mut bytes), 5uz));
     let a = fba.allocator();
 
-    let first = a.alloc(u8, 2uz)!;
-    let grown = a.realloc(first, 5uz)!;
+    let first = a.alloc(u8, 2uz)?;
+    let grown = a.realloc(first, 5uz)?;
     @expect(grown.ptr == first.ptr and grown.len == 5uz);
     match (a.realloc(grown, 6uz)) {
         .ok => @expect(false, "the buffer only holds 5 bytes"),
@@ -226,11 +226,11 @@ test FixedBufferAllocator "realloc moves an earlier allocation" {
     let mut fba = FixedBufferAllocator.new(@sliceFromPtr(@ptrCast(^mut u8, ^mut words), 20uz));
     let a = fba.allocator();
 
-    let first = a.alloc(u16, 2uz)!;
+    let first = a.alloc(u16, 2uz)?;
     first[0] = 1u16;
     first[1] = 2u16;
-    let second = a.alloc(u16, 2uz)!;
-    let moved = a.realloc(first, 4uz)!;
+    let second = a.alloc(u16, 2uz)?;
+    let moved = a.realloc(first, 4uz)?;
     @expect(moved.ptr != first.ptr and moved.ptr != second.ptr);
     @expect(moved[0] == 1u16 and moved[1] == 2u16, "contents are copied");
 }
@@ -240,8 +240,8 @@ test FixedBufferAllocator "only the last allocation is reclaimed" {
     let mut fba = FixedBufferAllocator.new(storage[0uz..]);
     let a = fba.allocator();
 
-    let first = a.alloc(u8, 4uz)!;
-    let second = a.alloc(u8, 4uz)!;
+    let first = a.alloc(u8, 4uz)?;
+    let second = a.alloc(u8, 4uz)?;
     @expect(fba.is_last_allocation(second) and !fba.is_last_allocation(first));
 
     a.free(first);
@@ -278,8 +278,8 @@ test FixedBufferAllocator "as a backing allocator" {
         .new(fba.allocator());
     let a = failing.allocator();
 
-    let x = a.alloc(u32, 4uz)!;
-    let y = a.alloc(u32, 4uz)!;
+    let x = a.alloc(u32, 4uz)?;
+    let y = a.alloc(u32, 4uz)?;
     @expect(a.alloc(u32, 1uz) == .err, "the wrapper fails the third allocation");
     a.free(y);
     a.free(x);

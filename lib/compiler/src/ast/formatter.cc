@@ -2256,7 +2256,9 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
         region_end = stdx::none;
 
         auto stmt_doc{format(stmt)};
-        auto trailing{consume_trailing_comment(stmt_end.line)};
+        // A comment on the closing brace's line follows the brace, as a `///` there must
+        auto trailing{stmt_end.line < block_end.line ? consume_trailing_comment(stmt_end.line)
+                                                     : doc_manager_.nil()};
         if (trailing != doc_manager_.nil()) {
             stmt_doc = doc_manager_.concat({stmt_doc, trailing});
         }

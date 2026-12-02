@@ -335,6 +335,16 @@ auto analyzer::analyze_test(gsl::span<const inst_id> body) -> result<void> {
     gir_fn_->set_attributes(*fn_->attributes);
     const auto saved{comp_.limits()};
     const auto restore{gsl::finally([&] { comp_.limits() = saved; })};
+
+    // The subject a test names is only written, so even a `@[testing]` function may be one
+    if (!body.empty() && mod().tag_of(body.front()) == tag::type_of) {
+        const auto outer{std::exchange(naming_test_subject_, true)};
+        const auto named{analyze_body(body.first(1))};
+        naming_test_subject_ = outer;
+        if (!named && named.error() != stop::POISON) { return stdx::err{named.error()}; }
+        body = body.subspan(1);
+    }
+
     const auto out{analyze_body(body)};
     if (terminated()) { return {}; }
 

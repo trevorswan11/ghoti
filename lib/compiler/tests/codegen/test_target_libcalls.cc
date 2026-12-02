@@ -179,4 +179,23 @@ TEST_CASE("A library can leave its panic_handler out") {
     CHECK_FALSE(dropped.contains("GetStdHandle"));
 }
 
+TEST_CASE("A 64 KiB array viewed as a slice builds at O0 on x86-64 (#728)") {
+    constexpr std::string_view source{R"(
+        export const f = fn(): u8 {
+            let mut buf: [65536uz]mut u8 = undefined;
+            let s: []mut u8 = buf;
+            s[0] = 1;
+            return s[0];
+        };
+    )"};
+    const auto                 triple{GENERATE(std::string_view{"x86_64-unknown-linux-gnu"},
+                                               std::string_view{"x86_64-pc-windows-msvc"})};
+    CAPTURE(triple);
+
+    // The array is only sliced, so nothing loads all of it
+    const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
+    CHECK_FALSE(ir.contains("load [65536 x i8]"));
+    CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O0, true).empty());
+}
+
 } // namespace ghoti::tests

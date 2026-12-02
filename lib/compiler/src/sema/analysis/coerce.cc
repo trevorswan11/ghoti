@@ -33,7 +33,6 @@
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
-#include "support/float_math.hh"
 #include "support/int128.hh"
 #include "support/string_utils.hh"
 
@@ -119,13 +118,18 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return stdx::none;
         }
 
-        auto       rec{record(call ? call->inst : unwrapped->call)};
+        // The call is reported where it's written, not at the store that typed it
+        const auto call_inst{call ? call->inst : unwrapped->call};
+        auto       rec{record(call_inst)};
         const auto literal{as_inst(*rec.ref_field())};
         rec.skip_ref();
-        const auto args{rec.refs_field()};
-        const auto name{mod().string(mod().data_of(*literal).str)};
-        const auto member{TRY(member_of(target, name, src))};
-        auto       result{TRY(call_operand(member, args, src, src))};
+        const auto  args{rec.refs_field()};
+        const auto  name{mod().string(mod().data_of(*literal).str)};
+        const auto& call_src{src_of(call_inst)};
+        const auto& name_src{src_of(*literal)};
+        const auto  member{TRY(member_of(target, name, name_src))};
+        note_resolved_member(name_src, member);
+        auto result{TRY(call_operand(member, args, call_src, name_src))};
         // The unwrap reads its operand through the call's instruction, which now has a value
         if (unwrapped) {
             values_.insert_or_assign(unwrapped->call, result);
