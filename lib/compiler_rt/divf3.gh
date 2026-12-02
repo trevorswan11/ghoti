@@ -49,7 +49,7 @@ const neg_inf_rep_f32: u32 = @bitCast(-math.inf(f32));
     return false;
 };
 
-test "__divsf3" {
+test __divsf3 {
     @expect(test__divsf3(1.0, 3.0, 0x3EAAAAAB));
     @expect(test__divsf3(2.3509887e-38, 2.0, 0x00800000));
     @expect(test__divsf3(1.0, 0x1.fffffep-1, 0x3f800001));
@@ -109,7 +109,7 @@ const neg_inf_rep_f64: u64 = @bitCast(-math.inf(f64));
     return false;
 };
 
-test "__divdf3" {
+test __divdf3 {
     @expect(test__divdf3(1.0, 3.0, 0x3fd5555555555555));
     @expect(test__divdf3(4.450147717014403e-308, 2.0, 0x0010000000000000));
     @expect(test__divdf3(1.0, 0x1.fffffffffffffp-1, 0x3ff0000000000001));
@@ -168,7 +168,7 @@ const __divtf3 = fn(a: f128, b: f128) callconv(.c): f128 {
     return false;
 };
 
-test "__divtf3" {
+test __divtf3 {
     @expect(test__divtf3(math.nan(f128), 0x1.23456789abcdefp+5, 0x7fff800000000000, 0));
     @expect(test__divtf3(0x1.23456789abcdefp+5, math.nan(f128), 0x7fff800000000000, 0));
     @expect(test__divtf3(math.inf(f128), 0x1.23456789abcdefp+5, 0x7fff000000000000, 0));
@@ -249,7 +249,7 @@ const __divxf3 = fn(a: compiler_rt.f80, b: compiler_rt.f80) callconv(.c): compil
     return is_nan_f80(expected) and is_nan_f80(rep);
 };
 
-test "__divxf3" {
+test __divxf3 {
     const nan_rep: u80 = @bitCast(math.nan(f80));
     const inf_rep: u80 = @bitCast(math.inf(f80));
 

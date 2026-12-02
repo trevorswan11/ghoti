@@ -87,7 +87,7 @@ pub const sqrt_f16 = fn(x: f16): f16 {
     return y;
 };
 
-test "sqrt_f16" {
+test sqrt_f16 {
     import "cases/sqrt/sqrth.gh" as sqrth_cases;
     for (sqrth_cases.cases) |case| {
         @expect(sqrt_f16(case.x) == case.expected);
@@ -157,7 +157,7 @@ pub const sqrt_f32 = fn(x: f32): f32 {
     return y + t;
 };
 
-test "sqrt_f32" {
+test sqrt_f32 {
     import "cases/sqrt/sqrtf.gh" as sqrtf_cases;
     for (sqrtf_cases.cases) |case| {
         @expect(sqrt_f32(case.x) == case.expected);
@@ -261,7 +261,7 @@ pub const sqrt_f64 = fn(x: f64): f64 {
     return y;
 };
 
-test "sqrt_f64" {
+test sqrt_f64 {
     import "cases/sqrt/sqrt.gh" as sqrt_cases;
     for (sqrt_cases.cases) |case| {
         @expect(sqrt_f64(case.x) == case.expected);
@@ -375,7 +375,7 @@ pub const sqrt_f80 = fn(x: f80): f80 {
     return y;
 };
 
-test "__sqrtx" {
+test __sqrtx {
     import "cases/sqrt/sqrtx.gh" as sqrtx_cases;
     for (sqrtx_cases.cases) |case| {
         @expect(sqrt_f80(case.x) == case.expected);
@@ -477,7 +477,7 @@ pub const sqrt_f128 = fn(x: f128): f128 {
     return y;
 };
 
-test "sqrt_f128" {
+test sqrt_f128 {
     import "cases/sqrt/sqrtq.gh" as sqrtq_cases;
     for (sqrtq_cases.cases) |case| {
         @expect(sqrt_f128(case.x) == case.expected);

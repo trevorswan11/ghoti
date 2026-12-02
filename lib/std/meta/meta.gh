@@ -24,19 +24,19 @@ pub const Elem = fn(comptime T: type): type {
     return info.array.child;
 };
 
-test "Elem of slices and arrays" {
+test Elem "of slices and arrays" {
     @expect(Elem([]u8) == u8);
     @expect(Elem([]mut i32) == i32);
     @expect(Elem([4uz]u64) == u64);
 }
 
-test "Return type of global functions" {
+test return_type "of global functions" {
     @expect(return_type(@TypeOf(return_type)) == type);
     @expect(return_type(@TypeOf(std.panic_handler)) == noreturn);
     @expect(return_type(@TypeOf(std.assert_handler)) == void);
 }
 
-test "Return type of local functions" {
+test return_type "of local functions" {
     let func = fn(): bool {
         return true;
     };
@@ -52,14 +52,14 @@ test "Return type of local functions" {
     @expect(return_type(@TypeOf(closure)) == f32);
 }
 
-test "Return type of function types" {
+test return_type "of function types" {
     @expect(return_type(fn(x: i32): u8) == u8);
     @expect(return_type(extern fn(x: i32): i64) == i64);
     @expect(return_type(^fn(): []u8) == []u8);
     @expect(return_type(&fn(): void) == void);
 }
 
-test "Return type through erased values and pointers" {
+test return_type "through erased values and pointers" {
     const twice = fn(x: i32): i32 {
         return x * 2;
     };
@@ -69,7 +69,7 @@ test "Return type through erased values and pointers" {
     @expect(return_type(@TypeOf(^twice)) == i32);
 }
 
-test "Return type of methods and aggregate results" {
+test return_type "of methods and aggregate results" {
     const Point = struct {
         x: i32,
         y: i32,
@@ -93,7 +93,7 @@ test "Return type of methods and aggregate results" {
     @expect(return_type(@TypeOf(parse)) == std.Result(u32, bool));
 }
 
-test "Return type names a dependent return type" {
+test return_type "names a dependent return type" {
     const apply = fn(f: auto): return_type(@TypeOf(f)) {
         return f();
     };
@@ -107,7 +107,7 @@ test "Return type names a dependent return type" {
     @expect(got == 7);
 }
 
-test "Return type folds at compile time" {
+test return_type "folds at compile time" {
     comptime {
         @expect(return_type(fn(): bool) == bool);
     }

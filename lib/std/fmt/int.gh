@@ -10,7 +10,7 @@ pub const digits2 = fn(value: u8): [2]u8 {
     return *lookup[value * 2..][0..2];
 };
 
-test "digits2" {
+test digits2 {
     let d = digits2(42);
     @expect(d[0] == '4' and d[1] == '2');
     @expect(digits2(7)[0] == '0');
@@ -24,7 +24,7 @@ pub const digit_to_char = fn(digit: u8, case: std.fmt.Case): u8 {
     };
 };
 
-test "digit_to_char" {
+test digit_to_char {
     @expect(digit_to_char(1, .lower) == '1');
     @expect(digit_to_char(10, .lower) == 'a');
     @expect(digit_to_char(10, .upper) == 'A');
@@ -179,7 +179,7 @@ const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Erro
     }
 };
 
-test "format_radix base 10" {
+test format_radix "base 10" {
     check_radix(12345u16, 10, .lower, "12345");
     check_radix(42u16, 10, .lower, "42");
     check_radix(-42i32, 10, .lower, "-42");
@@ -189,20 +189,20 @@ test "format_radix base 10" {
     check_radix(18446744073709551615u64, 10, .lower, "18446744073709551615");
 }
 
-test "format_radix pointer-sized integers" {
+test format_radix "pointer-sized integers" {
     check_radix(12345uz, 10, .lower, "12345");
     check_radix(0uz, 10, .lower, "0");
     check_radix(@as(isize, -42), 10, .lower, "-42");
     check_fmt(255uz, .{ .alt = true, .kind = .of(.x) }, "0xff");
 }
 
-test "format_radix other bases" {
+test format_radix "other bases" {
     check_radix(5u16, 2, .lower, "101");
     check_radix(255u32, 16, .upper, "FF");
     check_radix(-255i64, 16, .lower, "-ff");
 }
 
-test "format width, fill, and align" {
+test format "width, fill, and align" {
     check_fmt(42u16, .{ .width = .of(5) }, "   42");
     check_fmt(42i32, .{ .width = .of(5) }, "   42");
     check_fmt(42i32, .{ .width = .of(5), .align = .of(.left) }, "42   ");
@@ -216,7 +216,7 @@ test "format width, fill, and align" {
     );
 }
 
-test "format sign and zero padding" {
+test format "sign and zero padding" {
     check_fmt(-3i32, .{ .width = .of(8), .zero = true }, "-0000003");
     check_fmt(-3i32, .{ .width = .of(8), .zero = true, .align = .of(.left) }, "-0000003");
     check_fmt(5u8, .{ .plus = true }, "+5");
@@ -224,7 +224,7 @@ test "format sign and zero padding" {
     check_fmt(-128i8, .{ .width = .of(6), .zero = true }, "-00128");
 }
 
-test "format kinds and alt prefixes" {
+test format "kinds and alt prefixes" {
     check_fmt(255u32, .{ .kind = .of(.x) }, "ff");
     check_fmt(255u32, .{ .kind = .of(.X) }, "FF");
     check_fmt(5u32, .{ .kind = .of(.b) }, "101");
@@ -245,7 +245,7 @@ test "format kinds and alt prefixes" {
     check_fmt(5i32, .{ .precision = .of(3) }, "5");
 }
 
-test "format char kind" {
+test format "char kind" {
     check_fmt(65u8, .{ .kind = .of(.c) }, "A");
     check_fmt(65i32, .{ .kind = .of(.c), .width = .of(3), .align = .of(.right) }, "  A");
     check_fmt(65u8, .{ .kind = .of(.c), .width = .of(3) }, "A  ");
@@ -253,7 +253,7 @@ test "format char kind" {
     check_fmt_err(-1i32, .{ .kind = .of(.c) }, .bad_arg);
 }
 
-test "format rejects non-integer kinds" {
+test format "rejects non-integer kinds" {
     check_fmt_err(1u32, .{ .kind = .of(.s) }, .bad_spec);
     check_fmt_err(1u32, .{ .kind = .of(.f) }, .bad_spec);
     check_fmt_err(1u32, .{ .kind = .of(.p) }, .bad_spec);

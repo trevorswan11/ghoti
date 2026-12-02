@@ -85,7 +85,7 @@ pub const frexp = fn(x: auto): Frexp(@TypeOf(x)) {
     return result;
 };
 
-test "frexp" {
+test frexp {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
         const max_exponent = math.float_exponent_max(T) + 1;
         const min_exponent = math.float_exponent_min(T) + 1;

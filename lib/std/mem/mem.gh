@@ -87,19 +87,19 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
     };
 };
 
-test "Alignment.from_byte_units" {
+test Alignment.from_byte_units {
     @expect(Alignment.from_byte_units(0b1) == .@"1");
     @expect(Alignment.from_byte_units(0b1000) == .@"8");
     @expect(Alignment.from_byte_units(0b100000) == .@"32");
 }
 
-test "Alignment.to_byte_units" {
+test Alignment.to_byte_units {
     @expect(Alignment.to_byte_units(.@"1") == 0b1);
     @expect(Alignment.to_byte_units(.@"8") == 0b1000);
     @expect(Alignment.to_byte_units(.@"32") == 0b100000);
 }
 
-test "Alignment.of" {
+test Alignment.of {
     @expect(Alignment.of(i32) == .@"4");
     @expect(Alignment.of(i64) == .@"8");
 
@@ -114,12 +114,12 @@ test "Alignment.of" {
     }) == .@"8");
 }
 
-test "Alignment.from_byte_units_optional" {
+test Alignment.from_byte_units_optional {
     @expect(Alignment.from_byte_units_optional(.of(16uz)).eq(Alignment.@"16"));
     @expect(Alignment.from_byte_units_optional(.empty) == .none);
 }
 
-test "Alignment.order, compare, max, min" {
+test Alignment "order, compare, max, min" {
     const a1: Alignment = .@"1";
     const a8: Alignment = .@"8";
     @expect(a1.order(a8) == .lt);
@@ -148,7 +148,7 @@ const ref_forward = fn(address: usize, bytes: usize): usize {
     return ((address + bytes - 1uz) / bytes) * bytes;
 };
 
-test "Alignment.forward, backward, check against division" {
+test Alignment "forward, backward, check against division" {
     for (0uz..13uz) |log2| {
         let a = Alignment.from_byte_units(1uz << log2);
         let bytes = a.to_byte_units();
@@ -165,7 +165,7 @@ test "Alignment.forward, backward, check against division" {
     }
 }
 
-test "Alignment.forward, backward, check at the top of the address space" {
+test Alignment "forward, backward, check at the top of the address space" {
     const top = std.math.max_int(usize);
     const a: Alignment = .@"64";
     @expect(a.backward(top) == top - 63uz);
@@ -239,7 +239,7 @@ pub const is_aligned_log2 = fn(address: usize, log2_alignment: u8): bool {
     return @as(usize, @ctz(address)) >= @as(usize, log2_alignment);
 };
 
-test "is_valid_align" {
+test is_valid_align {
     @expect(!is_valid_align(0uz));
     @expect(is_valid_align(1uz));
     @expect(is_valid_align(2uz));
@@ -252,7 +252,7 @@ test "is_valid_align" {
     @expect(!is_valid_align_generic(u8, 255u8));
 }
 
-test "align_forward and align_backward" {
+test align_forward "and align_backward" {
     @expect(align_forward(usize, 0uz, 8uz) == 0uz);
     @expect(align_forward(usize, 1uz, 8uz) == 8uz);
     @expect(align_forward(usize, 8uz, 8uz) == 8uz);
@@ -270,7 +270,7 @@ test "align_forward and align_backward" {
     @expect(align_forward_log2(9uz, 0u8) == 9uz);
 }
 
-test "free functions agree with Alignment methods" {
+test Alignment "methods agree with the free functions" {
     for (0uz..13uz) |log2| {
         let a = Alignment.from_byte_units(1uz << log2);
         let bytes = a.to_byte_units();
@@ -304,7 +304,7 @@ pub const eql = fn(comptime T: type, a: []T, b: []T): bool {
     return true;
 };
 
-test "eql over bytes" {
+test eql "over bytes" {
     @expect(eql(u8, "abcd", "abcd"));
     @expect(!eql(u8, "abcdef", "abZdef"));
     @expect(!eql(u8, "abcdefg", "abcdef"));
@@ -316,7 +316,7 @@ pub const starts_with = fn(comptime T: type, haystack: []T, needle: []T): bool {
     return if (needle.len > haystack.len) false else eql(T, haystack[0..needle.len], needle);
 };
 
-test "starts_with" {
+test starts_with {
     @expect(starts_with(u8, "Bob", "Bo"));
     @expect(!starts_with(u8, "haystack", "aystack"));
     @expect(!starts_with(u8, "Needle in haystack", "haystack"));
@@ -342,7 +342,7 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): 
 
 const native_endian: builtin.Endian = if comptime (@cfgValue(endian == .little)) .little else .big;
 
-test "read_int" {
+test read_int {
     @expect(read_int(u0, "", .little) == 0);
     @expect(read_int(u8, "\x12", .big) == 0x12);
     @expect(read_int(u16, "\x12\x34", .big) == 0x1234);
@@ -409,7 +409,7 @@ pub const read_packed_int = fn(
     return @bitCast(T, val);
 };
 
-test "read_packed_int" {
+test read_packed_int {
     // 0b1010_0110_1100_0011 little-endian, read at assorted offsets
     const le = "\xc3\xa6";
     @expect(read_packed_int(u3, le, 0, .little) == 0b011);

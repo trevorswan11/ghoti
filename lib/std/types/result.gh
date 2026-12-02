@@ -79,7 +79,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
     };
 };
 
-test "Result constructors build each variant" {
+test Result "constructors build each variant" {
     let a: Result(i32, bool) = .of(1);
     @expect(match (a) {
         .ok => |v| v == 1,
@@ -98,7 +98,7 @@ test "Result constructors build each variant" {
     @expect(d == .err);
 }
 
-test "Result.eq on T" {
+test Result "eq on T" {
     let mut r: Result(i32, bool) = .of(1);
     @expect(r.eq(1));
     @expect(!r.eq(2));
@@ -106,7 +106,7 @@ test "Result.eq on T" {
     @expect(!r.eq(1));
 }
 
-test "Result.eq on Result(T, E)" {
+test Result "eq on Result(T, E)" {
     {
         let r1: Result(i32, bool) = .of(1);
         let r2: Result(i32, bool) = .of(1);
@@ -146,7 +146,7 @@ test "Result.eq on Result(T, E)" {
     }
 }
 
-test "Result.eq on an untyped literal" {
+test Result "eq on an untyped literal" {
     let r: Result(usize, bool) = .of(3);
     @expect(r.eq(3));
     @expect(!r.eq(-3));
@@ -158,7 +158,7 @@ test "Result.eq on an untyped literal" {
     @expect(failed.eq(true));
 }
 
-test "Result.eq prefers an exact E over a numeric T" {
+test Result "eq prefers an exact E over a numeric T" {
     let r: Result(usize, i32) = .fail(3);
     @expect(r.eq(3i32)); // an `i32` compares against the error
     let ok: Result(usize, i32) = .of(3);
@@ -169,7 +169,7 @@ test "Result.eq prefers an exact E over a numeric T" {
     @expect(!r.eq(3));
 }
 
-test "Result.map transforms ok variant" {
+test Result "map transforms ok variant" {
     let a: Result(i32, bool) = .{ .ok = 1 };
     let mapped = a.map(fn(val: i32): []u8 {
         return "Hello, World!";
@@ -181,7 +181,7 @@ test "Result.map transforms ok variant" {
     });
 }
 
-test "Result.map_err transforms error variant" {
+test Result "map_err transforms error variant" {
     let a: Result(void, i32) = .{ .err = 1 };
     let mapped = a.map_err(fn(val: i32): bool {
         return false;
@@ -203,7 +203,7 @@ test "Result.map_err transforms error variant" {
     });
 }
 
-test "Result.map takes a capturing closure" {
+test Result "map takes a capturing closure" {
     let offset: i64 = 40;
     let a: Result(i32, bool) = .of(2);
     let mapped = a.map(fn(val: i32): i64 {

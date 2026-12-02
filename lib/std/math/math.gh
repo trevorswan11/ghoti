@@ -139,7 +139,7 @@ pub const shl = fn(comptime T: type, a: T, shift_amt: auto): T {
     return a >> (info.bits - 1);
 };
 
-test "shl" {
+test shl {
     @expect(shl(u32, 1, 0) == 1);
     @expect(shl(u32, 1, 4) == 16);
     @expect(shl(u32, 16, -2) == 4);
@@ -167,7 +167,7 @@ pub const is_power_of_two = fn(int: auto): bool {
     return (int & (int - 1)) == 0;
 };
 
-test "is_power_of_two" {
+test is_power_of_two {
     @expect(is_power_of_two(1u8));
     @expect(is_power_of_two(2));
     @expect(!is_power_of_two(3i16));
@@ -202,7 +202,7 @@ pub const int_cast = fn(comptime T: type, x: auto): std.Option(T) {
     return .of(@intCast(T, x));
 };
 
-test "int_cast" {
+test int_cast {
     @expect(int_cast(u8, 300) == .none);
     @expect(int_cast(u8, 300u32) == .none);
     @expect(int_cast(i8, -200) == .none);
@@ -231,7 +231,7 @@ pub const max = fn(a: auto, b: auto, c...): auto {
     return largest;
 };
 
-test "max" {
+test max {
     @expect(max(1, 2) == 2);
     @expect(max(-4, -123) == -4);
     @expect(max(-4, -123, 45) == 45);
@@ -252,7 +252,7 @@ pub const min = fn(a: auto, b: auto, c...): auto {
     return smallest;
 };
 
-test "min" {
+test min {
     @expect(min(1, 2) == 1);
     @expect(min(-4, -123) == -123);
     @expect(min(-4, -123, 45) == -123);
@@ -283,7 +283,7 @@ pub const order = fn(a: auto, b: auto): Order {
     unreachable;
 };
 
-test "order" {
+test order {
     @expect(order(0, 0) == .eq);
     @expect(order(1, 0) == .gt);
     @expect(order(-1, 0) == .lt);
@@ -336,7 +336,7 @@ pub const compare = fn(a: auto, op: CompareOperator, b: auto): bool {
     };
 };
 
-test "compare" {
+test compare {
     @expect(compare(1, .lt, 2));
     @expect(!compare(2, .lt, 2));
     @expect(compare(2, .lte, 2));
@@ -347,7 +347,7 @@ test "compare" {
     @expect(!compare(7, .neq, 7));
 }
 
-test "CompareOperator.reverse" {
+test CompareOperator.reverse {
     const ops = [6uz]CompareOperator{ .lt, .lte, .eq, .gte, .gt, .neq };
     for (ops) |op| {
         @expect(op.reverse().reverse() == op);
@@ -402,7 +402,7 @@ pub const IntFittingRange = fn(comptime from: comptime_int, comptime to: comptim
     });
 };
 
-test "IntFittingRange" {
+test IntFittingRange {
     @expect(IntFittingRange(0, 0) == u0);
     @expect(IntFittingRange(0, 1) == u1);
     @expect(IntFittingRange(0, 2) == u2);
@@ -474,7 +474,7 @@ pub const ceil_power_of_two_promote = fn(
     @expect(ceil_power_of_two_promote(u4, 9) == 16u5);
 };
 
-test "ceil_power_of_two_promote" {
+test ceil_power_of_two_promote {
     test_ceil_power_of_two_promote();
     comptime test_ceil_power_of_two_promote();
 }
@@ -508,7 +508,7 @@ pub const ceil_power_of_two = fn(comptime T: type, value: T): std.Option(T) {
     @expect(ceil_power_of_two(u4, 9) == .none);
 };
 
-test "ceil_power_of_two" {
+test ceil_power_of_two {
     test_ceil_power_of_two();
     comptime test_ceil_power_of_two();
 }

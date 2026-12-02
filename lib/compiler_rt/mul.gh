@@ -34,7 +34,7 @@ const __mulsi3 = fn(a: i32, b: i32) callconv(.c): i32 {
     return mul_shift_add(i32, a, b);
 };
 
-test "__mulsi3" {
+test __mulsi3 {
     import "cases/mul/mulsi3.gh" as mulsi3_cases;
     for (mulsi3_cases.cases) |case| {
         @expect(__mulsi3(case.a, case.b) == case.result);
@@ -52,7 +52,7 @@ const __muldi3 = fn(a: i64, b: i64) callconv(.c): i64 {
     };
 }
 
-test "__muldi3" {
+test __muldi3 {
     import "cases/mul/muldi3.gh" as muldi3_cases;
     for (muldi3_cases.cases) |case| {
         @expect(__muldi3(case.a, case.b) == case.expected);
@@ -65,7 +65,7 @@ const __multi3 = fn(a: i128, b: i128) callconv(.c): i128 {
     return mul_x(i128, a, b);
 };
 
-test "__multi3" {
+test __multi3 {
     import "cases/mul/multi3.gh" as multi3_cases;
     for (multi3_cases.cases) |case| {
         @expect(__multi3(case.a, case.b) == case.expected);
@@ -188,21 +188,21 @@ const __muloti4 = fn(a: i128, b: i128, overflow: ^mut c_int) callconv(.c): i128 
     @expect(case.expected_overflow != 0 or fast == case.expected);
 };
 
-test "__mulosi4" {
+test __mulosi4 {
     import "cases/mul/mulosi4.gh" as mulosi4_cases;
     for (mulosi4_cases.cases) |case| {
         test_mulo(i32, __mulosi4, case);
     }
 }
 
-test "__mulodi4" {
+test __mulodi4 {
     import "cases/mul/mulodi4.gh" as mulodi4_cases;
     for (mulodi4_cases.cases) |case| {
         test_mulo(i64, __mulodi4, case);
     }
 }
 
-test "__muloti4" {
+test __muloti4 {
     import "cases/mul/muloti4.gh" as muloti4_cases;
     for (muloti4_cases.cases) |case| {
         test_mulo(i128, __muloti4, case);

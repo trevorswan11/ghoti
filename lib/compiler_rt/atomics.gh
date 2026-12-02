@@ -642,7 +642,7 @@ const __atomic_fetch_umin_16 = fn(ptr: ^mut u128, val: u128, model: i32) callcon
     return fetch_op_n(u128, .umin, ptr, val, model);
 };
 
-test "generic __atomic_load/__atomic_store copy an odd-sized object" {
+test __atomic_load "and __atomic_store copy an odd-sized object" {
     let mut obj: [13]mut u8 = undefined;
     let mut src: [13]mut u8 = undefined;
     let mut dst: [13]mut u8 = undefined;
@@ -659,7 +659,7 @@ test "generic __atomic_load/__atomic_store copy an odd-sized object" {
     }
 }
 
-test "generic __atomic_exchange returns the old bytes and stores the new ones" {
+test __atomic_exchange "returns the old bytes and stores the new ones" {
     let mut obj: [13]mut u8 = undefined;
     let mut val: [13]mut u8 = undefined;
     let mut old: [13]mut u8 = undefined;
@@ -675,7 +675,7 @@ test "generic __atomic_exchange returns the old bytes and stores the new ones" {
     }
 }
 
-test "generic __atomic_compare_exchange swaps on a match and reports the value on a mismatch" {
+test __atomic_compare_exchange "swaps on a match and reports the value on a mismatch" {
     let mut obj: [13]mut u8 = undefined;
     let mut expected: [13]mut u8 = undefined;
     let mut desired: [13]mut u8 = undefined;
@@ -700,7 +700,7 @@ test "generic __atomic_compare_exchange swaps on a match and reports the value o
     }
 }
 
-test "sized loads and stores round-trip every width" {
+test atomic_store_n "sized loads and stores round-trip every width" {
     let mut a: u8 = 0;
     let mut b: u16 = 0;
     let mut c: u32 = 0;
@@ -718,7 +718,7 @@ test "sized loads and stores round-trip every width" {
     @expect(__atomic_load_16(^mut e, 5) == 0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210);
 }
 
-test "sized exchanges return the old value" {
+test __atomic_exchange_4 "sized exchanges return the old value" {
     let mut a: u8 = 1;
     let mut e: u128 = 1;
     @expect(__atomic_exchange_1(^mut a, 2, 5) == 1);
@@ -727,7 +727,7 @@ test "sized exchanges return the old value" {
     @expect(e == 2);
 }
 
-test "sized compare-exchanges swap on a match and report the value on a mismatch" {
+test __atomic_compare_exchange_4 "sized compare-exchanges swap on a match and report the value on a mismatch" {
     let mut x: u32 = 5;
     let mut expected: u32 = 5;
     @expect(__atomic_compare_exchange_4(^mut x, ^mut expected, 9, 5, 5) == 1);
@@ -787,7 +787,7 @@ test "sized compare-exchanges swap on a match and report the value on a mismatch
     @expect(x == 3);
 };
 
-test "fetch ops at every width" {
+test apply_op "fetch ops at every width" {
     check_fetch_ops(u8, false);
     check_fetch_ops(u16, false);
     check_fetch_ops(u32, false);
@@ -795,7 +795,7 @@ test "fetch ops at every width" {
     check_fetch_ops(u128, false);
 }
 
-test "exported fetch wrappers forward their op" {
+test __atomic_fetch_add_4 "exported fetch wrappers forward their op" {
     let mut x: u16 = 0x8000;
     @expect(__atomic_fetch_umax_2(^mut x, 1, 5) == 0x8000);
     @expect(x == 0x8000);
@@ -803,12 +803,12 @@ test "exported fetch wrappers forward their op" {
     @expect(x == 1);
 }
 
-test "wide_update emulates narrow fetch ops with a CAS on the containing word" {
+test wide_update "emulates narrow fetch ops with a CAS on the containing word" {
     check_fetch_ops(u8, true);
     check_fetch_ops(u16, true);
 }
 
-test "wide_update leaves the rest of the word untouched at every offset" {
+test wide_update "leaves the rest of the word untouched at every offset" {
     let mut words: [2]mut u32 = undefined;
     let bytes = @ptrCast(^mut u8, words.ptr);
     for (0..4) |off| {

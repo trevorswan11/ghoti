@@ -72,7 +72,7 @@ const has_steps = chunk_size > step_size;
     return dst;
 };
 
-test "memcpy copies every byte, aligned or not" {
+test memcpy "copies every byte, aligned or not" {
     let mut src: [208]mut u8 = undefined;
     for (0..208) |k| {
         src[k] = @truncate(u8, k * 7 + 3);
@@ -102,7 +102,7 @@ test "memcpy copies every byte, aligned or not" {
     return dst;
 };
 
-test "memmove handles overlap in both directions" {
+test memmove "handles overlap in both directions" {
     // Overlaps closer and farther apart than a vector chunk
     for (0..2) |dir| {
         for (0..3) |gap| {
@@ -159,7 +159,7 @@ test "memmove handles overlap in both directions" {
     return dst;
 };
 
-test "memset fills with the low byte of its argument" {
+test memset "fills with the low byte of its argument" {
     for (0..8) |off| {
         for (0..150) |len| {
             let mut buf: [160]mut u8 = undefined;
@@ -221,7 +221,7 @@ test "memset fills with the low byte of its argument" {
     return 0;
 };
 
-test "memcmp orders by the first differing byte; bcmp only says whether they differ" {
+test memcmp "orders by the first differing byte; bcmp only says whether they differ" {
     let mut a: [17]mut u8 = undefined;
     for (0..17) |k| {
         a[k] = @truncate(u8, k + 1);
@@ -241,7 +241,7 @@ test "memcmp orders by the first differing byte; bcmp only says whether they dif
     @expect(bcmp(a.ptr + 1, b.ptr + 1, 12) == 0);
 }
 
-test "memcmp and bcmp find a difference anywhere in a long range" {
+test memcmp "and bcmp find a difference anywhere in a long range" {
     let mut a: [160]mut u8 = undefined;
     let mut b: [160]mut u8 = undefined;
     for (0..160) |k| {

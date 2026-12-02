@@ -132,7 +132,7 @@ const pack_divmod = fn(comptime T: type, quotient: auto, remainder: @TypeOf(quot
     return .{ low, high };
 };
 
-test "aeabi divmod packs the quotient and remainder" {
+test pack_divmod "aeabi divmod packs the quotient and remainder" {
     let a = unpack_divmod(i32, aeabi_idivmod(-7, 2));
     @expect(a[0] == -3 and a[1] == -1);
     let b = unpack_divmod(i32, aeabi_idivmod(std.math.min_int(i32), -1));
@@ -174,7 +174,7 @@ const __udivmodti4 = fn(a: u128, b: u128, maybe_rem: ^mut u128) callconv(.c): u1
     @expect(expected_r == r);
 };
 
-test "__udivmodti4" {
+test __udivmodti4 {
     import "cases/divmod/udivmodti4.gh" as udivmodti4_cases;
     for (udivmodti4_cases.cases) |case| {
         test__udivmodti4(case[0], case[1], case[2], case[3]);
@@ -194,7 +194,7 @@ const __udivmodsi4 = fn(a: u32, b: u32, rem: ^mut u32) callconv(.c): u32 {
     @expect(r == expected_r);
 };
 
-test "__udivmodsi4" {
+test __udivmodsi4 {
     import "cases/divmod/udivmodsi4.gh" as udivmodsi4_cases;
     for (udivmodsi4_cases.cases) |case| {
         test__udivmodsi4(case[0], case[1], case[2], case[3]);
@@ -212,7 +212,7 @@ const __udivmoddi4 = fn(a: u64, b: u64, maybe_rem: ^mut u64) callconv(.c): u64 {
     @expect(expected_r == r);
 };
 
-test "__udivmoddi4" {
+test __udivmoddi4 {
     import "cases/divmod/udivmoddi4.gh" as udivmoddi4_cases;
     for (udivmoddi4_cases.cases) |case| {
         test__udivmoddi4(case[0], case[1], case[2], case[3]);
@@ -232,7 +232,7 @@ const __divmodti4 = fn(a: i128, b: i128, rem: ^mut i128) callconv(.c): i128 {
     @expect(r == expected_r);
 };
 
-test "__divmodti4" {
+test __divmodti4 {
     const cases = [_][4]i128{
         [_]i128{ 0, 1, 0, 0 },
         [_]i128{ 0, -1, 0, 0 },
@@ -276,7 +276,7 @@ const __divmodsi4 = fn(a: i32, b: i32, rem: ^mut i32) callconv(.c): i32 {
     @expect(r == expected_r);
 };
 
-test "__divmodsi4" {
+test __divmodsi4 {
     const cases = [_][4]i32{
         [_]i32{ 0, 1, 0, 0 },
         [_]i32{ 0, -1, 0, 0 },
@@ -310,7 +310,7 @@ const __divmoddi4 = fn(a: i64, b: i64, rem: ^mut i64) callconv(.c): i64 {
     @expect(r == expected_r);
 };
 
-test "__divmoddi4" {
+test __divmoddi4 {
     const cases = [_][4]i64{
         [_]i64{ 0, 1, 0, 0 },
         [_]i64{ 0, -1, 0, 0 },
@@ -340,7 +340,7 @@ const __divti3 = fn(a: i128, b: i128) callconv(.c): i128 {
     @expect(x == expected);
 };
 
-test "divti3" {
+test __divti3 {
     test__divti3(0, 1, 0);
     test__divti3(0, -1, 0);
     test__divti3(2, 1, 2);
@@ -363,7 +363,7 @@ const __divsi3 = fn(n: i32, d: i32) callconv(.c): i32 {
     @expect(q == expected);
 };
 
-test "__divsi3" {
+test __divsi3 {
     const cases = [_][3]i32{
         [_]i32{ 0, 1, 0 },
         [_]i32{ 0, -1, 0 },
@@ -391,7 +391,7 @@ const __divdi3 = fn(n: i64, d: i64) callconv(.c): i64 {
     @expect(q == expected);
 };
 
-test "__divdi3" {
+test __divdi3 {
     const cases = [_][3]i64{
         [_]i64{ 0, 1, 0 },
         [_]i64{ 0, -1, 0 },
@@ -423,7 +423,7 @@ const __udivsi3 = fn(n: u32, d: u32) callconv(.c): u32 {
     @expect(q == expected);
 };
 
-test "__udivsi3" {
+test __udivsi3 {
     import "cases/divmod/udivsi3.gh" as udivsi3_cases;
     for (udivsi3_cases.cases) |case| {
         test__udivsi3(case[0], case[1], case[2]);
@@ -455,7 +455,7 @@ const __modti3 = fn(a: i128, b: i128) callconv(.c): i128 {
     @expect(x == expected);
 };
 
-test "__modti3" {
+test __modti3 {
     test__modti3(0, 1, 0);
     test__modti3(0, -1, 0);
     test__modti3(5, 3, 2);
@@ -494,7 +494,7 @@ const __modsi3 = fn(n: i32, d: i32) callconv(.c): i32 {
     @expect(r == expected_r);
 };
 
-test "__modsi3" {
+test __modsi3 {
     const cases = [_][3]i32{
         [_]i32{ 0, 1, 0 },
         [_]i32{ 0, -1, 0 },
@@ -527,7 +527,7 @@ const __moddi3 = fn(a: i64, b: i64) callconv(.c): i64 {
     @expect(r == expected_r);
 };
 
-test "__moddi3" {
+test __moddi3 {
     const cases = [_][3]i64{
         [_]i64{ 0, 1, 0 },
         [_]i64{ 0, -1, 0 },
@@ -563,7 +563,7 @@ const __umodsi3 = fn(n: u32, d: u32) callconv(.c): u32 {
     @expect(r == expected_r);
 };
 
-test "__umodsi3" {
+test __umodsi3 {
     import "cases/divmod/umodsi3.gh" as umodsi3_cases;
     for (umodsi3_cases.cases) |case| {
         test__umodsi3(case[0], case[1], case[2]);
@@ -581,7 +581,7 @@ const __umoddi3 = fn(a: u64, b: u64) callconv(.c): u64 {
     @expect(r == expected_r);
 };
 
-test "__umoddi3" {
+test __umoddi3 {
     const cases = [_][3]u64{
         [_]u64{ 0, 1, 0 },
         [_]u64{ 2, 1, 0 },
