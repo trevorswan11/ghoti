@@ -111,6 +111,12 @@ auto compilation::instance_display_name(const instance& call) -> std::string {
             continue;
         }
 
+        // An enum value reads as the variant it's written as, not its integer
+        if (const auto variant{variant_name(*binding.value)}) {
+            args.emplace_back(fmt::format(".{}", *variant));
+            continue;
+        }
+
         args.emplace_back(gir::const_value::from_interned(constants(), *binding.value).mangle());
     }
 
@@ -673,9 +679,14 @@ auto analyzer::enum_constant(sema::type& enum_type, std::string_view name, const
 }
 
 auto analyzer::variant_name(ip::index value) -> stdx::option<std::string_view> {
-    const auto& v{comp_.constants().value_at(value)};
+    return comp_.variant_name(value);
+}
+
+auto compilation::variant_name(ip::index value) -> stdx::option<std::string_view> {
+    if (constants().is_type(value)) { return stdx::none; }
+    const auto& v{constants().value_at(value)};
     const auto  number{int_of(v)};
-    const auto  n{v.type ? comp_.nominal_of(*v.type) : stdx::none};
+    const auto  n{v.type ? nominal_of(*v.type) : stdx::none};
     if (!n || !number || v.type->get_kind() != sema::type_kind::ENUM) { return stdx::none; }
     const auto at{std::ranges::find(n->enum_values, *number)};
     if (at == n->enum_values.end()) { return stdx::none; }
@@ -732,8 +743,11 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                 }
                 warn_deprecated_decl(*n->owner, decl, src);
                 note_member_decl(src, *n->owner, decl);
-                return comp_.analyze_member(
-                    *n, decl, here ? src : source{*owner_mod.decl_at(decl).node});
+                const auto member{TRY(comp_.analyze_member(
+                    *n, decl, here ? src : source{*owner_mod.decl_at(decl).node}))};
+                // A method hovers as its signature, which its declaration alone doesn't give
+                if (member.is<function_ref>()) { note_resolved_member(src, member); }
+                return member;
             }
         }
     }

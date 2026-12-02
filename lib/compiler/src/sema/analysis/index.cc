@@ -86,7 +86,13 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
         return;
     }
 
-    // Nothing hovers over a generic, or a value still waiting for its type
+    // Nothing hovers over a generic, or a value still waiting for its type, like an untyped
+    // `let mut` before the store that types it
+    if (const auto slot{value.as_opt<place>()}; slot && !slot->address.type) { return; }
+    if (const auto slot{value.as_opt<comptime_place>()};
+        slot && slot->path.empty() && !comp_.alloc_at(*slot).type) {
+        return;
+    }
     if (value.is<generic_ref>() || value.is<anon_init>() || value.is<cast_ref>() ||
         value.is<implicit_call>() || value.is<implicit_unwrap>() || value.is<slice_literal>() ||
         value.is<pack_ref>()) {

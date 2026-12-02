@@ -351,6 +351,8 @@ auto analyzer::comptime_range_copy(const operand&   dest,
 
 auto analyzer::filled_value(sema::type& type, u8 byte, const source& src) -> result<ip::index> {
     auto& pool{comp_.constants()};
+    // A type that failed has reported why, and has no parts to fill
+    TRY(layout_ready(type, src));
 
     // An aggregate's parts each hold the byte through their own width
     const auto fill_all{[&](auto&& types) -> result<ip::index> {
@@ -1436,6 +1438,13 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
 
         if (!known) { return stdx::err{known.error()}; }
         TRY(store_comptime(*comptime_slot, *known, src));
+        // The store that types an untyped `comptime let mut` is where its name's type is known
+        const auto lhs_inst{as_inst(d.bin.lhs)};
+        const auto lhs_tag{lhs_inst ? mod().tag_of(*lhs_inst) : tag::load};
+        if (comp_.indexing() && comptime_slot->path.empty() &&
+            (lhs_tag == tag::alloc_mut || lhs_tag == tag::alloc_comptime)) {
+            note_type(*lhs_inst, *comptime_slot);
+        }
         return void_value();
     }
 
@@ -1511,6 +1520,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         destination.address = gir::value{builder_.emit_alloca(type), type};
         destination.pointee = &type;
         values_.insert_or_assign(*as_inst(d.bin.lhs), operand{destination});
+        if (comp_.indexing()) { note_type(*as_inst(d.bin.lhs), operand{destination}); }
     }
 
     const auto stored{

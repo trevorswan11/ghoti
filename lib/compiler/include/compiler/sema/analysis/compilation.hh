@@ -435,6 +435,8 @@ class compilation {
     [[nodiscard]] auto merged_enum(const merge_key& key) -> stdx::option<sema::type&>;
     auto               remember_merge(const merge_key& key, sema::type& merged) -> void;
     [[nodiscard]] auto nominal_of(const sema::type& t) -> stdx::option<nominal&>;
+    // The variant an interned enum value names, none for any other value
+    [[nodiscard]] auto variant_name(ip::index value) -> stdx::option<std::string_view>;
     // A nominal's number, unique across modules, for its mangled name
     [[nodiscard]] static auto nominal_number(const sema::type& t) -> usize;
     // A copy of `name` that lives as long as the context
