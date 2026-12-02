@@ -21,6 +21,10 @@ const Range = struct {
     a: usize,
     b: usize,
     limit: usize,
+    /// Whether the partition that produced this range was balanced
+    balanced: bool = true,
+    /// Whether the partition that produced this range moved no items
+    partitioned: bool = true,
 };
 
 /// `pdq` over the index range `[a, b)` of `context`
@@ -33,15 +37,13 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
     let max_limit =
         (1uz << @intCast(std.math.Log2Int(usize), @bitSizeOf(usize) - 1 - @clz(b - a))) + 1;
 
-    // The smaller side is pushed and the larger one looped on, so the stack depth is at most log2(n)
+    // The larger side is pushed and the smaller one looped on. Each push at least halves the range
+    // still being worked on, so the stack depth is at most log2(n)
     let mut stack: [@bitSizeOf(usize)]mut Range = undefined;
     let mut range: Range = .{ .a = a, .b = b, .limit = max_limit };
     let mut top: usize = 0;
 
     loop {
-        let mut was_balanced = true;
-        let mut was_partitioned = true;
-
         loop {
             let len = range.b - range.a;
 
@@ -57,7 +59,7 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
             }
 
             // After an imbalanced partition, shuffle some items to try for a better pivot
-            if (!was_balanced) {
+            if (!range.balanced) {
                 break_patterns(range.a, range.b, context);
                 range.limit -= 1;
             }
@@ -74,7 +76,7 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
             }
 
             // The range looks sorted, so try finishing it with a few shifts
-            if (was_balanced and was_partitioned and hint == .increasing) {
+            if (range.balanced and range.partitioned and hint == .increasing) {
                 if (partial_insertion_sort(range.a, range.b, context)) break;
             }
 
@@ -87,22 +89,27 @@ pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): 
 
             let part = partition(range.a, range.b, pivot, context);
             let mid = part.mid;
-            was_partitioned = part.already_partitioned;
 
             let left_len = mid - range.a;
-            let right_len = range.b - mid;
-            let balanced_threshold = len / 8;
-            if (left_len < right_len) {
-                was_balanced = left_len >= balanced_threshold;
-                stack[top] = .{ .a = range.a, .b = mid, .limit = range.limit };
-                top += 1;
-                range.a = mid + 1;
-            } else {
-                was_balanced = right_len >= balanced_threshold;
-                stack[top] = .{ .a = mid + 1, .b = range.b, .limit = range.limit };
-                top += 1;
-                range.b = mid;
-            }
+            let right_len = range.b - (mid + 1);
+            let left_is_smaller = left_len < right_len;
+            let smaller_len = if (left_is_smaller) left_len else right_len;
+            let was_balanced = smaller_len >= len / 8;
+
+            // Defer the larger side
+            stack[top] = .{
+                .a = if (left_is_smaller) mid + 1 else range.a,
+                .b = if (left_is_smaller) range.b else mid,
+                .limit = range.limit,
+                .balanced = was_balanced,
+                .partitioned = part.already_partitioned,
+            };
+            top += 1;
+
+            // Sort the smaller side now. It's either balanced or small enough not to matter
+            if (left_is_smaller) range.b = mid else range.a = mid + 1;
+            range.balanced = true;
+            range.partitioned = part.already_partitioned;
         }
 
         if (top == 0) break;

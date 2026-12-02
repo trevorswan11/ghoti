@@ -341,6 +341,21 @@ test "sort with a capturing closure" {
     @expect(std.mem.eql(i32, items, [_]i32{ 0, 2, -3, 5, -8 }));
 }
 
+test "sorts stay in bounds with an inconsistent comparator" {
+    // Claims every item is less than every other. The order is meaningless, but sorting must finish
+    let always = fn(lhs: i32, rhs: i32): bool {
+        _ = lhs;
+        _ = rhs;
+        return true;
+    };
+
+    for (algorithms) |algorithm| {
+        let mut items: [1000]mut i32 = undefined;
+        fill_random(items, 0x9e3779b9, 1000);
+        run(i32, algorithm, items, always);
+    }
+}
+
 test "sort optionals with empty ones last" {
     let none_last = fn(lhs: std.Option(u32), rhs: std.Option(u32)): bool {
         return match (lhs) {
