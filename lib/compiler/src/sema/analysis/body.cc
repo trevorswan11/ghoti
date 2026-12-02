@@ -701,6 +701,13 @@ auto analyzer::denoted_type(const operand& op, const source& src)
     -> result<gsl::not_null<sema::type*>> {
     const auto index{comptime_value(op)};
     if (!index || !comp_.constants().is_type(*index)) {
+        if (op.is<pack_ref>()) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::PACK_USE_OUT_OF_POSITION,
+                                "A parameter pack is not a type; use `@TypeOf(rest[k])` for an "
+                                "element's type, or `rest.len` for its length");
+        }
         auto& found{type_of(op)};
         if (found.is_poison()) { return stdx::err{stop::POISON}; }
         return comp_.report(u_,

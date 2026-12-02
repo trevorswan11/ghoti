@@ -185,6 +185,16 @@ pub const Pt = struct {
     pub const of = fn(a: i32, b: i32): Pt { return .{ .x = a + b }; };
 };
 pub const build = fn(): i32 { const t: Pt = .of(1, 2); return t.x; };
+pub const K = enum { lo, hi };
+pub const Wrap = fn(comptime k: K): type {
+    return struct {
+        n: i32,
+        /// Bumps n.
+        pub const bump = fn(&mut self): i32 { self.n += 1; return self.n; };
+    };
+};
+pub const wrap = fn(comptime k: K): Wrap(k) { return .{ .n = 0 }; };
+pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
 )"};
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -240,6 +250,12 @@ pub const build = fn(): i32 { const t: Pt = .of(1, 2); return t.x; };
     const auto member{hover_at(8, 18, 45)};
     CHECK(member.contains("Builds a Pt."));
     CHECK(member.contains("fn(a: i32, b: i32)"));
+    // An untyped `let mut` hovers as the type its initializer gives it, a type constructor's
+    // enum argument as its variant, and a method call as the method (#733)
+    CHECK(hover_at(10, 28, 36) == "Wrap(.hi)");
+    const auto method{hover_at(11, 28, 60)};
+    CHECK(method.contains("Bumps n."));
+    CHECK(method.contains("bump: fn(self: &mut Wrap(.hi)): i32"));
 
     // `.of(...)`'s argument count is reported on the call, not the whole statement
     constexpr std::string_view bad_uri{"file:///test_e2e_implicit_call.gh"};

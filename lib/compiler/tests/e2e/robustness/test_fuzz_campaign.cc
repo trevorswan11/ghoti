@@ -776,6 +776,61 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
     )") == 1);
 }
 
+TEST_CASE("A pack in a generic's signature is read by length and element type (#734)") {
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(rest...): [rest.len]i32 { return undefined; };
+        pub const main = fn(): i32 { const a = f(1, 2, 3); return @intCast(a.len); };
+    )") == 3);
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(rest...): @TypeOf(rest[0]) { return rest[0]; };
+        pub const main = fn(): i32 { return f(4, 2); };
+    )") == 4);
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(comptime rest...): [rest.len]i32 { return undefined; };
+        pub const main = fn(): i32 { const a = f(1, 2); return @intCast(a.len); };
+    )") == 2);
+    // The pack itself isn't a type
+    CHECK(helpers::raised(R"(
+        const f = fn(rest...): rest { return 0; };
+        pub const main = fn(): i32 { return f(1, 2); };
+    )",
+                          sema::error::PACK_USE_OUT_OF_POSITION));
+}
+
+TEST_CASE("A dyn method whose types read a parameter's value is reported (#735)") {
+    CHECK(helpers::raised(R"(
+        const Src = interface { pub const zip = fn(&self, n: self): i32; };
+        const use = fn(a: &dyn Src, b: i32): i32 { return a.zip(b); };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+    CHECK(helpers::raised(R"(
+        const Src = interface {
+            Item: type;
+            pub const zip = fn(&self, other: &dyn Src(Item = self)): Item;
+        };
+        const use = fn(a: &dyn Src(Item = i32), b: &dyn Src(Item = i32)): i32 { return a.zip(b); };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+}
+
+TEST_CASE("@memset over a type whose field failed reports only the field (#736)") {
+    const auto runtime{helpers::type_check_diags(R"(
+        const S = struct { a: i32, b: ..i32 };
+        const t = fn(a: []mut S): void { @memset(a, undefined); };
+        pub const main = fn(): i32 { return 0; };
+    )")};
+    CHECK(runtime.codes == std::vector{sema::error::TYPE_MISMATCH});
+    const auto comptime_fill{helpers::type_check_diags(R"(
+        const S = struct { a: i32, b: ..i32 };
+        const t = fn(): i32 { let mut a: [2]mut S = undefined; @memset(a[0..], 1); return 0; };
+        const x = t();
+        pub const main = fn(): i32 { return x; };
+    )")};
+    CHECK(comptime_fill.codes == std::vector{sema::error::TYPE_MISMATCH});
+}
+
 TEST_CASE("An interface method may not share another member's name (#726)") {
     // The method returning its own name's associated type used to recurse without end
     CHECK(helpers::raised(R"(

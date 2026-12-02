@@ -915,6 +915,8 @@ auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const so
         // An array is reached where it lives
         const auto base{TRY(address_of(arg_ref, src))};
         if (is_dest && (!base.is_mutable || type.is_constant())) { return immutable(); }
+        // An element type that failed has no layout to size, and reported why
+        if (is_dest) { TRY(layout_ready(arr->underlying, src)); }
         const auto first{
             builder_.emit_get_element_ptr(base.address, {usize_constant(0)}, byte_ptr)};
         const auto count{usize_constant(arr->len)};
@@ -939,6 +941,7 @@ auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const so
                                         comp_.ctx().type_display_name(type)));
     }
     if (is_dest && type.is_constant()) { return immutable(); }
+    if (is_dest) { TRY(layout_ready(slice->underlying, src)); }
     const auto value{TRY(as_runtime(given, src))};
     const auto slot{spill(value, type, false).address};
     const auto ptr_at{

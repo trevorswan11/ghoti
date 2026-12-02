@@ -162,6 +162,9 @@ class analyzer {
     [[nodiscard]] auto bind_comptime_param(inst_id param, ip::index value) -> result<void>;
     // Binds a `comptime` pack to its known values
     auto bind_comptime_pack(inst_id param, gsl::span<const ip::index> values) -> void;
+    // Binds a runtime pack for a signature, whose elements' types are known but not their values
+    auto bind_placeholder_pack(inst_id param, gsl::span<const gsl::not_null<sema::type*>> types)
+        -> void;
     // A module-level declaration's value, emitting its GIR global when it has one
     [[nodiscard]] auto analyze_decl(decl_id decl) -> result<operand>;
     [[nodiscard]] auto decl_value(decl_id decl) -> result<operand>;

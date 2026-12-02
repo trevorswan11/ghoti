@@ -612,10 +612,13 @@ auto analyzer::call_dyn(inst_id              call,
     std::vector<gir::value>  values;
     std::vector<sema::type*> param_types{&loaded->data.type.value()};
     values.emplace_back(loaded->data);
+    // A later type may ask a parameter's type but never its value, `self`'s included
+    sig.bind(params[0], operand{gir::value{gir::local_id{}, *loaded->data.type}});
     for (usize i{0}; i < args.size(); ++i) {
         record_reader p{m, m.data_of(params[i + 1]).pl.extra};
         p.skip_str();
-        auto& param_type{*TRY(sig.eval_type(p.body_field(), m.src_of(params[i + 1])))};
+        auto& param_type{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
+        sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
         param_types.emplace_back(&param_type);
         const auto arg{TRY(resolve_value(args[i], src))};
         const auto coerced{TRY(coerce_to(
@@ -626,7 +629,7 @@ auto analyzer::call_dyn(inst_id              call,
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 
-    auto& ret_type{*TRY(sig.eval_type(ret, m.src_of(slot->func)))};
+    auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(slot->func)))};
 
     // The entry is called as the method's own signature, taking the data pointer as `self`
     auto& ctx{comp_.ctx()};

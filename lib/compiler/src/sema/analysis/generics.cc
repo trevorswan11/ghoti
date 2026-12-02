@@ -626,6 +626,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                     values.emplace_back(index);
                 }
 
+                // A later type may read the pack, as `[rest.len]T` does
+                sig.bind_comptime_pack(param, values);
                 binding.bindings.emplace_back<param_binding>({
                     .value       = stdx::none,
                     .has_slot    = false,
@@ -635,6 +637,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 break;
             }
 
+            std::vector<gsl::not_null<sema::type*>> element_types;
             for (usize j{i}; j < args.size(); ++j) {
                 // A `void` value is passed like any other
                 auto& type{declared ? *declared : pack_element_type(args[j].value)};
@@ -663,8 +666,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 binding.key.args.emplace_back(interned_type(type));
                 binding.slots.emplace_back(&type);
                 binding.mangled_params.emplace_back(comp_.mangle_type(type));
+                element_types.emplace_back(&type);
             }
 
+            // A later type may ask the pack's length or its elements' types, never their values
+            sig.bind_placeholder_pack(param, element_types);
             binding.bindings.emplace_back<param_binding>({
                 .value     = stdx::none,
                 .has_slot  = true,
@@ -1228,6 +1234,14 @@ auto analyzer::bind_comptime_pack(inst_id param, gsl::span<const ip::index> valu
         elements.emplace_back(literal ? operand{enum_literal{.inst = param, .named = value}}
                                       : operand{value});
     }
+    values_.insert_or_assign(param, pack_ref{static_cast<u32>(packs_.size())});
+    packs_.emplace_back(std::move(elements));
+}
+
+auto analyzer::bind_placeholder_pack(inst_id                                     param,
+                                     gsl::span<const gsl::not_null<sema::type*>> types) -> void {
+    std::vector<operand> elements;
+    for (const auto type : types) { elements.emplace_back(gir::value{gir::local_id{}, *type}); }
     values_.insert_or_assign(param, pack_ref{static_cast<u32>(packs_.size())});
     packs_.emplace_back(std::move(elements));
 }
