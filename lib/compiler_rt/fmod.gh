@@ -32,7 +32,7 @@ const __fmodh = fn(a: f16, b: f16) callconv(.c): f16 {
     return @floatCast(fmod_f32(x, y));
 };
 
-test "fmod_f16" {
+test fmod_f16 {
     @expect(math.is_nan(fmod_f16(math.nan(f16), 1.0)));
     @expect(math.is_nan(fmod_f16(math.inf(f16), 1.0)));
     @expect(math.is_nan(fmod_f16(1.0, 0.0)));
@@ -50,7 +50,7 @@ const fmodf = fn(a: f32, b: f32) callconv(.c): f32 {
     return generic_fmod(f32, x, y);
 };
 
-test "fmod_f32" {
+test fmod_f32 {
     test_fmod_generic(f32);
 }
 
@@ -62,7 +62,7 @@ const fmod = fn(a: f64, b: f64) callconv(.c): f64 {
     return generic_fmod(f64, x, y);
 };
 
-test "fmod_f64" {
+test fmod_f64 {
     test_fmod_generic(f64);
 }
 
@@ -191,7 +191,7 @@ const __fmodx = fn(a: u80, b: u80) callconv(.c): u80 {
     return @bitCast(low_a | (@as(Z, @as(u16, @intCast(exp_a))) << significand_bits) | sign_a);
 };
 
-test "fmod_f80" {
+test fmod_f80 {
     import "cases/fmod/fmodx.gh" as fmodx_cases;
     for (fmodx_cases.cases) |case| {
         @expect(fmod_f80(case.a, case.b) == case.expected);
@@ -304,7 +304,7 @@ const fmodq = fn(a: f128, b: f128) callconv(.c): f128 {
     return @bitCast(significand | biased | sign_a);
 };
 
-test "fmod_f128" {
+test fmod_f128 {
     import "cases/fmod/fmodq.gh" as fmodq_cases;
     for (fmodq_cases.cases) |case| {
         @expect(fmod_f128(case.a, case.b) == case.expected);

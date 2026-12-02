@@ -521,7 +521,7 @@ pub const page_size = fn(): usize {
     return cached_page_size.some;
 };
 
-test "linux: page_size returns non-zero power of two page size" {
+test page_size "returns non-zero power of two page size" {
     let ps = page_size();
     @expect(ps > 0uz);
     @expect((ps & (ps - 1uz)) == 0uz);

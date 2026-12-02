@@ -55,7 +55,7 @@ impl io.Seeker for FixedBufferStream {
     };
 }
 
-test "fixed_buffer: write, seek-to-start, read roundtrips the bytes" {
+test FixedBufferStream "write, seek-to-start, read roundtrips the bytes" {
     let mut backing: [32]mut u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing };
 
@@ -71,7 +71,7 @@ test "fixed_buffer: write, seek-to-start, read roundtrips the bytes" {
     @expect(out[4] == 'o');
 }
 
-test "fixed_buffer: reading past the end returns a short count, then zero" {
+test FixedBufferStream.read "past the end returns a short count, then zero" {
     let mut backing = [4]mut u8{ 1, 2, 3, 4 };
     let mut s: FixedBufferStream = .{ .buf = backing };
 
@@ -80,7 +80,7 @@ test "fixed_buffer: reading past the end returns a short count, then zero" {
     @expect(s.read(out[..]).eq(0uz)); // EOF
 }
 
-test "fixed_buffer: read_all fills the buffer and then stops at EOF" {
+test FixedBufferStream "read_all fills the buffer and then stops at EOF" {
     let mut backing = [6]mut u8{ 'a', 'b', 'c', 'd', 'e', 'f' };
     let mut s: FixedBufferStream = .{ .buf = backing };
 
@@ -92,7 +92,7 @@ test "fixed_buffer: read_all fills the buffer and then stops at EOF" {
     @expect(s.read_all(rest[..]).eq(2uz));
 }
 
-test "fixed_buffer: write_all writes every byte; write_byte appends one" {
+test FixedBufferStream "write_all writes every byte; write_byte appends one" {
     let mut backing: [16]mut u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing };
     @expect(s.write_all("abcdefgh") == .ok);
@@ -103,7 +103,7 @@ test "fixed_buffer: write_all writes every byte; write_byte appends one" {
     @expect(backing[8] == '!');
 }
 
-test "fixed_buffer: write is short when nearly full, then reports no_space" {
+test FixedBufferStream.write "is short when nearly full, then reports no_space" {
     let mut backing: [4]mut u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing[..], .pos = 0uz };
 
@@ -116,7 +116,7 @@ test "fixed_buffer: write is short when nearly full, then reports no_space" {
     @expect(match (s.write_all("!")) { .ok => false, .err => |e| e == .no_space });
 }
 
-test "fixed_buffer: seek from start, current, end; then read at the new pos" {
+test FixedBufferStream.seek "from start, current, end; then read at the new pos" {
     let mut backing = [10]mut u8{ '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' };
     let mut s = FixedBufferStream{ .buf = backing[..] };
     @expect(s.seek(3i64, .start).eq(3i64));
@@ -128,7 +128,7 @@ test "fixed_buffer: seek from start, current, end; then read at the new pos" {
     @expect(one[0] == '9');
 }
 
-test "fixed_buffer: out-of-range seek is invalid_input; one-past-end is allowed" {
+test FixedBufferStream.seek "out of range is invalid_input; one-past-end is allowed" {
     let mut backing: [4]mut u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing };
     @expect(match (s.seek(-1i64, .start)) { .ok => false, .err => |e| e == .invalid_input });

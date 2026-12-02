@@ -39,7 +39,7 @@ pub const FailingAllocator = fn(comptime config: Config): type {
         /// meaningful once `has_induced_failure` is true.
         pub induced_failure_ret_addr: usize = 0uz,
 
-        pub const init = fn(backing: Allocator): @This() {
+        pub const new = fn(backing: Allocator): @This() {
             return .{
                 .internal_allocator = backing,
             };
@@ -126,7 +126,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 
 @cfg (std.os.HAS_BACKEND) {
     test FailingAllocator "passes the allocator suite when never failing" {
-        let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
+        let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
         std.heap.test_allocator(a);
         std.heap.test_allocator_errors(a);
@@ -137,7 +137,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 
     test FailingAllocator "fails on the configured allocation" {
         let mut state: FailingAllocator(.{ .fail_index = .of(2uz) }) =
-            .init(std.heap.page_allocator);
+            .new(std.heap.page_allocator);
         let a = state.allocator();
 
         let first = a.create(i32)!;
@@ -158,7 +158,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
 
     test FailingAllocator "fails on the configured resize" {
         let mut state: FailingAllocator(.{ .resize_fail_index = .of(1uz) }) =
-            .init(std.heap.page_allocator);
+            .new(std.heap.page_allocator);
         let a = state.allocator();
 
         let slice = a.alloc(u8, 8uz)!;
@@ -181,7 +181,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
     test FailingAllocator "realloc failure preserves the original allocation" {
         let mut state: FailingAllocator(
             .{ .fail_index = .of(1uz), .resize_fail_index = .of(0uz) }
-        ) = .init(std.heap.page_allocator);
+        ) = .new(std.heap.page_allocator);
         let a = state.allocator();
 
         let orig = a.alloc(u32, 4uz)!;
@@ -202,7 +202,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
     }
 
     test FailingAllocator "tracks bytes and calls" {
-        let mut state: FailingAllocator(.{}) = .init(std.heap.page_allocator);
+        let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
 
         let buf = a.alloc(u64, 4uz)!;

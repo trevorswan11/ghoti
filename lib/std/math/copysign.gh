@@ -15,7 +15,7 @@ pub const copysign = fn(magnitude: auto, sign: @TypeOf(magnitude)): @TypeOf(magn
     return @bitCast(T, mag | sgn);
 };
 
-test "copysign" {
+test copysign {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
         @expect(copysign(@as(T, 1.0), @as(T, 1.0)) == 1.0);
         @expect(copysign(@as(T, 2.0), @as(T, -2.0)) == -2.0);

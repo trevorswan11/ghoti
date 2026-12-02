@@ -418,7 +418,7 @@ pub const stderr = fn(): R(Handle) {
     return std_handle(STD_ERROR_HANDLE);
 };
 
-test "win32: open / read / lseek / close a known file" {
+test open "then read / lseek / close a known file" {
     let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
     let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
     @require(r == .ok);
@@ -434,7 +434,7 @@ test "win32: open / read / lseek / close a known file" {
     @expect(close(h) == .ok);
 }
 
-test "win32: opening a missing file reports not-found" {
+test open "of a missing file reports not-found" {
     let r = open(
         "C:/Windows/System32/ghoti-no-such-file.xyz",
         GENERIC_READ,
@@ -449,7 +449,7 @@ test "win32: opening a missing file reports not-found" {
     });
 }
 
-test "win32: stat reports a real size for a file and the directory flag for a dir" {
+test stat "reports a real size for a file and the directory flag for a dir" {
     @expect(match (stat("C:/Windows/System32/kernel32.dll")) {
         .ok => |s| s.size() > 0u64 and !s.is_dir(),
         .err => false,
@@ -461,7 +461,7 @@ test "win32: stat reports a real size for a file and the directory flag for a di
     });
 }
 
-test "win32: fstat on an open handle sees the file size" {
+test fstat "on an open handle sees the file size" {
     let hr = open(
         "C:/Windows/System32/kernel32.dll",
         0u32,
@@ -475,14 +475,14 @@ test "win32: fstat on an open handle sees the file size" {
     @expect(match (fstat(h)) { .ok => |s| s.size() > 0u64, .err => false });
 }
 
-test "win32: mkdir of an existing directory reports it, not a spurious success" {
+test mkdir "of an existing directory reports it, not a spurious success" {
     @expect(match (mkdir("C:/Windows")) {
         .ok => false,
         .err => |e| e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
     });
 }
 
-test "win32: alloc gives zero-filled, writable memory that free releases" {
+test alloc "gives zero-filled, writable memory that free releases" {
     let n: usize = 8192uz;
     let p = match (alloc(n)) { .ok => |q| q, .err => nullptr };
     defer @expect(free(p, n) == .ok);
@@ -529,7 +529,7 @@ pub const allocation_granularity = fn(): usize {
     return cached_allocation_granularity.some;
 };
 
-test "win32: page_size returns non-zero power of two page size" {
+test page_size "returns non-zero power of two page size" {
     let ps = page_size();
     @expect(ps > 0uz);
     @expect((ps & (ps - 1uz)) == 0uz);

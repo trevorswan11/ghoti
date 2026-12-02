@@ -382,7 +382,7 @@ const Rng = struct {
     @expect(wide_rem(T, a, b) == @rem(a, b));
 };
 
-test "wide integer routines agree with LLVM's own expansion" {
+test multiply "and divide agree with LLVM's own expansion" {
     let mut rng = Rng{ .state = 0x9E37_79B9_7F4A_7C15 };
     for (0..400) |_| {
         check_against_native(u64, ^mut rng);
@@ -396,7 +396,7 @@ test "wide integer routines agree with LLVM's own expansion" {
     }
 }
 
-test "signed wide multiplication overflows at the type's edges" {
+test __ghoti_smuloei "overflows at the type's edges" {
     let min: i256 = std.math.min_int(i256);
     let max: i256 = std.math.max_int(i256);
     let mut r: i256 = undefined;

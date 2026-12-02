@@ -145,7 +145,7 @@ comptime {
     };
 }
 
-test "__clzsi2" {
+test __clzsi2 {
     import "cases/count0bits/clzsi2.gh" as clzsi2_cases;
     for (clzsi2_cases.cases) |case| {
         @expect(clz_xi2(i32, @bitCast(case.a)) == case.expected);
@@ -156,7 +156,7 @@ const __clzdi2 = fn(a: i64) callconv(.c): i32 {
     return clz_xi2(i64, a);
 };
 
-test "__clzdi2" {
+test __clzdi2 {
     import "cases/count0bits/clzdi2.gh" as clzdi2_cases;
     for (clzdi2_cases.cases) |case| {
         @expect(__clzdi2(@bitCast(case.a)) == case.expected);
@@ -167,7 +167,7 @@ const __clzti2 = fn(a: i128) callconv(.c): i32 {
     return clz_xi2(i128, a);
 };
 
-test "__clzti2" {
+test __clzti2 {
     import "cases/count0bits/clzti2.gh" as clzti2_cases;
     for (clzti2_cases.cases) |case| {
         @expect(__clzti2(@bitCast(case.a)) == case.expected);
@@ -198,7 +198,7 @@ const __ctzsi2 = fn(a: i32) callconv(.c): i32 {
     return ctz_xi2(i32, a);
 };
 
-test "__ctzsi2" {
+test __ctzsi2 {
     import "cases/count0bits/ctzsi2.gh" as ctzsi2_cases;
     for (ctzsi2_cases.cases) |case| {
         @expect(__ctzsi2(@bitCast(case.a)) == case.expected);
@@ -209,7 +209,7 @@ const __ctzdi2 = fn(a: i64) callconv(.c): i32 {
     return ctz_xi2(i64, a);
 };
 
-test "__ctzdi2" {
+test __ctzdi2 {
     import "cases/count0bits/ctzdi2.gh" as ctzdi2_cases;
     for (ctzdi2_cases.cases) |case| {
         @expect(__ctzdi2(@bitCast(case.a)) == case.expected);
@@ -220,7 +220,7 @@ const __ctzti2 = fn(a: i128) callconv(.c): i32 {
     return ctz_xi2(i128, a);
 };
 
-test "__ctzti2" {
+test __ctzti2 {
     import "cases/count0bits/ctzti2.gh" as ctzti2_cases;
     for (ctzti2_cases.cases) |case| {
         @expect(__ctzti2(@bitCast(case.a)) == case.expected);
@@ -255,7 +255,7 @@ const __ffssi2 = fn(a: i32) callconv(.c): i32 {
     return ffs_xi2(i32, a);
 };
 
-test "__ffssi2" {
+test __ffssi2 {
     import "cases/count0bits/ffssi2.gh" as ffssi2_cases;
     for (ffssi2_cases.cases) |case| {
         @expect(__ffssi2(@bitCast(case.a)) == case.expected);
@@ -266,7 +266,7 @@ const __ffsdi2 = fn(a: i64) callconv(.c): i32 {
     return ffs_xi2(i64, a);
 };
 
-test "__ffsdi2" {
+test __ffsdi2 {
     import "cases/count0bits/ffsdi2.gh" as ffsdi2_cases;
     for (ffsdi2_cases.cases) |case| {
         @expect(__ffsdi2(@bitCast(case.a)) == case.expected);
@@ -277,7 +277,7 @@ const __ffsti2 = fn(a: i128) callconv(.c): i32 {
     return ffs_xi2(i128, a);
 };
 
-test "__ffsti2" {
+test __ffsti2 {
     import "cases/count0bits/ffsti2.gh" as ffsti2_cases;
     for (ffsti2_cases.cases) |case| {
         @expect(__ffsti2(@bitCast(case.a)) == case.expected);

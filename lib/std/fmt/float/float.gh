@@ -413,7 +413,7 @@ pub const format_decimal = fn(
     }
 };
 
-test "render f32" {
+test render "f32" {
     check(f32, 0.0, "0e0");
     check(f32, -0.0, "-0e0");
     check(f32, 1.0, "1e0");
@@ -473,7 +473,7 @@ test "render f32" {
     check(f32, 1.23456735e-36, "1.23456735e-36");
 }
 
-test "render f64" {
+test render "f64" {
     check(f64, 0.0, "0e0");
     check(f64, -0.0, "-0e0");
     check(f64, 1.0, "1e0");
@@ -520,7 +520,7 @@ test "render f64" {
     check(f64, 4.294967298, "4.294967298e0");
 }
 
-test "render f80" {
+test render "f80" {
     check(f80, 0.0, "0e0");
     check(f80, -0.0, "-0e0");
     check(f80, 1.0, "1e0");
@@ -541,7 +541,7 @@ test "render f80" {
     check(f80, 1.2345678, "1.2345678e0");
 }
 
-test "render f128" {
+test render "f128" {
     check(f128, 0.0, "0e0");
     check(f128, -0.0, "-0e0");
     check(f128, 1.0, "1e0");
@@ -562,7 +562,7 @@ test "render f128" {
     check(f128, 1.2345678, "1.2345678e0");
 }
 
-test "render f16" {
+test render "f16" {
     check(f16, 0.0, "0e0");
     check(f16, 1.0, "1e0");
     check(f16, -1.5, "-1.5e0");
@@ -570,7 +570,7 @@ test "render f16" {
     check(f16, std.math.inf(f16), "inf");
 }
 
-test "render decimal mode" {
+test render "decimal mode" {
     check_render(1.5f64, .{ .mode = .decimal }, "1.5");
     check_render(-0.0f64, .{ .mode = .decimal }, "-0");
     check_render(100.0f64, .{ .mode = .decimal }, "100");
@@ -580,7 +580,7 @@ test "render decimal mode" {
     check_render(std.math.nan(f64), .{ .mode = .decimal }, "nan");
 }
 
-test "render with precision" {
+test render "with precision" {
     check_render(3.14159f64, .{ .mode = .decimal, .precision = .of(2) }, "3.14");
     check_render(2.5f64, .{ .mode = .decimal, .precision = .of(0) }, "3");
     check_render(1.0f64, .{ .mode = .decimal, .precision = .of(3) }, "1.000");
@@ -591,25 +591,25 @@ test "render with precision" {
     check_render(5.0f64, .{ .mode = .scientific, .precision = .of(0) }, "5e0");
 }
 
-test "render comptime_float" {
+test render "comptime_float" {
     check_render(0.1, .{}, "1e-1");
     check_render(0.1, .{ .mode = .decimal }, "0.1");
 }
 
-test "render fails on a small decimal buffer" {
+test render "fails on a small decimal buffer" {
     let mut buf: [MIN_BUFFER_SIZE]mut u8 = undefined;
     @expect(render(buf[..], 1e300f64, .{ .mode = .decimal }) == .err);
     @expect(render(buf[..], 1e300f64, .{}) == .ok);
 }
 
-test "format float to decimal with zero precision" {
+test format "float to decimal with zero precision" {
     check_fmt(5.0f64, .{ .precision = .of(0) }, "5");
     check_fmt(6.0f64, .{ .precision = .of(0) }, "6");
     check_fmt(7.0f64, .{ .precision = .of(0) }, "7");
     check_fmt(8.0f64, .{ .precision = .of(0) }, "8");
 }
 
-test "format kinds" {
+test format "kinds" {
     check_fmt(1.5f64, .{}, "1.5");
     check_fmt(1.5f64, .{ .kind = .of(.d) }, "1.5");
     check_fmt(1.5f64, .{ .kind = .of(.f) }, "1.5");
@@ -618,7 +618,7 @@ test "format kinds" {
     check_fmt(1.25f64, .{ .kind = .of(.f), .precision = .of(1) }, "1.3");
 }
 
-test "format sign, width, and zero padding" {
+test format "sign, width, and zero padding" {
     check_fmt(1.5f64, .{ .plus = true }, "+1.5");
     check_fmt(-1.5f64, .{ .plus = true }, "-1.5");
     check_fmt(1.5f64, .{ .width = .of(6) }, "   1.5");
@@ -629,7 +629,7 @@ test "format sign, width, and zero padding" {
     check_fmt(1.5f64, .{ .width = .of(2) }, "1.5");
 }
 
-test "format nan and inf ignore zero padding" {
+test format "nan and inf ignore zero padding" {
     check_fmt(std.math.nan(f64), .{ .width = .of(5), .zero = true }, "  nan");
     check_fmt(std.math.nan(f64), .{ .plus = true }, "nan");
     check_fmt(std.math.inf(f64), .{ .plus = true }, "+inf");
@@ -637,12 +637,12 @@ test "format nan and inf ignore zero padding" {
     check_fmt(-std.math.inf(f64), .{ .width = .of(6) }, "  -inf");
 }
 
-test "format rejects non-float kinds" {
+test format "rejects non-float kinds" {
     check_fmt_err(1.0f64, .{ .kind = .of(.x) }, .bad_spec);
     check_fmt_err(1.0f64, .{ .kind = .of(.s) }, .bad_spec);
     check_fmt_err(1.0f64, .{ .kind = .of(.c) }, .bad_spec);
 }
 
-test "format fails when precision overflows the buffer" {
+test format "fails when precision overflows the buffer" {
     check_fmt_err(1.0f32, .{ .precision = .of(500) }, .overflow);
 }

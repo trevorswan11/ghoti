@@ -2,9 +2,17 @@ pub const version = "0.4.0-alpha.3";
 
 import "types/result.gh" as result;
 import "types/option.gh" as option;
+import "types/array_list.gh" as array_list;
 
 pub const Result = result.Result;
 pub const Option = option.Option;
+pub const ArrayList = array_list.ArrayList;
+
+test {
+    import "types/result.gh";
+    import "types/option.gh";
+    import "types/array_list.gh";
+}
 
 pub import "os/os.gh" as os;
 pub import "io/io.gh" as io;
@@ -29,8 +37,6 @@ test {
     import "cpu/cpu.gh";
     import "simd/simd.gh";
     import "process/process.gh";
-    import "types/result.gh";
-    import "types/option.gh";
 }
 
 @cfg (os.HAS_BACKEND) {

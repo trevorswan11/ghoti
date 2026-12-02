@@ -24,7 +24,7 @@ pub const Align = enum : i32 {
     };
 };
 
-test "Align at compile time" {
+test Align "at compile time" {
     const a_left = Align.from('<');
     @expect(a_left == .left);
     const a_right = Align.from('>');
@@ -64,7 +64,7 @@ pub const Kind = enum : u8 {
     };
 };
 
-test "Kind.is_valid at compile time" {
+test Kind.is_valid "at compile time" {
     const kinds = [_]u8{ 'd', 'x', 'X', 'b', 'o', 'c', 's', 'e', 'f', 'p', '?' };
     unroll for (kinds) |kind| {
         const k = Kind.is_valid(kind);
@@ -148,7 +148,7 @@ pub const Spec = struct {
     };
 };
 
-test "Spec.parse_body parses all spec inputs at compile time" {
+test Spec.parse_body "parses all spec inputs at compile time" {
     comptime let mut s: Spec = .{};
     const end = s.parse_body("*^+08.3f}", 0);
     @expect(end == 8);
@@ -189,7 +189,7 @@ pub const Placeholder = struct {
     };
 };
 
-test "Placeholder.parse at compile time" {
+test Placeholder.parse "at compile time" {
     const p_empty = Placeholder.parse("{}", 0);
     @expect(p_empty.next == 2);
     @expect(p_empty.spec.fill == ' ');
@@ -215,7 +215,7 @@ pub const is_digit = fn(comptime c: u8): bool {
     return c >= '0' and c <= '9';
 };
 
-test "is_digit at compile time" {
+test is_digit "at compile time" {
     const d0 = is_digit('0');
     @expect(d0 == true);
     const d9 = is_digit('9');
@@ -233,7 +233,7 @@ pub const parse_usize = fn(comptime digits: []u8): usize {
     return n;
 };
 
-test "parse_usize at compile time" {
+test parse_usize "at compile time" {
     const n0 = parse_usize("0");
     @expect(n0 == 0);
     const n42 = parse_usize("42");
@@ -265,7 +265,7 @@ pub const next_placeholder = fn(comptime fmt: []u8, comptime from: usize): usize
     return fmt.len;
 };
 
-test "next_placeholder at compile time" {
+test next_placeholder "at compile time" {
     const p1 = next_placeholder("a{{b}}c{}", 0);
     @expect(p1 == 7);
     const p2 = next_placeholder("no placeholders", 0);
@@ -328,7 +328,7 @@ pub const validate = fn(comptime fmt: []u8, comptime arg_count: usize): void {
     }
 };
 
-test "validate at compile time" {
+test validate "at compile time" {
     validate("{}", 1);
     validate("hello {0} world {1}", 2);
     validate("{1} {0}", 2);
@@ -371,7 +371,7 @@ pub const pad = fn(
     return .done;
 };
 
-test "pad applies default and explicit alignment" {
+test pad "applies default and explicit alignment" {
     let mut backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
@@ -418,7 +418,7 @@ pub const pad_number = fn(
     return pad(w, spec, body, .right);
 };
 
-test "pad_number places zeros after the prefix and defers to pad otherwise" {
+test pad_number "places zeros after the prefix and defers to pad otherwise" {
     let mut backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
@@ -483,7 +483,7 @@ pub const write_literal = fn(
     return .done;
 };
 
-test "write_literal unescapes braces and coalesces runs" {
+test write_literal "unescapes braces and coalesces runs" {
     let mut backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     @expect(write_literal(&mut stream, "a{{b}}c") == .ok);

@@ -301,7 +301,7 @@ const format_list = fn(w: &mut dyn Writer, items: auto, spec_: Spec): Result(voi
     }
 };
 
-test "format literals and escapes" {
+test format "literals and escapes" {
     check("", "");
     check("no placeholders", "no placeholders");
     check("{}", "{{}}");
@@ -309,7 +309,7 @@ test "format literals and escapes" {
     check("{7}", "{{{}}}", 7);
 }
 
-test "format integers" {
+test format "integers" {
     check("42", "{}", 42);
     check("-42", "{}", -42);
     check("x = 7, y = -3", "x = {}, y = {}", 7u8, -3i64);
@@ -327,14 +327,14 @@ test "format integers" {
     );
 }
 
-test "format keeps a comptime_int argument's full range" {
+test format "keeps a comptime_int argument's full range" {
     check("340282366920938463463374607431768211455", "{}", 340282366920938463463374607431768211455);
     check("-9223372036854775809", "{}", -9223372036854775809);
     check("18446744073709551615 -2147483649", "{} {}", 18446744073709551615, -2147483649);
     check("0 1 ff", "{} {} {:x}", 0, 1, 255);
 }
 
-test "format_value keeps a comptime_int's full range" {
+test format_value "keeps a comptime_int's full range" {
     let mut backing: [64]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     @expect(format_value(&mut stream, 340282366920938463463374607431768211455, .{}) == .ok);
@@ -346,7 +346,7 @@ test "format_value keeps a comptime_int's full range" {
     ));
 }
 
-test "format floats" {
+test format "floats" {
     check("1.5", "{}", 1.5);
     check("0.1", "{}", 0.1);
     check("3.14", "{:.2}", 3.14159f64);
@@ -354,7 +354,7 @@ test "format floats" {
     check("  2.50", "{:6.2}", 2.5f64);
 }
 
-test "format text, bools, and enums" {
+test format "text, bools, and enums" {
     const Color = enum { red, green };
 
     let s: []u8 = "hi";
@@ -367,7 +367,7 @@ test "format text, bools, and enums" {
     check("void", "{}", {});
 }
 
-test "format quotes and escapes text under {:?}" {
+test format "quotes and escapes text under {:?}" {
     const Color = enum { red, green };
 
     check("\"hi\"", "{:?}", "hi");
@@ -379,7 +379,7 @@ test "format quotes and escapes text under {:?}" {
     check("true green", "{:?} {:?}", true, Color.green);
 }
 
-test "format options and results" {
+test format "options and results" {
     let some: std.Option(i32) = .of(5);
     let none: std.Option(i32) = .empty;
     let ok: std.Result(u8, Error) = .of(7);
@@ -389,7 +389,7 @@ test "format options and results" {
     check("some(0x5)", "{:#x}", some);
 }
 
-test "alloc_print allocates exactly the formatted output" {
+test alloc_print "allocates exactly the formatted output" {
     let allocator = std.heap.page_allocator;
     match (alloc_print(allocator, "{} + {} = {}", 2, 40, 42)) {
         .ok => |text| {
@@ -406,7 +406,7 @@ test "alloc_print allocates exactly the formatted output" {
     @expect(failure != bad);
 }
 
-test "format a reference's address with {:p}" {
+test format "a reference's address with {:p}" {
     let n: u32 = 9;
     let r: &u32 = &n;
     let mut backing: [32]mut u8 = undefined;
@@ -421,7 +421,7 @@ test "format a reference's address with {:p}" {
     }
 }
 
-test "format arrays, slices, and references" {
+test format "arrays, slices, and references" {
     let nums = [_]i32{ 1, -2, 3 };
     check("[1, -2, 3]", "{}", nums);
     check("[1, -2, 3]", "{}", nums[..]);
@@ -441,14 +441,14 @@ test "format arrays, slices, and references" {
     }
 }
 
-test "format explicit and reused argument indices" {
+test format "explicit and reused argument indices" {
     check("b a", "{1} {0}", "a", "b");
     check("x x", "{0} {0}", "x");
     check("1 2 1", "{} {} {0}", 1, 2);
     check("1 1 2", "{} {0} {}", 1, 2);
 }
 
-test "format reports runtime spec errors" {
+test format "reports runtime spec errors" {
     check_err(.bad_spec, "{:x}", true);
     check_err(.bad_spec, "{:d}", "text");
     check_err(.bad_arg, "{:c}", 300u16);
@@ -474,7 +474,7 @@ test "format reports runtime spec errors" {
     }
 }
 
-test "format a user type through Format" {
+test Format "formats a user type" {
     let p: Point = .{ .x = 3, .y = -4 };
     check("(3, -4)", "{}", p);
     check("(+3, -4)", "{:+}", p);

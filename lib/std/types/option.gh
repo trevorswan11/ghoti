@@ -55,14 +55,14 @@ pub const Option = fn(comptime T: type): type {
     };
 };
 
-test "Option.unwrap_or returns the default when disengaged" {
+test Option "unwrap_or returns the default when disengaged" {
     let mut o: Option(i32) = .of(1);
     @expect(o.unwrap_or(20) == 1);
     o = .empty;
     @expect(o.unwrap_or(42) == 42);
 }
 
-test "Option.map transforms the some variant" {
+test Option "map transforms the some variant" {
     let a: Option(i32) = .of(21);
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) * 2;
@@ -73,7 +73,7 @@ test "Option.map transforms the some variant" {
     });
 }
 
-test "Option.map keeps none as none" {
+test Option "map keeps none as none" {
     let a: Option(i32) = .empty;
     let mapped = a.map(fn(val: i32): []u8 {
         return "unreachable";
@@ -81,7 +81,7 @@ test "Option.map keeps none as none" {
     @expect(mapped == .none);
 }
 
-test "Option.map changes the payload type" {
+test Option "map changes the payload type" {
     let a: Option(i32) = .of(1);
     let mapped = a.map(fn(val: i32): []u8 {
         return "Hello, World!";
@@ -92,7 +92,7 @@ test "Option.map changes the payload type" {
     });
 }
 
-test "Option.map takes a capturing closure" {
+test Option "map takes a capturing closure" {
     let offset: i64 = 40;
     let a: Option(i32) = .of(2);
     let mapped = a.map(fn(val: i32): i64 {
@@ -104,7 +104,7 @@ test "Option.map takes a capturing closure" {
     });
 }
 
-test "Option.map chains" {
+test Option "map chains" {
     let a: Option(u8) = .of(3u8);
     let mapped = a.map(fn(val: u8): u32 {
         return @as(u32, val) + 1u32;
@@ -114,7 +114,7 @@ test "Option.map chains" {
     @expect(mapped.unwrap_or(false));
 }
 
-test "`?` unwraps an Option inside a capturing generic closure" {
+test Option "`?` unwraps inside a capturing generic closure" {
     let base: i32 = 5;
     let pick = fn(x: auto): Option(i32) {
         if (x > 0) {
@@ -132,14 +132,14 @@ test "`?` unwraps an Option inside a capturing generic closure" {
     @expect(doubled(@as(i8, -1)).unwrap_or(7) == 7);
 }
 
-test "Option.eq on T" {
+test Option "eq on T" {
     let mut o: Option(i32) = .of(1);
     @expect(o.eq(1));
     o = .empty;
     @expect(!o.eq(1));
 }
 
-test "Option.eq on Option(T)" {
+test Option "eq on Option(T)" {
     {
         let mut o1: Option(i32) = .of(1);
         let mut o2: Option(i32) = .of(1);
@@ -165,7 +165,7 @@ test "Option.eq on Option(T)" {
     }
 }
 
-test "Option.eq on an untyped literal" {
+test Option "eq on an untyped literal" {
     let n: Option(usize) = .of(3);
     @expect(n.eq(3));
     @expect(!n.eq(4));
@@ -184,7 +184,7 @@ test "Option.eq on an untyped literal" {
     @expect(!e.eq(3));
 }
 
-test "Option.eq on a number of another type" {
+test Option "eq on a number of another type" {
     let n: Option(i16) = .of(-7);
     let wide: i64 = -7;
     let other: u8 = 7;

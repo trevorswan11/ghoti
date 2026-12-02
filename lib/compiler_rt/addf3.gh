@@ -294,7 +294,7 @@ const __subtf3 = fn(a: f128, b: f128) callconv(.c): f128 {
 
 const qnan128 = math.nan(f128);
 
-test "addtf3" {
+test __addtf3 {
     @expect(test__addtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0));
 
     // NaN + any = NaN
@@ -351,7 +351,7 @@ test "addtf3" {
     return false;
 };
 
-test "subtf3" {
+test __subtf3 {
     // qNaN - any = qNaN
     @expect(test__subtf3(qnan128, 0x1.23456789abcdefp+5, 0x7fff800000000000, 0x0));
 
@@ -392,7 +392,7 @@ const qnan80 = math.nan(f80);
     return false;
 };
 
-test "addxf3" {
+test __addxf3 {
     // NaN + any = NaN
     @expect(test__addxf3(qnan80, 0x1.23456789abcdefp+5, @bitCast(qnan80)));
     @expect(test__addxf3(

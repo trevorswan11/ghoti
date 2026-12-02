@@ -138,7 +138,7 @@ const __unordsf2 = fn(a: f32, b: f32) callconv(.c): Unordered {
 };
 
 // https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/comparesf2_test.zig
-test "compare f32" {
+test __cmpsf2 {
     const arguments = [_]f32{
         std.math.nan(f32),
         -std.math.inf(f32),
@@ -197,7 +197,7 @@ const __unorddf2 = fn(a: f64, b: f64) callconv(.c): Unordered {
 };
 
 // https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/comparedf2_test.zig
-test "compare f64" {
+test __cmpdf2 {
     const arguments = [_]f64{
         std.math.nan(f64),
         -std.math.inf(f64),
