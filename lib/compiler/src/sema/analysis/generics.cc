@@ -432,8 +432,7 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
         }
     }
 
-    // Each instance making a new one, as `f(n)` calling `f(n + 1)`, would never end, and using one
-    // past the limit again would only go on deeper
+    // Unbounded instantiation (like `f(n)` calling `f(n + 1)`) never halts if reused at limit
     if (made.made_depth > comp_.limits().recursion) {
         if (made.depth_reported) { return stdx::err{stop::POISON}; }
         made.depth_reported = !comp_.speculating();
@@ -582,8 +581,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     analyzer sig{comp_, *g.owner};
     sig.enter(member_context{
         .captures = g.captures, .self_type = g.self_type, .scope = g.scope, .impl = g.impl});
-    // A bound's type may read an earlier parameter, as `impl Fn(x: T)` does, so what can't be
-    // known yet waits until the parameters before the one using it are bound
+    // Bounds reading earlier params (e.g. `impl Fn(x: T)`) defer until prior params bind
     std::vector<inst_id> pending;
     const auto           prepare_pending{[&] {
         std::erase_if(pending, [&](inst_id inst) {
