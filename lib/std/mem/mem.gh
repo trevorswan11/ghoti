@@ -443,6 +443,7 @@ import "token_iterator.gh" as token_iterator;
 pub const DelimiterType = enum { sequence, any, scalar };
 
 pub const TokenIterator = token_iterator.TokenIterator;
+pub const tokenize = token_iterator.tokenize;
 
 test {
     import "token_iterator.gh";
