@@ -1,0 +1,475 @@
+//! In-place sorting of slices, and of index ranges through a context.
+//!
+//! Every slice sort takes the item type, the items, and a `less_than(lhs, rhs)` function, and sorts
+//! in ascending order of `less_than`.
+//!
+//! The `_context` variants sort the index range `[a, b)` of a context with `less_than(i, j)` and
+//! `swap(i, j)` methods, for data that isn't one slice, such as parallel arrays.
+//!
+//! Based on: https://codeberg.org/ziglang/zig/src/tag/0.16.0/lib/std/sort.zig
+//! Zig is licensed under the MIT license
+import std;
+
+import "pdq.gh" as pdq_;
+import "stable.gh" as stable_;
+
+pub const pdq = pdq_.pdq;
+pub const pdq_context = pdq_.pdq_context;
+pub const stable = stable_.stable;
+pub const stable_context = stable_.stable_context;
+
+test {
+    import "pdq.gh";
+    import "stable.gh";
+}
+
+/// Specializes how comparisons and swaps should occur for arbitrary data
+pub const SortContext = interface {
+    pub const less_than = fn(self, a: usize, b: usize): bool;
+    pub const swap = fn(self, a: usize, b: usize): void;
+};
+
+/// Adapts a slice and a less-than function to the index-based `_context` interface
+pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
+    return struct {
+        items: []mut T,
+        less_than_fn: LessThan,
+    };
+};
+
+impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
+    pub const less_than = fn(self, a: usize, b: usize): bool {
+        return self.less_than_fn(self.items[a], self.items[b]);
+    };
+
+    pub const swap = fn(self, a: usize, b: usize): void {
+        let tmp = self.items[a];
+        self.items[a] = self.items[b];
+        self.items[b] = tmp;
+    };
+}
+
+/// Wraps `items` so the `_context` sorts can order it with `less_than(lhs, rhs)`
+pub const slice_context = fn(
+    comptime T: type,
+    items: []mut T,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
+): SliceContext(T, @TypeOf(less_than)) {
+    return .{ .items = items, .less_than_fn = less_than };
+};
+
+/// Stable in-place sort. O(n) best case, O(n^2) worst case, O(1) memory.
+/// Best for short or nearly sorted inputs.
+pub const insertion = fn(
+    comptime T: type,
+    items: []mut T,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
+): void {
+    insertion_context(0, items.len, slice_context(T, items, less_than));
+};
+
+/// `insertion` over the index range `[a, b)` of `context`
+pub const insertion_context = fn(a: usize, b: usize, context: impl SortContext): void {
+    @assert(a <= b);
+    let mut i = a + 1;
+    while (i < b) : (i += 1) {
+        let mut j = i;
+        while (j > a and context.less_than(j, j - 1)) : (j -= 1) {
+            context.swap(j, j - 1);
+        }
+    }
+};
+
+/// Unstable in-place sort. O(n log n) best, average, and worst case, O(1) memory.
+pub const heap = fn(
+    comptime T: type,
+    items: []mut T,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
+): void {
+    heap_context(0, items.len, slice_context(T, items, less_than));
+};
+
+/// `heap` over the index range `[a, b)` of `context`
+pub const heap_context = fn(a: usize, b: usize, context: impl SortContext): void {
+    @assert(a <= b);
+    // Build the heap in linear time
+    let mut i = a + (b - a) / 2;
+    while (i > a) {
+        i -= 1;
+        sift_down(a, i, b, context);
+    }
+
+    // Move the largest remaining item to the end of the shrinking heap
+    i = b;
+    while (i > a) {
+        i -= 1;
+        context.swap(a, i);
+        sift_down(a, a, i, context);
+    }
+};
+
+/// Restores the heap property below `target` in the heap `[a, b)`
+const sift_down = fn(a: usize, target: usize, b: usize, context: impl SortContext): void {
+    let mut cur = target;
+    // Children of offset `k` are at offsets `2k + 1` and `2k + 2`
+    let half = (b - a) / 2; // check against half the length to prevent overflow
+    while (cur - a < half) {
+        let mut child = 2 * (cur - a) + a + 1;
+        if (child + 1 < b and context.less_than(child, child + 1)) child += 1;
+        if (context.less_than(child, cur)) break;
+        context.swap(child, cur);
+        cur = child;
+    }
+};
+
+/// Whether `items` is in ascending order of `less_than`
+pub const is_sorted = fn(
+    comptime T: type,
+    items: []T,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
+): bool {
+    let mut i: usize = 1;
+    while (i < items.len) : (i += 1) {
+        if (less_than(items[i], items[i - 1])) return false;
+    }
+    return true;
+};
+
+/// A comparator for ascending order with the default comparison operator
+pub const asc = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
+    return fn(lhs: T, rhs: T): bool {
+        return lhs < rhs;
+    };
+};
+
+/// A comparator for descending order with the default comparison operator
+pub const desc = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
+    return fn(lhs: T, rhs: T): bool {
+        return lhs > rhs;
+    };
+};
+
+test is_sorted {
+    @expect(is_sorted(i32, [_]i32{}, asc(i32)));
+    @expect(is_sorted(i32, [_]i32{ 10 }, asc(i32)));
+    @expect(is_sorted(i32, [_]i32{ 1, 2, 3, 4, 5 }, asc(i32)));
+    @expect(is_sorted(i32, [_]i32{ -10, 1, 1, 1, 10 }, asc(i32)));
+
+    @expect(is_sorted(i32, [_]i32{}, desc(i32)));
+    @expect(is_sorted(i32, [_]i32{ -20 }, desc(i32)));
+    @expect(is_sorted(i32, [_]i32{ 3, 2, 1, 0, -1 }, desc(i32)));
+    @expect(is_sorted(i32, [_]i32{ 10, -10 }, desc(i32)));
+
+    @expect(is_sorted(i32, [_]i32{ 1, 1, 1, 1, 1 }, asc(i32)));
+    @expect(is_sorted(i32, [_]i32{ 1, 1, 1, 1, 1 }, desc(i32)));
+
+    @expect(!is_sorted(i32, [_]i32{ 5, 4, 3, 2, 1 }, asc(i32)));
+    @expect(!is_sorted(i32, [_]i32{ 1, 2, 3, 4, 5 }, desc(i32)));
+
+    @expect(is_sorted(u8, "abcd", asc(u8)));
+    @expect(is_sorted(u8, "zyxw", desc(u8)));
+    @expect(!is_sorted(u8, "abcd", desc(u8)));
+    @expect(!is_sorted(u8, "zyxw", asc(u8)));
+}
+
+const Algorithm = enum { insertion, heap, pdq, stable };
+
+const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
+
+@[testing] const run = fn(
+    comptime T: type,
+    algorithm: Algorithm,
+    items: []mut T,
+    less_than: impl Fn(lhs: T, rhs: T): bool,
+): void {
+    match (algorithm) {
+        .insertion => insertion(T, items, less_than),
+        .heap => heap(T, items, less_than),
+        .pdq => pdq(T, items, less_than),
+        .stable => stable(T, items, less_than),
+    }
+};
+
+/// Sorts a copy of `input` with every algorithm, ascending and descending, against `expected`
+@[testing] const check = fn(input: []i32, expected: []i32): void {
+    for (algorithms) |algorithm| {
+        let mut buf: [16]mut i32 = undefined;
+        let items = buf[0..input.len];
+
+        @memcpy(items, input);
+        run(i32, algorithm, items, asc(i32));
+        @expect(std.mem.eql(i32, items, expected));
+
+        @memcpy(items, input);
+        run(i32, algorithm, items, desc(i32));
+        for (items, 0..) |item, i| {
+            @expect(item == expected[expected.len - 1 - i]);
+        }
+    }
+};
+
+test "sort small inputs" {
+    check([_]i32{}, [_]i32{});
+    check([_]i32{ 1 }, [_]i32{ 1 });
+    check([_]i32{ 2, 1 }, [_]i32{ 1, 2 });
+    check([_]i32{ 1, 2, 3 }, [_]i32{ 1, 2, 3 });
+    check([_]i32{ 3, 2, 1 }, [_]i32{ 1, 2, 3 });
+    check([_]i32{ 5, 4, 3, 2, 1, 0, -1, -2 }, [_]i32{ -2, -1, 0, 1, 2, 3, 4, 5 });
+    check([_]i32{ 4, 1, 4, 1, 4, 1, 4 }, [_]i32{ 1, 1, 1, 4, 4, 4, 4 });
+    check([_]i32{ 7, 7, 7, 7, 7 }, [_]i32{ 7, 7, 7, 7, 7 });
+    check([_]i32{ 2, -5, 9, 0, 9, -5, 3 }, [_]i32{ -5, -5, 0, 2, 3, 9, 9 });
+}
+
+/// Fills `items` with pseudorandom values in `[0, modulus)`
+@[testing] const fill_random = fn(items: []mut i32, seed: u32, modulus: u32): void {
+    let mut state = seed;
+    for (items) |&mut item| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        item = @intCast(i32, state % modulus);
+    }
+};
+
+/// Fills `items` with `0, 1, 2, ...`, each value taken modulo `modulus`, reversed if `descending`
+@[testing] const fill_pattern = fn(items: []mut i32, modulus: usize, descending: bool): void {
+    for (items, 0..) |&mut item, i| {
+        let k = if (descending) items.len - i else i;
+        item = @intCast(i32, k % modulus);
+    }
+};
+
+test "sort large inputs" {
+    const n = 1000;
+    let mut input: [n]mut i32 = undefined;
+    let mut expected: [n]mut i32 = undefined;
+    let mut items: [n]mut i32 = undefined;
+
+    for (0..7) |shape| {
+        match (shape) {
+            0 => fill_random(input, 0x9e3779b9, 1_000_000),
+            1 => fill_random(input, 12345, 4),
+            2 => fill_pattern(input, n + 1, false),
+            3 => fill_pattern(input, n + 1, true),
+            4 => fill_pattern(input, 37, false),
+            5 => fill_pattern(input, 1, false),
+            _ => {
+                // Sorted except for a few misplaced items
+                fill_pattern(input, n + 1, false);
+                input[100] = 700;
+                input[700] = 100;
+                input[3] = 999;
+            },
+        }
+
+        @memcpy(expected, input);
+        insertion(i32, expected, asc(i32));
+        @expect(is_sorted(i32, expected, asc(i32)));
+
+        for (algorithms) |algorithm| {
+            @memcpy(items, input);
+            run(i32, algorithm, items, asc(i32));
+            @expect(std.mem.eql(i32, items, expected));
+        }
+    }
+}
+
+@cfg (testing) {
+    const Person = struct {
+        name: []u8,
+        age: u8,
+    };
+
+    /// Picks the field to order people by
+    const ByField = enum { name, age };
+
+    const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
+        match (field) {
+            .age => return lhs.age < rhs.age,
+            .name => {
+                for (0..@min(lhs.name.len, rhs.name.len)) |i| {
+                    if (lhs.name[i] != rhs.name[i]) return lhs.name[i] < rhs.name[i];
+                }
+                return lhs.name.len < rhs.name.len;
+            },
+        }
+    };
+}
+
+test "sort a struct by a field" {
+    let people = [_]Person{
+        .{ .name = "carol", .age = 41 },
+        .{ .name = "alice", .age = 30 },
+        .{ .name = "dave", .age = 19 },
+        .{ .name = "bob", .age = 25 },
+        .{ .name = "al", .age = 52 },
+    };
+
+    let by_age = fn(lhs: Person, rhs: Person): bool {
+        return person_less_than(.age, lhs, rhs);
+    };
+
+    let by_name = fn(lhs: Person, rhs: Person): bool {
+        return person_less_than(.name, lhs, rhs);
+    };
+
+    for (algorithms) |algorithm| {
+        let mut items: [5]mut Person = people;
+
+        run(Person, algorithm, items, by_age);
+        @expect(is_sorted(Person, items, by_age));
+        @expect(std.mem.eql(u8, items[0].name, "dave"));
+        @expect(std.mem.eql(u8, items[4].name, "al"));
+
+        run(Person, algorithm, items, by_name);
+        @expect(std.mem.eql(u8, items[0].name, "al"));
+        @expect(std.mem.eql(u8, items[1].name, "alice"));
+        @expect(std.mem.eql(u8, items[2].name, "bob"));
+        @expect(std.mem.eql(u8, items[3].name, "carol"));
+        @expect(std.mem.eql(u8, items[4].name, "dave"));
+    }
+}
+
+test "sort with a capturing closure" {
+    let mut items = [_]mut i32{ 5, -3, 2, -8, 0 };
+    let target: i32 = 0;
+    let closer = fn(lhs: i32, rhs: i32): bool {
+        return @abs(lhs - target) < @abs(rhs - target);
+    };
+
+    pdq(i32, items, closer);
+    @expect(std.mem.eql(i32, items, [_]i32{ 0, 2, -3, 5, -8 }));
+}
+
+test "sorts stay in bounds with an inconsistent comparator" {
+    // Claims every item is less than every other. The order is meaningless, but sorting must finish
+    let always = fn(lhs: i32, rhs: i32): bool {
+        _ = lhs;
+        _ = rhs;
+        return true;
+    };
+
+    for (algorithms) |algorithm| {
+        let mut items: [1000]mut i32 = undefined;
+        fill_random(items, 0x9e3779b9, 1000);
+        run(i32, algorithm, items, always);
+    }
+}
+
+test "sort optionals with empty ones last" {
+    let none_last = fn(lhs: std.Option(u32), rhs: std.Option(u32)): bool {
+        return match (lhs) {
+            .some => |l| match (rhs) {
+                .some => |r| l < r,
+                .none => true,
+            },
+            .none => false,
+        };
+    };
+
+    for (algorithms) |algorithm| {
+        let mut items = [_]mut std.Option(u32){ .empty, .of(3), .of(1), .empty, .of(2) };
+        run(std.Option(u32), algorithm, items, none_last);
+        @expect(items[0]? == 1);
+        @expect(items[1]? == 2);
+        @expect(items[2]? == 3);
+        @expect(items[3] == .none);
+        @expect(items[4] == .none);
+    }
+}
+
+const IdAndValue = struct {
+    id: usize,
+    value: i32,
+
+    const less_than = fn(lhs: IdAndValue, rhs: IdAndValue): bool {
+        return lhs.value < rhs.value;
+    };
+};
+
+test "stable sorts keep equal items in order" {
+    let input = [_]IdAndValue{
+        .{ .id = 0, .value = 2 },
+        .{ .id = 1, .value = 0 },
+        .{ .id = 2, .value = 1 },
+        .{ .id = 3, .value = 0 },
+        .{ .id = 4, .value = 2 },
+        .{ .id = 5, .value = 1 },
+        .{ .id = 6, .value = 0 },
+    };
+    let expected_ids = [_]usize{ 1, 3, 6, 2, 5, 0, 4 };
+
+    let mut items: [7]mut IdAndValue = input;
+    stable(IdAndValue, items, IdAndValue.less_than);
+    for (items, 0..) |item, i| {
+        @expect(item.id == expected_ids[i]);
+    }
+
+    items = input;
+    insertion(IdAndValue, items, IdAndValue.less_than);
+    for (items, 0..) |item, i| {
+        @expect(item.id == expected_ids[i]);
+    }
+}
+
+test "stable sort keeps equal items in order across merges" {
+    const n = 777;
+    let mut values: [n]mut i32 = undefined;
+    fill_random(values, 42, 10);
+    let mut items: [n]mut IdAndValue = undefined;
+    for (items, 0..) |&mut item, i| {
+        item = .{ .id = i, .value = values[i] };
+    }
+
+    stable(IdAndValue, items, IdAndValue.less_than);
+    for (1..n) |i| {
+        let prev = items[i - 1];
+        let cur = items[i];
+        @expect(prev.value < cur.value or (prev.value == cur.value and prev.id < cur.id));
+    }
+}
+
+@cfg (testing) {
+    /// Orders two parallel arrays by the first, through only `less_than` and `swap` on indices
+    const ParallelContext = struct {
+        keys: []mut u8,
+        values: []mut u8,
+    };
+
+    impl SortContext for ParallelContext {
+        pub const less_than = fn(self, a: usize, b: usize): bool {
+            return self.keys[a] < self.keys[b];
+        };
+
+        pub const swap = fn(self, a: usize, b: usize): void {
+            let k = self.keys[a];
+            self.keys[a] = self.keys[b];
+            self.keys[b] = k;
+            let v = self.values[a];
+            self.values[a] = self.values[b];
+            self.values[b] = v;
+        };
+    }
+}
+
+test "context sorts move parallel arrays within a range" {
+    let mut keys = [_]mut u8{ 9, 4, 3, 1, 2, 0 };
+    let mut values = [_]mut u8{ 'z', 'd', 'c', 'a', 'b', 'y' };
+    let ctx: ParallelContext = .{ .keys = keys, .values = values };
+
+    // The first and last items are outside the range
+    pdq_context(1, 5, ctx);
+    @expect(std.mem.eql(u8, keys, [_]u8{ 9, 1, 2, 3, 4, 0 }));
+    @expect(std.mem.eql(u8, values, "zabcdy"));
+
+    for (0..3) |which| {
+        keys = .{ 5, 3, 4, 1, 2, 0 };
+        values = .{ 'e', 'c', 'd', 'a', 'b', 'z' };
+        match (which) {
+            0 => insertion_context(0, 5, ctx),
+            1 => heap_context(0, 5, ctx),
+            _ => stable_context(0, 5, ctx),
+        }
+        @expect(std.mem.eql(u8, values, "abcdez"));
+    }
+}

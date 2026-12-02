@@ -223,12 +223,19 @@ test parse_int "other bases" {
 test parse_int "around the unchecked length" {
     @expect(parse_int(u64, "ffffffffffffffff", 16)? == std.math.max_int(u64));
     @expect(parse_int(u64, "00000000000000000001", 16)? == 1);
-    @expect(parse_int(i64, "-111111111111111111111111111111111111111111111111111111111111111", 2)?
-        == -std.math.max_int(i64));
-    @expect(parse_int(i64, "-1000000000000000000000000000000000000000000000000000000000000000", 2)?
-        == std.math.min_int(i64));
-    @expect(parse_int(i64, "1000000000000000000000000000000000000000000000000000000000000000", 2)
-        .eq(ParseIntError.pos_overflow));
+    @expect(
+        parse_int(i64, "-111111111111111111111111111111111111111111111111111111111111111", 2)? ==
+            -std.math.max_int(i64),
+    );
+    @expect(
+        parse_int(i64, "-1000000000000000000000000000000000000000000000000000000000000000", 2)? ==
+            std.math.min_int(i64),
+    );
+    @expect(parse_int(
+        i64,
+        "1000000000000000000000000000000000000000000000000000000000000000",
+        2,
+    ).eq(ParseIntError.pos_overflow));
     @expect(parse_int(u8, "99", 10)? == 99);
     @expect(parse_int(u8, "099", 10)? == 99);
     @expect(parse_int(u8, "999", 10).eq(ParseIntError.pos_overflow));
@@ -262,6 +269,7 @@ test ParseIntError "joins other errors and passes through ?" {
         if (s.len == 0) return .fail(.missing);
         return .of(parse_int(u16, s, 10)?);
     };
+
     @expect(port("8080")? == 8080);
     @expect(port("").eq(ConfigError.missing));
     @expect(port("70000").eq(ConfigError.pos_overflow));

@@ -25,6 +25,7 @@ pub import "meta/meta.gh" as meta;
 pub import "cpu/cpu.gh" as cpu;
 pub import "simd/simd.gh" as simd;
 pub import "process/process.gh" as process;
+pub import "sort/sort.gh" as sort;
 
 test {
     import "os/os.gh";
@@ -37,6 +38,7 @@ test {
     import "cpu/cpu.gh";
     import "simd/simd.gh";
     import "process/process.gh";
+    import "sort/sort.gh";
 }
 
 @cfg (os.HAS_BACKEND) {
