@@ -1191,8 +1191,7 @@ auto formatter::decl_prefix(const decl_stmt& node) -> syntax::doc_id {
 }
 
 auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id {
-    // An expression body needs no `;` of its own, unless it keeps what follows the construct out
-    // of the body, as in `a == if (c) 0 else 1; and b`
+    // Expression bodies omit `;` unless needed to delimit trailing tokens (e.g. `...1; and b`)
     if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) {
         // A label's body is a statement, which the `;` ends too: `f(blk: while (c) {} else 0;)`
         if (owner && semicolon_after_ != ast_.end_location_of(*owner) &&
