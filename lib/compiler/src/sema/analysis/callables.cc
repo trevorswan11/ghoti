@@ -930,6 +930,18 @@ auto analyzer::names_function(const function_ref& fn, sema::type& declared) -> b
                                   &comp_.ctx().with_erasure(thin, true) == &declared);
 }
 
+auto analyzer::require_runtime_body(const instance& body, const source& src) -> result<void> {
+    // A return type that only exists at compile time is out of reach of a runtime environment
+    if (!body.comptime_only) { return {}; }
+    return comp_.report(
+        u_,
+        src,
+        sema::error::COMPTIME_EVALUATION_FAILED,
+        fmt::format(
+            "A closure returning '{}' must run at compile time, so it can't capture runtime values",
+            comp_.ctx().type_display_name(*body.return_type)));
+}
+
 auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     TRY(require_runtime(src));
@@ -942,6 +954,7 @@ auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const sourc
             fmt::format("Expected {} arguments, found {}", impl.params.size(), args.size()));
     }
 
+    TRY(require_runtime_body(body, src));
     std::vector<gir::value> values;
     for (usize i{0}; i < args.size(); ++i) {
         const auto given{TRY(resolve_value(args[i], src))};
@@ -979,6 +992,7 @@ auto analyzer::call_closure(const operand&       callee,
             fmt::format("Expected {} arguments, found {}", body.params.size(), args.size()));
     }
 
+    TRY(require_runtime_body(body, src));
     const auto& impl{body.type->get_data().as<sema::types::function>()};
     auto        env{TRY(closure_address(callee, src))};
     env.type.emplace(*impl.params[0]);

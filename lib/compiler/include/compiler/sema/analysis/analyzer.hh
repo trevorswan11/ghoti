@@ -465,6 +465,9 @@ class analyzer {
                                              std::string_view     name,
                                              gsl::span<const ref> args,
                                              gsl::span<const u32> pack_mask) -> result<operand>;
+    // Reports a closure body called with a runtime environment when it must run at compile time
+    [[nodiscard]] auto require_runtime_body(const instance& body, const source& src)
+        -> result<void>;
     // A call of a closure's `.thunk`, its environment the first argument
     [[nodiscard]] auto call_thunk(instance& body, gsl::span<const ref> args, const source& src)
         -> result<operand>;
