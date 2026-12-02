@@ -208,6 +208,21 @@ namespace ghoti::ast {
 [[nodiscard]] auto try_parse_callconv(syntax::parser& parser)
     -> stdx::result<calling_convention, syntax::diagnostic>;
 
+// One entry of a closure's capture clause, `|x, mut y, &z, &mut w, n = e|`
+struct closure_capture {
+    enum class mode : u8 {
+        COPY,       // `x`: the value when the closure is made
+        OWNED,      // `mut x`: a copy the body can change, kept across calls
+        SHARED,     // `&x`: the original, read-only
+        SHARED_MUT, // `&mut x`: the original, writable
+    };
+
+    mode              how{mode::COPY};
+    identifier_handle name;
+    // `n = e` captures the value of `e`, evaluated where the closure is made
+    stdx::option<expr_handle> init{};
+};
+
 struct function_expr {
     struct parameter {
         discardable_ident_handle       name;
@@ -255,6 +270,9 @@ struct function_expr {
     std::vector<impl_bound>      impl_bounds{};
     stdx::option<attribute_list> attributes{};
     stdx::option<node_id>        declaring_decl{}; // set when this literal initializes a decl
+    // A literal's capture clause, between its return type and its body
+    std::vector<closure_capture> captures{};
+    bool                         captures_force_break{false}; // trailing comma before `|`
 
     // Parse the function as a value. Meant for the parser LUT
     [[nodiscard]] static auto parse(syntax::parser& parser)

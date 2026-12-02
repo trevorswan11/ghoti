@@ -295,8 +295,13 @@ enum : u32 {
     PAT_THROUGH_POINTER = 1U << 3,
 
     // a capture's `by_ref` word
-    CAPTURE_BY_REF = 1U << 0,
-    CAPTURE_UNREAD = 1U << 1, // only its type or `.len` is read, never its value
+    CAPTURE_BY_REF   = 1U << 0,
+    CAPTURE_UNREAD   = 1U << 1, // only its type or `.len` is read, never its value
+    CAPTURE_SHARED   = 1U << 2, // `&x`: the original, read-only
+    CAPTURE_OWNED    = 1U << 3, // `mut x`: a copy the body changes across calls
+    CAPTURE_EXPLICIT = 1U << 4, // listed in the capture clause, as `x` when no other bit is set
+    // `CAPTURE_BY_REF` only for method calls, borrowed when one of them takes `&mut self`
+    CAPTURE_RECEIVER = 1U << 5,
 
     // attribute
     ATTR_READS_PARAMS = 1U << 0, // its arguments read the function's parameters

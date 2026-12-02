@@ -1,0 +1,296 @@
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <stdx/types.hh>
+
+#include "compiler/sema/error.hh"
+#include "helpers/analysis_run.hh"
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+[[nodiscard]] auto diags(std::string_view source) -> helpers::resolve_result {
+    return helpers::type_check_diags(source);
+}
+
+auto check(std::string_view source, std::string_view message) -> void {
+    const auto found{diags(source)};
+    INFO(fmt::format("{}", fmt::join(found.messages, "\n")));
+    CHECK(found.message_contains(message));
+}
+
+auto accepts(std::string_view source) -> void {
+    const auto found{diags(source)};
+    INFO(fmt::format("{}", fmt::join(found.messages, "\n")));
+    CHECK(found.messages.empty());
+}
+
+} // namespace
+
+TEST_CASE("A capture clause sets how a closure takes what it lists") {
+    SECTION("`&x` shares the original, so the closure sees later writes") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let mut n: i32 = 1;
+                let get = fn(): i32 |&n| { return n; };
+                n = 5;
+                return get() - 5;
+            };
+        )") == 0);
+    }
+
+    SECTION("`x` keeps the value from when the closure is made") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let mut n: i32 = 1;
+                let get = fn(): i32 |n| { return n; };
+                n = 5;
+                return get() - 1;
+            };
+        )") == 0);
+    }
+
+    SECTION("`mut x` keeps a copy the closure changes across calls") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let mut k: i32 = 1;
+                let bump = fn(): i32 |mut k| { k += 1; return k; };
+                if (bump() != 2 or bump() != 3) return 1;
+                return k - 1;
+            };
+        )") == 0);
+    }
+
+    SECTION("`&mut x` writes the original") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let mut calls: usize = 0;
+                let target: i32 = 4;
+                let closer = fn(lhs: i32, rhs: i32): bool |&target, &mut calls| {
+                    calls += 1;
+                    return @abs(lhs - target) < @abs(rhs - target);
+                };
+                if (!closer(3, 9) or !closer(5, 0)) return 1;
+                return @intCast(i32, calls) - 2;
+            };
+        )") == 0);
+    }
+
+    SECTION("`n = e` captures a value computed where the closure is made") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let base: i32 = 10;
+                let add = fn(x: i32): i32 |off = base * 2, mut total = 0| {
+                    total += x;
+                    return total + off;
+                };
+                if (add(1) != 21) return 1;
+                return add(2) - 23;
+            };
+        )") == 0);
+    }
+
+    SECTION("a `move fn` copies what it doesn't list") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let mut log: i32 = 0;
+                let mut count: i32 = 0;
+                let step = move fn(): i32 |&log| { count += 1; return log + count; };
+                log = 100;
+                if (step() != 101 or step() != 102) return 1;
+                return count;
+            };
+        )") == 0);
+    }
+
+    SECTION("nested closures borrow through an outer one's own copy") {
+        CHECK(helpers::compile_and_run(R"(
+            pub const main = fn(): i32 {
+                let mut n: i32 = 1;
+                let outer = fn(): i32 {
+                    let inner = fn(): i32 |&n| { return n; };
+                    return inner();
+                };
+                n = 3;
+                let mut m: i32 = 1;
+                let owner = fn(): i32 |mut m| {
+                    let add = fn(): void |&mut m| { m += 10; };
+                    add();
+                    return m;
+                };
+                return outer() * 100 + owner() - 311;
+            };
+        )") == 0);
+    }
+}
+
+TEST_CASE("Captures used as method receivers and large copies") {
+    SECTION("a method taking `&mut self` borrows the receiver, one taking `&self` copies it") {
+        CHECK(helpers::compile_and_run(R"(
+            const C = struct {
+                v: i32,
+                pub const bump = fn(&mut self): void { self.v += 1; };
+                pub const get = fn(&self): i32 { return self.v; };
+            };
+            const Outer = struct { pub c: C };
+            const make = fn(): auto {
+                let mut c: C = .{ .v = 7 };
+                c.v += 1;
+                return fn(): i32 { return c.get(); };
+            };
+            pub const main = fn(): i32 {
+                let mut c: C = .{ .v = 1 };
+                let go = fn(): i32 { c.bump(); return c.get(); };
+                if (go() != 2 or c.v != 2) return 1;
+                let mut o: Outer = .{ .c = .{ .v = 1 } };
+                let deep = fn(): void { o.c.bump(); };
+                deep();
+                if (o.c.v != 2) return 2;
+                return make()() - 8;
+            };
+        )") == 0);
+    }
+
+    SECTION("a large read-only capture is copied, so its closure can escape") {
+        CHECK(helpers::compile_and_run(R"(
+            const Big = struct { pub a: i64, pub b: i64, pub c: i64, pub d: i64 };
+            const make = fn(): auto {
+                let mut big = Big{ .a = 1, .b = 2, .c = 3, .d = 4 };
+                big.a = 7;
+                return fn(): i64 { return big.a + big.d; };
+            };
+            pub const main = fn(): i32 { return @intCast(i32, make()()) - 11; };
+        )") == 0);
+    }
+}
+
+TEST_CASE("Capture clauses at compile time, in generics and packs") {
+    SECTION("every mode in a compile-time block") {
+        CHECK(helpers::compile_and_run(R"(
+            const run = fn(): i32 {
+                comptime {
+                    let mut n: i32 = 1;
+                    let get = fn(): i32 |&n| { return n; };
+                    n = 5;
+                    let mut k: i32 = 1;
+                    let bump = fn(): i32 |mut k| { k += 1; return k; };
+                    let first = bump();
+                    let second = bump();
+                    let mut w: i32 = 0;
+                    let set = fn(): void |&mut w| { w = 7; };
+                    set();
+                    let snap = fn(): i32 |k| { return k; };
+                    let doubled = fn(): i32 |x = n * 2| { return x; };
+                    return get() * 1000 + first * 100 + second * 10 + w + snap() + doubled();
+                }
+            };
+            pub const main = fn(): i32 { return run() - 5248; };
+        )") == 0);
+    }
+
+    SECTION("a generic closure, a copied local generic, and an owned pack") {
+        CHECK(helpers::compile_and_run(R"(
+            const generic_closure = fn(): i32 {
+                let mut base: i32 = 1;
+                let add = fn(x: auto): i32 |&base| { return @intCast(i32, x) + base; };
+                base = 10;
+                return add(@as(u8, 2)) + add(@as(i64, 3));
+            };
+            const local_generic = fn(): auto {
+                let mut t: i32 = 5;
+                t += 1;
+                let g = fn(x: auto): i32 { return @intCast(i32, x) + t; };
+                return fn(): i32 |g| { return g(@as(u8, 1)); };
+            };
+            const packs = fn(rest...): i32 {
+                let sum = fn(): i32 |mut rest| { return rest[0] + rest[1]; };
+                return sum() * 10 + sum();
+            };
+            pub const main = fn(): i32 {
+                if (generic_closure() != 25) return 1;
+                if (local_generic()() != 7) return 2;
+                return packs(@as(i32, 1), @as(i32, 2)) - 33;
+            };
+        )") == 0);
+    }
+}
+
+TEST_CASE("A copy whose original changes before the closure runs is an error") {
+    SECTION("a use after the write") {
+        check("pub const f = fn(): i32 { let mut n: i32 = 1; let get = fn(): i32 { return n; }; "
+              "n = 5; return get(); };",
+              "'n' was copied into 'get' when 'get' was made, so 'get' won't see this write");
+    }
+
+    SECTION("a use earlier in a loop around the write") {
+        check("pub const f = fn(): i32 { let mut n: i32 = 1; let get = fn(): i32 { return n; }; "
+              "let mut s: i32 = 0; while (s < 3) : (s += 1) { s += get(); n = 5; } return s; };",
+              "won't see this write");
+    }
+
+    SECTION("listing the capture, a closure no longer used, or one made in the loop is fine") {
+        accepts("pub const f = fn(): i32 { let mut n: i32 = 1; let get = fn(): i32 |n| { return "
+                "n; }; n = 5; return get(); };");
+        accepts("pub const f = fn(): i32 { let mut n: i32 = 1; let get = fn(): i32 { return n; }; "
+                "let y = get(); n = 5; return y; };");
+        accepts(
+            "pub const f = fn(): i32 { let mut s: i32 = 0; let mut n: i32 = 1; while (s < 3) "
+            ": (s += 1) { let get = fn(): i32 { return n; }; s += get(); n = 5; } return s; };");
+    }
+}
+
+TEST_CASE("Capture clauses report misuse") {
+    SECTION("writing a copy or a shared capture") {
+        check("pub const f = fn(): void { let mut n: i32 = 1; let g = fn(): void |n| { n = 2; }; "
+              "g(); };",
+              "'n' is captured by copy; capture 'mut n'");
+        check("pub const f = fn(): void { let mut n: i32 = 1; let g = fn(): void |&n| { n = 2; }; "
+              "g(); };",
+              "'n' is captured shared read-only");
+        check("pub const f = fn(): void { let g = fn(): void |n = 1| { n = 2; }; g(); };",
+              "'n' is captured by copy");
+    }
+
+    SECTION("`&mut` of something the closure can't write") {
+        check("pub const f = fn(): void { let n: i32 = 1; let g = fn(): void |&mut n| { n = 2; }; "
+              "g(); };",
+              "Cannot capture 'n' by '&mut'");
+        check("pub const f = fn(p: i32): void { let g = fn(): void |&mut p| { p = 2; }; g(); };",
+              "a closure can't write a parameter");
+    }
+
+    SECTION("names that aren't captures") {
+        check("pub const f = fn(): void { let mut n: i32 = 1; let g = fn(): void |n| { }; g(); n "
+              "= 2; };",
+              "'n' is listed in the capture clause, but the closure never uses it");
+        check("pub const f = fn(): i32 { const N: i32 = 1; let g = fn(): i32 |N| { return N; }; "
+              "return g(); };",
+              "'N' is known at compile time");
+        check("pub const f = fn(): void { let n: i32 = 1; let g = fn(): i32 |n, &n| { return n; }; "
+              "};",
+              "'n' is listed twice");
+        check("pub const g = fn(): i32 |x| { return 0; };",
+              "A capture clause takes values from an enclosing function");
+    }
+
+    SECTION("a borrow that escapes names what to copy") {
+        check("pub const f = fn(): auto { let mut n: i32 = 1; return fn(): i32 |&n| { return n; }; "
+              "};",
+              "Closure borrows 'n' from its enclosing function and cannot be returned directly; "
+              "list 'n' in its capture clause to copy it");
+    }
+
+    SECTION("a pack has no place to share") {
+        check("pub const f = fn(rest...): usize { let g = fn(): usize |&rest| { return rest.len; "
+              "}; return g(); };\npub const h = fn(): usize { return f(1, 2); };",
+              "A pack has no single place to share");
+    }
+}
+
+} // namespace ghoti::tests

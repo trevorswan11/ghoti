@@ -151,6 +151,8 @@ enum class error : u8 {
     DUPLICATE_SYMBOL,
     RANGE_VALUE_TOO_LARGE,
     ALIASED_MUTABLE_CAPTURE,
+    STALE_CAPTURE,
+    ILLEGAL_CLOSURE_CAPTURE,
 };
 
 using diagnostic  = diagnostic<error>;

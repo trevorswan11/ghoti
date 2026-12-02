@@ -1997,4 +1997,31 @@ TEST_CASE("A match on several values lays out like any initializer and pattern")
           "const v = match (.{\n    a,\n    b,\n}) { _ => 0 };\n");
 }
 
+TEST_CASE("A closure's capture clause stays on its return type's line") {
+    round_trips(R"(const f = fn(): void {
+    let closer = fn(lhs: i32, rhs: i32): bool |&target, &mut calls, mut n, k| {
+        return lhs < rhs;
+    };
+};)");
+    round_trips(R"(const f = fn(): void {
+    let add = fn(x: i32): i32 |off = base * 2, mut total = 0| {
+        return x + off;
+    };
+    let g = move fn(): i32 |&log| {
+        return log;
+    };
+};)");
+
+    // A clause too long for its line breaks one capture per line, as a trailing comma does
+    round_trips(R"(const f = fn(): void {
+    let g = fn(): i32 |
+        &first_long_capture_name,
+        &mut second_long_capture_name,
+        third_long_capture_name,
+    | {
+        return 0;
+    };
+};)");
+}
+
 } // namespace ghoti::tests

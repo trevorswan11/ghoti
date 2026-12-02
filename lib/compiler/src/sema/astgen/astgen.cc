@@ -673,6 +673,21 @@ auto generator::collect_mutation_sites() -> void {
                t == token_type_t::AND_MUT_POLY || t == token_type_t::CARET_MUT_POLY;
     }};
     for (const auto id : ast_.all_nodes()) {
+        // `name.method(...)` may write `name` through a `&mut self`, which only Sema can tell. A
+        // method of a part of `name` has no method name Sema can check, so it's borrowed
+        if (const auto call{ast_.get_as_opt<ast::call_expr>(id)}) {
+            const auto dot{ast_.get_as_opt<ast::dot_expr>(call->function)};
+            const auto direct{dot ? ast_.get_as_opt<ast::identifier_expr>(dot->object)
+                                  : stdx::none};
+            const auto root{dot ? root_name(dot->object) : stdx::none};
+            if (root) {
+                receiver_sites_.emplace_back(
+                    receiver_site{.at     = location_of(id),
+                                  .name   = *root,
+                                  .method = direct ? name_of(dot->member) : std::string_view{}});
+            }
+        }
+
         stdx::option<ast::node_id> written;
         if (const auto assign{ast_.get_as_opt<ast::assignment_expr>(id)}) {
             written.emplace(assign->lhs);
@@ -688,7 +703,149 @@ auto generator::collect_mutation_sites() -> void {
             mutation_sites_.emplace_back(location_of(id), *name);
         }
     }
+    for (const auto id : ast_.nodes_of<ast::function_expr>()) {
+        for (const auto& entry : ast_.get_as<ast::function_expr>(id).captures) {
+            if (entry.how == ast::closure_capture::mode::SHARED_MUT && !entry.init) {
+                mutation_sites_.emplace_back(location_of(entry.name), name_of(entry.name));
+            }
+        }
+    }
     std::ranges::sort(mutation_sites_, {}, &std::pair<source_location, std::string_view>::first);
+    std::ranges::sort(receiver_sites_, {}, &receiver_site::at);
+}
+
+auto generator::receivers_within(ast::node_id fn) const
+    -> ankerl::unordered_dense::map<std::string_view, std::vector<std::string_view>> {
+    ankerl::unordered_dense::map<std::string_view, std::vector<std::string_view>> names;
+    const auto start{location_of(fn)};
+    const auto end{ast_.end_location_of(fn)};
+    auto       it{std::ranges::lower_bound(receiver_sites_, start, {}, &receiver_site::at)};
+    for (; it != receiver_sites_.end() && it->at < end; ++it) {
+        auto& methods{names[it->name]};
+        if (!std::ranges::contains(methods, it->method)) { methods.emplace_back(it->method); }
+    }
+    return names;
+}
+
+namespace {
+
+// The loops being lowered around the current point of a function
+[[nodiscard]] auto active_loops(const std::vector<jump_target>& targets) -> std::vector<u32> {
+    std::vector<u32> loops;
+    for (const auto& target : targets) {
+        if (target.is_loop) { loops.emplace_back(std::to_underlying(target.inst)); }
+    }
+    return loops;
+}
+
+} // namespace
+
+auto generator::note_copies(ast::node_id                        literal,
+                            const std::vector<capture_slot>&    captures,
+                            bool                                moves,
+                            stdx::option<const ast::decl_stmt&> decl) -> void {
+    // Only a closure bound to a name can run after a later write
+    if (moves || !decl || functions_.empty()) { return; }
+    const auto closure_name{name_of(decl->name)};
+    const auto closure_found{lookup(closure_name)};
+    const auto closure{closure_found.as_opt<lookup_hit>()};
+    if (!closure) { return; }
+    for (const auto& slot : captures) {
+        if (slot.by_ref || slot.shared || slot.owned || slot.explicit_copy || slot.init ||
+            !slot.reads_value) {
+            continue;
+        }
+        const auto copied_found{lookup(slot.name)};
+        const auto copied{copied_found.as_opt<lookup_hit>()};
+        if (!copied) { continue; }
+        const auto inst{as_inst(copied->found.value)};
+        const bool written{copied->found.kind == binding_kind::PLACE ||
+                           (inst && out_.tag_of(*inst) == tag::param)};
+        if (!written) { continue; }
+        copies_[std::to_underlying(copied->found.value)].emplace_back(copied_capture{
+            .closure        = std::to_underlying(closure->found.value),
+            .closure_name   = closure_name,
+            .name           = slot.name,
+            .made_at        = location_of(literal),
+            .closure_at     = closure->found.at,
+            .function_depth = functions_.size(),
+            .loops          = active_loops(functions_.back().targets),
+        });
+    }
+}
+
+auto generator::report_stale(const copied_capture& copy, source_location write) -> void {
+    sema::diagnostic d{fmt::format("'{0}' was copied into '{1}' when '{1}' was made, so '{1}' "
+                                   "won't see this write; list '&{0}' in its capture clause to "
+                                   "share '{0}', or '{0}' to keep the copy",
+                                   copy.name,
+                                   copy.closure_name),
+                       sema::error::STALE_CAPTURE,
+                       write};
+    d.with_note(fmt::format("'{}' copies '{}' here", copy.closure_name, copy.name),
+                located_span{mod_.path, {copy.made_at, copy.made_at}});
+    diags_.emplace_back(std::move(d));
+}
+
+auto generator::note_write(const binding& written, source_location at) -> void {
+    const auto copies{copies_.find(std::to_underlying(written.value))};
+    if (copies == copies_.end() || functions_.empty()) { return; }
+    const auto loops{active_loops(functions_.back().targets)};
+    for (const auto& copy : copies->second) {
+        // A use earlier in a loop around this write runs again after it
+        const auto uses{closure_uses_.find(copy.closure)};
+        const bool looped{uses != closure_uses_.end() &&
+                          std::ranges::any_of(uses->second, [&](const closure_use& use) {
+                              return use.function_depth == functions_.size() &&
+                                     copy.function_depth == functions_.size() &&
+                                     std::ranges::any_of(use.loops, [&](u32 loop) {
+                                         return std::ranges::contains(loops, loop) &&
+                                                !std::ranges::contains(copy.loops, loop);
+                                     });
+                          })};
+        if (looped) {
+            report_stale(copy, at);
+            continue;
+        }
+        stale_[copy.closure].emplace_back(stale_write{
+            .copy           = copy,
+            .at             = at,
+            .function_depth = functions_.size(),
+            .loops          = loops,
+        });
+    }
+}
+
+auto generator::note_closure_use(const binding& used, source_location at) -> void {
+    if (functions_.empty()) { return; }
+    const auto key{std::to_underlying(used.value)};
+    const auto loops{active_loops(functions_.back().targets)};
+    if (std::ranges::any_of(copies_, [&](const auto& entry) {
+            return std::ranges::contains(entry.second, key, &copied_capture::closure);
+        })) {
+        closure_uses_[key].emplace_back(
+            closure_use{.at = at, .function_depth = functions_.size(), .loops = loops});
+    }
+    const auto writes{stale_.find(key)};
+    if (writes == stale_.end()) { return; }
+    auto& pending{writes->second};
+    for (auto it{pending.begin()}; it != pending.end();) {
+        // A later use, or a use in a loop around the write that the closure was made outside of
+        const bool later{it->at < at};
+        const bool looped{it->function_depth == functions_.size() &&
+                          it->copy.function_depth == functions_.size() &&
+                          std::ranges::any_of(loops, [&](u32 loop) {
+                              return std::ranges::contains(it->loops, loop) &&
+                                     !std::ranges::contains(it->copy.loops, loop);
+                          })};
+        if (!later && !looped) {
+            ++it;
+            continue;
+        }
+
+        report_stale(it->copy, it->at);
+        it = pending.erase(it);
+    }
 }
 
 auto generator::mutated_within(ast::node_id fn) const

@@ -451,6 +451,7 @@ enum class capture_mode : u8 {
     VALUE,   // `T`: Copyable  and never mutated by the closure body
     REF,     // `&T`: an aggregate that the closure body only ever reads
     MUT_REF, // `&mut T`: the closure body assigns to it or takes `&mut`/`^mut` of it
+    OWNED,   // `T`: a copy of the closure's own, which its body changes across calls
 };
 
 struct closure_capture {
@@ -458,6 +459,8 @@ struct closure_capture {
     gsl::not_null<type*> captured_type;
     gsl::not_null<type*> storage_type;
     capture_mode         mode;
+    // A copy the body reads through a load, as a capture it would have borrowed
+    bool as_place{false};
 };
 
 struct closure_t {

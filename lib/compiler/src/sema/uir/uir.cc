@@ -223,7 +223,10 @@ constexpr std::array FUNC{field{BODY, "params"},
                           field{U32, "flags", {}, FN_FLAGS},
                           field{BODY, "attrs"},
                           field{LIST, "impl_bounds", IMPL_BOUND_ITEMS}};
-constexpr std::array CLOSURE{field{REF, "func"}, field{LIST, "captures", CAPTURE_ITEMS}};
+constexpr std::array RECEIVER_ITEMS{field{U32, "capture"}, field{STR, "method"}};
+constexpr std::array CLOSURE{field{REF, "func"},
+                             field{LIST, "captures", CAPTURE_ITEMS},
+                             field{LIST, "receivers", RECEIVER_ITEMS}};
 constexpr std::array ATTRIBUTE{field{U32, "kind", {}, {}, describe_attribute},
                                field{REFS, "args"},
                                field{U32, "flags", {}, ATTR_FLAGS}};

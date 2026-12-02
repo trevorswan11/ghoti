@@ -1591,6 +1591,35 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         });
     }
 
+    // A capture clause stays on the return type's line, one capture per line when it breaks
+    auto clause{doc_manager_.nil()};
+    if (!node.captures.empty()) {
+        std::vector<syntax::doc_id> captures;
+        captures.reserve(node.captures.size());
+        for (const auto& capture : node.captures) {
+            const auto mode{[&] {
+                switch (capture.how) {
+                case closure_capture::mode::OWNED:      return "mut ";
+                case closure_capture::mode::SHARED:     return "&";
+                case closure_capture::mode::SHARED_MUT: return "&mut ";
+                default:                                return "";
+                }
+            }()};
+            captures.emplace_back(doc_manager_.concat({
+                doc_manager_.text(mode),
+                format(capture.name),
+                capture.init
+                    ? doc_manager_.concat({doc_manager_.text(" = "), format(**capture.init)})
+                    : doc_manager_.nil(),
+            }));
+        }
+        clause = doc_manager_.concat({
+            doc_manager_.text(" "),
+            doc_manager_.delimited(
+                "|", "|", std::move(captures), false, true, node.captures_force_break),
+        });
+    }
+
     return doc_manager_.concat({
         attributes,
         move,
@@ -1599,6 +1628,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         callconv_doc,
         doc_manager_.text(": "),
         format(node.explicit_return_type),
+        clause,
         doc_manager_.text(" "),
         format(*node.body),
     });

@@ -1244,6 +1244,64 @@ auto parse_function_header(syntax::parser& parser)
     return header;
 }
 
+namespace {
+
+struct capture_clause {
+    std::vector<closure_capture> captures;
+    bool                         force_break{false};
+};
+
+// `|x, mut y, &z, &mut w, n = e|`, starting with the current token on the opening `|`
+[[nodiscard]] auto parse_capture_clause(syntax::parser& parser)
+    -> stdx::result<capture_clause, syntax::diagnostic> {
+    const auto     open{parser.get_current_token()};
+    capture_clause clause;
+    if (parser.peek_token_is(syntax::token_type_t::BW_OR)) {
+        return make_syntax_err("A capture clause lists at least one capture; leave it out instead",
+                               syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+                               open);
+    }
+
+    while (true) {
+        parser.advance();
+        auto how{closure_capture::mode::COPY};
+        switch (parser.get_current_token().type) {
+        case syntax::token_type_t::MUT:     how = closure_capture::mode::OWNED; break;
+        case syntax::token_type_t::BW_AND:  how = closure_capture::mode::SHARED; break;
+        case syntax::token_type_t::AND_MUT: how = closure_capture::mode::SHARED_MUT; break;
+        default:                            break;
+        }
+        if (how != closure_capture::mode::COPY) { parser.advance(); }
+        closure_capture entry{.how = how, .name = TRY(identifier_expr::parse(parser))};
+
+        // An init capture copies a value it computes, which has no place to share
+        if (parser.peek_token_is(syntax::token_type_t::ASSIGN)) {
+            if (entry.how == closure_capture::mode::SHARED ||
+                entry.how == closure_capture::mode::SHARED_MUT) {
+                return make_syntax_err("A capture given a value copies it, so it can't be `&` or "
+                                       "`&mut`; write `name = value` or `mut name = value`",
+                                       syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+                                       parser.get_peek_token());
+            }
+            parser.advance();
+            parser.advance();
+            entry.init.emplace(TRY(parser.parse_expression(syntax::bind_precedence::BITWISE_OR)));
+        }
+        clause.captures.emplace_back(std::move(entry));
+
+        if (!parser.peek_token_is(syntax::token_type_t::COMMA)) { break; }
+        parser.advance();
+        if (parser.peek_token_is(syntax::token_type_t::BW_OR)) {
+            clause.force_break = true;
+            break;
+        }
+    }
+    TRY(parser.expect_peek(syntax::token_type_t::BW_OR));
+    return clause;
+}
+
+} // namespace
+
 auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();
@@ -1274,6 +1332,19 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
 
     const bool has_defaults{
         std::ranges::any_of(parameters, [](const auto& p) { return p.default_value.has_value(); })};
+
+    // A capture clause names how the body takes what it lists, so a body must follow
+    capture_clause clause;
+    if (parser.peek_token_is(syntax::token_type_t::BW_OR)) {
+        parser.advance();
+        clause = TRY(parse_capture_clause(parser));
+        if (!parser.peek_token_is(syntax::token_type_t::LBRACE)) {
+            return make_syntax_err("A capture clause belongs to a function with a body; expected "
+                                   "'{' after it",
+                                   syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+                                   parser.get_peek_token());
+        }
+    }
 
     // No body: `fn(params): ret` is a function*type value
     if (!parser.peek_token_is(syntax::token_type_t::LBRACE)) {
@@ -1326,6 +1397,11 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
                                                  has_explicit_conv,
                                                  false,
                                                  std::move(impl_bounds))};
+    if (!clause.captures.empty()) {
+        auto& literal{parser.get_ast().get_as_mut<function_expr>(*fn)};
+        literal.captures             = std::move(clause.captures);
+        literal.captures_force_break = clause.force_break;
+    }
     if (has_defaults) { parser.note_defaulted_function(*fn, fn_start); }
     return fn;
 }

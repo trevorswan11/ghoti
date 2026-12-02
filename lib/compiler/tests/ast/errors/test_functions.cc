@@ -194,4 +194,24 @@ TEST_CASE("`impl` is only a parameter's or a return type (#619)") {
                                                  std::pair{0UZ, 2UZ}});
 }
 
+TEST_CASE("A capture clause lists captures before a body") {
+    helpers::test_parser_fail(
+        "fn(): i32 |a| ;",
+        syntax::diagnostic{
+            "A capture clause belongs to a function with a body; expected '{' after it",
+            syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+            std::pair{0UZ, 14UZ}});
+    helpers::test_parser_fail(
+        "fn(): i32 |&a = 1| { return 0; };",
+        syntax::diagnostic{"A capture given a value copies it, so it can't be `&` or `&mut`; write "
+                           "`name = value` or `mut name = value`",
+                           syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+                           std::pair{0UZ, 14UZ}});
+    helpers::test_parser_fail(
+        "fn(): i32 | | { return 0; };",
+        syntax::diagnostic{"A capture clause lists at least one capture; leave it out instead",
+                           syntax::error::ILLEGAL_CLOSURE_CAPTURE,
+                           std::pair{0UZ, 10UZ}});
+}
+
 } // namespace ghoti::tests
