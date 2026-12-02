@@ -1480,8 +1480,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         return pool.intern(u64{agg->elements.size()}, builtin(sema::type_kind::USIZE));
     }
 
-    // A slice stored as an address or a view of compile-time memory carries its own length,
-    // as one held in a field of a `comptime let mut` does
+    // Slices stored by address or viewing comptime memory carry their length
     if (type.get_kind() == sema::type_kind::SLICE) {
         const auto address{value.data.as_opt<ip::address_value>()};
         const auto memory{value.data.as_opt<ip::memory_value>()};
