@@ -1,8 +1,9 @@
 //! In-place sorting of slices, and of index ranges through a context.
 //!
 //! Every slice sort takes the item type, the items, and a `less_than(lhs, rhs)` function, and sorts
-//! in ascending order of `less_than`. State the comparison needs is captured by a closure. The
-//! `_context` variants sort the index range `[a, b)` of a context with `less_than(i, j)` and
+//! in ascending order of `less_than`.
+//!
+//! The `_context` variants sort the index range `[a, b)` of a context with `less_than(i, j)` and
 //! `swap(i, j)` methods, for data that isn't one slice, such as parallel arrays.
 //!
 //! Based on: https://codeberg.org/ziglang/zig/src/tag/0.16.0/lib/std/sort.zig
@@ -22,24 +23,31 @@ test {
     import "stable.gh";
 }
 
+/// Specializes how comparisons and swaps should occur for arbitrary data
+pub const SortContext = interface {
+    pub const less_than = fn(self, a: usize, b: usize): bool;
+    pub const swap = fn(self, a: usize, b: usize): void;
+};
+
 /// Adapts a slice and a less-than function to the index-based `_context` interface
 pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
     return struct {
         items: []mut T,
         less_than_fn: LessThan,
-
-        pub const less_than = fn(self, a: usize, b: usize): bool {
-            let f = self.less_than_fn;
-            return f(self.items[a], self.items[b]);
-        };
-
-        pub const swap = fn(self, a: usize, b: usize): void {
-            let tmp = self.items[a];
-            self.items[a] = self.items[b];
-            self.items[b] = tmp;
-        };
     };
 };
+
+impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
+    pub const less_than = fn(self, a: usize, b: usize): bool {
+        return self.less_than_fn(self.items[a], self.items[b]);
+    };
+
+    pub const swap = fn(self, a: usize, b: usize): void {
+        let tmp = self.items[a];
+        self.items[a] = self.items[b];
+        self.items[b] = tmp;
+    };
+}
 
 /// Wraps `items` so the `_context` sorts can order it with `less_than(lhs, rhs)`
 pub const slice_context = fn(
@@ -61,7 +69,7 @@ pub const insertion = fn(
 };
 
 /// `insertion` over the index range `[a, b)` of `context`
-pub const insertion_context = fn(a: usize, b: usize, context: auto): void {
+pub const insertion_context = fn(a: usize, b: usize, context: impl SortContext): void {
     @assert(a <= b);
     let mut i = a + 1;
     while (i < b) : (i += 1) {
@@ -82,7 +90,7 @@ pub const heap = fn(
 };
 
 /// `heap` over the index range `[a, b)` of `context`
-pub const heap_context = fn(a: usize, b: usize, context: auto): void {
+pub const heap_context = fn(a: usize, b: usize, context: impl SortContext): void {
     @assert(a <= b);
     // Build the heap in linear time
     let mut i = a + (b - a) / 2;
@@ -101,11 +109,10 @@ pub const heap_context = fn(a: usize, b: usize, context: auto): void {
 };
 
 /// Restores the heap property below `target` in the heap `[a, b)`
-const sift_down = fn(a: usize, target: usize, b: usize, context: auto): void {
+const sift_down = fn(a: usize, target: usize, b: usize, context: impl SortContext): void {
     let mut cur = target;
-    // Children of offset `k` are at offsets `2k + 1` and `2k + 2`. Checking the offset against
-    // half the length first keeps `2k + 1` from overflowing
-    let half = (b - a) / 2;
+    // Children of offset `k` are at offsets `2k + 1` and `2k + 2`
+    let half = (b - a) / 2; // check against half the length to prevent overflow
     while (cur - a < half) {
         let mut child = 2 * (cur - a) + a + 1;
         if (child + 1 < b and context.less_than(child, child + 1)) child += 1;
@@ -128,14 +135,14 @@ pub const is_sorted = fn(
     return true;
 };
 
-/// A comparator for ascending order, e.g. `pdq(u8, items, asc(u8))`
+/// A comparator for ascending order with the default comparison operator
 pub const asc = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
     return fn(lhs: T, rhs: T): bool {
         return lhs < rhs;
     };
 };
 
-/// A comparator for descending order, e.g. `pdq(u8, items, desc(u8))`
+/// A comparator for descending order with the default comparison operator
 pub const desc = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
     return fn(lhs: T, rhs: T): bool {
         return lhs > rhs;
@@ -213,7 +220,7 @@ test "sort small inputs" {
     check([_]i32{ 2, -5, 9, 0, 9, -5, 3 }, [_]i32{ -5, -5, 0, 2, 3, 9, 9 });
 }
 
-/// Fills `items` with pseudorandom values in `[0, modulus)` from xorshift32
+/// Fills `items` with pseudorandom values in `[0, modulus)`
 @[testing] const fill_random = fn(items: []mut i32, seed: u32, modulus: u32): void {
     let mut state = seed;
     for (items) |&mut item| {
@@ -232,8 +239,6 @@ test "sort small inputs" {
     }
 };
 
-// Sorts large inputs in several shapes, which reach pdq's partitioning paths and the stable
-// sort's merges, and checks the result against an insertion sorted copy
 test "sort large inputs" {
     const n = 1000;
     let mut input: [n]mut i32 = undefined;
@@ -269,25 +274,27 @@ test "sort large inputs" {
     }
 }
 
-const Person = struct {
-    name: []u8,
-    age: u8,
-};
+@cfg (testing) {
+    const Person = struct {
+        name: []u8,
+        age: u8,
+    };
 
-/// Picks the field to order people by
-const ByField = enum { name, age };
+    /// Picks the field to order people by
+    const ByField = enum { name, age };
 
-const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
-    match (field) {
-        .age => return lhs.age < rhs.age,
-        .name => {
-            for (0..@min(lhs.name.len, rhs.name.len)) |i| {
-                if (lhs.name[i] != rhs.name[i]) return lhs.name[i] < rhs.name[i];
-            }
-            return lhs.name.len < rhs.name.len;
-        },
-    }
-};
+    const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
+        match (field) {
+            .age => return lhs.age < rhs.age,
+            .name => {
+                for (0..@min(lhs.name.len, rhs.name.len)) |i| {
+                    if (lhs.name[i] != rhs.name[i]) return lhs.name[i] < rhs.name[i];
+                }
+                return lhs.name.len < rhs.name.len;
+            },
+        }
+    };
+}
 
 test "sort a struct by a field" {
     let people = [_]Person{
@@ -407,24 +414,28 @@ test "stable sort keeps equal items in order across merges" {
     }
 }
 
-/// Orders two parallel arrays by the first, through only `less_than` and `swap` on indices
-const ParallelContext = struct {
-    keys: []mut u8,
-    values: []mut u8,
-
-    pub const less_than = fn(self, a: usize, b: usize): bool {
-        return self.keys[a] < self.keys[b];
+@cfg (testing) {
+    /// Orders two parallel arrays by the first, through only `less_than` and `swap` on indices
+    const ParallelContext = struct {
+        keys: []mut u8,
+        values: []mut u8,
     };
 
-    pub const swap = fn(self, a: usize, b: usize): void {
-        let k = self.keys[a];
-        self.keys[a] = self.keys[b];
-        self.keys[b] = k;
-        let v = self.values[a];
-        self.values[a] = self.values[b];
-        self.values[b] = v;
-    };
-};
+    impl SortContext for ParallelContext {
+        pub const less_than = fn(self, a: usize, b: usize): bool {
+            return self.keys[a] < self.keys[b];
+        };
+
+        pub const swap = fn(self, a: usize, b: usize): void {
+            let k = self.keys[a];
+            self.keys[a] = self.keys[b];
+            self.keys[b] = k;
+            let v = self.values[a];
+            self.values[a] = self.values[b];
+            self.values[b] = v;
+        };
+    }
+}
 
 test "context sorts move parallel arrays within a range" {
     let mut keys = [_]mut u8{ 9, 4, 3, 1, 2, 0 };
