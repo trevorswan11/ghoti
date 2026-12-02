@@ -16,9 +16,20 @@ pub import "int.gh" as int;
 
 pub const digits2 = int.digits2;
 pub const digit_to_char = int.digit_to_char;
+pub const char_to_digit = int.char_to_digit;
 
 test {
     import "int.gh";
+}
+
+import "parse_int.gh" as parse_int_;
+
+pub const ParseIntError = parse_int_.ParseIntError;
+pub const parse_int = parse_int_.parse_int;
+pub const parse_int_literal = parse_int_.parse_int_literal;
+
+test {
+    import "parse_int.gh";
 }
 
 pub import "float/float.gh" as float;
@@ -31,7 +42,7 @@ const Writer = std.io.Writer;
 const Result = std.Result;
 
 /// Every `std.io.Error`, so a failed write keeps its cause, and the failures of formatting itself
-pub const Error = std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
+pub const Error = ParseIntError || std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
 
 /// Implemented by types that format themselves inside a `{}`
 pub const Format = interface {
