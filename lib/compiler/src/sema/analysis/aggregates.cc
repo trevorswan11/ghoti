@@ -279,8 +279,7 @@ auto compilation::resolve_pending_fields() -> void {
 }
 
 auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand> {
-    // A type is one type for each set of values it captures, even where a `const` in a generic's
-    // body declares it at compile time
+    // A type is distinct per captured value set, even when declared via a generic's `const`
     auto       captures{TRY(captured_values(inst, kind))};
     const auto identity{captures};
     auto&      n{comp_.declare_nominal(u_, inst, kind, identity)};
