@@ -109,5 +109,52 @@ match (s) {
 }` }
 		</code>
 	</pre>
+	<h2>Matching several values</h2>
+	<ul>
+		<li>
+			<code>{ "match (.{ a, b })" }</code> matches several values at once, and each arm lists one pattern per value in the same place: <code>{ ".{ .some(|x|), .none }" }</code>
+			<ul>
+				<li>The values may have different types, and every pattern form works on each one as it would on that value alone</li>
+				<li>Exhaustiveness, guards, alternatives, and unreachable arms work across all of them. A missing case reads <code>{ ".{ .none, .some }" }</code></li>
+				<li><code>_</code> as a whole pattern matches every value; <code>{ ".{ _, _ }" }</code> is an ordinary arm that happens to cover them all</li>
+			</ul>
+		</li>
+		<li>
+			No aggregate is built from the values
+			<ul>
+				<li>Each is evaluated once, left to right, before any pattern is tested</li>
+				<li>Each is matched where it lives, so <code>|&amp;mut v|</code> writes through to the variable it came from. A temporary, like a call's result, can only be captured by value or <code>|&amp;v|</code></li>
+				<li>Listing one variable twice while a <code>&amp;mut</code> capture writes it is a warning, since one capture changes what the other sees</li>
+				<li>There is no single value for <code>{ "=> |v|" }</code> or <code>{ ".{ ... } |v|" }</code> to bind, so capture each value instead: <code>{ ".{ |a|, |b| }" }</code></li>
+			</ul>
+		</li>
+		<li>Values can be named, as <code>{ "match (.{ .left = a, .right = b })" }</code>. Patterns then name the values they test, and a value left out matches anything: <code>{ ".{ .right = .none }" }</code></li>
+		<li>
+			<code>{ "match comptime (.{ A, B })" }</code> picks its arm at compile time, so the values can be types compared by identity, enum literals, or untyped numbers
+		</li>
+		<li>A list with one value is an error, as is an untyped <code>{ ".{ ... }" }</code> nested inside the list, which needs its type written</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `match (.{ ai, aj }) {
+    .{ _, .none } => take(ai),
+    .{ .none, .some } => take(aj),
+    .{ .some(|a|), .some(|b|) } if b.count > a.count => take(aj),
+    .{ .some, .some } => take(ai),
+}
+
+match (.{ x, y }) {
+    .{ .some(|&mut a|), .some(|&mut b|) } => a.count += b.count, // writes x
+    _ => {},
+}
+
+const Common = fn(comptime A: type, comptime B: type): type {
+    return match comptime (.{ A, B }) {
+        .{ f64, _ }, .{ _, f64 } => f64,
+        _ => i64,
+    };
+};` }
+		</code>
+	</pre>
 	<pre><code class="language-ghoti">{ "match (a) { 2 => { c; }, _ => d }; // Standard match on a non-union value\nmatch (a) { .b => |b| { c; } }; // Match on a union value that has a field `b`\nmatch (n) { 1, 2, 3 => |v| v * 2, 4..8 => 0, _ => -1 }; // Multi-value and range arms\nmatch comptime (@TypeOf(x)) { i32 => small(), _ => big() }; // Compile-time arm selection" }</code></pre>
 }

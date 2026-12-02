@@ -4,8 +4,10 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
+#include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/module/overlay_loader.hh"
@@ -134,6 +136,46 @@ TEST_CASE("attribute_context_at sees the word under the cursor") {
     CHECK(on_arg.in_args_of == ast::attribute_kind::VISIBILITY);
 
     CHECK_FALSE(lsp::attribute_context_at(source, {0, 30}));
+}
+
+TEST_CASE("completion_items offers the variants a match pattern position can name") {
+    constexpr std::string_view pair{
+        "    return match (.{ a, c }) { .{ .some(.re), .gr } => 1, _ => 0 };"};
+    constexpr std::string_view named{
+        "    return match (.{ .left = a, .right = c }) { .{ .right = .bl } => 1, _ => 0 };"};
+    constexpr std::string_view  items_line{"    return match (xs) { .{ _, .gr } => 1, _ => 0 };"};
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_patterns.gh"};
+    CHECK(loader.add(path,
+                     fmt::format("pub const C = enum {{ red, green, blue }};\n"
+                                 "pub const O = union(enum) {{ none: void, some: C }};\n"
+                                 "pub const f = fn(a: O, c: C, xs: [2]C): i32 {{\n"
+                                 "{}\n{}\n{}\n}};\n",
+                                 pair,
+                                 named,
+                                 items_line)));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto after{[&](u32 line, std::string_view text, std::string_view word) {
+        const auto at{static_cast<u32>(text.find(word) + word.size())};
+        return lsp::completion_items(*module, {line, at});
+    }};
+
+    // A variant's payload, the second value of the list, a named value, and an array element
+    const auto payload = after(3, pair, ".re");
+    CHECK(lsp::has_field(payload, "label", "red"));
+    CHECK_FALSE(lsp::has_field(payload, "label", "const"));
+    const auto second = after(3, pair, ".gr");
+    CHECK(lsp::has_field(second, "label", "green"));
+    CHECK_FALSE(lsp::has_field(second, "label", "some"));
+    CHECK(lsp::has_field(after(4, named, ".bl"), "label", "blue"));
+    CHECK(lsp::has_field(after(5, items_line, ".gr"), "label", "green"));
+
+    // The first value's own variants
+    const auto first = after(3, pair, ".so");
+    CHECK(lsp::has_field(first, "label", "some"));
+    CHECK(lsp::has_field(first, "label", "none"));
 }
 
 } // namespace ghoti::tests

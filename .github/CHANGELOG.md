@@ -1131,6 +1131,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Listing one place twice while a `&mut` capture writes it warns (`ALIASED_MUTABLE_CAPTURE`): the same variable, a field or element taken twice, a value and a part of it, or a variable and a `let` reference to it
     - `let t = .{ a, b };` notes that a match takes the values listed inline
 - The LSP shows a match capture's type, where it's written and where it's used
+- The LSP completes the variants a match pattern can name after a `.`, in a match on several values, a variant's payload, an array element, or a struct field
 - A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
     - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
