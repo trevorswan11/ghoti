@@ -279,12 +279,17 @@ auto compilation::resolve_pending_fields() -> void {
 }
 
 auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand> {
-    // A type declared in a runtime body is one type for each set of values it captures
+    // A type is one type for each set of values it captures, even where a `const` in a generic's
+    // body declares it at compile time
     auto       captures{TRY(captured_values(inst, kind))};
-    const auto identity{is_comptime() ? std::vector<ip::index>{} : captures};
+    const auto identity{captures};
     auto&      n{comp_.declare_nominal(u_, inst, kind, identity)};
     if (n.state == nominal_state::DECLARED && n.captures.empty()) {
         n.captures = std::move(captures);
+        // One type per set of captured values, so its members and its name are kept apart
+        if (!n.in_call && !identity.empty() && n.symbol_prefix.empty()) {
+            n.symbol_prefix = fmt::format("cap{}", n.type->get_symbol_table_idx());
+        }
     }
 
     return interned_type(*n.type);

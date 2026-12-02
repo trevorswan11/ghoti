@@ -583,12 +583,25 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     analyzer sig{comp_, *g.owner};
     sig.enter(member_context{
         .captures = g.captures, .self_type = g.self_type, .scope = g.scope, .impl = g.impl});
+    // A bound's type may read an earlier parameter, as `impl Fn(x: T)` does, so what can't be
+    // known yet waits until the parameters before the one using it are bound
+    std::vector<inst_id> pending;
+    const auto           prepare_pending{[&] {
+        std::erase_if(pending, [&](inst_id inst) {
+            const auto before{comp_.speculate()};
+            if (sig.prepare(inst)) { return true; }
+            comp_.abandon(before);
+            return false;
+        });
+    }};
     for (const auto inst : param_body) {
-        if (m.tag_of(inst) != tag::param) { TRY(sig.prepare(inst)); }
+        if (m.tag_of(inst) != tag::param) { pending.emplace_back(inst); }
     }
+    prepare_pending();
 
     generic_binding binding{.key = {.fn = &g, .args = {}}};
     for (usize i{0}; i < params.size(); ++i) {
+        prepare_pending();
         const auto    param{params[i]};
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
@@ -848,6 +861,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         binding.mangled_params.emplace_back(spelled_as_type ? std::string{"type"}
                                                             : std::move(spelled));
     }
+
+    // With every parameter bound, what still can't be known is an error of its own
+    for (const auto inst : pending) { TRY(sig.prepare(inst)); }
 
     if (written_type(m, ret) == well_known::auto_type) {
         binding.infers_return = true;
