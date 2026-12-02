@@ -345,7 +345,7 @@ TEST_CASE("A closure recurses by its own name, reading the captures it was made 
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut offset: i32 = 1;
-            let fact = fn(n: i32): i32 {
+            let fact = fn(n: i32): i32 |offset| {
                 if (n <= 1) {
                     return offset;
                 }

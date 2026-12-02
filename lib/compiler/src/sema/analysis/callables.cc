@@ -37,27 +37,35 @@ namespace {
 constexpr u64 CLOSURE_MARKER{0x7569725f636c6f73};
 constexpr u64 GENERIC_VALUE_MARKER{0x7569725f67656e76};
 
-// Small values an environment holds by value, anything else it borrows
-[[nodiscard]] auto captured_by_value(const sema::type& type) noexcept -> bool {
-    const auto kind{type.get_kind()};
-    return sema::is_numeric(kind) || kind == sema::type_kind::BOOL ||
-           kind == sema::type_kind::POINTER || kind == sema::type_kind::FUNCTION ||
-           kind == sema::type_kind::CLOSURE;
-}
-
-// Whether the closure captures any place by reference
-[[nodiscard]] auto captures_by_ref(const module_t& m, inst_id closure) -> bool {
+// Whether the closure borrows a place or mutates its own copy in comptime memory
+[[nodiscard]] auto captures_place(const module_t& m, inst_id closure) -> bool {
     record_reader rec{m, m.data_of(closure).pl.extra};
     rec.skip_ref();
     const auto count{rec.count()};
     bool       any{false};
     for (u32 i{0}; i < count; ++i) {
         rec.skip_ref();
-        any = any || (rec.u32_field() & flags::CAPTURE_BY_REF) != 0;
+        const auto bits{rec.u32_field()};
+        any = any ||
+              (bits & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED | flags::CAPTURE_OWNED)) != 0;
         rec.skip_str();
     }
 
     return any;
+}
+
+// The methods each receiver-only capture is called with, by its slot
+[[nodiscard]] auto receiver_methods(const module_t& m, inst_id closure)
+    -> std::vector<std::pair<u32, std::string_view>> {
+    record_reader rec{m, m.data_of(closure).pl.extra};
+    rec.skip_ref();
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
+    std::vector<std::pair<u32, std::string_view>> methods;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto slot{rec.u32_field()};
+        methods.emplace_back(slot, rec.str_field());
+    }
+    return methods;
 }
 
 // Whether the function literal is a `move fn`, which owns copies of what it captures
@@ -505,26 +513,31 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
     const auto                         placeholder{capture_placeholder()};
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
-        const bool by_ref{(rec.u32_field() & flags::CAPTURE_BY_REF) != 0};
+        const auto bits{rec.u32_field()};
+        const bool by_ref{(bits & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
+        const bool listed_owned{(bits & flags::CAPTURE_OWNED) != 0};
         rec.skip_str();
         if (names_itself(as_inst(value_ref))) { return comp_.needs_runtime(u_, src); }
 
-        // A `move fn` captures a read of a `let mut`, whose memory it copies
+        // A copy of its own captures a read of a `let mut`, whose memory it copies
         auto read{value_ref};
         if (const auto from{as_inst(value_ref)};
-            moves && from && mod().tag_of(*from) == tag::load) {
+            (listed_owned || (moves && !by_ref)) && from && mod().tag_of(*from) == tag::load) {
             read = mod().data_of(*from).un.operand;
         }
 
         const auto target{TRY(resolve(read, src))};
         const auto at{target.as_opt<comptime_place>()};
-        if (by_ref && !at) { return comp_.needs_runtime(u_, src); }
+        const bool owned{listed_owned || (moves && !by_ref && at)};
+        if ((bits & flags::CAPTURE_BY_REF) != 0 && !at) { return comp_.needs_runtime(u_, src); }
 
-        // A `move fn` keeps a copy of its own, which its calls write
-        if (at && moves) {
+        // A copy of its own is kept in memory its calls write
+        if (owned) {
+            const auto held{at ? comptime_value(load_comptime(*at)) : comptime_value(target)};
+            if (!held) { return comp_.needs_runtime(u_, src); }
             env.emplace_back(operand{comp_.new_alloc({
-                .type                = type_of(target),
-                .contents            = {.whole = comptime_value(load_comptime(*at)), .parts = {}},
+                .type                = type_of(at ? load_comptime(*at) : target),
+                .contents            = {.whole = *held, .parts = {}},
                 .frame               = frame_,
                 .runtime_depth       = runtime_depth_,
                 .keeps_comptime_type = false,
@@ -534,7 +547,7 @@ auto analyzer::comptime_closure(inst_id inst) -> result<operand> {
             continue;
         }
 
-        if (by_ref) {
+        if (by_ref && at) {
             env.emplace_back(target);
             known.emplace_back(placeholder);
             borrows = true;
@@ -563,7 +576,7 @@ auto analyzer::local_closure(inst_id inst) -> result<operand> {
     const auto    func{*as_inst(*rec.ref_field())};
 
     // A closure borrowing compile-time memory runs only there, as does one with no body around it
-    if (!fn_ || (is_comptime() && (captures_by_ref(mod(), inst) || is_move_fn(mod(), func)))) {
+    if (!fn_ || (is_comptime() && (captures_place(mod(), inst) || is_move_fn(mod(), func)))) {
         return comptime_closure(inst);
     }
     return closure_value(inst);
@@ -589,11 +602,46 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
     std::vector<std::pair<u32, ip::index>>              folded;
     std::vector<stdx::option<ip::index>>                env_values;
     const auto                                          placeholder{capture_placeholder()};
+    const auto                                          methods{receiver_methods(mod(), inst)};
+
+    // A receiver is borrowed only when a method called on it writes through `&mut self`
+    const auto writes_through{[&](sema::type& object, u32 slot) -> result<bool> {
+        auto& owner{sema::pointee_of(object) ? *sema::pointee_of(object) : object};
+        for (const auto& [at, method] : methods) {
+            if (at != slot) { continue; }
+            if (method.empty()) { return true; }
+            const auto before{comp_.speculate()};
+            const auto member{member_of(owner, method, src)};
+            comp_.abandon(before);
+            if (!member) { return true; }
+            stdx::option<ast::type_modifier::modifier> how;
+            if (const auto fn{member->as_opt<function_ref>()}) {
+                how = fn->fn->self_modifier;
+            } else if (const auto g{member->as_opt<generic_ref>()}) {
+                how = self_modifier_of(*g->fn->owner, g->fn->func);
+            }
+            const ast::type_modifier self{how.value_or(ast::type_modifier::modifier::VALUE)};
+            if (self.is_mutable_ref() || self.is_mutable_ptr() || self.is_poly()) { return true; }
+        }
+        return false;
+    }};
+    const auto pack_error{[&](std::string_view name) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                            fmt::format("A pack has no single place to share; list '{0}' or 'mut "
+                                        "{0}' to copy its values",
+                                        name));
+    }};
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
         capture_refs.emplace_back(value_ref);
         const auto bits{rec.u32_field()};
         const bool by_ref{(bits & flags::CAPTURE_BY_REF) != 0};
+        const bool shared{(bits & flags::CAPTURE_SHARED) != 0};
+        const bool owned{(bits & flags::CAPTURE_OWNED) != 0};
+        const bool listed_copy{(bits & flags::CAPTURE_EXPLICIT) != 0 && !by_ref && !shared &&
+                               !owned};
         const auto name{comp_.lasting_name(rec.str_field())};
         const auto from{as_inst(value_ref)};
         // The literal's own binding, which a generic calls itself through
@@ -604,9 +652,10 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             continue;
         }
 
-        // A captured place is borrowed, or copied by a `move fn`
+        // A borrowed place is the variable, or an enclosing closure's copy it may change
         if (by_ref) {
             const auto target{TRY(resolve(value_ref, src))};
+            if (target.is<pack_ref>()) { return pack_error(name); }
             // A `comptime let mut` has no runtime place for a function to write through
             if (target.is<comptime_place>()) {
                 return comp_.report(u_,
@@ -616,18 +665,71 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
                                                 "'{}', which only compile-time code can change",
                                                 name));
             }
-            const auto at{target.as_opt<place>()};
-            ASSERT(at && at->is_mutable && !at->pending,
-                   "AstGen borrows only a `let mut` local the closure writes");
+            stdx::option<gir::value>  address;
+            stdx::option<sema::type&> held;
+            if (const auto at{target.as_opt<place>()}; at && at->is_mutable && !at->pending) {
+                address.emplace(at->address);
+                held.emplace(*at->pointee);
+            } else if (const auto slot{target.as_opt<slot_value>()}; slot && slot->is_mutable) {
+                address.emplace(slot->address);
+                held.emplace(*slot->type);
+            }
+            ASSERT(address && held,
+                   "AstGen borrows only a `let mut` local or a copy the closure changes");
+            auto& captured{*held};
 
-            auto&      captured{*at->pointee};
-            const auto mode{moves ? sema::types::capture_mode::VALUE
-                                  : sema::types::capture_mode::MUT_REF};
-            auto&      storage{moves ? captured
-                                     : ctx.get_reference(sema::types::mut::MUTABLE, captured)};
-            stored.emplace_back(moves ? load(*at) : gir::value{at->address.data, storage});
+            // Called on only with methods that read it, it's a copy read where it's stored
+            if ((bits & flags::CAPTURE_RECEIVER) != 0 && !TRY(writes_through(captured, i))) {
+                stored.emplace_back(gir::value{
+                    builder_.emit_load(gir::value{address->data, captured}, captured), captured});
+                fields.emplace_back(static_cast<u32>(captures.size()));
+                captures.emplace_back(sema::types::closure_capture{
+                    name, &captured, &captured, sema::types::capture_mode::VALUE, true});
+                known.emplace_back(placeholder);
+                continue;
+            }
+
+            auto& storage{ctx.get_reference(sema::types::mut::MUTABLE, captured)};
+            stored.emplace_back(gir::value{address->data, storage});
             fields.emplace_back(static_cast<u32>(captures.size()));
-            captures.emplace_back(sema::types::closure_capture{name, &captured, &storage, mode});
+            captures.emplace_back(sema::types::closure_capture{
+                name, &captured, &storage, sema::types::capture_mode::MUT_REF});
+            known.emplace_back(placeholder);
+            continue;
+        }
+
+        // A shared capture borrows the original read-only, so the body sees later writes to it
+        if (shared) {
+            const auto target{TRY(resolve(value_ref, src))};
+            if (target.is<pack_ref>()) { return pack_error(name); }
+            if (target.is<comptime_place>()) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE,
+                                    fmt::format("A function can't share the `comptime let mut` "
+                                                "'{0}' at runtime; list '{0}' to copy its value",
+                                                name));
+            }
+            stdx::option<gir::value>  address;
+            stdx::option<sema::type&> held;
+            if (const auto at{target.as_opt<place>()}) {
+                address.emplace(at->address);
+                held.emplace(*at->pointee);
+            } else if (const auto slot{target.as_opt<slot_value>()}) {
+                address.emplace(slot->address);
+                held.emplace(*slot->type);
+            } else {
+                const auto value{TRY(resolve_value(value_ref, src))};
+                const auto typed{TRY(concrete(value, src))};
+                held.emplace(type_of(typed));
+                address.emplace(spill(TRY(as_runtime(typed, src)), *held, false).address);
+            }
+            auto& captured{*held};
+            auto& storage{ctx.get_reference(sema::types::mut::CONSTANT, captured)};
+            stored.emplace_back(gir::value{address->data, storage});
+            fields.emplace_back(static_cast<u32>(captures.size()));
+            captures.emplace_back(sema::types::closure_capture{
+                name, &captured, &storage, sema::types::capture_mode::REF});
             known.emplace_back(placeholder);
             continue;
         }
@@ -668,11 +770,11 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
                 auto&      captured{type_of(typed)};
                 stored.emplace_back(TRY(as_runtime(typed, src)));
                 stored.back().type.emplace(captured);
-                captures.emplace_back(
-                    sema::types::closure_capture{comp_.lasting_name(fmt::format("{}#{}", name, k)),
-                                                 &captured,
-                                                 &captured,
-                                                 sema::types::capture_mode::VALUE});
+                captures.emplace_back(sema::types::closure_capture{
+                    comp_.lasting_name(fmt::format("{}#{}", name, k)),
+                    &captured,
+                    &captured,
+                    owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
             }
 
             known.emplace_back(placeholder);
@@ -717,27 +819,21 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
         if (is_comptime()) {
             const auto held{comptime_value(typed)};
             if (!held || captured.is_generic_value()) { return comp_.needs_runtime(u_, src); }
-            const bool copies{moves || captured_by_value(captured)};
-            auto&      storage{copies ? captured
-                                      : ctx.get_reference(sema::types::mut::CONSTANT, captured)};
             named.emplace_back(named_capture{name, *held});
             folded.emplace_back(i, *held);
-            env_values.emplace_back(
-                copies ? *held
-                       : comp_.constants().intern(
-                             ip::address_value{.symbol = {}, .pointee = {*held}}, storage));
+            env_values.emplace_back(*held);
             fields.emplace_back(static_cast<u32>(captures.size()));
             captures.emplace_back(sema::types::closure_capture{
                 name,
                 &captured,
-                &storage,
-                copies ? sema::types::capture_mode::VALUE : sema::types::capture_mode::REF});
+                &captured,
+                owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
             known.emplace_back(placeholder);
             continue;
         }
 
-        // A capturing generic is called through its environment, so it is borrowed
-        if (captured.is_generic_value() && !moves) {
+        // A capturing generic is called through its environment, so it is borrowed unless listed
+        if (captured.is_generic_value() && !moves && !owned && !listed_copy) {
             const auto slot{typed.as_opt<slot_value>()};
             ASSERT(slot, "a capturing generic's binding is a slot holding its environment");
             auto& storage{ctx.get_reference(sema::types::mut::MUTABLE, captured)};
@@ -749,23 +845,15 @@ auto analyzer::closure_value(inst_id inst) -> result<operand> {
             continue;
         }
 
-        const bool copies{moves || captured_by_value(captured)};
-        if (copies) {
-            stored.emplace_back(TRY(as_runtime(typed, src)));
-        } else if (const auto slot{typed.as_opt<slot_value>()}) {
-            stored.emplace_back(slot->address);
-        } else {
-            stored.emplace_back(spill(TRY(as_runtime(typed, src)), captured, false).address);
-        }
-
-        auto& storage{copies ? captured : ctx.get_reference(sema::types::mut::CONSTANT, captured)};
-        stored.back().type.emplace(storage);
+        // A copy is held by value whatever its size, so a closure of copies can escape
+        stored.emplace_back(TRY(as_runtime(typed, src)));
+        stored.back().type.emplace(captured);
         fields.emplace_back(static_cast<u32>(captures.size()));
         captures.emplace_back(sema::types::closure_capture{
             name,
             &captured,
-            &storage,
-            copies ? sema::types::capture_mode::VALUE : sema::types::capture_mode::REF});
+            &captured,
+            owned ? sema::types::capture_mode::OWNED : sema::types::capture_mode::VALUE});
         known.emplace_back(placeholder);
     }
 
@@ -874,7 +962,7 @@ auto analyzer::bind_environment(const closure_env& env, const gir::value& self) 
             const auto       address{builder_.emit_get_element_ptr(
                 gir::value{self.data, *env.type}, {usize_constant(field)}, storage)};
             const gir::value at{address, storage};
-            if (env.moves) {
+            if (env.moves || closure.captures[field].mode == sema::types::capture_mode::OWNED) {
                 elements.emplace_back(
                     slot_value{.address = at, .type = &storage, .is_mutable = true});
             } else {
@@ -898,10 +986,18 @@ auto analyzer::bind_environment(const closure_env& env, const gir::value& self) 
         const auto  address{builder_.emit_get_element_ptr(
             gir::value{self.data, *env.type}, {usize_constant(*field)}, storage)};
 
-        // A `move fn` owns its copies, so a write to one is still there on the next call
-        if (capture.mode == sema::types::capture_mode::VALUE && env.moves) {
+        // A closure owns these copies, so a write to one is still there on the next call
+        if ((capture.mode == sema::types::capture_mode::VALUE && env.moves && !capture.as_place) ||
+            capture.mode == sema::types::capture_mode::OWNED) {
             env_values_[slot] = slot_value{
                 .address = gir::value{address, storage}, .type = &storage, .is_mutable = true};
+            continue;
+        }
+
+        // A receiver kept as a copy is read through a load, where it's stored
+        if (capture.as_place) {
+            env_values_[slot] = place{
+                .address = gir::value{address, storage}, .pointee = &storage, .is_mutable = false};
             continue;
         }
 

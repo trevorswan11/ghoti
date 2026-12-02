@@ -383,6 +383,23 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
         });
     }
 
+    if (!function.captures.empty()) {
+        const indent::guard g{indent_, false};
+        fmt::println(out_, "{}Captures:", indent_.current_branch());
+        dump_container(function.captures, [this](const closure_capture& capture) -> void {
+            fmt::println(out_,
+                         "{}Capture ({}): {}",
+                         indent_.current_branch(),
+                         magic_enum::enum_name(capture.how),
+                         ast_.get_as<identifier_expr>(capture.name).name);
+            if (capture.init) {
+                const indent::guard g_init{indent_, true};
+                fmt::print(out_, "{}Init: ", indent_.current_branch());
+                dump(**capture.init);
+            }
+        });
+    }
+
     if (!function.is_type_expr) {
         const indent::guard g{indent_, true};
         fmt::print(out_, "{}Body: ", indent_.current_branch());

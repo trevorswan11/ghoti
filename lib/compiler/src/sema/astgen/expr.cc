@@ -274,6 +274,30 @@ auto generator::identifier(source src, source_location at, std::string_view name
         case binding_kind::VALUE:
         case binding_kind::PLACE: {
             const bool is_place{b.kind == binding_kind::PLACE};
+            if (u == use::MUTATE && !in_match_alias_) {
+                // A capture listed as a copy or a shared read can't be written
+                const auto listed{std::ranges::find_if(hit->crossed, [&](const auto& boundary) {
+                    const auto entry{boundary->listed.find(name)};
+                    return entry != boundary->listed.end() &&
+                           (entry->second.how == ast::closure_capture::mode::COPY ||
+                            entry->second.how == ast::closure_capture::mode::SHARED);
+                })};
+                if (listed != hit->crossed.end() || (b.is_capture_copy && hit->crossed.empty())) {
+                    const bool shared{listed != hit->crossed.end() &&
+                                      (*listed)->listed.at(name).how ==
+                                          ast::closure_capture::mode::SHARED};
+                    report(at,
+                           sema::error::ASSIGNMENT_TO_CONST,
+                           "'{0}' is captured {1}; capture 'mut {0}' to keep a copy the closure "
+                           "can change, or '&mut {0}' to change the original",
+                           name,
+                           shared ? "shared read-only" : "by copy");
+                    if (!hit->crossed.empty()) { DISCARD(capture_ref(*hit, use::VALUE, src)); }
+                    return {to_ref(well_known::undefined), false};
+                }
+                note_write(b, at);
+            }
+            note_closure_use(b, at);
             // An impl applies wherever its target is used, so it can't reach into a function
             if (std::ranges::any_of(hit->crossed, [](const auto& s) { return s->is_impl; })) {
                 report(at,
@@ -1022,6 +1046,8 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     const auto subject{[&](ast::expr_handle e) {
         const ast::node_id at{e};
         if (!at.any<ast::dot_expr, ast::index_expr, ast::dereference_expr>()) { return expr(e); }
+        const auto outer_alias{std::exchange(in_match_alias_, true)};
+        const auto restore{gsl::finally([&] { in_match_alias_ = outer_alias; })};
         const auto target{place(e, aliases ? use::MUTATE : use::PLACE)};
         return target.is_place ? add_un(tag::load, target.value, 0, id) : target.value;
     }};

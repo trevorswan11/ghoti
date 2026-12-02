@@ -1132,6 +1132,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `let t = .{ a, b };` notes that a match takes the values listed inline
 - The LSP shows a match capture's type, where it's written and where it's used
 - The LSP completes the variants a match pattern can name after a `.`, in a match on several values, a variant's payload, an array element, or a struct field
+- A capture clause between a closure's return type and its body sets how it takes each name it lists: `fn(a: i32): bool |x, mut y, &z, &mut w| { ... }`
+    - `x` copies, `mut x` keeps a copy the closure changes across calls, `&x` shares the original read-only, and `&mut x` shares it writably; `n = e` and `mut n = e` capture an expression's value
+    - The clause only lists what it overrides, so the rest is still inferred, or copied by a `move fn`: `move fn() |&log| { ... }` copies everything but `log`
+    - It works at compile time, in generic closures and local generics, and for packs (`rest` or `mut rest`)
+    - Errors cover writing a copied or shared capture, `&mut` of something the closure can't write, a listed name that isn't captured or is known at compile time, a duplicate, and sharing a pack
+- **Breaking:** changing a variable a closure copied, then using the closure, is an error (`STALE_CAPTURE`), since the closure won't see the change; list the capture as `&n` to share it or `n` to keep the copy
+- A closure captures a variable it calls a `&mut self` method on by mutable reference, as it does one it assigns, so `fn() { c.bump(); }` changes `c` instead of failing on a copy
+- A closure that only reads a large variable copies it into its environment, so it can be returned like one over an `i32`
+- Returning a closure that borrows names what it borrows, and suggests listing it as a copy
 - A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
     - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal

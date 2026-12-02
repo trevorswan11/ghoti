@@ -597,10 +597,33 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
         auto&      env_type{generic && generic->env ? *generic->env->type : type_of(op)};
         return env_type.get_data().as_opt<sema::types::closure_t>();
     }};
-    const auto borrows{[](const sema::types::closure_t& closure) {
-        return std::ranges::any_of(closure.captures, [](const auto& capture) {
-            return capture.mode != sema::types::capture_mode::VALUE;
-        });
+    // The captures a closure borrows from this frame, by name
+    const auto borrowed{[](const sema::types::closure_t& closure) {
+        std::vector<std::string_view> names;
+        for (const auto& capture : closure.captures) {
+            if (capture.mode == sema::types::capture_mode::REF ||
+                capture.mode == sema::types::capture_mode::MUT_REF) {
+                names.emplace_back(capture.name);
+            }
+        }
+        return names;
+    }};
+    const auto quoted{[](const std::vector<std::string_view>& names) {
+        std::string out;
+        for (const auto name : names) {
+            out += fmt::format("{}'{}'", out.empty() ? "" : ", ", name);
+        }
+        return out;
+    }};
+    const auto advice{[&](const std::vector<std::string_view>& names) {
+        if (names.size() == 1) {
+            return fmt::format("list '{0}' in its capture clause to copy it, or 'mut {0}' to keep "
+                               "a copy it can change",
+                               names.front());
+        }
+        return fmt::format("list {} as copies in its capture clause, or mark it 'move fn' to copy "
+                           "every capture",
+                           quoted(names));
     }};
     const bool generic{comp_.closure_generic(type_of(value)).has_value()};
 
@@ -609,19 +632,23 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
         const auto made{values_.find(literal)};
         if (made == values_.end()) { continue; }
         const auto closure{closure_of(made->second)};
-        if (!closure || !borrows(*closure)) { continue; }
+        const auto names{closure ? borrowed(*closure) : std::vector<std::string_view>{}};
+        if (names.empty()) { continue; }
         const bool direct{closure_of(value).has_value()};
+        const auto listed{quoted(names)};
         return comp_.report(
             u_,
             src,
             sema::error::ILLEGAL_CLOSURE_ESCAPE,
-            direct ? fmt::format("{} captures a reference into its enclosing function and cannot "
-                                 "be returned directly; mark it 'move fn' to capture by value "
-                                 "instead",
-                                 generic ? "Generic function" : "Closure")
-                   : std::string{"The returned value holds a closure that captures a reference "
-                                 "into its enclosing function; mark the closure 'move fn' to "
-                                 "capture by value instead"});
+            direct ? fmt::format("{} borrows {} from its enclosing function and cannot be "
+                                 "returned directly; {}",
+                                 generic ? "Generic function" : "Closure",
+                                 listed,
+                                 advice(names))
+                   : fmt::format("The returned value holds a closure that borrows {} from its "
+                                 "enclosing function; {}",
+                                 listed,
+                                 advice(names)));
     }
 
     // An erased callable borrows its closure's environment from this frame

@@ -58,6 +58,8 @@ struct binding {
     stdx::option<ast::node_id> decl_node{}; // Where the LSP finds a local's decl node
     stdx::option<ast::explicit_type_id>
         annotation{}; // Where the LSP finds a local's decl annotation
+    // A capture clause's `n = e`, which the body can't write
+    bool is_capture_copy{false};
 };
 
 enum class scope_kind : u8 {
@@ -68,6 +70,15 @@ enum class scope_kind : u8 {
     TEST,
 };
 
+// How one boundary takes a name it captures
+struct capture_mode {
+    bool by_ref{false};        // `&mut x`, written or listed
+    bool shared{false};        // `&x`, the original read-only
+    bool owned{false};         // `mut x`, a copy the body changes across calls
+    bool explicit_copy{false}; // `x` listed, kept a copy whatever its type
+    bool receiver{false};      // by reference only for a method call, which Sema may make a copy
+};
+
 // A name a function or aggregate reads from an enclosing function
 struct capture_slot {
     std::string_view name{};
@@ -76,6 +87,19 @@ struct capture_slot {
     bool reads_value{false};
     // Read for its `.len`, which a slice only knows from its value
     bool reads_len{false};
+    bool shared{false};
+    bool owned{false};
+    bool explicit_copy{false};
+    // Borrowed only as a method's receiver, never written otherwise
+    bool receiver_only{true};
+    // A capture clause's `n = e`, whose value the enclosing function computes
+    stdx::option<ref> init{};
+};
+
+// A capture clause's entry, by the name it lists
+struct listed_capture {
+    ast::closure_capture::mode how{ast::closure_capture::mode::COPY};
+    source_location            at{};
 };
 
 struct scope {
@@ -93,6 +117,10 @@ struct scope {
     std::vector<capture_slot>                           captures;
     ankerl::unordered_dense::map<std::string_view, u32> capture_index;
     ankerl::unordered_dense::set<std::string_view>      mutated; // assigned or `&mut`-ed inside
+    // A literal's capture clause, which sets how it takes each name it lists
+    ankerl::unordered_dense::map<std::string_view, listed_capture> listed;
+    // The methods called on each name inside, any of which may take `&mut self`
+    ankerl::unordered_dense::map<std::string_view, std::vector<std::string_view>> receivers;
 };
 
 // A name's binding, and the capture boundaries between it and the use, innermost first
@@ -229,6 +257,39 @@ class generator {
         auto operator=(const step_scope&) -> step_scope& = delete;
     };
 
+    // `name.method(...)` calls, by where they are
+    struct receiver_site {
+        source_location  at;
+        std::string_view name;
+        std::string_view method;
+    };
+
+    // A variable an inferred capture copied, and the closure's binding that holds the copy
+    struct copied_capture {
+        u32              closure{0}; // the closure binding's value
+        std::string_view closure_name;
+        std::string_view name;
+        source_location  made_at;
+        source_location  closure_at;
+        usize            function_depth{0};
+        std::vector<u32> loops; // the loops around the closure's binding
+    };
+
+    // A write to a copied variable after the copy, which a later use of the closure reports
+    struct stale_write {
+        copied_capture   copy;
+        source_location  at;
+        usize            function_depth{0};
+        std::vector<u32> loops;
+    };
+
+    // Uses of a closure holding copies, which a later write in a loop around them reaches
+    struct closure_use {
+        source_location  at;
+        usize            function_depth{0};
+        std::vector<u32> loops;
+    };
+
   private:
     // astgen.cc: modules, declarations, namespaces
     auto lower_roots() -> void;
@@ -291,7 +352,22 @@ class generator {
     [[nodiscard]] auto visible(const binding& b) const noexcept -> bool;
     // A captured name as the innermost boundary sees it, adding the slots it needs on the way
     [[nodiscard]] auto capture_ref(const lookup_hit& hit, use u, source src) -> ref;
-    [[nodiscard]] auto capture_slot_of(scope& boundary, std::string_view name, bool by_ref) -> u32;
+    [[nodiscard]] auto capture_slot_of(scope& boundary, std::string_view name, capture_mode how)
+        -> u32;
+    // The methods called on each name inside `fn`
+    [[nodiscard]] auto receivers_within(ast::node_id fn) const
+        -> ankerl::unordered_dense::map<std::string_view, std::vector<std::string_view>>;
+    // Validates a literal's capture list and evaluates its `n = e` bindings in-place
+    [[nodiscard]] auto lower_capture_clause(const ast::function_expr& fn)
+        -> std::vector<stdx::option<ref>>;
+    // Remembers which closure copied which variable, for a write to it the closure won't see
+    auto note_copies(ast::node_id                        literal,
+                     const std::vector<capture_slot>&    captures,
+                     bool                                moves,
+                     stdx::option<const ast::decl_stmt&> decl) -> void;
+    // A write to `written`, and a use of `used`, checked against the copies closures made
+    auto note_write(const binding& written, source_location at) -> void;
+    auto note_closure_use(const binding& used, source_location at) -> void;
     // Whether a name used now only has its type taken where it crosses `boundary`
     [[nodiscard]] auto only_typed(const scope& boundary) const -> bool;
     [[nodiscard]] auto in_function() const noexcept -> bool;
@@ -468,6 +544,9 @@ class generator {
     // One statement, its expressions checked for stepped variables used twice
     auto stmt_inner(ast::stmt_handle h) -> bool;
 
+    // Reports one stale write against the copy it misses
+    auto report_stale(const copied_capture& copy, source_location write) -> void;
+
   private:
     const mod::module_t& mod_;
     const ast::AST&      ast_;
@@ -484,6 +563,15 @@ class generator {
     std::vector<std::pair<u64, u64>>     hidden_; // seq ranges a defer copy can't see
     ankerl::unordered_dense::map<usize, stdx::option<usize>>  cfg_arms_;
     std::vector<std::pair<source_location, std::string_view>> mutation_sites_;
+    std::vector<receiver_site>                                receiver_sites_;
+
+    ankerl::unordered_dense::map<u32, std::vector<copied_capture>> copies_;
+    ankerl::unordered_dense::map<u32, std::vector<stale_write>>    stale_;
+    ankerl::unordered_dense::map<u32, std::vector<closure_use>>    closure_uses_;
+
+    bool in_match_alias_{false}; // a match's alias captures read the subject, not write it
+    // Capture clause entries already reported
+    ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
     std::string_view pending_type_name_;           // the declaration an aggregate value initializes
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound

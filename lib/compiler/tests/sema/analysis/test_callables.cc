@@ -54,7 +54,7 @@ TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`") {
         const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
         pub const main = fn(): i32 {
             let mut base: i32 = 3;
-            let add = fn(x: i32): i32 { return x + base; };
+            let add = fn(x: i32): i32 |base| { return x + base; };
             base = 4;
             let mut total: i32 = 0;
             let bump = fn(): void { total = total + 1; };
@@ -466,10 +466,12 @@ TEST_CASE("A non-move closure literal returned directly cannot escape its defini
             };
         };
     )",
-        sema::diagnostic{"Closure captures a reference into its enclosing function and cannot be "
-                         "returned directly; mark it 'move fn' to capture by value instead",
-                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                         std::pair{3UZ, 19UZ}});
+        sema::diagnostic{
+            "Closure borrows 'n' from its enclosing function and cannot be returned "
+            "directly; list 'n' in its capture clause to copy it, or 'mut n' to keep a "
+            "copy it can change",
+            sema::error::ILLEGAL_CLOSURE_ESCAPE,
+            std::pair{3UZ, 19UZ}});
 }
 
 TEST_CASE("A non-move closure bound to a local first still cannot escape via that local") {
@@ -484,10 +486,12 @@ TEST_CASE("A non-move closure bound to a local first still cannot escape via tha
             return g;
         };
     )",
-        sema::diagnostic{"Closure captures a reference into its enclosing function and cannot be "
-                         "returned directly; mark it 'move fn' to capture by value instead",
-                         sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                         std::pair{7UZ, 19UZ}});
+        sema::diagnostic{
+            "Closure borrows 'n' from its enclosing function and cannot be returned "
+            "directly; list 'n' in its capture clause to copy it, or 'mut n' to keep a "
+            "copy it can change",
+            sema::error::ILLEGAL_CLOSURE_ESCAPE,
+            std::pair{7UZ, 19UZ}});
 }
 
 TEST_CASE("A non-capturing closure emits as a plain function, no environment") {

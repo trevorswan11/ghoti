@@ -176,10 +176,18 @@ auto generator::write_captures(record_writer&                   record,
                                const std::vector<ref>&          outer) -> void {
     record.count(captures.size());
     for (usize i{0}; i < captures.size(); ++i) {
-        record.ref_field(outer[i])
-            .u32_field((captures[i].by_ref ? u32{flags::CAPTURE_BY_REF} : 0U) |
-                       (captures[i].reads_value ? 0U : u32{flags::CAPTURE_UNREAD}))
-            .str_field(captures[i].name);
+        const auto& slot{captures[i]};
+        u32         bits{slot.reads_value ? 0U : u32{flags::CAPTURE_UNREAD}};
+        if (slot.by_ref) {
+            bits |= flags::CAPTURE_BY_REF;
+            if (slot.receiver_only) { bits |= flags::CAPTURE_RECEIVER; }
+        } else if (slot.shared) {
+            bits |= flags::CAPTURE_SHARED;
+        } else if (slot.owned) {
+            bits |= flags::CAPTURE_OWNED;
+        }
+        if (slot.explicit_copy) { bits |= flags::CAPTURE_EXPLICIT; }
+        record.ref_field(outer[i]).u32_field(bits).str_field(slot.name);
     }
 }
 
@@ -518,12 +526,85 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
     return added;
 }
 
+auto generator::lower_capture_clause(const ast::function_expr& fn)
+    -> std::vector<stdx::option<ref>> {
+    std::vector<stdx::option<ref>> inits(fn.captures.size());
+    if (fn.captures.empty()) { return inits; }
+    const bool enclosed{std::ranges::any_of(scopes_, [](const auto& s) {
+        return s->kind == scope_kind::FUNCTION || s->kind == scope_kind::TEST;
+    })};
+    if (!enclosed) {
+        report(location_of(fn.captures.front().name),
+               sema::error::ILLEGAL_CLOSURE_CAPTURE,
+               "A capture clause takes values from an enclosing function, which a module-level "
+               "function doesn't have");
+        return inits;
+    }
+
+    ankerl::unordered_dense::set<std::string_view> seen;
+    for (usize i{0}; i < fn.captures.size(); ++i) {
+        const auto& entry{fn.captures[i]};
+        const auto  name{name_of(entry.name)};
+        const auto  at{location_of(entry.name)};
+        if (!seen.insert(name).second) {
+            report(at,
+                   sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                   "'{}' is listed twice in this capture clause",
+                   name);
+            continue;
+        }
+
+        // `n = e` is computed here, where the closure is made
+        if (entry.init) {
+            inits[i] = expr(*entry.init);
+            continue;
+        }
+
+        const auto found{lookup(name)};
+        const auto hit{found.as_opt<lookup_hit>()};
+        if (hit) { note_name(ast::node_id{entry.name}, hit->found); }
+        if (!hit || hit->found.kind == binding_kind::LABEL ||
+            hit->found.kind == binding_kind::FIELD) {
+            report(at,
+                   sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                   "'{}' isn't a local of an enclosing function, so it can't be captured",
+                   name);
+            continue;
+        }
+        const auto inst{as_inst(hit->found.value)};
+        const auto comptime_param{[&] {
+            if (!inst || out_.tag_of(*inst) != tag::param) { return false; }
+            record_reader param{out_, out_.data_of(*inst).pl.extra};
+            param.skip_str().skip_body().skip_body();
+            return (param.u32_field() & flags::PARAM_COMPTIME) != 0;
+        }};
+        const bool known{hit->found.kind == binding_kind::DECL ||
+                         (inst && out_.tag_of(*inst) == tag::const_local) || comptime_param()};
+        if (known) {
+            report(at,
+                   sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                   "'{}' is known at compile time and isn't captured; remove it from the capture "
+                   "clause",
+                   name);
+        }
+    }
+    return inits;
+}
+
 auto generator::lower_function(ast::node_id                        id,
                                const ast::function_expr&           fn,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
-    auto& boundary{push_scope(scope_kind::FUNCTION)};
-    boundary.moves   = fn.is_move;
-    boundary.mutated = mutated_within(id);
+    const auto inits{lower_capture_clause(fn)};
+    auto&      boundary{push_scope(scope_kind::FUNCTION)};
+    boundary.moves     = fn.is_move;
+    boundary.mutated   = mutated_within(id);
+    boundary.receivers = receivers_within(id);
+    for (const auto& entry : fn.captures) {
+        if (!entry.init) {
+            boundary.listed.try_emplace(name_of(entry.name),
+                                        listed_capture{entry.how, location_of(entry.name)});
+        }
+    }
     functions_.emplace_back<function_state>(
         {.allows_return = true, .allows_defer = true, .testing = is_testing_fn(fn, decl)});
     // A signature without a body binds its parameter names for dependent types alone
@@ -578,6 +659,26 @@ auto generator::lower_function(ast::node_id                        id,
         const auto  statements{spliced(block.statements)};
         announce_later(statements);
         const body_guard guard{*this, body};
+
+        // An `n = e` capture is a name of the body's own, whose value comes from where it's made
+        for (usize i{0}; i < fn.captures.size(); ++i) {
+            const auto& entry{fn.captures[i]};
+            if (!inits[i]) { continue; }
+            const bool owned{entry.how == ast::closure_capture::mode::OWNED};
+            auto&      current{*scopes_.back()};
+            const auto slot{capture_slot_of(
+                current, name_of(entry.name), {.owned = owned, .explicit_copy = !owned})};
+            current.captures[slot].init        = inits[i];
+            current.captures[slot].reads_value = true;
+            const auto value{add_un(tag::capture, {}, slot, entry.name)};
+            note_declared(entry.name, stdx::none, stdx::none);
+            DISCARD(declare(name_of(entry.name),
+                            location_of(entry.name),
+                            {.kind            = binding_kind::VALUE,
+                             .value           = value,
+                             .name_node       = ast::node_id{entry.name},
+                             .is_capture_copy = !owned}));
+        }
         if (!block_statements(statements)) { emit_defers(0, stdx::none); }
     }
 
@@ -610,12 +711,35 @@ auto generator::lower_function(ast::node_id                        id,
         record.u32_field(param).refs_field(interfaces);
     }
     const auto func{add_pl(tag::func, record, id)};
+
+    // A listed name the body never uses captures nothing
+    for (const auto& entry : fn.captures) {
+        const auto name{name_of(entry.name)};
+        if (entry.init || copy.capture_index.contains(name)) { continue; }
+        if (!lookup(name).is<lookup_hit>()) { continue; }
+        report(location_of(entry.name),
+               sema::error::ILLEGAL_CLOSURE_CAPTURE,
+               "'{}' is listed in the capture clause, but the closure never uses it",
+               name);
+    }
     if (captures.empty()) { return func; }
 
     const auto outer{outer_captures(copy, id)};
     auto       closure{writer()};
     closure.ref_field(func);
     write_captures(closure, captures, outer);
+
+    // The methods a receiver-only capture is called with, any of which may take `&mut self`
+    std::vector<std::pair<u32, std::string_view>> receivers;
+    for (u32 i{0}; i < captures.size(); ++i) {
+        if (!captures[i].by_ref || !captures[i].receiver_only) { continue; }
+        const auto methods{copy.receivers.find(captures[i].name)};
+        if (methods == copy.receivers.end()) { continue; }
+        for (const auto method : methods->second) { receivers.emplace_back(i, method); }
+    }
+    closure.count(receivers.size());
+    for (const auto& [slot, method] : receivers) { closure.u32_field(slot).str_field(method); }
+    note_copies(id, captures, fn.is_move, decl);
     return add_pl(tag::closure, closure, id);
 }
 

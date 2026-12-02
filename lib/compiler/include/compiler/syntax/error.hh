@@ -112,6 +112,7 @@ enum class error : u8 {
     MISPLACED_DOC_COMMENT,
     FN_PARAMETER_DEFAULT_NOT_TRAILING,
     MISPLACED_IMPL_TYPE,
+    ILLEGAL_CLOSURE_CAPTURE,
 };
 
 using diagnostic  = diagnostic<error>;

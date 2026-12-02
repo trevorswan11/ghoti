@@ -153,28 +153,118 @@ auto generator::lookup(std::string_view name) -> lookup_result {
     return stdx::monostate{};
 }
 
-auto generator::capture_slot_of(scope& boundary, std::string_view name, bool by_ref) -> u32 {
+auto generator::capture_slot_of(scope& boundary, std::string_view name, capture_mode how) -> u32 {
+    const auto merge{[&](capture_slot& slot) {
+        slot.by_ref        = slot.by_ref || how.by_ref;
+        slot.shared        = slot.shared || how.shared;
+        slot.owned         = slot.owned || how.owned;
+        slot.explicit_copy = slot.explicit_copy || how.explicit_copy;
+        if (how.by_ref && !how.receiver) { slot.receiver_only = false; }
+    }};
     if (const auto found{boundary.capture_index.find(name)};
         found != boundary.capture_index.end()) {
-        auto& slot{boundary.captures[found->second]};
-        slot.by_ref = slot.by_ref || by_ref;
+        merge(boundary.captures[found->second]);
         return found->second;
     }
-    const auto index{static_cast<u32>(boundary.captures.size())};
-    boundary.captures.emplace_back<capture_slot>({name, by_ref});
+    const auto   index{static_cast<u32>(boundary.captures.size())};
+    capture_slot slot{.name = name};
+    merge(slot);
+    boundary.captures.emplace_back(std::move(slot));
     boundary.capture_index.emplace(name, index);
     return index;
 }
 
 auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
-    // Every boundary between the use and the binding passes the name inward through a slot
-    const bool place{hit.found.kind == binding_kind::PLACE};
-    u32        innermost{0};
-    bool       innermost_by_ref{false};
-    for (const auto boundary : hit.crossed | std::views::reverse) {
-        const bool by_ref{place && !boundary->is_aggregate && !boundary->moves &&
-                          boundary->mutated.contains(hit.found.name)};
-        innermost        = capture_slot_of(*boundary, hit.found.name, by_ref);
+    const auto name{hit.found.name};
+
+    enum class need : u8 {
+        NONE,
+        SHARED,
+        MUT,
+    };
+    std::vector<capture_mode> modes(hit.crossed.size());
+    need                      demand{need::NONE};
+    for (usize i{0}; i < hit.crossed.size(); ++i) {
+        const auto& boundary{*hit.crossed[i]};
+        auto&       mode{modes[i]};
+        if (boundary.is_aggregate) {
+            demand = need::NONE;
+            continue;
+        }
+        if (const auto listed{boundary.listed.find(name)}; listed != boundary.listed.end()) {
+            switch (listed->second.how) {
+            case ast::closure_capture::mode::COPY:
+                mode.explicit_copy = true;
+                demand             = need::NONE;
+                break;
+            case ast::closure_capture::mode::OWNED:
+                mode.owned = true;
+                demand     = need::NONE;
+                break;
+            case ast::closure_capture::mode::SHARED:
+                mode.shared = true;
+                demand      = need::SHARED;
+                break;
+            case ast::closure_capture::mode::SHARED_MUT:
+                mode.by_ref = true;
+                demand      = need::MUT;
+                break;
+            }
+            continue;
+        }
+        if (boundary.moves) {
+            demand = need::NONE;
+            continue;
+        }
+        if (boundary.mutated.contains(name) || demand == need::MUT) {
+            mode.by_ref = true;
+            demand      = need::MUT;
+        } else if (boundary.receivers.contains(name)) {
+            mode.by_ref   = true;
+            mode.receiver = true;
+            demand        = need::NONE;
+        } else if (demand == need::SHARED) {
+            mode.shared = true;
+        }
+    }
+
+    // Only a variable, or a boundary's own copy it may change, can be written through
+    bool placeable{hit.found.kind == binding_kind::PLACE};
+    for (usize i{hit.crossed.size()}; i-- > 0;) {
+        const auto& boundary{*hit.crossed[i]};
+        auto&       mode{modes[i]};
+        if (mode.by_ref && !placeable) {
+            if (const auto listed{boundary.listed.find(name)};
+                listed != boundary.listed.end() &&
+                reported_listings_.emplace(listed->second.at.line, listed->second.at.column)
+                    .second) {
+                const auto inst{as_inst(hit.found.value)};
+                const bool param{inst && out_.tag_of(*inst) == tag::param};
+                if (param) {
+                    report(listed->second.at,
+                           sema::error::ASSIGNMENT_TO_CONST,
+                           "Cannot capture '{}' by '&mut': a closure can't write a parameter; copy "
+                           "it into a 'let mut' first",
+                           name);
+                } else {
+                    report(listed->second.at,
+                           sema::error::ASSIGNMENT_TO_CONST,
+                           "Cannot capture '{}' by '&mut': it isn't a 'let mut', or an enclosing "
+                           "closure holds a copy of it that it can't change",
+                           name);
+                }
+            }
+            mode.by_ref   = false;
+            mode.receiver = false;
+        }
+        placeable = !boundary.is_aggregate && (mode.by_ref || mode.owned || boundary.moves);
+    }
+
+    u32  innermost{0};
+    bool innermost_by_ref{false};
+    for (usize i{hit.crossed.size()}; i-- > 0;) {
+        const auto boundary{hit.crossed[i]};
+        innermost        = capture_slot_of(*boundary, name, modes[i]);
         innermost_by_ref = boundary->captures[innermost].by_ref;
         if (only_typed(*boundary)) { continue; }
 
@@ -200,6 +290,10 @@ auto generator::outer_captures(const scope& boundary, source src) -> std::vector
     std::vector<ref> refs;
     refs.reserve(boundary.captures.size());
     for (const auto& slot : boundary.captures) {
+        if (slot.init) {
+            refs.emplace_back(*slot.init);
+            continue;
+        }
         const auto found{lookup(slot.name)};
         const auto hit{found.as_opt<lookup_hit>()};
         if (!hit) {
@@ -208,10 +302,11 @@ auto generator::outer_captures(const scope& boundary, source src) -> std::vector
         }
 
         const auto value{[&] -> ref {
-            const auto wanted{slot.by_ref ? use::PLACE : use::VALUE};
+            const bool borrows{slot.by_ref || slot.shared};
+            const auto wanted{borrows ? use::PLACE : use::VALUE};
             if (!hit->crossed.empty()) { return capture_ref(*hit, wanted, src); }
             const auto& b{hit->found};
-            const bool  load{b.kind == binding_kind::PLACE && !slot.by_ref};
+            const bool  load{b.kind == binding_kind::PLACE && !borrows};
             return load ? add_un(tag::load, b.value, 0, src) : b.value;
         }};
 
