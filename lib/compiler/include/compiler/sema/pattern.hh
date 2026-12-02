@@ -41,6 +41,7 @@ enum class node_kind : u8 {
     BOOL_VALUE,
     INT_RANGE, // closed on both ends
     OPAQUE,    // compared whole, in source order: a runtime value or a pointer or type constant
+    SUBJECTS,  // a row of a match on several values, one child per value it constrains
 };
 
 struct node;
@@ -130,6 +131,7 @@ enum class step_kind : u8 {
     ELEMENT,
     DEREF,
     SLICE_BYTES,
+    SUBJECT, // one of the values a match on several values lists
 };
 
 // A location inside the scrutinee, reached from its parent by one step
@@ -194,10 +196,21 @@ struct decision_tree {
     bool                     too_complex{false};
 };
 
+// One of the values a match on several values lists, named when the list names them
+struct subject {
+    gsl::not_null<type*> value_type;
+    std::string_view     name{};
+};
+
 // Compiles first-match-wins rows into a tree. A row no path reaches can never match, and a `FAIL`
 // node a path reaches is a value no row covers.
 [[nodiscard]] auto compile(gsl::span<const row_input> rows,
                            type&                      scrutinee_type,
+                           u32                        target_ptr_bits) -> decision_tree;
+
+// The same over several values, each row a `SUBJECTS` node or `_`
+[[nodiscard]] auto compile(gsl::span<const row_input> rows,
+                           gsl::span<const subject>   subjects,
                            u32                        target_ptr_bits) -> decision_tree;
 
 } // namespace pattern

@@ -68,13 +68,14 @@ constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
 constexpr auto RANGE_FLAGS{std::to_array<std::string_view>({"inclusive", "", "", "", "place"})};
 constexpr auto LOOP_FLAGS{
     std::to_array<std::string_view>({"unroll", "do_while", "unwraps", "has_cond"})};
-constexpr auto MATCH_FLAGS{std::to_array<std::string_view>({"comptime", "binding"})};
+constexpr auto MATCH_FLAGS{std::to_array<std::string_view>({"comptime", "binding", "subjects"})};
 constexpr auto PUBLIC_FLAGS{std::to_array<std::string_view>({"pub"})};
 constexpr auto SIGNED_FLAGS{std::to_array<std::string_view>({"signed"})};
 constexpr auto ASM_OPTIONS{
     std::to_array<std::string_view>({"volatile", "noreturn", "intel", "att", "align_stack"})};
 
 constexpr std::array CAPTURE_ITEMS{field{REF, "value"}, field{U32, "by_ref"}, field{STR, "name"}};
+constexpr std::array SUBJECT_ITEMS{field{REF, "value"}, field{STR, "name"}};
 constexpr std::array DECL_ITEMS{field{DECL, "decl"}};
 constexpr std::array NAME_ITEMS{field{STR, "name"}};
 constexpr std::array OPERAND_BODY_ITEMS{field{BODY, "operand"}};
@@ -201,6 +202,7 @@ constexpr std::array EVAL_BRANCH{field{BODY, "comptime"}, field{BODY, "runtime"}
 constexpr std::array UNWRAP_BRANCH{field{REF, "operand"}, field{BODY, "then"}, field{BODY, "else"}};
 constexpr std::array MATCH{field{REF, "operand"},
                            field{U32, "flags", {}, MATCH_FLAGS},
+                           field{LIST, "subjects", SUBJECT_ITEMS},
                            field{INDEX, "catch_all"},
                            field{LIST, "arms", ARM_ITEMS}};
 constexpr std::array PAT_CAPTURE{field{STR, "name"},

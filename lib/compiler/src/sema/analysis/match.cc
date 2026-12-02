@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,6 +72,37 @@ auto mark_bit_packed(pattern::node& n) -> void {
     return out;
 }
 
+// Whether two alternatives bind the same names with the same types
+[[nodiscard]] auto same_names(const auto& lhs, const auto& rhs) -> bool {
+    return std::ranges::equal(lhs, rhs, [](const auto& l, const auto& r) {
+        return l.first == r.first && sema::is_same_unqualified(*l.second, *r.second);
+    });
+}
+
+// Every arm's alternatives as rows in the order they're tried, the catch-all arm's last
+struct arm_rows {
+    std::vector<pattern::row_input> rows;
+    std::vector<inst_id>            patterns;
+};
+
+[[nodiscard]] auto rows_in_order(const auto&                                        arms,
+                                 const std::vector<std::vector<pattern::node_ptr>>& patterns,
+                                 stdx::option<u32> catch_all) -> arm_rows {
+    arm_rows   out;
+    const auto add_arm{[&](usize a) {
+        for (usize i{0}; i < patterns[a].size(); ++i) {
+            out.rows.emplace_back<pattern::row_input>(
+                {.arm = a, .root = patterns[a][i].get(), .guarded = !arms[a].guard.empty()});
+            out.patterns.emplace_back(*as_inst(arms[a].patterns[i]));
+        }
+    }};
+    for (usize a{0}; a < arms.size(); ++a) {
+        if (catch_all != a) { add_arm(a); }
+    }
+    if (catch_all) { add_arm(*catch_all); }
+    return out;
+}
+
 // The smallest and largest values of an integer type, for a range pattern with an open end
 [[nodiscard]] auto int_bounds(const sema::type& t, u32 ptr_bits) -> std::pair<big_int, big_int> {
     const u32  bits{t.get_kind() == sema::type_kind::INT ? sema::int_width(t) : ptr_bits};
@@ -109,7 +141,9 @@ auto analyzer::capture_name(const ast::capture_t& capture) const -> std::string_
 
 auto analyzer::match_arms(inst_id inst) -> std::vector<match_arm> {
     auto rec{record(inst)};
-    rec.skip_ref().skip_u32().skip_index();
+    rec.skip_ref().skip_u32();
+    for (u32 i{0}, listed{rec.count()}; i < listed; ++i) { rec.skip_ref().skip_str(); }
+    rec.skip_index();
     std::vector<match_arm> arms;
     const auto             count{rec.count()};
     for (u32 i{0}; i < count; ++i) {
@@ -415,6 +449,18 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
     case tag::pat_range: {
         // A float range is compared at runtime, like a float value
         if (sema::is_float(type.get_kind())) { return opaque_pattern(pat, type, top_level); }
+
+        // An untyped number is compared to both ends, which it has no type to bound
+        if (type.get_kind() == sema::type_kind::COMPTIME_INT) {
+            auto range{record(pat)};
+            if (range.body_field().empty() || range.body_field().empty()) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::ILLEGAL_MATCH_PATTERN,
+                                    "An open-ended range needs a value with a fixed integer type");
+            }
+            return opaque_pattern(pat, type, top_level);
+        }
         if (!sema::is_integer(type.get_kind())) {
             return comp_.report(
                 u_,
@@ -558,6 +604,9 @@ auto analyzer::known_pattern(gsl::span<const inst_id> body, sema::type& type, co
                                         comp_.ctx().type_display_name(type)));
     }
 
+    if (const auto literal{typed->as_opt<enum_literal>()}) {
+        return stdx::option<ip::index>{literal_value(*literal)};
+    }
     return stdx::option<ip::index>{TRY(require_comptime(*typed, src))};
 }
 
@@ -694,6 +743,15 @@ auto analyzer::known_opaque(const pattern::node& node, ip::index value, const so
         if (pool.is_type(bound) || pool.is_type(value)) {
             return pool.is_type(bound) && pool.is_type(value) &&
                    &pool.type_at(bound) == &pool.type_at(value);
+        }
+
+        // Enum literals are the same only by name
+        const auto named{[&](ip::index v) {
+            return pool.value_at(v).data.as_opt<ip::enum_value>().transform(
+                [](const ip::enum_value& e) { return e.name; });
+        }};
+        if (const auto lhs{named(bound)}, rhs{named(value)}; lhs || rhs) {
+            return lhs && rhs && *lhs == *rhs;
         }
 
         const auto lhs{int_of(pool, bound)};
@@ -953,19 +1011,9 @@ auto analyzer::check_match_subject(const sema::type& type, const source& src) ->
     return {};
 }
 
-auto analyzer::analyze_match(inst_id inst) -> result<operand> {
-    auto        rec{record(inst)};
-    const auto& src{src_of(inst)};
-    const auto  operand_ref{*rec.ref_field()};
-    const auto  match_flags{rec.u32_field()};
-    const auto  catch_all{rec.index_field()};
-    // A destructuring's check, which binds nothing itself
-    const bool binding{(match_flags & flags::MATCH_BINDING) != 0};
-
-    const bool comptime_match{(match_flags & flags::MATCH_COMPTIME) != 0};
-    const auto arms{match_arms(inst)};
-
-    auto  scrutinee{TRY([&] -> result<operand> {
+auto analyzer::match_subject_of(ref operand_ref, bool comptime_match, const source& src)
+    -> result<match_subject> {
+    auto scrutinee{TRY([&] -> result<operand> {
         if (!comptime_match || is_comptime()) { return resolve_value(operand_ref, src); }
         const auto scope{comptime_scope()};
         auto       evaluated{reevaluate(operand_ref, src)};
@@ -978,6 +1026,13 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
         }
         return at_comptime_boundary(std::move(evaluated), src);
     }())};
+    if (scrutinee.is<anon_init>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "An untyped `.{ ... }` has no type to match; write its type, as in "
+                            "'T{ ... }'");
+    }
     auto& scrutinee_type{type_of(scrutinee)};
     if (scrutinee_type.is_poison()) { return stdx::err{stop::POISON}; }
     if (scrutinee_type.get_kind() == sema::type_kind::POINTER) {
@@ -1009,13 +1064,112 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
                         : given_type.get_kind() == sema::type_kind::REFERENCE
                             ? stdx::option<sema::type&>{given_type}
                             : stdx::none};
-    const auto outer_ref{
-        std::exchange(scrutinee_through_ref_,
-                      ref_type ? stdx::option<bool>{!ref_type->is_constant()} : stdx::none)};
-    const auto restore_ref{gsl::finally([&] { scrutinee_through_ref_ = outer_ref; })};
 
     auto& type{through_ref ? *sema::pointee_of(matched_type) : matched_type};
     TRY(check_match_subject(type, src));
+    return match_subject{
+        .operand_ref = operand_ref,
+        .given       = given,
+        .scrutinee   = scrutinee,
+        .type        = &type,
+        .through_ref = through_ref,
+        .ref_mutable = ref_type ? stdx::option<bool>{!ref_type->is_constant()} : stdx::none,
+        .src         = src,
+    };
+}
+
+auto analyzer::arm_names(const pattern::node& node) -> result<arm_signature> {
+    // A bit-packed field is only bound by value
+    arm_signature names;
+    for (const auto& site : pattern::captures_of(node)) {
+        const auto how{site.capture.modifier};
+        if ((how.is_ref() || how.is_ptr()) && site.place_is_bit_packed) {
+            return comp_.report(u_,
+                                source{*site.capture.payload},
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                "A bit-packed field has no address, so it can only be "
+                                "captured by value");
+        }
+        names.emplace_back(capture_name(site.capture), &site.value_type);
+    }
+    std::ranges::sort(names, {}, [](const auto& entry) { return entry.first; });
+    return names;
+}
+
+auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
+                                   const std::vector<pattern::row_input>& rows,
+                                   gsl::span<const inst_id>               row_patterns,
+                                   const std::vector<match_arm>&          arms,
+                                   stdx::option<u32>                      catch_all,
+                                   bool                                   binding,
+                                   const source&                          src) -> result<void> {
+    if (!tree.missing.empty() && binding) {
+        return comp_.report(u_,
+                            src_of(*as_inst(arms.front().patterns.front())),
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            fmt::format("This pattern can fail, so it needs an `else` or a "
+                                        "`match`; missing: {}",
+                                        fmt::join(tree.missing, ", ")));
+    }
+
+    if (!tree.missing.empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::MISSING_FIELD,
+                            fmt::format("Match expression is non-exhaustive; missing: {}",
+                                        fmt::join(tree.missing, ", ")));
+    }
+
+    // A written arm an earlier one already covers never runs, unlike a catch-all left over
+    for (usize i{0}; i < rows.size() && i < tree.row_reached.size(); ++i) {
+        if (tree.row_reached[i] || (catch_all && rows[i].arm == *catch_all)) { continue; }
+        return comp_.report(u_,
+                            src_of(row_patterns[i]),
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "This match arm pattern can never match; an earlier arm covers it");
+    }
+
+    return {};
+}
+
+auto analyzer::analyze_match(inst_id inst) -> result<operand> {
+    auto                                          rec{record(inst)};
+    const auto&                                   src{src_of(inst)};
+    const auto                                    operand_ref{rec.ref_field()};
+    const auto                                    match_flags{rec.u32_field()};
+    std::vector<std::pair<ref, std::string_view>> listed;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto value{*rec.ref_field()};
+        listed.emplace_back(value, rec.str_field());
+    }
+    const auto catch_all{rec.index_field()};
+    // A destructuring's check, which binds nothing itself
+    const bool binding{(match_flags & flags::MATCH_BINDING) != 0};
+
+    const bool  comptime_match{(match_flags & flags::MATCH_COMPTIME) != 0};
+    const auto  arms{match_arms(inst)};
+    const auto& ast_match{u_.source->ast.get_as<ast::match_expr>(*src.as_opt<ast::node_id>())};
+
+    // Each value listed is resolved in order, before any pattern is tested
+    if ((match_flags & flags::MATCH_SUBJECTS) != 0) {
+        const auto& values{
+            u_.source->ast.get_as<ast::initializer_expr>(ast::node_id{ast_match.matcher})
+                .initializers};
+        std::vector<match_subject> subjects;
+        for (usize i{0}; i < listed.size(); ++i) {
+            const source at{ast::node_id{values[i].value}};
+            auto         subject{TRY(match_subject_of(listed[i].first, comptime_match, at))};
+            subject.name = listed[i].second;
+            subjects.emplace_back(std::move(subject));
+        }
+        return analyze_subjects_match(inst, std::move(subjects), arms, match_flags, catch_all);
+    }
+
+    const auto  subject{TRY(match_subject_of(*operand_ref, comptime_match, src))};
+    const auto  outer_ref{std::exchange(scrutinee_through_ref_, subject.ref_mutable)};
+    const auto  restore_ref{gsl::finally([&] { scrutinee_through_ref_ = outer_ref; })};
+    const auto& scrutinee{subject.scrutinee};
+    auto&       type{*subject.type};
 
     // No set of arms covers every float, NaN among them, so a float match needs a `_` arm
     const bool on_float{sema::is_float(type.get_kind())};
@@ -1054,15 +1208,12 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
     TRY(comp_.require_fields(u_, src, type));
 
     // The arms' patterns, with each arm's `|v|` attached to them
-    const auto& ast_match{u_.source->ast.get_as<ast::match_expr>(*src.as_opt<ast::node_id>())};
     std::vector<std::vector<pattern::node_ptr>> patterns(arms.size());
     for (usize a{0}; a < arms.size(); ++a) {
-        const auto& written{ast_match.arms[a]};
-        using signature = std::vector<std::pair<std::string_view, gsl::not_null<sema::type*>>>;
-        stdx::option<signature> expected;
-        for (usize alt{0}; alt < arms[a].patterns.size(); ++alt) {
-            const auto p{arms[a].patterns[alt]};
-            auto       node{TRY(pattern_node(*as_inst(p), type))};
+        const auto&                 written{ast_match.arms[a]};
+        stdx::option<arm_signature> expected;
+        for (const auto p : arms[a].patterns) {
+            auto node{TRY(pattern_node(*as_inst(p), type))};
             if (written.capture && pattern::binds_any_name(*node)) {
                 return comp_.report(
                     u_,
@@ -1074,28 +1225,11 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
                 pattern::attach_arm_capture(*capture, false, *node);
             }
 
-            // Each alternative binds the same names, and a bit-packed field only by value
-            signature names;
-            for (const auto& site : pattern::captures_of(*node)) {
-                const auto how{site.capture.modifier};
-                if ((how.is_ref() || how.is_ptr()) && site.place_is_bit_packed) {
-                    return comp_.report(u_,
-                                        source{*site.capture.payload},
-                                        sema::error::ILLEGAL_MATCH_PATTERN,
-                                        "A bit-packed field has no address, so it can only be "
-                                        "captured by value");
-                }
-                const auto& ident{
-                    u_.source->ast.get_as<ast::identifier_expr>(*site.capture.payload)};
-                names.emplace_back(ident.name, &site.value_type);
-            }
-            std::ranges::sort(names, {}, [](const auto& entry) { return entry.first; });
+            // Each alternative binds the same names
+            auto names{TRY(arm_names(*node))};
             if (!expected) {
                 expected.emplace(std::move(names));
-            } else if (!std::ranges::equal(*expected, names, [](const auto& l, const auto& r) {
-                           return l.first == r.first &&
-                                  sema::is_same_unqualified(*l.second, *r.second);
-                       })) {
+            } else if (!same_names(*expected, names)) {
                 return comp_.report(u_,
                                     src_of(*as_inst(p)),
                                     sema::error::ILLEGAL_MATCH_PATTERN,
@@ -1110,82 +1244,363 @@ auto analyzer::analyze_match(inst_id inst) -> result<operand> {
         }
     }
 
-    // The catch-all arm is tried last, whatever its place
-    std::vector<pattern::row_input> rows;
-    std::vector<inst_id>            row_patterns;
-    const auto                      add_arm{[&](usize a) {
-        for (usize i{0}; i < patterns[a].size(); ++i) {
-            rows.emplace_back<pattern::row_input>(
-                {.arm = a, .root = patterns[a][i].get(), .guarded = !arms[a].guard.empty()});
-            row_patterns.emplace_back(*as_inst(arms[a].patterns[i]));
-        }
-    }};
-    for (usize a{0}; a < arms.size(); ++a) {
-        if (catch_all != a) { add_arm(a); }
-    }
-
-    if (catch_all) { add_arm(*catch_all); }
+    const auto [rows, row_patterns]{rows_in_order(arms, patterns, catch_all)};
 
     if (comptime_match || is_comptime()) {
-        const auto root{holds_alias(rows) ? TRY(comptime_scrutinee(operand_ref, given, src))
-                                          : stdx::none};
-        return run_match(arms, rows, scrutinee, src, binding, root);
+        const auto root{holds_alias(rows)
+                            ? TRY(comptime_scrutinee(*operand_ref, subject.given, src))
+                            : stdx::none};
+        return run_match(arms, rows, {&scrutinee, 1}, src, binding, {&root, 1});
     }
 
     const auto tree{pattern::compile(rows, type, comp_.ptr_bits())};
-    if (!tree.missing.empty() && binding) {
-        return comp_.report(u_,
-                            src_of(*as_inst(arms.front().patterns.front())),
-                            sema::error::ILLEGAL_MATCH_PATTERN,
-                            fmt::format("This pattern can fail, so it needs an `else` or a "
-                                        "`match`; missing: {}",
-                                        fmt::join(tree.missing, ", ")));
-    }
-
-    if (!tree.missing.empty()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::MISSING_FIELD,
-                            fmt::format("Match expression is non-exhaustive; missing: {}",
-                                        fmt::join(tree.missing, ", ")));
-    }
-
-    // A written arm an earlier one already covers never runs, unlike a catch-all left over
-    for (usize i{0}; i < rows.size() && i < tree.row_reached.size(); ++i) {
-        if (tree.row_reached[i] || (catch_all && rows[i].arm == *catch_all)) { continue; }
-        return comp_.report(u_,
-                            src_of(row_patterns[i]),
-                            sema::error::ILLEGAL_MATCH_PATTERN,
-                            "This match arm pattern can never match; an earlier arm covers it");
-    }
+    TRY(check_decision_tree(tree, rows, row_patterns, arms, catch_all, binding, src));
 
     // A capture that may write through the scrutinee keeps the match at runtime
-    if (!through_ref && !holds_mutable_alias(rows)) {
-        if (const auto folded{TRY(fold_match(arms, rows, operand_ref, src))}) { return *folded; }
+    if (!subject.through_ref && !holds_mutable_alias(rows)) {
+        if (const auto folded{TRY(fold_match(arms, rows, {&*operand_ref, 1}, src))}) {
+            return *folded;
+        }
     }
 
-    return emit_match(arms,
-                      rows,
-                      tree,
-                      operand_ref,
-                      scrutinee,
-                      type,
-                      src,
-                      binding ? catch_all : stdx::option<u32>{});
+    return emit_match(
+        arms, rows, tree, {&subject, 1}, src, binding ? catch_all : stdx::option<u32>{});
+}
+
+auto analyzer::subjects_pattern(inst_id pat, gsl::span<const match_subject> subjects)
+    -> result<pattern::node_ptr> {
+    const auto& src{src_of(pat)};
+    const auto  t{mod().tag_of(pat)};
+    const bool  named{!subjects.front().name.empty()};
+    const auto  shape{named ? "'.{ .name = ... }'" : "'.{ _, .none }'"};
+    if (t == tag::pat_wildcard) {
+        return make_node(pattern::node_kind::WILDCARD, *subjects.front().type);
+    }
+    if (t == tag::pat_bound || t == tag::pat_capture) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "A match on several values has no single value to capture; capture "
+                            "each one: '.{ |a|, |b| }'");
+    }
+    if (t != tag::pat_init) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ILLEGAL_MATCH_PATTERN,
+            fmt::format("A match on several values takes one pattern for each: {}", shape));
+    }
+
+    auto rec{record(pat)};
+    if (!rec.body_field().empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            fmt::format("A pattern on several values names no type: {}", shape));
+    }
+    std::vector<std::pair<std::string_view, inst_id>> entries;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto name{rec.str_field()};
+        entries.emplace_back(name, *as_inst(*rec.ref_field()));
+    }
+
+    // Each value's pattern is analyzed as a whole pattern on that value
+    const auto sub_pattern{[&](usize index, inst_id entry) -> result<pattern::node_ptr> {
+        const auto& subject{subjects[index]};
+        const auto  outer{std::exchange(scrutinee_through_ref_, subject.ref_mutable)};
+        const auto  restore{gsl::finally([&] { scrutinee_through_ref_ = outer; })};
+        if (!float_arms_.empty()) { float_arms_.back().clear(); }
+        return pattern_node(entry, *subject.type);
+    }};
+
+    auto out{make_node(pattern::node_kind::SUBJECTS, *subjects.front().type)};
+    if (!named) {
+        if (std::ranges::any_of(entries, [](const auto& e) { return !e.first.empty(); })) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_MATCH_PATTERN,
+                fmt::format("A match on several values takes its patterns by position: {}", shape));
+        }
+        if (entries.size() != subjects.size()) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                fmt::format("This pattern has {} {}, but the match has {} values",
+                                            entries.size(),
+                                            entries.size() == 1 ? "entry" : "entries",
+                                            subjects.size()));
+        }
+        for (usize i{0}; i < entries.size(); ++i) {
+            auto sub{TRY(sub_pattern(i, entries[i].second))};
+            out->children.emplace_back(i, "", *subjects[i].type, false, std::move(sub));
+        }
+        return out;
+    }
+
+    // Named values are each named at most once, and one left out matches anything
+    ankerl::unordered_dense::set<std::string_view> seen;
+    for (const auto& [name, entry] : entries) {
+        const auto& at{src_of(entry)};
+        if (name.empty()) {
+            return comp_.report(
+                u_,
+                at,
+                sema::error::ILLEGAL_MATCH_PATTERN,
+                fmt::format("A match on named values names each pattern: {}", shape));
+        }
+        const auto index{std::ranges::find(subjects, name, &match_subject::name)};
+        if (index == subjects.end()) {
+            return comp_.report(u_,
+                                at,
+                                sema::error::UNKNOWN_FIELD,
+                                fmt::format("This match lists no value named '{}'", name));
+        }
+        if (!seen.insert(name).second) {
+            return comp_.report(u_,
+                                at,
+                                sema::error::DUPLICATE_FIELD,
+                                fmt::format("Value '{}' appears twice in this pattern", name));
+        }
+        const auto i{static_cast<usize>(index - subjects.begin())};
+        auto       sub{TRY(sub_pattern(i, entry))};
+        out->children.emplace_back(i, index->name, *index->type, false, std::move(sub));
+    }
+    return out;
+}
+
+void analyzer::warn_aliased_subjects(gsl::span<const match_subject>         subjects,
+                                     const std::vector<pattern::row_input>& rows) {
+    // The variable a value is read from, and the fields and elements taken on the way to it. A
+    // reference held by a `let` leads to what it refers to
+    struct place_path {
+        inst_id                  root;
+        std::vector<std::string> steps;
+    };
+    // An index known at compile time is the same step wherever it's written
+    const auto index_step{[&](ref index) {
+        const auto known{resolve(index, subjects.front().src)};
+        const auto value{known ? comptime_value(*known) : stdx::none};
+        const auto number{value ? int_of(comp_.constants(), *value) : stdx::none};
+        return number ? fmt::format("[{}]", number->to_string())
+                      : fmt::format("[?{}]", static_cast<u32>(index));
+    }};
+    const auto path_of{[&](ref r) -> stdx::option<place_path> {
+        std::vector<std::string> steps;
+        auto                     inst{as_inst(r)};
+        while (inst) {
+            switch (mod().tag_of(*inst)) {
+            case tag::load:      inst = as_inst(mod().data_of(*inst).un.operand); continue;
+            case tag::ref_of:    inst = as_inst(*record(*inst).ref_field()); continue;
+            case tag::field_val:
+            case tag::field_ptr: {
+                auto       field{record(*inst)};
+                const auto object{*field.ref_field()};
+                steps.emplace_back(fmt::format(".{}", field.str_field()));
+                inst = as_inst(object);
+                continue;
+            }
+            case tag::elem_ptr: {
+                auto       elem{record(*inst)};
+                const auto object{*elem.ref_field()};
+                steps.emplace_back(index_step(*elem.ref_field()));
+                inst = as_inst(object);
+                continue;
+            }
+            case tag::elem_val: {
+                const auto& d{mod().data_of(*inst)};
+                steps.emplace_back(index_step(d.bin.rhs));
+                inst = as_inst(d.bin.lhs);
+                continue;
+            }
+            case tag::let_value: {
+                auto let{record(*inst)};
+                let.skip_str().skip_ref();
+                const auto init{let.ref_field().and_then([](ref v) { return as_inst(v); })};
+                if (init && mod().tag_of(*init) == tag::ref_of) {
+                    inst = init;
+                    continue;
+                }
+                break;
+            }
+            case tag::param:
+            case tag::alloc_mut:
+            case tag::bind:
+            case tag::decl_val:  break;
+            default:             return stdx::none;
+            }
+            std::ranges::reverse(steps);
+            return place_path{.root = *inst, .steps = std::move(steps)};
+        }
+        return stdx::none;
+    }};
+
+    // Two places overlap when one is the other or holds it
+    const auto overlap{[](const place_path& lhs, const place_path& rhs) {
+        if (lhs.root != rhs.root) { return false; }
+        const auto common{std::min(lhs.steps.size(), rhs.steps.size())};
+        return std::ranges::equal(lhs.steps | std::views::take(common),
+                                  rhs.steps | std::views::take(common));
+    }};
+
+    std::vector<bool> writes(subjects.size(), false);
+    std::vector<bool> aliases(subjects.size(), false);
+    for (const auto& row : rows) {
+        if (row.root->kind != pattern::node_kind::SUBJECTS) { continue; }
+        for (const auto& c : row.root->children) {
+            for (const auto& site : pattern::captures_of(*c.pattern)) {
+                const auto how{site.capture.modifier};
+                aliases[c.index] = aliases[c.index] || how.is_ref() || how.is_ptr();
+                writes[c.index] = writes[c.index] || how.is_mutable_ref() || how.is_mutable_ptr() ||
+                                  how.is_poly();
+            }
+        }
+    }
+
+    std::vector<stdx::option<place_path>> paths;
+    for (const auto& s : subjects) { paths.emplace_back(path_of(s.operand_ref)); }
+    for (usize j{1}; j < subjects.size(); ++j) {
+        if (!paths[j]) { continue; }
+        for (usize i{0}; i < j; ++i) {
+            if (!paths[i] || !overlap(*paths[i], *paths[j])) { continue; }
+            if (!(writes[i] && aliases[j]) && !(writes[j] && aliases[i])) { continue; }
+            comp_.report_warning(u_,
+                                 subjects[j].src,
+                                 sema::error::ALIASED_MUTABLE_CAPTURE,
+                                 "This match lists the same place twice, so a `&mut` capture of "
+                                 "one changes what the other's captures see");
+            return;
+        }
+    }
+}
+
+auto analyzer::analyze_subjects_match(inst_id                       inst,
+                                      std::vector<match_subject>    subjects,
+                                      const std::vector<match_arm>& arms,
+                                      u32                           match_flags,
+                                      stdx::option<u32>             catch_all) -> result<operand> {
+    const auto& src{src_of(inst)};
+    const bool  binding{(match_flags & flags::MATCH_BINDING) != 0};
+    const bool  comptime_match{(match_flags & flags::MATCH_COMPTIME) != 0};
+    const auto& ast_match{u_.source->ast.get_as<ast::match_expr>(*src.as_opt<ast::node_id>())};
+
+    // A type or an untyped value is only matched at compile time, so every value must be known
+    stdx::option<sema::type&> by_value;
+    for (const auto& s : subjects) {
+        auto&      type{*s.type};
+        const auto kind{type.get_kind()};
+        if (kind == sema::type_kind::TYPE || kind == sema::type_kind::ENUM_LITERAL ||
+            sema::is_comptime_numeric(kind)) {
+            if (!by_value) { by_value.emplace(type); }
+            continue;
+        }
+        if (!sema::is_value_type(kind)) {
+            return comp_.report(u_,
+                                s.src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("Can only match on enums, unions, structs, arrays, "
+                                            "slices, and certain primitive types; found '{}'",
+                                            comp_.ctx().type_display_name(type)));
+        }
+        TRY(comp_.require_fields(u_, s.src, type));
+    }
+    if (by_value && !comptime_match && !is_comptime()) {
+        for (const auto& s : subjects) {
+            if (comptime_value(s.scrutinee) || s.scrutinee.is<enum_literal>()) { continue; }
+            return comp_.report(u_,
+                                s.src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("A match listing a value of type '{}' runs at compile "
+                                            "time, but this value is only known at runtime",
+                                            comp_.ctx().type_display_name(*by_value)));
+        }
+    }
+
+    for (const auto& arm : ast_match.arms) {
+        if (!arm.capture) { continue; }
+        return comp_.report(u_,
+                            source{*arm.capture->payload},
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "A match on several values has no single value to capture; capture "
+                            "each one: '.{ |a|, |b| }'");
+    }
+
+    // A float value's arms are checked for repeats only within one pattern
+    float_arms_.emplace_back();
+    const auto pop_float_arms{gsl::finally([&] { float_arms_.pop_back(); })};
+    std::vector<std::vector<pattern::node_ptr>> patterns(arms.size());
+    for (usize a{0}; a < arms.size(); ++a) {
+        stdx::option<arm_signature> expected;
+        for (const auto p : arms[a].patterns) {
+            auto node{TRY(subjects_pattern(*as_inst(p), subjects))};
+            auto names{TRY(arm_names(*node))};
+            if (!expected) {
+                expected.emplace(std::move(names));
+            } else if (!same_names(*expected, names)) {
+                return comp_.report(u_,
+                                    src_of(*as_inst(p)),
+                                    sema::error::ILLEGAL_MATCH_PATTERN,
+                                    "Every alternative of a match arm must bind the same names "
+                                    "with the same types");
+            }
+            patterns[a].emplace_back(std::move(node));
+        }
+    }
+
+    const auto [rows, row_patterns]{rows_in_order(arms, patterns, catch_all)};
+
+    warn_aliased_subjects(subjects, rows);
+
+    std::vector<operand> scrutinees;
+    std::vector<ref>     operand_refs;
+    for (const auto& s : subjects) {
+        scrutinees.emplace_back(s.scrutinee);
+        operand_refs.emplace_back(s.operand_ref);
+    }
+    if (comptime_match || is_comptime() || by_value) {
+        std::vector<stdx::option<comptime_alias>> roots;
+        for (const auto& s : subjects) {
+            roots.emplace_back(holds_alias(rows)
+                                   ? TRY(comptime_scrutinee(s.operand_ref, s.given, s.src))
+                                   : stdx::none);
+        }
+        return run_match(arms, rows, scrutinees, src, binding, roots);
+    }
+
+    std::vector<pattern::subject> columns;
+    for (const auto& s : subjects) {
+        columns.emplace_back<pattern::subject>({.value_type = s.type, .name = s.name});
+    }
+    const auto tree{pattern::compile(rows, columns, comp_.ptr_bits())};
+    TRY(check_decision_tree(tree, rows, row_patterns, arms, catch_all, binding, src));
+
+    // A capture that may write through a value keeps the match at runtime
+    const bool through_ref{
+        std::ranges::any_of(subjects, [](const match_subject& s) { return s.through_ref; })};
+    if (!through_ref && !holds_mutable_alias(rows)) {
+        if (const auto folded{TRY(fold_match(arms, rows, operand_refs, src))}) { return *folded; }
+    }
+
+    return emit_match(arms, rows, tree, subjects, src, binding ? catch_all : stdx::option<u32>{});
 }
 
 auto analyzer::fold_match(const std::vector<match_arm>&                arms,
                           const std::vector<sema::pattern::row_input>& rows,
-                          ref                                          operand_ref,
+                          gsl::span<const ref>                         operand_refs,
                           const source& src) -> result<stdx::option<operand>> {
     // A failure only means the match runs at runtime, so nothing it records is kept
     const auto before{comp_.speculate()};
     const auto folded{[&] -> result<operand> {
-        const auto scope{comptime_scope()};
-        const auto scrutinee{TRY(reevaluate(operand_ref, src))};
-        const auto root{holds_alias(rows) ? TRY(comptime_scrutinee(operand_ref, scrutinee, src))
-                                          : stdx::none};
-        return run_match(arms, rows, scrutinee, src, false, root);
+        const auto                                scope{comptime_scope()};
+        std::vector<operand>                      scrutinees;
+        std::vector<stdx::option<comptime_alias>> roots;
+        for (const auto r : operand_refs) {
+            const auto scrutinee{TRY(reevaluate(r, src))};
+            roots.emplace_back(holds_alias(rows) ? TRY(comptime_scrutinee(r, scrutinee, src))
+                                                 : stdx::none);
+            scrutinees.emplace_back(scrutinee);
+        }
+        return run_match(arms, rows, scrutinees, src, false, roots);
     }()};
     comp_.abandon(before);
 
@@ -1338,7 +1753,7 @@ auto analyzer::match_by_value(const std::vector<match_arm>& arms,
         }
 
         if (!hit) { continue; }
-        if (arm.capture) { values_.insert_or_assign(*as_inst(*arm.capture), operand{value}); }
+        if (arm.capture) { bind_arm_capture(*as_inst(*arm.capture), operand{value}); }
 
         // A guard picks between arms the value alike, so it is known when they are picked
         if (!arm.guard.empty()) {
@@ -1379,8 +1794,16 @@ template <typename Lookup> void analyzer::bind_arm_names(const match_arm& arm, L
         if (mod().tag_of(inst) != tag::bind || inst == arm_capture) { continue; }
         auto       rec{record(inst)};
         const auto name{rec.str_field()};
-        if (auto value{lookup(name)}) { values_.insert_or_assign(inst, std::move(*value)); }
+        if (auto value{lookup(name)}) {
+            if (comp_.indexing()) { note_type(inst, *value); }
+            values_.insert_or_assign(inst, std::move(*value));
+        }
     }
+}
+
+void analyzer::bind_arm_capture(inst_id capture, const operand& value) {
+    if (comp_.indexing()) { note_type(capture, value); }
+    values_.insert_or_assign(capture, value);
 }
 
 auto analyzer::undefined_match(const source& src) -> stdx::err<stop> {
@@ -1551,21 +1974,43 @@ auto analyzer::known_match(const pattern::node&                                 
     return true;
 }
 
-auto analyzer::run_match(const std::vector<match_arm>&          arms,
-                         const std::vector<pattern::row_input>& rows,
-                         const operand&                         scrutinee,
-                         const source&                          src,
-                         bool                                   binding,
-                         const stdx::option<comptime_alias>&    root) -> result<operand> {
-    const auto value{TRY(require_comptime(scrutinee, src))};
-    auto&      pool{comp_.constants()};
-    // An undefined value matches no arm, not even `_`
-    if (!pool.is_type(value) && pool.value_at(value).data.is<ip::undefined_value>()) {
-        return undefined_match(src);
+auto analyzer::run_match(const std::vector<match_arm>&                 arms,
+                         const std::vector<pattern::row_input>&        rows,
+                         gsl::span<const operand>                      scrutinees,
+                         const source&                                 src,
+                         bool                                          binding,
+                         gsl::span<const stdx::option<comptime_alias>> roots) -> result<operand> {
+    auto&                  pool{comp_.constants()};
+    std::vector<ip::index> values;
+    for (const auto& scrutinee : scrutinees) {
+        const auto literal{scrutinee.as_opt<enum_literal>()};
+        const auto value{literal ? literal_value(*literal) : TRY(require_comptime(scrutinee, src))};
+        // An undefined value matches no arm, not even `_`
+        if (!pool.is_type(value) && pool.value_at(value).data.is<ip::undefined_value>()) {
+            return undefined_match(src);
+        }
+        values.emplace_back(value);
     }
+
+    // A row on several values matches when each value it constrains does
+    const auto row_matches{
+        [&](const pattern::row_input&                            row,
+            std::vector<std::pair<std::string_view, ip::index>>& bound) -> result<bool> {
+            if (row.root->kind != pattern::node_kind::SUBJECTS) {
+                if (values.size() > 1) { return true; }
+                return known_match(*row.root, values.front(), bound, src, roots.front());
+            }
+            for (const auto& c : row.root->children) {
+                if (!TRY(known_match(*c.pattern, values[c.index], bound, src, roots[c.index]))) {
+                    return false;
+                }
+            }
+            return true;
+        }};
+    const auto value{values.front()};
     for (const auto& row : rows) {
         std::vector<std::pair<std::string_view, ip::index>> bound_names;
-        if (!TRY(known_match(*row.root, value, bound_names, src, root))) { continue; }
+        if (!TRY(row_matches(row, bound_names))) { continue; }
         const auto& arm{arms[row.arm]};
         bind_arm_names(arm, [&](std::string_view name) -> stdx::option<operand> {
             const auto found{std::ranges::find_if(
@@ -1610,7 +2055,7 @@ auto analyzer::run_match(const std::vector<match_arm>&          arms,
             if ((modifier.is_ref() || modifier.is_ptr()) && alias != bound_names.end()) {
                 bound = operand{alias->second};
             }
-            values_.insert_or_assign(*as_inst(*arm.capture), bound);
+            bind_arm_capture(*as_inst(*arm.capture), bound);
         }
 
         const auto out{TRY(analyze_body(arm.body))};
@@ -1790,7 +2235,8 @@ auto analyzer::alias_type(ast::type_modifier modifier,
 
 auto analyzer::occurrence_address(const match_lowering& m, usize occ) -> gir::value {
     const auto& at{m.tree.occurrences[occ]};
-    if (!at.parent) { return m.root; }
+    if (!at.parent) { return m.roots.front(); }
+    if (at.step == pattern::step_kind::SUBJECT) { return m.roots[at.index]; }
     const auto parent{occurrence_address(m, *at.parent)};
     auto&      field_type{*at.value_type};
     switch (at.step) {
@@ -2031,36 +2477,63 @@ auto analyzer::arms_ruled_out(usize                                  count,
 auto analyzer::emit_match(const std::vector<match_arm>&          arms,
                           const std::vector<pattern::row_input>& rows,
                           const pattern::decision_tree&          tree,
-                          ref                                    operand_ref,
-                          const operand&                         scrutinee,
-                          sema::type&                            type,
+                          gsl::span<const match_subject>         subjects,
                           const source&                          src,
                           stdx::option<u32>                      binding_else) -> result<operand> {
     TRY(require_runtime(src));
     const auto merge{new_segment()};
-    const bool aggregate{
-        type.get_data().is<sema::types::union_t>() || type.get_data().is<sema::types::struct_t>() ||
-        type.get_data().is<sema::types::array>() || type.get_kind() == sema::type_kind::SLICE};
-    const auto root{
-        TRY(scrutinee_address(operand_ref, scrutinee, type, aggregate, holds_alias(rows), src))};
+
+    // Which value each capture is under, the only one when a match has one
+    const auto        under{[&](const pattern::row_input& row) {
+        std::vector<std::pair<usize, pattern::capture_site>> out;
+        if (row.root->kind != pattern::node_kind::SUBJECTS) {
+            for (auto& site : pattern::captures_of(*row.root)) { out.emplace_back(0, site); }
+            return out;
+        }
+        for (const auto& c : row.root->children) {
+            for (auto& site : pattern::captures_of(*c.pattern)) { out.emplace_back(c.index, site); }
+        }
+        return out;
+    }};
+    std::vector<bool> aliased(subjects.size(), false);
+    for (const auto& row : rows) {
+        for (const auto& [at, site] : under(row)) {
+            const auto how{site.capture.modifier};
+            aliased[at] = aliased[at] || how.is_ref() || how.is_ptr();
+        }
+    }
+
+    // Each value is addressed in order before the first test
+    std::vector<match_root> roots;
+    for (usize i{0}; i < subjects.size(); ++i) {
+        const auto& s{subjects[i]};
+        auto&       type{*s.type};
+        const bool  aggregate{type.get_data().is<sema::types::union_t>() ||
+                              type.get_data().is<sema::types::struct_t>() ||
+                              type.get_data().is<sema::types::array>() ||
+                              type.get_kind() == sema::type_kind::SLICE};
+        roots.emplace_back(
+            TRY(scrutinee_address(s.operand_ref, s.scrutinee, type, aggregate, aliased[i], src)));
+    }
     match_lowering m{.tree   = tree,
                      .arms   = arms,
-                     .root   = root.address,
+                     .roots  = {},
                      .bodies = {},
                      .slots  = std::vector<std::vector<capture_slot>>(arms.size()),
                      .src    = src};
+    for (const auto& root : roots) { m.roots.emplace_back(root.address); }
     for (usize a{0}; a < arms.size(); ++a) { m.bodies.emplace_back(new_segment()); }
 
     // One slot per captured name per arm
     for (const auto& row : rows) {
-        for (const auto& site : pattern::captures_of(*row.root)) {
+        for (const auto& [at, site] : under(row)) {
             auto&      slots{m.slots[row.arm]};
             const auto name{capture_name(site.capture)};
             if (std::ranges::any_of(slots, [&](const capture_slot& s) { return s.name == name; })) {
                 continue;
             }
 
-            auto&      cap_type{*TRY(capture_type(site, root.access))};
+            auto&      cap_type{*TRY(capture_type(site, roots[at].access))};
             const bool is_alias{site.capture.modifier.is_ref() || site.capture.modifier.is_ptr()};
             const bool is_void{cap_type.get_kind() == sema::type_kind::VOID_};
             const auto slot{is_void ? gir::value{}
@@ -2080,7 +2553,9 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
         if (tree.row_reached[i]) { reached[rows[i].arm] = true; }
     }
 
-    const auto            ruled_out{arms_ruled_out(arms.size(), rows, scrutinee)};
+    const auto ruled_out{subjects.size() == 1
+                             ? arms_ruled_out(arms.size(), rows, subjects.front().scrutinee)
+                             : std::vector<bool>(arms.size(), false)};
     std::vector<incoming> arrivals;
     for (usize a{0}; a < arms.size(); ++a) {
         if (!reached[a]) { continue; }
@@ -2096,7 +2571,7 @@ auto analyzer::emit_match(const std::vector<match_arm>&          arms,
                 m.slots[a], [&](const capture_slot& s) { return s.name == name; })};
             ASSERT(slot != m.slots[a].end(), "an arm's named capture has a slot of its own");
 
-            values_.insert_or_assign(*as_inst(*capture), slot_operand(*slot));
+            bind_arm_capture(*as_inst(*capture), slot_operand(*slot));
         }
 
         // An arm a known subject never reaches keeps its type errors but runs no checks

@@ -1973,4 +1973,28 @@ TEST_CASE("Positional `.name` entries in `.{ ... }` round-trip (#748)") {
     round_trips("const p: P = .{ .x = 1, .y = .red };");
 }
 
+TEST_CASE("A match on several values lays out like any initializer and pattern") {
+    round_trips(R"(const v = match (.{ a, b }) {
+    .{ _, .none } => 1,
+    .{ .some(|x|), .some(|y|) } if y > x => 2,
+    _ => 0,
+};)");
+    round_trips(R"(const v = match (.{ .left = a, .right = b }) {
+    .{ .right = .none } => 1,
+    _ => 0,
+};)");
+
+    // A long list of values breaks one per line, as a trailing comma does
+    round_trips(R"(const v = match (.{
+    first_long_value_name,
+    second_long_value_name,
+    third_long_value_name,
+    fourth_long_value_name,
+}) {
+    _ => 0,
+};)");
+    CHECK(helpers::format_source("const v = match (.{ a, b, }) { _ => 0 };") ==
+          "const v = match (.{\n    a,\n    b,\n}) { _ => 0 };\n");
+}
+
 } // namespace ghoti::tests

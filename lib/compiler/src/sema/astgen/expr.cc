@@ -838,6 +838,7 @@ auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src
                                 .u32_field(static_cast<u32>(capture.modifier.get_raw())),
                             src)};
     if (!name) { return; }
+    note_declared(ast::node_id{capture.payload}, stdx::none, stdx::none);
     DISCARD(declare(name->name,
                     location_of(*capture.payload),
                     {.kind = binding_kind::VALUE, .value = bound, .name_node = *capture.payload}));
@@ -1011,21 +1012,44 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
 auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref {
     const bool statement{std::exchange(statement_arms_, false)};
     // A capture by reference aliases a field, element or pointee where it lives
-    const bool         aliases{std::ranges::any_of(node.arms, [&](const auto& arm) {
+    const bool aliases{std::ranges::any_of(node.arms, [&](const auto& arm) {
         return (arm.capture &&
                 (arm.capture->modifier.is_ref() || arm.capture->modifier.is_ptr())) ||
                std::ranges::any_of(arm.patterns,
                                    [&](ast::node_id p) { return pattern_aliases(ast_, p); });
     })};
-    const ast::node_id matcher{node.matcher};
     // A field, element or pointee is matched where it lives, so it isn't copied first
-    const bool in_place{matcher.is<ast::dot_expr>() || matcher.is<ast::index_expr>() ||
-                        matcher.is<ast::dereference_expr>()};
-    const auto operand{[&] {
-        if (!in_place) { return expr(node.matcher); }
-        const auto target{place(node.matcher, aliases ? use::MUTATE : use::PLACE)};
+    const auto subject{[&](ast::expr_handle e) {
+        const ast::node_id at{e};
+        if (!at.any<ast::dot_expr, ast::index_expr, ast::dereference_expr>()) { return expr(e); }
+        const auto target{place(e, aliases ? use::MUTATE : use::PLACE)};
         return target.is_place ? add_un(tag::load, target.value, 0, id) : target.value;
-    }()};
+    }};
+
+    // `match (.{ a, b })` matches each value where it is, with no aggregate built from them
+    const auto listed{ast_.get_as_opt<ast::initializer_expr>(ast::node_id{node.matcher})};
+    const bool multi{listed && !listed->object_type && !listed->initializers.empty()};
+    std::vector<std::pair<ref, std::string_view>> subjects;
+    if (multi) {
+        const auto named{std::ranges::count_if(
+            listed->initializers, [](const auto& entry) { return entry.member.has_value(); })};
+        if (named != 0 && std::cmp_not_equal(named, listed->initializers.size())) {
+            report(location_of(node.matcher),
+                   sema::error::ILLEGAL_MATCH_PATTERN,
+                   "A match on several values lists them all by position or all by name");
+        } else if (listed->initializers.size() == 1) {
+            report(location_of(node.matcher),
+                   sema::error::ILLEGAL_MATCH_PATTERN,
+                   "A match on one value takes it alone, as in 'match (x)'");
+        }
+        for (const auto& entry : listed->initializers) {
+            const auto name{
+                entry.member ? name_of(ast_.get_as<ast::implicit_access_expr>(*entry.member).member)
+                             : std::string_view{}};
+            subjects.emplace_back(subject(entry.value), name);
+        }
+    }
+    const auto operand{multi ? stdx::option<ref>{} : stdx::option<ref>{subject(node.matcher)}};
     // What a compile-time match captures is a value, with no place to alias
     if (node.is_comptime) {
         for (const auto& arm : node.arms) {
@@ -1039,6 +1063,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     u32 bits{0};
     if (node.is_comptime) { bits |= flags::MATCH_COMPTIME; }
     if (node.is_binding) { bits |= flags::MATCH_BINDING; }
+    if (multi) { bits |= flags::MATCH_SUBJECTS; }
 
     struct arm_record {
         std::vector<ref>     roots;
@@ -1072,8 +1097,9 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
                                .str_field(named.name)
                                .u32_field(slot)
                                .u32_field(static_cast<u32>(named.capture.modifier.get_raw())),
-                           id)};
+                           ast::node_id{named.capture.payload})};
                 if (!checks_destructuring) {
+                    note_declared(ast::node_id{named.capture.payload}, stdx::none, stdx::none);
                     DISCARD(declare(named.name,
                                     named.at,
                                     {.kind      = binding_kind::VALUE,
@@ -1083,7 +1109,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
             }
             if (arm.capture) {
                 const auto slot{static_cast<u32>(slots.order.size())};
-                bind_capture(*arm.capture, slot, id);
+                bind_capture(*arm.capture, slot, ast::node_id{arm.capture->payload});
                 record.capture = inst_ref(record.pattern_body.back());
             }
         }
@@ -1093,8 +1119,9 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     }
 
     auto record{writer()};
-    record.ref_field(operand)
-        .u32_field(bits)
+    record.ref_field(operand).u32_field(bits).count(subjects.size());
+    for (const auto& [value, name] : subjects) { record.ref_field(value).str_field(name); }
+    record
         .index_field(node.catch_all_idx.transform([](usize idx) { return static_cast<u32>(idx); }))
         .count(arms.size());
     for (const auto& arm : arms) {
