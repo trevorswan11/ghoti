@@ -1593,6 +1593,11 @@ class analyzer {
     [[nodiscard]] auto analyze_asm(inst_id inst) -> result<operand>;
     // Reports an `asm` whose options, constraints, operands or template don't fit together
     [[nodiscard]] auto check_asm_form(const source& src) -> result<void>;
+    // Reports an asm operand `text` of a type with no size to hold in a register
+    [[nodiscard]] auto require_register_type(sema::type&      type,
+                                             std::string_view role,
+                                             std::string_view text,
+                                             const source&    src) -> result<void>;
 
     // Why a store into `lhs`, which resolved to `target`, can't write
     [[nodiscard]] auto read_only_target(ref lhs, const operand& target) -> std::string;

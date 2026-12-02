@@ -18,7 +18,9 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/primitive.hh"
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -154,6 +156,28 @@ auto analyzer::check_asm_form(const source& src) -> result<void> {
     return {};
 }
 
+auto analyzer::require_register_type(sema::type&      type,
+                                     std::string_view role,
+                                     std::string_view text,
+                                     const source&    src) -> result<void> {
+    // A register holds a value of some size, which `void`, `u0` and other empty types don't have
+    const auto kind{type.get_kind()};
+    if (kind != sema::type_kind::VOID_ && kind != sema::type_kind::NORETURN) {
+        TRY(layout_ready(type, src));
+        const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+        if (gir::size_of(type, layout) != 0) { return {}; }
+    }
+
+    return comp_.report(
+        u_,
+        src,
+        sema::error::ILLEGAL_INLINE_ASM,
+        fmt::format("asm {} '{}' is a '{}', which has no size to pass in a register",
+                    role,
+                    text,
+                    comp_.ctx().type_display_name(type)));
+}
+
 auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
@@ -204,17 +228,10 @@ auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
                                             text));
         }
         const auto given{TRY(resolve_value(*value, src))};
-        // A register takes a value of some size, which `void` and other empty types don't have
-        if (const auto kind{type_of(given).get_kind()};
-            kind == sema::type_kind::VOID_ || kind == sema::type_kind::NORETURN) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::ILLEGAL_INLINE_ASM,
-                                fmt::format("asm input '{}' is a '{}', which has no value to pass",
-                                            text,
-                                            comp_.ctx().type_display_name(type_of(given))));
-        }
-        values.emplace_back(TRY(as_runtime(given, src)));
+        // A value that only exists at compile time reports itself on the way to runtime first
+        auto passed{TRY(as_runtime(given, src))};
+        TRY(require_register_type(type_of(given), "input", text, src));
+        values.emplace_back(std::move(passed));
     }
 
     // An output written to a place gets its address, and `_` is the asm's own result
@@ -231,10 +248,13 @@ auto analyzer::analyze_asm(inst_id inst) -> result<operand> {
             }
 
             result_type.emplace(*TRY(resolve_type(*result_type_ref, src)));
+            TRY(require_register_type(*result_type, "result", text, src));
             continue;
         }
 
-        info.output_addrs.emplace_back(TRY(address_of(*value, src)).address);
+        const auto out{TRY(address_of(*value, src))};
+        TRY(require_register_type(*out.pointee, "output", text, src));
+        info.output_addrs.emplace_back(out.address);
     }
 
     auto&      void_type{builtin(sema::type_kind::VOID_)};

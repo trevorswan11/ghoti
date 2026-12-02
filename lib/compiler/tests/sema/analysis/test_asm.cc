@@ -68,6 +68,31 @@ TEST_CASE("An asm output operand must be an lvalue") {
           sema::error::ILLEGAL_INLINE_ASM);
 }
 
+TEST_CASE("An asm operand of a type with no size is rejected (#722)") {
+    // An output, an input, and the `_` result, each zero-sized or `void`
+    CHECK(
+        resolve_asm_error(
+            R"(let mut r: u0 = 0; asm { template: "", outputs: ("={rax}" = r), options: (volatile) };)") ==
+        sema::error::ILLEGAL_INLINE_ASM);
+    CHECK(
+        resolve_asm_error(
+            R"(let mut r: void = {}; asm { template: "", outputs: ("={rax}" = r), options: (volatile) };)") ==
+        sema::error::ILLEGAL_INLINE_ASM);
+    CHECK(
+        resolve_asm_error(
+            R"(const r: u0 = 0; asm { template: "", inputs: ("{rax}" = r), options: (volatile) };)") ==
+        sema::error::ILLEGAL_INLINE_ASM);
+    CHECK(
+        resolve_asm_error(
+            R"(const E = struct {}; const e: E = .{}; asm { template: "", inputs: ("{rax}" = e), options: (volatile) };)") ==
+        sema::error::ILLEGAL_INLINE_ASM);
+    CHECK(resolve_asm_error(
+              R"(_ = asm u0 { template: "", outputs: ("={eax}" = _), options: (volatile) };)") ==
+          sema::error::ILLEGAL_INLINE_ASM);
+    CHECK_FALSE(resolve_asm_error(
+        R"(let mut r: u8 = 0; asm { template: "", outputs: ("={al}" = r), options: (volatile) };)"));
+}
+
 TEST_CASE("Operand constraints must be single well-formed constraints of their direction") {
     CHECK(resolve_asm_error(
               R"(asm { template: "syscall", inputs: ("r11{rdx}" = n), options: (volatile) };)") ==
