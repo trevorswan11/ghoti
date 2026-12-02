@@ -6,7 +6,7 @@
     flake-utils.url = "github:numtide/flake-utils";
     zig-flake.url = "github:mitchellh/zig-overlay";
     zls-flake = {
-      url = "github:zigtools/zls?ref=0.16.0";
+      url = "github:zigtools/zls?ref=0.17.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     templ-flake.url = "github:a-h/templ";
@@ -31,7 +31,7 @@
           templ = templ-flake.packages.${system}.templ;
           overlays = [
             (final: prev: {
-              zig = zig-flake.packages.${system}."0.16.0";
+              zig = zig-flake.packages.${system}."0.17.1";
               zls = zls-flake.packages.${system}.default;
 
               # lldb's CMake signs its binaries via `xcrun codesign`, which isn't in the sandbox

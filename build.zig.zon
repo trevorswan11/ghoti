@@ -1,12 +1,12 @@
 .{
     .name = .ghoti,
     .version = "0.4.0-alpha.3",
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .fingerprint = 0x2f146abfbb7f6400,
     .dependencies = .{
         .stdx = .{
-            .url = "https://github.com/trevorswan11/stdx/archive/refs/tags/v3.4.0.tar.gz",
-            .hash = "stdx-3.4.0-dNitg5tICgChshn2XR4orck6KBDCqFby3vpWRefr-J4z",
+            .url = "https://github.com/trevorswan11/stdx/archive/refs/tags/v3.5.0.tar.gz",
+            .hash = "stdx-3.5.0-dNitg11WCgDDtxzGDxY9WnRbrrBUkke4uLI-WkRvBEX6",
         },
         .cli11 = .{
             .url = "https://github.com/CLIUtils/CLI11/archive/refs/tags/v2.6.2.tar.gz",
