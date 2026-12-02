@@ -304,7 +304,7 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 				<li>
 					So a constant expression can differ in its last bit from the same arithmetic run on <code>f64</code> values: <code>0.1 + 0.2</code> folds to exactly <code>0.3</code> as an <code>f64</code>, while adding two <code>f64</code> variables gives <code>0.30000000000000004</code>. Give the operands a type (
 					<code>
-						@as(f64, 0.1)
+						{"@as"}(f64, 0.1)
 					</code>) to fold at that type instead
 				</li>
 				<li>A float literal past a type's range rounds to infinity there, as in Zig, so <code>const c: f32 = 1e40;</code> is <code>inf</code>; an integer literal that doesn't fit is an error</li>
