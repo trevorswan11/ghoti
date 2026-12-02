@@ -535,9 +535,8 @@ pub const Allocator = struct {
     test Allocator "zero-byte requests never reach the implementation" {
         // Every request that reaches this allocator fails, so success here
         // means `Allocator` answered it without the vtable.
-        let mut state: FailingAllocator(
-            .{ .fail_index = .of(0uz) }
-        ) = .new(std.heap.page_allocator);
+        let mut state: FailingAllocator(.{ .fail_index = .of(0uz) }) =
+            .new(std.heap.page_allocator);
         let a = state.allocator();
         const Empty = struct {};
 
