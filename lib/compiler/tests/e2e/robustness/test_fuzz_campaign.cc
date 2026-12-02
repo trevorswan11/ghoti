@@ -776,4 +776,47 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
     )") == 1);
 }
 
+TEST_CASE("A closure returning comptime_int that captures runtime values is reported (#720)") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let mut n: i32 = 100;
+            let get = fn(): comptime_int { return n; };
+            return get();
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let mut n: i32 = 100;
+            let outer = fn(): i32 {
+                let inner = fn(): comptime_int { return n; };
+                return inner();
+            };
+            return outer();
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let mut n: i32 = 100;
+            let a = fn(): i32 {
+                let b = fn(): i32 {
+                    let c = fn(): comptime_int { return n; };
+                    return c();
+                };
+                return b();
+            };
+            return a();
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut n: i32 = 7;
+            let get = fn(): i32 { return n; };
+            return get();
+        };
+    )") == 7);
+}
+
 } // namespace ghoti::tests
