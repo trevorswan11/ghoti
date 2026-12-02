@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <ostream>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -36,6 +38,11 @@ class formatter {
     }
 
     auto format() -> void;
+
+    // `ast`, parsed from `source`, repeatedly from its own output until it stops changing
+    [[nodiscard]] static auto
+    settled(const AST& ast, std::string_view source, u16 max_width = 100, u16 indent_spaces = 4)
+        -> std::string;
 
   private:
     struct comment_item {
@@ -143,12 +150,15 @@ class formatter {
     // Keeps `@[...]` beside `head` when both fit on one line, otherwise puts it on its own line
     [[nodiscard]] auto with_attributes(const stdx::option<attribute_list>& attributes,
                                        syntax::doc_id                      head) -> syntax::doc_id;
-    [[nodiscard]] auto tail_clause(node_id stmt) -> syntax::doc_id;
-    // ` = value` for an `=` on `operator_line`, with a multiline string value starting its own
-    // line so its lines align
+    // Statement bodies ending `owner` or match arms defer `;` to any enclosing statement
+    [[nodiscard]] auto tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id;
+    // `doc()` formatted for `expr`, which a `;` follows, so a body ending it leaves that `;` out
+    [[nodiscard]] auto format_before_semicolon(node_id                                expr,
+                                               const std::function<syntax::doc_id()>& doc)
+        -> syntax::doc_id;
+    // ` = value` with `=` on `operator_line`, breaking multiline strings so lines align
     [[nodiscard]] auto assigned_value(usize operator_line, node_id value) -> syntax::doc_id;
-    // The first line of a parenthesized operator chain, `(` and its first operand, which keeps the
-    // chain on the line before it when that fits
+    // First line of a parenthesized operator chain (`(` + first operand), staying inline if able
     [[nodiscard]] auto chain_head(syntax::doc_id operand) -> stdx::option<syntax::doc_id>;
     // `|v|` / `|&mut v|`, with a trailing space when a body follows on the same line
     [[nodiscard]] auto format_capture(const capture_t& capture, bool trailing_space = false)
@@ -261,8 +271,7 @@ class formatter {
                               EndLine&&   end_line,
                               usize       limit_line,
                               bool        allow_leading_blank) -> stdx::option<verbatim_region>;
-    // Whether `expr` ends in an aggregate literal, which a lone call argument hugs the parentheses
-    // around: `.{ ... }`, `[_]T{ ... }`, or an operator chain whose last operand is one
+    // True if `expr` ends in an aggregate literal (`.{...}`, `[_]T{...}`, or trailing chain)
     [[nodiscard]] auto ends_with_aggregate(expr_handle expr) const -> bool;
     // Whether an expression's first line ends in an opening bracket when it breaks
     [[nodiscard]] auto opens_bracket(expr_handle expr) const -> bool;
@@ -299,6 +308,8 @@ class formatter {
     stdx::option<syntax::doc_id> auto_replacement_;
     // A labeled `comptime` block, whose `comptime` goes before its label (`comptime blk: {`)
     bool label_wrote_comptime_{false};
+    // End of the formatted statement's expression when it emits `;` (bodies defer to it)
+    stdx::option<source_location> semicolon_after_{};
 };
 
 } // namespace ghoti::ast

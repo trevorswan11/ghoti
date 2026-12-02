@@ -1,10 +1,10 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string_view>
 
 #include <nlohmann/json.hpp>
-#include <stdx/function.hh>
 #include <stdx/option.hh>
 
 #include "compiler/module/module.hh"
@@ -14,7 +14,7 @@ namespace ghoti::lsp {
 
 // The text of another file a label or note points into, for the client's column units
 using source_text_lookup =
-    stdx::function<stdx::option<std::string_view>(const std::filesystem::path&)>;
+    std::function<stdx::option<std::string_view>(const std::filesystem::path&)>;
 
 // Converts a module's diagnostics (if any) into a sorted LSP `Diagnostic[]` JSON array. The
 // range is the primary span, labels and located notes become `relatedInformation`, and the

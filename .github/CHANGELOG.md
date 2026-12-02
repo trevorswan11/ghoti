@@ -1319,6 +1319,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` measured the rest of a line as if nothing after a group could break, so it broke a call in a declaration's type instead of moving the value under its `=`, and broke a list it could have kept on the line when a later list could never fit or held a block, which a second pass undid (#669, #677, #684)
     - A group or a binary operator stays on its line when what follows breaks either way only if its own lists stay flat too, so the trailing comma a broken list takes no longer changes the layout on the next pass
     - An attribute still takes its own line before the value after it moves
+- Fixed: `ghoti fmt` dropped the `;` of a jump ending an `if` outside a statement, as `fn(v: if (0) break;): T`, so the output didn't parse (#691)
+- Fixed: `ghoti fmt` wasn't idempotent when the trailing comma it gave a list broken for width forced that list on the next pass and changed what fit before it; it now formats its own output again until it settles, which costs nothing for an already formatted file (#711)
+- Fixed: a compile-time `@memset` over a huge array, as an element holding a `[2147483647]u8`, never finished; one too large to run is reported (#712)
 
 ## Builtins
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)

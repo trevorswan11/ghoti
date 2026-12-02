@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,6 +19,7 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/handle.hh"
@@ -30,6 +33,7 @@
 #include "compiler/syntax/layout_engine.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/operators.hh"
+#include "compiler/syntax/parser.hh"
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token_type.hh"
 #include "compiler/syntax/trvia.hh"
@@ -412,6 +416,28 @@ auto formatter::commented_delimited(std::string_view open,
                                   trailing_comma,
                                   force_break || list.has_comments,
                                   force_break && !list.has_comments);
+}
+
+auto formatter::settled(const AST& ast, std::string_view source, u16 max_width, u16 indent_spaces)
+    -> std::string {
+    // A pass that changes nothing has settled, and four is more than any layout has needed
+    constexpr usize    MAX_PASSES{4};
+    std::ostringstream first;
+    formatter{ast, first, max_width, indent_spaces, source}.format();
+    std::string formatted{first.str()};
+    std::string previous{source};
+    for (usize pass{1}; pass < MAX_PASSES && formatted != previous; ++pass) {
+        ghoti::arena   arena;
+        AST            reparsed;
+        syntax::parser parser{formatted};
+        // Output that doesn't parse is left for the caller's meaning check to report
+        if (!parser.consume(reparsed, arena).empty()) { break; }
+
+        std::ostringstream again;
+        formatter{reparsed, again, max_width, indent_spaces, formatted}.format();
+        previous = std::exchange(formatted, again.str());
+    }
+    return formatted;
 }
 
 auto formatter::format() -> void {
@@ -1140,8 +1166,12 @@ auto formatter::decl_prefix(const decl_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat(std::move(parts));
 }
 
-auto formatter::tail_clause(node_id stmt) -> syntax::doc_id {
+auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id {
+    // An expression body needs no `;` of its own anywhere
     if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) { return format(expr->expression); }
+
+    // Jumps keep their own end outside statements (like in types), and match arms skip it
+    if (owner && semicolon_after_ != ast_.end_location_of(*owner)) { return format(stmt); }
     if (const auto ret{ast_.get_as_opt<return_stmt>(stmt)}) {
         return doc_manager_.concat({
             doc_manager_.text("return"),
@@ -1391,7 +1421,7 @@ auto formatter::visit(node_id, const bound_pattern_expr& node) -> syntax::doc_id
         {format(node.pattern), doc_manager_.text(" "), format_capture(node.capture)});
 }
 
-auto formatter::visit(node_id, const for_loop_expr& node) -> syntax::doc_id {
+auto formatter::visit(node_id id, const for_loop_expr& node) -> syntax::doc_id {
     std::vector<syntax::doc_id> iterables;
     iterables.reserve(node.iterables.size());
     for (const auto& it : node.iterables) { iterables.emplace_back(format(it)); }
@@ -1416,7 +1446,7 @@ auto formatter::visit(node_id, const for_loop_expr& node) -> syntax::doc_id {
         doc_manager_.text(" "),
         format(node.block),
         node.non_break
-            ? doc_manager_.concat({doc_manager_.text(" else "), tail_clause(*node.non_break)})
+            ? doc_manager_.concat({doc_manager_.text(" else "), tail_clause(id, *node.non_break)})
             : doc_manager_.nil(),
     });
 }
@@ -1572,7 +1602,7 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
                 doc_manager_.concat({doc_manager_.line(), format(n.consequence)}))));
         } else {
             head.emplace_back(doc_manager_.text(" "));
-            head.emplace_back(n.alternate ? format(n.consequence) : tail_clause(n.consequence));
+            head.emplace_back(n.alternate ? format(n.consequence) : tail_clause(id, n.consequence));
         }
         return doc_manager_.concat(std::move(head));
     }};
@@ -1624,7 +1654,7 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
                 doc_manager_.concat({doc_manager_.text("else "),
                                      cur->else_capture ? format_capture(*cur->else_capture, true)
                                                        : doc_manager_.nil(),
-                                     tail_clause(alt)}),
+                                     tail_clause(id, alt)}),
                 alt);
             break;
         }
@@ -1847,7 +1877,7 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
             parts.emplace_back(format(*arm.capture->payload));
             parts.emplace_back(doc_manager_.text("| "));
         }
-        parts.emplace_back(tail_clause(arm.dispatch));
+        parts.emplace_back(tail_clause(stdx::none, arm.dispatch));
 
         const auto end_line{ast_.end_location_of(arm.dispatch).line};
         auto       arm_doc{doc_manager_.concat(std::move(parts))};
@@ -2031,7 +2061,7 @@ auto formatter::visit(node_id id, const interface_expr& node) -> syntax::doc_id 
     return format_interface(node, ast_.end_location_of(id).line);
 }
 
-auto formatter::visit(node_id, const while_loop_expr& node) -> syntax::doc_id {
+auto formatter::visit(node_id id, const while_loop_expr& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text(node.is_unrolled ? "unroll while (" : "while ("),
         format(node.condition),
@@ -2049,7 +2079,7 @@ auto formatter::visit(node_id, const while_loop_expr& node) -> syntax::doc_id {
             ? doc_manager_.concat({doc_manager_.text(" else "),
                                    node.else_capture ? format_capture(*node.else_capture, true)
                                                      : doc_manager_.nil(),
-                                   tail_clause(*node.non_break)})
+                                   tail_clause(id, *node.non_break)})
             : doc_manager_.nil(),
     });
 }
@@ -2233,8 +2263,11 @@ auto formatter::visit(node_id, const break_stmt& node) -> syntax::doc_id {
         doc_manager_.text("break"),
         node.label ? doc_manager_.concat({doc_manager_.text(" :"), format(*node.label)})
                    : doc_manager_.nil(),
-        node.expression ? doc_manager_.concat({doc_manager_.text(" "), format(*node.expression)})
-                        : doc_manager_.nil(),
+        node.expression
+            ? doc_manager_.concat({doc_manager_.text(" "),
+                                   format_before_semicolon(
+                                       *node.expression, [&] { return format(*node.expression); })})
+            : doc_manager_.nil(),
         doc_manager_.text(";"),
     });
 }
@@ -2256,10 +2289,20 @@ auto formatter::visit(node_id, const decl_stmt& node) -> syntax::doc_id {
         node.explicit_type
             ? doc_manager_.concat({doc_manager_.text(": "), format(*node.explicit_type)})
             : doc_manager_.nil(),
-        node.value
+        // A `let ... else` writes no `;` after its value, so a body there keeps its own
+        node.value && node.destructure && node.destructure->otherwise
             ? assigned_value(node.explicit_type ? ast_.end_location_of(*node.explicit_type).line
                                                 : ast_.end_location_of(written_name).line,
                              *node.value)
+        : node.value
+            ? format_before_semicolon(*node.value,
+                                      [&] {
+                                          return assigned_value(
+                                              node.explicit_type
+                                                  ? ast_.end_location_of(*node.explicit_type).line
+                                                  : ast_.end_location_of(written_name).line,
+                                              *node.value);
+                                      })
             : doc_manager_.nil(),
         node.destructure && node.destructure->otherwise
             ? doc_manager_.concat(
@@ -2298,8 +2341,18 @@ auto formatter::visit(node_id, const discard_stmt& node) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id, const expr_stmt& node) -> syntax::doc_id {
+    if (!node.terminated) { return format(node.expression); }
     return doc_manager_.concat(
-        {format(node.expression), node.terminated ? doc_manager_.text(";") : doc_manager_.nil()});
+        {format_before_semicolon(node.expression, [&] { return format(node.expression); }),
+         doc_manager_.text(";")});
+}
+
+auto formatter::format_before_semicolon(node_id expr, const std::function<syntax::doc_id()>& doc)
+    -> syntax::doc_id {
+    const auto outer{std::exchange(semicolon_after_, ast_.end_location_of(expr))};
+    const auto formatted{doc()};
+    semicolon_after_ = outer;
+    return formatted;
 }
 
 auto formatter::visit(node_id id, const import_stmt& node) -> syntax::doc_id {
@@ -2316,8 +2369,11 @@ auto formatter::visit(node_id id, const import_stmt& node) -> syntax::doc_id {
 auto formatter::visit(node_id, const return_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text("return"),
-        node.expression ? doc_manager_.concat({doc_manager_.text(" "), format(*node.expression)})
-                        : doc_manager_.nil(),
+        node.expression
+            ? doc_manager_.concat({doc_manager_.text(" "),
+                                   format_before_semicolon(
+                                       *node.expression, [&] { return format(*node.expression); })})
+            : doc_manager_.nil(),
         doc_manager_.text(";"),
     });
 }

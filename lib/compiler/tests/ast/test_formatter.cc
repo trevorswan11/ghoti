@@ -1773,6 +1773,30 @@ TEST_CASE("A list holding a block doesn't break the call before it (#684)") {
     CHECK(helpers::format_source(once) == once);
 }
 
+TEST_CASE("An if's statement body keeps its `;` outside a statement (#691)") {
+    CHECK(helpers::format_source("const F = fn(v: if (0) break;): T;\n") ==
+          "const F = fn(v: if (0) break;): T;\n");
+    CHECK(helpers::format_source("const F = fn(v: if (0) return; else continue;): T;\n") ==
+          "const F = fn(v: if (0) return; else continue;): T;\n");
+
+    // A statement still writes the one `;` after the body that ends it
+    constexpr std::string_view statements{"const f = fn(): void {\n"
+                                          "    while (true) {\n"
+                                          "        if (x) break;\n"
+                                          "        if (y) return;\n"
+                                          "    }\n"
+                                          "};\n"};
+    CHECK(helpers::format_source(statements) == statements);
+}
+
+TEST_CASE("fmt settles a list's added trailing comma in one run (#711)") {
+    const auto once{helpers::format_source(
+        "fn(): 0() {\n    if (0 or 0 != .unsigned)\n    @compileError(&\"log2_int requires an "
+        "unsigned integer, got \" ++ @typeName(0));\n}\n")};
+    CHECK(once.contains("    if (0 or 0 != .unsigned) @compileError(\n"));
+    CHECK(helpers::format_source(once) == once);
+}
+
 TEST_CASE("A group stays flat only when its own lists do, so their commas don't change it") {
     // A comparison that keeps its operator on the line keeps its call flat too
     const auto compared{helpers::format_source(

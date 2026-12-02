@@ -1931,10 +1931,10 @@ class analyzer {
     // Instructions whose analysis failed, so a later read is poisoned rather than unsupported
     ankerl::unordered_dense::set<inst_id> failed_;
     // Result slots an inner `and` / `or` already made for the ones it is the left side of
-    ankerl::unordered_dense::map<inst_id, gir::value>                     bool_slots_;
-    std::vector<target>                                                   targets_;
-    std::vector<pending_merge>                                            merges_;
-    std::vector<std::vector<operand>>                                     packs_;
+    ankerl::unordered_dense::map<inst_id, gir::value> bool_slots_;
+    std::vector<target>                               targets_;
+    std::vector<pending_merge>                        merges_;
+    std::vector<std::vector<operand>>                 packs_;
     // The instructions `reevaluate` is running again, innermost last
     std::vector<inst_id>                                                  reevaluating_;
     std::vector<propagation>                                              propagations_;

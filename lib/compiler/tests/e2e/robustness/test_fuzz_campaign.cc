@@ -757,4 +757,23 @@ TEST_CASE("Comparing a float with a very wide comptime_int finishes (#706)") {
     )") == 4);
 }
 
+TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
+    CHECK(helpers::raised(R"(
+        const S = struct { a: i32, b: [2147483647]u8 };
+        const t = fn(): i32 { let mut a: [15]mut S = undefined; @memset(a[0..], 1); return a[0].a; };
+        const x = t();
+        pub const main = fn(): i32 { return x; };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::compile_and_run(R"(
+        const t = fn(): i32 {
+            let mut a: [4]mut u32 = undefined;
+            @memset(a[0..], 1);
+            return @intCast(i32, a[3] & 0xff);
+        };
+        const x = t();
+        pub const main = fn(): i32 { return x; };
+    )") == 1);
+}
+
 } // namespace ghoti::tests

@@ -2,12 +2,12 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <ostream>
 #include <stop_token>
 #include <thread>
 
-#include <stdx/function.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/utility.hh>
@@ -23,7 +23,7 @@ namespace ghoti::lsp {
 class analysis_worker {
   public:
     // Called on the worker thread with each analysis that ran to completion
-    using finished_callback = stdx::function<void(stdx::box<analysis_snapshot>)>;
+    using finished_callback = std::function<void(stdx::box<analysis_snapshot>)>;
 
   public:
     analysis_worker(std::ostream& error_stream, finished_callback on_finished);

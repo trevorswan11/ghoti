@@ -1,6 +1,7 @@
 #include "compiler/gir/module.hh"
 
 #include <algorithm>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -10,7 +11,6 @@
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
-#include <stdx/function.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -95,8 +95,8 @@ auto module_t::get_library_imports() const -> std::vector<extern_import> {
     return imports;
 }
 
-auto module_t::mark_import_boundary(const stdx::function<bool(const function&)>&    fn_is_root,
-                                    const stdx::function<bool(const global_decl&)>& global_is_root)
+auto module_t::mark_import_boundary(const std::function<bool(const function&)>&    fn_is_root,
+                                    const std::function<bool(const global_decl&)>& global_is_root)
     -> void {
     const auto fns{std::ranges::stable_partition(
         functions_, [&](gsl::not_null<function*> fn) { return fn_is_root(*fn); })};

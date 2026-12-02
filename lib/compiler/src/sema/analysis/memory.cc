@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,6 +44,30 @@ constexpr std::string_view STORE_UNDER_RUNTIME{
     "`comptime let mut` assignment depends on a runtime condition"};
 // Compile-time memory read whole becomes one constant holding each of its elements
 constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
+
+// `a * b`, held at the largest `u64` rather than wrapping
+[[nodiscard]] auto saturating_mul(u64 a, u64 b) noexcept -> u64 {
+    if (a != 0 && b > std::numeric_limits<u64>::max() / a) {
+        return std::numeric_limits<u64>::max();
+    }
+    return a * b;
+}
+
+// How many values a compile-time fill of `type` builds: one per scalar it holds
+[[nodiscard]] auto values_in(const sema::type& type) -> u64 {
+    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+        return saturating_mul(arr->len, values_in(arr->underlying));
+    }
+    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+        st && !st->is_bit_packed()) {
+        u64 total{0};
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            total = std::min(total + values_in(st->type_at(i)), MAX_MATERIALIZED_ELEMENTS + 1);
+        }
+        return total;
+    }
+    return 1;
+}
 
 // A binding's written type, none when it is `auto` and takes its initializer's
 [[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
@@ -364,6 +389,17 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
     auto&      pool{comp_.constants()};
     const auto byte{
         TRY(coerce_to(value, ctx.get_int(8, false), src, {.what = use_site::kind::STORE}))};
+
+    // Every value the fill writes is built and stored one at a time, so too many never finish
+    if (saturating_mul(into.len, values_in(*into.elem)) > MAX_MATERIALIZED_ELEMENTS) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("`@memset` of {} '{}' elements is too large to run at "
+                                        "compile time",
+                                        into.len,
+                                        ctx.type_display_name(*into.elem)));
+    }
 
     // Each element is the byte repeated through its width, as the runtime fill writes it
     operand filled{byte};

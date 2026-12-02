@@ -102,9 +102,9 @@ auto analyzer::analyze_array_lit(inst_id inst) -> result<operand> {
     }
     const usize len{len_ref ? TRY(array_length(*len_ref, src)) : items.size()};
     TRY(resolve_anonymous_element(elem, src));
-    const auto  mut{(bits & flags::MUT) != 0 ? sema::types::mut::MUTABLE
-                                             : sema::types::mut::CONSTANT};
-    auto&       type{comp_.ctx().get_array(mut, (bits & flags::SENTINEL) != 0, len, elem)};
+    const auto mut{(bits & flags::MUT) != 0 ? sema::types::mut::MUTABLE
+                                            : sema::types::mut::CONSTANT};
+    auto&      type{comp_.ctx().get_array(mut, (bits & flags::SENTINEL) != 0, len, elem)};
     return init_as(inst, type, src);
 }
 
