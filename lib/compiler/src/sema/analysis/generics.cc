@@ -415,8 +415,7 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
         });
         made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
 
-        // A recursion stepping several ways reaches every mix of its steps before any one chain
-        // is deep enough to stop it, so a generic may only make so many instances of itself
+        // Multi-way recursion explodes combinatorially before depth limits, so cap instances
         const bool self_made{fn_ && fn_->from_generic && &*fn_->from_generic == &g};
         if (self_made && ++g.self_made > comp_.limits().recursion * SELF_MADE_PER_DEPTH &&
             !comp_.speculating()) {
