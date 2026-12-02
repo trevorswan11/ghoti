@@ -28,7 +28,7 @@ pub const ParseIntError = enum {
 /// - '+' is accepted for every type
 /// - '-' is acepted only for signed types (i.e. `"-0"` is not a valid unsigned integer)
 /// See `parse_int_literal` for ghoti-flavored literal syntax
-pub const parse_int = fn(comptime T: type, s: []u8, base: u8): Result(T, ParseIntError) {
+pub const parse_int = fn(comptime T: type, s: []u8, base: u8 = 10): Result(T, ParseIntError) {
     @assert(base >= 2 and base <= 36, "parse_int base must be in [2, 36]");
     if (s.len == 0) return .fail(.empty);
 
