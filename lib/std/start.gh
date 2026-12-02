@@ -338,7 +338,7 @@ const no_args = fn(): []Arg {
             count += 1;
         }
 
-        while (true) {
+        loop {
             while (at < line.len and is_blank(line[at])) : (at += 1) {}
             if (at >= line.len) {
                 break;
