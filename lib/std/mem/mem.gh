@@ -437,3 +437,13 @@ test read_packed_int {
 const optimize = core.mem.optimize;
 
 pub const do_not_optimize_away = optimize.do_not_optimize_away;
+
+import "token_iterator.gh" as token_iterator;
+
+pub const DelimiterType = enum { sequence, any, scalar };
+
+pub const TokenIterator = token_iterator.TokenIterator;
+
+test {
+    import "token_iterator.gh";
+}

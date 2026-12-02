@@ -1,0 +1,145 @@
+//! An iterator that skips both empty sequences and empty delimiter sequences.
+//!
+//! Ported from: //! Ported from: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
+import std;
+
+const mem = std.mem;
+const DelimiterType = mem.DelimiterType;
+
+pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: DelimiterType): type {
+    return struct {
+        buffer: []T,
+        delimiter: match comptime (delimiter_type) {
+            .scalar => T,
+            .any, .sequence => []T,
+        },
+        index: usize,
+
+        const Self = @This();
+
+        /// Returns a slice of the current token if tokenization is not yet complete.
+        /// Advances to the next token.
+        pub const next = fn(&mut self): std.Option([]T) {
+            let result = self.peek()?;
+            self.index += result.len;
+            return .of(result);
+        };
+
+        /// Returns a slice of the current token if tokenization is not yet complete.
+        /// Does not advance to the next token.
+        pub const peek = fn(&mut self): std.Option([]T) {
+            // move to beginning of token
+            while (self.index < self.buffer.len and
+                self.is_delimiter(self.index)) : (self.index += match comptime (delimiter_type) {
+                .sequence => self.delimiter.len,
+                .any, .scalar => 1,
+            }) {}
+            let start = self.index;
+            if (start == self.buffer.len) return .empty;
+
+            // move to end of token
+            let mut end = start;
+            while (end < self.buffer.len and !self.is_delimiter(end)) : (end += 1) {}
+            return self.buffer[start..end];
+        };
+
+        /// Returns a slice of the remaining bytes. Does not affect iterator state.
+        pub const rest = fn(&self): []T {
+            // move to beginning of token
+            let mut idx: usize = self.index;
+            while (idx < self.buffer.len and
+                self.is_delimiter(idx)) : (idx += match comptime (delimiter_type) {
+                .sequence => self.delimiter.len,
+                .any, .scalar => 1,
+            }) {}
+            return self.buffer[idx..];
+        };
+
+        /// Resets the iterator to the initial token.
+        pub const reset = fn(&mut self): void {
+            self.index = 0;
+        };
+
+        const is_delimiter = fn(&self, idx: usize): bool {
+            match comptime (delimiter_type) {
+                .sequence => return mem.starts_with(T, self.buffer[idx..], self.delimiter),
+                .any => {
+                    let item = self.buffer[idx];
+                    return blk: for (self.delimiter) |delimiter_item| {
+                        if (item == delimiter_item) break :blk true;
+                    } else false;
+                },
+                .scalar => return self.buffer[idx] == self.delimiter,
+            }
+        };
+    };
+};
+
+/// Returns an iterator that iterates over the slices of `buffer` that are not
+/// any of the items in `delimiters`.
+///
+/// `tokenizeAny(u8, "   abc|def ||  ghi  ", " |")` will return slices
+/// for "abc", "def", "ghi", null, in that order.
+///
+/// If `buffer` is empty, the iterator will return null.
+/// If none of `delimiters` exist in buffer,
+/// the iterator will return `buffer`, null, in that order.
+///
+/// See also: `tokenizeSequence`, `tokenizeScalar`,
+///           `splitSequence`,`splitAny`, `splitScalar`,
+///           `splitBackwardsSequence`, `splitBackwardsAny`, and `splitBackwardsScalar`
+pub const tokenize_any = fn(
+    comptime T: type,
+    buffer: []T,
+    delimiters: []T,
+): TokenIterator(T, .any) {
+    return .{
+        .index = 0,
+        .buffer = buffer,
+        .delimiter = delimiters,
+    };
+};
+
+/// Returns an iterator that iterates over the slices of `buffer` that are not
+/// the sequence in `delimiter`.
+///
+/// `tokenizeSequence(u8, "<>abc><def<><>ghi", "<>")` will return slices
+/// for "abc><def", "ghi", null, in that order.
+///
+/// If `buffer` is empty, the iterator will return null.
+/// If `delimiter` does not exist in buffer,
+/// the iterator will return `buffer`, null, in that order.
+/// The delimiter length must not be zero.
+pub const tokenize_sequence = fn(
+    comptime T: type,
+    buffer: []T,
+    delimiter: []T,
+): TokenIterator(T, .sequence) {
+    @assert(delimiter.len != 0);
+    return .{
+        .index = 0,
+        .buffer = buffer,
+        .delimiter = delimiter,
+    };
+};
+
+/// Returns an iterator that iterates over the slices of `buffer` that are not
+/// `delimiter`.
+///
+/// `tokenizeScalar(u8, "   abc def     ghi  ", ' ')` will return slices
+/// for "abc", "def", "ghi", null, in that order.
+///
+/// If `buffer` is empty, the iterator will return null.
+/// If `delimiter` does not exist in buffer,
+/// the iterator will return `buffer`, null, in that order.
+pub const tokenize_scalar = fn(
+    comptime T: type,
+    buffer: []T,
+    delimiter: T,
+): TokenIterator(T, .scalar) {
+    return .{
+        .index = 0,
+        .buffer = buffer,
+        .delimiter = delimiter,
+    };
+};
