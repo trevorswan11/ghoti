@@ -73,6 +73,8 @@ struct context {
 
     // `path:line:column` of every deprecated use already reported, so re-analysis stays quiet
     ankerl::unordered_dense::set<std::string> reported_deprecations;
+    // `path:line:column:code` of every other warning already reported
+    ankerl::unordered_dense::set<std::string> reported_warnings;
 
     // Declared names for user struct/enum/union types, for `@typeName`
     type_name_map& user_type_names;

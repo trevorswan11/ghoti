@@ -350,6 +350,9 @@ class compilation {
     [[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;
     // A use of a deprecated name, a warning or an error by the deprecation policy, once a site
     auto report_deprecated(const unit& u, const source& src, std::string message) -> void;
+    // A warning, reported once a site however often the code holding it is analyzed
+    auto report_warning(const unit& u, const source& src, sema::error code, std::string message)
+        -> void;
 
     [[nodiscard]] auto location_of(const unit& u, const source& src) const -> source_location;
     [[nodiscard]] auto span_of(const unit& u, const source& src) const -> source_span;

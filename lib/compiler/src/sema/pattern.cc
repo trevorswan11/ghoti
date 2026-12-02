@@ -637,6 +637,46 @@ class tree_builder {
         tree_.root = decide(std::move(rows), std::move(columns), path);
     }
 
+    // Each value listed is a column of its own from the start, under a root nothing tests
+    tree_builder(gsl::span<const row_input> inputs, gsl::span<const subject> subjects, u32 ptr_bits)
+        : ptr_bits_{ptr_bits}, subject_count_{subjects.size()} {
+        ASSERT(!subjects.empty(), "a match lists at least one value");
+        tree_.occurrences.emplace_back<occurrence>({.value_type = subjects.front().value_type});
+        tree_.row_reached.assign(inputs.size(), false);
+        tree_.missing_is_flat = false;
+
+        std::vector<usize> columns;
+        for (usize i{0}; i < subjects.size(); ++i) {
+            tree_.occurrences.emplace_back<occurrence>({
+                .parent     = 0,
+                .step       = step_kind::SUBJECT,
+                .index      = i,
+                .name       = subjects[i].name,
+                .value_type = subjects[i].value_type,
+            });
+            columns.emplace_back(tree_.occurrences.size() - 1);
+        }
+
+        std::vector<row> rows;
+        rows.reserve(inputs.size());
+        for (usize i{0}; i < inputs.size(); ++i) {
+            row        r{.id = i, .arm = inputs[i].arm, .guarded = inputs[i].guarded};
+            const auto root{inputs[i].root};
+            ASSERT(root->kind == node_kind::SUBJECTS || root->kind == node_kind::WILDCARD,
+                   "a row of a match on several values lists them or is `_`");
+            for (usize s{0}; s < subjects.size(); ++s) {
+                const auto found{std::ranges::find(root->children, s, &child::index)};
+                add_cell(r,
+                         found != root->children.end() ? found->pattern.get()
+                                                       : wildcard(*subjects[s].value_type),
+                         columns[s]);
+            }
+            rows.emplace_back(std::move(r));
+        }
+        std::vector<witness_step> path;
+        tree_.root = decide(std::move(rows), std::move(columns), path);
+    }
+
     [[nodiscard]] auto take() && -> decision_tree { return std::move(tree_); }
 
   private:
@@ -695,6 +735,19 @@ class tree_builder {
         }
 
         const auto first_step{tree_.occurrences[parts.front().first].step};
+        // The values a match lists, by name when it names them, else every one by position
+        if (first_step == step_kind::SUBJECT) {
+            std::vector<std::string> values(subject_count_, "_");
+            if (!tree_.occurrences[parts.front().first].name.empty()) {
+                values.clear();
+                for (const auto& [at, text] : parts) {
+                    values.emplace_back(fmt::format(".{} = {}", tree_.occurrences[at].name, text));
+                }
+            } else {
+                for (const auto& [at, text] : parts) { values[tree_.occurrences[at].index] = text; }
+            }
+            return fmt::format(".{{ {} }}", fmt::join(values, ", "));
+        }
         // A reference is matched through unwritten, a pointer only through a written `^`
         if (first_step == step_kind::DEREF) {
             const auto& inner{parts.front().second};
@@ -1180,6 +1233,7 @@ class tree_builder {
 
   private:
     u32                   ptr_bits_;
+    usize                 subject_count_{1};
     decision_tree         tree_;
     std::vector<node_ptr> wildcards_;
     std::vector<usize>    fallbacks_;
@@ -1244,6 +1298,13 @@ auto compile(gsl::span<const row_input> rows, type& scrutinee_type, u32 target_p
     -> decision_tree {
     PROFILE_FUNCTION();
     return tree_builder{rows, scrutinee_type, target_ptr_bits}.take();
+}
+
+auto compile(gsl::span<const row_input> rows,
+             gsl::span<const subject>   subjects,
+             u32                        target_ptr_bits) -> decision_tree {
+    PROFILE_FUNCTION();
+    return tree_builder{rows, subjects, target_ptr_bits}.take();
 }
 
 } // namespace ghoti::sema::pattern

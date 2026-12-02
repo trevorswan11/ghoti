@@ -628,6 +628,27 @@ auto compilation::report_deprecated(const unit& u, const source& src, std::strin
     warnings_.emplace_back(std::move(warning));
 }
 
+auto compilation::report_warning(const unit&   u,
+                                 const source& src,
+                                 sema::error   code,
+                                 std::string   message) -> void {
+    const auto at{location_of(u, src)};
+    if (!ctx_.reported_warnings
+             .insert(fmt::format("{}:{}:{}:{}",
+                                 u.source->path.string(),
+                                 at.line,
+                                 at.column,
+                                 static_cast<u32>(code)))
+             .second) {
+        return;
+    }
+
+    sema::diagnostic warning{std::move(message), code, span_of(u, src)};
+    warning.set_origin(*u.source);
+    warning.set_level(diagnostic_level::WARNING);
+    warnings_.emplace_back(std::move(warning));
+}
+
 auto compilation::location_of(const unit& u, const source& src) const -> source_location {
     return src.visit([&](const auto& id) { return u.source->ast.location_of(id); });
 }

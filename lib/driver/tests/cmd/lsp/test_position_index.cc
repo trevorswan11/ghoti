@@ -4,7 +4,9 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/memory.hh>
+#include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/position_index.hh"
@@ -162,6 +164,39 @@ TEST_CASE("hover-style type resolution shows the null-terminated sentinel on arr
     const auto  id{UNWRAP(lsp::identifier_at(*module, {0, 44}))};
     const auto& type{UNWRAP(module->get_sema_type_opt(id))};
     CHECK(type.to_string() == "[:0]u8");
+}
+
+TEST_CASE("hover-style type resolution types a match's captures and their uses") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_position_index_match_captures.gh"};
+    constexpr std::string_view  pair{
+        "    return match (.{ a, b }) { .{ .some(|x|), .some(|&y|) } => x + y, _ => 0 };"};
+    constexpr std::string_view one{
+        "pub const g = fn(a: O): i32 { return match (a) { .some(|v|) => v, .none => 0 }; };"};
+    CHECK(loader.add(path,
+                     fmt::format("pub const O = union(enum) {{ none: void, some: i32 }};\n"
+                                 "pub const f = fn(a: O, b: O): i32 {{\n{}\n}};\n{}\n",
+                                 pair,
+                                 one)));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto type_at{[&](u32 line, std::string_view text, std::string_view needle, usize nth) {
+        usize at{text.find(needle)};
+        for (usize i{0}; i < nth; ++i) { at = text.find(needle, at + 1); }
+        const auto id{UNWRAP(lsp::identifier_at(*module, {line, static_cast<u32>(at)}))};
+        return UNWRAP(module->get_sema_type_opt(id)).to_string();
+    }};
+
+    // Each capture of a match on several values, where it's written and where it's used
+    CHECK(type_at(2, pair, "x", 0) == "i32");
+    CHECK(type_at(2, pair, "y", 0) == "&i32");
+    CHECK(type_at(2, pair, "x", 1) == "i32");
+    CHECK(type_at(2, pair, "y", 1) == "&i32");
+
+    // An arm's capture after `=>`
+    CHECK(type_at(4, one, "v", 0) == "i32");
+    CHECK(type_at(4, one, "v", 1) == "i32");
 }
 
 } // namespace ghoti::tests

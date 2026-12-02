@@ -293,6 +293,23 @@ class analyzer {
         bool is_poly;
     };
 
+    // A value a `match` takes apart, one of several when it lists them
+    struct match_subject {
+        ref     operand_ref;
+        operand given;
+        // Read through a compile-time reference, unlike `given`
+        operand                    scrutinee;
+        gsl::not_null<sema::type*> type;
+        bool                       through_ref;
+        // Whether a `&mut` pattern can reach it, when it is reached through a reference
+        stdx::option<bool> ref_mutable;
+        source             src;
+        std::string_view   name{};
+    };
+
+    // Each alternative's binding names, sorted, with the types they bind
+    using arm_signature = std::vector<std::pair<std::string_view, gsl::not_null<sema::type*>>>;
+
     // Where a runtime `match` takes its scrutinee apart
     struct match_root {
         gir::value     address;
@@ -354,9 +371,10 @@ class analyzer {
 
     // A runtime `match` while its decision tree is emitted
     struct match_lowering {
-        const sema::pattern::decision_tree&    tree;
-        const std::vector<match_arm>&          arms;
-        gir::value                             root;
+        const sema::pattern::decision_tree& tree;
+        const std::vector<match_arm>&       arms;
+        // One per value a match lists
+        std::vector<gir::value>                roots;
         std::vector<gir::segment_id>           bodies;
         std::vector<std::vector<capture_slot>> slots;
         source                                 src;
@@ -815,6 +833,31 @@ class analyzer {
     [[nodiscard]] auto check_match_subject(const sema::type& type, const source& src)
         -> result<void>;
     [[nodiscard]] auto analyze_match(inst_id inst) -> result<operand>;
+    // Resolves a value to match and checks it can be matched
+    [[nodiscard]] auto match_subject_of(ref operand_ref, bool comptime_match, const source& src)
+        -> result<match_subject>;
+    // `match (.{ a, b })`, with each value a column of its own
+    [[nodiscard]] auto analyze_subjects_match(inst_id                       inst,
+                                              std::vector<match_subject>    subjects,
+                                              const std::vector<match_arm>& arms,
+                                              u32                           match_flags,
+                                              stdx::option<u32> catch_all) -> result<operand>;
+    // A multi-value arm's pattern, as one child per value it constrains
+    [[nodiscard]] auto subjects_pattern(inst_id pat, gsl::span<const match_subject> subjects)
+        -> result<sema::pattern::node_ptr>;
+    // The names an alternative binds, checked to be bindable
+    [[nodiscard]] auto arm_names(const sema::pattern::node& node) -> result<arm_signature>;
+    // Reports an arm no path reaches and a value no arm covers
+    [[nodiscard]] auto check_decision_tree(const sema::pattern::decision_tree&          tree,
+                                           const std::vector<sema::pattern::row_input>& rows,
+                                           gsl::span<const inst_id>      row_patterns,
+                                           const std::vector<match_arm>& arms,
+                                           stdx::option<u32>             catch_all,
+                                           bool                          binding,
+                                           const source&                 src) -> result<void>;
+    // Warns when one place is listed twice and a `&mut` capture of it can change the other
+    void               warn_aliased_subjects(gsl::span<const match_subject>               subjects,
+                                             const std::vector<sema::pattern::row_input>& rows);
     [[nodiscard]] auto match_arms(inst_id inst) -> std::vector<match_arm>;
     [[nodiscard]] auto capture_name(const ast::capture_t& capture) const -> std::string_view;
     // A pattern's value as written, which must be known at compile time
@@ -866,10 +909,12 @@ class analyzer {
         -> result<bool>;
     // Binds each name an arm's patterns capture to what `lookup` gives for it
     template <typename Lookup> void bind_arm_names(const match_arm& arm, Lookup&& lookup);
+    // Binds an arm's `=> |v|` capture, noting its type where it's written
+    void bind_arm_capture(inst_id capture, const operand& value);
     // The value of a runtime match that runs entirely at compile time to a number or `bool`
     [[nodiscard]] auto fold_match(const std::vector<match_arm>&                arms,
                                   const std::vector<sema::pattern::row_input>& rows,
-                                  ref                                          operand_ref,
+                                  gsl::span<const ref>                         operand_refs,
                                   const source& src) -> result<stdx::option<operand>>;
     // A compile-time `match` on a type or untyped number, comparing each pattern's value
     [[nodiscard]] auto match_by_value(const std::vector<match_arm>& arms,
@@ -878,12 +923,12 @@ class analyzer {
                                       sema::type&                   type,
                                       const source&                 src) -> result<operand>;
     // A `match` at compile time, which analyzes only the arm it takes
-    [[nodiscard]] auto run_match(const std::vector<match_arm>&                arms,
-                                 const std::vector<sema::pattern::row_input>& rows,
-                                 const operand&                               scrutinee,
-                                 const source&                                src,
-                                 bool                                         binding = false,
-                                 const stdx::option<comptime_alias>&          root    = stdx::none)
+    [[nodiscard]] auto run_match(const std::vector<match_arm>&                 arms,
+                                 const std::vector<sema::pattern::row_input>&  rows,
+                                 gsl::span<const operand>                      scrutinees,
+                                 const source&                                 src,
+                                 bool                                          binding,
+                                 gsl::span<const stdx::option<comptime_alias>> roots)
         -> result<operand>;
     // The arms a subject known at compile time can't reach
     [[nodiscard]] auto arms_ruled_out(usize                                        count,
@@ -892,9 +937,7 @@ class analyzer {
     [[nodiscard]] auto emit_match(const std::vector<match_arm>&                arms,
                                   const std::vector<sema::pattern::row_input>& rows,
                                   const sema::pattern::decision_tree&          tree,
-                                  ref                                          operand_ref,
-                                  const operand&                               scrutinee,
-                                  sema::type&                                  type,
+                                  gsl::span<const match_subject>               subjects,
                                   const source&                                src,
                                   stdx::option<u32> binding_else) -> result<operand>;
     [[nodiscard]] auto scrutinee_address(ref            operand_ref,

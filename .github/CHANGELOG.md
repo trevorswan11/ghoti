@@ -1123,6 +1123,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 
 ## Language
+- `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
+    - No aggregate is built: each value is evaluated once, left to right, and matched where it lives, so `|&mut v|` writes through to `a` or `b`
+    - Values of different types mix freely, and exhaustiveness, unreachable arms, guards, alternatives, `match comptime` and folding all work over every value, with missing cases shown as `.{ .some, .none }`
+    - Values can be named, as `match (.{ .left = a, .right = b }) { .{ .right = .none } => ... }`, where a value a pattern leaves out matches anything
+    - `match comptime (.{ A, B })` dispatches on a pair of types, enum literals, or untyped numbers
+    - Listing one variable twice with a `&mut` capture of it warns (`ALIASED_MUTABLE_CAPTURE`)
+    - `let t = .{ a, b };` notes that a match takes the values listed inline
+- The LSP shows a match capture's type, where it's written and where it's used
 - A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
     - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
