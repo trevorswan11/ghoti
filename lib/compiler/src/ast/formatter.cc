@@ -311,6 +311,30 @@ auto formatter::dot_follows(const source_location& from, std::string_view op) co
     return at < source_.size() && source_[at] == '.';
 }
 
+auto formatter::continues_after_semicolon(const expr_stmt& stmt) const -> bool {
+    const auto& from{ast_.end_location_of(stmt.expression)};
+    if (!stmt.terminated || from.line >= line_starts_.size()) { return false; }
+    auto       at{line_starts_[from.line] + from.column};
+    const auto skip{[&] {
+        while (at < source_.size()) {
+            if (std::string_view{" \t\r\n"}.contains(source_[at])) {
+                ++at;
+            } else if (source_.substr(at).starts_with("//")) {
+                while (at < source_.size() && source_[at] != '\n') { ++at; }
+            } else {
+                break;
+            }
+        }
+    }};
+
+    // Past the statement's own `;`, then anything but a closing token would extend the arm
+    skip();
+    if (at >= source_.size() || source_[at] != ';') { return false; }
+    ++at;
+    skip();
+    return at < source_.size() && !std::string_view{")]},;"}.contains(source_[at]);
+}
+
 auto formatter::source_lines(usize first, usize last) const -> std::string_view {
     ASSERT(first <= last && last < line_starts_.size(), "Source line out of range");
     const auto begin{line_starts_[first]};
@@ -1167,8 +1191,18 @@ auto formatter::decl_prefix(const decl_stmt& node) -> syntax::doc_id {
 }
 
 auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id {
-    // An expression body needs no `;` of its own anywhere
-    if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) { return format(expr->expression); }
+    // An expression body needs no `;` of its own, unless it keeps what follows the construct out
+    // of the body, as in `a == if (c) 0 else 1; and b`
+    if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) {
+        // A label's body is a statement, which the `;` ends too: `f(blk: while (c) {} else 0;)`
+        if (owner && semicolon_after_ != ast_.end_location_of(*owner) &&
+            (continues_after_semicolon(*expr) ||
+             (expr->terminated && label_body_ && label_body_->get_kind() == owner->get_kind() &&
+              label_body_->get_index() == owner->get_index()))) {
+            return format(stmt);
+        }
+        return format(expr->expression);
+    }
 
     // Jumps keep their own end outside statements (like in types), and match arms skip it
     if (owner && semicolon_after_ != ast_.end_location_of(*owner)) { return format(stmt); }
@@ -1771,6 +1805,7 @@ auto formatter::operand(node_id id) -> syntax::doc_id {
 auto formatter::member_object(node_id id) -> syntax::doc_id {
     // `0.x` would lex as the start of a float
     if (id.get_kind() == node_kind::INT_LITERAL_EXPRESSION && ast_.paren_depth_of(id) == 0) {
+        if (in_impl_head_) { return doc_manager_.concat({format(id), doc_manager_.text(" ")}); }
         return doc_manager_.concat({doc_manager_.text("("), format(id), doc_manager_.text(")")});
     }
     return operand(id);
@@ -1846,11 +1881,15 @@ auto formatter::visit(node_id, const label_expr& node) -> syntax::doc_id {
         // `comptime blk: { ... }` keeps `comptime` ahead of the label, where it's written
         const bool comptime_block{node.is_comptime(ast_)};
         label_wrote_comptime_ = comptime_block;
+        const auto name{format(*node.name)};
+        const auto outer{std::exchange(label_body_, node_id{node.body})};
+        const auto body{format(node.body)};
+        label_body_ = outer;
         return doc_manager_.concat(
             {comptime_block ? doc_manager_.text("comptime ") : doc_manager_.nil(),
-             format(*node.name),
+             name,
              doc_manager_.text(": "),
-             format(node.body)});
+             body});
     }
     return format(node.body);
 }
@@ -2429,11 +2468,13 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
     }
 
     head.emplace_back(doc_manager_.text(" "));
+    const auto outer{std::exchange(in_impl_head_, true)};
     if (node.interface_type) {
         head.emplace_back(format(*node.interface_type));
         head.emplace_back(doc_manager_.text(" for "));
     }
     head.emplace_back(format(node.target_type));
+    in_impl_head_ = outer;
     head.emplace_back(doc_manager_.text(" "));
 
     std::vector<syntax::doc_id>                entries;
