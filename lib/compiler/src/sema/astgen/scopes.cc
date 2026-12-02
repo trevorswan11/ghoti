@@ -177,8 +177,6 @@ auto generator::capture_slot_of(scope& boundary, std::string_view name, capture_
 auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
     const auto name{hit.found.name};
 
-    // Each boundary's mode, from the innermost out: one that shares or writes the name needs the
-    // inferred ones outside it to keep sharing it, while one listing it decides for itself
     enum class need : u8 {
         NONE,
         SHARED,

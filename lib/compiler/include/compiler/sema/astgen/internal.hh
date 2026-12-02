@@ -257,6 +257,39 @@ class generator {
         auto operator=(const step_scope&) -> step_scope& = delete;
     };
 
+    // `name.method(...)` calls, by where they are
+    struct receiver_site {
+        source_location  at;
+        std::string_view name;
+        std::string_view method;
+    };
+
+    // A variable an inferred capture copied, and the closure's binding that holds the copy
+    struct copied_capture {
+        u32              closure{0}; // the closure binding's value
+        std::string_view closure_name;
+        std::string_view name;
+        source_location  made_at;
+        source_location  closure_at;
+        usize            function_depth{0};
+        std::vector<u32> loops; // the loops around the closure's binding
+    };
+
+    // A write to a copied variable after the copy, which a later use of the closure reports
+    struct stale_write {
+        copied_capture   copy;
+        source_location  at;
+        usize            function_depth{0};
+        std::vector<u32> loops;
+    };
+
+    // Uses of a closure holding copies, which a later write in a loop around them reaches
+    struct closure_use {
+        source_location  at;
+        usize            function_depth{0};
+        std::vector<u32> loops;
+    };
+
   private:
     // astgen.cc: modules, declarations, namespaces
     auto lower_roots() -> void;
@@ -324,8 +357,7 @@ class generator {
     // The methods called on each name inside `fn`
     [[nodiscard]] auto receivers_within(ast::node_id fn) const
         -> ankerl::unordered_dense::map<std::string_view, std::vector<std::string_view>>;
-    // Checks a literal's capture clause against the names it lists, and computes its `n = e`
-    // values where the literal is
+    // Validates a literal's capture list and evaluates its `n = e` bindings in-place
     [[nodiscard]] auto lower_capture_clause(const ast::function_expr& fn)
         -> std::vector<stdx::option<ref>>;
     // Remembers which closure copied which variable, for a write to it the closure won't see
@@ -512,6 +544,9 @@ class generator {
     // One statement, its expressions checked for stepped variables used twice
     auto stmt_inner(ast::stmt_handle h) -> bool;
 
+    // Reports one stale write against the copy it misses
+    auto report_stale(const copied_capture& copy, source_location write) -> void;
+
   private:
     const mod::module_t& mod_;
     const ast::AST&      ast_;
@@ -528,42 +563,12 @@ class generator {
     std::vector<std::pair<u64, u64>>     hidden_; // seq ranges a defer copy can't see
     ankerl::unordered_dense::map<usize, stdx::option<usize>>  cfg_arms_;
     std::vector<std::pair<source_location, std::string_view>> mutation_sites_;
-    // `name.method(...)` calls, by where they are
-    struct receiver_site {
-        source_location  at;
-        std::string_view name;
-        std::string_view method;
-    };
-    std::vector<receiver_site> receiver_sites_;
+    std::vector<receiver_site>                                receiver_sites_;
 
-    // A variable an inferred capture copied, and the closure's binding that holds the copy
-    struct copied_capture {
-        u32              closure{0}; // the closure binding's value
-        std::string_view closure_name;
-        std::string_view name;
-        source_location  made_at;
-        source_location  closure_at;
-        usize            function_depth{0};
-        std::vector<u32> loops; // the loops around the closure's binding
-    };
-    // A write to a copied variable after the copy, which a later use of the closure reports
-    struct stale_write {
-        copied_capture   copy;
-        source_location  at;
-        usize            function_depth{0};
-        std::vector<u32> loops;
-    };
     ankerl::unordered_dense::map<u32, std::vector<copied_capture>> copies_;
     ankerl::unordered_dense::map<u32, std::vector<stale_write>>    stale_;
-    // Uses of a closure holding copies, which a later write in a loop around them reaches
-    struct closure_use {
-        source_location  at;
-        usize            function_depth{0};
-        std::vector<u32> loops;
-    };
-    ankerl::unordered_dense::map<u32, std::vector<closure_use>> closure_uses_;
-    // Reports one stale write against the copy it misses
-    auto report_stale(const copied_capture& copy, source_location write) -> void;
+    ankerl::unordered_dense::map<u32, std::vector<closure_use>>    closure_uses_;
+
     bool in_match_alias_{false}; // a match's alias captures read the subject, not write it
     // Capture clause entries already reported
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;

@@ -673,8 +673,7 @@ auto generator::collect_mutation_sites() -> void {
                t == token_type_t::AND_MUT_POLY || t == token_type_t::CARET_MUT_POLY;
     }};
     for (const auto id : ast_.all_nodes()) {
-        // `name.method(...)` may write `name` through a `&mut self`, which only Sema can tell. A
-        // method of a part of `name` has no method name Sema can check, so it's borrowed
+        // `name.method(...)` may mutate via `&mut self` (Sema-checked); sub-part calls borrow
         if (const auto call{ast_.get_as_opt<ast::call_expr>(id)}) {
             const auto dot{ast_.get_as_opt<ast::dot_expr>(call->function)};
             const auto direct{dot ? ast_.get_as_opt<ast::identifier_expr>(dot->object)

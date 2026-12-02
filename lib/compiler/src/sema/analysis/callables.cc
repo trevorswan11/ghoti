@@ -37,8 +37,7 @@ namespace {
 constexpr u64 CLOSURE_MARKER{0x7569725f636c6f73};
 constexpr u64 GENERIC_VALUE_MARKER{0x7569725f67656e76};
 
-// Whether the closure borrows a place, or keeps a copy it changes, which compile-time code holds
-// in compile-time memory
+// Whether the closure borrows a place or mutates its own copy in comptime memory
 [[nodiscard]] auto captures_place(const module_t& m, inst_id closure) -> bool {
     record_reader rec{m, m.data_of(closure).pl.extra};
     rec.skip_ref();
