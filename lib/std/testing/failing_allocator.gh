@@ -140,9 +140,9 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
             .new(std.heap.page_allocator);
         let a = state.allocator();
 
-        let first = a.create(i32)!;
+        let first = a.create(i32)?;
         defer a.destroy(first);
-        let second = a.create(i32)!;
+        let second = a.create(i32)?;
         defer a.destroy(second);
 
         match (a.create(i32)) {
@@ -161,7 +161,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
             .new(std.heap.page_allocator);
         let a = state.allocator();
 
-        let slice = a.alloc(u8, 8uz)!;
+        let slice = a.alloc(u8, 8uz)?;
         let resized = match (a.remap(slice, 6uz)) {
             .some => |s| s,
             .none => {
@@ -184,7 +184,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         ) = .new(std.heap.page_allocator);
         let a = state.allocator();
 
-        let orig = a.alloc(u32, 4uz)!;
+        let orig = a.alloc(u32, 4uz)?;
         defer a.free(orig);
         for (0uz..orig.len) |i| {
             orig[i] = @intCast(u32, i + 7uz);
@@ -205,7 +205,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
 
-        let buf = a.alloc(u64, 4uz)!;
+        let buf = a.alloc(u64, 4uz)?;
         @expect(state.allocated_bytes == 32uz);
         @expect(state.allocations == 1uz);
         a.free(buf);

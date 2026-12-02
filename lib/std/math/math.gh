@@ -212,10 +212,10 @@ test int_cast {
     @expect(int_cast(u64, -1) == .none);
     @expect(int_cast(u64, -1i8) == .none);
 
-    @expect(int_cast(u8, 255)! == 255u8);
-    @expect(int_cast(u8, 255u32)! == 255u8);
-    @expect(@TypeOf(int_cast(u8, 255)!) == u8);
-    @expect(@TypeOf(int_cast(u8, 255u32)!) == u8);
+    @expect(int_cast(u8, 255)? == 255u8);
+    @expect(int_cast(u8, 255u32)? == 255u8);
+    @expect(@TypeOf(int_cast(u8, 255)?) == u8);
+    @expect(@TypeOf(int_cast(u8, 255u32)?) == u8);
 }
 
 const limits_ = core.math.limits;

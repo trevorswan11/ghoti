@@ -123,7 +123,7 @@ test PageAllocator "alignment slack is unmapped" {
 test PageAllocator "shrinking releases the tail pages" {
     let ps = std.os.page_size();
     let a = std.heap.page_allocator;
-    let buf = a.alloc(u8, 4uz * ps)!;
+    let buf = a.alloc(u8, 4uz * ps)?;
     buf[0] = 1u8;
     @expect(std.os.is_mapped(buf.ptr, 4uz * ps));
 
@@ -160,7 +160,7 @@ test PageAllocator "shrinking an over-aligned allocation" {
 test PageAllocator "free unmaps the allocation" {
     let ps = std.os.page_size();
     let a = std.heap.page_allocator;
-    let buf = a.alloc(u8, 3uz * ps)!;
+    let buf = a.alloc(u8, 3uz * ps)?;
     let ptr = buf.ptr;
     a.free(buf);
     @expect(!std.os.is_mapped(ptr, 3uz * ps));

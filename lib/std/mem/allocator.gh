@@ -518,12 +518,12 @@ pub const Allocator = struct {
     test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
-        let z = a.dupeZ(u8, "abc")!;
+        let z = a.dupeZ(u8, "abc")?;
         @expect(state.allocated_bytes == 4uz);
         a.free(z);
         @expect(state.freed_bytes == 4uz);
 
-        let empty = a.dupeZ(u8, "")!;
+        let empty = a.dupeZ(u8, "")?;
         @expect(empty.len == 0uz);
         a.free(empty);
         @expect(
@@ -540,25 +540,25 @@ pub const Allocator = struct {
         let a = state.allocator();
         const Empty = struct {};
 
-        let none = a.alloc(u64, 0uz)!;
+        let none = a.alloc(u64, 0uz)?;
         @expect(none.len == 0uz);
         @expect(Alignment.of(u64).check(@intFromPtr(none.ptr)));
         @expect(@intFromPtr(none.ptr) != 0uz);
         a.free(none);
 
-        let zsts = a.alloc(Empty, 5uz)!;
+        let zsts = a.alloc(Empty, 5uz)?;
         @expect(zsts.len == 5uz);
         a.free(zsts);
 
-        let e = a.create(Empty)!;
+        let e = a.create(Empty)?;
         a.destroy(e);
 
         let empty: []u8 = "";
-        let d = a.dupe(u8, empty)!;
+        let d = a.dupe(u8, empty)?;
         @expect(d.len == 0uz);
         a.free(d);
 
-        let r = a.realloc(d, 0uz)!;
+        let r = a.realloc(d, 0uz)?;
         @expect(r.len == 0uz);
 
         @expect(!state.has_induced_failure, "nothing reached the implementation");
