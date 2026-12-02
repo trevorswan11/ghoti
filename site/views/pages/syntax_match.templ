@@ -124,7 +124,7 @@ match (s) {
 			<ul>
 				<li>Each is evaluated once, left to right, before any pattern is tested</li>
 				<li>Each is matched where it lives, so <code>|&amp;mut v|</code> writes through to the variable it came from. A temporary, like a call's result, can only be captured by value or <code>|&amp;v|</code></li>
-				<li>Listing one variable twice while a <code>&amp;mut</code> capture writes it is a warning, since one capture changes what the other sees</li>
+				<li>Listing one place twice while a <code>&amp;mut</code> capture writes it is a warning, since one capture changes what the other sees: the same variable, a field or element taken twice, a value and a part of it, or a variable and a <code>let</code> reference to it</li>
 				<li>There is no single value for <code>{ "=> |v|" }</code> or <code>{ ".{ ... } |v|" }</code> to bind, so capture each value instead: <code>{ ".{ |a|, |b| }" }</code></li>
 			</ul>
 		</li>
