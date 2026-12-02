@@ -199,4 +199,25 @@ TEST_CASE("hover-style type resolution types a match's captures and their uses")
     CHECK(type_at(4, one, "v", 1) == "i32");
 }
 
+TEST_CASE("hover-style type resolution types a capture clause's entries") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_position_index_capture_clause.gh"};
+    constexpr std::string_view clause{"    let get = fn(): i32 |&n, k = n * 2| { return n + k; };"};
+    CHECK(loader.add(
+        path,
+        fmt::format("pub const f = fn(): i32 {{\n    let mut n: i32 = 1;\n{}\n    n = 2;\n    "
+                    "return get();\n}};\n",
+                    clause)));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto type_at{[&](std::string_view needle) {
+        const auto at{static_cast<u32>(clause.find(needle))};
+        const auto id{UNWRAP(lsp::identifier_at(*module, {2, at}))};
+        return UNWRAP(module->get_sema_type_opt(id)).to_string();
+    }};
+    CHECK(type_at("n,") == "i32");
+    CHECK(type_at("k =") == "i32");
+}
+
 } // namespace ghoti::tests

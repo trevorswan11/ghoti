@@ -87,7 +87,7 @@ class lsp_server final : public command {
     auto handle_did_change(const nlohmann::json& message, state& server) -> void;
     auto handle_did_close(const nlohmann::json& message, state& server) -> void;
     auto handle_cancel_request(const nlohmann::json& message) -> void;
-    auto handle_code_action(const nlohmann::json& message) -> void;
+    auto handle_code_action(const nlohmann::json& message, state& server) -> void;
     auto handle_formatting(const nlohmann::json& message, lsp::document_store& store) -> void;
 
     // Answers a query from `snap`, which covers the text the query was asked about

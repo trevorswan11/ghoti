@@ -362,10 +362,25 @@ class pattern_walk {
 
 } // namespace
 
+// Whether `target` is inside a closure's capture clause, which only names enclosing locals
+[[nodiscard]] auto in_capture_clause(const mod::module_t& module, source_location target) -> bool {
+    const auto& tree{module.ast};
+    return std::ranges::any_of(tree.nodes_of<ast::function_expr>(), [&](ast::node_id id) {
+        const auto& fn{tree.get_as<ast::function_expr>(id)};
+        if (fn.captures.empty() || !fn.body) { return false; }
+        const auto first{tree.location_of(ast::node_id{fn.captures.front().name})};
+        const auto body{tree.location_of(ast::node_id{*fn.body})};
+        return at_or_before(source_location{first.line, first.column > 5 ? first.column - 5 : 0},
+                            target) &&
+               !at_or_before(body, target);
+    });
+}
+
 auto completion_items(const mod::module_t& module, source_location target) -> nlohmann::json {
     if (const auto context{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*context);
     }
+    if (in_capture_clause(module, target)) { return local_scope_completions(module, target); }
     if (auto variants = pattern_completions(module, target); !variants.is_null()) {
         return variants;
     }
