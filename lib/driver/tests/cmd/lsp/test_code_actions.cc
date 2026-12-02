@@ -1,14 +1,12 @@
+#include <filesystem>
+#include <iostream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
-
-#include <filesystem>
-#include <iostream>
-#include <string_view>
-
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
