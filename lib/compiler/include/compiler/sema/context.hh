@@ -10,7 +10,6 @@
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/arena.hh>
-#include <stdx/function.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>

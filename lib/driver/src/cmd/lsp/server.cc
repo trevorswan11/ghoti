@@ -4,6 +4,7 @@
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -17,7 +18,6 @@
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <nlohmann/json.hpp>
-#include <stdx/function.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -333,7 +333,7 @@ auto lsp_server::handle_batch(std::vector<lsp::server_event> batch, state& serve
     return true;
 }
 
-auto lsp_server::guarded(const nlohmann::json& message, const stdx::function<void()>& handler)
+auto lsp_server::guarded(const nlohmann::json& message, const std::function<void()>& handler)
     -> void {
     try {
         handler();

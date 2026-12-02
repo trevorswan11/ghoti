@@ -2,9 +2,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <ostream>
-#include <stdx/function.hh>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,7 +76,7 @@ class lsp_server final : public command {
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
 
     // Runs `handler`, answering `message` with an internal error if it throws
-    auto guarded(const nlohmann::json& message, const stdx::function<void()>& handler) -> void;
+    auto guarded(const nlohmann::json& message, const std::function<void()>& handler) -> void;
 
     // Dispatches one already-parsed message; returns false once `exit` has been handled
     auto handle_message(const nlohmann::json& message, state& server) -> bool;

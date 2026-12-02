@@ -1,11 +1,11 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <ostream>
 #include <string>
 
 #include <gsl/pointers>
-#include <stdx/function.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -22,7 +22,7 @@ struct render_source {
 };
 
 // Finds the source of a file a label or note points into, when it isn't the primary one
-using source_resolver = stdx::function<stdx::option<render_source>(const std::filesystem::path&)>;
+using source_resolver = std::function<stdx::option<render_source>(const std::filesystem::path&)>;
 
 struct render_options {
     bool color{false};
