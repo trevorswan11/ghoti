@@ -2,9 +2,20 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
+#include <iostream>
+#include <string_view>
+
+#include <stdx/memory.hh>
+#include <stdx/types.hh>
+
+#include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/code_actions.hh"
+#include "driver/cmd/lsp/session.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -98,6 +109,87 @@ TEST_CASE("code_actions handles several diagnostics at once, only fixing the kno
 
     const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
     CHECK(actions.size() == 1);
+}
+
+TEST_CASE("capture_actions edits a closure's capture clause") {
+    // A diagnostic on `line`, from the first `start` to the end of `end`
+    const auto ranged{[](std::string      code,
+                         std::string      message,
+                         u32              line,
+                         std::string_view text,
+                         std::string_view start,
+                         std::string_view end) -> nlohmann::json {
+        const auto from{static_cast<u32>(text.find(start))};
+        const auto to{static_cast<u32>(text.find(end) + end.size())};
+        return {
+            {"code", std::move(code)},
+            {"message", std::move(message)},
+            {"range",
+             {{"start", {{"line", line}, {"character", from}}},
+              {"end", {{"line", line}, {"character", to}}}}},
+        };
+    }};
+    const auto edit_of{[](const nlohmann::json& action) {
+        return action.at("edit").at("changes").at("file:///capture_actions.gh").at(0);
+    }};
+
+    SECTION("a stale copy can be shared or kept") {
+        constexpr std::string_view  made{"    let get = fn(): i32 { return n; };"};
+        constexpr std::string_view  written{"    n = 5;"};
+        mod::overlay_loader         loader;
+        const std::filesystem::path path{"capture_actions.gh"};
+        CHECK(loader.add(path,
+                         fmt::format("pub const f = fn(): i32 {{\n    let mut n: i32 = 1;\n{}\n{}\n"
+                                     "    return get();\n}};\n",
+                                     made,
+                                     written)));
+        auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+        const auto module{UNWRAP(session->analyze(path))};
+
+        auto diagnostics = nlohmann::json::array();
+        diagnostics.push_back(ranged("STALE_CAPTURE",
+                                     "'n' was copied into 'get' when 'get' was made, so 'get' "
+                                     "won't see this write",
+                                     3,
+                                     written,
+                                     "n",
+                                     "5"));
+        const auto actions =
+            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics);
+        REQUIRE(actions.size() == 2);
+        const auto body{static_cast<u32>(made.find('{'))};
+        CHECK(edit_of(actions[0]).at("newText") == "|&n| ");
+        CHECK(edit_of(actions[0]).at("range").at("start").at("character") == body);
+        CHECK(edit_of(actions[1]).at("newText") == "|n| ");
+    }
+
+    SECTION("an escaping borrow becomes a copy") {
+        constexpr std::string_view  returned{"    return fn(): i32 |&n| { return n; };"};
+        mod::overlay_loader         loader;
+        const std::filesystem::path path{"capture_actions.gh"};
+        CHECK(loader.add(
+            path,
+            fmt::format("pub const f = fn(): auto {{\n    let mut n: i32 = 1;\n{}\n}};\n",
+                        returned)));
+        auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+        const auto module{UNWRAP(session->analyze(path))};
+
+        auto diagnostics = nlohmann::json::array();
+        diagnostics.push_back(ranged("ILLEGAL_CLOSURE_ESCAPE",
+                                     "Closure borrows 'n' from its enclosing function and cannot "
+                                     "be returned directly",
+                                     2,
+                                     returned,
+                                     "fn(",
+                                     "};"));
+        const auto actions =
+            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics);
+        REQUIRE(actions.size() == 1);
+        const auto entry{static_cast<u32>(returned.find("&n"))};
+        CHECK(edit_of(actions[0]).at("newText") == "n");
+        CHECK(edit_of(actions[0]).at("range").at("start").at("character") == entry);
+        CHECK(edit_of(actions[0]).at("range").at("end").at("character") == entry + 2);
+    }
 }
 
 } // namespace ghoti::tests

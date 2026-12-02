@@ -116,11 +116,23 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 		<li>The return types <code>noreturn</code> and <code>void</code> cannot have any type modifiers</li>
 		<li>You are able to declare local functions (i.e. functions inside of functions) or anonymous functions (i.e. functions passed directly as a parameter to a function)</li>
 		<li>
-			Closures are implicit as they are in rust
+			Closures capture what they use from the enclosing function, inferring how
 			<ul>
-				<li>A closure implicitly captures referenced values by mutable reference if the value is used in mutable contexts</li>
-				<li>Non-value objects that can be trivially copied and are not mutated in the closure are copied</li>
-				<li>The copy is taken where the closure is made, so a closure that only reads a variable keeps that value even after the enclosing function reassigns it, while one that writes the variable sees every later change: <code>{ "let get = fn(): i32 { return n; };" }</code> made before <code>n = 5;</code> still returns the old <code>n</code>. Mark the closure <code>move fn</code> to copy deliberately, or write the variable inside it to share it</li>
+				<li>A variable the closure writes (an assignment, <code>&amp;mut</code>, or a method taking <code>&amp;mut self</code>) is captured by mutable reference, so writes reach the original</li>
+				<li>Anything else is copied where the closure is made, whatever its size, so a closure that only reads a <code>let mut</code> keeps the value it had then</li>
+				<li>Changing a copied variable and then using the closure is an error, since the closure wouldn't see the change: list the capture in a capture clause to say which you meant</li>
+			</ul>
+		</li>
+		<li>
+			A capture clause between the return type and the body sets how a closure takes each name it lists: <code>{ "fn(lhs: i32, rhs: i32): bool |&target, &mut calls| { ... }" }</code>
+			<ul>
+				<li><code>x</code> copies it where the closure is made, and the body can't change it</li>
+				<li><code>mut x</code> keeps a copy the body changes, still there on the next call</li>
+				<li><code>&amp;x</code> shares the original read-only, so the closure sees later writes to it</li>
+				<li><code>&amp;mut x</code> shares the original and writes it. It must be a <code>let mut</code></li>
+				<li><code>{ "n = e" }</code> or <code>{ "mut n = e" }</code> captures the value of an expression, computed where the closure is made, as a name of the body's own</li>
+				<li>The clause lists only what it overrides: anything else is still inferred, or copied by a <code>move fn</code>. A listed name must be a local the body uses</li>
+				<li>It works the same at compile time, in generic closures, and for packs, which can be listed <code>rest</code> or <code>mut rest</code> but not shared</li>
 			</ul>
 		</li>
 		<li>
@@ -130,12 +142,20 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 			</ul>
 		</li>
 		<li>Types and <code>const</code> values of the enclosing function are read directly rather than captured, since they are known at compile time</li>
-		<li>A closure that holds a reference into its enclosing function cannot be returned from it; mark it <code>move fn</code> to return it by its own type (an <code>auto</code> return)</li>
+		<li>A closure that holds a reference into its enclosing function cannot be returned from it; list what it borrows as copies in its capture clause, or mark it <code>move fn</code>, to return it by its own type (an <code>auto</code> return)</li>
 		<li>The type of a closure is not known to the programmer</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `let mut val = 42;
+			{ `let mut calls: usize = 0;
+let mut target: i32 = 0;
+let closer = fn(lhs: i32, rhs: i32): bool |&target, &mut calls| {
+    calls += 1;
+    return @abs(lhs - target) < @abs(rhs - target);
+};
+target = 4; // seen by closer, which shares target
+
+let mut val = 42;
 const closure = move fn(): i32 { return val; };` }
 		</code>
 	</pre>

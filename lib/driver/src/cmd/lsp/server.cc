@@ -213,6 +213,28 @@ auto render_hover_type(const sema::type&                                      ty
         "{}fn({}): {}", prefix, fmt::join(params, ", "), fn->return_type.to_string(type_names));
 }
 
+// A closure's captures as a capture clause would list them, `|n, mut k, &log, &mut calls|`
+auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
+    const auto closure{type.get_data().as_opt<sema::types::closure_t>()};
+    if (!closure || closure->captures.empty()) { return stdx::none; }
+    std::vector<std::string> entries;
+    for (const auto& capture : closure->captures) {
+        // A pack's elements are one capture
+        const auto name{capture.name.substr(0, capture.name.find('#'))};
+        const auto prefix{[&] {
+            switch (capture.mode) {
+            case sema::types::capture_mode::OWNED:   return "mut ";
+            case sema::types::capture_mode::REF:     return "&";
+            case sema::types::capture_mode::MUT_REF: return "&mut ";
+            default:                                 return "";
+            }
+        }()};
+        auto       entry{fmt::format("{}{}", prefix, name)};
+        if (!std::ranges::contains(entries, entry)) { entries.emplace_back(std::move(entry)); }
+    }
+    return fmt::format("|{}|", fmt::join(entries, ", "));
+}
+
 // The id of a request, absent for a notification
 auto request_id(const nlohmann::json& message) -> stdx::option<nlohmann::json> {
     if (!message.is_object() || !message.contains("id") || !message.contains("method")) {
@@ -373,7 +395,7 @@ auto lsp_server::handle_message(const nlohmann::json& message, state& server) ->
     } else if (method == "$/cancelRequest") {
         handle_cancel_request(message);
     } else if (method == "textDocument/codeAction") {
-        handle_code_action(message);
+        handle_code_action(message, server);
     } else if (method == "textDocument/formatting") {
         handle_formatting(message, server.store);
     } else if (is_analysis_query(method)) {
@@ -574,13 +596,17 @@ auto lsp_server::handle_hover(const nlohmann::json& message, lsp::analysis_snaps
     if (const auto note{deprecation_note_for(entry_module, *id)}) {
         doc = doc ? fmt::format("{}\n\n{}", *note, *doc) : *note;
     }
-    const auto rendered{render_hover_type(
+    auto rendered{render_hover_type(
         *type, callable_params_for(entry_module, *id), snap.ctx().user_type_names)};
 
     std::string signature{rendered};
     if (const auto ident{entry_module.ast.get_as_opt<ast::identifier_expr>(*id)};
         ident && !ident->name.empty()) {
         signature = fmt::format("{}: {}", ident->name, signature);
+    }
+    if (const auto clause{capture_clause_of(*type)}) {
+        signature = fmt::format("{} {}", signature, *clause);
+        if (!doc) { rendered = fmt::format("{} {}", rendered, *clause); }
     }
 
     nlohmann::json hover;
@@ -649,13 +675,23 @@ auto lsp_server::handle_completion(const nlohmann::json& message, lsp::analysis_
                        make_response(message.at("id"), lsp::completion_items(*module, target)));
 }
 
-auto lsp_server::handle_code_action(const nlohmann::json& message) -> void {
+auto lsp_server::handle_code_action(const nlohmann::json& message, state& server) -> void {
     const auto& params{message.at("params")};
     const auto  uri{params.at("textDocument").at("uri").get<std::string>()};
     const auto& diagnostics{params.at("context").at("diagnostics")};
 
-    lsp::write_message(std::cout,
-                       make_response(message.at("id"), lsp::code_actions(uri, diagnostics)));
+    // A fix that edits a capture clause finds the closure in the latest analysis
+    auto actions = lsp::code_actions(uri, diagnostics);
+    if (const auto path{path_utils::uri_to_path(uri)}) {
+        if (auto snapshot{server.store.snapshot()}) {
+            if (const auto module{snapshot->module_of(*path)}) {
+                for (auto& action : lsp::capture_actions(uri, *module, diagnostics)) {
+                    actions.push_back(std::move(action));
+                }
+            }
+        }
+    }
+    lsp::write_message(std::cout, make_response(message.at("id"), std::move(actions)));
 }
 
 auto lsp_server::handle_references(const nlohmann::json& message, lsp::analysis_snapshot& snap)

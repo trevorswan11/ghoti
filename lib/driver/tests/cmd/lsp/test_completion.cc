@@ -178,4 +178,22 @@ TEST_CASE("completion_items offers the variants a match pattern position can nam
     CHECK(lsp::has_field(first, "label", "none"));
 }
 
+TEST_CASE("completion_items offers only enclosing locals inside a capture clause") {
+    constexpr std::string_view  clause{"    let g = fn(): i32 |&target, cou| { return target; };"};
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_clause.gh"};
+    CHECK(loader.add(path,
+                     fmt::format("pub const f = fn(): void {{\n    let target: i32 = 1;\n    let "
+                                 "count: i32 = 0;\n{}\n}};\n",
+                                 clause)));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto at{static_cast<u32>(clause.find("cou") + 3)};
+    const auto items = lsp::completion_items(*module, {3, at});
+    CHECK(lsp::has_field(items, "label", "count"));
+    CHECK(lsp::has_field(items, "label", "target"));
+    CHECK_FALSE(lsp::has_field(items, "label", "const"));
+}
+
 } // namespace ghoti::tests

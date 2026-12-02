@@ -1141,6 +1141,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A closure captures a variable it calls a `&mut self` method on by mutable reference, as it does one it assigns, so `fn() { c.bump(); }` changes `c` instead of failing on a copy
 - A closure that only reads a large variable copies it into its environment, so it can be returned like one over an `i32`
 - Returning a closure that borrows names what it borrows, and suggests listing it as a copy
+- The LSP shows a closure's captures, inferred or listed, as a capture clause on hover, treats a clause's entries as uses of what they name, completes enclosing locals inside the clause, and offers quick fixes that edit the clause for a stale copy or an escaping borrow
 - A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
     - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
