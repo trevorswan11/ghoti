@@ -140,6 +140,8 @@ pub const format_value = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Resul
         .reference => if (has_kind(spec_, .p)) format_address(w, @intFromPtr(^*value), spec_)
             else format_value(w, *value, spec_),
         .pointer => format_address(w, @intFromPtr(value), spec_),
+        .struct => format_struct(w, value, spec_),
+        .union => format_union(w, value, spec_),
         _ => @compileError("no formatter for " ++ @typeName(T)),
     };
 };
@@ -278,6 +280,58 @@ const format_list = fn(w: &mut dyn Writer, items: auto, spec_: Spec): Result(voi
     }
     w.write_byte(']')?;
     return .done;
+};
+
+/// Formats each field with `spec_`, written as `.{ .a = 1, .b = 2 }`
+const format_struct = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
+    const fields = @typeInfo(@TypeOf(value)).struct.fields;
+    if comptime (fields.len == 0) {
+        w.write_all(".{ }")?;
+        return .done;
+    }
+
+    w.write_all(".{ ")?;
+    unroll for (fields, 0..) |field, i| {
+        if comptime (i > 0) {
+            w.write_all(", ")?;
+        }
+        format_field(w, field.name, @field(value, field.name), spec_)?;
+    }
+    w.write_all(" }")?;
+    return .done;
+};
+
+/// Formats the active variant and its payload, written as `.{ .tag = payload }`.
+/// An untagged union can't tell which variant is live, so it is written as `.{ ... }`
+const format_union = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
+    if comptime (!@typeInfo(@TypeOf(value)).union.tagged) {
+        w.write_all(".{ ... }")?;
+        return .done;
+    }
+
+    let tag = @tagName(value);
+    unroll for (@typeInfo(@TypeOf(value)).union.fields) |field| {
+        if (std.mem.eql(u8, tag, field.name)) {
+            w.write_all(".{ ")?;
+            format_field(w, field.name, @field(value, field.name), spec_)?;
+            w.write_all(" }")?;
+            return .done;
+        }
+    }
+    unreachable;
+};
+
+/// Formats one named member as `.name = value`
+const format_field = fn(
+    w: &mut dyn Writer,
+    name: []u8,
+    value: auto,
+    spec_: Spec,
+): Result(void, Error) {
+    w.write_byte('.')?;
+    w.write_all(name)?;
+    w.write_all(" = ")?;
+    return format_value(w, value, spec_);
 };
 
 /// Formats with `format` into a scratch buffer and expects `expected`
@@ -490,4 +544,50 @@ test Format "formats a user type" {
     check("(3, -4)", "{}", p);
     check("(+3, -4)", "{:+}", p);
     check("at (3, -4)!", "at {}!", p);
+}
+
+@cfg (testing) {
+    const Slot = struct {
+        pub num: u32,
+        pub count: i32,
+    };
+
+    const Shelf = struct {
+        pub slot: Slot,
+        pub label: []u8,
+        pub at: Point,
+    };
+
+    const Shape = union(enum) {
+        circle: u32,
+        rect: Slot,
+        empty: void,
+    };
+}
+
+test format "a struct without an impl through reflection" {
+    let s: Slot = .{ .num = 3, .count = 2 };
+    check(".{ .num = 3, .count = 2 }", "{}", s);
+    check(".{ .num = 0x3, .count = 0x2 }", "{:#x}", s);
+    check(".{ }", "{}", struct {}{});
+}
+
+test format "nested structs and fields with their own impl" {
+    let shelf: Shelf =
+        .{ .slot = .{ .num = 1, .count = -1 }, .label = "top", .at = .{ .x = 3, .y = -4 } };
+    check(".{ .slot = .{ .num = 1, .count = -1 }, .label = top, .at = (3, -4) }", "{}", shelf);
+}
+
+test format "unions through reflection" {
+    let circle: Shape = .{ .circle = 5 };
+    let rect: Shape = .{ .rect = .{ .num = 2, .count = 4 } };
+    let empty: Shape = .{ .empty = {} };
+    check(".{ .circle = 5 }", "{}", circle);
+    check(".{ .rect = .{ .num = 2, .count = 4 } }", "{}", rect);
+    check(".{ .empty = void }", "{}", empty);
+
+    const Raw = union(void) { a: u32, b: f32 };
+
+    let raw: Raw = .{ .a = 1 };
+    check(".{ ... }", "{}", raw);
 }

@@ -104,6 +104,25 @@ TEST_CASE("`unroll for` unrolls over a range with a companion `0..` index") {
     )") == 63);
 }
 
+TEST_CASE("an `unroll for` body reads a function's parameter at runtime") {
+    CHECK(helpers::compile_and_run(R"(
+        const arr: [3]i32 = .{1, 2, 3};
+        const scaled = fn(k: i32): i32 {
+            let mut sum = 0;
+            unroll for (arr, 0..) |v, i| {
+                if comptime (i > 0) { sum = sum + k; }
+                sum = sum + v * k;
+            }
+            return sum;
+        };
+        pub const main = fn(): i32 {
+            let mut k = 2;
+            k = k + 1;
+            return scaled(k);
+        };
+    )") == 6 * 3 + 2 * 3);
+}
+
 TEST_CASE("`unroll for` unrolls over two arrays in parallel") {
     CHECK(helpers::compile_and_run(R"(
         const a: [3]i32 = .{1, 2, 3};
