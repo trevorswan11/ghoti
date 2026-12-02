@@ -865,19 +865,22 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
                                start_token);
     }
 
-    std::vector<expr_handle>                 iterables;
-    bool                                     iterables_force_break{false};
-    const syntax::parser::compile_time_scope cx_scope{parser, is_unrolled};
-    while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
-           !parser.peek_token_is(syntax::token_type_t::END)) {
-        parser.advance();
+    std::vector<expr_handle> iterables;
+    bool                     iterables_force_break{false};
+    {
+        // Only an `unroll for`'s iterables are compile-time, its body runs at runtime
+        const syntax::parser::compile_time_scope cx_scope{parser, is_unrolled};
+        while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
+               !parser.peek_token_is(syntax::token_type_t::END)) {
+            parser.advance();
 
-        const auto iterable{TRY(parser.parse_expression())};
-        iterables.emplace_back(iterable);
+            const auto iterable{TRY(parser.parse_expression())};
+            iterables.emplace_back(iterable);
 
-        if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
-            TRY(parser.expect_peek(syntax::token_type_t::COMMA));
-            iterables_force_break = parser.peek_token_is(syntax::token_type_t::RPAREN);
+            if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
+                TRY(parser.expect_peek(syntax::token_type_t::COMMA));
+                iterables_force_break = parser.peek_token_is(syntax::token_type_t::RPAREN);
+            }
         }
     }
 
