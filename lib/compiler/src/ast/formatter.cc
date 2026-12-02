@@ -1170,8 +1170,7 @@ auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax
     // An expression body needs no `;` of its own anywhere
     if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) { return format(expr->expression); }
 
-    // A jump does, so outside a statement ending where the construct does, as in a type, it keeps
-    // its own. A match arm, with no owner, never writes one
+    // Jumps keep their own end outside statements (like in types), and match arms skip it
     if (owner && semicolon_after_ != ast_.end_location_of(*owner)) { return format(stmt); }
     if (const auto ret{ast_.get_as_opt<return_stmt>(stmt)}) {
         return doc_manager_.concat({
