@@ -1,6 +1,5 @@
 #pragma once
 
-#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -566,7 +565,8 @@ class generator {
     // Reports one stale write against the copy it misses
     auto report_stale(const copied_capture& copy, source_location write) -> void;
     bool in_match_alias_{false}; // a match's alias captures read the subject, not write it
-    std::set<std::pair<usize, usize>> reported_listings_; // clause entries already reported
+    // Capture clause entries already reported
+    ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
     std::string_view pending_type_name_;           // the declaration an aggregate value initializes
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
