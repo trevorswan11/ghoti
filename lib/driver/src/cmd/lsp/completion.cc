@@ -5,7 +5,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <gsl/span>
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
@@ -15,6 +17,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
 #include "support/diagnostic.hh"
@@ -171,9 +174,200 @@ auto attribute_context_at(std::string_view source, source_location target)
     };
 }
 
+namespace {
+
+using type_ref = stdx::option<const sema::type&>;
+
+// A pattern position's type with any reference looked through, as patterns look through one
+[[nodiscard]] auto matched_type(const sema::type& type) -> type_ref {
+    if (const auto ref{type.get_data().as_opt<sema::types::reference>()}) {
+        return type_ref{ref->underlying};
+    }
+    return type_ref{type};
+}
+
+// The name an entry of `.{ ... }` gives, none for a positional one
+[[nodiscard]] auto entry_name(const ast::AST& tree, const ast::initializer_expr::initializer& entry)
+    -> stdx::option<std::string_view> {
+    if (!entry.member) { return stdx::none; }
+    const auto& implicit{tree.get_as<ast::implicit_access_expr>(*entry.member)};
+    return tree.get_as<ast::identifier_expr>(implicit.member).name;
+}
+
+// The type of the field `name` of a struct or union, looked through
+template <typename Aggregate>
+[[nodiscard]] auto field_type(const Aggregate& aggregate, std::string_view name) -> type_ref {
+    const auto field{std::ranges::find(aggregate.field_names, name)};
+    if (field == aggregate.field_names.end()) { return stdx::none; }
+    return matched_type(
+        aggregate.type_at(static_cast<usize>(field - aggregate.field_names.begin())));
+}
+
+// Walks a match's pattern from its values down to the part written at `target`
+class pattern_walk {
+  public:
+    pattern_walk(const mod::module_t& module, source_location target)
+        : module_{module}, tree_{module.ast}, target_{target} {}
+
+    // What the pattern written at `target` matches, if it's inside a match's pattern
+    [[nodiscard]] auto type_at() const -> type_ref {
+        for (const auto id : tree_.nodes_of<ast::match_expr>()) {
+            const auto& match{tree_.get_as<ast::match_expr>(id)};
+            for (const auto& arm : match.arms) {
+                for (const auto p : arm.patterns) {
+                    if (holds(ast::node_id{p})) { return walk(match, ast::node_id{p}); }
+                }
+            }
+        }
+        return stdx::none;
+    }
+
+  private:
+    [[nodiscard]] auto holds(ast::node_id id) const -> bool {
+        return at_or_before(tree_.location_of(id), target_) &&
+               at_or_before(target_, tree_.end_location_of(id));
+    }
+
+    [[nodiscard]] auto type_of(ast::node_id id) const -> type_ref {
+        const auto known{module_.get_sema_type_opt(id)};
+        if (!known) { return stdx::none; }
+        return matched_type(*known);
+    }
+
+    [[nodiscard]] auto walk(const ast::match_expr& match, ast::node_id pattern) const -> type_ref {
+        // A match on several values has no type until a pattern picks one of them
+        const auto listed{tree_.get_as_opt<ast::initializer_expr>(ast::node_id{match.matcher})};
+        const auto values{listed && !listed->object_type && !listed->initializers.empty()
+                              ? stdx::option<const ast::initializer_expr&>{*listed}
+                              : stdx::none};
+        type_ref   type{values ? stdx::none : type_of(ast::node_id{match.matcher})};
+        // Only the outermost pattern lists the values
+        bool         listing{values.has_value()};
+        ast::node_id at{pattern};
+        while (true) {
+            if (const auto bound{tree_.get_as_opt<ast::bound_pattern_expr>(at)}) {
+                at = ast::node_id{bound->pattern};
+            } else if (const auto through{tree_.get_as_opt<ast::reference_expr>(at)}) {
+                at = ast::node_id{through->rhs};
+            } else if (const auto init{tree_.get_as_opt<ast::initializer_expr>(at)}) {
+                const auto [entry, element]{entry_at(*init, listing ? values : stdx::none, type)};
+                if (!entry) { return element; }
+                at      = *entry;
+                type    = element;
+                listing = false;
+            } else if (const auto call{tree_.get_as_opt<ast::call_expr>(at)}; call && !listing) {
+                const auto payload{payload_at(*call, type)};
+                if (!payload) { return type; }
+                at   = payload->first;
+                type = payload->second;
+            } else {
+                return listing ? stdx::none : type;
+            }
+        }
+    }
+
+    // The entry of `.{ ... }` holding the target, and the type it matches. With no entry
+    // holding it, the type of the gap the target is in
+    [[nodiscard]] auto entry_at(const ast::initializer_expr&               init,
+                                stdx::option<const ast::initializer_expr&> values,
+                                type_ref                                   type) const
+        -> std::pair<stdx::option<ast::node_id>, type_ref> {
+        const auto& entries{init.initializers};
+        usize       index{0};
+        while (index < entries.size() && !holds(ast::node_id{entries[index].value}) &&
+               at_or_before(tree_.end_location_of(ast::node_id{entries[index].value}), target_)) {
+            ++index;
+        }
+        const bool inside{index < entries.size() && holds(ast::node_id{entries[index].value})};
+        const auto name{inside ? entry_name(tree_, entries[index]) : stdx::none};
+        const auto entry{inside ? stdx::option<ast::node_id>{ast::node_id{entries[index].value}}
+                                : stdx::none};
+
+        // One of the values a match lists, by name or by place
+        if (values) {
+            for (usize i{0}; i < values->initializers.size(); ++i) {
+                const auto& value{values->initializers[i]};
+                if (name ? entry_name(tree_, value) == name : i == index) {
+                    return {entry, type_of(ast::node_id{value.value})};
+                }
+            }
+            return {stdx::none, stdx::none};
+        }
+
+        // An array's element, or a struct's field
+        if (!type) { return {stdx::none, stdx::none}; }
+        if (const auto arr{type->get_data().as_opt<sema::types::array>()}) {
+            return {entry, matched_type(arr->underlying)};
+        }
+        if (const auto st{type->get_data().as_opt<sema::types::struct_t>()}; st && name) {
+            return {entry, field_type(*st, *name)};
+        }
+        return {stdx::none, stdx::none};
+    }
+
+    // The payload pattern of `.name(p)` holding the target, and the type it matches
+    [[nodiscard]] auto payload_at(const ast::call_expr& call, type_ref type) const
+        -> stdx::option<std::pair<ast::node_id, type_ref>> {
+        const auto ut{type ? type->get_data().as_opt<sema::types::union_t>() : stdx::none};
+        if (!ut) { return stdx::none; }
+
+        const ast::node_id             callee{call.function};
+        stdx::option<std::string_view> variant;
+        if (const auto implicit{tree_.get_as_opt<ast::implicit_access_expr>(callee)}) {
+            variant = tree_.get_as<ast::identifier_expr>(implicit->member).name;
+        } else if (const auto dot{tree_.get_as_opt<ast::dot_expr>(callee)}) {
+            variant = tree_.get_as<ast::identifier_expr>(dot->member).name;
+        }
+        if (!variant) { return stdx::none; }
+
+        for (const auto& arg : call.arguments) {
+            const auto value{arg.as_opt<ast::expr_handle>()};
+            if (value && holds(ast::node_id{*value})) {
+                return std::pair{ast::node_id{*value}, field_type(*ut, *variant)};
+            }
+        }
+        return stdx::none;
+    }
+
+    const mod::module_t& module_;
+    const ast::AST&      tree_;
+    source_location      target_;
+};
+
+// After a `.` in a match pattern, the variants of the union or enum written there, else null
+[[nodiscard]] auto pattern_completions(const mod::module_t& module, source_location target)
+    -> nlohmann::json {
+    const std::string_view source{module.source};
+    auto                   word{offset_of(source, target)};
+    while (word > 0 && is_word_char(source[word - 1])) { --word; }
+    if (word == 0 || source[word - 1] != '.') { return nullptr; }
+
+    const auto type{pattern_walk{module, target}.type_at()};
+    if (!type) { return nullptr; }
+    gsl::span<const std::string_view> names;
+    if (const auto ut{type->get_data().as_opt<sema::types::union_t>()}) {
+        names = ut->field_names;
+    } else if (const auto et{type->get_data().as_opt<sema::types::enum_t>()}) {
+        names = et->variant_names;
+    } else {
+        return nullptr;
+    }
+
+    auto out = nlohmann::json::array();
+    for (const auto name : names) {
+        out.push_back({{"label", std::string{name}}, {"kind", completion_kind::MEMBER}});
+    }
+    return out;
+}
+
+} // namespace
+
 auto completion_items(const mod::module_t& module, source_location target) -> nlohmann::json {
     if (const auto context{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*context);
+    }
+    if (auto variants = pattern_completions(module, target); !variants.is_null()) {
+        return variants;
     }
 
     auto out = nlohmann::json::array();
