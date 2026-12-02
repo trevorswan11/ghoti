@@ -1933,4 +1933,22 @@ TEST_CASE("A member access on an integer literal keeps it apart from the dot (#6
     round_trips("const T = [2](0).X{ 1, 2 };");
 }
 
+TEST_CASE("A labeled loop's else arm keeps the `;` ending the label's body (#716)") {
+    round_trips("const f = fn(): void {\n    g(blk: while (c) {} else 0;);\n};");
+    round_trips("const v = g(x, blk: if (c) 0 else 1;);");
+    round_trips("const f = fn(): void {\n    blk: while (c) {} else 0;\n};");
+}
+
+TEST_CASE("An if arm's `;` stays when more expression follows the if (#714)") {
+    round_trips("const v = a == if (c) 0 else 1; and b;");
+    round_trips("const v = f(if (c) 0 else 1; + 2);");
+    CHECK(helpers::format_source("const v = (if (c) 0 else 1;);\n") ==
+          "const v = (if (c) 0 else 1);\n");
+}
+
+TEST_CASE("An integer literal in an impl head keeps apart from the dot with a space (#715)") {
+    CHECK(helpers::format_source("impl 0x1F.X {}\n") == "impl 0x1F .X {}\n");
+    round_trips("impl 0 .X for 1 .Y {}");
+}
+
 } // namespace ghoti::tests

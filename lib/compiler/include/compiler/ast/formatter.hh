@@ -258,6 +258,8 @@ class formatter {
     [[nodiscard]] auto written_raw(explicit_type_id id) const -> bool;
     // Whether the source puts a `.` right after the operator `op` that follows `from`
     [[nodiscard]] auto dot_follows(const source_location& from, std::string_view op) const -> bool;
+    // Whether more expression follows the `;` ending a terminated expression statement
+    [[nodiscard]] auto continues_after_semicolon(const expr_stmt& stmt) const -> bool;
     // Lines `first` through `last` of the source, without the final line break
     [[nodiscard]] auto source_lines(usize first, usize last) const -> std::string_view;
 
@@ -310,6 +312,10 @@ class formatter {
     bool label_wrote_comptime_{false};
     // End of the formatted statement's expression when it emits `;` (bodies defer to it)
     stdx::option<source_location> semicolon_after_{};
+    // Inside an `impl` head, whose types take no parentheses (`impl 0 .X`)
+    bool in_impl_head_{false};
+    // The body of the label being formatted, a statement whose `;` its tail clause may write
+    stdx::option<node_id> label_body_;
 };
 
 } // namespace ghoti::ast
