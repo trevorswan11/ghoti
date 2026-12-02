@@ -1061,7 +1061,8 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
                                               format(ac.explicit_type)};
             if (ac.default_value) {
                 parts.emplace_back(doc_manager_.text(" = "));
-                parts.emplace_back(format(*ac.default_value));
+                parts.emplace_back(format_before_semicolon(
+                    *ac.default_value, [&] { return format(*ac.default_value); }));
             }
             parts.emplace_back(doc_manager_.text(";"));
             return doc_manager_.concat(std::move(parts));
@@ -2375,7 +2376,9 @@ auto formatter::visit(node_id, const errdefer_stmt& node) -> syntax::doc_id {
 
 auto formatter::visit(node_id, const discard_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat(
-        {doc_manager_.text("_ = "), format(node.discarded), doc_manager_.text(";")});
+        {doc_manager_.text("_ = "),
+         format_before_semicolon(node.discarded, [&] { return format(node.discarded); }),
+         doc_manager_.text(";")});
 }
 
 auto formatter::visit(node_id, const expr_stmt& node) -> syntax::doc_id {

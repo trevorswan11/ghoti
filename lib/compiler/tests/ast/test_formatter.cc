@@ -1946,6 +1946,14 @@ TEST_CASE("An if arm's `;` stays when more expression follows the if (#714)") {
           "const v = (if (c) 0 else 1);\n");
 }
 
+TEST_CASE("A discard or interface constant ending in an if arm writes one `;` (#718)") {
+    CHECK(helpers::format_source("const f = fn(): void {\n    _ = if (c) 0; g();\n};\n") ==
+          "const f = fn(): void {\n    _ = if (c) 0;\n    g();\n};\n");
+    round_trips("const f = fn(): void {\n    _ = if (c) 0 else 1;\n    g();\n};");
+    round_trips(
+        "const I = interface {\n    const N: i32 = if (c) 0 else 1;\n    const M: i32;\n};");
+}
+
 TEST_CASE("An integer literal in an impl head keeps apart from the dot with a space (#715)") {
     CHECK(helpers::format_source("impl 0x1F.X {}\n") == "impl 0x1F .X {}\n");
     round_trips("impl 0 .X for 1 .Y {}");
