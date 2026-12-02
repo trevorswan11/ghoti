@@ -413,6 +413,18 @@ auto analyzer::pattern_node(inst_id pat, sema::type& type, bool place_is_const, 
         const auto hi{hi_body.empty() ? stdx::option<ip::index>{}
                                       : TRY(known_pattern(hi_body, type, src))};
 
+        // An end is a number, which a type passed through for a type match never is
+        for (const auto end : {lo, hi}) {
+            if (end && pool.is_type(*end)) {
+                return comp_.report(
+                    u_,
+                    src,
+                    sema::error::ILLEGAL_MATCH_PATTERN,
+                    fmt::format("A range pattern's ends are values; found the type '{}'",
+                                comp_.ctx().type_display_name(pool.type_at(*end))));
+            }
+        }
+
         // An end only known at runtime is compared there
         if ((!lo_body.empty() && !lo) || (!hi_body.empty() && !hi)) {
             return opaque_pattern(pat, type, top_level);

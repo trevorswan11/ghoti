@@ -1091,8 +1091,25 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
                             "like \"llvm.x86.sse2.pause\"");
     }
 
+    // LLVM has no zero-width values, so a type with no size can't cross into an intrinsic
+    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const auto require_sized{[&](sema::type& type, std::string_view role) -> result<void> {
+        TRY(layout_ready(type, src));
+        if (gir::size_of(type, layout) != 0) { return {}; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::INVALID_LLVM_INTRINSIC,
+                            fmt::format("'@llvmIntrinsic' {} is a '{}', which has no size to pass "
+                                        "to LLVM",
+                                        role,
+                                        comp_.ctx().type_display_name(type)));
+    }};
+
     // The call carries the intrinsic's name, with the result type written second
-    auto&                                         result_type{*TRY(resolve_type(args[1], src))};
+    auto& result_type{*TRY(resolve_type(args[1], src))};
+    if (result_type.get_kind() != sema::type_kind::VOID_) {
+        TRY(require_sized(result_type, "result"));
+    }
     std::vector<gir::value>                       values;
     std::vector<gsl::not_null<const sema::type*>> types;
     std::vector<bool>                             known;
@@ -1109,6 +1126,7 @@ auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& s
         known.emplace_back(comptime_value(given).has_value());
         const auto typed{TRY(concrete(given, src))};
         const auto value{TRY(as_runtime(typed, src))};
+        TRY(require_sized(*value.type, "argument"));
         types.emplace_back(value.type.get());
         values.emplace_back(value);
     }

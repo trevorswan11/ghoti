@@ -403,7 +403,7 @@ auto compilation::versioned_name(const generic_fn& g) -> std::string {
     return index == 0 ? g.name : fmt::format("{}_v{}", g.name, index + 1);
 }
 
-auto analyzer::note_made_at(instance& made, const source& src) -> result<void> {
+auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) -> result<void> {
     if (!made.made_at) {
         made.made_at.emplace(instance_use{
             .u   = &u_,
@@ -418,6 +418,7 @@ auto analyzer::note_made_at(instance& made, const source& src) -> result<void> {
     if (made.made_depth > comp_.limits().recursion) {
         if (made.depth_reported) { return stdx::err{stop::POISON}; }
         made.depth_reported = !comp_.speculating();
+        g.runaway |= made.depth_reported;
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
@@ -1020,8 +1021,10 @@ auto analyzer::call_generic(generic_fn&              g,
         return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
     }
 
+    // A recursion that ran past the limit has reported it, and any new instance would go on
+    if (g.runaway && !comp_.has_instance(binding.key)) { return stdx::err{stop::POISON}; }
     auto& target{*TRY(comp_.instance_for(g, std::move(binding)))};
-    TRY(note_made_at(target, src));
+    TRY(note_made_at(g, target, src));
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined
     std::vector<operand> values;

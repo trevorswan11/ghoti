@@ -776,6 +776,52 @@ TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
     )") == 1);
 }
 
+TEST_CASE("@llvmIntrinsic rejects a type with no size (#739)") {
+    CHECK(helpers::raised(R"(
+        pub const f = fn(a: @Vector(2, f64)): u32 {
+            return @bitCast(@llvmIntrinsic("llvm.x86.sse2.movmsk.pd", u0, a));
+        };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::INVALID_LLVM_INTRINSIC));
+    CHECK(helpers::raised(R"(
+        pub const f = fn(): void {
+            const z: u0 = 0;
+            _ = @llvmIntrinsic("llvm.x86.sse2.movmsk.pd", i32, z);
+        };
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::INVALID_LLVM_INTRINSIC));
+}
+
+TEST_CASE("A range pattern with a type for an end is reported (#740)") {
+    CHECK(helpers::raised(R"(
+        const f = fn(x: i8): i32 { return match (x) { ..u128 => 1, 0 => 2, 1.. => 3 }; };
+        pub const main = fn(): i32 { return f(0); };
+    )",
+                          sema::error::ILLEGAL_MATCH_PATTERN));
+}
+
+TEST_CASE("A recursion past the instance limit stops making new instances (#741)") {
+    // Two different steps reach every combination of them before any chain hits the limit
+    const auto diags{helpers::type_check_diags(R"(
+        const g = fn(comptime x: i64): i64 { return g(x - 128) + g(x - 7); };
+        pub const main = fn(): i32 { return @intCast(g(0)); };
+    )")};
+    CHECK(diags.codes == std::vector{sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED});
+}
+
+TEST_CASE("A slice field of a compile-time `let mut` reads its len (#742)") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { buf: []u8, i: usize };
+        const n = blk: {
+            let mut s: S = .{ .buf = "abc", .i = 0 };
+            break :blk s.buf.len;
+        };
+        pub const main = fn(): i32 { return @intCast(n); };
+    )") == 3);
+}
+
 TEST_CASE("A pack in a generic's signature is read by length and element type (#734)") {
     CHECK(helpers::compile_and_run(R"(
         const f = fn(rest...): [rest.len]i32 { return undefined; };

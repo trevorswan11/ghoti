@@ -867,6 +867,14 @@ auto analyzer::comptime_field_place(const comptime_place& p,
                                     std::string_view      name,
                                     const source&         src) -> result<operand> {
     auto& container{type_of(operand{p})};
+
+    // A stored slice's `len` and `ptr` are part of its value, read from what the memory holds
+    if (container.get_kind() == sema::type_kind::SLICE) {
+        const auto held{load_comptime(p)};
+        if (const auto field{memory_field(held, name)}) { return *field; }
+        if (const auto known{comptime_value(held)}) { return comptime_field(*known, name, src); }
+    }
+
     TRY(comp_.require_fields(u_, src, container));
     if (const auto ut{container.get_data().as_opt<sema::types::union_t>()}) {
         const auto index{TRY(field_index(container, name, src))};

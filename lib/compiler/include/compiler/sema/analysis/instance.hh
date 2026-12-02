@@ -178,6 +178,9 @@ struct generic_fn {
     stdx::option<u32> self_capture{};
     // A local generic's binding, which its instances are reported by
     std::string_view local_name{};
+    // Its instances chained past the recursion limit, so no new one is made: each would only
+    // start another chain toward the same limit
+    bool runaway{false};
 };
 
 // What a function declared inside a type sees of it

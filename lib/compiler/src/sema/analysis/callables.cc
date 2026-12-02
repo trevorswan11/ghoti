@@ -1055,9 +1055,10 @@ auto analyzer::instance_for_signature(generic_fn&                  g,
         args.emplace_back(call_arg{.value = operand{gir::value{gir::local_id{}, *param}}});
     }
 
-    auto  binding{TRY(bind_generic(g, args, src))};
+    auto binding{TRY(bind_generic(g, args, src))};
+    if (g.runaway && !comp_.has_instance(binding.key)) { return stdx::err{stop::POISON}; }
     auto& target_fn{*TRY(comp_.instance_for(g, std::move(binding)))};
-    TRY(note_made_at(target_fn, src));
+    TRY(note_made_at(g, target_fn, src));
     TRY(comp_.infer_return(target_fn, u_, src));
     return &target_fn;
 }
