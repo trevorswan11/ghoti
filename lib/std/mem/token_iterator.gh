@@ -1,6 +1,6 @@
 //! An iterator that skips both empty sequences and empty delimiter sequences.
 //!
-//! Ported from: //! Ported from: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
+//! Based on: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
 import std;
 
 const mem = std.mem;
@@ -142,4 +142,73 @@ test tokenize "with scalar" {
     it = tokenize(u8, .scalar, "hello", ' ');
     @expect(eql(u8, it.next()?, "hello"));
     @expect(it.next() == .none);
+}
+
+test tokenize "with any" {
+    let mut it = tokenize(u8, .any, "a|b,c/d e", " /,|");
+    @expect(eql(u8, it.next()?, "a"));
+    @expect(eql(u8, it.peek()?, "b"));
+    @expect(eql(u8, it.next()?, "b"));
+    @expect(eql(u8, it.next()?, "c"));
+    @expect(eql(u8, it.next()?, "d"));
+    @expect(eql(u8, it.next()?, "e"));
+    @expect(it.next() == .none);
+    @expect(it.peek() == .none);
+
+    it = tokenize(u8, .any, "hello", "");
+    @expect(eql(u8, it.next()?, "hello"));
+    @expect(it.next() == .none);
+}
+
+test tokenize "with sequence" {
+    let mut it = tokenize(u8, .sequence, "a<>b<><>c><>d><", "<>");
+    @expect(eql(u8, it.next()?, "a"));
+    @expect(eql(u8, it.peek()?, "b"));
+    @expect(eql(u8, it.next()?, "b"));
+    @expect(eql(u8, it.next()?, "c>"));
+    @expect(eql(u8, it.next()?, "d><"));
+    @expect(it.next() == .none);
+    @expect(it.peek() == .none);
+}
+
+test TokenIterator "reset" {
+    {
+        let mut it = tokenize(u8, .any, "   abc def   ghi  ", " ");
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+
+        it.reset();
+
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+        @expect(it.next() == .none);
+    }
+    {
+        let mut it = tokenize(u8, .sequence, "<><>abc<>def<><>ghi<>", "<>");
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+
+        it.reset();
+
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+        @expect(it.next() == .none);
+    }
+    {
+        let mut it = tokenize(u8, .scalar, "   abc def   ghi  ", ' ');
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+
+        it.reset();
+
+        @expect(eql(u8, it.next()?, "abc"));
+        @expect(eql(u8, it.next()?, "def"));
+        @expect(eql(u8, it.next()?, "ghi"));
+        @expect(it.next() == .none);
+    }
 }
