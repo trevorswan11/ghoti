@@ -931,6 +931,7 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     }
 
     if (!value) { return stdx::err{value.error()}; }
+    note_break_origin(decl, value_body);
 
     // `auto` takes its type from the value, which `undefined` doesn't have
     if (infers && type_of(*value).get_kind() == sema::type_kind::UNDEFINED) {

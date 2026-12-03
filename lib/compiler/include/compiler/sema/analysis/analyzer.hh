@@ -235,6 +235,8 @@ class analyzer {
         kind                  what;
         stdx::option<inst_id> target;
         stdx::option<operand> value;
+        // The `break` taking it
+        stdx::option<inst_id> from{};
     };
 
     // A `for` range's bounds once resolved
@@ -1364,6 +1366,20 @@ class analyzer {
         ++runtime_depth_;
         return gsl::finally([this] { --runtime_depth_; });
     }
+    // Notes the early `break` that gave a used global its value on type errors until the guard ends
+    [[nodiscard]] auto break_origin_scope(ref object, const source& src) {
+        auto previous{comp_.swap_origin_hint(break_origin_at(object, src))};
+        return gsl::finally([this, previous] { DISCARD(comp_.swap_origin_hint(previous)); });
+    }
+    [[nodiscard]] auto break_origin_at(ref object, const source& src)
+        -> stdx::option<compilation::origin_hint>;
+    // Keeps errors about an index, not the indexed value, from taking the origin note
+    [[nodiscard]] auto without_origin_hint() {
+        auto previous{comp_.swap_origin_hint(stdx::none)};
+        return gsl::finally([this, previous] { DISCARD(comp_.swap_origin_hint(previous)); });
+    }
+    // Records the early `break` a declaration's labeled block took for its value
+    auto note_break_origin(decl_id decl, gsl::span<const inst_id> value_body) -> void;
     // Reports a runtime need that reached a comptime boundary in a runtime function
     [[nodiscard]] auto at_comptime_boundary(result<operand> value, const source& src)
         -> result<operand>;
@@ -2087,6 +2103,8 @@ class analyzer {
     u32                untaken_{0};
     u32                alloc_base_;
     stdx::option<jump> jump_;
+    // Per comptime block left by a `break` before its last statement, that `break`
+    ankerl::unordered_dense::map<inst_id, inst_id> early_breaks_;
 };
 
 } // namespace ghoti::sema::analysis

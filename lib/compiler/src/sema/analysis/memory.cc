@@ -826,6 +826,7 @@ auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const
     if (index_type.is_poison()) { return stdx::err{stop::POISON}; }
     if (!sema::is_integer(index_type.get_kind()) &&
         index_type.get_kind() != sema::type_kind::COMPTIME_INT) {
+        const auto quiet{without_origin_hint()};
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,

@@ -410,7 +410,10 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     auto       rec{record(inst)};
     const auto object_ref{*rec.ref_field()};
     const auto name{rec.str_field()};
-    const auto value{TRY(field_value(object_ref, name, src_of(inst)))};
+    const auto value{TRY([&] {
+        const auto origin{break_origin_scope(object_ref, src_of(inst))};
+        return field_value(object_ref, name, src_of(inst));
+    }())};
 
     // A module's `@[testing]` function may only be named to be called
     const auto object{TRY(resolve(object_ref, src_of(inst)))};
@@ -564,6 +567,7 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
     const auto  name{rec.str_field()};
     const bool  assigned{(rec.u32_field() & flags::ASSIGNED) != 0};
     const auto  object{TRY(resolve(object_ref, src))};
+    const auto  origin{break_origin_scope(object_ref, src)};
     // `T.member` and `module.member` name the member's own storage
     const auto index{comptime_value(object)};
     const auto m{object.as_opt<module_ref>()};
@@ -680,6 +684,7 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::index_operand(ref index_ref, const source& src) -> result<gir::value> {
+    const auto quiet{without_origin_hint()};
     const auto index{TRY(resolve_value(index_ref, src))};
     auto&      type{type_of(index)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
@@ -831,6 +836,7 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
     const auto  object{TRY(resolve(d.bin.lhs, src))};
+    const auto  origin{break_origin_scope(d.bin.lhs, src)};
     if (const auto pack{object.as_opt<pack_ref>()}) { return pack_elem(*pack, d.bin.rhs, src); }
     if (const auto element{TRY(memory_element(object, d.bin.rhs, src))}) {
         return load_comptime(*element);
@@ -886,6 +892,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     const auto  index_ref{*rec.ref_field()};
     const bool  mutated{(rec.u32_field() & flags::MUTATED) != 0};
     const auto  object{TRY(resolve(object_ref, src))};
+    const auto  origin{break_origin_scope(object_ref, src)};
 
     // A pack's element is the value it holds, a slice reached in its slot
     if (const auto pack{object.as_opt<pack_ref>()}) {
@@ -1684,6 +1691,7 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
                                         comp_.ctx().type_display_name(pool.type_at(object))));
     }
     if (pool.is_type(at)) {
+        const auto quiet{without_origin_hint()};
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,

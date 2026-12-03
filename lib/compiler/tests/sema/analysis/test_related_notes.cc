@@ -66,6 +66,80 @@ pub const main = fn(): i32 { return S.get(); };)",
                1);
 }
 
+TEST_CASE("A global's type error points at the early `break` that gave it its value") {
+    SECTION("Indexed after a `break` out of nested loops") {
+        check_note(R"(const map = blk: {
+    let mut m: [4]u8 = @splat(0);
+    for (0..2) |i| {
+        for (0..2) |j| {
+            if (i == j) break :blk i;
+            m[i] = 1;
+        }
+    }
+    break :blk m;
+};
+pub const main = fn(): u8 { return map[0]; };)",
+                   sema::error::TYPE_MISMATCH,
+                   "'map' took its value and type from this `break :blk`",
+                   4);
+    }
+
+    SECTION("A field read after a `break` out of an inner block") {
+        check_note(R"(const v = blk: {
+    inner: {
+        if (true) break :blk 5u32;
+        break :inner;
+    }
+    break :blk [2]u8{ 1, 2 };
+};
+pub const main = fn(): u8 { return @intCast(v.len); };)",
+                   sema::error::TYPE_MISMATCH,
+                   "'v' took its value and type from this `break :blk`",
+                   2);
+    }
+
+    SECTION("Not when the block's last `break` gave it") {
+        const auto found{helpers::analysis_diagnostics(R"(
+            const v = blk: {
+                if (false) break :blk [2]u8{ 1, 2 };
+                break :blk 5u32;
+            };
+            pub const main = fn(): u8 { return v[0]; };
+        )")};
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors[0].get_error() == sema::error::TYPE_MISMATCH);
+        CHECK(found.errors[0].get_notes().empty());
+    }
+
+    SECTION("Not on an error in a member the access analyzes") {
+        const auto found{helpers::analysis_diagnostics(R"(
+            const A = struct { pub const value: u8 = true; };
+            const B = struct { pub const value: u8 = 2; };
+            const T = blk: {
+                if (true) break :blk A;
+                break :blk B;
+            };
+            pub const main = fn(): u8 { return T.value; };
+        )")};
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors[0].get_error() == sema::error::TYPE_MISMATCH);
+        CHECK(found.errors[0].get_notes().empty());
+    }
+
+    SECTION("Not on an index of the wrong type") {
+        const auto found{helpers::analysis_diagnostics(R"(
+            const v = blk: {
+                if (true) break :blk [2]u8{ 1, 2 };
+                break :blk [2]u8{ 3, 4 };
+            };
+            pub const main = fn(): u8 { return v[true]; };
+        )")};
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors[0].get_error() == sema::error::TYPE_MISMATCH);
+        CHECK(found.errors[0].get_notes().empty());
+    }
+}
+
 namespace {
 
 // The errors of one kind a source reports

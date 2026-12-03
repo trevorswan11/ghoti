@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
-#include <ranges>
-#include <tuple>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,12 +15,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/expression.hh"
+#include "ankerl/unordered_dense.h"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
-#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -526,7 +526,7 @@ auto analyzer::analyze_break(inst_id inst) -> result<operand> {
     const auto  value{TRY(resolve_value(d.bin.rhs, src))};
     TRY(unrolled_jump(d.bin.lhs, true, src));
     if (is_comptime() || unrolls(d.bin.lhs)) {
-        jump_.emplace(jump::kind::BREAK, *as_inst(d.bin.lhs), value);
+        jump_.emplace(jump::kind::BREAK, *as_inst(d.bin.lhs), value, inst);
         return void_value();
     }
 
@@ -890,9 +890,42 @@ auto analyzer::run_block(inst_id inst, gsl::span<const inst_id> body) -> result<
     const auto out{TRY(analyze_body(body))};
     if (!jump_) { return out.yielded.value_or(void_value()); }
     if (jump_->what != jump::kind::BREAK || jump_->target != inst) { return void_value(); }
+
+    // The `break`s after this one were never analyzed, so it alone gave the block its type
+    if (jump_->from && *jump_->from != body.back()) {
+        early_breaks_.insert_or_assign(inst, *jump_->from);
+    }
     auto value{std::move(*jump_->value)};
     jump_.reset();
     return value;
+}
+
+auto analyzer::note_break_origin(decl_id decl, gsl::span<const inst_id> value_body) -> void {
+    if (value_body.empty() || mod().tag_of(value_body.back()) != tag::yield) { return; }
+    const auto block{as_inst(mod().data_of(value_body.back()).un.operand)};
+    if (!block) { return; }
+
+    const auto found{early_breaks_.find(*block)};
+    if (found == early_breaks_.end()) { return; }
+    auto rec{record(*block)};
+    comp_.note_break_origin(
+        u_,
+        decl,
+        comp_.located_note(u_,
+                           src_of(found->second),
+                           fmt::format("'{}' took its value and type from this `break :{}`",
+                                       mod().string(mod().decl_at(decl).name),
+                                       rec.str_field())));
+}
+
+auto analyzer::break_origin_at(ref object, const source& src)
+    -> stdx::option<compilation::origin_hint> {
+    const auto inst{as_inst(object)};
+    if (!inst || mod().tag_of(*inst) != tag::decl_val) { return stdx::none; }
+    auto note{comp_.break_origin(u_, decl_id{mod().data_of(*inst).un.aux})};
+    if (!note) { return stdx::none; }
+    return compilation::origin_hint{
+        .note = std::move(*note), .origin = u_.source.get(), .span = comp_.span_of(u_, src)};
 }
 
 auto analyzer::run_loop(inst_id inst) -> result<operand> {

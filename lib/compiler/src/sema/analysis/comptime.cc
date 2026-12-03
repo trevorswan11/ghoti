@@ -204,6 +204,24 @@ auto compilation::note_runtime_let(const unit& u, std::string_view name, const s
         located_span{u.source->path, span_of(u, init)});
 }
 
+namespace {
+
+auto origin_key(const unit& u, decl_id decl) -> u64 {
+    return (static_cast<u64>(u.index) << 32U) | static_cast<u32>(decl);
+}
+
+} // namespace
+
+auto compilation::note_break_origin(const unit& u, decl_id decl, diagnostic_note note) -> void {
+    break_origins_.insert_or_assign(origin_key(u, decl), std::move(note));
+}
+
+auto compilation::break_origin(const unit& u, decl_id decl) const -> stdx::option<diagnostic_note> {
+    const auto found{break_origins_.find(origin_key(u, decl))};
+    if (found == break_origins_.end()) { return stdx::none; }
+    return found->second;
+}
+
 auto compilation::report_runtime_need(const unit&                 u,
                                       const stdx::option<source>& at,
                                       sema::error                 code,
