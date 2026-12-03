@@ -899,6 +899,14 @@ TEST_CASE("formatter round trip: aggregates") {
 };)");
 }
 
+TEST_CASE("formatter prints an interface's requirements") {
+    CHECK(format_source("const C = interface:A+B{pub const c=fn(&self):i32;};") ==
+          "const C = interface : A + B { pub const c = fn(&self): i32; };\n");
+    CHECK(format_source("const E = interface : std.cmp.Eq {};") ==
+          "const E = interface : std.cmp.Eq {};\n");
+    round_trips("const C = interface : A + B { pub const c = fn(&self): i32; };");
+}
+
 TEST_CASE("formatter keeps small interfaces inline and breaks ones with bodies") {
     CHECK(format_source("const M = interface {};") == "const M = interface {};\n");
     CHECK(format_source("const W = interface { pub const write = fn(&mut self, b: []u8): R; };") ==

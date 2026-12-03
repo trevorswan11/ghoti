@@ -102,6 +102,7 @@ constexpr std::array ARM_ITEMS{field{REFS, "patterns"},
                                field{BODY, "body"}};
 constexpr std::array PAT_INIT_ITEMS{field{STR, "name"}, field{REF, "pattern"}};
 constexpr std::array IMPL_BOUND_ITEMS{field{U32, "param"}, field{REFS, "interfaces"}};
+constexpr std::array REQUIREMENT_ITEMS{field{BODY, "interface"}};
 
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
@@ -138,7 +139,8 @@ constexpr std::array INTERFACE_DECL{field{LIST, "captures", CAPTURE_ITEMS},
                                     field{BODY, "header"},
                                     field{LIST, "assoc_types", ASSOC_ITEMS},
                                     field{LIST, "assoc_consts", ASSOC_ITEMS},
-                                    field{LIST, "methods", METHOD_ITEMS}};
+                                    field{LIST, "methods", METHOD_ITEMS},
+                                    field{LIST, "requirements", REQUIREMENT_ITEMS}};
 constexpr std::array FIELD_ACCESS{field{REF, "object"}, field{STR, "name"}};
 constexpr std::array FIELD_PTR{
     field{REF, "object"}, field{STR, "name"}, field{U32, "flags", {}, PTR_FLAGS}};

@@ -1088,8 +1088,19 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
         ++i;
     }
 
-    return doc_manager_.concat(
-        {doc_manager_.text("interface "), aggregate_body(std::move(entries), 0, commented)});
+    std::vector<syntax::doc_id> head{doc_manager_.text("interface ")};
+    if (!node.requirements.empty()) {
+        std::vector<syntax::doc_id> required;
+        required.reserve(node.requirements.size());
+        for (const auto requirement : node.requirements) {
+            required.emplace_back(format(requirement));
+        }
+        head.emplace_back(doc_manager_.text(": "));
+        head.emplace_back(doc_manager_.join(std::move(required), doc_manager_.text(" + ")));
+        head.emplace_back(doc_manager_.text(" "));
+    }
+    head.emplace_back(aggregate_body(std::move(entries), 0, commented));
+    return doc_manager_.concat(std::move(head));
 }
 
 auto formatter::aggregate_body(std::vector<syntax::doc_id> entries,

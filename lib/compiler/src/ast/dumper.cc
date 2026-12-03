@@ -890,6 +890,15 @@ auto dumper::visit(stdx::option<node_id>, const interface_expr& node) -> void {
     const auto has_assoc_consts{!node.assoc_consts.empty()};
     const auto has_methods{!node.methods.empty()};
 
+    if (!node.requirements.empty()) {
+        const indent::guard g{indent_, !has_assoc_types && !has_assoc_consts && !has_methods};
+        fmt::println(out_, "{}Requires:", indent_.current_branch());
+        dump_container(node.requirements, [this](const explicit_type_id& required) -> void {
+            fmt::print(out_, "{}Interface: ", indent_.current_branch());
+            dump(required);
+        });
+    }
+
     if (has_assoc_types) {
         const indent::guard g{indent_, !has_assoc_consts && !has_methods};
         fmt::println(out_, "{}AssociatedTypes:", indent_.current_branch());

@@ -641,6 +641,8 @@ struct interface_expr {
     std::vector<assoc_type>  assoc_types;
     std::vector<assoc_const> assoc_consts;
     std::vector<method>      methods;
+    // `interface : A + B { ... }`: the interfaces an implementer must implement too
+    std::vector<explicit_type_id> requirements{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;

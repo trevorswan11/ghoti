@@ -12,6 +12,26 @@ namespace ghoti::tests {
 
 using helpers::mock_file;
 
+TEST_CASE("a default method calls a method its interface requires") {
+    CHECK(helpers::compile_and_run(R"(
+        const Named = interface { pub const name = fn(&self): i32; };
+        const Greeter = interface : Named {
+            pub const greet = fn(&self): i32 { return self.name() + 1; };
+        };
+        const P = struct { id: i32 };
+        impl Named for P { pub const name = fn(&self): i32 { return self.id; }; }
+        impl Greeter for P {}
+
+        // A bound on `Greeter` reaches `Named`'s methods too
+        const twice = fn(x: impl Greeter): i32 { return x.name() + x.greet(); };
+
+        pub const main = fn(): i32 {
+            const p = P{ .id = 20 };
+            return twice(p) + 1;
+        };
+    )") == 42);
+}
+
 TEST_CASE("an inherent impl method runs on an instance") {
     CHECK(helpers::compile_and_run(R"(
         const Point = struct { x: i32, y: i32 };

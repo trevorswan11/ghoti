@@ -63,6 +63,26 @@ auto associated_items(const module_t& m, inst_id iface, bool types)
 
 namespace {
 
+// The type bodies of `interface : A + B`, which follow the interface's methods
+[[nodiscard]] auto requirement_bodies(const module_t& m, inst_id iface)
+    -> std::vector<gsl::span<const inst_id>> {
+    record_reader rec{m, m.data_of(iface).pl.extra};
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
+    rec.skip_body();
+    for (u32 list{0}; list < 2; ++list) {
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+            rec.skip_str().skip_body().skip_body();
+        }
+    }
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        rec.skip_str().skip_u32().skip_body().skip_body();
+    }
+
+    std::vector<gsl::span<const inst_id>> bodies;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { bodies.emplace_back(rec.body_field()); }
+    return bodies;
+}
+
 [[nodiscard]] auto is_bodyless(const module_t& m, inst_id func) -> bool {
     record_reader rec{m, m.data_of(func).pl.extra};
     rec.skip_body().skip_body().skip_body().skip_u32();
@@ -218,6 +238,31 @@ auto compilation::check_impls(sema::type&                                    tar
 
 auto compilation::check_interface(nominal& iface) -> void {
     const auto& m{*iface.owner->uir};
+
+    // An interface reaching itself through its requirements could never be implemented
+    std::vector<gsl::not_null<nominal*>> pending;
+    std::vector<gsl::not_null<nominal*>> seen;
+    for (const auto& required : interface_requirements(iface)) {
+        if (const auto n{nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
+    }
+    while (!pending.empty()) {
+        auto& next{*pending.back()};
+        pending.pop_back();
+        if (&next == &iface) {
+            DISCARD(report(*iface.owner,
+                           m.src_of(iface.inst),
+                           sema::error::CYCLIC_DEPENDENCY,
+                           fmt::format("`{}` requires itself through its requirements",
+                                       ctx_.type_display_name(*iface.type))));
+            break;
+        }
+        if (std::ranges::contains(seen, gsl::not_null{&next})) { continue; }
+        seen.emplace_back(&next);
+        for (const auto& required : interface_requirements(next)) {
+            if (const auto n{nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
+        }
+    }
+
     for (const auto& method : interface_methods(iface)) {
         analyzer sig{*this, *iface.owner};
         sig.enter(iface);
@@ -270,6 +315,63 @@ auto compilation::check_interface(nominal& iface) -> void {
     }
 }
 
+auto compilation::interface_requirements(nominal& iface) -> gsl::span<const interface_requirement> {
+    if (const auto known{requirements_.find(&iface)}; known != requirements_.end()) {
+        return known->second;
+    }
+
+    // Recorded before evaluating, so a requirement naming this interface back finds an answer
+    requirements_.emplace(&iface, std::vector<interface_requirement>{});
+    const auto&                        m{*iface.owner->uir};
+    std::vector<interface_requirement> types;
+    for (const auto body : requirement_bodies(m, iface.inst)) {
+        if (body.empty()) { continue; }
+        const auto& at{m.src_of(body.back())};
+        analyzer    a{*this, *iface.owner};
+        a.enter(iface);
+        const auto type{a.eval_type(body, at)};
+        if (!type) { continue; }
+        if ((*type)->get_kind() != sema::type_kind::INTERFACE) {
+            DISCARD(report(*iface.owner,
+                           at,
+                           sema::error::TYPE_MISMATCH,
+                           fmt::format("`{}` is not an interface; an interface can only require "
+                                       "interfaces",
+                                       ctx_.type_display_name(**type))));
+            continue;
+        }
+        types.emplace_back<interface_requirement>({.type = *type, .at = at});
+    }
+
+    // Evaluating may have added other interfaces, so the entry is found again
+    auto& stored{requirements_[&iface]};
+    stored = std::move(types);
+    return stored;
+}
+
+auto compilation::implements(sema::type& target, sema::type& iface) -> result<bool> {
+    // Each interface is asked once, so a cycle of requirements ends
+    std::vector<gsl::not_null<sema::type*>> pending{&iface};
+    std::vector<gsl::not_null<sema::type*>> seen;
+    const auto                              impls{TRY(impls_of(target))};
+    while (!pending.empty()) {
+        auto& wanted{*pending.back()};
+        pending.pop_back();
+        if (std::ranges::contains(seen, gsl::not_null{&wanted})) { continue; }
+        seen.emplace_back(&wanted);
+
+        const bool direct{std::ranges::any_of(
+            impls, [&](const auto applied) { return applied->interface == wanted; })};
+        if (!direct) { return false; }
+        if (const auto n{nominal_of(wanted)}) {
+            for (const auto& required : interface_requirements(*n)) {
+                pending.emplace_back(required.type);
+            }
+        }
+    }
+    return true;
+}
+
 auto compilation::check_conformance(impl_instance& applied) -> void {
     if (!applied.interface) { return; }
     const auto iface{nominal_of(*applied.interface)};
@@ -289,6 +391,31 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         }
         return stdx::none;
     }};
+
+    // A requirement's own requirements are reported at the impl that has them
+    if (const auto impls{impls_of(*applied.target)}) {
+        for (const auto& required : interface_requirements(*iface)) {
+            if (std::ranges::any_of(
+                    *impls, [&](const auto other) { return other->interface == *required.type; })) {
+                continue;
+            }
+            const auto required_name{ctx_.type_display_name(*required.type)};
+            DISCARD(report(
+                u,
+                site,
+                sema::error::MISSING_REQUIRED_IMPL,
+                fmt::format("`{}` implements `{}`, which requires `{}`; add `impl {} for "
+                            "{}`",
+                            target_name,
+                            iface_name,
+                            required_name,
+                            required_name,
+                            target_name),
+                located_note(*iface->owner,
+                             required.at,
+                             fmt::format("`{}` requires `{}` here", iface_name, required_name))));
+        }
+    }
 
     const auto methods{interface_methods(*iface)};
     for (const auto& method : methods) {

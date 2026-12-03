@@ -1236,12 +1236,8 @@ auto analyzer::check_bound(analyzer&         sig,
                                 "an `impl` parameter bound must name an interface");
         }
 
-        auto&      iface{pool.type_at(*index)};
-        const auto impls{TRY(comp_.impls_of(leaf))};
-        if (std::ranges::any_of(impls,
-                                [&](const auto applied) { return applied->interface == iface; })) {
-            continue;
-        }
+        auto& iface{pool.type_at(*index)};
+        if (TRY(comp_.implements(leaf, iface))) { continue; }
 
         record_reader p{m, m.data_of(param).pl.extra};
         const auto    name{p.str_field()};
