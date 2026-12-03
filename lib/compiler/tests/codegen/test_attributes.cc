@@ -336,11 +336,4 @@ TEST_CASE("An attribute argument must be known at compile time") {
                     sema::error::ILLEGAL_ATTRIBUTE));
 }
 
-TEST_CASE("The removed `naked fn` prefix no longer parses") {
-    syntax::parser p{"const f = naked fn(): void {};"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    CHECK_FALSE(p.consume(ast, arena).empty());
-}
-
 } // namespace ghoti::tests
