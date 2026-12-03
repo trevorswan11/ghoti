@@ -66,6 +66,8 @@
 (import_statement alias: (identifier) @type)
 (errdefer_statement capture: (identifier) @variable.parameter)
 (capture (identifier) @variable.parameter)
+(closure_capture name: (identifier) @variable)
+(closure_capture mode: _ @keyword)
 
 ; Types used in position
 (decl_statement type: (identifier) @type)
@@ -79,6 +81,8 @@
 (impl_parameter type: (identifier) @type)
 (dyn_type interface: (identifier) @type)
 (dyn_type interface: (dot_expression member: (identifier) @type))
+(interface_requirements (identifier) @type)
+(interface_requirements (dot_expression member: (identifier) @type))
 (dyn_function_type name: (identifier) @type.builtin)
 (dyn_function_type return_type: (identifier) @type)
 (impl_function_type name: (identifier) @type.builtin)
