@@ -301,7 +301,8 @@ auto analyzer::comptime_range_copy(const operand&   dest,
             elements.emplace_back(load_comptime(element));
         }
     } else {
-        auto& array{comp_.ctx().get_array(sema::types::mut::CONSTANT, false, into.len, *into.elem)};
+        auto&      array{comp_.ctx().get_array(
+            sema::types::mut::CONSTANT, false, static_cast<usize>(into.len), *into.elem)};
         const auto source_value{
             is_untyped_literal(from)
                 ? TRY(coerce_to(from, array, src, {.what = use_site::kind::STORE}))
@@ -343,7 +344,7 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     for (u64 i{0}; i < into.len; ++i) {
         auto element{into.array};
         element.path.emplace_back(comptime_step{static_cast<u32>(into.offset + i), into.elem});
-        TRY(store_comptime(element, elements[i], src));
+        TRY(store_comptime(element, elements[static_cast<usize>(i)], src));
     }
 
     return {};

@@ -76,9 +76,8 @@ TEST_CASE("A later parameter and the return type depend on an earlier parameter'
 }
 
 TEST_CASE("A return type that reads a runtime parameter's element or field keeps the call") {
-    const auto spelled{GENERATE(std::string_view{"@TypeOf(mem[0])"},
-                                std::string_view{"@TypeOf(mem.ptr[0])"},
-                                std::string_view{"@TypeOf(*mem.ptr)"})};
+    const auto spelled{GENERATE(
+        as<std::string_view>{}, "@TypeOf(mem[0])", "@TypeOf(mem.ptr[0])", "@TypeOf(*mem.ptr)")};
     CHECK(helpers::compile_and_run(fmt::format(R"(
         let mut calls: i32 = 0;
         const first = fn(mem: []auto): {0} {{

@@ -4,7 +4,7 @@
 
 namespace ghoti::tests {
 
-TEST_CASE("Context-inferred 1-argument casts runtime execution", "[context_inferred_casts]") {
+TEST_CASE("Context-inferred 1-argument casts runtime execution") {
     SECTION("1-arg @intCast in 5 contexts") {
         CHECK(helpers::compile_and_run(R"(
             const Point = struct {

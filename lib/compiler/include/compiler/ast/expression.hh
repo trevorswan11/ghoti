@@ -77,8 +77,6 @@ struct asm_expr {
     struct operand {
         string_handle             constraint;
         stdx::option<expr_handle> value;
-
-        [[nodiscard]] auto is_result_slot() const noexcept -> bool { return !value.has_value(); }
     };
 
     // Bare identifiers accepted inside the `options: ( ... )` clause.
@@ -242,10 +240,6 @@ struct function_expr {
         [[nodiscard]] constexpr auto spells_type() const noexcept -> bool {
             return explicit_type &&
                    explicit_type->get_token_type() == syntax::token_type_t::TYPE_TYPE;
-        }
-
-        [[nodiscard]] constexpr auto takes_mut_ref() const noexcept -> bool {
-            return explicit_type && explicit_type->get_modifier().is_mutable_ref();
         }
     };
 

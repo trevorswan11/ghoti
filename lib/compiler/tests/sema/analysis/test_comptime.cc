@@ -519,7 +519,6 @@ TEST_CASE("unlabeled comptime block in statement position executes at compile ti
 }
 
 TEST_CASE("Const eval rejects reached unreachable code") {
-    // Safety is off since a runtime `unreachable` with safety checks arrives in phase 8
     const auto run{
         rejected("const bad = fn(): i32 { unreachable; };\nconst call_bad = bad();", UNSAFE)};
     CHECK(run.codes() == std::vector{error::UNREACHABLE_CODE_REACHED});

@@ -251,12 +251,6 @@ struct binding_args {
 
 } // namespace
 
-auto decl_stmt::evaluates_at_compile_time() const noexcept -> bool {
-    if (!has_modifier(decl_modifiers::COMPTIME)) { return false; }
-    return !value ||
-           !value->any<function_expr, struct_expr, union_expr, enum_expr, interface_expr>();
-}
-
 auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();
     const auto                   span_start{parser.get_current_token()};

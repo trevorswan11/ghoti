@@ -2,6 +2,8 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <stdx/types.hh>
@@ -517,13 +519,10 @@ TEST_CASE("A parameterized impl only expands for its own module's type construct
         const h = fn(r: R): R {{ let v = r?; return R{{ .ok = v * 2 }}; }};
     )"};
 
+    const auto  count{GENERATE(range(usize{0}, usize{24}))};
     std::string padding;
-    for (usize i{0}; i < 24; ++i) {
-        DYNAMIC_SECTION("padding " << i) {
-            helpers::expect_accepted(fmt::format(fmt::runtime(source), padding));
-        }
-        padding += fmt::format("const pad{} = {};\n", i, i);
-    }
+    for (usize i{0}; i < count; ++i) { padding += fmt::format("const pad{} = {};\n", i, i); }
+    helpers::expect_accepted(fmt::format(fmt::runtime(source), padding));
 }
 
 } // namespace ghoti::tests

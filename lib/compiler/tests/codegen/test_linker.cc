@@ -1,14 +1,14 @@
-#include <array>
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/TargetParser/Triple.h>
-#include <magic_enum/magic_enum.hpp>
 #include <stdx/enum.hh>
 #include <stdx/harness/hooks.hh>
 #include <stdx/memory.hh>
@@ -40,37 +40,31 @@ TEST_CASE("In-process LLD execution for main entry point across targets and opti
         };
     )";
 
-    constexpr std::array target_triples{
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "x86_64-w64-windows-gnu",
-        "x86_64-pc-windows-msvc",
-        "x86_64-apple-darwin",
-        "arm64-apple-darwin",
-        "wasm32-unknown-unknown",
+    const auto triple_str{GENERATE(as<std::string_view>{},
+                                   "x86_64-unknown-linux-gnu",
+                                   "aarch64-unknown-linux-gnu",
+                                   "x86_64-w64-windows-gnu",
+                                   "x86_64-pc-windows-msvc",
+                                   "x86_64-apple-darwin",
+                                   "arm64-apple-darwin",
+                                   "wasm32-unknown-unknown")};
+    const auto level{GENERATE(from_range(stdx::enum_range<codegen::opt_level>()))};
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input)};
+
+    tempfile                out_file{"test_e2e_exe"};
+    codegen::target_options target_opts{
+        .triple_str = std::string{triple_str},
+        .level      = level,
+    };
+    codegen::optimizer_options opt_opts{
+        .level = level,
     };
 
-    for (const auto triple_str : target_triples) {
-        for (const auto level : stdx::enum_range<codegen::opt_level>()) {
-            DYNAMIC_SECTION("Target: " << triple_str << " Opt: " << magic_enum::enum_name(level)) {
-                llvm::LLVMContext context;
-                auto              ctx{helpers::checked_program(input)};
-
-                tempfile                out_file{"test_e2e_exe"};
-                codegen::target_options target_opts{
-                    .triple_str = triple_str,
-                    .level      = level,
-                };
-                codegen::optimizer_options opt_opts{
-                    .level = level,
-                };
-
-                CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts, opt_opts));
-                CHECK(path_utils::exists(out_file));
-                CHECK(std::filesystem::file_size(out_file) > 0);
-            }
-        }
-    }
+    CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts, opt_opts));
+    CHECK(path_utils::exists(out_file));
+    CHECK(std::filesystem::file_size(out_file) > 0);
 }
 
 TEST_CASE("extern targets are forwarded to the real linker invocation") {
@@ -85,30 +79,25 @@ TEST_CASE("extern targets are forwarded to the real linker invocation") {
         };
     )";
 
-    constexpr std::array target_triples{
-        "x86_64-unknown-linux-gnu",
-        "x86_64-w64-windows-gnu",
-        "x86_64-pc-windows-msvc",
-    };
+    const auto triple_str{GENERATE(as<std::string_view>{},
+                                   "x86_64-unknown-linux-gnu",
+                                   "x86_64-w64-windows-gnu",
+                                   "x86_64-pc-windows-msvc")};
 
-    for (const auto triple_str : target_triples) {
-        DYNAMIC_SECTION("Target: " << triple_str) {
-            llvm::LLVMContext context;
-            auto              ctx{helpers::checked_program(input)};
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input)};
 
-            tempfile                out_file{"test_extern_lib_link"};
-            codegen::target_options target_opts{.triple_str = triple_str};
+    tempfile                out_file{"test_extern_lib_link"};
+    codegen::target_options target_opts{.triple_str = std::string{triple_str}};
 
-            // Windows writes the missing import library itself; elsewhere the linker names it
-            const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
-            if (codegen::resolve_target_triple(triple_str).isOSWindows()) {
-                CHECK(result);
-            } else {
-                const auto& diag{UNWRAP_ERR(result)};
-                REQUIRE(diag.get_message());
-                CHECK(diag.get_message()->contains("ghoti_test_missing_lib_9f3a"));
-            }
-        }
+    // Windows writes the missing import library itself; elsewhere the linker names it
+    const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
+    if (codegen::resolve_target_triple(triple_str).isOSWindows()) {
+        CHECK(result);
+    } else {
+        const auto& diag{UNWRAP_ERR(result)};
+        REQUIRE(diag.get_message());
+        CHECK(diag.get_message()->contains("ghoti_test_missing_lib_9f3a"));
     }
 }
 
@@ -124,23 +113,17 @@ TEST_CASE("macOS targets link against libSystem from any host") {
         };
     )";
 
-    constexpr std::array target_triples{
-        "x86_64-apple-macos",
-        "arm64-apple-macos",
-    };
+    const auto triple_str{
+        GENERATE(as<std::string_view>{}, "x86_64-apple-macos", "arm64-apple-macos")};
 
-    for (const auto triple_str : target_triples) {
-        DYNAMIC_SECTION("Target: " << triple_str) {
-            llvm::LLVMContext context;
-            auto              ctx{helpers::checked_program(input)};
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input)};
 
-            tempfile                out_file{"test_macos_libsystem_link"};
-            codegen::target_options target_opts{.triple_str = triple_str};
+    tempfile                out_file{"test_macos_libsystem_link"};
+    codegen::target_options target_opts{.triple_str = std::string{triple_str}};
 
-            CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts));
-            CHECK(std::filesystem::file_size(out_file) > 0);
-        }
-    }
+    CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts));
+    CHECK(std::filesystem::file_size(out_file) > 0);
 }
 
 TEST_CASE("a builtins archive fills symbols that nothing else defines") {
@@ -256,24 +239,22 @@ TEST_CASE("A Windows import library that can't be found is written from what the
     )";
 
     // 32-bit x86 links against the stdcall-decorated `_GetTickCount@0`
-    for (const std::string_view triple : {"x86_64-pc-windows-msvc",
-                                          "x86_64-w64-windows-gnu",
-                                          "i686-pc-windows-msvc",
-                                          "i686-w64-windows-gnu"}) {
-        DYNAMIC_SECTION("Target: " << triple) {
-            llvm::LLVMContext context;
-            auto              ctx{helpers::checked_program(input, {}, stdx::none, false)};
-            const tempfile    exe{
-                std::in_place,
-                fmt::format("{}.exe", tempfile::make_temp_path("test_written_implib").string())};
-            const codegen::target_options target_opts{.triple_str = std::string{triple}};
-            REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts));
+    const auto triple{GENERATE(as<std::string_view>{},
+                               "x86_64-pc-windows-msvc",
+                               "x86_64-w64-windows-gnu",
+                               "i686-pc-windows-msvc",
+                               "i686-w64-windows-gnu")};
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input, {}, stdx::none, false)};
+    const tempfile    exe{
+        std::in_place,
+        fmt::format("{}.exe", tempfile::make_temp_path("test_written_implib").string())};
+    const codegen::target_options target_opts{.triple_str = std::string{triple}};
+    REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts));
 #if GHOTI_WINDOWS
-            CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) ==
-                  7);
+    CHECK(helpers::portable_exit_code(UNWRAP(spawn_child(mock_argv{exe.path.string()}))) == 7);
 #endif
-        }
-    }
 }
 
 } // namespace ghoti::tests

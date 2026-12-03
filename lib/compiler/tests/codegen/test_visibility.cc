@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <llvm/IR/LLVMContext.h>
@@ -100,41 +101,41 @@ pub const f = fn(): void {
 }
 
 TEST_CASE("Protected visibility is rejected outside ELF") {
-    for (const std::string_view triple : {"x86_64-w64-windows-gnu",
-                                          "x86_64-pc-windows-msvc",
-                                          "arm64-apple-macos",
-                                          "wasm32-unknown-unknown"}) {
-        const std::vector<sema::diagnostic> expected{
-            sema::diagnostic{fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
-                                         "protected symbols",
-                                         codegen::resolve_target_triple(triple).str()),
-                             sema::error::ILLEGAL_ATTRIBUTE,
-                             std::pair{0UZ, 13UZ}}};
-        helpers::expect_diagnostics_in(
-            "@[visibility(.protected)] pub let mut g: i32 = 0;", {}, expected, triple);
-    }
+    const auto                          triple{GENERATE(as<std::string_view>{},
+                                                        "x86_64-w64-windows-gnu",
+                                                        "x86_64-pc-windows-msvc",
+                                                        "arm64-apple-macos",
+                                                        "wasm32-unknown-unknown")};
+    const std::vector<sema::diagnostic> expected{
+        sema::diagnostic{fmt::format("Visibility '.protected' needs an ELF target; '{}' has no "
+                                     "protected symbols",
+                                     codegen::resolve_target_triple(triple).str()),
+                         sema::error::ILLEGAL_ATTRIBUTE,
+                         std::pair{0UZ, 13UZ}}};
+    helpers::expect_diagnostics_in(
+        "@[visibility(.protected)] pub let mut g: i32 = 0;", {}, expected, triple);
 }
 
 TEST_CASE("A hidden symbol stays out of a shared library's exports") {
-    for (const std::string_view triple : {"x86_64-unknown-linux-gnu",
-                                          "aarch64-unknown-linux-gnu",
-                                          "x86_64-w64-windows-gnu",
-                                          "x86_64-pc-windows-msvc",
-                                          "arm64-apple-macos"}) {
-        const codegen::target_options target_opts{.triple_str = std::string{triple}};
-        auto                          ctx{helpers::checked_program(visible_library, {}, triple)};
-        llvm::LLVMContext             context;
-        const tempfile                library{"visibility_library"};
-        const auto emitted{helpers::emit_dynamic_lib(*ctx, context, library.path, target_opts)};
-        if (!emitted) { fmt::println(std::cerr, "{}", emitted.error()); }
-        REQUIRE(emitted);
+    const auto                    triple{GENERATE(as<std::string_view>{},
+                                                  "x86_64-unknown-linux-gnu",
+                                                  "aarch64-unknown-linux-gnu",
+                                                  "x86_64-w64-windows-gnu",
+                                                  "x86_64-pc-windows-msvc",
+                                                  "arm64-apple-macos")};
+    const codegen::target_options target_opts{.triple_str = std::string{triple}};
+    auto                          ctx{helpers::checked_program(visible_library, {}, triple)};
+    llvm::LLVMContext             context;
+    const tempfile                library{"visibility_library"};
+    const auto emitted{helpers::emit_dynamic_lib(*ctx, context, library.path, target_opts)};
+    if (!emitted) { fmt::println(std::cerr, "{}", emitted.error()); }
+    REQUIRE(emitted);
 
-        const auto exports{helpers::exported_symbols(library.path, target_opts)};
-        CHECK(std::ranges::contains(exports, "api"));
-        CHECK(std::ranges::contains(exports, "shared_state"));
-        CHECK_FALSE(std::ranges::contains(exports, "helper"));
-        CHECK_FALSE(std::ranges::contains(exports, "hidden_state"));
-    }
+    const auto exports{helpers::exported_symbols(library.path, target_opts)};
+    CHECK(std::ranges::contains(exports, "api"));
+    CHECK(std::ranges::contains(exports, "shared_state"));
+    CHECK_FALSE(std::ranges::contains(exports, "helper"));
+    CHECK_FALSE(std::ranges::contains(exports, "hidden_state"));
 }
 
 } // namespace ghoti::tests

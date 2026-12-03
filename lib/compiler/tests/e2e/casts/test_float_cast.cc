@@ -126,7 +126,7 @@ TEST_CASE("@floatCast sema validation") {
     }
 }
 
-TEST_CASE("@as no longer narrows a float") {
+TEST_CASE("@as does not narrow a float") {
     SECTION("Narrowing a concrete float is rejected in favor of @floatCast") {
         helpers::expect_diagnostics(
             R"(

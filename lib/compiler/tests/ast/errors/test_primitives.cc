@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "compiler/arena.hh"
 #include "compiler/syntax/error.hh"
@@ -49,13 +50,13 @@ TEST_CASE("Character escape errors") {
 
 TEST_CASE("Float literals past quad's range parse") {
     ghoti::arena arena;
-    for (const auto source : {"1023.234612e234000f64;",
-                              "1023.234612e234000;",
-                              "0x1p20000;",
-                              "0x1p-20000;",
-                              "1e-999999;"}) {
-        CHECK_FALSE(helpers::parse(source, arena).empty());
-    }
+    const auto   source{GENERATE(as<std::string_view>{},
+                                 "1023.234612e234000f64;",
+                                 "1023.234612e234000;",
+                                 "0x1p20000;",
+                                 "0x1p-20000;",
+                                 "1e-999999;")};
+    CHECK_FALSE(helpers::parse(source, arena).empty());
 }
 
 TEST_CASE("An integer literal of any length parses exactly") {

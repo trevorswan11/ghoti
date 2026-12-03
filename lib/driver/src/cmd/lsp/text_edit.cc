@@ -47,10 +47,6 @@ auto set_position_encoding(position_encoding encoding) noexcept -> void {
     negotiated_encoding.store(encoding, std::memory_order_relaxed);
 }
 
-auto current_position_encoding() noexcept -> position_encoding {
-    return negotiated_encoding.load(std::memory_order_relaxed);
-}
-
 auto position_encoding_name(position_encoding encoding) noexcept -> std::string_view {
     return encoding == position_encoding::UTF8 ? "utf-8" : "utf-16";
 }

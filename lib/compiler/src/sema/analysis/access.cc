@@ -1389,7 +1389,7 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
     const auto  mut{slice_type.is_constant() ? sema::types::mut::CONSTANT
                                              : sema::types::mut::MUTABLE};
     const auto  len{static_cast<u64>(*hi + (inclusive ? 1 : 0) - *lo)};
-    auto&       array{ctx.get_array(mut, false, len, s.underlying)};
+    auto&       array{ctx.get_array(mut, false, static_cast<usize>(len), s.underlying)};
     auto&       array_ptr{ctx.get_pointer(mut, array)};
 
     // The slice is spilled and its pointer read as the array's address

@@ -1662,7 +1662,7 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     const auto value      = hover_resp.at("result").at("contents").at("value").get<std::string>();
     CHECK(hover_resp.at("result").at("contents").at("kind") == "markdown");
-    CHECK(value.find("The magic number.") != std::string::npos);
+    CHECK(value.contains("The magic number."));
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});

@@ -141,7 +141,6 @@ struct module_t {
         return own && std::ranges::any_of(
                           *own, [&](const D& d) { return d.identity() == diag.identity(); });
     }
-    auto print_warnings(std::ostream& os) const -> void;
 
     // Errored modules cannot be used in any future compilation step
     [[nodiscard]] auto is_errored() const noexcept -> bool {
@@ -285,9 +284,6 @@ class module_manager {
     // sorted and capped by the error limit
     auto print_all_diagnostics(std::ostream& os = std::cerr) const -> void;
     auto print_all_warnings(std::ostream& os = std::cerr) const -> void;
-
-    // Prints one module's diagnostics as `print_all_diagnostics` would, if not printed yet
-    auto print_module_diagnostics(const module_t& mod, std::ostream& os = std::cerr) const -> void;
 
     // Stops printing errors after `limit`, then says how many were left out
     auto set_error_limit(stdx::option<usize> limit) noexcept -> void { error_limit_ = limit; }

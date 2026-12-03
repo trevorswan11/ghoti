@@ -214,9 +214,6 @@ using param_bound_map = ankerl::unordered_dense::map<gsl::not_null<const ast::fu
 
 [[nodiscard]] auto is_same_unqualified(const type& a, const type& b) noexcept -> bool;
 [[nodiscard]] auto is_assignable(const type& src, const type& dest) noexcept -> bool;
-// An argument bound to a parameter: a `mut?` parameter takes a view of any mutability, which the
-// call's own `mut?` is then worked out from
-[[nodiscard]] auto is_arg_assignable(const type& src, const type& param) noexcept -> bool;
 // Whether `t` mentions `mut?` anywhere in its view or element types
 [[nodiscard]] auto contains_poly(const type& t) noexcept -> bool;
 
@@ -232,11 +229,6 @@ using param_bound_map = ankerl::unordered_dense::map<gsl::not_null<const ast::fu
 // `fn(...)` or `^fn(...)`: both lower to the same two-word `{ctx, code}` pair
 [[nodiscard]] auto is_fat_callable(const type& t) noexcept -> bool;
 
-// The slice written through when an assignment copies elements into one (`s[lo..hi] = src` or
-// `*s = src`), rather than storing to a single place
-[[nodiscard]] auto slice_copy_destination(const mod::module_t& m, ast::node_id lhs)
-    -> stdx::option<ast::expr_handle>;
-
 // True when `t` still contains an unbound generic parameter rather than a fully concrete type.
 [[nodiscard]] auto is_generic_type(const type& t, bool unmodified = true) noexcept -> bool;
 
@@ -246,9 +238,6 @@ using param_bound_map = ankerl::unordered_dense::map<gsl::not_null<const ast::fu
 // True when a value of `t` holds a `type`, so it only exists at compile time and has no runtime
 // representation
 [[nodiscard]] auto holds_type_values(const type& t) noexcept -> bool;
-
-// True when a value of `t` is an aggregate holding `type`s (`[2]type`, but not a bare `type`)
-[[nodiscard]] auto is_comptime_aggregate(const type& t) noexcept -> bool;
 
 namespace types {
 
@@ -435,10 +424,6 @@ struct interface_t {
     gsl::span<const ast::interface_expr::assoc_type>  ast_assoc_types;
     gsl::span<const ast::interface_expr::assoc_const> ast_assoc_consts;
     mod::module_t&                                    enclosing;
-
-    [[nodiscard]] auto method_decl(usize i) const -> const ast::interface_expr::method& {
-        return ast_methods[method_src_indices[i]];
-    }
 };
 
 struct dyn_t {
@@ -527,14 +512,6 @@ class key_t {
     MAKE_GETTER(int_bits, u16)
     MAKE_GETTER(int_signed, bool)
 
-    auto set_kind(type_kind kind) noexcept -> void {
-        kind_ = kind;
-        // Repurposing a copied `INT` key to another kind must drop its width identity.
-        if (kind != type_kind::INT && kind != type_kind::COMPTIME_INT) {
-            int_bits_   = 0;
-            int_signed_ = false;
-        }
-    }
     auto set_mut(mutability_modifiers mut) noexcept -> void { mut_ = mut; }
 
     // This is a high quality hash for the purposes of `unordered_dense`
@@ -552,12 +529,6 @@ class key_t {
     // Failing to follow this will completely brick the type checking mechanism.
     template <typename Marker> constexpr auto imprint(const Marker& marker) noexcept -> void {
         markers_.combine(marker);
-    }
-
-    constexpr auto clear_markers() noexcept -> void {
-        markers_    = {};
-        int_bits_   = 0;
-        int_signed_ = false;
     }
 
     [[nodiscard]] constexpr auto operator==(const key_t&) const noexcept -> bool = default;
@@ -698,7 +669,6 @@ class type {
         return !data_.is<types::unresolved>();
     }
 
-    auto unresolve() noexcept -> void { data_.emplace<types::unresolved>(); }
     template <typename Resolvee, typename... Args> auto resolve(Args&&... args) noexcept -> void {
         data_.emplace<Resolvee>(std::forward<Args>(args)...);
     }
@@ -771,8 +741,6 @@ inline constexpr instance_id C_LONGDOUBLE_INSTANCE{~u64{0}};
 
 // Bit width of a resolved `type_kind::INT`; asserts the kind.
 [[nodiscard]] auto int_width(const type& t) noexcept -> u16;
-
-[[nodiscard]] auto is_i32(const type& t) noexcept -> bool;
 
 // Whether the compile-time integer `value` (two's-complement, up to 128 bits) is representable
 // in the concrete integer type `target`

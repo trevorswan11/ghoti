@@ -240,16 +240,6 @@ class AST {
         return nodes_.ids | std::views::filter([](node_id id) { return id.template is<Data>(); });
     }
 
-    // The top-level declaration `name = ...` (or `name: T = ...`), if any
-    [[nodiscard]] auto find_top_level_decl(std::string_view name) const
-        -> stdx::option<const decl_stmt&> {
-        for (const auto root : nodes_.roots) {
-            const auto decl{get_as_opt<decl_stmt>(root)};
-            if (decl && get_as<identifier_expr>(decl->name).name == name) { return *decl; }
-        }
-        return stdx::none;
-    }
-
     // Attaches a `///` doc comment, keyed by the span of the declared name it documents.
     auto attach_doc(source_span name_span, std::string text) -> void {
         doc_comments_.emplace_back(name_span, std::move(text));

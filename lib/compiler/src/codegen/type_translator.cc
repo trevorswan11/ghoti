@@ -121,10 +121,6 @@ auto type_translator::get_int8_ty() const noexcept -> llvm::IntegerType* {
     return llvm::Type::getInt8Ty(context_);
 }
 
-auto type_translator::get_int16_ty() const noexcept -> llvm::IntegerType* {
-    return llvm::Type::getInt16Ty(context_);
-}
-
 auto type_translator::get_int32_ty() const noexcept -> llvm::IntegerType* {
     return llvm::Type::getInt32Ty(context_);
 }

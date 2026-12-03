@@ -2,6 +2,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -201,11 +202,14 @@ TEST_CASE("a callable that doesn't match `impl Fn(...)` is an error at the call"
         const two = fn(a: i32, b: i32): i32 { return 1; };
         const ret64 = fn(n: i32): i64 { return 1; };
     )"};
-    for (const auto* call : {"apply(wide, 1)", "apply(two, 1)", "apply(ret64, 1)", "apply(5, 1)"}) {
-        CHECK(helpers::raised(
-            fmt::format("{}\npub const main = fn(): i32 {{ return {}; }};", apply, call),
-            sema::error::UNSATISFIED_BOUND));
-    }
+    const auto     call{GENERATE(as<std::string_view>{},
+                                 "apply(wide, 1)",
+                                 "apply(two, 1)",
+                                 "apply(ret64, 1)",
+                                 "apply(5, 1)")};
+    CHECK(helpers::raised(
+        fmt::format("{}\npub const main = fn(): i32 {{ return {}; }};", apply, call),
+        sema::error::UNSATISFIED_BOUND));
 }
 
 TEST_CASE("`impl` bounds hold for callers in other modules and inside other generics") {

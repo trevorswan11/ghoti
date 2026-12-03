@@ -51,24 +51,26 @@ TEST_CASE("A dropped value is an error unless it is void or a discardable call's
     }};
 
     SECTION("dropped") {
-        const auto body{GENERATE(std::string_view{"make();"},
-                                 std::string_view{"m + 1;"},
-                                 std::string_view{"m;"},
-                                 std::string_view{"5;"},
-                                 std::string_view{"if (m > 0) make();"},
-                                 std::string_view{"match (m) { 0 => m + 1, _ => m = 2, };"})};
+        const auto body{GENERATE(as<std::string_view>{},
+                                 "make();",
+                                 "m + 1;",
+                                 "m;",
+                                 "5;",
+                                 "if (m > 0) make();",
+                                 "match (m) { 0 => m + 1, _ => m = 2, };")};
         const auto run{helpers::analyze_rejected(with_body(body))};
         CHECK(only(run, sema::error::UNUSED_RESULT));
     }
 
     SECTION("used or nothing to use") {
-        const auto body{GENERATE(std::string_view{"log(1);"},
-                                 std::string_view{"_ = make();"},
-                                 std::string_view{"noop();"},
-                                 std::string_view{"m = 1; m -= 1;"},
-                                 std::string_view{"if (m > 0) m -= 1 else m += 1;"},
-                                 std::string_view{"match (m) { 0 => { noop(); }, _ => noop(), }"},
-                                 std::string_view{"@assert(true);"})};
+        const auto body{GENERATE(as<std::string_view>{},
+                                 "log(1);",
+                                 "_ = make();",
+                                 "noop();",
+                                 "m = 1; m -= 1;",
+                                 "if (m > 0) m -= 1 else m += 1;",
+                                 "match (m) { 0 => { noop(); }, _ => noop(), }",
+                                 "@assert(true);")};
         DISCARD(helpers::analyze_accepted(with_body(body)));
     }
 }
@@ -89,13 +91,13 @@ TEST_CASE("A match statement's arms need no common type") {
 }
 
 TEST_CASE("A top-level statement is checked but never run") {
-    const auto source{
-        GENERATE(std::string_view{"_ = 1 + 1;"},
-                 std::string_view{"const add = fn(a: i32): i32 { return a; }; _ = add;"},
-                 std::string_view{R"(
+    const auto source{GENERATE(as<std::string_view>{},
+                               "_ = 1 + 1;",
+                               "const add = fn(a: i32): i32 { return a; }; _ = add;",
+                               R"(
         const twice = fn(a: i32): i32 { return a * 2; };
         _ = twice(3) + 1;
-    )"})};
+    )")};
     const auto outcome{built_source(source)};
     CHECK(builds(outcome));
 }
@@ -179,7 +181,8 @@ TEST_CASE("A failed compile-time `@expect` reports and goes on, `@require` stops
 }
 
 TEST_CASE("A test build's tests, skips and source locations") {
-    const auto source{GENERATE(std::string_view{R"(
+    const auto source{GENERATE(as<std::string_view>{},
+                               R"(
         @[testing] const check = fn(x: i32): void { @expect(x == 2); };
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         test "adds" {
@@ -187,15 +190,15 @@ TEST_CASE("A test build's tests, skips and source locations") {
             check(add(1, 1));
         }
         test { @require(true); }
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         test "skipped" { @skip("not ready"); @expect(false); }
         test "where" { const at = @src(); @expect(at.line == 3); _ = @src(); }
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         @[testing] const later = fn(): void { @skip(); };
         test "helper skips" { later(); @expect(true); }
-    )"})};
+    )")};
     const auto outcome{built_source(source, TESTING)};
     CHECK(builds(outcome));
 }

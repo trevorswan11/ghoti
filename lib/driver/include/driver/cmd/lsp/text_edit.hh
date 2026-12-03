@@ -17,7 +17,6 @@ enum class position_encoding : u8 {
 };
 
 auto               set_position_encoding(position_encoding encoding) noexcept -> void;
-[[nodiscard]] auto current_position_encoding() noexcept -> position_encoding;
 [[nodiscard]] auto position_encoding_name(position_encoding encoding) noexcept -> std::string_view;
 
 // Byte offset of `pos` within `text`; a line/column past the end clamps to `text.size()`

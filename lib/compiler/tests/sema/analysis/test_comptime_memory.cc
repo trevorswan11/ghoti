@@ -3,8 +3,6 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 #include <stdx/option.hh>
 
 #include "compiler/ip/pool.hh"
@@ -92,7 +90,7 @@ TEST_CASE("A compile-time reference or pointer writes the memory it names") {
         const folded = t();
         pub const main = fn(): i32 { return folded; };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 14"));
+    CHECK(run.gir().contains("ret i32 14"));
 }
 
 TEST_CASE("A match capture of a compile-time aggregate is read at runtime") {
@@ -184,7 +182,7 @@ TEST_CASE("A parameterized impl names its target's ctor through an alias") {
             return if comptime (@implements(Box(i32), Named)) 1 else 2;
         };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 1"));
+    CHECK(run.gir().contains("ret i32 1"));
 }
 
 TEST_CASE("A compile-time slice or element pointer writes the array it views") {
@@ -218,7 +216,7 @@ TEST_CASE("A compile-time slice or element pointer writes the array it views") {
         const folded = t();
         pub const main = fn(): i32 { return folded; };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 40"));
+    CHECK(run.gir().contains("ret i32 40"));
 }
 
 TEST_CASE("Comptime memory holds union fields and vector lanes") {

@@ -266,19 +266,6 @@ auto int_op_of(instruction_kind kind, bool wrapping, bool saturating) noexcept
     }
 }
 
-auto int_compare_op_of(syntax::token_type_t token) noexcept -> stdx::option<int_compare_op> {
-    using tt = syntax::token_type_t;
-    switch (token) {
-    case tt::EQ:    return int_compare_op::EQ;
-    case tt::NEQ:   return int_compare_op::NE;
-    case tt::LT:    return int_compare_op::LT;
-    case tt::LT_EQ: return int_compare_op::LE;
-    case tt::GT:    return int_compare_op::GT;
-    case tt::GT_EQ: return int_compare_op::GE;
-    default:        return stdx::none;
-    }
-}
-
 auto describe(int_fault fault, int_domain domain, std::string_view type_name) -> std::string {
     switch (fault) {
     case int_fault::OVERFLOW_:
@@ -445,40 +432,6 @@ auto fold_int_unary(int_unary_op op, int_domain domain, u128 value) -> int_resul
     }
     return v;
 }
-
-auto compare_int(int_compare_op op, int_domain domain, u128 lhs, u128 rhs) noexcept -> bool {
-    const auto l{to_domain(lhs, domain)};
-    const auto r{to_domain(rhs, domain)};
-    const bool less{domain.is_signed ? signed_value(l, domain) < signed_value(r, domain) : l < r};
-    const bool equal{l == r};
-    switch (op) {
-    case int_compare_op::EQ: return equal;
-    case int_compare_op::NE: return !equal;
-    case int_compare_op::LT: return less;
-    case int_compare_op::LE: return less || equal;
-    case int_compare_op::GT: return !less && !equal;
-    case int_compare_op::GE: return !less;
-    }
-    return false;
-}
-
-auto cast_int(int_domain from, int_domain to, u128 value) -> int_result<u128> {
-    if (from.is_signed) {
-        const auto exact{signed_value(value, from)};
-        const bool fits{to.is_signed
-                            ? signed_fits(exact, to.bits)
-                            : exact >= 0 && unsigned_fits(static_cast<u128>(exact), to.bits)};
-        if (!fits) { return stdx::err{int_fault::OUT_OF_RANGE}; }
-        return bits_of(exact, to);
-    }
-    const auto exact{unsigned_value(value, from)};
-    const bool fits{to.is_signed ? exact <= static_cast<u128>(signed_max(to.bits))
-                                 : unsigned_fits(exact, to.bits)};
-    if (!fits) { return stdx::err{int_fault::OUT_OF_RANGE}; }
-    return exact;
-}
-
-auto truncate_int(int_domain to, u128 value) noexcept -> u128 { return to_domain(value, to); }
 
 auto runtime_checks(int_op op, int_domain) noexcept -> int_checks {
     switch (op) {
@@ -714,7 +667,7 @@ auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
         const auto words{pattern()};
         u64        count{0};
         for (u64 bit{domain.bits}; bit-- > 0;) {
-            if (((words[bit / 64] >> (bit % 64)) & 1U) != 0) { break; }
+            if (((words[static_cast<usize>(bit / 64)] >> (bit % 64)) & 1U) != 0) { break; }
             ++count;
         }
         return big_int{u128{count}};
@@ -723,7 +676,7 @@ auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
         const auto words{pattern()};
         u64        count{0};
         for (u64 bit{0}; bit < domain.bits; ++bit) {
-            if (((words[bit / 64] >> (bit % 64)) & 1U) != 0) { break; }
+            if (((words[static_cast<usize>(bit / 64)] >> (bit % 64)) & 1U) != 0) { break; }
             ++count;
         }
         return big_int{u128{count}};
@@ -738,9 +691,9 @@ auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
         const u64        bytes{static_cast<u64>(domain.bits) / 8};
         std::vector<u64> swapped(words.size(), 0);
         for (u64 byte{0}; byte < bytes; ++byte) {
-            const u64 from{(words[byte / 8] >> (byte % 8 * 8)) & 0xFF};
+            const u64 from{(words[static_cast<usize>(byte / 8)] >> (byte % 8 * 8)) & 0xFF};
             const u64 to{bytes - 1 - byte};
-            swapped[to / 8] |= from << (to % 8 * 8);
+            swapped[static_cast<usize>(to / 8)] |= from << (to % 8 * 8);
         }
         return big_int::from_words(swapped, domain.bits, domain.is_signed);
     }

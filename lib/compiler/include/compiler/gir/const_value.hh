@@ -1,6 +1,5 @@
 #pragma once
 
-#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -151,12 +150,6 @@ class const_value {
         if !consteval { fit_float_payload(); }
     }
 
-    [[nodiscard]] static constexpr auto make_poison() noexcept -> const_value {
-        return const_value{poison_val{}};
-    }
-
-    [[nodiscard]] static auto make_string(sema::context& ctx, std::string str) -> const_value;
-
     template <typename T> [[nodiscard]] constexpr auto is() const noexcept -> bool {
         return data_.is<T>();
     }
@@ -172,9 +165,6 @@ class const_value {
     }
 
     [[nodiscard]] constexpr auto is_poison() const noexcept -> bool { return is<poison_val>(); }
-
-    // The bytes of a string, or of an array of integers, which can stand in for a slice
-    [[nodiscard]] auto as_bytes_opt() const -> stdx::option<std::string>;
 
     // Signed view of any integer-like arm, widened to the 128-bit comptime domain
     [[nodiscard]] constexpr auto as_int_opt() const noexcept -> stdx::option<i128> {
@@ -194,27 +184,6 @@ class const_value {
         return stdx::none;
     }
 
-    // `v` in the narrowest arm that holds it exactly
-    [[nodiscard]] static auto from_big_int(const big_int& v, stdx::option<sema::type&> t)
-        -> const_value {
-        if (v.fits(64, true)) { return const_value{static_cast<i64>(*v.to_i128()), t}; }
-        if (v.fits(64, false)) { return const_value{static_cast<u64>(*v.to_u128()), t}; }
-        if (const auto i{v.to_i128()}) { return const_value{*i, t}; }
-        if (const auto u{v.to_u128()}) { return const_value{*u, t}; }
-        return const_value{v, t};
-    }
-
-    // An integer payload rounded into `format`, reading unsigned payloads as unsigned
-    [[nodiscard]] auto int_as_float_opt(float_format format = float_format::QUAD) const
-        -> stdx::option<f128> {
-        if (const auto u{as_uint_opt()}) { return f128::from_uint(*u, format); }
-        if (const auto i{as_int_opt()}) { return f128::from_int(*i, format); }
-        if (const auto big{as_opt<big_int>()}) {
-            return f128::parse(big->to_string(), format).value;
-        }
-        return stdx::none;
-    }
-
     [[nodiscard]] constexpr auto as_uint_opt() const noexcept -> stdx::option<u128> {
         if (is<u64>()) { return as<u64>(); }
         if (is<u128>()) { return as<u128>(); }
@@ -230,41 +199,6 @@ class const_value {
         return stdx::none;
     }
 
-    // Narrow views that yield a value only when it fits the 64-bit range.
-    [[nodiscard]] constexpr auto as_i64_opt() const noexcept -> stdx::option<i64> {
-        if (const auto v{as_int_opt()}; v &&
-                                        *v >= static_cast<i128>(std::numeric_limits<i64>::min()) &&
-                                        *v <= static_cast<i128>(std::numeric_limits<i64>::max())) {
-            return static_cast<i64>(*v);
-        }
-        return stdx::none;
-    }
-
-    [[nodiscard]] constexpr auto as_u64_opt() const noexcept -> stdx::option<u64> {
-        if (const auto v{as_uint_opt()};
-            v && *v <= static_cast<u128>(std::numeric_limits<u64>::max())) {
-            return static_cast<u64>(*v);
-        }
-        return stdx::none;
-    }
-
-    // A string, or the bytes of a folded byte array
-    [[nodiscard]] auto as_string_opt() const -> stdx::option<std::string> {
-        if (const auto s{as_opt<std::string>()}) { return *s; }
-        const auto arr{as_opt<const_array>()};
-        if (!arr) { return stdx::none; }
-        std::string out;
-        out.reserve(arr->elements.size());
-        for (usize i{0}; i < arr->elements.size(); ++i) {
-            const auto byte{arr->elements[i].as_u64_opt()};
-            if (!byte || *byte > 0xFF) { return stdx::none; }
-            // A `[N:0]u8`'s sentinel isn't part of the text
-            if (*byte == 0 && i + 1 == arr->elements.size()) { break; }
-            out.push_back(static_cast<char>(*byte));
-        }
-        return out;
-    }
-
     MAKE_GETTER(type, stdx::option<sema::type&>);
     MAKE_DEDUCING_GETTER(data);
 
@@ -272,8 +206,6 @@ class const_value {
         type_ = t;
         if !consteval { fit_float_payload(); }
     }
-    // An aggregate or other value with no scalar operand form becomes `void`
-    [[nodiscard]] auto to_gir_value(ip::pool& pool) const -> value;
     [[nodiscard]] auto operator==(const const_value& other) const noexcept -> bool;
     // `==`, except floats compare by bit pattern: `-0.0` and `0.0` differ, a NaN matches itself
     [[nodiscard]] auto identical(const const_value& other) const noexcept -> bool;
@@ -297,9 +229,6 @@ class const_value {
     data_t                    data_{poison_val{}};
     stdx::option<sema::type&> type_;
 };
-
-// A number as its declared type rather than its untyped initializer's
-[[nodiscard]] auto with_declared_type(const_value value, sema::type& declared) -> const_value;
 
 // A name a matched pattern binds, and its value
 struct pattern_binding {

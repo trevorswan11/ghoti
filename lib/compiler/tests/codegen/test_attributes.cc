@@ -18,10 +18,7 @@
 #include <llvm/Support/Casting.h>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -250,13 +247,6 @@ TEST_CASE("An attribute list inside an aggregate starts a field or a member") {
             return 0;
         };
     )");
-}
-
-TEST_CASE("The removed `@alignas` builtin no longer parses") {
-    syntax::parser p{"const S = struct { @alignas(4) a: i32 };"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    CHECK_FALSE(p.consume(ast, arena).empty());
 }
 
 TEST_CASE("A generic function's attributes fold per instantiation") {

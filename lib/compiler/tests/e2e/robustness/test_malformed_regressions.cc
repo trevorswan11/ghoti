@@ -547,20 +547,21 @@ TEST_CASE("An array sized by a runtime value is an error, not a local without st
 }
 
 TEST_CASE("Math builtins take values, not types") {
-    for (const auto* body : {"return @clz(u8);", "return @min(u8, 3);", "return @abs(i32);"}) {
-        CHECK(helpers::raised(fmt::format("pub const f = fn(): i32 {{ {} }};", body),
-                              sema::error::TYPE_USED_AS_VALUE));
-    }
+    const auto body{GENERATE(
+        as<std::string_view>{}, "return @clz(u8);", "return @min(u8, 3);", "return @abs(i32);")};
+    CHECK(helpers::raised(fmt::format("pub const f = fn(): i32 {{ {} }};", body),
+                          sema::error::TYPE_USED_AS_VALUE));
 }
 
 TEST_CASE("Target builtins take values and never types") {
-    for (const auto* stmt :
-         {"@branchHint(u8);", "@setRuntimeSafety(bool);", "@setEvalUnrollLimit(u32);"}) {
-        CHECK(helpers::raised(
-            fmt::format("pub const f = fn(c: bool): i32 {{ if (c) {{ {} return 1; }} return 0; }};",
-                        stmt),
-            sema::error::TYPE_USED_AS_VALUE));
-    }
+    const auto stmt{GENERATE(as<std::string_view>{},
+                             "@branchHint(u8);",
+                             "@setRuntimeSafety(bool);",
+                             "@setEvalUnrollLimit(u32);")};
+    CHECK(helpers::raised(
+        fmt::format("pub const f = fn(c: bool): i32 {{ if (c) {{ {} return 1; }} return 0; }};",
+                    stmt),
+        sema::error::TYPE_USED_AS_VALUE));
 }
 
 TEST_CASE("A function type can't pass or return 'opaque' by value") {

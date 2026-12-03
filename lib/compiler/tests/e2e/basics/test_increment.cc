@@ -56,18 +56,16 @@ TEST_CASE("Infix `++` still concatenates, and `- -x` is double negation") {
 }
 
 TEST_CASE("`++` and `--` on something other than an integer variable are rejected") {
-    const auto body{GENERATE(std::string_view{"let mut f: f32 = 1.0; f++;"},
-                             std::string_view{"let x: i32 = 1; x++;"},
-                             std::string_view{"5++;"})};
+    const auto body{GENERATE(
+        as<std::string_view>{}, "let mut f: f32 = 1.0; f++;", "let x: i32 = 1; x++;", "5++;")};
     helpers::expect_compile_error(
         fmt::format("pub const main = fn(): i32 {{ {} return 0; }};", body));
 }
 
 TEST_CASE("A stepped variable can't also be used elsewhere in the same expression") {
     // There is no evaluation order to remember
-    const auto body{GENERATE(std::string_view{"xs[i++] = i;"},
-                             std::string_view{"_ = add(i++, i);"},
-                             std::string_view{"i = i++;"})};
+    const auto body{
+        GENERATE(as<std::string_view>{}, "xs[i++] = i;", "_ = add(i++, i);", "i = i++;")};
     const auto [ctx, idx]{helpers::expect_compile_error(fmt::format(R"(
         const add = fn(a: usize, b: usize): usize {{ return a + b; }};
         pub const main = fn(): i32 {{

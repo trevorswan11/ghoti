@@ -609,7 +609,7 @@ TEST_CASE("`?` branches on the discriminant and emits a divergent return") {
     )")};
 
     const auto dump_text{helpers::dump_named_fn(*ctx, "outer")};
-    CHECK(dump_text.find("cond_goto") != std::string::npos);
+    CHECK(dump_text.contains("cond_goto"));
     CHECK(dump_text.find("ret") != dump_text.rfind("ret"));
 }
 
@@ -620,8 +620,8 @@ TEST_CASE("`!` guards the discriminant with a panic_handler call") {
     )")};
 
     const auto dump_text{helpers::dump_named_fn(*ctx, "grab")};
-    CHECK(dump_text.find("cond_goto") != std::string::npos);
-    CHECK(dump_text.find("panic_handler") != std::string::npos);
+    CHECK(dump_text.contains("cond_goto"));
+    CHECK(dump_text.contains("panic_handler"));
 }
 
 TEST_CASE("Reading a tagged-union field is discriminant-guarded") {
@@ -631,8 +631,8 @@ TEST_CASE("Reading a tagged-union field is discriminant-guarded") {
     )")};
 
     const auto dump_text{helpers::dump_named_fn(*ctx, "read_a")};
-    CHECK(dump_text.find("cond_goto") != std::string::npos);
-    CHECK(dump_text.find("panic_handler") != std::string::npos);
+    CHECK(dump_text.contains("cond_goto"));
+    CHECK(dump_text.contains("panic_handler"));
 }
 
 } // namespace ghoti::tests

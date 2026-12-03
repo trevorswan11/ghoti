@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -53,29 +54,26 @@ TEST_CASE("formatter doesn't break a line just for its trailing comment") {
 }
 
 TEST_CASE("formatter round-trips type aliases spelled only as types") {
-    for (const std::string_view src : {
-             "const D = &dyn I;\n",
-             "const P = ^mut dyn I(Out = i32, Err = u8);\n",
-             "const H = ^mut opaque;\n",
-             "const T = type;\n",
-             "const N = noreturn;\n",
-             "const F = ^fn(a: i32) callconv(.win64): i32;\n",
-         }) {
-        CHECK(format_source(src) == src);
-        round_trips(src);
-    }
+    const auto src{GENERATE(as<std::string_view>{},
+                            "const D = &dyn I;\n",
+                            "const P = ^mut dyn I(Out = i32, Err = u8);\n",
+                            "const H = ^mut opaque;\n",
+                            "const T = type;\n",
+                            "const N = noreturn;\n",
+                            "const F = ^fn(a: i32) callconv(.win64): i32;\n")};
+    CHECK(format_source(src) == src);
+    round_trips(src);
 }
 
 TEST_CASE("formatter round-trips types computed by expressions") {
-    for (const std::string_view src : {
-             "const f = fn(x: if (W) i64 else i32): if (W) i64 else i32 {\n    return x;\n};\n",
-             "let a: blk: {\n    break :blk u8;\n} = 200;\n",
-             "let b: &TYPES[0] = c;\n",
-             "let d: [2]if (W) i64 else i32 = e;\n",
-         }) {
-        CHECK(format_source(src) == src);
-        round_trips(src);
-    }
+    const auto src{
+        GENERATE(as<std::string_view>{},
+                 "const f = fn(x: if (W) i64 else i32): if (W) i64 else i32 {\n    return x;\n};\n",
+                 "let a: blk: {\n    break :blk u8;\n} = 200;\n",
+                 "let b: &TYPES[0] = c;\n",
+                 "let d: [2]if (W) i64 else i32 = e;\n")};
+    CHECK(format_source(src) == src);
+    round_trips(src);
 }
 
 TEST_CASE("formatter preserves numeric literal base, separators, and suffix verbatim") {
@@ -111,57 +109,53 @@ TEST_CASE("formatter round-trips operator expressions") {
 }
 
 TEST_CASE("formatter round-trips `mut?` types, operators, and captures") {
-    for (const std::string_view src : {
-             R"(const at = fn(&mut? self, i: usize): &mut? T {
+    const auto src{GENERATE(as<std::string_view>{},
+                            R"(const at = fn(&mut? self, i: usize): &mut? T {
     return &mut? self.items[i];
 };
 )",
-             R"(const f = fn(s: []mut? u8, a: [4]mut? u8): ^mut? u8 {
+                            R"(const f = fn(s: []mut? u8, a: [4]mut? u8): ^mut? u8 {
     return ^mut? s[0];
 };
 )",
-             R"(const F = fn(x: &mut? i32): &mut? i32;
+                            R"(const F = fn(x: &mut? i32): &mut? i32;
 )",
-             R"(const g = fn(s: []mut? i32): void {
+                            R"(const g = fn(s: []mut? i32): void {
     for (s) |&mut? e| {
         _ = e;
     }
 };
-)",
-         }) {
-        CHECK(format_source(src) == src);
-        round_trips(src);
-    }
+)")};
+    CHECK(format_source(src) == src);
+    round_trips(src);
 }
 
 TEST_CASE("formatter round-trips `if` / `while` unwrap captures") {
-    for (const std::string_view src : {
-             R"(if (opt) |v| {
+    const auto src{GENERATE(as<std::string_view>{},
+                            R"(if (opt) |v| {
     use(v);
 } else {
     none();
 }
 )",
-             R"(if (res) |&mut v| {
+                            R"(if (res) |&mut v| {
     ok(v);
 } else |e| {
     log(e);
 }
 )",
-             R"(const n = if (parse(s)) |v| v else |_| 0;
+                            R"(const n = if (parse(s)) |v| v else |_| 0;
 )",
-             R"(while (it.next()) |item| : (i += 1) {
+                            R"(while (it.next()) |item| : (i += 1) {
     use(item);
 } else |err| {
     log(err);
 }
 )",
-             R"(if (a) |x| {} else |e| if (b) |y| {} else {}
-)",
-         }) {
-        CHECK(format_source(src) == src);
-        round_trips(src);
-    }
+                            R"(if (a) |x| {} else |e| if (b) |y| {} else {}
+)")};
+    CHECK(format_source(src) == src);
+    round_trips(src);
 }
 
 TEST_CASE("formatter round-trips postfix unwrap operators") {
@@ -341,46 +335,43 @@ TEST_CASE("formatter lays out if / match") {
 }
 
 TEST_CASE("formatter round-trips nested patterns and guards") {
-    for (const std::string_view arm : {
-             ".ok(.some(|raw|)) => use(raw),",
-             ".ok(.none), .err => fallback(),",
-             ".{ .x = 0, .y = |y| } => y,",
-             ".{ .x = |&mut x|, .y = _ } => x,",
-             ".{ |first|, _, |^last| } => first,",
-             "Shape.circle(|r|) => r,",
-             "Point{ .x = 1..=5, .y = ..0 } => 1,",
-             ".ok(.some(.{ .len = 1.. } |raw|)) => raw,",
-             ".{ .a = |&mut? a| } => a,",
-             "1.. if n > 2 => 3,",
-             ".{ .x = |x| } if x > 0 and ready() => x,",
-             "a, b if c => 4,",
-             "|whole| => whole,",
-             "_ if n == 1 => 6,",
-             "b[c | d] => 7,",
-         }) {
-        round_trips(fmt::format("match (n) {{\n    {}\n}};", arm));
-    }
+    const auto arm{GENERATE(as<std::string_view>{},
+                            ".ok(.some(|raw|)) => use(raw),",
+                            ".ok(.none), .err => fallback(),",
+                            ".{ .x = 0, .y = |y| } => y,",
+                            ".{ .x = |&mut x|, .y = _ } => x,",
+                            ".{ |first|, _, |^last| } => first,",
+                            "Shape.circle(|r|) => r,",
+                            "Point{ .x = 1..=5, .y = ..0 } => 1,",
+                            ".ok(.some(.{ .len = 1.. } |raw|)) => raw,",
+                            ".{ .a = |&mut? a| } => a,",
+                            "1.. if n > 2 => 3,",
+                            ".{ .x = |x| } if x > 0 and ready() => x,",
+                            "a, b if c => 4,",
+                            "|whole| => whole,",
+                            "_ if n == 1 => 6,",
+                            "b[c | d] => 7,")};
+    round_trips(fmt::format("match (n) {{\n    {}\n}};", arm));
 }
 
 TEST_CASE("formatter round-trips destructuring") {
-    for (const std::string_view src : {
-             "let .{ .x = |x|, .y = |y| } = p;",
-             "let mut .{ |a|, _, |c| } = triple;",
-             "const .{ .bits = |bits| } = @typeInfo(T).int;",
-             "comptime let mut .{ .a = |a| } = v;",
-             "pub const .{ .major = |major| } = version;",
-             "let .{ .x = |x| }: P = .{ .x = 1 };",
-             "let Point{ .x = |x| } = p;",
-             "let Shape.circle(|r|) = s else return;",
-             "let .ok(|v|) = parse(s) else {\n    return;\n};",
-             "for (points) |.{ .x = |x|, .y = |y| }| {\n    plot(x, y);\n}",
-             "for (a, b) |.{ |c| }, d| {\n    e;\n}",
-             "if (opt) |.{ .x = |x| }| {\n    use(x);\n} else {\n    none();\n}",
-             "if (res) |v| {\n    ok(v);\n} else |.{ .code = |c| }| {\n    bad(c);\n}",
-             "while (it.next()) |.{ .x = |&mut x| }| {\n    x = 1;\n}",
-         }) {
-        round_trips(src);
-    }
+    const auto src{
+        GENERATE(as<std::string_view>{},
+                 "let .{ .x = |x|, .y = |y| } = p;",
+                 "let mut .{ |a|, _, |c| } = triple;",
+                 "const .{ .bits = |bits| } = @typeInfo(T).int;",
+                 "comptime let mut .{ .a = |a| } = v;",
+                 "pub const .{ .major = |major| } = version;",
+                 "let .{ .x = |x| }: P = .{ .x = 1 };",
+                 "let Point{ .x = |x| } = p;",
+                 "let Shape.circle(|r|) = s else return;",
+                 "let .ok(|v|) = parse(s) else {\n    return;\n};",
+                 "for (points) |.{ .x = |x|, .y = |y| }| {\n    plot(x, y);\n}",
+                 "for (a, b) |.{ |c| }, d| {\n    e;\n}",
+                 "if (opt) |.{ .x = |x| }| {\n    use(x);\n} else {\n    none();\n}",
+                 "if (res) |v| {\n    ok(v);\n} else |.{ .code = |c| }| {\n    bad(c);\n}",
+                 "while (it.next()) |.{ .x = |&mut x| }| {\n    x = 1;\n}")};
+    round_trips(src);
 }
 
 TEST_CASE("formatter does not double-terminate a jump-statement match arm") {

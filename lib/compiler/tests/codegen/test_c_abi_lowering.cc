@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/span>
@@ -541,58 +542,55 @@ TEST_CASE("Win64 aggregates pass as an integer or by reference") {
 }
 
 TEST_CASE("AAPCS64 aggregates pass as HFAs, integer pairs, or by reference") {
-    for (const auto [triple, darwin] :
-         {std::pair{"aarch64-unknown-linux-gnu", false}, std::pair{"arm64-apple-macos", true}}) {
-        const std::string_view hfa_attr{darwin ? "" : " alignstack(8)"};
-        const auto             hfa{
-            [&](std::string_view array) { return fmt::format("i32({}{})", array, hfa_attr); }};
-        check_signatures(triple,
-                         {
-                             {"take_S1", "i32(i64)"},
-                             {"give_S1", "i8(i64)"},
-                             {"give_S3", "i24(i64)"},
-                             {"give_S6", "i48(i64)"},
-                             {"take_S12", "i32([2 x i64])"},
-                             {"give_S16", "[2 x i64]([2 x i64])"},
-                             {"take_S24", "i32(ptr)"},
-                             {"give_S24", "void(ptr sret, ptr)"},
-                             {"give_A5", "i40(i64)"},
-                             {"take_F2", hfa("[2 x float]")},
-                             {"take_F3", hfa("[3 x float]")},
-                             {"take_D3", hfa("[3 x double]")},
-                             {"take_MixDI", "i32([2 x i64])"},
-                             {"take_Nested", "i32(i64)"},
-                             {"take_i8", darwin ? "i32(i8 signext)" : "i32(i8)"},
-                             {"take_bool", darwin ? "i32(i1 zeroext)" : "i32(i1)"},
-                         });
-    }
+    const auto [triple, darwin]{GENERATE(std::pair{"aarch64-unknown-linux-gnu", false},
+                                         std::pair{"arm64-apple-macos", true})};
+    const std::string_view hfa_attr{darwin ? "" : " alignstack(8)"};
+    const auto             hfa{
+        [&](std::string_view array) { return fmt::format("i32({}{})", array, hfa_attr); }};
+    check_signatures(triple,
+                     {
+                         {"take_S1", "i32(i64)"},
+                         {"give_S1", "i8(i64)"},
+                         {"give_S3", "i24(i64)"},
+                         {"give_S6", "i48(i64)"},
+                         {"take_S12", "i32([2 x i64])"},
+                         {"give_S16", "[2 x i64]([2 x i64])"},
+                         {"take_S24", "i32(ptr)"},
+                         {"give_S24", "void(ptr sret, ptr)"},
+                         {"give_A5", "i40(i64)"},
+                         {"take_F2", hfa("[2 x float]")},
+                         {"take_F3", hfa("[3 x float]")},
+                         {"take_D3", hfa("[3 x double]")},
+                         {"take_MixDI", "i32([2 x i64])"},
+                         {"take_Nested", "i32(i64)"},
+                         {"take_i8", darwin ? "i32(i8 signext)" : "i32(i8)"},
+                         {"take_bool", darwin ? "i32(i1 zeroext)" : "i32(i1)"},
+                     });
 }
 
 TEST_CASE("AAPCS64 unions of one float type are HFAs") {
-    for (const auto [triple, darwin] :
-         {std::pair{"aarch64-unknown-linux-gnu", false}, std::pair{"arm64-apple-macos", true}}) {
-        const auto hfa{[&](std::string_view array, std::string_view align) {
-            return fmt::format(
-                "i32({}{})", array, darwin ? "" : fmt::format(" alignstack({})", align));
-        }};
-        check_signatures(triple,
-                         {
-                             {"take_UFF", hfa("[1 x float]", "8")},
-                             {"take_UF2", hfa("[2 x float]", "8")},
-                             {"take_UF13", hfa("[3 x float]", "8")},
-                             {"take_UDD2", hfa("[2 x double]", "8")},
-                             {"take_SFU", hfa("[2 x float]", "8")},
-                             {"give_UFD", "i64(i64)"},
-                             {"give_UF3D", "[2 x i64]([2 x i64])"},
-                             {"take_UF4D2", "i32([2 x i64])"},
-                             {"take_SUF", "i32([2 x i64])"},
-                             {"take_SFUD", "i32([2 x i64])"},
-                             {"take_SQ", hfa("[1 x fp128]", "16")},
-                             {"take_SQ2", hfa("[1 x fp128]", "16")},
-                             {"give_SI", "i128(i128)"},
-                             {"late_SI", "i64(i64, i64, i64, i64, i64, i128)"},
-                         });
-    }
+    const auto [triple, darwin]{GENERATE(std::pair{"aarch64-unknown-linux-gnu", false},
+                                         std::pair{"arm64-apple-macos", true})};
+    const auto hfa{[&](std::string_view array, std::string_view align) {
+        return fmt::format("i32({}{})", array, darwin ? "" : fmt::format(" alignstack({})", align));
+    }};
+    check_signatures(triple,
+                     {
+                         {"take_UFF", hfa("[1 x float]", "8")},
+                         {"take_UF2", hfa("[2 x float]", "8")},
+                         {"take_UF13", hfa("[3 x float]", "8")},
+                         {"take_UDD2", hfa("[2 x double]", "8")},
+                         {"take_SFU", hfa("[2 x float]", "8")},
+                         {"give_UFD", "i64(i64)"},
+                         {"give_UF3D", "[2 x i64]([2 x i64])"},
+                         {"take_UF4D2", "i32([2 x i64])"},
+                         {"take_SUF", "i32([2 x i64])"},
+                         {"take_SFUD", "i32([2 x i64])"},
+                         {"take_SQ", hfa("[1 x fp128]", "16")},
+                         {"take_SQ2", hfa("[1 x fp128]", "16")},
+                         {"give_SI", "i128(i128)"},
+                         {"late_SI", "i64(i64, i64, i64, i64, i64, i128)"},
+                     });
 }
 
 TEST_CASE("16-byte vectors and i128 or f128 unions classify as clang does") {
@@ -630,32 +628,32 @@ TEST_CASE("16-byte vectors and i128 or f128 unions classify as clang does") {
 }
 
 TEST_CASE("i386 expands padding-free structs and passes the rest byval") {
-    for (const auto* triple : {"i686-unknown-linux-gnu", "i686-pc-windows-msvc"}) {
-        check_signatures(triple,
-                         {
-                             {"take_S1", "i32(ptr byval)"},
-                             {"take_S8", "i32(i32, i32)"},
-                             {"take_S16", "i32(i64, i64)"},
-                             {"take_S24", "i32(ptr byval)"},
-                             {"take_F4", "i32(float, float, float, float)"},
-                             {"take_D2", "i32(double, double)"},
-                             {"take_D3", "i32(ptr byval)"},
-                             {"take_MixIF", "i32(i32, float)"},
-                             {"take_MixDI", "i32(double, i64)"},
-                             {"take_Nested", "i32(ptr byval)"},
-                             {"take_UIF", "i32(ptr byval)"},
-                             {"take_P1", "i32(ptr)"},
-                             {"take_A3B", "i32(ptr byval)"},
-                             {"take_CF", "i32(ptr byval)"},
-                             {"take_PFD", "i32(float, double)"},
-                             {"take_Big80", "i32(ptr byval)"},
-                             {"late", "i64(i64, i64, i64, i64, i64, i64, i64, i64)"},
-                             {"take_i8", "i32(i8 signext)"},
-                             {"take_u16", "i32(i16 zeroext)"},
-                             {"take_bool", "i32(i1 zeroext)"},
-                             {"give_i8", "signext i8(i32)"},
-                         });
-    }
+    const auto triple{
+        GENERATE(as<std::string_view>{}, "i686-unknown-linux-gnu", "i686-pc-windows-msvc")};
+    check_signatures(triple,
+                     {
+                         {"take_S1", "i32(ptr byval)"},
+                         {"take_S8", "i32(i32, i32)"},
+                         {"take_S16", "i32(i64, i64)"},
+                         {"take_S24", "i32(ptr byval)"},
+                         {"take_F4", "i32(float, float, float, float)"},
+                         {"take_D2", "i32(double, double)"},
+                         {"take_D3", "i32(ptr byval)"},
+                         {"take_MixIF", "i32(i32, float)"},
+                         {"take_MixDI", "i32(double, i64)"},
+                         {"take_Nested", "i32(ptr byval)"},
+                         {"take_UIF", "i32(ptr byval)"},
+                         {"take_P1", "i32(ptr)"},
+                         {"take_A3B", "i32(ptr byval)"},
+                         {"take_CF", "i32(ptr byval)"},
+                         {"take_PFD", "i32(float, double)"},
+                         {"take_Big80", "i32(ptr byval)"},
+                         {"late", "i64(i64, i64, i64, i64, i64, i64, i64, i64)"},
+                         {"take_i8", "i32(i8 signext)"},
+                         {"take_u16", "i32(i16 zeroext)"},
+                         {"take_bool", "i32(i1 zeroext)"},
+                         {"give_i8", "signext i8(i32)"},
+                     });
 }
 
 TEST_CASE("i386 Linux returns every aggregate in memory") {
@@ -670,31 +668,31 @@ TEST_CASE("i386 Linux returns every aggregate in memory") {
 }
 
 TEST_CASE("i386 Windows, macOS, and the BSDs return register-sized structs in registers") {
-    for (const std::string_view triple : {"i686-pc-windows-msvc",
-                                          "i686-w64-windows-gnu",
-                                          "i386-apple-macos",
-                                          "i686-unknown-freebsd"}) {
-        const bool msvc{triple.ends_with("msvc")};
-        check_signatures(triple,
-                         {
-                             {"give_S1", "i8(ptr byval)"},
-                             {"give_S2", "i16(ptr byval)"},
-                             {"give_S3", "void(ptr sret, ptr byval)"},
-                             {"give_S8", "i64(i32, i32)"},
-                             {"give_S12", "void(ptr sret, i32, i32, i32)"},
-                             {"give_F2", "i64(float, float)"},
-                             {"give_Nested", "i32(ptr byval)"},
-                             {"give_UIF", "i32(ptr byval)"},
-                             {"give_UFD", "i64(ptr byval)"},
-                             {"give_UPL", "i64(ptr byval)"},
-                             {"give_SFU", "i64(ptr byval)"},
-                             {"give_CF", "i64(ptr byval)"},
-                             {"give_A3B", "void(ptr sret, ptr byval)"},
-                             {"give_P1", "ptr(ptr)"},
-                             {"give_F1", msvc ? "i32(float)" : "float(float)"},
-                             {"give_D1", msvc ? "i64(double)" : "double(double)"},
-                         });
-    }
+    const auto triple{GENERATE(as<std::string_view>{},
+                               "i686-pc-windows-msvc",
+                               "i686-w64-windows-gnu",
+                               "i386-apple-macos",
+                               "i686-unknown-freebsd")};
+    const bool msvc{triple.ends_with("msvc")};
+    check_signatures(triple,
+                     {
+                         {"give_S1", "i8(ptr byval)"},
+                         {"give_S2", "i16(ptr byval)"},
+                         {"give_S3", "void(ptr sret, ptr byval)"},
+                         {"give_S8", "i64(i32, i32)"},
+                         {"give_S12", "void(ptr sret, i32, i32, i32)"},
+                         {"give_F2", "i64(float, float)"},
+                         {"give_Nested", "i32(ptr byval)"},
+                         {"give_UIF", "i32(ptr byval)"},
+                         {"give_UFD", "i64(ptr byval)"},
+                         {"give_UPL", "i64(ptr byval)"},
+                         {"give_SFU", "i64(ptr byval)"},
+                         {"give_CF", "i64(ptr byval)"},
+                         {"give_A3B", "void(ptr sret, ptr byval)"},
+                         {"give_P1", "ptr(ptr)"},
+                         {"give_F1", msvc ? "i32(float)" : "float(float)"},
+                         {"give_D1", msvc ? "i64(double)" : "double(double)"},
+                     });
 }
 
 TEST_CASE("i386 SysV expands structs whose f64 and i64 fields sit at 4-byte offsets") {
@@ -734,25 +732,23 @@ TEST_CASE("Struct layout aligns f64, i64, and f80 as the target's C does") {
     };
     // clang 23's sizeof / _Alignof for the same C structs with f80 as `long double`, except under
     // MSVC, where `long double` is a double and f80 follows the data layout's `f80:128`
-    for (const auto& want : {
-             layout{"i686-unknown-linux-gnu", "12", "4", "12", "4", "12", "16", "4"},
-             layout{"i686-unknown-freebsd", "12", "4", "12", "4", "12", "16", "4"},
-             layout{"i386-apple-macos", "12", "4", "12", "4", "16", "32", "16"},
-             layout{"i686-w64-windows-gnu", "16", "8", "16", "8", "12", "16", "4"},
-             layout{"i686-pc-windows-msvc", "16", "8", "16", "8", "16", "32", "16"},
-             layout{"x86_64-unknown-linux-gnu", "16", "8", "16", "8", "16", "32", "16"},
-         }) {
-        const auto ir{ir_for_source(source, want.triple)};
-        CHECK(returned_constant(ir, "size_FD") == want.fd_size);
-        CHECK(returned_constant(ir, "align_FD") == want.fd_align);
-        CHECK(returned_constant(ir, "size_LI") == want.li_size);
-        CHECK(returned_constant(ir, "align_i64") == want.i64_align);
-        CHECK(returned_constant(ir, "size_f80") == want.f80_size);
-        CHECK(returned_constant(ir, "size_CL") == want.cl_size);
-        CHECK(returned_constant(ir, "align_CL") == want.cl_align);
-        // The lowered struct takes the data layout's own f64 alignment, with no inserted padding
-        CHECK_FALSE(ir.contains("float, [4 x i8], double"));
-    }
+    const auto want{
+        GENERATE(layout{"i686-unknown-linux-gnu", "12", "4", "12", "4", "12", "16", "4"},
+                 layout{"i686-unknown-freebsd", "12", "4", "12", "4", "12", "16", "4"},
+                 layout{"i386-apple-macos", "12", "4", "12", "4", "16", "32", "16"},
+                 layout{"i686-w64-windows-gnu", "16", "8", "16", "8", "12", "16", "4"},
+                 layout{"i686-pc-windows-msvc", "16", "8", "16", "8", "16", "32", "16"},
+                 layout{"x86_64-unknown-linux-gnu", "16", "8", "16", "8", "16", "32", "16"})};
+    const auto ir{ir_for_source(source, want.triple)};
+    CHECK(returned_constant(ir, "size_FD") == want.fd_size);
+    CHECK(returned_constant(ir, "align_FD") == want.fd_align);
+    CHECK(returned_constant(ir, "size_LI") == want.li_size);
+    CHECK(returned_constant(ir, "align_i64") == want.i64_align);
+    CHECK(returned_constant(ir, "size_f80") == want.f80_size);
+    CHECK(returned_constant(ir, "size_CL") == want.cl_size);
+    CHECK(returned_constant(ir, "align_CL") == want.cl_align);
+    // The lowered struct takes the data layout's own f64 alignment, with no inserted padding
+    CHECK_FALSE(ir.contains("float, [4 x i8], double"));
 }
 
 TEST_CASE("MSVC i386 keeps padded and over-aligned structs whole") {

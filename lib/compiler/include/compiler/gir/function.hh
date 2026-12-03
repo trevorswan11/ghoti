@@ -81,12 +81,6 @@ class function {
     MAKE_DEDUCING_GETTER(params);
     MAKE_DEDUCING_GETTER(segments);
 
-    // The AST module this function's body was emitted from, which owns its diagnostics' locations
-    [[nodiscard]] auto get_source_module() const noexcept -> stdx::option<mod::module_t&> {
-        return source_module_;
-    }
-    auto set_source_module(mod::module_t& m) -> void { source_module_.emplace(m); }
-
     // The name the function is written under, for a monomorph whose symbol is mangled
     [[nodiscard]] auto get_source_name() const noexcept -> std::string_view {
         return source_name_.empty() ? std::string_view{name_} : std::string_view{source_name_};
@@ -170,7 +164,6 @@ class function {
     std::string                            test_file_;
     u32                                    test_line_{1};
     u32                                    test_column_{1};
-    stdx::option<mod::module_t&>           source_module_;
 };
 
 } // namespace ghoti::gir
