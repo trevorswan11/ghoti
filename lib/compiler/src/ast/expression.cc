@@ -3080,6 +3080,15 @@ auto interface_expr::parse(syntax::parser& parser)
     PROFILE_FUNCTION();
     using tt = syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
+
+    std::vector<explicit_type_id> requirements;
+    if (parser.peek_token_is(tt::COLON)) {
+        parser.advance(); // current == :
+        do {
+            if (!requirements.empty()) { parser.advance(); } // current == +
+            requirements.emplace_back(TRY(explicit_type::parse(parser)));
+        } while (parser.peek_token_is(tt::PLUS));
+    }
     TRY(parser.expect_peek(tt::LBRACE));
 
     std::vector<assoc_type>  assoc_types;
@@ -3181,8 +3190,11 @@ auto interface_expr::parse(syntax::parser& parser)
     }
 
     TRY(parser.expect_peek(tt::RBRACE));
-    return parser.add_expr<interface_expr>(
-        start_token, std::move(assoc_types), std::move(assoc_consts), std::move(methods));
+    return parser.add_expr<interface_expr>(start_token,
+                                           std::move(assoc_types),
+                                           std::move(assoc_consts),
+                                           std::move(methods),
+                                           std::move(requirements));
 }
 
 auto type_expr::parse_dyn(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
