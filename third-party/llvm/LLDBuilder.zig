@@ -56,7 +56,7 @@ pub fn init(llvm: *const LLVMBuilder) *Self {
         .b = b,
         .llvm = llvm,
         .metadata = .{
-            .root = llvm.metadata.root.dupe(b),
+            .root = llvm.metadata.root.dupe(b.graph),
             .lld_include = llvm.metadata.root.path(b, "lld/include"),
             .vcs_version = b.addConfigHeader(.{ .include_path = "VCSVersion.inc" }, .{
                 .LLVM_REVISION = LLVMBuilder.llvm_revision,

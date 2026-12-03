@@ -21,10 +21,7 @@ pub fn configHeaders(
     xmlversion: *std.Build.Step.ConfigHeader,
 } {
     const config = b.addConfigHeader(.{ .style = styles.config }, .{
-        .HAVE_STDLIB_H = 1,
         .HAVE_STDINT_H = 1,
-        .HAVE_STAT = 1,
-        .HAVE_FSTAT = 1,
         .HAVE_FUNC_ATTRIBUTE_DESTRUCTOR = 1,
         .HAVE_LIBHISTORY = 0,
         .HAVE_LIBREADLINE = 0,

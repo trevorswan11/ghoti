@@ -421,9 +421,7 @@ pub fn build(self: *Self, config: struct {
                 const run_cmd = b.addRunArtifact(exe);
                 run_cmd.step.dependOn(install_step);
 
-                if (b.args) |args| {
-                    run_cmd.addArgs(args);
-                }
+                run_cmd.addPassthruArgs();
 
                 const kaleidoscope_step = b.step("kaleidoscope", "Run a Kaleidoscope Chapter's executable");
                 kaleidoscope_step.dependOn(&run_cmd.step);
@@ -2090,7 +2088,7 @@ fn buildIPO(self: *const Self) Artifact {
     const b = self.b;
 
     // https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/llvm/include/llvm/CMakeLists.txt
-    const runtime_helper = self.metadata.upstream.builder.build_root.handle.readFileAlloc(
+    const runtime_helper = self.metadata.upstream.builder.root.root_dir.handle.readFileAlloc(
         b.graph.io,
         "llvm/include/llvm/Transforms/IPO/InstrumentorRuntimeHelper.h",
         b.allocator,
