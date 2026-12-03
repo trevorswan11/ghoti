@@ -216,6 +216,8 @@ auto compilation::run() -> outcome {
     check_call_modifiers();
     apply_exports();
 
+    // Logs print with the warnings, in the order they were reached
+    for (auto& log : logs_) { warnings_.emplace_back(std::move(log)); }
     outcome out{
         .gir         = stdx::none,
         .diagnostics = sema::diagnostics{},
@@ -651,6 +653,20 @@ auto compilation::report_warning(const unit&   u,
     warning.set_origin(*u.source);
     warning.set_level(diagnostic_level::WARNING);
     warnings_.emplace_back(std::move(warning));
+}
+
+auto compilation::report_log(const unit& u, const source& src, std::string message) -> void {
+    const auto span{span_of(u, src)};
+    const bool repeated{std::ranges::any_of(logs_, [&](const sema::diagnostic& seen) {
+        return seen.get_message() == message && seen.get_span() == span &&
+               seen.origin().get() == u.source.get();
+    })};
+    if (repeated) { return; }
+
+    sema::diagnostic log{std::move(message), sema::error::COMPILE_LOG, span};
+    log.set_origin(*u.source);
+    log.set_level(diagnostic_level::INFO);
+    logs_.emplace_back(std::move(log));
 }
 
 auto compilation::location_of(const unit& u, const source& src) const -> source_location {

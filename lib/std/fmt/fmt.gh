@@ -113,6 +113,26 @@ pub const alloc_print = fn(
     return .of(buf);
 };
 
+/// The number of bytes `format` writes for `fmt` and `args`
+pub const count = fn(comptime fmt: []u8, args...): usize {
+    let mut counter: std.io.CountingWriter = .{};
+    format(&mut counter, fmt, args...)!;
+    return counter.count;
+};
+
+test count "measures the formatted output" {
+    @expect(count("{} + {} = {}", 2, 40, 42) == 11);
+    @expect(count("") == 0);
+}
+
+/// Formats `fmt` at compile time into an array exactly as long as the output
+pub const comptime_print = fn(comptime fmt: []u8, comptime args...): [count(fmt, args...)]u8 {
+    let mut buf: [count(fmt, args...)]mut u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = buf[..] };
+    format(&mut stream, fmt, args...)!;
+    return buf;
+};
+
 /// Formats one value according to `spec`, dispatching on its type.
 /// Types that implement `Format` take precedence over the builtin formatting
 pub const format_value = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
@@ -470,6 +490,13 @@ test alloc_print "allocates exactly the formatted output" {
     let failure: AllocPrintError = .out_of_memory;
     let bad: AllocPrintError = Error.bad_spec;
     @expect(failure != bad);
+}
+
+test comptime_print "formats at compile time into an exact array" {
+    const Pair = struct { a: i32, b: i32 };
+    const text = comptime_print("{} is {} bytes", @typeName(Pair), @sizeOf(Pair));
+    @expect(@TypeOf(text) == [15]u8);
+    @expect(std.mem.eql(u8, "Pair is 8 bytes", text[..]));
 }
 
 test format "a reference's address with {:p}" {

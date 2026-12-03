@@ -225,6 +225,17 @@ pub const AtomicRmwOp = enum {
 	<h3>{ "@setEvalRecursionLimit" }</h3>
 	<pre><code class="language-ghoti">{ `@setEvalRecursionLimit(limit: usize): void` }</code></pre>
 	<p>Sets the maximum recursion depth limit for compile-time expression evaluation. The default is 256, and a limit above 1000 is held at 1000, since each compile-time call nests on the compiler's own stack. The same limit bounds a chain of generic instances each made by the one before, as <code>f(n)</code> calling <code>f(n + 1)</code>.</p>
+	<h3>{ "@compileLog" }</h3>
+	<pre><code class="language-ghoti">{ `@compileLog(message: []u8): void` }</code></pre>
+	<p>Prints <code>message</code>, a string known at compile time, as an <code>info</code> diagnostic at the call when the compiler analyzes it. Unlike <code>{ "@compileError" }</code>, the build goes on. A call in a generic function logs once for each instantiation that reaches it, and a call reached again with the same text logs once. Build the message with <code>{ "++" }</code>, <code>{ "@typeName" }</code>, or <code>{ "std.fmt.comptime_print" }</code>:</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Pair = fn(comptime T: type): type {
+    @compileLog(std.fmt.comptime_print("Pair({}) is {} bytes", @typeName(T), 2 * @sizeOf(T)));
+    return struct { a: T, b: T };
+};` }
+		</code>
+	</pre>
 	<h3>{ "@export" }</h3>
 	<pre><code class="language-ghoti">{ `@export(function: auto, options: builtin.ExportOptions): void` }</code></pre>
 	<p>Defines <code>function</code>, a function declared with <code>const</code>, under the symbol <code>options.name</code>. <code>options.linkage</code> is <code>.strong</code> (the default) or <code>.weak</code>, which lets another definition of the symbol replace this one at link time, and <code>options.visibility</code> is <code>.default</code>, <code>.hidden</code>, or <code>.protected</code> (ELF only), as for the <code>{ `@[visibility(...)]` }</code> attribute.</p>

@@ -301,8 +301,9 @@ auto analyzer::unwrap_value(inst_id inst, const operand& op) -> result<operand> 
     if (propagates) { propagated.emplace(TRY(propagation_for(op, *shape, src))); }
     const auto flow{TRY(emit_flow(operand_ref, op, *shape, src))};
 
-    // At compile time the `continue` payload is a reference to the result
+    // At compile time the `continue` payload is a reference to the result, and `void` has one value
     if (flow.known && !flow.known->is_break) {
+        if (shape->output->get_kind() == sema::type_kind::VOID_) { return void_value(); }
         const auto referent{flow.known->payload ? comptime_referent(operand{*flow.known->payload})
                                                 : stdx::none};
         if (!referent) { return comp_.needs_runtime(u_, src); }

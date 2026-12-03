@@ -72,6 +72,29 @@ pub const x = older();
     CHECK(diag.at("range").at("start").at("line") == 3);
 }
 
+TEST_CASE("to_lsp_diagnostics reports a `@compileLog` as information") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_diagnostics_compile_log.gh"};
+    CHECK(loader.add(path, R"(
+pub const main = fn(): i32 {
+    @compileLog("built " ++ "here");
+    return 0;
+};
+)"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    CHECK(module->is_ok());
+
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    REQUIRE(diagnostics.size() == 1);
+    const auto& diag{diagnostics.at(0)};
+    CHECK(diag.at("severity") == 3);
+    CHECK(diag.at("code") == "COMPILE_LOG");
+    CHECK(diag.at("message") == "built here");
+    CHECK(diag.at("range").at("start").at("line") == 2);
+}
+
 TEST_CASE("a shared session that analyzes two impls of one interface keeps inherited defaults") {
     mod::overlay_loader loader;
     CHECK(loader.add(std::filesystem::path{"reader.gh"}, R"(

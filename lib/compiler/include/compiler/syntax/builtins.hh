@@ -124,6 +124,7 @@ enum class builtin_t : u8 {
     CMPXCHG_STRONG,
     FENCE,
     COMPILE_ERROR,
+    COMPILE_LOG,
     EMBED,
     CALL,
     ENUM_LITERAL,
@@ -276,6 +277,7 @@ constexpr builtin_def CMPXCHG_STRONG{"@cmpxchgStrong", builtin_t::CMPXCHG_STRONG
 constexpr builtin_def FENCE{"@fence", builtin_t::FENCE};
 
 constexpr builtin_def      COMPILE_ERROR{"@compileError", builtin_t::COMPILE_ERROR};
+constexpr builtin_def      COMPILE_LOG{"@compileLog", builtin_t::COMPILE_LOG};
 constexpr builtin_def      EMBED{"@embed", builtin_t::EMBED};
 constexpr builtin_def      CALL{"@call", builtin_t::CALL};
 constexpr builtin_def      ENUM_LITERAL{"@EnumLiteral", builtin_t::ENUM_LITERAL};
@@ -411,6 +413,7 @@ constexpr std::array ALL_BUILTINS{
     builtins::CMPXCHG_STRONG,
     builtins::FENCE,
     builtins::COMPILE_ERROR,
+    builtins::COMPILE_LOG,
     builtins::EMBED,
     builtins::CALL,
     builtins::ENUM_LITERAL,

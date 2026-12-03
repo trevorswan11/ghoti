@@ -1343,8 +1343,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` dropped the `;` of a jump ending an `if` outside a statement, as `fn(v: if (0) break;): T`, so the output didn't parse (#691)
 - Fixed: `ghoti fmt` wasn't idempotent when the trailing comma it gave a list broken for width forced that list on the next pass and changed what fit before it; it now formats its own output again until it settles, which costs nothing for an already formatted file (#711)
 - Fixed: a compile-time `@memset` over a huge array, as an element holding a `[2147483647]u8`, never finished; one too large to run is reported (#712)
+- Fixed: a compile-time call to `std.fmt.format` failed, since `?` and `!` on a result with a `void` payload, as `w.write_all(s)?`, gave back the whole result instead of `void` at compile time
+- Fixed: a compile-time `[N]u8` built from integers, as `.{ 104, 105 }` or an array a compile-time call filled, couldn't be read as text, so it couldn't be a `@compileError` message or a known `[]u8`
 
 ## Builtins
+- `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
+    - The message is a string literal or any string known at compile time, as `"T is " ++ @typeName(T)` or `std.fmt.comptime_print("{} bytes", @sizeOf(T))`
+    - A call reached again with the same text logs once, and a speculative compile-time evaluation the compiler abandons logs nothing
+    - The LSP shows a log as an information diagnostic
+    - `std.fmt.comptime_print(fmt, args...)` formats at compile time into an array exactly as long as its output, and `std.fmt.count(fmt, args...)` measures what `format` writes
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
     - `std.mem.read_int` loads its bytes in one go and swaps them only when the byte order isn't the target's
 - `@trunc(x)` rounds a float, or each lane of a float vector, toward zero (#435)

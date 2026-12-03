@@ -130,7 +130,7 @@ auto compilation::note_store(const comptime_place& p) -> void {
 }
 
 compilation::speculation::speculation(compilation& comp) noexcept
-    : diagnostics{comp.diagnostics_.size()}, memo{comp.memo_.size()},
+    : diagnostics{comp.diagnostics_.size()}, logs{comp.logs_.size()}, memo{comp.memo_.size()},
       runtime_site{comp.runtime_site_.has_value()}, owner{comp} {
     ++comp.speculating_;
 }
@@ -157,6 +157,7 @@ auto compilation::drop_value_errors(usize from) -> bool {
 
 auto compilation::abandon(const speculation& s) -> void {
     DISCARD(diagnostics_.split_off(s.diagnostics));
+    DISCARD(logs_.split_off(s.logs));
 
     // A call that failed here lost its error with the diagnostics, so its next use runs it again
     std::vector<memo_key> failed;
