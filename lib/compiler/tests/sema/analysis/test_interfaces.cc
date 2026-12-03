@@ -677,4 +677,93 @@ TEST_CASE("the orphan rule rejects an inherent impl on a primitive type") {
                           sema::error::ORPHAN_IMPL));
 }
 
+TEST_CASE("an interface's requirements must be implemented too") {
+    SECTION("Both impls are accepted") {
+        helpers::expect_accepted(R"(
+            const Named = interface { pub const name = fn(&self): i32; };
+            const Greeter = interface : Named { pub const greet = fn(&self): i32; };
+            const P = struct { id: i32 };
+            impl Named for P { pub const name = fn(&self): i32 { return self.id; }; }
+            impl Greeter for P { pub const greet = fn(&self): i32 { return self.name() + 1; }; }
+            pub const main = fn(): i32 { return (P{ .id = 1 }).greet(); };
+        )");
+    }
+
+    SECTION("A missing required impl is reported at the impl, noting the requirement") {
+        const auto found{helpers::analysis_diagnostics(R"(
+const Named = interface { pub const name = fn(&self): i32; };
+const Greeter = interface : Named { pub const greet = fn(&self): i32; };
+const P = struct { id: i32 };
+impl Greeter for P { pub const greet = fn(&self): i32 { return self.id; }; }
+pub const main = fn(): i32 { return (P{ .id = 1 }).greet(); };
+)")};
+        const auto at{std::ranges::find_if(found.errors, [](const auto& d) {
+            return d.get_error() == sema::error::MISSING_REQUIRED_IMPL;
+        })};
+        REQUIRE(at != found.errors.end());
+        CHECK(at->get_message() ==
+              "`P` implements `Greeter`, which requires `Named`; add `impl Named for P`");
+        REQUIRE(at->get_notes().size() == 1);
+        CHECK(at->get_notes()[0].text == "`Greeter` requires `Named` here");
+        REQUIRE(at->get_notes()[0].at);
+        CHECK(at->get_notes()[0].at->span.start.line == 2);
+    }
+
+    SECTION("Every interface in `A + B` is required") {
+        CHECK(checker_raised(R"(
+            const A = interface { pub const a = fn(&self): i32; };
+            const B = interface { pub const b = fn(&self): i32; };
+            const C = interface : A + B { pub const c = fn(&self): i32; };
+            const P = struct { id: i32 };
+            impl A for P { pub const a = fn(&self): i32 { return 1; }; }
+            impl C for P { pub const c = fn(&self): i32 { return 3; }; }
+            pub const main = fn(): i32 { return (P{ .id = 1 }).c(); };
+        )",
+                             sema::error::MISSING_REQUIRED_IMPL));
+    }
+}
+
+TEST_CASE("an interface can only require interfaces") {
+    CHECK(checker_raised(R"(
+        const I = interface : i32 { pub const f = fn(&self): i32; };
+        const P = struct { id: i32 };
+        impl I for P { pub const f = fn(&self): i32 { return self.id; }; }
+        pub const main = fn(): i32 { return (P{ .id = 1 }).f(); };
+    )",
+                         sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("an interface requiring itself is a cycle") {
+    CHECK(checker_raised(R"(
+        const A = interface : B { pub const a = fn(&self): i32; };
+        const B = interface : A { pub const b = fn(&self): i32; };
+        const P = struct { id: i32 };
+        impl A for P { pub const a = fn(&self): i32 { return 1; }; }
+        impl B for P { pub const b = fn(&self): i32 { return 2; }; }
+        pub const main = fn(): i32 { return (P{ .id = 1 }).a(); };
+    )",
+                         sema::error::CYCLIC_DEPENDENCY));
+}
+
+TEST_CASE("@implements and `impl I` bounds include an interface's requirements") {
+    helpers::expect_accepted(R"(
+        const Named = interface { pub const name = fn(&self): i32; };
+        const Greeter = interface : Named { pub const greet = fn(&self): i32; };
+        const Both = struct { id: i32 };
+        const OnlyNamed = struct { id: i32 };
+        impl Named for Both { pub const name = fn(&self): i32 { return self.id; }; }
+        impl Greeter for Both { pub const greet = fn(&self): i32 { return 0; }; }
+        impl Named for OnlyNamed { pub const name = fn(&self): i32 { return self.id; }; }
+
+        // A bound on `Greeter` may use what `Named` gives
+        const name_of = fn(x: impl Greeter): i32 { return x.name(); };
+
+        pub const main = fn(): i32 {
+            if comptime (!@implements(Both, Greeter)) { @compileError("Both implements Greeter"); }
+            if comptime (@implements(OnlyNamed, Greeter)) { @compileError("OnlyNamed doesn't"); }
+            return name_of(Both{ .id = 3 });
+        };
+    )");
+}
+
 } // namespace ghoti::tests

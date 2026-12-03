@@ -105,6 +105,13 @@ struct impl_instance {
     stdx::option<std::string> vtable{};
 };
 
+// An interface `interface : A + B` requires its implementers to implement too
+struct interface_requirement {
+    gsl::not_null<sema::type*> type;
+    // Where the interface names it
+    source at;
+};
+
 // One method an interface declares, in vtable order
 struct interface_method {
     std::string_view name;

@@ -1871,9 +1871,7 @@ auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) 
         return operand{comp_.constants().intern(false, bool_type)};
     }
 
-    const auto impls{TRY(comp_.impls_of(target))};
-    const bool found{std::ranges::any_of(
-        impls, [&](const auto applied) { return applied->interface == iface; })};
+    const bool found{TRY(comp_.implements(target, iface))};
     return operand{comp_.constants().intern(found, bool_type)};
 }
 

@@ -154,6 +154,7 @@ enum class error : u8 {
     ALIASED_MUTABLE_CAPTURE,
     STALE_CAPTURE,
     ILLEGAL_CLOSURE_CAPTURE,
+    MISSING_REQUIRED_IMPL,
 };
 
 using diagnostic  = diagnostic<error>;

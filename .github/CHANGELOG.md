@@ -1195,6 +1195,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `A || B` picks a power-of-two tag type wide enough for every value when neither side's holds them
 - A `comptime xs...` pack knows every element at compile time, like a run of `comptime x: auto` parameters, so it takes enum literals, types and untyped numbers; each set of values is its own instance (#533)
 - `@This()` in an impl body names the impl's target outside a method too, as in `const Out = @This();`, and in a parameterized impl names each instance it applies to; in an interface body it stays an error (#534)
+- An interface can require others, as `const Greeter = interface : Named + Debug { ... };`, so implementing it means implementing those too (#770)
+    - An impl of `Greeter` without one of `Named` is `MISSING_REQUIRED_IMPL`, with a note at the requirement
+    - Default methods may call the required interfaces' methods, and an `impl Greeter` parameter may too
+    - `@implements(T, Greeter)` and `impl Greeter` bounds hold only when the requirements are implemented as well
+    - A requirement that isn't an interface is an error, and so is an interface that reaches itself through its requirements
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)

@@ -412,6 +412,12 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
         lower_attributes(method.attributes, stdx::none, record.attrs);
         methods.emplace_back(std::move(record));
     }
+
+    std::vector<std::vector<inst_id>> requirements;
+    requirements.reserve(node.requirements.size());
+    for (const auto requirement : node.requirements) {
+        requirements.emplace_back(type_body(requirement));
+    }
     const auto [captures, outer]{finish_aggregate(src)};
 
     auto record{writer()};
@@ -430,6 +436,8 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
             .body_field(method.signature)
             .body_field(method.attrs);
     }
+    record.count(requirements.size());
+    for (const auto& requirement : requirements) { record.body_field(requirement); }
     fill_pl(inst, tag::interface_decl, record);
     return inst_ref(inst);
 }

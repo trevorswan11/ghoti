@@ -269,6 +269,11 @@ class compilation {
     auto check_conformance(impl_instance& applied) -> void;
     // Reports a method signature of an interface whose types can't hold their values
     auto check_interface(nominal& iface) -> void;
+    // The interfaces `interface : A + B` requires, each reported once if it isn't an interface
+    [[nodiscard]] auto interface_requirements(nominal& iface)
+        -> gsl::span<const interface_requirement>;
+    // Whether `target` implements `iface` and every interface it requires
+    [[nodiscard]] auto implements(sema::type& target, sema::type& iface) -> result<bool>;
 
     // `dyn` (dyn.cc)
     [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
@@ -706,6 +711,8 @@ class compilation {
     std::vector<modified_call>   modified_calls_;
     // Each type whose impls were checked
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
+    ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
+                                                                   requirements_;
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
     std::vector<gsl::not_null<const instance*>>                    bodies_;
