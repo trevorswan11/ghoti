@@ -3211,7 +3211,7 @@ namespace {
     -> stdx::result<std::pair<function_header, explicit_type_id>, syntax::diagnostic> {
     const syntax::parser::function_scope fn_scope{parser};
     auto                                 header{TRY(parse_function_header(parser))};
-    TRY(try_parse_callconv(parser));
+    DISCARD(TRY(try_parse_callconv(parser)));
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     const auto return_type{TRY([&] {
         const syntax::parser::impl_sugar_scope impl_sugar{parser};

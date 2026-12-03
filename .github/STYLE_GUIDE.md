@@ -39,7 +39,7 @@ Upon PR creation and workflow approval, GitHub actions will run `zig build fmt-c
 ### Zig
 #### Naming
 - **Files**: `snake_case.cc`, `snake_case.hh`
-- Follow the [Zig Standard Library style](https://ziglang.org/documentation/0.16.0/#Style-Guide)
+- Follow the [Zig Standard Library style](https://ziglang.org/documentation/0.17.1/#Style-Guide)
 
 #### General
 - Use PascalCase for functions that return a type

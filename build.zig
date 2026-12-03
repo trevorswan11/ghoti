@@ -128,7 +128,7 @@ pub fn build(b: *std.Build) !void {
     });
 
     // Last, so the keep-list sees every install step. LLVM, LLD and Clang are protected.
-    const llvm_root = b.dependency("llvm", .{}).builder.build_root.path orelse "";
+    const llvm_root = try b.dependency("llvm", .{}).builder.root.joinString(b.graph.arena, ".");
     _ = try stdx.steps.addPrune(b, .{
         .runner = stdx_dep.artifact("prune"),
         .protected_roots = if (llvm_root.len > 0) &.{llvm_root} else &.{},
@@ -204,6 +204,7 @@ pub const ProjectPaths = struct {
                 "build.zig",
                 "build.zig.zon",
                 stack_trace,
+                "tools/build_helper.zig",
                 site ++ "rebuild.zig",
                 third_party ++ "go/SiteBuilder.zig",
             },
@@ -255,24 +256,25 @@ const TestArtifacts = struct {
             self.driver_tests,
         };
 
+        const stdlib_env: []const BuildHelper.Pair = &.{
+            .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } },
+        };
         const test_step = b.step("test", "Run all unit tests");
         for (artifacts) |artifact| {
-            if (stdx.utils.ExecutableBehavior.installArtifact(
-                b,
-                artifact,
-                test_step,
-                install_dir,
-                install_only,
-            )) |run| {
-                run.setEnvironmentVariable("GHOTI_STDLIB", b.pathFromRoot(ProjectPaths.stdlib_entry));
+            _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, test_step, install_dir, true);
+            if (!install_only) {
+                const run = BuildHelper.runArtifactWithEnv(b, artifact, stdlib_env);
+                run.step.dependOn(b.getInstallStep());
+                test_step.dependOn(&run.step);
             }
         }
 
         // The differential suite over every type and boundary value: slow, for release prep
-        const full = b.addRunArtifact(self.compiler_tests);
+        const full = BuildHelper.runArtifactWithEnv(b, self.compiler_tests, &.{
+            stdlib_env[0],
+            .{ .name = "GHOTI_DIFF_FULL", .value = .{ .string = "1" } },
+        });
         full.addArgs(&.{ "-#", "[#test_semantics_differential]" });
-        full.setEnvironmentVariable("GHOTI_STDLIB", b.pathFromRoot(ProjectPaths.stdlib_entry));
-        full.setEnvironmentVariable("GHOTI_DIFF_FULL", "1");
         full.has_side_effects = true;
         const full_step = b.step("test-semantics", "Run the compile-time vs runtime differential suite over every type and boundary value");
         full_step.dependOn(&full.step);
@@ -290,10 +292,12 @@ const TestArtifacts = struct {
         const fuzz_case = b.option([]const u8, "fuzz-case", "The crashing .gh file or .lsp session fuzz-reduce shrinks");
 
         // Random-seed differential rounds for a time budget
-        const semantics = b.addRunArtifact(self.compiler_tests);
+        const stdlib: BuildHelper.Pair = .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } };
+        const semantics = BuildHelper.runArtifactWithEnv(b, self.compiler_tests, &.{
+            stdlib,
+            .{ .name = "GHOTI_DIFF_FUZZ_MINUTES", .value = .{ .string = b.fmt("{d}", .{fuzz_minutes}) } },
+        });
         semantics.addArg("[.fuzz-semantics]");
-        semantics.setEnvironmentVariable("GHOTI_STDLIB", b.pathFromRoot(ProjectPaths.stdlib_entry));
-        semantics.setEnvironmentVariable("GHOTI_DIFF_FUZZ_MINUTES", b.fmt("{d}", .{fuzz_minutes}));
         semantics.has_side_effects = true;
         const semantics_step = b.step("fuzz-semantics", "Check compile-time folding against runtime results on random operands");
         semantics_step.dependOn(&semantics.step);
@@ -303,11 +307,6 @@ const TestArtifacts = struct {
         fuzz_ghoti.name = "ghoti-fuzz";
         fuzz_ghoti.out_filename = fuzz_name;
         const install_fuzz_ghoti = b.addInstallArtifact(fuzz_ghoti, .{});
-        const absolute = struct {
-            fn path(owner: *std.Build, p: []const u8) []const u8 {
-                return if (std.fs.path.isAbsolute(p)) p else owner.pathFromRoot(p);
-            }
-        };
 
         const Runner = struct {
             name: []const u8,
@@ -332,21 +331,101 @@ const TestArtifacts = struct {
             },
         };
         for (runners) |runner| {
-            const run = b.addRunArtifact(self.driver_tests);
+            var env: stdx.ArrayList(BuildHelper.Pair) = .fromSlice(b, &.{
+                stdlib,
+                .{ .name = "GHOTI_REPO_ROOT", .value = .{ .directory = b.path(".") } },
+                .{ .name = "GHOTI", .value = .{ .artifact = fuzz_ghoti } },
+                .{ .name = "GHOTI_FUZZ_MINUTES", .value = .{ .string = b.fmt("{d}", .{fuzz_minutes}) } },
+                .{ .name = "GHOTI_FUZZ_DIR", .value = .{ .string = absoluteFromRoot(b, fuzz_dir orelse "zig-out/fuzz") } },
+            });
+            if (fuzz_replay) |dir| env.append(.{ .name = "GHOTI_FUZZ_REPLAY", .value = .{ .string = absoluteFromRoot(b, dir) } });
+            if (fuzz_case) |file| env.append(.{ .name = "GHOTI_FUZZ_CASE", .value = .{ .string = absoluteFromRoot(b, file) } });
+            const run = BuildHelper.runArtifactWithEnv(b, self.driver_tests, env.wrapped.items);
             run.addArg(runner.filter);
-            run.setEnvironmentVariable("GHOTI_STDLIB", b.pathFromRoot(ProjectPaths.stdlib_entry));
-            run.setEnvironmentVariable("GHOTI_REPO_ROOT", b.pathFromRoot("."));
-            run.setEnvironmentVariable("GHOTI", b.getInstallPath(.bin, fuzz_name));
-            run.setEnvironmentVariable("GHOTI_FUZZ_MINUTES", b.fmt("{d}", .{fuzz_minutes}));
-            run.setEnvironmentVariable("GHOTI_FUZZ_DIR", if (fuzz_dir) |dir| absolute.path(b, dir) else b.getInstallPath(.prefix, "fuzz"));
-            if (fuzz_replay) |dir| run.setEnvironmentVariable("GHOTI_FUZZ_REPLAY", absolute.path(b, dir));
-            if (fuzz_case) |file| run.setEnvironmentVariable("GHOTI_FUZZ_CASE", absolute.path(b, file));
             run.has_side_effects = true;
             run.step.dependOn(&install_fuzz_ghoti.step);
             b.step(runner.name, runner.desc).dependOn(&run.step);
         }
     }
 };
+
+/// Runs `tools/build_helper.zig`, for steps that need paths only known once the build runs
+pub const BuildHelper = struct {
+    var tool: ?*std.Build.Step.Compile = null;
+
+    pub const Value = union(enum) {
+        string: []const u8,
+        file: std.Build.LazyPath,
+        directory: std.Build.LazyPath,
+        artifact: *std.Build.Step.Compile,
+    };
+
+    pub const Pair = struct {
+        name: []const u8,
+        value: Value,
+        suffix: []const u8 = "",
+    };
+
+    fn compile(b: *std.Build) *std.Build.Step.Compile {
+        if (tool) |t| return t;
+        tool = b.addExecutable(.{
+            .name = "build_helper",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/build_helper.zig"),
+                .target = b.graph.host,
+                .optimize = .Debug,
+            }),
+        });
+        return tool.?;
+    }
+
+    fn addPair(run: *std.Build.Step.Run, pair: Pair) void {
+        const b = run.step.owner;
+        const options: std.Build.Step.Run.PathArgOptions = .{
+            .prefix = b.fmt("{s}=", .{pair.name}),
+            .suffix = pair.suffix,
+            .make_absolute = true,
+        };
+        switch (pair.value) {
+            .string => |s| run.addArg(b.fmt("{s}={s}{s}", .{ pair.name, s, pair.suffix })),
+            .file => |path| run.addFileArg2(path, options),
+            .directory => |path| run.addDirectoryArg2(path, options),
+            .artifact => |artifact| run.addArtifactArg2(artifact, options),
+        }
+    }
+
+    /// Runs `exe` with `env` added to its environment. Its arguments go on the returned step
+    pub fn runWithEnv(b: *std.Build, exe: std.Build.LazyPath, env: []const Pair) *std.Build.Step.Run {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("env");
+        for (env) |pair| addPair(run, pair);
+        run.addArg("--");
+        run.addFileArg2(exe, .{ .make_absolute = true });
+        return run;
+    }
+
+    pub fn runArtifactWithEnv(b: *std.Build, exe: *std.Build.Step.Compile, env: []const Pair) *std.Build.Step.Run {
+        return runWithEnv(b, exe.getEmittedBin(), env);
+    }
+
+    /// An include directory holding `include_path`, which defines each name as a string literal
+    pub fn header(b: *std.Build, include_path: []const u8, defines: []const Pair) std.Build.LazyPath {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("header");
+        const dir = run.addOutputDirectoryArg("include");
+        run.addArg(include_path);
+        for (defines) |pair| addPair(run, pair);
+        return dir;
+    }
+};
+
+/// Absolute path of `sub_path`, relative to the build root unless already absolute
+fn absoluteFromRoot(b: *std.Build, sub_path: []const u8) []const u8 {
+    if (std.fs.path.isAbsolute(sub_path)) return sub_path;
+    const root = b.root.root_dir.handle.realPathFileAlloc(b.graph.io, ".", b.graph.arena) catch |err|
+        std.debug.panic("unable to resolve the build root: {t}", .{err});
+    return b.pathJoin(&.{ root, sub_path });
+}
 
 const version_str = zon.version;
 const version = std.SemanticVersion.parse(version_str) catch @compileError("Malformed version");
@@ -634,13 +713,9 @@ fn addArtifacts(
         const archive_fixture = b.addSystemCommand(&.{ b.graph.zig_exe, "ar", "rcs" });
         const fixture_archive = archive_fixture.addOutputFileArg(fixture_name);
         archive_fixture.addFileArg(cabi_fixture.getEmittedBin());
-        const fixture_dir: std.Build.InstallDir = .{ .custom = "tests" };
-        const install_fixture = b.addInstallFileWithDir(fixture_archive, fixture_dir, fixture_name);
-        const test_fixtures_h = b.addConfigHeader(.{ .include_path = "ghoti/test_fixtures.h" }, .{
-            .GHOTI_CABI_FIXTURE = b.getInstallPath(fixture_dir, fixture_name),
-        });
-        compiler_tests.root_module.addConfigHeader(test_fixtures_h);
-        compiler_tests.step.dependOn(&install_fixture.step);
+        compiler_tests.root_module.addIncludePath(BuildHelper.header(b, "ghoti/test_fixtures.h", &.{
+            .{ .name = "GHOTI_CABI_FIXTURE", .value = .{ .file = fixture_archive } },
+        }));
         try stdx.DepStamp.add(b, support_tests, &(ProjectPaths.support_deps ++ .{ProjectPaths.support.tests}));
         try stdx.DepStamp.add(b, compiler_tests, &(ProjectPaths.compiler_deps ++ .{ProjectPaths.compiler.tests}));
 
@@ -753,7 +828,7 @@ fn addTooling(b: *std.Build, config: struct {
         go_vet.step.dependOn(&site.main_builder.step);
         check_step.dependOn(&go_vet.step);
     }
-    check_step.dependOn(&config.cdb_gen.step);
+    check_step.dependOn(config.cdb_gen.step);
 
     var counted_files: stdx.ArrayList([]const u8) = .init(b);
     try stdx.utils.collectFilesInto(b, "third-party", .{
@@ -766,12 +841,7 @@ fn addTooling(b: *std.Build, config: struct {
     try stdx.utils.collectFilesInto(b, "examples", .{ .allowed_extensions = &counted_extensions }, &counted_files);
     try stdx.utils.collectFilesInto(b, "tools", .{ .allowed_extensions = &counted_extensions }, &counted_files);
 
-    const KiB = 1024;
-    const MiB = KiB * KiB;
-    _ = LOCCounter.init(b, .{
-        .counted_files = counted_files.wrapped.items,
-        .file_buf_size = 100 * MiB,
-    });
+    _ = LOCCounter.init(b, .{ .counted_files = counted_files.wrapped.items });
 }
 
 // Compilation takes a while and I don't have a data center to run this on

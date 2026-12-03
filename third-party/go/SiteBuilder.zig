@@ -34,7 +34,7 @@ rebuild: *std.Build.Step.Compile = undefined,
 work_update_src: *std.Build.Step.UpdateSourceFiles = undefined,
 
 pub fn init(b: *std.Build, optimize: std.builtin.OptimizeMode) !?*Self {
-    const go_path = b.findProgram(&.{"go"}, &.{}) catch return null;
+    const go_path = b.findProgram(.{ .names = &.{"go"} }) orelse return null;
     const templ_dep = b.lazyDependency("templ", .{});
     const air_dep = b.lazyDependency("air", .{});
     if (templ_dep == null or air_dep == null) return null;
@@ -45,7 +45,7 @@ pub fn init(b: *std.Build, optimize: std.builtin.OptimizeMode) !?*Self {
         .optimize = optimize,
         .site_path = b.path(ProjectPaths.site),
         .go_exe_path = go_path,
-        .go_fmt_path = b.findProgram(&.{"gofmt"}, &.{}) catch null,
+        .go_fmt_path = b.findProgram(.{ .names = &.{"gofmt"} }),
         .templ = .{ .dep = templ_dep.? },
         .air = .{ .dep = air_dep.? },
     };
@@ -117,30 +117,29 @@ fn buildOneShots(self: *Self) void {
 
 fn buildWatch(self: *Self) void {
     const b = self.b;
-    const watch_site_run: *std.Build.Step.Run = .create(b, "run air");
+    const dev_path: std.Build.LazyPath = .{ .relative = .{ .base = .install_prefix, .sub_path = output_path ++ "dev" } };
+    const output = stdx.utils.tryAppendExe(b.allocator, b.graph.host, std.fs.path.sep_str ++ devserver_exe);
+    const watch_site_run = parent_build.BuildHelper.runWithEnv(b, self.air.artifact_path, &.{
+        .{ .name = "GHOTI_TEMPL_ARTIFACT", .value = .{ .file = self.templ.artifact_path } },
+        .{ .name = "GHOTI_GO_PATH", .value = .{ .string = self.go_exe_path } },
+        .{ .name = "GHOTI_SITE_OUTPUT", .value = .{ .directory = dev_path }, .suffix = output },
+    });
+    watch_site_run.setName("run air");
     watch_site_run.step.dependOn(&self.air.install.step);
-    const abs_dev_path = b.pathJoin(&.{ b.install_prefix, output_dev_path });
-    watch_site_run.setEnvironmentVariable("GHOTI_TEMPL_ARTIFACT", b.pathJoin(&.{
-        abs_dev_path,
-        self.templ.install.dest_rel_path,
-    }));
-    watch_site_run.setEnvironmentVariable("GHOTI_GO_PATH", self.go_exe_path);
-    const output = stdx.utils.tryAppendExe(b.allocator, b.graph.host, b.pathJoin(&.{ abs_dev_path, devserver_exe }));
-    watch_site_run.setEnvironmentVariable("GHOTI_SITE_OUTPUT", output);
+    watch_site_run.step.dependOn(&self.templ.install.step);
 
-    watch_site_run.addFileArg(self.air.artifact_path);
     watch_site_run.addArg("--build.cmd");
-    watch_site_run.addArtifactArg(self.rebuild);
+    watch_site_run.addArtifactArg2(self.rebuild, .{ .make_absolute = true });
+    watch_site_run.addArg("--build.entrypoint");
+    watch_site_run.addDirectoryArg2(dev_path, .{ .suffix = output, .make_absolute = true });
     watch_site_run.addArgs(&.{
-        "--build.entrypoint",
-        output,
         "--build.include_ext",
         "go,templ",
         "--build.exclude_regex",
         ".*_templ.go,.*_test.go",
         "-tmp_dir",
-        abs_dev_path,
     });
+    watch_site_run.addDirectoryArg2(dev_path, .{ .make_absolute = true });
     watch_site_run.setCwd(self.site_path);
 
     const watch_site = b.step("watch-site", "Kick off live reloading of the project's website");
@@ -149,7 +148,9 @@ fn buildWatch(self: *Self) void {
 
 fn addGoWork(self: *const Self) !*std.Build.Step.UpdateSourceFiles {
     const b = self.b;
-    const templ_path = try self.templ.dep.path(".").getPath4(b, null);
+    // go.work sits in site/, so the package's root has to be absolute
+    const templ_root = self.templ.dep.builder.root;
+    const templ_path = try templ_root.root_dir.handle.realPathFileAlloc(b.graph.io, templ_root.subPathOrDot(), b.allocator);
     const go_work_content = b.fmt(
         \\go 1.26.3
         \\
@@ -157,7 +158,7 @@ fn addGoWork(self: *const Self) !*std.Build.Step.UpdateSourceFiles {
         \\  .
         \\  {s}
         \\)
-    , .{try templ_path.toString(b.allocator)});
+    , .{templ_path});
     const write_work = b.addWriteFile(go_work, go_work_content);
     const gen_work = write_work.getDirectory().path(b, go_work);
     const update = b.addUpdateSourceFiles();

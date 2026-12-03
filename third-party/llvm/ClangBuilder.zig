@@ -145,7 +145,7 @@ pub fn init(llvm: *const LLVMBuilder) *Self {
         .b = b,
         .llvm = llvm,
         .metadata = .{
-            .root = llvm.metadata.root.dupe(b),
+            .root = llvm.metadata.root.dupe(b.graph),
             .clang_include = llvm.metadata.root.path(b, "clang/include"),
             .vcs_version = b.addConfigHeader(.{ .include_path = "VCSVersion.inc" }, .{
                 .LLVM_REVISION = LLVMBuilder.llvm_revision,
@@ -380,12 +380,7 @@ fn buildBasic(self: *Self) Artifact {
         .include_path = "clang/Basic/Version.inc",
     }, .{
         .CLANG_VERSION = LLVMBuilder.version_str,
-        .CLANG_VERSION_STRING = LLVMBuilder.version_str,
         .CLANG_VERSION_MAJOR = @as(i32, @intCast(LLVMBuilder.version.major)),
-        .CLANG_VERSION_MAJOR_STRING = std.fmt.comptimePrint(
-            "{d}",
-            .{LLVMBuilder.version.major},
-        ),
         .CLANG_VERSION_MINOR = @as(i32, @intCast(LLVMBuilder.version.minor)),
         .CLANG_VERSION_PATCHLEVEL = @as(i32, @intCast(LLVMBuilder.version.patch)),
         .MAX_CLANG_ABI_COMPAT_VERSION = @as(i32, @intCast(LLVMBuilder.version.major)),
