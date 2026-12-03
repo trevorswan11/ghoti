@@ -323,6 +323,20 @@ test starts_with {
     @expect(!starts_with(u8, "Needle in haystack", "haystack"));
 }
 
+/// Returns true if haystack ends with needle.
+/// Time complexity: O(needle.len)
+pub const ends_with = fn(comptime T: type, haystack: []T, needle: []T): bool {
+    return if (needle.len > haystack.len) false
+        else eql(T, haystack[haystack.len - needle.len..], needle);
+};
+
+test ends_with {
+    @expect(ends_with(u8, "Needle in haystack", "haystack"));
+    @expect(ends_with(u8, "haystack", ""));
+    @expect(!ends_with(u8, "Bob", "Bo"));
+    @expect(!ends_with(u8, "Bob", "Bobby"));
+}
+
 /// Reads an integer from the leading bytes of `bytes` in the given byte order.
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
 pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): T {
@@ -448,4 +462,37 @@ pub const tokenize = token_iterator.tokenize;
 
 test {
     import "token_iterator.gh";
+}
+
+import "search.gh" as search;
+
+pub const find = search.find;
+pub const find_last = search.find_last;
+pub const find_pos = search.find_pos;
+pub const find_scalar = search.find_scalar;
+pub const find_scalar_last = search.find_scalar_last;
+pub const find_scalar_pos = search.find_scalar_pos;
+pub const find_any = search.find_any;
+pub const find_last_any = search.find_last_any;
+pub const find_any_pos = search.find_any_pos;
+pub const find_none = search.find_none;
+pub const find_last_none = search.find_last_none;
+pub const find_none_pos = search.find_none_pos;
+pub const count = search.count;
+pub const count_scalar = search.count_scalar;
+pub const contains_at_least = search.contains_at_least;
+pub const contains_at_least_scalar = search.contains_at_least_scalar;
+
+test {
+    import "search.gh";
+}
+
+import "trim.gh" as trimming;
+
+pub const trim = trimming.trim;
+pub const trim_start = trimming.trim_start;
+pub const trim_end = trimming.trim_end;
+
+test {
+    import "trim.gh";
 }

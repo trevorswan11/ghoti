@@ -1,0 +1,315 @@
+//! Linear searches for items and sub-slices of a slice.
+//!
+//! Based on: https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/mem.zig
+import std;
+
+const eql = std.mem.eql;
+
+/// The index of the first `value` in `slice`.
+pub const find_scalar = fn(comptime T: type, slice: []T, value: T): std.Option(usize) {
+    return find_scalar_pos(T, slice, 0, value);
+};
+
+/// The index of the last `value` in `slice`.
+pub const find_scalar_last = fn(comptime T: type, slice: []T, value: T): std.Option(usize) {
+    let mut i = slice.len;
+    while (i != 0) {
+        i -= 1;
+        if (slice[i] == value) return .of(i);
+    }
+    return .empty;
+};
+
+/// The index of the first `value` in `slice` at or after `start_index`.
+pub const find_scalar_pos = fn(
+    comptime T: type,
+    slice: []T,
+    start_index: usize,
+    value: T,
+): std.Option(usize) {
+    if (start_index >= slice.len) return .empty;
+    for (slice[start_index..], start_index..) |item, i| {
+        if (item == value) return .of(i);
+    }
+    return .empty;
+};
+
+test find_scalar "and its last and positioned forms" {
+    @expect(find_scalar(u8, "abcabc", 'b').eq(1));
+    @expect(find_scalar(u8, "abcabc", 'z') == .none);
+    @expect(find_scalar(u8, "", 'a') == .none);
+
+    @expect(find_scalar_last(u8, "abcabc", 'b').eq(4));
+    @expect(find_scalar_last(u8, "abcabc", 'z') == .none);
+    @expect(find_scalar_last(u8, "", 'a') == .none);
+
+    @expect(find_scalar_pos(u8, "abcabc", 2, 'b').eq(4));
+    @expect(find_scalar_pos(u8, "abcabc", 1, 'b').eq(1));
+    @expect(find_scalar_pos(u8, "abcabc", 6, 'a') == .none);
+    @expect(find_scalar_pos(u8, "abcabc", 100, 'a') == .none);
+
+    const values = [_]i32{ 3, -1, 7, -1 };
+    @expect(find_scalar(i32, &values, -1).eq(1));
+    @expect(find_scalar_last(i32, &values, -1).eq(3));
+}
+
+/// The index of the first item of `slice` that is one of `values`.
+pub const find_any = fn(comptime T: type, slice: []T, values: []T): std.Option(usize) {
+    return find_any_pos(T, slice, 0, values);
+};
+
+/// The index of the last item of `slice` that is one of `values`.
+pub const find_last_any = fn(comptime T: type, slice: []T, values: []T): std.Option(usize) {
+    let mut i = slice.len;
+    while (i != 0) {
+        i -= 1;
+        for (values) |value| {
+            if (slice[i] == value) return .of(i);
+        }
+    }
+    return .empty;
+};
+
+/// The index of the first item of `slice` at or after `start_index` that is one of `values`.
+pub const find_any_pos = fn(
+    comptime T: type,
+    slice: []T,
+    start_index: usize,
+    values: []T,
+): std.Option(usize) {
+    if (start_index >= slice.len) return .empty;
+    for (slice[start_index..], start_index..) |item, i| {
+        for (values) |value| {
+            if (item == value) return .of(i);
+        }
+    }
+    return .empty;
+};
+
+test find_any "and its last and positioned forms" {
+    @expect(find_any(u8, "hello, world", ", ").eq(5));
+    @expect(find_any(u8, "hello", "xyz") == .none);
+    @expect(find_any(u8, "hello", "") == .none);
+
+    @expect(find_last_any(u8, "a,b c", ", ").eq(3));
+    @expect(find_last_any(u8, "abc", "xyz") == .none);
+
+    @expect(find_any_pos(u8, "a,b,c", 2, ",").eq(3));
+    @expect(find_any_pos(u8, "a,b,c", 5, ",") == .none);
+}
+
+/// The index of the first item of `slice` that is none of `values`, like C's `strspn`.
+pub const find_none = fn(comptime T: type, slice: []T, values: []T): std.Option(usize) {
+    return find_none_pos(T, slice, 0, values);
+};
+
+/// The index of the last item of `slice` that is none of `values`.
+pub const find_last_none = fn(comptime T: type, slice: []T, values: []T): std.Option(usize) {
+    let mut i = slice.len;
+    outer: while (i != 0) {
+        i -= 1;
+        for (values) |value| {
+            if (slice[i] == value) continue :outer;
+        }
+        return .of(i);
+    }
+    return .empty;
+};
+
+/// The index of the first item of `slice` at or after `start_index` that is none of `values`.
+pub const find_none_pos = fn(
+    comptime T: type,
+    slice: []T,
+    start_index: usize,
+    values: []T,
+): std.Option(usize) {
+    if (start_index >= slice.len) return .empty;
+    outer: for (slice[start_index..], start_index..) |item, i| {
+        for (values) |value| {
+            if (item == value) continue :outer;
+        }
+        return .of(i);
+    }
+    return .empty;
+};
+
+test find_none "and its last and positioned forms" {
+    @expect(find_none(u8, "abc123", "123").eq(0));
+    @expect(find_last_none(u8, "abc123", "123").eq(2));
+    @expect(find_none(u8, "123abc", "123").eq(3));
+    @expect(find_last_none(u8, "123abc", "123").eq(5));
+    @expect(find_none(u8, "123123", "123") == .none);
+    @expect(find_none(u8, "333333", "123") == .none);
+    @expect(find_last_none(u8, "", "123") == .none);
+
+    @expect(find_none_pos(u8, "abc123", 3, "321") == .none);
+    @expect(find_none_pos(u8, "  a  b", 3, " ").eq(5));
+}
+
+/// The index of the first `needle` in `haystack`. An empty `needle` is found at 0.
+pub const find = fn(comptime T: type, haystack: []T, needle: []T): std.Option(usize) {
+    return find_pos(T, haystack, 0, needle);
+};
+
+/// The index of the last `needle` in `haystack`. An empty `needle` is found at the end.
+pub const find_last = fn(comptime T: type, haystack: []T, needle: []T): std.Option(usize) {
+    if (needle.len > haystack.len) return .empty;
+    let mut i = haystack.len - needle.len;
+    while (true) : (i -= 1) {
+        if (eql(T, haystack[i..][0..needle.len], needle)) return .of(i);
+        if (i == 0) return .empty;
+    }
+};
+
+/// The index of the first `needle` in `haystack` at or after `start_index`. An empty `needle`
+/// is found at `start_index`.
+pub const find_pos = fn(
+    comptime T: type,
+    haystack: []T,
+    start_index: usize,
+    needle: []T,
+): std.Option(usize) {
+    if (needle.len > haystack.len) return .empty;
+    if (needle.len == 0) return .of(start_index);
+    if (needle.len == 1) return find_scalar_pos(T, haystack, start_index, needle[0]);
+
+    let end = haystack.len - needle.len;
+    let mut i = start_index;
+    while (i <= end) : (i += 1) {
+        if (eql(T, haystack[i..][0..needle.len], needle)) return .of(i);
+    }
+    return .empty;
+};
+
+test find "and its last and positioned forms" {
+    @expect(find(u8, "one two three four five six", "four").eq(14));
+    @expect(find(u8, "one two three four", "gour") == .none);
+    @expect(find(u8, "foo", "foo").eq(0));
+    @expect(find(u8, "foo", "fool") == .none);
+    @expect(find(u8, "foo", "").eq(0));
+    @expect(find(u8, "abcabc", "c").eq(2));
+
+    @expect(find_last(u8, "one two three four five six", "six").eq(24));
+    @expect(find_last(u8, "abcabc", "abc").eq(3));
+    @expect(find_last(u8, "abc", "abc").eq(0));
+    @expect(find_last(u8, "abc", "abcd") == .none);
+    @expect(find_last(u8, "abc", "x") == .none);
+    @expect(find_last(u8, "abc", "").eq(3));
+
+    @expect(find_pos(u8, "abcabc", 1, "abc").eq(3));
+    @expect(find_pos(u8, "abcabc", 4, "abc") == .none);
+    @expect(find_pos(u8, "abracadabra", 5, "").eq(5));
+    @expect(find_pos(u8, "abcabc", 2, "c").eq(2));
+}
+
+/// How many times `needle` appears in `haystack`, not counting overlaps. Asserts that
+/// `needle` isn't empty.
+pub const count = fn(comptime T: type, haystack: []T, needle: []T): usize {
+    @assert(needle.len > 0);
+    if (needle.len == 1) return count_scalar(T, haystack, needle[0]);
+
+    let mut i = 0uz;
+    let mut found = 0uz;
+    while (find_pos(T, haystack, i, needle)) |at| {
+        i = at + needle.len;
+        found += 1;
+    }
+    return found;
+};
+
+/// How many times `value` appears in `slice`.
+pub const count_scalar = fn(comptime T: type, slice: []T, value: T): usize {
+    let mut found = 0uz;
+    for (slice) |item| {
+        found += @intFromBool(usize, item == value);
+    }
+    return found;
+};
+
+test count {
+    @expect(count(u8, "", "h") == 0);
+    @expect(count(u8, "h", "h") == 1);
+    @expect(count(u8, "hh", "h") == 2);
+    @expect(count(u8, "world!", "hello") == 0);
+    @expect(count(u8, "hello world!", "hello") == 1);
+    @expect(count(u8, "   abcabc   abc", "abc") == 3);
+    @expect(count(u8, "foo bar", "o bar") == 1);
+    @expect(count(u8, "foofoofoo", "foo") == 3);
+    @expect(count(u8, "fffffff", "ff") == 3);
+    @expect(count(u8, "owowowu", "owowu") == 1);
+}
+
+test count_scalar {
+    @expect(count_scalar(u8, "", 'h') == 0);
+    @expect(count_scalar(u8, "h", 'h') == 1);
+    @expect(count_scalar(u8, "ahhb", 'h') == 2);
+    @expect(count_scalar(u8, "   abcabc   abc", 'b') == 3);
+}
+
+/// Whether `needle` appears at least `expected_count` times in `haystack`, not counting
+/// overlaps. Asserts that `needle` isn't empty.
+pub const contains_at_least = fn(
+    comptime T: type,
+    haystack: []T,
+    expected_count: usize,
+    needle: []T,
+): bool {
+    @assert(needle.len > 0);
+    if (needle.len == 1) return contains_at_least_scalar(T, haystack, needle[0], expected_count);
+    if (expected_count == 0) return true;
+
+    let mut i = 0uz;
+    let mut found = 0uz;
+    while (find_pos(T, haystack, i, needle)) |at| {
+        i = at + needle.len;
+        found += 1;
+        if (found == expected_count) return true;
+    }
+    return false;
+};
+
+/// Whether `value` appears at least `minimum` times in `slice`.
+pub const contains_at_least_scalar = fn(
+    comptime T: type,
+    slice: []T,
+    value: T,
+    minimum: usize,
+): bool {
+    if (minimum == 0) return true;
+    let mut found = 0uz;
+    for (slice) |item| {
+        if (item != value) continue;
+        found += 1;
+        if (found == minimum) return true;
+    }
+    return false;
+};
+
+test contains_at_least {
+    @expect(contains_at_least(u8, "aa", 0, "a"));
+    @expect(contains_at_least(u8, "aa", 1, "a"));
+    @expect(contains_at_least(u8, "aa", 2, "a"));
+    @expect(!contains_at_least(u8, "aa", 3, "a"));
+
+    @expect(contains_at_least(u8, "radaradar", 1, "radar"));
+    @expect(!contains_at_least(u8, "radaradar", 2, "radar"));
+    @expect(contains_at_least(u8, "radarradaradarradar", 3, "radar"));
+    @expect(!contains_at_least(u8, "radarradaradarradar", 4, "radar"));
+    @expect(contains_at_least(u8, "   radar      radar   ", 2, "radar"));
+    @expect(!contains_at_least(u8, "   radar      radar   ", 3, "radar"));
+}
+
+test contains_at_least_scalar {
+    @expect(contains_at_least_scalar(u8, "aa", 'a', 0));
+    @expect(contains_at_least_scalar(u8, "aa", 'a', 2));
+    @expect(!contains_at_least_scalar(u8, "aa", 'a', 3));
+    @expect(!contains_at_least_scalar(u8, "", 'a', 1));
+    @expect(contains_at_least_scalar(u8, "adadda", 'd', 3));
+}
+
+test find "at compile time" {
+    const at = find(u8, "roygbv", "gb");
+    @expect(at.eq(3));
+    const n = count(u8, "a,b,,c", ",");
+    @expect(n == 3);
+}

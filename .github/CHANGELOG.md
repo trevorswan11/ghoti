@@ -1483,3 +1483,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `std.sort`'s comparators take references, `less_than: impl Fn(lhs: &T, rhs: &T): bool`, so a large item isn't copied for each comparison; `asc`, `desc`, `is_sorted`, `slice_context` and `std.math.total_order` follow. A comparator's body keeps working, since fields and operators read through a reference (#780)
     - `less_than` defaults to ascending order through `std.cmp.PartialComparable`, so `std.sort.pdq(T, items)` sorts any comparable type, a derived one included
 - `std.simd.suggest_lanes`, `std.simd.bitmask`, `std.math.log2_int`, `std.math.log2_int_ceil` and `std.meta.Elem` check their arguments with `where` clauses, so a bad argument is reported at the call (#780)
+- `std.mem` searches slices, with Zig 0.17's names in snake case and `std.Option(usize)` where Zig returns `?usize`
+    - `find`, `find_last` and `find_pos` find a sub-slice; `find_scalar`, `find_scalar_last` and `find_scalar_pos` find one item
+    - `find_any` / `find_none` find the first item that is, or isn't, one of a set, with `_last` and `_pos` forms
+    - `count` / `count_scalar` count occurrences without overlap, and `contains_at_least` / `contains_at_least_scalar` stop once enough are found
+    - `ends_with` pairs with `starts_with`
+- `std.mem.trim`, `trim_start` and `trim_end` strip a set of values from the ends of a slice: `trim(u8, line, " \t\r\n")`
