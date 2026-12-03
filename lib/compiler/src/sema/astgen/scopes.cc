@@ -46,11 +46,15 @@ auto generator::visible(const binding& b) const noexcept -> bool {
 
 auto generator::shadowed(std::string_view name) const -> stdx::option<source_location> {
     for (const auto& s : scopes_ | std::views::reverse | std::views::drop(1)) {
+        const auto found{s->index.find(name)};
+        if (found == s->index.end()) { continue; }
+
+        // A field is only reached through an instance, so a bare name never meant it
+        const auto& b{s->bindings[found->second]};
+        if (b.kind == binding_kind::FIELD) { continue; }
+
         // A defer copy can't see what was declared after its defer, so that can't be shadowed
-        if (const auto found{s->index.find(name)};
-            found != s->index.end() && visible(s->bindings[found->second])) {
-            return s->bindings[found->second].at;
-        }
+        if (visible(b)) { return b.at; }
     }
     return stdx::none;
 }

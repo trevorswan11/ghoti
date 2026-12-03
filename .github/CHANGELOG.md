@@ -1345,6 +1345,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a compile-time `@memset` over a huge array, as an element holding a `[2147483647]u8`, never finished; one too large to run is reported (#712)
 - Fixed: a compile-time call to `std.fmt.format` failed, since `?` and `!` on a result with a `void` payload, as `w.write_all(s)?`, gave back the whole result instead of `void` at compile time
 - Fixed: a compile-time `[N]u8` built from integers, as `.{ 104, 105 }` or an array a compile-time call filled, couldn't be read as text, so it couldn't be a `@compileError` message or a known `[]u8`
+- Fixed: a parameter, local or capture named like a field, union variant or enum variant of the enclosing type was reported as shadowing it, as `init = fn(x: i32, y: i32): Point`, though a field is only reached through an instance (#767)
+    - A name matching a member declaration, like `const limit = 4;`, still shadows it, since methods read members bare
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

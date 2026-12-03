@@ -335,4 +335,97 @@ TEST_CASE("Shadowing member/field declarations") {
                                 expected_diag(37));
 }
 
+TEST_CASE("A name matching a field or variant doesn't shadow it") {
+    SECTION("Parameters named like struct fields") {
+        CHECK_FALSE(first_collect_error(R"(
+            const Point = struct {
+                x: i32,
+                y: i32,
+                pub const init = fn(x: i32, y: i32): Point { return .{ .x = x, .y = y }; };
+            };
+            pub const main = fn(): i32 { return Point.init(1, 2).x; };
+        )"));
+    }
+
+    SECTION("A local and a capture in a method") {
+        CHECK_FALSE(first_collect_error(R"(
+            const Point = struct {
+                x: i32,
+                y: i32,
+                pub const sum = fn(&self, more: []i32): i32 {
+                    let mut x = self.x + self.y;
+                    for (more) |y| { x += y; }
+                    return x;
+                };
+            };
+            pub const main = fn(): i32 {
+                const p = Point{ .x = 1, .y = 2 };
+                return p.sum(&.{ 3, 4 });
+            };
+        )"));
+    }
+
+    SECTION("Union variants as a parameter and a match capture") {
+        CHECK_FALSE(first_collect_error(R"(
+            const Shape = union(enum) {
+                circle: i32,
+                square: i32,
+                pub const scaled = fn(&self, circle: i32): i32 {
+                    return match (self) {
+                        .circle => |square| square * circle,
+                        .square => |s| s,
+                    };
+                };
+            };
+            pub const main = fn(): i32 {
+                const s: Shape = .{ .circle = 2 };
+                return s.scaled(3);
+            };
+        )"));
+    }
+
+    SECTION("An enum variant as a parameter") {
+        CHECK_FALSE(first_collect_error(R"(
+            const Color = enum {
+                red,
+                blue,
+                pub const pick = fn(red: bool): Color { return if (red) .red else .blue; };
+            };
+            pub const main = fn(): i32 { return if (Color.pick(true) == .red) 0 else 1; };
+        )"));
+    }
+
+    SECTION("A bare name then means the parameter") {
+        CHECK_FALSE(first_collect_error(R"(
+            const P = struct {
+                x: i32,
+                pub const plus = fn(self, x: i32): i32 { return self.x + x; };
+            };
+            pub const main = fn(): i32 { return (P{ .x = 1 }).plus(2); };
+        )"));
+    }
+}
+
+TEST_CASE("A name matching a member declaration still shadows it") {
+    CHECK(first_collect_error(R"(
+        const P = struct {
+            x: i32,
+            const limit = 4;
+            pub const clamp = fn(self, limit: i32): i32 { return if (self.x > limit) limit else self.x; };
+        };
+        pub const main = fn(): i32 { return (P{ .x = 9 }).clamp(3); };
+    )") == error::SHADOWING_DECLARATION);
+}
+
+TEST_CASE("A parameter named like a field still shadows an outer name") {
+    CHECK(first_collect_error(R"(
+        const x = 1;
+        const P = struct {
+            x: i32,
+            pub const plus = fn(self, x: i32): i32 { return self.x + x; };
+        };
+        pub const main = fn(): i32 { return (P{ .x = 1 }).plus(2); };
+    )") == error::SHADOWING_DECLARATION);
+}
+
 } // namespace ghoti::tests
