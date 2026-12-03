@@ -1121,6 +1121,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `-v`/`--verbose` explains each such file: where the syntax trees first differ, or where the formatted text stops parsing
 - Fixed: `ghoti fmt` refused to format a file with a raw name that is a word operator, like `@"and"`, or a `pub` member whose name needs the raw form, like `pub @"type": type` (#500)
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
+- The project builds with Zig 0.17.1 (#760)
 
 ## Language
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
