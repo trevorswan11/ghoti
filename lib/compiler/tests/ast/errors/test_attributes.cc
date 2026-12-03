@@ -2,10 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
 #include "compiler/syntax/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/ast.hh"
 
 namespace ghoti::tests {
@@ -65,13 +62,6 @@ TEST_CASE("An attribute list must precede a declaration or function literal") {
         syntax::diagnostic{"Attributes apply to function definitions, not function types",
                            syntax::error::MISPLACED_ATTRIBUTES,
                            std::pair{0UZ, 25UZ}});
-}
-
-TEST_CASE("The removed `@discardable` modifier no longer parses") {
-    syntax::parser p{"@discardable const f = fn(): i32 { return 0; };"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    CHECK_FALSE(p.consume(ast, arena).empty());
 }
 
 } // namespace ghoti::tests

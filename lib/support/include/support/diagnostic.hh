@@ -287,11 +287,6 @@ template <stdx::ScopedEnum E> class diagnostic {
                 notes_};
     }
 
-    auto set_span(source_span span) noexcept -> diagnostic& {
-        span_ = span;
-        return *this;
-    }
-
     auto with_primary_label(std::string text) -> diagnostic& {
         primary_label_ = std::move(text);
         return *this;
@@ -314,9 +309,8 @@ template <stdx::ScopedEnum E> class diagnostic {
     }
     auto set_origin(const mod::module_t& owner) noexcept -> void { origin_ = owner; }
 
-    // Diagnostics are always ERROR by default, see `unset_level`
+    // Diagnostics are always ERROR by default
     auto set_level(diagnostic_level level) noexcept -> void { level_.emplace(level); }
-    auto unset_level() noexcept -> void { level_.reset(); }
 
   private:
     stdx::option<std::string>          message_;
@@ -366,13 +360,6 @@ template <Diagnostic D> class diagnostic_list {
         }
         diagnostics_.erase(diagnostics_.begin() + static_cast<idiff>(from), diagnostics_.end());
         return rest;
-    }
-
-    // Marks every diagnostic at or after `from` that has no origin yet as belonging to `owner`
-    auto set_origin_from(usize from, const mod::module_t& owner) -> void {
-        for (usize i{from}; i < diagnostics_.size(); ++i) {
-            if (!diagnostics_[i].origin()) { diagnostics_[i].set_origin(owner); }
-        }
     }
 
     // Drops later exact repeats

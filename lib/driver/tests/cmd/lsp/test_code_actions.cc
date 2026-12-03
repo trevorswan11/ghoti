@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
@@ -77,17 +78,15 @@ TEST_CASE("code_actions offers each binding form as a missing-binding quick fix"
 }
 
 TEST_CASE("code_actions offers quick fixes for other unambiguous missing tokens") {
-    for (const auto* spelling : {"}", ")", "]", ":", ","}) {
-        const nlohmann::json diagnostics{
-            point_diagnostic("UNEXPECTED_TOKEN",
-                             std::string{"Expected '"} + spelling + "', found the end of input")};
+    const auto           spelling{GENERATE(as<std::string_view>{}, "}", ")", "]", ":", ",")};
+    const nlohmann::json diagnostics{point_diagnostic(
+        "UNEXPECTED_TOKEN", fmt::format("Expected '{}', found the end of input", spelling))};
 
-        const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
-        REQUIRE(actions.size() == 1);
-        CHECK(actions[0].at("title") == std::string{"Insert missing '"} + spelling + "'");
-        CHECK(actions[0].at("edit").at("changes").at("file:///test.gh")[0].at("newText") ==
-              spelling);
-    }
+    const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
+    REQUIRE(actions.size() == 1);
+    CHECK(actions[0].at("title") == fmt::format("Insert missing '{}'", spelling));
+    CHECK(actions[0].at("edit").at("changes").at("file:///test.gh")[0].at("newText") ==
+          std::string{spelling});
 }
 
 TEST_CASE("code_actions skips diagnostics it has no known fix for") {

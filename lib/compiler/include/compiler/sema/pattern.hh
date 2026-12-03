@@ -97,23 +97,12 @@ struct elaboration_context {
     u32            target_ptr_bits;
 };
 
-// Gives `pattern` its meaning against a scrutinee of `scrutinee_type`
-[[nodiscard]] auto elaborate(const elaboration_context& cx,
-                             ast::node_id               pattern,
-                             type&                      scrutinee_type,
-                             bool place_is_const) -> stdx::result<node_ptr, diagnostic>;
-
 // One alternative of one arm, tried in the order given
 struct row_input {
     usize                      arm{0};
     gsl::not_null<const node*> root;
     bool                       guarded{false};
 };
-
-// One row per alternative of every elaborated arm, in the order they're tried: `_` always last
-[[nodiscard]] auto rows_of(const ast::match_expr&                 match,
-                           gsl::span<const std::vector<node_ptr>> arm_patterns)
-    -> std::vector<row_input>;
 
 // Attaches a post-arrow `=> |v|`: a variant's payload, or the whole value of anything else
 auto attach_arm_capture(const ast::capture_t& capture, bool place_is_const, node& root) -> void;

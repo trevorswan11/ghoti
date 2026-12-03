@@ -33,15 +33,15 @@ namespace {
 } // namespace
 
 TEST_CASE("Nested patterns and guards build") {
-    const auto body{GENERATE(
-        std::string_view{"return match (p) { .{ .x = |x|, .y = |y| } if x == y => 1, "
-                         ".{ .x = 0 } => 2, .{ .x = |x| } if x > 5 => 3, _ => 4 };"},
-        std::string_view{"return match (u) { .a(|v|), .b(|v|) if v > 0 => v, _ => -1 };"},
-        std::string_view{"return match (r) { .ok(.some(|v|)) => v, .ok(.none) => 1, _ => 0 };"},
-        std::string_view{"return match (a) { .{ 1, |m|, _ } => m, _ => 0 };"},
-        std::string_view{"return match (s) { \"ab\" => 1, .{ .len = 0 } => 2, _ => 3 };"},
-        std::string_view{"return match (n) { lo..=hi => 1, 0 => 2, _ => 3 };"},
-        std::string_view{"return match (p.x) { 0.. |v| => v, _ => 0 };"})};
+    const auto body{GENERATE(as<std::string_view>{},
+                             "return match (p) { .{ .x = |x|, .y = |y| } if x == y => 1, "
+                             ".{ .x = 0 } => 2, .{ .x = |x| } if x > 5 => 3, _ => 4 };",
+                             "return match (u) { .a(|v|), .b(|v|) if v > 0 => v, _ => -1 };",
+                             "return match (r) { .ok(.some(|v|)) => v, .ok(.none) => 1, _ => 0 };",
+                             "return match (a) { .{ 1, |m|, _ } => m, _ => 0 };",
+                             "return match (s) { \"ab\" => 1, .{ .len = 0 } => 2, _ => 3 };",
+                             "return match (n) { lo..=hi => 1, 0 => 2, _ => 3 };",
+                             "return match (p.x) { 0.. |v| => v, _ => 0 };")};
     const auto outcome{built_source(fmt::format(R"(
         const P = struct {{ pub x: i32, pub y: i32 }};
         const U = union(enum) {{ a: i32, b: i32 }};
@@ -91,9 +91,10 @@ TEST_CASE("A match on a type picks its arm in a runtime body") {
     }
 
     SECTION("the rules it follows") {
-        const auto body{GENERATE(std::string_view{"i32 => 1, bool => 2"},
-                                 std::string_view{"5 => 1, _ => 0"},
-                                 std::string_view{"i32 => |x| 1, _ => 0"})};
+        const auto body{GENERATE(as<std::string_view>{},
+                                 "i32 => 1, bool => 2",
+                                 "5 => 1, _ => 0",
+                                 "i32 => |x| 1, _ => 0")};
         const auto run{helpers::analyze_rejected(fmt::format(
             "const T = i32; pub const f = fn(): i32 {{ return match (T) {{ {} }}; }};", body))};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
@@ -115,10 +116,11 @@ TEST_CASE("A union tagged by an enum converts to that enum") {
 }
 
 TEST_CASE("A `for` capture by reference aliases the element it reaches") {
-    const auto body{GENERATE(std::string_view{"for (arr) |&mut e| { e *= 2; }"},
-                             std::string_view{"for (arr) |^mut e| { *e += 1; }"},
-                             std::string_view{"for (s, 0..) |&mut e, i| { if (i > 0) { e = 7; } }"},
-                             std::string_view{"for (arr) |&e| { total += e; }"})};
+    const auto body{GENERATE(as<std::string_view>{},
+                             "for (arr) |&mut e| { e *= 2; }",
+                             "for (arr) |^mut e| { *e += 1; }",
+                             "for (s, 0..) |&mut e, i| { if (i > 0) { e = 7; } }",
+                             "for (arr) |&e| { total += e; }")};
     const auto outcome{built_source(fmt::format(R"(
         pub const f = fn(s: []mut i32): i32 {{
             let mut arr = [3]mut i32{{1, 2, 3}};
@@ -132,16 +134,16 @@ TEST_CASE("A `for` capture by reference aliases the element it reaches") {
 }
 
 TEST_CASE("A capture by reference writes compile-time memory") {
-    const auto body{GENERATE(
-        std::string_view{"let a = [_]mut i32{1, 2, 3}; for (a) |&mut e| { e *= 2; } "
-                         "return a[0] + a[2];"},
-        std::string_view{"let mut a = [_]mut i32{1, 2, 3}; for (a) |^mut e| { *e += 1; } "
-                         "return a[2];"},
-        std::string_view{"let mut u: U = .{ .a = 4 }; match (u) { .a => |&mut x| { x = 9; }, "
-                         ".b => {} } return match (u) { .a => |x| x, .b => 0 };"},
-        std::string_view{"let mut p: P = .{ .x = 1, .y = 2 }; match (p) { .{ .y = |&mut y| } "
-                         "=> { y = 5; } } return p.y;"},
-        std::string_view{"const v: i32 = 3; return match (v) { 3 => |&x| x + 1, _ => 0 };"})};
+    const auto body{GENERATE(as<std::string_view>{},
+                             "let a = [_]mut i32{1, 2, 3}; for (a) |&mut e| { e *= 2; } "
+                             "return a[0] + a[2];",
+                             "let mut a = [_]mut i32{1, 2, 3}; for (a) |^mut e| { *e += 1; } "
+                             "return a[2];",
+                             "let mut u: U = .{ .a = 4 }; match (u) { .a => |&mut x| { x = 9; }, "
+                             ".b => {} } return match (u) { .a => |x| x, .b => 0 };",
+                             "let mut p: P = .{ .x = 1, .y = 2 }; match (p) { .{ .y = |&mut y| } "
+                             "=> { y = 5; } } return p.y;",
+                             "const v: i32 = 3; return match (v) { 3 => |&x| x + 1, _ => 0 };")};
     const auto outcome{built_source(fmt::format(R"(
         const U = union(enum) {{ a: i32, b: void }};
         const P = struct {{ x: i32, y: i32 }};
@@ -155,7 +157,7 @@ TEST_CASE("A capture by reference writes compile-time memory") {
 
 TEST_CASE("A `for` capture by reference needs storage it may alias") {
     SECTION("a temporary") {
-        const auto iterable{GENERATE(std::string_view{"0..3"}, std::string_view{"[_]i32{1, 2}"})};
+        const auto iterable{GENERATE(as<std::string_view>{}, "0..3", "[_]i32{1, 2}")};
         const auto run{helpers::analyze_rejected(
             fmt::format("pub const f = fn(): void {{ for ({}) |&e| {{ _ = e; }} }};", iterable))};
         CHECK(only(run, sema::error::ILLEGAL_RVALUE_CAPTURE));

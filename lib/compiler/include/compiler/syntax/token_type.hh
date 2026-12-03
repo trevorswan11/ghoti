@@ -272,26 +272,6 @@ inline constexpr std::string_view                C_LONGDOUBLE_NAME{"c_longdouble
     }
 }
 
-[[nodiscard]] constexpr auto is_wrapping_op(syntax::token_type_t tok) noexcept -> bool {
-    switch (tok) {
-    case syntax::token_type_t::PLUS_PERCENT:
-    case syntax::token_type_t::MINUS_PERCENT:
-    case syntax::token_type_t::STAR_PERCENT:
-    case syntax::token_type_t::SHL_PERCENT:   return true;
-    default:                                  return false;
-    }
-}
-
-[[nodiscard]] constexpr auto is_saturating_op(syntax::token_type_t tok) noexcept -> bool {
-    switch (tok) {
-    case syntax::token_type_t::PLUS_PIPE:
-    case syntax::token_type_t::MINUS_PIPE:
-    case syntax::token_type_t::STAR_PIPE:
-    case syntax::token_type_t::SHL_PIPE:   return true;
-    default:                               return false;
-    }
-}
-
 } // namespace token_type
 
 struct typed_identifier {

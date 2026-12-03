@@ -1241,28 +1241,6 @@ class tree_builder {
 
 } // namespace
 
-auto elaborate(const elaboration_context& cx,
-               ast::node_id               pattern,
-               type&                      scrutinee_type,
-               bool                       place_is_const) -> stdx::result<node_ptr, diagnostic> {
-    return elaborator{cx}.run(pattern, scrutinee_type, place_is_const, true);
-}
-
-auto rows_of(const ast::match_expr& match, gsl::span<const std::vector<node_ptr>> arm_patterns)
-    -> std::vector<row_input> {
-    std::vector<row_input> rows;
-    const auto             add_arm{[&](usize arm) {
-        for (const auto& alternative : arm_patterns[arm]) {
-            rows.emplace_back(arm, alternative.get(), match.arms[arm].guard.has_value());
-        }
-    }};
-    for (usize arm{0}; arm < match.arms.size(); ++arm) {
-        if (match.catch_all_idx != arm) { add_arm(arm); }
-    }
-    if (match.catch_all_idx) { add_arm(*match.catch_all_idx); }
-    return rows;
-}
-
 auto attach_arm_capture(const ast::capture_t& capture, bool place_is_const, node& root) -> void {
     if (!capture.payload.is<ast::identifier_expr>()) { return; }
     auto* target{&root};

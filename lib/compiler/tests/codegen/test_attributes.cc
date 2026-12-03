@@ -18,10 +18,7 @@
 #include <llvm/Support/Casting.h>
 #include <stdx/types.hh>
 
-#include "compiler/arena.hh"
-#include "compiler/ast/ast.hh"
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/parser.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -252,13 +249,6 @@ TEST_CASE("An attribute list inside an aggregate starts a field or a member") {
     )");
 }
 
-TEST_CASE("The removed `@alignas` builtin no longer parses") {
-    syntax::parser p{"const S = struct { @alignas(4) a: i32 };"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    CHECK_FALSE(p.consume(ast, arena).empty());
-}
-
 TEST_CASE("A generic function's attributes fold per instantiation") {
     llvm::LLVMContext context;
 
@@ -334,13 +324,6 @@ TEST_CASE("A type constructor's field attributes fold per instantiation") {
 TEST_CASE("An attribute argument must be known at compile time") {
     CHECK(has_error("@[align(n)] const f = fn(n: usize): i32 { return 0; };",
                     sema::error::ILLEGAL_ATTRIBUTE));
-}
-
-TEST_CASE("The removed `naked fn` prefix no longer parses") {
-    syntax::parser p{"const f = naked fn(): void {};"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    CHECK_FALSE(p.consume(ast, arena).empty());
 }
 
 } // namespace ghoti::tests

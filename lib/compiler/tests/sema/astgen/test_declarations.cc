@@ -3,10 +3,11 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
-#include "compiler/syntax/builtins.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
@@ -63,25 +64,22 @@ constexpr std::array RESTRICTED_INPUTS{
 };
 
 TEST_CASE("Restricted non-const top level declarations") {
-    for (const auto& [input, desc] : RESTRICTED_INPUTS) {
-        for (const auto binding : {"let"sv, "let mut"sv}) {
-            helpers::expect_diagnostics(
-                fmt::format("{} {}", binding, input),
-                sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
-                                 sema::error::ILLEGAL_NON_CONST_STATEMENT,
-                                 std::pair{0UZ, 0UZ}});
-        }
-    }
+    const auto [input, desc]{GENERATE(from_range(RESTRICTED_INPUTS))};
+    const auto binding{GENERATE("let"sv, "let mut"sv)};
+    helpers::expect_diagnostics(
+        fmt::format("{} {}", binding, input),
+        sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
+                         sema::error::ILLEGAL_NON_CONST_STATEMENT,
+                         std::pair{0UZ, 0UZ}});
 }
 
 TEST_CASE("Restricted non-const member types") {
-    for (const auto& [input, desc] : RESTRICTED_INPUTS) {
-        helpers::expect_diagnostics(
-            fmt::format("const S = struct {{ let mut {} }};", input),
-            sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
-                             sema::error::ILLEGAL_NON_CONST_STATEMENT,
-                             std::pair{0UZ, 19UZ}});
-    }
+    const auto [input, desc]{GENERATE(from_range(RESTRICTED_INPUTS))};
+    helpers::expect_diagnostics(
+        fmt::format("const S = struct {{ let mut {} }};", input),
+        sema::diagnostic{fmt::format("All {}s must be declared with 'const'", desc),
+                         sema::error::ILLEGAL_NON_CONST_STATEMENT,
+                         std::pair{0UZ, 19UZ}});
 }
 
 } // namespace ghoti::tests

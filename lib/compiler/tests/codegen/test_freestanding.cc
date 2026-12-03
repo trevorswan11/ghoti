@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/Object/Binary.h>
 #include <llvm/Object/ObjectFile.h>
@@ -63,29 +64,28 @@ TEST_CASE("objects reference only compiler_rt, even after the optimizer forms me
         };
     )"};
 
-    for (const std::string_view triple : {"x86_64-unknown-linux-gnu",
-                                          "aarch64-unknown-linux-gnu",
-                                          "x86_64-pc-windows-msvc",
-                                          "x86_64-apple-macos",
-                                          // 32-bit `usize`; also must not need EHABI unwinding
-                                          "arm-unknown-linux-gnueabihf",
-                                          "riscv32-unknown-linux-gnu",
-                                          "wasm32-unknown-unknown"}) {
-        for (const auto level : {codegen::opt_level::O0, codegen::opt_level::O2}) {
-            codegen::llvm_scope scope;
-            llvm::LLVMContext   context;
-            auto                ctx{helpers::checked_program(source)};
+    const auto          triple{GENERATE(as<std::string_view>{},
+                                        "x86_64-unknown-linux-gnu",
+                                        "aarch64-unknown-linux-gnu",
+                                        "x86_64-pc-windows-msvc",
+                                        "x86_64-apple-macos",
+                                        // 32-bit `usize`; also must not need EHABI unwinding
+                                        "arm-unknown-linux-gnueabihf",
+                                        "riscv32-unknown-linux-gnu",
+                                        "wasm32-unknown-unknown")};
+    const auto          level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+    codegen::llvm_scope scope;
+    llvm::LLVMContext   context;
+    auto                ctx{helpers::checked_program(source)};
 
-            tempfile                obj_file{"test_freestanding.o"};
-            codegen::target_options target_opts{.triple_str = std::string{triple}, .level = level};
-            codegen::optimizer_options opt_opts{.level = level};
-            REQUIRE(helpers::emit_object(*ctx, context, obj_file, target_opts, opt_opts));
-            const auto triple_obj{codegen::resolve_target_triple(target_opts.triple_str)};
-            for (const auto& name : runtime_dependencies(obj_file.path)) {
-                CHECK(codegen::is_compiler_rt_symbol(
-                    triple_obj, codegen::strip_global_prefix(triple_obj, name)));
-            }
-        }
+    tempfile                   obj_file{"test_freestanding.o"};
+    codegen::target_options    target_opts{.triple_str = std::string{triple}, .level = level};
+    codegen::optimizer_options opt_opts{.level = level};
+    REQUIRE(helpers::emit_object(*ctx, context, obj_file, target_opts, opt_opts));
+    const auto triple_obj{codegen::resolve_target_triple(target_opts.triple_str)};
+    for (const auto& name : runtime_dependencies(obj_file.path)) {
+        CHECK(codegen::is_compiler_rt_symbol(triple_obj,
+                                             codegen::strip_global_prefix(triple_obj, name)));
     }
 }
 

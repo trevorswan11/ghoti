@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
@@ -26,9 +28,8 @@ TEST_CASE("Optimizer over non trivial function at all levels") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
 
-    for (const auto level : stdx::enum_range<codegen::opt_level>()) {
-        DYNAMIC_SECTION("Level " << magic_enum::enum_name(level)) {
-            auto ctx{helpers::checked_program(R"(
+    const auto level{GENERATE(from_range(stdx::enum_range<codegen::opt_level>()))};
+    auto       ctx{helpers::checked_program(R"(
                 pub const calc = fn(a: i64, b: i64): i64 {
                     let mut sum: i64 = a;
                     let mut i: i64 = 0i64;
@@ -40,17 +41,15 @@ TEST_CASE("Optimizer over non trivial function at all levels") {
                 };
             )")};
 
-            codegen::optimizer_options options{
-                .level       = level,
-                .verify_each = true,
-            };
+    codegen::optimizer_options options{
+        .level       = level,
+        .verify_each = true,
+    };
 
-            auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
-            CHECK_FALSE(llvm::verifyModule(*llvm_mod));
-            auto& fn{UNWRAP(llvm_mod->getFunction("calc"))};
-            CHECK_FALSE(fn.empty());
-        }
-    }
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+    CHECK_FALSE(llvm::verifyModule(*llvm_mod));
+    auto& fn{UNWRAP(llvm_mod->getFunction("calc"))};
+    CHECK_FALSE(fn.empty());
 }
 
 TEST_CASE("Optimizing, folding, and propagating constants") {

@@ -431,9 +431,10 @@ TEST_CASE("A `for` captures a `let` slice's mutable elements by `&mut`") {
 }
 
 TEST_CASE("A `for` can't capture a constant slice's elements by `&mut`") {
-    const auto body{GENERATE(std::string_view{"for (y) |&mut v| { v = 1; }"},
-                             std::string_view{"let mut x = y; for (x) |&mut v| { v = 1; }"},
-                             std::string_view{"let x = y; for (x, 0..) |&mut v, i| { v = 1; }"})};
+    const auto body{GENERATE(as<std::string_view>{},
+                             "for (y) |&mut v| { v = 1; }",
+                             "let mut x = y; for (x) |&mut v| { v = 1; }",
+                             "let x = y; for (x, 0..) |&mut v, i| { v = 1; }")};
     helpers::expect_compile_error(fmt::format(R"(
         const f = fn(y: []u8): void {{ {} }};
         pub const main = fn(): i32 {{

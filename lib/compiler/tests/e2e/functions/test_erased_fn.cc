@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -70,16 +71,15 @@ TEST_CASE("an erased `fn(...)` is returned and called later") {
 }
 
 TEST_CASE("returning a capturing closure as an erased `fn(...)` is rejected") {
-    for (const auto* kw : {"fn", "move fn"}) {
-        CHECK(helpers::raised(fmt::format(R"(
+    const auto kw{GENERATE(as<std::string_view>{}, "fn", "move fn")};
+    CHECK(helpers::raised(fmt::format(R"(
         const IntFn = fn(n: i32): i32;
         const make = fn(base: i32): IntFn {{
             return {}(n: i32): i32 {{ return n + base; }};
         }};
     )",
-                                          kw),
-                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
-    }
+                                      kw),
+                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
 }
 
 TEST_CASE("a capturing closure is still returned by its own type through `auto`") {

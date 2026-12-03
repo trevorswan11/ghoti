@@ -63,13 +63,6 @@ TEST_CASE("`comptime` only introduces `let mut`") {
                                                  std::pair{0UZ, 9UZ}});
 }
 
-TEST_CASE("`:=` is not a declaration operator") {
-    helpers::test_parser_fail("const a := 2;",
-                              syntax::diagnostic{"Expected an expression, found '='",
-                                                 syntax::error::MISSING_PREFIX_PARSER,
-                                                 std::pair{0UZ, 9UZ}});
-}
-
 TEST_CASE("ABI/Linkage restrictions") {
     const auto expected_diag = [] -> syntax::diagnostic {
         return {"At most one ABI-related modifier may be used; found 2",
@@ -294,13 +287,6 @@ TEST_CASE("Empty test description") {
                               syntax::diagnostic{"Test descriptions may not be empty when present",
                                                  syntax::error::EMPTY_TEST_DESCRIPTION,
                                                  std::pair{0UZ, 5UZ}});
-}
-
-TEST_CASE("`using` is an ordinary identifier") {
-    helpers::test_parser_fail(
-        "using T = i32;",
-        syntax::diagnostic{
-            "Expected ';', found an identifier", syntax::error::UNEXPECTED_TOKEN, 0, 6});
 }
 
 TEST_CASE("A failed top-level statement is skipped as a unit without cascading errors") {

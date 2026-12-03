@@ -195,15 +195,6 @@ auto module_manager::add_library_module(std::string_view name, const std::filesy
     return {};
 }
 
-auto module_t::print_warnings(std::ostream& os) const -> void {
-    auto pending{printable_warnings()};
-    sort_diagnostics(pending);
-    for (const auto& warning : pending) {
-        render_printable(os, warning, {});
-        os << "\n";
-    }
-}
-
 auto module_manager::find_loaded(const std::filesystem::path& path) const
     -> stdx::option<const module_t&> {
     if (const auto it{modules_.find(path)}; it != modules_.end()) { return *it->second; }
@@ -258,10 +249,6 @@ auto module_manager::print_limited(std::vector<printable_diagnostic>&& pending,
     if (hidden > 0) {
         fmt::println(os, "{} more error{} not shown", hidden, hidden == 1 ? "" : "s");
     }
-}
-
-auto module_manager::print_module_diagnostics(const module_t& mod, std::ostream& os) const -> void {
-    print_limited(take_unprinted(mod), os);
 }
 
 auto module_manager::print_all_diagnostics(std::ostream& os) const -> void {

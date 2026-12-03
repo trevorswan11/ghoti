@@ -72,8 +72,6 @@ enum class int_compare_op : u8 {
 // The integer operation an operator or builtin denotes; `@divTrunc` = `/` `@rem` = `%`
 [[nodiscard]] auto int_op_of(syntax::token_type_t token) noexcept -> stdx::option<int_op>;
 [[nodiscard]] auto int_op_of(syntax::builtin_t builtin) noexcept -> stdx::option<int_op>;
-[[nodiscard]] auto int_compare_op_of(syntax::token_type_t token) noexcept
-    -> stdx::option<int_compare_op>;
 // The integer operation a GIR arithmetic instruction performs
 [[nodiscard]] auto int_op_of(instruction_kind kind, bool wrapping, bool saturating) noexcept
     -> stdx::option<int_op>;
@@ -109,8 +107,6 @@ template <typename T> using int_result = stdx::result<T, int_fault>;
 [[nodiscard]] auto is_shift(int_op op) noexcept -> bool;
 [[nodiscard]] auto fold_int_unary(int_unary_op op, int_domain domain, u128 value)
     -> int_result<u128>;
-[[nodiscard]] auto compare_int(int_compare_op op, int_domain domain, u128 lhs, u128 rhs) noexcept
-    -> bool;
 
 // The same folds on exact values, for integers of any width
 [[nodiscard]] auto
@@ -120,11 +116,6 @@ fold_wide_int(int_op op, int_domain domain, const big_int& lhs, const big_int& r
     -> int_result<big_int>;
 [[nodiscard]] auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
     -> int_result<big_int>;
-
-// `@intCast`: the same value in `to`, or a fault when it doesn't fit
-[[nodiscard]] auto cast_int(int_domain from, int_domain to, u128 value) -> int_result<u128>;
-// `@truncate` and `@bitCast`: the low bits, reinterpreted
-[[nodiscard]] auto truncate_int(int_domain to, u128 value) noexcept -> u128;
 
 // `@floatFromInt`: the integer rounded once into `format`; a magnitude past the format's range is
 // an infinity, as the conversion instruction produces

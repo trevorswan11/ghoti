@@ -4,8 +4,6 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -179,7 +177,7 @@ TEST_CASE("A closure at compile time writes the memory it borrows") {
         const total = sum_with(3, 1);
         pub const main = fn(): i32 { return total; };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i32 6"));
+    CHECK(run.gir().contains("ret i32 6"));
 }
 
 TEST_CASE("`@call` modifiers mark the call or run it at compile time") {
@@ -383,8 +381,8 @@ TEST_CASE("A C-variadic function reads its extra arguments through `va_list` sto
             return n;
         };
     )")};
-    CHECK_THAT(fmt::format("{}", outside.out().diagnostics),
-               Catch::Matchers::ContainsSubstring("can only be used inside a C-variadic"));
+    CHECK(fmt::format("{}", outside.out().diagnostics)
+              .contains("can only be used inside a C-variadic"));
 }
 
 TEST_CASE("A function literal a top-level statement discards is still checked") {

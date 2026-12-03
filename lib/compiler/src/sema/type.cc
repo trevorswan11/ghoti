@@ -163,11 +163,6 @@ auto int_width(const type& t) noexcept -> u16 {
     return info->bits;
 }
 
-auto is_i32(const type& t) noexcept -> bool {
-    const auto info{as_integer(t)};
-    return info && info->bits == 32 && info->is_signed;
-}
-
 auto float_format_of(const type& t) noexcept -> stdx::option<float_format> {
     switch (t.get_kind()) {
     case type_kind::F16:            return float_format::HALF;
@@ -715,13 +710,6 @@ auto holds_type_values_at(const type& t, u32 depth) noexcept -> bool {
 
 auto holds_type_values(const type& t) noexcept -> bool { return holds_type_values_at(t, 0); }
 
-auto is_comptime_aggregate(const type& t) noexcept -> bool {
-    if (t.get_kind() == type_kind::TYPE && !t.get_data().is<types::deferred_array>()) {
-        return false;
-    }
-    return holds_type_values(t);
-}
-
 auto is_generic_type(const type& t, bool unmodified) noexcept -> bool {
     const auto kind{t.get_kind()};
     if (kind == type_kind::AUTO) { return true; }
@@ -956,23 +944,6 @@ auto fat_callable_fn(const type& t) noexcept -> stdx::option<const types::functi
 
 auto is_fat_callable(const type& t) noexcept -> bool { return fat_callable_fn(t).has_value(); }
 
-auto slice_copy_destination(const mod::module_t& m, ast::node_id lhs)
-    -> stdx::option<ast::expr_handle> {
-    const auto is_slice{[&](ast::node_id expr) {
-        const auto t{m.get_sema_type_opt(expr)};
-        return t && t->get_data().is<types::slice>();
-    }};
-    if (const auto index{m.ast.get_as_opt<ast::index_expr>(lhs)};
-        index && m.ast.get_as_opt<ast::range_expr>(index->index) && is_slice(lhs)) {
-        return ast::expr_handle{lhs};
-    }
-    if (const auto deref{m.ast.get_as_opt<ast::dereference_expr>(lhs)};
-        deref && is_slice(deref->rhs)) {
-        return deref->rhs;
-    }
-    return stdx::none;
-}
-
 auto is_assignable(const type& src, const type& dest) noexcept -> bool {
     if (src == dest) { return true; }
     if (src.is_poison() || dest.is_poison()) { return true; }
@@ -1126,34 +1097,6 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
     }
 
     return false;
-}
-
-auto is_arg_assignable(const type& src, const type& param) noexcept -> bool {
-    if (!param.is_poly() || src.is_poly()) { return is_assignable(src, param); }
-    const auto view_parts{[](const type& t) -> std::pair<stdx::option<const type&>, bool> {
-        const auto& data{t.get_data()};
-        if (const auto p{data.as_opt<types::pointer>()}) { return {p->underlying, false}; }
-        if (const auto r{data.as_opt<types::reference>()}) { return {r->underlying, false}; }
-        if (const auto sl{data.as_opt<types::slice>()}) {
-            return {sl->underlying, sl->null_terminated};
-        }
-        if (const auto ar{data.as_opt<types::array>()}) {
-            return {ar->underlying, ar->null_terminated};
-        }
-        return {stdx::none, false};
-    }};
-    const auto src_kind{src.get_kind()};
-    const auto param_kind{param.get_kind()};
-    const bool array_to_slice{src_kind == type_kind::ARRAY && param_kind == type_kind::SLICE};
-    if (src_kind != param_kind && !array_to_slice) { return false; }
-    const auto [src_elem, src_nt]{view_parts(src)};
-    const auto [param_elem, param_nt]{view_parts(param)};
-    if (!src_elem || !param_elem || (param_nt && !src_nt)) { return false; }
-    if (src_kind == type_kind::ARRAY && param_kind == type_kind::ARRAY &&
-        src.get_data().as<types::array>().len != param.get_data().as<types::array>().len) {
-        return false;
-    }
-    return is_same_unqualified(*src_elem, *param_elem);
 }
 
 auto contains_poly(const type& t) noexcept -> bool {

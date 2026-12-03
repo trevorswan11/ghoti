@@ -124,14 +124,4 @@ auto callable_params(const declaration_ref& declaration)
     return names_of(declaration, visited);
 }
 
-auto callable_param_names(const declaration_ref& declaration)
-    -> stdx::option<std::vector<std::string_view>> {
-    const auto params{callable_params(declaration)};
-    if (!params) { return stdx::none; }
-    std::vector<std::string_view> names;
-    names.reserve(params->size());
-    for (const auto& param : *params) { names.emplace_back(param.name); }
-    return names;
-}
-
 } // namespace ghoti::sema

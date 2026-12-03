@@ -1061,9 +1061,10 @@ auto analyzer::global_part(const ip::address_value& address, sema::type& type) -
     auto* at{&(*global)->type};
     auto  part{builder_.emit_global_addr(address.symbol, *at, type.is_constant())};
     for (const auto step : address.path) {
-        auto& next{at->get_kind() == sema::type_kind::STRUCT
-                       ? at->get_data().as<sema::types::struct_t>().type_at(step)
-                       : at->get_data().as<sema::types::array>().underlying};
+        auto& next{
+            at->get_kind() == sema::type_kind::STRUCT
+                ? at->get_data().as<sema::types::struct_t>().type_at(static_cast<usize>(step))
+                : at->get_data().as<sema::types::array>().underlying};
         part = builder_.emit_get_element_ptr(gir::value{part, *at}, {usize_constant(step)}, next);
         at   = &next;
     }

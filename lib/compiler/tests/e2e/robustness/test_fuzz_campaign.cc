@@ -2,6 +2,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -36,12 +37,10 @@ TEST_CASE("A closure may capture a local generic (#627)") {
 }
 
 TEST_CASE("@embed of a type or a function is a diagnostic (#628)") {
-    for (const auto* arg : {"@TypeOf(main)", "main", "i32"}) {
-        CHECK(helpers::raised(
-            fmt::format("pub const main = fn(): i32 {{ let a = @embed({}); _ = a; return 0; }};",
-                        arg),
-            sema::error::COMPTIME_EVALUATION_FAILED));
-    }
+    const auto arg{GENERATE(as<std::string_view>{}, "@TypeOf(main)", "main", "i32")};
+    CHECK(helpers::raised(
+        fmt::format("pub const main = fn(): i32 {{ let a = @embed({}); _ = a; return 0; }};", arg),
+        sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 TEST_CASE("A generic signature type can't read a runtime parameter's value (#629)") {
@@ -248,17 +247,16 @@ TEST_CASE("errdefer needs a result that can be tested for a failure (#652)") {
 }
 
 TEST_CASE("A `?` through an incomplete Rewrappable impl is reported, not an assert (#656)") {
-    for (const auto* from : {"const From = 0;", "const From = u8;"}) {
-        CHECK(helpers::raised(fmt::format(R"(
+    const auto from{GENERATE(as<std::string_view>{}, "const From = 0;", "const From = u8;")};
+    CHECK(helpers::raised(fmt::format(R"(
             const Custom = union(enum) {{ failure: u8 }};
             impl builtin.Unwrappable for Custom {{ const Output = i32; const Residual = u8; }}
             impl builtin.Rewrappable for Custom {{ {} }}
             const step = fn(x: i32): Custom {{ return .{{ .failure = 1 }}; }};
             const run = fn(): Custom {{ _ = step(0)?; return .{{ .failure = 0 }}; }};
         )",
-                                          from),
-                              sema::error::MISSING_IMPL_METHOD));
-    }
+                                      from),
+                          sema::error::MISSING_IMPL_METHOD));
 }
 
 TEST_CASE("An undefined compile-time value is reported where a known one is needed (#657)") {
@@ -441,12 +439,11 @@ TEST_CASE("A slice of an anonymous struct or enum resolves its element (#680)") 
 }
 
 TEST_CASE("@ptrFromInt takes an integer address (#681)") {
-    for (const auto* arg : {"[_]u64{}", "1.5", "true"}) {
-        CHECK(helpers::raised(fmt::format("pub const main = fn(): i32 {{ let p = "
-                                          "@ptrFromInt(^u32, {}); _ = p; return 0; }};",
-                                          arg),
-                              sema::error::TYPE_MISMATCH));
-    }
+    const auto arg{GENERATE(as<std::string_view>{}, "[_]u64{}", "1.5", "true")};
+    CHECK(helpers::raised(fmt::format("pub const main = fn(): i32 {{ let p = "
+                                      "@ptrFromInt(^u32, {}); _ = p; return 0; }};",
+                                      arg),
+                          sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("A function may be stored into a compile-time local (#682)") {

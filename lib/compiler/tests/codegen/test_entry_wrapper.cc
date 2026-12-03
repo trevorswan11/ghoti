@@ -407,10 +407,10 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
     CHECK(start_fn.hasFnAttribute(llvm::Attribute::Naked));
 
     const auto text{start_asm_text(start_fn)};
-    CHECK(text.find(tc.argc_load) != std::string::npos);
-    CHECK(text.find(tc.call_main) != std::string::npos);
-    CHECK(text.find(tc.exit_nr) != std::string::npos);
-    CHECK(text.find(tc.syscall_insn) != std::string::npos);
+    CHECK(text.contains(tc.argc_load));
+    CHECK(text.contains(tc.call_main));
+    CHECK(text.contains(tc.exit_nr));
+    CHECK(text.contains(tc.syscall_insn));
 
     // Run the whole `_start` InlineAsm -> MC -> object -> link path so a bad
     // mnemonic for this arch fails here rather than silently at `build-exe` time.

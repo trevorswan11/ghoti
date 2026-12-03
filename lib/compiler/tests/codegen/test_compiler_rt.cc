@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <gsl/util>
 #include <llvm/IR/LLVMContext.h>
@@ -165,14 +166,14 @@ TEST_CASE("compiler_rt isn't built for a program that calls no runtime libcall")
 
 TEST_CASE("A compiler_rt that fails to compile is reported against its own file") {
     const fixture_root rt{broken_rt};
-    for (const std::string_view triple : {"x86_64-unknown-linux-gnu", "x86_64-w64-windows-gnu"}) {
-        const auto message{
-            link_error(f128_program, {.triple_str = std::string{triple}}, rt.linker_options())};
-        CHECK(message.contains(fmt::format("the compiler builtins failed to build for '{}'",
-                                           codegen::resolve_target_triple(triple).str())));
-        CHECK(message.contains("compiler_rt.gh"));
-        CHECK(message.contains("not_declared"));
-    }
+    const auto         triple{
+        GENERATE(as<std::string_view>{}, "x86_64-unknown-linux-gnu", "x86_64-w64-windows-gnu")};
+    const auto message{
+        link_error(f128_program, {.triple_str = std::string{triple}}, rt.linker_options())};
+    CHECK(message.contains(fmt::format("the compiler builtins failed to build for '{}'",
+                                       codegen::resolve_target_triple(triple).str())));
+    CHECK(message.contains("compiler_rt.gh"));
+    CHECK(message.contains("not_declared"));
 }
 
 TEST_CASE("A builtin compiled into a call to itself trips the recursion guard") {

@@ -17,7 +17,7 @@ TEST_CASE("uri_to_path rejects non-file schemes") {
 TEST_CASE("path_to_uri and uri_to_path round-trip a path with a space") {
     const std::filesystem::path path{std::filesystem::current_path() / "a dir" / "file.gh"};
     const auto                  uri{path_utils::path_to_uri(path)};
-    CHECK(uri.find("%20") != std::string::npos);
+    CHECK(uri.contains("%20"));
 
     const auto roundtripped{UNWRAP(path_utils::uri_to_path(uri))};
     CHECK(roundtripped == path);

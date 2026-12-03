@@ -482,7 +482,6 @@ class record_reader {
     auto skip_ref() noexcept -> record_reader& { return skip(ref_field()); }
     auto skip_u32() noexcept -> record_reader& { return skip(u32_field()); }
     auto skip_index() noexcept -> record_reader& { return skip(index_field()); }
-    auto skip_inst() noexcept -> record_reader& { return skip(inst_field()); }
     auto skip_str() noexcept -> record_reader& { return skip(str_field()); }
     auto skip_body() noexcept -> record_reader& { return skip(body_field()); }
     auto skip_refs() noexcept -> record_reader& { return skip(refs_field()); }

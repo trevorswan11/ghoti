@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <llvm/TargetParser/Triple.h>
 
 #include "compiler/codegen/backend.hh"
@@ -140,16 +141,15 @@ TEST_CASE("f80 operations off x86 lower to compiler_rt calls") {
 }
 
 TEST_CASE("f80 compiles to native code on targets without x87") {
-    for (const std::string_view triple : {"aarch64-unknown-linux-gnu",
-                                          "riscv64-unknown-linux-gnu",
-                                          "arm-unknown-linux-gnueabihf",
-                                          "wasm32-unknown-unknown"}) {
-        for (const auto level : {codegen::opt_level::O0, codegen::opt_level::O2}) {
-            const auto assembly{emit_for(operations, triple, level, true)};
-            CHECK(assembly.contains("__addxf3"));
-            CHECK(assembly.contains("__ltxf2"));
-        }
-    }
+    const auto triple{GENERATE(as<std::string_view>{},
+                               "aarch64-unknown-linux-gnu",
+                               "riscv64-unknown-linux-gnu",
+                               "arm-unknown-linux-gnueabihf",
+                               "wasm32-unknown-unknown")};
+    const auto level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+    const auto assembly{emit_for(operations, triple, level, true)};
+    CHECK(assembly.contains("__addxf3"));
+    CHECK(assembly.contains("__ltxf2"));
 }
 
 TEST_CASE("a conversion between any float and an integer wider than 128 bits compiles off x86") {
@@ -203,14 +203,13 @@ TEST_CASE("an aggregate holding an f80 keeps its layout off x86") {
         };
     )"};
     constexpr std::string_view padded{"{ i8, [15 x i8], i80, i8, [15 x i8] }"};
-    for (const auto& [triple, layout] :
-         {std::pair{"arm-unknown-linux-gnueabihf", padded},
-          std::pair{"riscv32-unknown-linux-gnu", padded},
-          std::pair{"aarch64-unknown-linux-gnu", std::string_view{"{ i8, i80, i8 }"}}}) {
-        const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
-        CHECK(ir.contains(layout));
-        CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).empty());
-    }
+    const auto [triple, layout]{
+        GENERATE_COPY(std::pair{"arm-unknown-linux-gnueabihf", padded},
+                      std::pair{"riscv32-unknown-linux-gnu", padded},
+                      std::pair{"aarch64-unknown-linux-gnu", std::string_view{"{ i8, i80, i8 }"}})};
+    const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
+    CHECK(ir.contains(layout));
+    CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).empty());
 }
 
 TEST_CASE("x86 keeps its native f80 instructions") {

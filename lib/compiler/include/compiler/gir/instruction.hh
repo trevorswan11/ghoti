@@ -136,22 +136,6 @@ enum class reduce_op : u8 { // Mirrors `builtin.ReduceOp`
     MAX,
 };
 
-// The operator folding two lanes; integer sums and products wrap, as the vector instructions do
-[[nodiscard]] constexpr auto reduce_token(reduce_op op, bool is_float) -> syntax::token_type_t {
-    switch (op) {
-    case reduce_op::ADD:
-        return is_float ? syntax::token_type_t::PLUS : syntax::token_type_t::PLUS_PERCENT;
-    case reduce_op::MUL:
-        return is_float ? syntax::token_type_t::STAR : syntax::token_type_t::STAR_PERCENT;
-    case reduce_op::AND: return syntax::token_type_t::BW_AND;
-    case reduce_op::OR:  return syntax::token_type_t::BW_OR;
-    case reduce_op::XOR: return syntax::token_type_t::CARET;
-    case reduce_op::MIN: return syntax::token_type_t::LT;
-    case reduce_op::MAX: return syntax::token_type_t::GT;
-    default:             UNREACHABLE("Unknown reduce op");
-    }
-}
-
 class local_id {
   public:
     constexpr local_id() noexcept = default;
@@ -279,10 +263,6 @@ struct inline_asm {
     bool               align_stack{false};
     bool               intel_dialect{false};
     bool               has_result_slot{false};
-
-    [[nodiscard]] auto result_count() const noexcept -> usize {
-        return has_result_slot ? 1 : output_addrs.size();
-    }
 };
 
 struct instruction {
@@ -316,7 +296,6 @@ struct instruction {
     bool                              unpredictable{false};
 
     [[nodiscard]] auto is_terminator() const noexcept -> bool { return gir::is_terminator(kind); }
-    [[nodiscard]] auto has_result() const noexcept -> bool { return result.has_value(); }
     [[nodiscard]] auto is_volatile() const noexcept -> bool {
         return explicit_volatile || (type && type->is_volatile()) ||
                (!operands.empty() && operands.front().type && operands.front().type->is_volatile());

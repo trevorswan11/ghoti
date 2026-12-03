@@ -42,8 +42,8 @@ TEST_CASE("f16 and f128 type-check, widen, and lower to the expected LLVM types"
     )")};
     auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ir_ctx, context))};
     const auto        ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.find("half") != std::string::npos);
-    CHECK(ir.find("fp128") != std::string::npos);
+    CHECK(ir.contains("half"));
+    CHECK(ir.contains("fp128"));
 }
 
 auto run_with_builtins(std::string_view source) -> void {

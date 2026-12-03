@@ -36,12 +36,13 @@ constexpr helpers::analysis_settings TESTS{.testing = true, .entry = true};
 } // namespace
 
 TEST_CASE("An executable's entry code calls `main`, whatever it returns") {
-    const auto source{GENERATE(std::string_view{"pub const main = fn(): i32 { return 3; };"},
-                               std::string_view{"pub const main = fn(): void {};"},
-                               std::string_view{R"(
+    const auto source{GENERATE(as<std::string_view>{},
+                               "pub const main = fn(): i32 { return 3; };",
+                               "pub const main = fn(): void {};",
+                               R"(
         pub const main = fn(args: [][:0]u8): i32 { return @intCast(i32, args.len); };
-    )"},
-                               std::string_view{"pub const main = fn(): noreturn { @trap(); };"})};
+    )",
+                               "pub const main = fn(): noreturn { @trap(); };")};
     const auto settings{on_each_os(EXECUTABLE)};
     const auto outcome{built_source(source, settings)};
     CHECK(builds(outcome));
@@ -57,17 +58,18 @@ TEST_CASE("A function exported as `main` is the entry point") {
 }
 
 TEST_CASE("A test executable's entry code runs the tests through the runner") {
-    const auto source{GENERATE(std::string_view{R"(
+    const auto source{GENERATE(as<std::string_view>{},
+                               R"(
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         test "adds" { @expect(add(1, 2) == 3); }
         test { @require(true); }
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         pub const test_runner = fn(_: [][:0]u8, tests: []builtin.Test): i32 {
             return @intCast(i32, tests.len);
         };
         test "one" {}
-    )"})};
+    )")};
     const auto settings{on_each_os(TESTS)};
     const auto outcome{built_source(source, settings)};
     CHECK(builds(outcome));

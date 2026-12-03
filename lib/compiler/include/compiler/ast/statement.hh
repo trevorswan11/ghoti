@@ -108,9 +108,6 @@ struct decl_stmt {
         return modifiers_has(modifiers, flag);
     }
 
-    // A compile-time declaration whose initializer is evaluated, not a function or type it names
-    [[nodiscard]] auto evaluates_at_compile_time() const noexcept -> bool;
-
   private:
     static auto modifiers_has(decl_modifiers modifiers, decl_modifiers flag) noexcept -> bool {
         return static_cast<bool>(modifiers & flag);

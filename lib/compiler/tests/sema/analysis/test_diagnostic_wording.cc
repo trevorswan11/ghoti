@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -14,12 +15,11 @@ TEST_CASE("A store of the wrong type says what can't be assigned, without an IR 
 }
 
 TEST_CASE("A mutable address of a named immutable binding isn't called a temporary") {
-    for (const auto* const taken : {"&mut a", "^mut a"}) {
-        const auto diags{helpers::type_check_diags(fmt::format(
-            "pub const f = fn(): i32 {{ let a: i32 = 1; let r = {}; _ = r; return 0; }};", taken))};
-        CHECK(diags.message_contains("immutable value"));
-        CHECK_FALSE(diags.message_contains("temporary"));
-    }
+    const auto taken{GENERATE(as<std::string_view>{}, "&mut a", "^mut a")};
+    const auto diags{helpers::type_check_diags(fmt::format(
+        "pub const f = fn(): i32 {{ let a: i32 = 1; let r = {}; _ = r; return 0; }};", taken))};
+    CHECK(diags.message_contains("immutable value"));
+    CHECK_FALSE(diags.message_contains("temporary"));
 }
 
 TEST_CASE("An exclusive range pattern with equal bounds suggests the inclusive one") {

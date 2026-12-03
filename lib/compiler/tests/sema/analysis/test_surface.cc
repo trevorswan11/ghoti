@@ -3,8 +3,6 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/types.hh>
@@ -150,7 +148,7 @@ TEST_CASE("`@returnAddress` works in a generic body") {
         };
         pub const main = fn(): i32 { return @intCast(i32, plain(u32) & 1); };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("@returnAddress"));
+    CHECK(run.gir().contains("@returnAddress"));
 }
 
 TEST_CASE("An untyped merge stays untyped through arithmetic on a known value") {
@@ -288,7 +286,7 @@ TEST_CASE("An extern global is read from the linker's symbol") {
         extern let mut errno_value: i32;
         pub const main = fn(): i32 { errno_value += 1; return errno_value; };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("global_addr @errno_value"));
+    CHECK(run.gir().contains("global_addr @errno_value"));
 }
 
 TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
@@ -321,7 +319,7 @@ TEST_CASE("A `@cfgValue` arm may need analysis, like `@sizeOf`") {
         const size = @cfgValue(ptr_bits == 64 => @sizeOf(S) + 1, _ => @sizeOf(S));
         pub const main = fn(): i32 { return @intCast(i32, size); };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("const size: comptime_int = 17"));
+    CHECK(run.gir().contains("const size: comptime_int = 17"));
 }
 
 TEST_CASE("Enums of the same shape in different modules make distinct instances") {
@@ -391,7 +389,7 @@ TEST_CASE("`unroll for` walks a literal array of types") {
         };
         pub const main = fn(): i32 { return @intCast(i32, use()); };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("fn use() -> u32"));
+    CHECK(run.gir().contains("fn use() -> u32"));
 }
 
 TEST_CASE("`@bitCast` reinterprets an array's bytes at compile time") {
@@ -418,7 +416,7 @@ TEST_CASE("`@bitCast` compares bit widths, not padded sizes") {
     )",
                                     settings};
     REQUIRE(run.out().succeeded());
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("const one: u80"));
+    CHECK(run.gir().contains("const one: u80"));
 
     const auto wrong{helpers::analyze_rejected(R"(
         const bad: u32 = @bitCast(u32, [3]u8{ 1, 2, 3 });
@@ -437,7 +435,7 @@ TEST_CASE("A generic's local constant sizes a pointer cast's array type") {
             return first(u32, buf[0..]);
         };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("first__u32"));
+    CHECK(run.gir().contains("first__u32"));
 }
 
 TEST_CASE("A `while (true)` that only leaves by returning returns on every path") {
@@ -450,7 +448,7 @@ TEST_CASE("A `while (true)` that only leaves by returning returns on every path"
             }
         };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("fn find"));
+    CHECK(run.gir().contains("fn find"));
 
     const auto outcome{built_source(R"(
         pub const a = fn(x: u32): u32 {
@@ -476,7 +474,7 @@ TEST_CASE("A generic takes a reference to an array of its type parameter") {
             return first(L, &xs).v;
         };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("arr: &[2]struct"));
+    CHECK(run.gir().contains("arr: &[2]struct"));
 }
 
 TEST_CASE("A union constant holds an `i128` payload") {
@@ -487,7 +485,7 @@ TEST_CASE("A union constant holds an `i128` payload") {
             return match (k) { .big => |v| v >> 64, .small => |s| s };
         };
     )")};
-    CHECK_THAT(run.gir(), Catch::Matchers::ContainsSubstring("ret i128 68719476736"));
+    CHECK(run.gir().contains("ret i128 68719476736"));
 }
 
 } // namespace ghoti::tests

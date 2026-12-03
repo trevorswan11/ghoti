@@ -54,20 +54,6 @@ auto const_addr::operator==(const const_addr& other) const noexcept -> bool {
            len == other.len;
 }
 
-auto const_value::as_bytes_opt() const -> stdx::option<std::string> {
-    if (const auto text{as_opt<std::string>()}) { return *text; }
-    const auto arr{as_opt<const_array>()};
-    if (!arr) { return stdx::none; }
-    std::string out;
-    out.reserve(arr->elements.size());
-    for (const auto& element : arr->elements) {
-        const auto byte{element.as_int_opt()};
-        if (!byte) { return stdx::none; }
-        out.push_back(static_cast<char>(*byte));
-    }
-    return out;
-}
-
 namespace {
 
 // The struct type a value of `t` lays its fields out by
@@ -237,30 +223,6 @@ auto const_value::from_interned(const ip::pool& pool, ip::index at) -> const_val
             UNREACHABLE("`zero` is a GIR operand, which the evaluator never interns");
         },
         [&](const auto& scalar) { return const_value{scalar, v.type}; });
-}
-
-auto const_value::make_string(sema::context& ctx, std::string str) -> const_value {
-    auto& t_u8{ctx.get_int(8, false)};
-    auto& t_c_str{ctx.get_slice(sema::types::mut::CONSTANT, true, t_u8)};
-    return const_value{std::string{str}, t_c_str};
-}
-
-auto const_value::to_gir_value(ip::pool& pool) const -> value {
-    const auto make{
-        [&](ip::value_data payload) { return value::constant(pool, std::move(payload), type_); }};
-    return data_.visit(
-        [&](const poison_val&) { return make(undefined_val{}); },
-        [&](const const_array&) { return make(void_val{}); },
-        [&](const const_struct&) { return make(void_val{}); },
-        [&](const const_enum& e) { return make(e.value); },
-        [&](const const_union&) { return make(void_val{}); },
-        [&](const const_closure&) { return make(void_val{}); },
-        [&](const const_addr& a) { return make(a.symbol); },
-        [&](const const_ref&) { return make(void_val{}); },
-        [&](const const_dyn_fat_ptr&) { return make(void_val{}); },
-        [&](const f128& f) { return value::constant(pool, f, type_); },
-        [&](const stdx::option<sema::type&>& t) { return value::type_constant(pool, t, type_); },
-        [&](const auto& v) { return make(v); });
 }
 
 auto const_value::operator==(const const_value& other) const noexcept -> bool {
@@ -434,24 +396,6 @@ auto const_value::mangle() const -> std::string {
             return fmt::format("dyn.{}.{}", d.data_symbol, d.vtable_symbol);
         },
         [](const auto&) -> std::string { return "v"; });
-}
-
-auto with_declared_type(const_value value, sema::type& declared) -> const_value {
-    // `[N]T` and `@Vector(N, T)` hold the same lanes, so only the type changes
-    if (value.is<const_array>() && value.get_type() &&
-        sema::is_array_vector_pair(*value.get_type(), declared)) {
-        value.set_type(declared);
-        return value;
-    }
-    const bool is_number{value.is<i64>() || value.is<u64>() || value.is<i128>() ||
-                         value.is<u128>() || value.is<big_int>() || value.is<f128>()};
-    if (!is_number || !sema::is_numeric(declared.get_kind())) { return value; }
-    const auto format{sema::float_format_of(declared)};
-    if (format && !value.is<f128>()) {
-        return const_value{*value.int_as_float_opt(*format), declared};
-    }
-    value.set_type(declared);
-    return value;
 }
 
 } // namespace ghoti::gir

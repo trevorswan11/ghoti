@@ -264,8 +264,9 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
 }
 
 TEST_CASE("`@Union` checks the enum its tag comes from") {
-    const auto field{GENERATE(std::string_view{".{ .name = \"c\", .@\"type\" = u8 }"},
-                              std::string_view{".{ .name = \"a\", .@\"type\" = u8 }"})};
+    const auto field{GENERATE(as<std::string_view>{},
+                              ".{ .name = \"c\", .@\"type\" = u8 }",
+                              ".{ .name = \"a\", .@\"type\" = u8 }")};
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const K = enum {{ a, b }};
         const U = @Union(.{{

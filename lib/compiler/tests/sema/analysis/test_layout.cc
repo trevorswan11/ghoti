@@ -33,16 +33,16 @@ namespace {
 } // namespace
 
 TEST_CASE("Bit-packed fields read, write and initialize their bits") {
-    const auto body{GENERATE(
-        std::string_view{"let mut p: Pair = .{ .a = n, .b = 5 }; p.b = 9; p.a += 1; "
-                         "return @as(i32, p.a) + @as(i32, p.b);"},
-        std::string_view{"let mut o: Outer = .{ .lo = 1, .in = .{ .x = 1, .y = 2 }, .f = true }; "
-                         "o.in.y = 1; return @as(i32, o.in.x) + @as(i32, o.lo);"},
-        std::string_view{"let mut p: Pair = .{ .a = n, .b = 1 }; let q: ^Pair = ^p; "
-                         "return @as(i32, q.b);"},
-        std::string_view{"let w: Word = .{ .whole = 0x1234 }; return @as(i32, w.low);"},
-        std::string_view{
-            "const p: Pair = .{ .a = 5, .b = 5 }; return @as(i32, @bitCast(u8, p));"})};
+    const auto body{
+        GENERATE(as<std::string_view>{},
+                 "let mut p: Pair = .{ .a = n, .b = 5 }; p.b = 9; p.a += 1; "
+                 "return @as(i32, p.a) + @as(i32, p.b);",
+                 "let mut o: Outer = .{ .lo = 1, .in = .{ .x = 1, .y = 2 }, .f = true }; "
+                 "o.in.y = 1; return @as(i32, o.in.x) + @as(i32, o.lo);",
+                 "let mut p: Pair = .{ .a = n, .b = 1 }; let q: ^Pair = ^p; "
+                 "return @as(i32, q.b);",
+                 "let w: Word = .{ .whole = 0x1234 }; return @as(i32, w.low);",
+                 "const p: Pair = .{ .a = 5, .b = 5 }; return @as(i32, @bitCast(u8, p));")};
     const auto outcome{built_source(fmt::format(R"(
         const Pair = packed struct {{ a: u3, b: u5 }};
         const Inner = packed struct {{ x: u2, y: u2 }};
@@ -86,7 +86,7 @@ TEST_CASE("A packed aggregate rejects what it can't lay out as bits") {
     }
 
     SECTION("a field's address") {
-        const auto op{GENERATE(std::string_view{"^p.a"}, std::string_view{"&p.a"})};
+        const auto op{GENERATE(as<std::string_view>{}, "^p.a", "&p.a")};
         const auto run{helpers::analyze_rejected(
             fmt::format("const P = packed struct {{ a: u8 }}; pub const f = fn(): void {{ "
                         "let mut p: P = .{{ .a = 1 }}; _ = {}; }};",
@@ -96,27 +96,28 @@ TEST_CASE("A packed aggregate rejects what it can't lay out as bits") {
 }
 
 TEST_CASE("`@cfg`-gated fields and C types resolve") {
-    const auto program{GENERATE(std::string_view{R"(
+    const auto program{GENERATE(as<std::string_view>{},
+                                R"(
             const S = struct {
                 a: i32,
                 @cfg (true) { b: i64, c: u8 } else { b: i8 }
                 d: bool,
             };
             pub const f = fn(s: S): i64 { return s.b + @as(i64, s.c); };
-        )"},
-                                std::string_view{R"(
+        )",
+                                R"(
             const E = enum { a, @cfg (false) { b } else { c, d } };
             pub const f = fn(): i32 { return @backingInt(E.d); };
-        )"},
-                                std::string_view{R"(
+        )",
+                                R"(
             const U = union(enum) { @cfg (true) { x: u32 } y: f32 };
             pub const f = fn(u: U): u32 { return u.x; };
-        )"},
-                                std::string_view{R"(
+        )",
+                                R"(
             pub const f = fn(a: c_int, b: c_long): c_longlong {
                 return @as(c_longlong, a) + @as(c_longlong, b);
             };
-        )"})};
+        )")};
     const auto outcome{built_source(program)};
     CHECK(builds(outcome));
 }

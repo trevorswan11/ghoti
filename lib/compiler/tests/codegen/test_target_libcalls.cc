@@ -102,13 +102,13 @@ TEST_CASE("64-bit atomics on i686 stay instructions where the ABI aligns u64 to 
             return @atomicRmw(u64, p, .add, 1, .seq_cst) + @atomicLoad(u64, p, .acquire);
         };
     )"};
-    for (const std::string_view triple : {"i686-unknown-linux-gnu", "i686-pc-windows-msvc"}) {
-        const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
-        CHECK(ir.contains("load atomic i64, ptr %"));
-        CHECK(ir.contains("acquire, align 8"));
-        CHECK(ir.contains("release, align 8"));
-        CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).contains("__atomic"));
-    }
+    const auto                 triple{
+        GENERATE(as<std::string_view>{}, "i686-unknown-linux-gnu", "i686-pc-windows-msvc")};
+    const auto ir{emit_for(source, triple, codegen::opt_level::O0, false)};
+    CHECK(ir.contains("load atomic i64, ptr %"));
+    CHECK(ir.contains("acquire, align 8"));
+    CHECK(ir.contains("release, align 8"));
+    CHECK_FALSE(emit_for(source, triple, codegen::opt_level::O2, true).contains("__atomic"));
 }
 
 TEST_CASE("RISC-V Linux defaults to RV64GC with the hard-float ABI") {
@@ -188,8 +188,8 @@ TEST_CASE("A 64 KiB array viewed as a slice builds at O0 on x86-64 (#728)") {
             return s[0];
         };
     )"};
-    const auto                 triple{GENERATE(std::string_view{"x86_64-unknown-linux-gnu"},
-                                               std::string_view{"x86_64-pc-windows-msvc"})};
+    const auto                 triple{
+        GENERATE(as<std::string_view>{}, "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")};
     CAPTURE(triple);
 
     // The array is only sliced, so nothing loads all of it

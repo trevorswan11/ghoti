@@ -40,28 +40,29 @@ constexpr std::string_view WIN_MODULE{R"(
 } // namespace
 
 TEST_CASE("A lazy build skips the errors of declarations nothing reaches") {
-    const auto source{GENERATE(std::string_view{R"(
+    const auto source{GENERATE(as<std::string_view>{},
+                               R"(
         const unused = fn(): i32 { return true; };
         pub const main = fn(): i32 { return 0; };
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         const unused: i32 = true;
         pub const main = fn(): i32 { return 0; };
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         const S = struct {
             const broken = fn(): i32 { return true; };
         };
         pub const main = fn(): i32 { return 0; };
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         const Shape = interface { pub const area = fn(&self): i32; };
         const Square = struct { side: i32 };
         impl Shape for Square {
             pub const area = fn(&self): i32 { return true; };
         }
         pub const main = fn(): i32 { return 0; };
-    )"})};
+    )")};
 
     const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
     CHECK(lazy->out->succeeded());
@@ -71,24 +72,25 @@ TEST_CASE("A lazy build skips the errors of declarations nothing reaches") {
 }
 
 TEST_CASE("A lazy build reports the errors of what its roots reach") {
-    const auto source{GENERATE(std::string_view{R"(
+    const auto source{GENERATE(as<std::string_view>{},
+                               R"(
         const helper = fn(): i32 { return true; };
         const middle = fn(): i32 { return helper(); };
         pub const main = fn(): i32 { return middle(); };
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         const exported = fn(): i32 { return true; };
         @export(exported, .{ .name = "exported" });
         pub const main = fn(): i32 { return 0; };
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         const limit: i32 = true;
         pub const main = fn(): i32 { return limit; };
-    )"},
-                               std::string_view{R"(
+    )",
+                               R"(
         comptime { const bad: i32 = true; }
         pub const main = fn(): i32 { return 0; };
-    )"})};
+    )")};
     const auto lazy{helpers::analyze_source(source, LAZY_EXECUTABLE)};
     CHECK_FALSE(lazy->out->succeeded());
 }

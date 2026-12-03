@@ -184,14 +184,13 @@ TEST_CASE("an interface cannot be stored by value") {
 
 TEST_CASE("an interface cannot be a field, parameter, return, or element type by value") {
     const auto* iface{"const W = interface { pub const f = fn(&self): void; };"};
-    for (const auto* use : {"const S = struct { w: W };",
-                            "const U = union(enum) { w: W, n: i32 };",
-                            "const g = fn(w: W): void { _ = w; };",
-                            "const g = fn(): W { return undefined; };",
-                            "const g = fn(ws: []W): void { _ = ws; };"}) {
-        CHECK(
-            helpers::raised(fmt::format("{}\n{}", iface, use), sema::error::INTERFACE_NOT_A_VALUE));
-    }
+    const auto  use{GENERATE(as<std::string_view>{},
+                             "const S = struct { w: W };",
+                             "const U = union(enum) { w: W, n: i32 };",
+                             "const g = fn(w: W): void { _ = w; };",
+                             "const g = fn(): W { return undefined; };",
+                             "const g = fn(ws: []W): void { _ = ws; };")};
+    CHECK(helpers::raised(fmt::format("{}\n{}", iface, use), sema::error::INTERFACE_NOT_A_VALUE));
 }
 
 TEST_CASE("an inherent impl method is callable on an instance") {
@@ -438,14 +437,13 @@ TEST_CASE("an aliased bare `dyn I` is still unsized by value") {
         const W = interface { pub const wr = fn(&self): i32; };
         const Bound = dyn W;
 )"};
-    for (const auto* use : {"const S = struct { w: Bound };",
-                            "const g = fn(w: Bound): void { _ = w; };",
-                            "const g = fn(w: &Bound): Bound { return undefined; };",
-                            "const g = fn(): void { let mut w: Bound = undefined; _ = w; };",
-                            "const g = fn(ws: []Bound): void { _ = ws; };"}) {
-        CHECK(helpers::raised(fmt::format("{}\n{}", prelude, use),
-                              sema::error::ILLEGAL_UNSIZED_TYPE));
-    }
+    const auto  use{GENERATE(as<std::string_view>{},
+                             "const S = struct { w: Bound };",
+                             "const g = fn(w: Bound): void { _ = w; };",
+                             "const g = fn(w: &Bound): Bound { return undefined; };",
+                             "const g = fn(): void { let mut w: Bound = undefined; _ = w; };",
+                             "const g = fn(ws: []Bound): void { _ = ws; };")};
+    CHECK(helpers::raised(fmt::format("{}\n{}", prelude, use), sema::error::ILLEGAL_UNSIZED_TYPE));
 }
 
 TEST_CASE("`dyn` on a non-interface is a type error") {

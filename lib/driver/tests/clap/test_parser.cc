@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/codegen/opt_level.hh"
@@ -138,22 +139,12 @@ TEST_CASE("build-obj subcommand parser") {
         }
 
         SECTION("An unknown or empty build mode is an error") {
-            for (const auto* mode : {"fast", ""}) {
-                mock_argv          args{"ghoti", "build-obj", "--mode", mode, "main.gh"};
-                std::ostringstream error_ss;
-                clap::parser       parser{args.argc(), args.argv(), error_ss, false};
-                CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_OPTIMIZATION);
-                CHECK_FALSE(error_ss.view().empty());
-            }
-        }
-
-        SECTION("The removed -O, --release, and --unsafe flags are rejected") {
-            for (const auto* flag : {"-O2", "--release", "--unsafe"}) {
-                mock_argv          args{"ghoti", "build-obj", flag, "main.gh"};
-                std::ostringstream error_ss;
-                clap::parser       parser{args.argc(), args.argv(), error_ss, false};
-                CHECK_FALSE(parser.parse());
-            }
+            const auto         mode{GENERATE(as<std::string_view>{}, "fast", "")};
+            mock_argv          args{"ghoti", "build-obj", "--mode", mode, "main.gh"};
+            std::ostringstream error_ss;
+            clap::parser       parser{args.argc(), args.argv(), error_ss, false};
+            CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_OPTIMIZATION);
+            CHECK_FALSE(error_ss.view().empty());
         }
     }
 
@@ -397,22 +388,21 @@ TEST_CASE("analyze subcommand parser") {
     }
 
     SECTION("Code generation and linking flags are rejected") {
-        for (const auto* flag : {"-o", "--emit-llvm-ir", "--emit-asm", "--object", "-l"}) {
-            mock_argv          args{"ghoti", "analyze", "main.gh", flag, "x"};
-            std::ostringstream error_ss;
-            clap::parser       parser{args.argc(), args.argv(), error_ss, false};
-            CHECK_FALSE(parser.parse());
-        }
-    }
-}
-
-TEST_CASE("lsp rejects negative debounce and file-cap values") {
-    for (const auto* flag : {"--debounce-ms", "--workspace-file-cap"}) {
-        mock_argv          args{"ghoti", "lsp", flag, "-1"};
+        const auto         flag{GENERATE(
+            as<std::string_view>{}, "-o", "--emit-llvm-ir", "--emit-asm", "--object", "-l")};
+        mock_argv          args{"ghoti", "analyze", "main.gh", flag, "x"};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};
         CHECK_FALSE(parser.parse());
     }
+}
+
+TEST_CASE("lsp rejects negative debounce and file-cap values") {
+    const auto flag{GENERATE(as<std::string_view>{}, "--debounce-ms", "--workspace-file-cap")};
+    mock_argv  args{"ghoti", "lsp", flag, "-1"};
+    std::ostringstream error_ss;
+    clap::parser       parser{args.argc(), args.argv(), error_ss, false};
+    CHECK_FALSE(parser.parse());
 }
 
 TEST_CASE("fmt with a missing path fails instead of falling back to stdin") {

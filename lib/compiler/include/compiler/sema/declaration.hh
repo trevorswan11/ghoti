@@ -20,7 +20,5 @@ struct callable_param {
 // `const g = mod.f;`) across modules. `none` when the declaration isn't a named callable.
 [[nodiscard]] auto callable_params(const declaration_ref& declaration)
     -> stdx::option<std::vector<callable_param>>;
-[[nodiscard]] auto callable_param_names(const declaration_ref& declaration)
-    -> stdx::option<std::vector<std::string_view>>;
 
 } // namespace ghoti::sema

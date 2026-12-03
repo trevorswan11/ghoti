@@ -26,8 +26,8 @@ TEST_CASE("runtime safety on: arithmetic and indexing emit guards") {
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.find("sadd.with.overflow") != std::string::npos);
-    CHECK(ir.find("panic_handler") != std::string::npos);
+    CHECK(ir.contains("sadd.with.overflow"));
+    CHECK(ir.contains("panic_handler"));
 }
 
 TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
@@ -43,9 +43,9 @@ TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.find("with.overflow") == std::string::npos);
-    CHECK(ir.find("panic_handler") == std::string::npos);
-    CHECK(ir.find("safety.fail") == std::string::npos);
+    CHECK_FALSE(ir.contains("with.overflow"));
+    CHECK_FALSE(ir.contains("panic_handler"));
+    CHECK_FALSE(ir.contains("safety.fail"));
 }
 
 TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
@@ -61,8 +61,8 @@ TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.find("dereference of null pointer") != std::string::npos);
-    CHECK(ir.find("panic_handler") != std::string::npos);
+    CHECK(ir.contains("dereference of null pointer"));
+    CHECK(ir.contains("panic_handler"));
 }
 
 TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard") {
@@ -78,8 +78,8 @@ TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard")
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
-    CHECK(ir.find("dereference of null pointer") == std::string::npos);
-    CHECK(ir.find("panic_handler") == std::string::npos);
+    CHECK_FALSE(ir.contains("dereference of null pointer"));
+    CHECK_FALSE(ir.contains("panic_handler"));
 }
 
 } // namespace ghoti::tests
