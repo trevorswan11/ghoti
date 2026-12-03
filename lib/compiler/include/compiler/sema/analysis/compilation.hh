@@ -79,6 +79,13 @@ class compilation {
         MAKE_PINNED(speculation);
     };
 
+    // A note for the type errors reported at one place, not those of what is analyzed on the way
+    struct origin_hint {
+        diagnostic_note                     note;
+        gsl::not_null<const mod::module_t*> origin;
+        source_span                         span;
+    };
+
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
     ~compilation() = default;
@@ -498,6 +505,16 @@ class compilation {
                                            sema::error                 code,
                                            std::string                 message) -> stdx::err<stop>;
 
+    // The early `break` that gave `decl` its value, noted on type errors where it is used
+    auto               note_break_origin(const unit& u, decl_id decl, diagnostic_note note) -> void;
+    [[nodiscard]] auto break_origin(const unit& u, decl_id decl) const
+        -> stdx::option<diagnostic_note>;
+    // Sets the hint type errors take, returning the one it replaces
+    [[nodiscard]] auto swap_origin_hint(stdx::option<origin_hint> hint)
+        -> stdx::option<origin_hint> {
+        return std::exchange(origin_hint_, std::move(hint));
+    }
+
   private:
     // The ctor an impl target calls, by declaration
     struct ctor_call {
@@ -653,6 +670,8 @@ class compilation {
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
     eval_limits                                                       limits_;
     stdx::option<runtime_site>                                        runtime_site_;
+    ankerl::unordered_dense::map<u64, diagnostic_note>                break_origins_;
+    stdx::option<origin_hint>                                         origin_hint_;
     u32                                                               next_frame_{0};
     u32                                                               literal_globals_{0};
     std::vector<gsl::not_null<nominal*>>                              nominals_;

@@ -558,6 +558,10 @@ auto compilation::report(const unit&                          u,
     sema::diagnostic d{std::move(message), code, span};
     d.set_origin(*origin);
     if (note) { d.with_note(note->text, note->at); }
+    if (origin_hint_ && code == sema::error::TYPE_MISMATCH &&
+        origin_hint_->origin.get() == origin && origin_hint_->span == span) {
+        d.with_note(origin_hint_->note.text, origin_hint_->note.at);
+    }
     add_call_notes(d);
     diagnostics_.emplace_back(std::move(d));
     return stdx::err{stop::POISON};
