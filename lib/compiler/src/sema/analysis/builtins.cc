@@ -152,6 +152,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
 
     switch (which) {
     case builtin_t::COMPILE_ERROR:            return builtin_compile_error(args, src);
+    case builtin_t::COMPILE_LOG:              return builtin_compile_log(args, src);
     case builtin_t::SET_EVAL_RECURSION_LIMIT: return builtin_limit(args, src, true);
     case builtin_t::SET_EVAL_UNROLL_LIMIT:    return builtin_limit(args, src, false);
     case builtin_t::SIZE_OF:                  return builtin_layout(args, src, true);
@@ -515,25 +516,37 @@ auto analyzer::builtin_compile_error(gsl::span<const ref> args, const source& sr
         return comp_.report(u_, src, sema::error::COMPILE_ERROR_REACHED, std::move(message));
     }};
 
-    // A message built from compile-time strings is folded to its text
-    if (!args.empty() && !string_literal(mod(), args, 0)) {
-        const auto message{[&] {
-            const auto scope{comptime_scope()};
-            return resolve_value(args[0], src);
-        }()};
-        const auto known{message ? comptime_value(*message) : stdx::none};
-        const auto text{known ? known_text(*known) : stdx::none};
-        if (!text) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                "'@compileError' needs a message known at compile time");
-        }
+    if (args.empty()) { return reached(std::string{DEFAULT_COMPILE_ERROR}); }
+    return reached(TRY(builtin_message("@compileError", args, src)));
+}
 
-        return reached(std::string{*text});
+auto analyzer::builtin_compile_log(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 1, src));
+    comp_.report_log(u_, src, TRY(builtin_message("@compileLog", args, src)));
+    return void_value();
+}
+
+auto analyzer::builtin_message(std::string_view name, gsl::span<const ref> args, const source& src)
+    -> result<std::string> {
+    if (const auto literal{string_literal(mod(), args, 0)}) { return std::string{*literal}; }
+
+    // A message built from compile-time strings is folded to its text
+    const auto message{[&] {
+        const auto scope{comptime_scope()};
+        return resolve_value(args[0], src);
+    }()};
+    if (!message && message.error() != stop::RUNTIME) { return stdx::err{message.error()}; }
+    const auto known{message ? comptime_value(*message) : stdx::none};
+    auto       text{known ? known_text(*known) : stdx::none};
+    if (!text) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            fmt::format("'{}' needs a message known at compile time", name));
     }
 
-    return reached(compile_error_message(mod(), args));
+    return std::move(*text);
 }
 
 auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)

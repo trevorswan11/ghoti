@@ -62,6 +62,22 @@ TEST_CASE("`?` and `!` fold at compile time through places, temporaries, and ref
           121);
 }
 
+TEST_CASE("`?` and `!` on a `void` payload fold at compile time to `void`") {
+    const auto defs{std::string{RESULT_PRELUDE} + R"(
+        const Done = Result(void, i32);
+        const ok = fn(): Done { return Done{ .ok = {} }; };
+        const steps = fn(): Result(i32, i32) {
+            ok()?;
+            ok()!;
+            return .{ .ok = 5 };
+        };
+        const t = fn(): i32 { return match (steps()) { .ok => |v| v, .err => |e| e }; };
+    )"};
+    CHECK(helpers::compile_and_run(defs + "pub const main = fn(): i32 { return t(); };") == 5);
+    CHECK(helpers::compile_and_run(defs + "pub const main = fn(): i32 { return comptime t(); };") ==
+          5);
+}
+
 TEST_CASE("`?` yields the ok payload and lets execution continue") {
     CHECK(helpers::compile_and_run(std::string{RESULT_PRELUDE} + R"(
         const R = Result(i32, i32);

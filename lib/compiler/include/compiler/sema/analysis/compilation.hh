@@ -70,6 +70,7 @@ class compilation {
     // What a speculative compile-time evaluation could leave behind, so it can be undone
     struct speculation {
         usize        diagnostics;
+        usize        logs;
         usize        memo;
         bool         runtime_site;
         compilation& owner;
@@ -360,6 +361,8 @@ class compilation {
     // A warning, reported once a site however often the code holding it is analyzed
     auto report_warning(const unit& u, const source& src, sema::error code, std::string message)
         -> void;
+    // A `@compileLog` message, once a site and text however often the code holding it is analyzed
+    auto report_log(const unit& u, const source& src, std::string message) -> void;
 
     [[nodiscard]] auto location_of(const unit& u, const source& src) const -> source_location;
     [[nodiscard]] auto span_of(const unit& u, const source& src) const -> source_span;
@@ -658,6 +661,7 @@ class compilation {
     gir::module_t                                                       gir_;
     sema::diagnostics                                                   diagnostics_;
     sema::diagnostics                                                   warnings_;
+    sema::diagnostics                                                   logs_;
     ankerl::unordered_dense::set<std::string>                           root_globals_;
     bool                                                                cancelled_{false};
     u32                                                                 ptr_bits_;

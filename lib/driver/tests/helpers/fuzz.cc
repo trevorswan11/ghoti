@@ -108,6 +108,7 @@ constexpr std::array REPLACEMENTS{
     "@typeInfo",
     "@This",
     "@compileError",
+    "@compileLog",
     "mut",
     "dyn",
     "impl",

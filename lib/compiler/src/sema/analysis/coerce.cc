@@ -663,8 +663,10 @@ auto analyzer::known_bytes(const ip::aggregate_value& agg, sema::type& elem)
     std::string text;
     for (const auto element : agg.elements) {
         if (!element) { return stdx::none; }
-        const auto byte{known_as<u64>(comp_.constants(), *element)};
-        if (!byte || *byte > 0xFF) { return stdx::none; }
+        // An element keeps the width it was written with, as a literal's `i64`
+        const auto value{int_of(comp_.constants(), *element)};
+        const auto byte{value ? value->to_i128() : stdx::none};
+        if (!byte || *byte < 0 || *byte > 0xFF) { return stdx::none; }
         text += static_cast<char>(*byte);
     }
 

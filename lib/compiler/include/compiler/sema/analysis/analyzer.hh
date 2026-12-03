@@ -1597,6 +1597,12 @@ class analyzer {
     [[nodiscard]] auto unevaluated(gsl::span<const inst_id> body) -> result<operand>;
     [[nodiscard]] auto builtin_compile_error(gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto builtin_compile_log(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // A message argument's text, its string literal or the string it folds to at compile time
+    [[nodiscard]] auto builtin_message(std::string_view     name,
+                                       gsl::span<const ref> args,
+                                       const source&        src) -> result<std::string>;
     [[nodiscard]] auto builtin_export(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_src(const source& src) -> result<operand>;

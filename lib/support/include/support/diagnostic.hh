@@ -136,6 +136,7 @@ namespace mod { struct module_t; } // namespace mod
 enum class diagnostic_level : u8 {
     ERROR   = 1,
     WARNING = 2,
+    INFO    = 3,
 };
 
 namespace detail {
@@ -145,6 +146,7 @@ namespace detail {
     switch (level) {
     case diagnostic_level::ERROR:   return "error";
     case diagnostic_level::WARNING: return "warning";
+    case diagnostic_level::INFO:    return "info";
     default:                        return "";
     }
 }
@@ -154,6 +156,7 @@ namespace detail {
     switch (level) {
     case diagnostic_level::ERROR:   return style::RED_BOLD;
     case diagnostic_level::WARNING: return style::LIGHT_YELLOW_BOLD;
+    case diagnostic_level::INFO:    return style::LIGHT_GREEN_BOLD;
     default:                        return style::BASE;
     }
 }
