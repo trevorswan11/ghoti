@@ -8,6 +8,9 @@ pub const Result = result.Result;
 pub const Option = option.Option;
 pub const ArrayList = array_list.ArrayList;
 
+/// Where code is: its file, line, column and function, as `@src()` gives it
+pub const SourceLocation = builtin.SourceLocation;
+
 test {
     import "types/result.gh";
     import "types/option.gh";
@@ -26,6 +29,10 @@ pub import "cpu/cpu.gh" as cpu;
 pub import "simd/simd.gh" as simd;
 pub import "process/process.gh" as process;
 pub import "sort/sort.gh" as sort;
+pub import "cmp/cmp.gh" as cmp;
+pub import "ops/ops.gh" as ops;
+pub import "target/target.gh" as target;
+pub import "atomic/atomic.gh" as atomic;
 
 test {
     import "os/os.gh";
@@ -38,6 +45,10 @@ test {
     import "cpu/cpu.gh";
     import "simd/simd.gh";
     import "process/process.gh";
+    import "cmp/cmp.gh";
+    import "ops/ops.gh";
+    import "target/target.gh";
+    import "atomic/atomic.gh";
     import "sort/sort.gh";
 }
 

@@ -4,6 +4,15 @@
 //! `@[target_features(...)]` function can be called only where it is safe to.
 import std;
 
+/// A CPU model and the features code for it may use
+pub const Cpu = builtin.Cpu;
+/// One CPU feature of the target's architecture family
+pub const CpuFeature = builtin.CpuFeature;
+pub const CpuFeatureSet = builtin.CpuFeatureSet;
+
+/// The CPU code is compiled for; `detect` asks the machine running it
+pub const target = builtin.cpu;
+
 /// The CPU features of the machine running this code: the compiled-for features of
 /// `builtin.cpu`, plus every one the hardware and OS report on top of them.
 ///

@@ -1123,6 +1123,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` refused to format a file with a raw name that is a word operator, like `@"and"`, or a `pub` member whose name needs the raw form, like `pub @"type": type` (#500)
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 - The project builds with Zig 0.17.1 (#760)
+- Fixed: editing `builtin.gh` didn't rebuild the compiler, since `INCBIN`'s embedded file isn't in clang's dependency file; `context.cc` now builds with a digest of it, so only that object recompiles (#771)
 
 ## Language
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
@@ -1373,3 +1374,16 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The calls go to compiler_rt's own names (`__ghoti_sin_f64`, ...) on every target, macOS and glibc ones included, so a linked libc never replaces the routine a fold ran
     - Only the routine's own file is loaded for a fold, which doesn't need std
 - A compile-time call through a known struct's function field, like `ops.f(x)` with `comptime ops`, runs at compile time
+
+## Standard Library
+- `Option` and `Result` are declared in `builtin`, beside the `?` protocols they implement; `std.Option` and `std.Result` name the same types (#771)
+    - `Option` gains Rust's helpers: `is_some`, `is_none`, `is_some_and`, `is_none_or`, `unwrap`, `expect`, `unwrap_or_else`, `map_or`, `map_or_else`, `inspect`, `and_then`, `or_else`, `filter`, `ok_or`, `ok_or_else`, `as_ref`, `as_mut`, `take`, `replace`, `get_or_insert`, `get_or_insert_with` and `flatten`
+    - `Result` gains `is_ok`, `is_err`, `is_ok_and`, `is_err_and`, `ok_value`, `err_value`, `unwrap`, `expect`, `unwrap_err`, `expect_err`, `unwrap_or`, `unwrap_or_else`, `map_or`, `map_or_else`, `inspect`, `inspect_err`, `and_then`, `or_else`, `as_ref`, `as_mut` and `flatten`
+    - `unwrap`, `expect` and `unwrap_err` panic on the wrong case; `expect`'s message is a compile-time string, as `@panic`'s is
+- `std.cmp.Order` (also `std.math.Order`) has `reverse`, `then`, `then_with` and `is_lt`/`is_le`/`is_gt`/`is_ge`, for ordering by one key, then the next (#771)
+- Every public `builtin` declaration has a home in std, so code outside the compiler doesn't need to name `builtin` (#771)
+    - `std.meta`: `TypeInfo` and every `...Info` type, `Signedness`, `CallConv`, `CallModifier`, `Inline`, `BranchHint`, `Visibility`, `Linkage`, `ExportOptions`
+    - `std.target` (new): `Os`, `Arch`, `Abi`, `Family`, `Endian`, `OptimizeMode`
+    - `std.ops` (new): `Flow`, `Unwrappable`, `Rewrappable`; `std.atomic` (new): `MemoryOrder`, `AtomicRmwOp`
+    - `std.cpu`: `Cpu`, `CpuFeature`, `CpuFeatureSet`, and `std.cpu.target`, the CPU code is compiled for
+    - `std.SourceLocation`, `std.simd.ReduceOp` and `std.testing.Test`

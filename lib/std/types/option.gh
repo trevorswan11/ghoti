@@ -1,59 +1,7 @@
 import std;
 
-pub const Option = fn(comptime T: type): type {
-    return union(enum) {
-        some: T,
-        none: void,
-
-        pub const of = fn(val: T): @This() {
-            return .{ .some = val };
-        };
-
-        pub const empty: @This() = .{ .none = {} };
-
-        /// Returns the contained `some` value or a provided default.
-        pub const unwrap_or = fn(&self, default: T): T {
-            return match (self) {
-                .some => |s| s,
-                .none => default,
-            };
-        };
-
-        /// Applies `func` to the contained `some` value, keeping `none` as `none`
-        pub const map = fn(&self, func: impl Fn(val: T): auto): Option(
-            std.meta.return_type(@TypeOf(func))
-        ) {
-            return match (self) {
-                .some => |s| .{ .some = func(s) },
-                .none => .{ .none = {} },
-            };
-        };
-
-        /// Checks that the option is equal to the passed T or Option(T)
-        pub const eq = fn(&self, val: auto): bool {
-            const Val = @TypeOf(val);
-            if comptime (@This() == Val) {
-                return match (self) {
-                    .some => |s1| match (val) {
-                        .some => |s2| s1 == s2,
-                        .none => false,
-                    },
-                    .none => match (val) { .some => false, .none => true },
-                };
-            } else if comptime (T == Val) {
-                return match (self) {
-                    .some => |s| s == val,
-                    .none => false,
-                };
-            } else if comptime (std.math.compares_numerically(T, Val)) {
-                return match (self) {
-                    .some => |s| std.math.numeric_eq(s, val),
-                    .none => false,
-                };
-            } else @compileError("expects Option(T) or T, found " ++ @typeName(Val));
-        };
-    };
-};
+/// A value of type `T`, or none. Declared in `builtin`, where `?` and the compiler find it.
+pub const Option = builtin.Option;
 
 test Option "unwrap_or returns the default when disengaged" {
     let mut o: Option(i32) = .of(1);
@@ -192,20 +140,127 @@ test Option "eq on a number of another type" {
     @expect(!n.eq(other));
 }
 
-impl(T: type) builtin.Unwrappable for Option(T) {
-    const Output = T;
-    const Residual = void;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
-        return match (self) {
-            .some => |&mut? v| .{ .continue = v },
-            .none => .{ .break = {} },
-        };
+test Option "is_some, is_none and their predicate forms" {
+    let some: Option(i32) = .of(4);
+    let none: Option(i32) = .empty;
+    @expect(some.is_some() and !some.is_none());
+    @expect(none.is_none() and !none.is_some());
+
+    const even = fn(v: i32): bool {
+        return v % 2 == 0;
     };
+
+    @expect(some.is_some_and(even));
+    @expect(!none.is_some_and(even));
+    @expect(none.is_none_or(even));
+    @expect(!(Option(i32).of(3)).is_none_or(even));
 }
 
-impl(T: type) builtin.Rewrappable for Option(T) {
-    const From = void;
-    pub const from_residual = fn(_: void): @This() {
-        return .{ .none = {} };
+test Option "unwrap, expect and unwrap_or_else on a value" {
+    let o: Option(i32) = .of(5);
+    @expect(o.unwrap() == 5);
+    @expect(o.expect("has a value") == 5);
+
+    let none: Option(i32) = .empty;
+    @expect(none.unwrap_or_else(fn(): i32 {
+        return 9;
+    }) == 9);
+    @expect(o.unwrap_or_else(fn(): i32 {
+        return 9;
+    }) == 5);
+}
+
+test Option "map_or and map_or_else" {
+    let o: Option(i32) = .of(20);
+    let none: Option(i32) = .empty;
+    const double = fn(v: i32): i64 {
+        return @as(i64, v) * 2;
     };
+
+    @expect(o.map_or(0i64, double) == 40);
+    @expect(none.map_or(7i64, double) == 7);
+    @expect(none.map_or_else(
+        fn(): i64 {
+            return 8;
+        },
+        double,
+    ) == 8);
+    @expect(o.map_or_else(
+        fn(): i64 {
+            return 8;
+        },
+        double,
+    ) == 40);
+}
+
+test Option "inspect sees the value and returns the option" {
+    let mut seen: i32 = 0;
+    let o: Option(i32) = .of(3);
+    let back = o.inspect(fn(v: i32): void |&mut seen| {
+        seen = v;
+    });
+    @expect(seen == 3);
+    @expect(back.unwrap() == 3);
+}
+
+test Option "and_then, or_else and filter" {
+    const half = fn(v: i32): Option(i32) {
+        if (v % 2 != 0) return .empty;
+        return .of(@divExact(v, 2));
+    };
+
+    let eight: Option(i32) = .of(8);
+    let none: Option(i32) = .empty;
+    @expect(eight.and_then(half).and_then(half).unwrap() == 2);
+    @expect((Option(i32).of(3)).and_then(half).is_none());
+    @expect(none.and_then(half).is_none());
+
+    @expect(none.or_else(fn(): Option(i32) {
+        return .of(1);
+    }).unwrap() == 1);
+    @expect(eight.or_else(fn(): Option(i32) {
+        return .of(1);
+    }).unwrap() == 8);
+
+    const big = fn(v: i32): bool {
+        return v > 5;
+    };
+
+    @expect(eight.filter(big).unwrap() == 8);
+    @expect((Option(i32).of(2)).filter(big).is_none());
+}
+
+test Option "ok_or and ok_or_else build a Result" {
+    let o: Option(i32) = .of(1);
+    let none: Option(i32) = .empty;
+    @expect(o.ok_or(false).unwrap() == 1);
+    @expect(none.ok_or(false).unwrap_err() == false);
+    @expect(none.ok_or_else(fn(): u8 {
+        return 7;
+    }).unwrap_err() == 7);
+}
+
+test Option "as_ref, as_mut, get_or_insert and flatten" {
+    let mut o: Option(i32) = .of(1);
+    if (o.as_ref()) |v| {
+        @expect(*v == 1);
+    }
+    if (o.as_mut()) |v| {
+        *v = 2;
+    }
+    @expect(o.unwrap() == 2);
+
+    let mut empty: Option(i32) = .empty;
+    *empty.get_or_insert(10) += 1;
+    @expect(empty.unwrap() == 11);
+    @expect(*empty.get_or_insert(99) == 11);
+    let mut lazy: Option(i32) = .empty;
+    @expect(*lazy.get_or_insert_with(fn(): i32 {
+        return 4;
+    }) == 4);
+
+    let nested: Option(Option(i32)) = .of(.of(6));
+    @expect(nested.flatten().unwrap() == 6);
+    let outer_none: Option(Option(i32)) = .empty;
+    @expect(outer_none.flatten().is_none());
 }

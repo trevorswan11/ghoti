@@ -1,0 +1,16 @@
+//! Comparing values: how one orders against another.
+
+/// How one value orders against another, with combinators like `then` and `reverse`
+pub const Order = builtin.Order;
+
+test Order "then chains keys and reverse flips" {
+    @expect(Order.eq.then(.lt) == .lt);
+    @expect(Order.gt.then(.lt) == .gt);
+    @expect(Order.lt.reverse() == .gt);
+    @expect(Order.eq.reverse() == .eq);
+    @expect(Order.eq.then_with(fn(): Order {
+        return .gt;
+    }) == .gt);
+    @expect(Order.lt.is_lt() and Order.lt.is_le() and !Order.lt.is_ge());
+    @expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt());
+}
