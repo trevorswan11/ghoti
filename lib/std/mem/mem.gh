@@ -115,7 +115,7 @@ test Alignment.of {
 }
 
 test Alignment.from_byte_units_optional {
-    @expect(Alignment.from_byte_units_optional(.of(16uz)).eq(Alignment.@"16"));
+    @expect(Alignment.from_byte_units_optional(.of(16uz)) == .of(Alignment.@"16"));
     @expect(Alignment.from_byte_units_optional(.empty) == .none);
 }
 
@@ -308,6 +308,26 @@ test eql "over bytes" {
     @expect(eql(u8, "abcd", "abcd"));
     @expect(!eql(u8, "abcdef", "abZdef"));
     @expect(!eql(u8, "abcdefg", "abcdef"));
+}
+
+/// How two slices order lexicographically: by the first elements that differ, a prefix first.
+/// `a < b` gives the same answer; this returns the whole `Order`.
+pub const order = fn(comptime T: type, a: []T, b: []T): std.math.Order {
+    let n = if (a.len < b.len) a.len else b.len;
+    for (0..n) |i| {
+        if (a[i] < b[i]) return .lt;
+        if (b[i] < a[i]) return .gt;
+    }
+    return std.math.order(a.len, b.len);
+};
+
+test order {
+    @expect(order(u8, "abc", "abd") == .lt);
+    @expect(order(u8, "abd", "abc") == .gt);
+    @expect(order(u8, "ab", "abc") == .lt);
+    @expect(order(u8, "abc", "abc") == .eq);
+    @expect(order(u8, "", "") == .eq);
+    @expect(order(i32, &.{ 1, 5 }, &.{ 2 }) == .lt);
 }
 
 /// Returns true if haystack starts with needle.

@@ -80,64 +80,35 @@ test Option "`?` unwraps inside a capturing generic closure" {
     @expect(doubled(@as(i8, -1)).unwrap_or(7) == 7);
 }
 
-test Option "eq on T" {
+test Option "== against a value and another option" {
     let mut o: Option(i32) = .of(1);
-    @expect(o.eq(1));
+    @expect(o == .of(1));
+    @expect(o != .of(2));
     o = .empty;
-    @expect(!o.eq(1));
-}
+    @expect(o != .of(1) and o == .empty and o == .none);
 
-test Option "eq on Option(T)" {
-    {
-        let mut o1: Option(i32) = .of(1);
-        let mut o2: Option(i32) = .of(1);
-        @expect(o1.eq(o2));
-    }
+    let a: Option(bool) = .of(true);
+    let b: Option(bool) = .empty;
+    @expect(a != b and b != a and b == b);
 
-    {
-        let mut o1: Option(bool) = .of(true);
-        let mut o2: Option(bool) = .empty;
-        @expect(!o1.eq(o2));
-    }
-
-    {
-        let mut o1: Option(i9) = .empty;
-        let mut o2: Option(i9) = .of(4);
-        @expect(!o1.eq(o2));
-    }
-
-    {
-        let mut o1: Option(i9) = .empty;
-        let mut o2: Option(i9) = .empty;
-        @expect(o1.eq(o2));
-    }
-}
-
-test Option "eq on an untyped literal" {
-    let n: Option(usize) = .of(3);
-    @expect(n.eq(3));
-    @expect(!n.eq(4));
-    @expect(!n.eq(-1));
-
-    let b: Option(u8) = .of(255);
-    @expect(b.eq(255));
-    @expect(!b.eq(511)); // doesn't fit, so it can't be equal
-
+    let n: Option(u8) = .of(255);
+    @expect(n == .of(255));
     let f: Option(f32) = .of(0.1);
-    @expect(f.eq(0.1));
-    let g: Option(f64) = .of(2.0);
-    @expect(g.eq(2));
-
-    let e: Option(usize) = .empty;
-    @expect(!e.eq(3));
+    @expect(f == .of(0.1));
 }
 
-test Option "eq on a number of another type" {
-    let n: Option(i16) = .of(-7);
-    let wide: i64 = -7;
-    let other: u8 = 7;
-    @expect(n.eq(wide));
-    @expect(!n.eq(other));
+test Option "an empty option orders first" {
+    let none: Option(i32) = .empty;
+    let small: Option(i32) = .of(-5);
+    let big: Option(i32) = .of(9);
+    @expect(none < small and small < big and big > none);
+    @expect(none <= none and none >= none and !(none < none));
+    @expect(small.max(big) == big and none.min(small) == none);
+
+    let zero: f64 = 0.0;
+    let nan: Option(f64) = .of(zero / zero);
+    @expect(nan != nan and !(nan < nan));
+    @expect(Option(f64).empty < nan);
 }
 
 test Option "is_some, is_none and their predicate forms" {

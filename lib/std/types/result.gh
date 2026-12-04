@@ -22,75 +22,23 @@ test Result "constructors build each variant" {
     @expect(d == .err);
 }
 
-test Result "eq on T" {
+test Result "== against a success value, an error and another result" {
     let mut r: Result(i32, bool) = .of(1);
-    @expect(r.eq(1));
-    @expect(!r.eq(2));
+    @expect(r == .of(1) and r != .of(2) and r != .fail(true));
     r = .fail(true);
-    @expect(!r.eq(1));
-}
+    @expect(r != .of(1) and r == .fail(true) and r != .fail(false));
 
-test Result "eq on Result(T, E)" {
-    {
-        let r1: Result(i32, bool) = .of(1);
-        let r2: Result(i32, bool) = .of(1);
-        @expect(r1.eq(r2));
-    }
+    let fail_a: Result(u8, i9) = .fail(-3);
+    let fail_b: Result(u8, i9) = .fail(-3);
+    @expect(fail_a == fail_b);
 
-    {
-        let r1: Result(i32, bool) = .of(1);
-        let r2: Result(i32, bool) = .of(2);
-        @expect(!r1.eq(r2));
-    }
+    // The same payload on different sides isn't equal
+    let ok4: Result(i32, i32) = .of(4);
+    let err4: Result(i32, i32) = .fail(4);
+    @expect(ok4 != err4 and err4 != ok4);
 
-    {
-        let r1: Result(u8, i9) = .fail(-3);
-        let r2: Result(u8, i9) = .fail(-3);
-        @expect(r1.eq(r2));
-    }
-
-    {
-        let r1: Result(i32, i32) = .of(4);
-        let r2: Result(i32, i32) = .fail(4);
-        @expect(!r1.eq(r2));
-        @expect(!r2.eq(r1));
-    }
-
-    {
-        let r1: Result(void, bool) = .done;
-        let r2: Result(void, bool) = .done;
-        @expect(r1.eq(r2));
-        let r3: Result(void, bool) = .fail(false);
-        @expect(!r1.eq(r3));
-    }
-
-    {
-        let r1: Result(bool, i32) = .fail(1);
-        @expect(r1.eq(1i32));
-    }
-}
-
-test Result "eq on an untyped literal" {
-    let r: Result(usize, bool) = .of(3);
-    @expect(r.eq(3));
-    @expect(!r.eq(-3));
-    let f: Result(f32, bool) = .of(0.5);
-    @expect(f.eq(0.5));
-
-    let failed: Result(usize, bool) = .fail(true);
-    @expect(!failed.eq(3));
-    @expect(failed.eq(true));
-}
-
-test Result "eq prefers an exact E over a numeric T" {
-    let r: Result(usize, i32) = .fail(3);
-    @expect(r.eq(3i32)); // an `i32` compares against the error
-    let ok: Result(usize, i32) = .of(3);
-    @expect(!ok.eq(3i32));
-    @expect(ok.eq(3uz));
-    // An untyped `3` stays `comptime_int` and compares numerically against the payload
-    @expect(ok.eq(3));
-    @expect(!r.eq(3));
+    let done: Result(void, bool) = .done;
+    @expect(done == .done and done != .fail(false));
 }
 
 test Result "map transforms ok variant" {

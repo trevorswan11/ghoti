@@ -153,13 +153,13 @@ test Spec.parse_body "parses all spec inputs at compile time" {
     const end = s.parse_body("*^+08.3f}", 0);
     @expect(end == 8);
     @expect(s.fill == '*');
-    @expect(s.align.eq(Align.center));
+    @expect(s.align == .of(Align.center));
     @expect(s.plus == true);
     @expect(s.alt == false);
     @expect(s.zero == true);
-    @expect(s.width.eq(8uz));
-    @expect(s.precision.eq(3uz));
-    @expect(s.kind.eq(Kind.f));
+    @expect(s.width == .of(8uz));
+    @expect(s.precision == .of(3uz));
+    @expect(s.kind == .of(Kind.f));
 }
 
 pub const Placeholder = struct {
@@ -200,15 +200,15 @@ test Placeholder.parse "at compile time" {
 
     const p_idx: Placeholder = .parse("{3}", 0);
     @expect(p_idx.next == 3);
-    @expect(p_idx.spec.arg_idx.eq(3uz));
+    @expect(p_idx.spec.arg_idx == .of(3uz));
 
     const p_spec: Placeholder = .parse("{2:#08x}", 0);
     @expect(p_spec.next == 8);
-    @expect(p_spec.spec.arg_idx.eq(2uz));
+    @expect(p_spec.spec.arg_idx == .of(2uz));
     @expect(p_spec.spec.alt == true);
     @expect(p_spec.spec.zero == true);
-    @expect(p_spec.spec.width.eq(8uz));
-    @expect(p_spec.spec.kind.eq(Kind.x));
+    @expect(p_spec.spec.width == .of(8uz));
+    @expect(p_spec.spec.kind == .of(Kind.x));
 }
 
 pub const is_digit = fn(comptime c: u8): bool {

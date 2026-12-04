@@ -69,23 +69,23 @@ comptime {
 
 @cfg (compiler_rt.want_aeabi) {
     const __aeabi_fcmplt = fn(a: f32, b: f32) callconv(.aapcs): i32 {
-        return @intFromBool(cmp_f32(a, b).eq(Order.lt));
+        return @intFromBool(is_order(cmp_f32(a, b), .lt));
     };
 
     const __aeabi_fcmple = fn(a: f32, b: f32) callconv(.aapcs): i32 {
-        return @intFromBool(!cmp_f32(a, b).eq(Order.gt));
+        return @intFromBool(!is_order(cmp_f32(a, b), .gt));
     };
 
     const __aeabi_fcmpeq = fn(a: f32, b: f32) callconv(.aapcs): i32 {
-        return @intFromBool(cmp_f32(a, b).eq(Order.eq));
+        return @intFromBool(is_order(cmp_f32(a, b), .eq));
     };
 
     const __aeabi_fcmpgt = fn(a: f32, b: f32) callconv(.aapcs): i32 {
-        return @intFromBool(cmp_f32(a, b).eq(Order.gt));
+        return @intFromBool(is_order(cmp_f32(a, b), .gt));
     };
 
     const __aeabi_fcmpge = fn(a: f32, b: f32) callconv(.aapcs): i32 {
-        return @intFromBool(!cmp_f32(a, b).eq(Order.lt));
+        return @intFromBool(!is_order(cmp_f32(a, b), .lt));
     };
 
     const __aeabi_fcmpun = fn(a: f32, b: f32) callconv(.aapcs): i32 {
@@ -93,23 +93,23 @@ comptime {
     };
 
     const __aeabi_dcmplt = fn(a: f64, b: f64) callconv(.aapcs): i32 {
-        return @intFromBool(cmp_f64(a, b).eq(Order.lt));
+        return @intFromBool(is_order(cmp_f64(a, b), .lt));
     };
 
     const __aeabi_dcmple = fn(a: f64, b: f64) callconv(.aapcs): i32 {
-        return @intFromBool(!cmp_f64(a, b).eq(Order.gt));
+        return @intFromBool(!is_order(cmp_f64(a, b), .gt));
     };
 
     const __aeabi_dcmpeq = fn(a: f64, b: f64) callconv(.aapcs): i32 {
-        return @intFromBool(cmp_f64(a, b).eq(Order.eq));
+        return @intFromBool(is_order(cmp_f64(a, b), .eq));
     };
 
     const __aeabi_dcmpgt = fn(a: f64, b: f64) callconv(.aapcs): i32 {
-        return @intFromBool(cmp_f64(a, b).eq(Order.gt));
+        return @intFromBool(is_order(cmp_f64(a, b), .gt));
     };
 
     const __aeabi_dcmpge = fn(a: f64, b: f64) callconv(.aapcs): i32 {
-        return @intFromBool(!cmp_f64(a, b).eq(Order.lt));
+        return @intFromBool(!is_order(cmp_f64(a, b), .lt));
     };
 
     const __aeabi_dcmpun = fn(a: f64, b: f64) callconv(.aapcs): i32 {
@@ -127,6 +127,14 @@ const __gesf2 = fn(a: f32, b: f32) callconv(.c): Order {
 
 const __unordsf2 = fn(a: f32, b: f32) callconv(.c): Unordered {
     return @intFromBool(unord_f32(a, b));
+};
+
+/// Whether a comparison found the two ordered as `want`; unordered ones never are
+@[inline(.always)] const is_order = fn(order: std.Option(Order), want: Order): bool {
+    return match (order) {
+        .some => |o| o == want,
+        .none => false,
+    };
 };
 
 @[inline(.always)] const cmp_f32 = fn(a: f32, b: f32): std.Option(Order) {
@@ -171,7 +179,7 @@ test __cmpsf2 {
                     .eq => .of(.eq),
                     .gt => .of(.gt),
                 };
-            @expect(expected_order.eq(cmp_f32(arg_i, arg_j)));
+            @expect(expected_order == cmp_f32(arg_i, arg_j));
         }
     }
 }
@@ -230,7 +238,7 @@ test __cmpdf2 {
                     .eq => .of(.eq),
                     .gt => .of(.gt),
                 };
-            @expect(expected_order.eq(cmp_f64(arg_i, arg_j)));
+            @expect(expected_order == cmp_f64(arg_i, arg_j));
         }
     }
 }

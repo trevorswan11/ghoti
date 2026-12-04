@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -32,10 +33,6 @@ namespace {
     }
 }
 
-[[nodiscard]] auto is_untyped(const operand& op) -> bool {
-    return op.is<implicit_call>() || op.is<anon_init>();
-}
-
 [[nodiscard]] auto through_reference(sema::type& t) -> sema::type& {
     if (t.get_kind() != sema::type_kind::REFERENCE) { return t; }
     const auto pointee{sema::pointee_of(t)};
@@ -56,8 +53,21 @@ namespace {
 
 auto analyzer::compare_through_interfaces(tag t, operand& lhs, operand& rhs, const source& src)
     -> result<stdx::option<operand>> {
-    // A bare `.tag` keeps comparing a union's tag, which the operator did before
-    if (lhs.is<enum_literal>() || rhs.is<enum_literal>()) { return stdx::option<operand>{}; }
+    // A bare `.tag` naming one of a union's fields keeps comparing its tag
+    const auto names_field{[&](const operand& literal_side, const operand& other) {
+        const auto literal{literal_side.as_opt<enum_literal>()};
+        if (!literal) { return false; }
+        auto&      type{through_reference(type_of(other))};
+        const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+        const auto un{type.get_data().as_opt<sema::types::union_t>()};
+        if (!st && !un) { return true; }
+        return std::ranges::contains(st ? st->field_names : un->field_names,
+                                     literal_name(*literal));
+    }};
+    if (names_field(lhs, rhs) || names_field(rhs, lhs)) { return stdx::option<operand>{}; }
+    const auto is_untyped{[](const operand& op) {
+        return op.is<implicit_call>() || op.is<anon_init>() || op.is<enum_literal>();
+    }};
 
     // An untyped side, like `.of(3)` or `.{ ... }`, takes the type of the side it's compared with
     if (is_untyped(lhs) && !is_untyped(rhs)) {

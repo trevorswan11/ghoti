@@ -349,6 +349,19 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
                 pool.intern(t == tag::cmp_eq ? same : !same, builtin(sema::type_kind::BOOL))};
         }
 
+        // A `.name` that isn't one of the type's fields names a declaration
+        for (auto [side, other] : {std::pair{&lhs, &rhs}, std::pair{&rhs, &lhs}}) {
+            const auto literal{side->as_opt<enum_literal>()};
+            if (!literal) { continue; }
+            auto&      type{type_of(*other)};
+            const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+            const auto un{type.get_data().as_opt<sema::types::union_t>()};
+            if (!st && !un) { continue; }
+            const auto names{st ? st->field_names : un->field_names};
+            if (!std::ranges::contains(names, literal_name(*literal))) {
+                *side = TRY(coerce_to(*side, type, src, {.what = use_site::kind::STORE}));
+            }
+        }
         if (const auto compared{TRY(compare_tag(info, lhs, rhs, src))}) { return *compared; }
         if (const auto compared{TRY(compare_pointers(info, lhs, rhs, src))}) { return *compared; }
     }

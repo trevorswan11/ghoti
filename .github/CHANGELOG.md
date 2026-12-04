@@ -1211,6 +1211,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An empty impl of a comparison interface derives it: `impl std.cmp.Comparable for Point {}` compares a struct field by field, a tagged union by its tag in declaration order and then its payload, and an enum by its value (#773)
     - A field whose type can't be compared is reported by name, as `Holder.inner is a 'Opaque', which `eq` can't compare`, and so is an untagged union
     - The defaults read the type's private fields when the impl is written in the type's own module, as a derive would
+- A `.name` compared with a struct or union that has no field of that name is the type's declaration, as `opt == .empty` or `res == .done` (#774)
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)
@@ -1397,3 +1398,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.ops` (new): `Flow`, `Unwrappable`, `Rewrappable`; `std.atomic` (new): `MemoryOrder`, `AtomicRmwOp`
     - `std.cpu`: `Cpu`, `CpuFeature`, `CpuFeatureSet`, and `std.cpu.target`, the CPU code is compiled for
     - `std.SourceLocation`, `std.simd.ReduceOp` and `std.testing.Test`
+- `Option` and `Result` compare with `==`, as `find(u8, s, "gb") == .of(3)` or `parse(x) == .fail(.overflow)`, and an `Option` orders with `.none` before any value (#774)
+- **Breaking:** `Option.eq` and `Result.eq` are removed: `opt.eq(3)` is `opt == .of(3)`, and a result's error is `res == .fail(e)`. Comparing against a number of another type, as an `Option(i16)` against an `i64`, is gone with them (#774)
+- `std.math.total_cmp` orders every float, NaNs included, as IEEE 754's total order, and `std.math.total_order(T)` sorts floats by it: `std.sort.pdq(f64, items, std.math.total_order(f64))` (#774)
+- `std.mem.order(T, a, b)` gives the lexicographic `Order` of two slices (#774)
