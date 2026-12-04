@@ -1201,6 +1201,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Default methods may call the required interfaces' methods, and an `impl Greeter` parameter may too
     - `@implements(T, Greeter)` and `impl Greeter` bounds hold only when the requirements are implemented as well
     - A requirement that isn't an interface is an error, and so is an interface that reaches itself through its requirements
+- `==`, `!=`, `<`, `<=`, `>` and `>=` work on structs and unions that implement the comparison interfaces, `std.cmp.PartialEquatable`, `Equatable`, `PartialComparable` and `Comparable` (#772)
+    - `==` calls `eq`, and the ordering operators call `partial_cmp`; a `Comparable` type gets `partial_cmp` from its `cmp`, plus `max`, `min` and `clamp`
+    - An untyped side takes the other side's type, as `p == .{ .x = 1, .y = 2 }`
+    - A type without the interface is still `OPERATOR_TYPE_MISMATCH`, with a note saying which impl to add
+    - Comparisons of known values fold at compile time
+- Slices and arrays compare element by element with `==` and `!=`, and lexicographically with `<` and the others, a prefix first; `"abc" == "abc"` holds at runtime too (#772)
+- The language's types implement the comparison interfaces as their operators behave, for `@implements` and `impl` bounds: integers, `bool`, enums and pointers all four, floats only the partial ones since NaN equals nothing, slices and arrays as their elements, and `type` and `void` only equality (#772)
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)
