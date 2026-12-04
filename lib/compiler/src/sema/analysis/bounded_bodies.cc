@@ -159,6 +159,16 @@ auto compilation::check_bounded_body(generic_fn& g) -> void {
     });
 }
 
+auto compilation::analyze_scratch(instance& fn) -> void {
+    if (fn.analyzed) { return; }
+    fn.queued   = true;
+    fn.analyzed = true;
+    gir::module_t scratch{*fn.owner->source, arena_, constants()};
+    auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
+    analyzer      body{*this, *fn.owner, fn, gir_fn};
+    DISCARD(body.analyze_function());
+}
+
 auto compilation::run_bounded_check(const std::function<void()>& check) -> void {
     stand_in_facts_.clear();
     const usize warnings_before{warnings_.size()};
@@ -184,7 +194,8 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     record_reader rec{m, m.data_of(g.func).pl.extra};
     const auto    param_body{rec.body_field()};
     const auto    params{params_of(m, param_body)};
-    rec.skip_body().skip_body().skip_u32().skip_u32().skip_body();
+    const auto    ret{rec.body_field()};
+    rec.skip_body().skip_u32().skip_u32().skip_body();
     const auto impl_bounds{impl_bounds_of(rec)};
 
     // Each `comptime T: type` and `auto` parameter gets a stand-in; packs and patterns wait
@@ -277,6 +288,28 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         any_bounded    = any_bounded || !info.dependent;
     }
     if (!any_bounded) { return {}; }
+
+    // A type constructor runs over the stand-ins, and the methods of what it makes are checked
+    if (written_type(m, ret) == well_known::type_type) {
+        const auto made{[&] -> result<operand> {
+            const auto scope{comptime_scope()};
+            return call_generic(g, std::move(args), at_fn, at_fn);
+        }()};
+        const auto known{made ? comptime_value(*made) : stdx::none};
+        if (!known || !comp_.constants().is_type(*known)) { return {}; }
+        const auto n{comp_.nominal_of(comp_.constants().type_at(*known))};
+        const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::none};
+        if (!ns) { return {}; }
+        for (const auto member : ns->decls) {
+            const auto& d{n->owner->uir->decl_at(member)};
+            if (d.kind != decl_kind::VALUE || !d.node) { continue; }
+            const auto value{comp_.analyze_member(*n, member, *d.node)};
+            if (const auto fn{value ? value->as_opt<function_ref>() : stdx::none}) {
+                comp_.analyze_scratch(*fn->fn);
+            }
+        }
+        return {};
+    }
 
     placeholder_args_ = true;
     auto binding{TRY(bind_generic(g, args, at_fn))};

@@ -311,6 +311,8 @@ class compilation {
     auto check_bounded_impl(const impl_entry& entry) -> void;
     // The stand-in check of a parameterized impl's written methods
     [[nodiscard]] auto bounded_impl_methods(const impl_entry& entry) -> result<void>;
+    // Analyzes a function's body into a GIR function nothing keeps, as a check's last step
+    auto analyze_scratch(instance& fn) -> void;
     // Runs `check` speculatively, keeping only the uses of stand-ins their bounds don't allow
     auto run_bounded_check(const std::function<void()>& check) -> void;
     // Runs every queued bounded-body check, once nothing else is being analyzed
