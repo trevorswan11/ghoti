@@ -399,9 +399,14 @@ auto compilation::comparison_of(const sema::type& iface) -> stdx::option<compari
 }
 
 auto compilation::implements(sema::type& target, sema::type& iface) -> result<bool> {
-    // A stand-in implements exactly its bounds
+    // A stand-in implements exactly its bounds, and a type built from one what the clause says
     if (const auto info{stand_in_of(target)}) {
         return std::ranges::contains(info->bounds, gsl::not_null{&iface});
+    }
+    if (checking_bounds() && std::ranges::any_of(stand_in_facts_, [&](const stand_in_fact& f) {
+            return f.iface.get() == &iface && sema::is_same_unqualified(*f.subject, target);
+        })) {
+        return true;
     }
 
     // The language's own types compare as their operators do, with no impl to find

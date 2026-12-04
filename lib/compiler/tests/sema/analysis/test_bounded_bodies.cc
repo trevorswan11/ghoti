@@ -177,4 +177,32 @@ TEST_CASE("an omitted default argument's bounds are checked at the call") {
           "through the default arguments of 'sorts'");
 }
 
+TEST_CASE("an auto parameter's type and an impl parameter's are bounded too (#811)") {
+    const auto messages{checked_messages(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const total = fn(a: auto, b: @TypeOf(a)): i32 where @TypeOf(a): Shape {
+            return a.area() + b.perimeter();
+        };
+        const one = fn(s: impl Shape): i32 { return s.area() + s.sides(); };
+    )")};
+    REQUIRE(messages.size() == 2);
+    CHECK(messages[0] ==
+          "'total' calls `perimeter` on '@TypeOf(a)', which its bounds don't provide");
+    CHECK(messages[1] == "'one' calls `sides` on '@TypeOf(s)', which its bounds don't provide");
+}
+
+TEST_CASE("a where item on a type built from a bounded one is a fact the check uses") {
+    const auto messages{checked_messages(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const same = fn(comptime T: type, xs: []T, ys: []T): bool
+        where T: Shape, []T: builtin.PartialEquatable {
+            if (xs == ys) return true;
+            return xs[0] == ys[0];
+        };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() == "'same' uses `==` on 'T', which its bounds don't provide; `==` needs "
+                              "'PartialEquatable'");
+}
+
 } // namespace ghoti::tests

@@ -61,6 +61,9 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
     -> stdx::option<well_known>;
 
+// A function's `impl I` parameter bounds, read where its record lists them
+[[nodiscard]] auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound>;
+
 // Whether a type body spells `auto` behind pointers, references, slices or an array
 [[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool;
 
