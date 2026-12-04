@@ -199,6 +199,9 @@ const map = fn(&self, f: impl Fn(v: T): auto): auto { ... }; // f(v) gives the n
 const count = fn(xs: []auto, keep: impl Fn(x: auto): bool): usize { ... };` }
 		</code>
 	</pre>
+	<ul>
+		<li>A <code>where</code> clause after the return type bounds a generic function's types, checked at each call before the body: <code>{ "fn(comptime T: type, a: T, b: T): T where T: std.cmp.Comparable" }</code>. See <a href="/doc/syntax/interfaces">Interfaces</a></li>
+	</ul>
 	<h2>Generic Closures</h2>
 	<ul>
 		<li>

@@ -155,4 +155,30 @@ const make = fn(hi: bool): Point {
 };` }
 		</code>
 	</pre>
+	<h2>Field markers</h2>
+	<ul>
+		<li><code>{ "@[mark(M)]" }</code> tags a field with a type <code>M</code>, for code that walks a type's fields; a field may carry several, as <code>{ "@[mark(A), mark(B)]" }</code></li>
+		<li><code>{ "@typeInfo" }</code> lists them, in written order, in each field's <code>markers</code>, and <code>{ "@Struct" }</code> keeps them. <code>std.meta.has_marker(field, M)</code> asks whether a field carries <code>M</code></li>
+		<li>Union variants take markers the same way</li>
+		<li>A marker is any type, usually an empty struct; <code>std.cmp.Skip</code> leaves a field out of the derived <a href="/doc/syntax/comparisons">comparisons</a></li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Secret = struct {};
+
+const Login = struct {
+    user: []u8,
+    @[mark(Secret)] password: []u8,
+};
+
+// How many fields a log may print: those without a Secret marker
+const loggable_fields = fn(comptime T: type): usize {
+    let mut n: usize = 0;
+    unroll for (@typeInfo(T).@"struct".fields) |field| {
+        if comptime (!std.meta.has_marker(field, Secret)) n += 1;
+    }
+    return n;
+};` }
+		</code>
+	</pre>
 }

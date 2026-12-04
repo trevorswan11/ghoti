@@ -1,0 +1,106 @@
+package pages
+
+templ SyntaxComparisonsPage() {
+	<h1>Comparisons</h1>
+	<ul>
+		<li>
+			Four interfaces in <code>std.cmp</code> say how a type compares, each requiring the ones before it:
+			<ul>
+				<li><code>PartialEquatable</code>: <code>==</code> and <code>!=</code>, through <code>eq</code>. Floats implement it, NaN equal to nothing</li>
+				<li><code>Equatable</code>: <code>a == a</code> { "for" } every <code>a</code>, so the type is safe as a hash map key or in a sort. It adds no methods</li>
+				<li><code>PartialComparable</code>: <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>, through <code>partial_cmp</code>, which returns <code>.empty</code> { "for" } values that don't order, like a NaN</li>
+				<li><code>Comparable</code>: a total order, through <code>cmp</code>, plus <code>max</code>, <code>min</code> and <code>clamp</code>. A <code>Comparable</code> type's <code>partial_cmp</code> answers through its <code>cmp</code>, so the two can't disagree</li>
+			</ul>
+		</li>
+		<li><code>std.cmp.Order</code> is what <code>cmp</code> returns: <code>.lt</code>, <code>.eq</code> or <code>.gt</code>, with <code>reverse</code>, <code>then</code>, <code>then_with</code> and <code>is_lt</code> / <code>is_le</code> / <code>is_gt</code> / <code>is_ge</code> { "for" } ordering by one key, then the next</li>
+		<li>The interfaces live in <code>builtin</code>, which every program has, and std names them; outside the compiler, write the <code>std.cmp</code> names</li>
+	</ul>
+	<h2>Operators</h2>
+	<ul>
+		<li><code>==</code> calls <code>eq</code>, and the ordering operators call <code>partial_cmp</code>, on any struct or union that implements the interface</li>
+		<li>An untyped side takes the other side's type, as <code>{ "p == .{ .x = 1, .y = 2 }" }</code>, and a <code>.name</code> the type has no field for is its declaration, as <code>opt == .empty</code></li>
+		<li>Comparing a type without the interface is an error, with a note saying which impl to add</li>
+		<li>Comparisons of known values fold at compile time</li>
+	</ul>
+	<h2>Built-in types</h2>
+	<ul>
+		<li>The language's types implement the interfaces as their operators behave, which <code>{ "@implements" }</code>, <code>impl I</code> parameters and <code>where</code> bounds all see:
+			<ul>
+				<li>Integers, <code>bool</code>, enums, pointers and <code>void</code>: all four</li>
+				<li>Floats: only the partial two, since NaN equals nothing. <code>std.math.total_cmp</code> orders every float, NaNs included, and <code>std.math.total_order(f64)</code> sorts by it</li>
+				<li>Slices and arrays: as their elements do, comparing element by element and ordering lexicographically, a prefix first. <code>"abc" == "abc"</code> holds at runtime too</li>
+				<li><code>type</code>: only equality</li>
+				<li><code>Option</code> and <code>Result</code>: as their payloads do; <code>.empty</code> orders before any value</li>
+			</ul>
+		</li>
+	</ul>
+	<h2>Deriving</h2>
+	<ul>
+		<li>
+			Every method of the four interfaces has a default, so a type gets one without writing it:
+			<ul>
+				<li>A struct compares field by field, in declaration order</li>
+				<li>A tagged union compares by its tag, in declaration order, then by its payload. An untagged union can't, since nothing says which field is active</li>
+				<li>An enum compares by its value</li>
+			</ul>
+		</li>
+		<li><code>{ "@[derive(I, ...)]" }</code> on the declaration implements each listed interface through those defaults, along with the interfaces they require. An empty impl, <code>{ "impl std.cmp.Comparable for Point {}" }</code>, does the same for one interface</li>
+		<li>Each field must implement the interface itself; one that doesn't is an error at the derive, naming the field</li>
+		<li>On a type constructor, a derive applies to every instance whose fields allow it, so <code>Pair(i32, f32)</code> from <code>{ "@[derive(std.cmp.Equatable)]" }</code> is <code>PartialEquatable</code> but not <code>Equatable</code></li>
+		<li>A hand-written impl of an interface the derive also lists is an error asking to drop it from the derive</li>
+		<li>The defaults read the type's private fields when the impl or derive is in the type's own module</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `import std;
+
+@[derive(std.cmp.Comparable)]
+const Version = struct { major: u32, minor: u32 };
+
+const newest = fn(a: Version, b: Version): Version {
+    return a.max(b);
+};
+
+test "versions order by major, then minor" {
+    const v1 = Version{ .major = 1, .minor = 4 };
+    @expect(v1 < .{ .major = 2, .minor = 0 });
+    @expect(newest(v1, .{ .major = 1, .minor = 9 }).minor == 9);
+}` }
+		</code>
+	</pre>
+	<h2>Skipping fields</h2>
+	<ul>
+		<li><code>{ "@[mark(std.cmp.Skip)]" }</code> on a field leaves it out of the defaults: a cache, a counter, or anything that shouldn't change whether two values are equal</li>
+		<li>A skipped field doesn't have to implement the interface, so a <code>Comparable</code> struct can hold an <code>f64</code> it skips</li>
+		<li>A skipped union variant still orders by its tag, but its payloads always compare equal</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `@[derive(std.cmp.Comparable)]
+const Entry = struct {
+    key: u32,
+    @[mark(std.cmp.Skip)] hits: u32,
+    @[mark(std.cmp.Skip)] score: f64,
+};` }
+		</code>
+	</pre>
+	<h2>Writing it yourself</h2>
+	<ul>
+		<li>Implement <code>eq</code>, <code>partial_cmp</code> or <code>cmp</code> in an impl to compare any other way; the rest of the interface keeps its defaults</li>
+		<li>An impl of <code>Equatable</code> or <code>Comparable</code> needs impls of the interfaces it requires, which can be empty</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const User = struct { id: u64, name: []u8 };
+
+// Two records of one user are the same user, whatever name each has
+impl std.cmp.PartialEquatable for User {
+    pub const eq = fn(&self, other: &User): bool {
+        return self.id == other.id;
+    };
+}
+
+impl std.cmp.Equatable for User {}` }
+		</code>
+	</pre>
+}

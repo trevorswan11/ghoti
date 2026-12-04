@@ -1132,6 +1132,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The LSP answers `textDocument/signatureHelp` inside a call, triggered by `(` and `,`: the callee's parameters with the one being typed marked, and its `///` doc (#778)
     - A function a path names, like `pick` or `std.mem.eql`, shows as written, `comptime` parameters and defaults included, even while the call is half typed
     - Any other callee, like a local holding a function, shows its analyzed type
+- The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
