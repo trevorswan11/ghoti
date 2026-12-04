@@ -89,7 +89,7 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
         const Pair = @Struct(.{
             .fields = [2]builtin.StructFieldInfo{
                 .{ .name = "a", .@"type" = i32, .is_pub = true },
-                .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = 8 },
+                .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = .of(8) },
             },
             .is_extern = false,
             .is_packed = false,
@@ -255,7 +255,7 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
             .is_extern = false,
             .is_packed = false,
             .tagged = true,
-            .tag_type = K,
+            .tag_type = .of(K),
         });
         pub const hi = fn(b: Bits): u5 { return b.hi; };
         pub const tag = fn(u: U): K { let k: K = u; return k; };
@@ -274,7 +274,7 @@ TEST_CASE("`@Union` checks the enum its tag comes from") {
             .is_extern = false,
             .is_packed = false,
             .tagged = true,
-            .tag_type = K,
+            .tag_type = .of(K),
         }});
         pub const f = fn(u: U): void {{ _ = u; }};
     )",

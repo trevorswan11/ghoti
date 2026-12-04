@@ -296,9 +296,9 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
             return @Struct(.{
                 .fields = &.{
                     .{ .name = "x", .@"type" = T },
-                    .{ .name = "y", .@"type" = T, .default_value = @ptrCast(^opaque, ^DEFAULT_Y) },
-                    .{ .name = "z", .@"type" = T, .default_value = @ptrCast(^opaque, ^default_z) },
-                    .{ .name = "w", .@"type" = T, .default_value = @ptrCast(^opaque, ^7) },
+                    .{ .name = "y", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^DEFAULT_Y)) },
+                    .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
+                    .{ .name = "w", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^7)) },
                 },
                 .is_extern = false,
                 .is_packed = false,

@@ -91,6 +91,8 @@ template <typename T>
 template <typename T> [[nodiscard]] auto known_is(const ip::pool& pool, ip::index i) -> bool {
     return !pool.is_type(i) && pool.value_at(i).data.template is<T>();
 }
+// What a known `Option` holds, none when it is empty or isn't an option
+[[nodiscard]] auto option_payload(const ip::pool& pool, ip::index i) -> stdx::option<ip::index>;
 
 // The position a call writes the argument for parameter slot `slot` at, from 1
 [[nodiscard]] auto written_position(const instance& fn, usize slot) -> usize;

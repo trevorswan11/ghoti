@@ -65,8 +65,8 @@ test {
 
     /// Prints `function (file:line:column): msg`, or just the place outside a function
     const report_failure = fn(msg: []u8, loc: builtin.SourceLocation): void {
-        if (loc.function.len > 0) {
-            _ = io.eprintln("{} ({}:{}:{}): {}", loc.function, loc.file, loc.line, loc.column, msg);
+        if (loc.function) |function| {
+            _ = io.eprintln("{} ({}:{}:{}): {}", function, loc.file, loc.line, loc.column, msg);
         } else {
             _ = io.eprintln("{}:{}:{}: {}", loc.file, loc.line, loc.column, msg);
         }

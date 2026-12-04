@@ -76,6 +76,12 @@ auto int_of(const ip::pool& pool, ip::index i) -> stdx::option<big_int> {
     return pool.is_type(i) ? stdx::none : int_of(pool.value_at(i));
 }
 
+auto option_payload(const ip::pool& pool, ip::index i) -> stdx::option<ip::index> {
+    const auto un{known_as<ip::union_value>(pool, i)};
+    if (!un || un->active_field != "some" || un->payload.empty()) { return stdx::none; }
+    return un->payload.front();
+}
+
 auto decays_to(const sema::type& from, const sema::type& to) -> bool {
     const auto from_array{from.get_data().as_opt<sema::types::array>()};
     const auto to_array{to.get_data().as_opt<sema::types::array>()};

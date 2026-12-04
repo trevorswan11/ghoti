@@ -368,8 +368,10 @@ auto analyzer::builtin_src(const source& src) -> result<operand> {
     const auto column{pool.intern(u64{at.column}, u32_type)};
     if (is_comptime()) {
         // At runtime codegen fills in the function, which a fold has to know now
-        const auto function{
-            pool.intern(fn_ ? comp_.qualified_name(*fn_) : std::string{}, path_type)};
+        const auto name{
+            fn_ ? stdx::option<ip::index>{pool.intern(comp_.qualified_name(*fn_), path_type)}
+                : stdx::none};
+        const auto function{TRY(info_option("SourceLocation", "function", name, src))};
         return operand{
             pool.intern(ip::aggregate_value{{file, line, column, function}}, location_type)};
     }

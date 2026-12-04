@@ -70,7 +70,7 @@ TEST_CASE("`@Struct` accepts a `&.{...}` slice literal for its `fields` descript
                 .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32 },
-                    .{ .name = "z", .@"type" = i32, .default_value = @ptrCast(^opaque, ^1) },
+                    .{ .name = "z", .@"type" = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -88,7 +88,7 @@ TEST_CASE("`@Struct` applies a field's own `default_value`") {
             const T = @Struct(builtin.StructInfo{
                 .fields = [2]builtin.StructFieldInfo{
                     .{ .name = "x", .@"type" = i32 },
-                    .{ .name = "y", .@"type" = i32, .default_value = @ptrCast(^opaque, ^99) },
+                    .{ .name = "y", .@"type" = i32, .default_value = .of(@ptrCast(^opaque, ^99)) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -107,7 +107,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<module-scope const>`") {
             const T = @Struct(builtin.StructInfo{
                 .fields = [2]builtin.StructFieldInfo{
                     .{ .name = "x", .@"type" = i32 },
-                    .{ .name = "y", .@"type" = i32, .default_value = @ptrCast(^opaque, ^DEFAULT_Y) },
+                    .{ .name = "y", .@"type" = i32, .default_value = .of(@ptrCast(^opaque, ^DEFAULT_Y)) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -128,7 +128,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<local const>`") {
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y",
                        .@"type" = i32,
-                       .default_value = @ptrCast(^opaque, ^local_default) },
+                       .default_value = .of(@ptrCast(^opaque, ^local_default)) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -148,7 +148,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<comptime parameter>` inside a 
                 .fields = &.{
                     .{ .name = "x", .@"type" = T },
                     .{ .name = "y", .@"type" = T },
-                    .{ .name = "z", .@"type" = T, .default_value = @ptrCast(^opaque, ^default_z) },
+                    .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -172,7 +172,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts a struct-typed value") {
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "pt",
                        .@"type" = Point,
-                       .default_value = @ptrCast(^opaque, ^Point{ .a = 3, .b = 4 }) },
+                       .default_value = .of(@ptrCast(^opaque, ^Point{ .a = 3, .b = 4 })) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -191,7 +191,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts an array-typed value") {
                 .fields = [1]builtin.StructFieldInfo{
                     .{ .name = "arr",
                        .@"type" = [2]i32,
-                       .default_value = @ptrCast(^opaque, ^[2]i32{ 5, 6 }) },
+                       .default_value = .of(@ptrCast(^opaque, ^[2]i32{ 5, 6 })) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -212,8 +212,8 @@ TEST_CASE("`@Struct`'s `default_value` recurses through a nested aggregate") {
                 .fields = [1]builtin.StructFieldInfo{
                     .{ .name = "o",
                        .@"type" = Outer,
-                       .default_value = @ptrCast(
-                           ^opaque, ^Outer{ .inner = .{ .n = 7 }, .tag = 2 }) },
+                       .default_value = .of(@ptrCast(
+                           ^opaque, ^Outer{ .inner = .{ .n = 7 }, .tag = 2 })) },
                 },
                 .is_extern = false,
                 .is_packed = false,
@@ -239,7 +239,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<cross-module const>`") {
                         .{ .name = "x", .@"type" = i32 },
                         .{ .name = "y",
                            .@"type" = i32,
-                           .default_value = @ptrCast(^opaque, ^defaults.DEFAULT_Y) },
+                           .default_value = .of(@ptrCast(^opaque, ^defaults.DEFAULT_Y)) },
                     },
                     .is_extern = false,
                     .is_packed = false,
@@ -277,7 +277,7 @@ TEST_CASE("`@Struct` widens an unsuffixed float `default_value` to a narrower fi
             const T = @Struct(builtin.StructInfo{
                 .fields = [2]builtin.StructFieldInfo{
                     .{ .name = "x", .@"type" = f32 },
-                    .{ .name = "y", .@"type" = f32, .default_value = @ptrCast(^opaque, ^1.0f32) },
+                    .{ .name = "y", .@"type" = f32, .default_value = .of(@ptrCast(^opaque, ^1.0f32)) },
                 },
                 .is_extern = false,
                 .is_packed = false,

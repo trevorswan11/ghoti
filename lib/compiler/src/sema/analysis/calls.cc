@@ -514,17 +514,11 @@ auto analyzer::call_with(instance&            target,
         return comp_.needs_runtime(u_, src);
     }
 
-    // A return type holding types, like `Option(type)`, only exists at compile time too
-    if (!target.comptime_only) {
-        const auto n{comp_.nominal_of(*target.return_type)};
-        if (n && n->state == nominal_state::DECLARED) {
-            TRY(comp_.require_fields(u_, src, *target.return_type));
-        }
-        target.comptime_only = holds_types(*target.return_type);
-    }
+    // A return type or parameter holding types, like `Option(type)`, only exists at compile time
+    const bool comptime_only{TRY(comp_.settle_comptime_only(target, u_, src))};
 
     // A call returning `type` always runs at compile time
-    if (is_comptime() || target.comptime_only) {
+    if (is_comptime() || comptime_only) {
         auto value{[&] -> result<operand> {
             const auto             scope{comptime_scope()};
             std::vector<ip::index> values;

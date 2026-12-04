@@ -1637,6 +1637,15 @@ class analyzer {
     [[nodiscard]] auto info_types(gsl::span<const gsl::not_null<sema::type*>> types) -> ip::index;
     [[nodiscard]] auto info_bool(bool value) -> ip::index;
     [[nodiscard]] auto info_int(u64 value, sema::type& type) -> ip::index;
+    // The `Option` prelude struct `type_name` declares `field` as, holding `value` or empty
+    [[nodiscard]] auto info_option(std::string_view        type_name,
+                                   std::string_view        field,
+                                   stdx::option<ip::index> value,
+                                   const source&           src) -> result<ip::index>;
+    // An alignment as `Option(usize)`, empty for a type's natural alignment
+    [[nodiscard]] auto info_alignment(std::string_view              type_name,
+                                      stdx::option<sema::alignment> alignment,
+                                      const source&                 src) -> result<ip::index>;
     // Field `index`'s default folded at compile time, none when it has none or it doesn't fold
     [[nodiscard]] auto field_default_value(sema::type& type, usize index, const source& src)
         -> result<stdx::option<ip::index>>;

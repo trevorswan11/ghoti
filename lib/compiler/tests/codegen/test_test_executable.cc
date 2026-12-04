@@ -103,9 +103,9 @@ TEST_CASE("@src names the function it is in") {
             pub const at = fn(): builtin.SourceLocation { return @src(); };
         };
         test "src names its function" {
-            @require(ends_with(here().function, ".here"));
-            @require(ends_with(S.at().function, ".S.at"));
-            @require(outside.function.len == 0);
+            @require(ends_with(here().function.unwrap(), ".here"));
+            @require(ends_with(S.at().function.unwrap(), ".S.at"));
+            @require(outside.function.is_none());
         }
     )") == 0);
 }
@@ -114,7 +114,7 @@ TEST_CASE("A failed check's handler receives the function it failed in") {
     CHECK(helpers::compile_and_run(std::string{TEXT_HELPERS} + R"(
         let mut seen: i32 = 0;
         pub const assert_handler = fn(_: []u8, loc: builtin.SourceLocation): void {
-            if (ends_with(loc.function, ".check")) { seen = 1; }
+            if (loc.function) |f| { if (ends_with(f, ".check")) { seen = 1; } }
         };
         const check = fn(x: i32): void { @assert(x > 0, "x must be positive"); };
         pub const main = fn(): i32 {

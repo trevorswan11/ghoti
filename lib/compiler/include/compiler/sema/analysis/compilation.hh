@@ -116,6 +116,9 @@ class compilation {
         -> result<operand>;
     // Puts the function's body on the work queue
     auto request_body(instance& fn) -> void;
+    // Whether calls to `fn` run only at compile time, since its signature holds types
+    [[nodiscard]] auto settle_comptime_only(instance& fn, const unit& u, const source& use)
+        -> result<bool>;
     // The function a runtime body declared for `inst`, if it already did
     [[nodiscard]] auto local_function_of(const unit&                u,
                                          inst_id                    inst,

@@ -99,6 +99,33 @@ auto analyzer::info_int(u64 value, sema::type& type) -> ip::index {
     return intern_int(comp_.constants(), big_int{static_cast<u128>(value)}, type);
 }
 
+auto analyzer::info_option(std::string_view        type_name,
+                           std::string_view        field,
+                           stdx::option<ip::index> value,
+                           const source&           src) -> result<ip::index> {
+    auto& owner{*TRY(comp_.prelude_type(type_name, u_, src))};
+    TRY(comp_.require_fields(u_, src, owner));
+    const auto& st{owner.get_data().as<sema::types::struct_t>()};
+    const auto  at{std::ranges::find(st.field_names, field)};
+    ASSERT(at != st.field_names.end(), "a prelude info struct declares its optional fields");
+    auto& option{st.type_at(static_cast<usize>(at - st.field_names.begin()))};
+
+    auto&      pool{comp_.constants()};
+    const auto payload{
+        value.value_or(pool.intern(ip::void_value{}, builtin(sema::type_kind::VOID_)))};
+    return pool.intern(
+        ip::union_value{.active_field = value ? "some" : "none", .payload = {payload}}, option);
+}
+
+auto analyzer::info_alignment(std::string_view              type_name,
+                              stdx::option<sema::alignment> alignment,
+                              const source&                 src) -> result<ip::index> {
+    const auto bytes{alignment.transform([&](sema::alignment a) {
+        return info_int(sema::to_bytes(a), builtin(sema::type_kind::USIZE));
+    })};
+    return info_option(type_name, "alignment", bytes, src);
+}
+
 auto analyzer::type_info(sema::type&                                    type,
                          stdx::option<const sema::resolved_attributes&> declared,
                          const source&                                  src) -> result<ip::index> {
@@ -120,7 +147,7 @@ auto analyzer::type_info(sema::type&                                    type,
             info_field{"child", interned_type(child)},
             info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
-            info_field{"alignment", info_int(sema::to_bytes_or_zero(alignment), usize_type)},
+            info_field{"alignment", TRY(info_alignment("PointerInfo", alignment, src))},
         };
         return info_union(tag, TRY(info_struct("PointerInfo", fields, src)), src);
     }};
@@ -161,7 +188,7 @@ auto analyzer::type_info(sema::type&                                    type,
             info_field{"sentinel", info_bool(slice.null_terminated)},
             info_field{"is_mut", info_bool(!type.is_constant())},
             info_field{"is_volatile", info_bool(type.is_volatile())},
-            info_field{"alignment", info_int(sema::to_bytes_or_zero(slice.alignment), usize_type)},
+            info_field{"alignment", TRY(info_alignment("SliceInfo", slice.alignment, src))},
         };
         return info_union("slice", TRY(info_struct("SliceInfo", fields, src)), src);
     }
@@ -222,9 +249,7 @@ auto analyzer::function_info(sema::type&                                    type
         info_field{"no_builtins", info_bool(attrs.no_builtins)},
         info_field{"discardable", info_bool(attrs.discardable)},
         info_field{"cold", info_bool(attrs.cold)},
-        info_field{
-            "alignment",
-            info_int(sema::to_bytes_or_zero(attrs.alignment), builtin(sema::type_kind::USIZE))},
+        info_field{"alignment", TRY(info_alignment("FnInfo", attrs.alignment, src))},
         info_field{"visibility",
                    TRY(info_variant("Visibility", ast::symbol_visibility_name(visibility), src))},
     };
@@ -267,21 +292,21 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
     std::vector<ip::index> fields;
     for (usize i{0}; i < st.field_names.size(); ++i) {
         const auto       default_value{TRY(field_default_value(type, i, src))};
+        const auto       pointer{default_value.transform([&](ip::index value) {
+            return pool.intern(ip::address_value{.symbol = {}, .pointee = {value}}, opaque_ptr);
+        })};
         const std::array field{
             info_field{"name", info_name(st.field_names[i])},
             info_field{"type", interned_type(st.type_at(i))},
             info_field{"default_value",
-                       default_value ? pool.intern(ip::address_value{.symbol  = {},
-                                                                     .pointee = {*default_value}},
-                                                   opaque_ptr)
-                                     : pool.intern(ip::nullptr_value{}, opaque_ptr)},
+                       TRY(info_option("StructFieldInfo", "default_value", pointer, src))},
             info_field{"alignment",
-                       info_int(sema::to_bytes_or_zero(st.explicit_field_alignment(i)),
-                                builtin(sema::type_kind::USIZE))},
+                       TRY(info_alignment("StructFieldInfo", st.explicit_field_alignment(i), src))},
             info_field{"is_pub", info_bool(st.is_field_public(i))},
             info_field{"markers",
-                       info_types(i < st.field_markers.size() ? st.field_markers[i]
-                                                              : gsl::span<const gsl::not_null<sema::type*>>{})},
+                       info_types(i < st.field_markers.size()
+                                      ? st.field_markers[i]
+                                      : gsl::span<const gsl::not_null<sema::type*>>{})},
         };
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));
     }
@@ -317,8 +342,12 @@ auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::ind
         info_field{"is_extern", info_bool(ut.is_c_abi)},
         info_field{"is_packed", info_bool(ut.is_packed)},
         info_field{"tagged", info_bool(!ut.is_untagged)},
-        info_field{"tag_type",
-                   interned_type(ut.tag_enum.value_or(builtin(sema::type_kind::VOID_)))},
+        info_field{
+            "tag_type",
+            TRY(info_option("UnionInfo",
+                            "tag_type",
+                            ut.tag_enum.transform([&](sema::type& t) { return interned_type(t); }),
+                            src))},
     };
     return info_union("union", TRY(info_struct("UnionInfo", info, src)), src);
 }

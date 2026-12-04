@@ -105,11 +105,11 @@ TEST_CASE("@typeInfo and @Union carry a union's tag enum") {
             .is_extern = false,
             .is_packed = false,
             .tagged = true,
-            .tag_type = K,
+            .tag_type = .of(K),
         });
         pub const main = fn(): i32 {
-            if comptime (@typeInfo(U).@"union".tag_type != K) { return 1; }
-            if comptime (@typeInfo(V).@"union".tag_type != void) { return 2; }
+            if comptime (@typeInfo(U).@"union".tag_type.unwrap() != K) { return 1; }
+            if comptime (@typeInfo(V).@"union".tag_type.is_some()) { return 2; }
             let w: W = .{ .a = 5 };
             let k: K = w;
             return if (k == .a) 0 else 3;

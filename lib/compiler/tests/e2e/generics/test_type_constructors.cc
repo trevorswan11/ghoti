@@ -614,7 +614,7 @@ TEST_CASE("A parameterized `impl` targeting a `@Struct`-built generic type const
                 .fields = &.{
                     .{ .name = "x", .@"type" = T },
                     .{ .name = "y", .@"type" = T },
-                    .{ .name = "z", .@"type" = T, .default_value = @ptrCast(^opaque, ^default_z) },
+                    .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
                 },
                 .is_extern = false,
                 .is_packed = false,

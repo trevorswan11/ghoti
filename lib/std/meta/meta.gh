@@ -48,7 +48,8 @@ pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
     return false;
 };
 
-/// The first of a field info's markers that the type constructor `Ctor` made
+/// The first of a field info's markers that the type constructor `Ctor` made, read as
+/// `if comptime (marker(field, Units)) |M| { ... }`
 pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
     unroll for (field.markers) |m| {
         if comptime (@instanceOf(m, Ctor)) return .of(m);
@@ -86,16 +87,12 @@ const Timed =
 
 test marker "finds the first marker a type constructor made" {
     const fields = @typeInfo(Timed).struct.fields;
-    const unit = match comptime (marker(fields[0], Timing)) {
-        .some => |M| M.unit,
-        .none => @compileError("expected a Timing marker"),
-    };
-    @expect(unit == .ms);
-    const missing = match comptime (marker(fields[1], Timing)) {
-        .some => false,
-        .none => true,
-    };
-    @expect(missing);
+    if comptime (marker(fields[0], Timing)) |M| {
+        @expect(M.unit == .ms);
+    } else {
+        @compileError("expected a Timing marker");
+    }
+    @expect(marker(fields[1], Timing).is_none());
 }
 
 test has_marker "finds a field's markers" {
