@@ -1,0 +1,87 @@
+//! The language server's coverage probe: one of most kinds of declaration and use
+
+import std;
+import "util.gh" as util;
+
+const Shape = interface {
+    pub const area = fn(&self): i32;
+};
+
+const Box = struct {
+    w: i32,
+    h: i32,
+
+    pub const new = fn(w: i32, h: i32): Box {
+        return Box{ .w = w, .h = h };
+    };
+
+    pub const scaled = fn(&self, by: i32): Box {
+        return .{ .w = self.w * by, .h = self.h * by };
+    };
+};
+
+impl Shape for Box {
+    pub const area = fn(&self): i32 {
+        return self.w * self.h;
+    };
+}
+
+const Value = union(enum) { int: i32, flt: f64, none: void };
+
+const Pair = fn(comptime T: type): type {
+    return struct {
+        first: T,
+        second: T,
+
+        pub const swap = fn(&self): Pair(T) {
+            return .{ .first = self.second, .second = self.first };
+        };
+    };
+};
+
+/// Hands back what it's given
+const identity = fn(comptime T: type, x: T): T {
+    return x;
+};
+
+const total_area = fn(s: &impl Shape): i32 {
+    return s.area();
+};
+
+const describe = fn(v: Value): i32 {
+    return match (v) {
+        .int => |i| i,
+        .flt => |f| @intFromFloat(f),
+        .none => 0,
+    };
+};
+
+pub const main = fn(): i32 {
+    let b = Box.new(2, 3);
+    let bigger = b.scaled(2);
+    let p: util.Point = .zero();
+    let q = util.Point{ .x = 1, .y = 2 };
+    let c: util.Color = .green;
+    let pr: Pair(i32) = .{ .first = 1, .second = 2 };
+    let swapped = pr.swap();
+    let v: Value = .{ .int = 4 };
+    let arr = [_]i32{ 1, 2, 3 };
+    let sl: []i32 = arr[0..];
+    let opt: std.Option(i32) = .of(5);
+
+    let mut acc: i32 = util.add(util.LIMIT, identity(i32, 1));
+    for (sl) |e| {
+        acc += e;
+    }
+    if (opt) |inner| {
+        acc += inner;
+    }
+
+    let clo = fn(n: i32): i32 |acc| {
+        return n + acc;
+    };
+    acc += clo(1) + total_area(&bigger) + describe(v) + p.dist(q) + swapped.first;
+    if (c == .green) { acc += 1; }
+    acc += @as(i32, @intCast(sl.len));
+    return acc;
+};
