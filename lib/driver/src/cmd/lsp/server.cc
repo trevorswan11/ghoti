@@ -34,7 +34,6 @@
 #include "driver/cmd/lsp/formatting.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/member_completion.hh"
-#include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/signature_help.hh"
@@ -525,7 +524,7 @@ auto lsp_server::handle_completion(const nlohmann::json& message, lsp::analysis_
     if (!module) { return write_null_id(message); }
     const auto target{lsp::source_position(module->source, params.at("position"))};
 
-    auto items{lsp::bound_member_completions(snap.manager(), *module, target)};
+    auto items = lsp::bound_member_completions(snap.manager(), *module, target);
     if (items.is_null()) { items = lsp::completion_items(*module, target); }
     lsp::write_message(std::cout, make_response(message.at("id"), std::move(items)));
 }
