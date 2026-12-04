@@ -31,6 +31,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/side_tables.hh"
+#include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 
@@ -164,8 +165,9 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
         return comp_.report(u_,
                             options_src,
                             sema::error::TYPE_MISMATCH,
-                            "'@export' options must be a compile-time 'builtin.ExportOptions' "
-                            "with a 'name'");
+                            fmt::format("'@export' options must be a compile-time '{}' with a "
+                                        "'name'",
+                                        sema::builtin_display_name(*u_.source, "ExportOptions")));
     }
 
     if (name->empty() || name->contains('\0')) {

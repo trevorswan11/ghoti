@@ -27,6 +27,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/side_tables.hh"
+#include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
@@ -154,11 +155,12 @@ auto analyzer::attribute_features(const attribute_item& item) -> std::vector<std
             continue;
         }
         if (!variant || !family || at == family->ghoti_names.end()) {
-            DISCARD(comp_.report(u_,
-                                 src,
-                                 sema::error::ILLEGAL_ATTRIBUTE,
-                                 "Attribute 'target_features' requires compile-time "
-                                 "'builtin.CpuFeature' values"));
+            DISCARD(comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_ATTRIBUTE,
+                fmt::format("Attribute 'target_features' requires compile-time '{}' values",
+                            sema::builtin_display_name(*u_.source, "CpuFeature"))));
             continue;
         }
 

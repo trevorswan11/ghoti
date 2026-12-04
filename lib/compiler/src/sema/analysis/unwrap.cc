@@ -27,6 +27,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/pattern.hh"
+#include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 
@@ -206,10 +207,11 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
             src,
             sema::error::UNWRAP_RETURN_TYPE_MISMATCH,
             fmt::format("the '?' operator propagates a '{}' residual ('{}') but '{}' does not "
-                        "implement 'builtin.Rewrappable'",
+                        "implement '{}'",
                         ctx.type_display_name(operand_type),
                         ctx.type_display_name(*shape.residual),
-                        ctx.type_display_name(*fn_->return_type)));
+                        ctx.type_display_name(*fn_->return_type),
+                        sema::builtin_display_name(*u_.source, "Rewrappable")));
     }
 
     // `from_residual`'s parameter names what it rebuilds from, else the impl's `From`
@@ -238,13 +240,13 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
             src,
             sema::error::UNWRAP_RETURN_TYPE_MISMATCH,
             fmt::format("the '?' operator propagates a '{}' residual ('{}') but '{}' is not "
-                        "rebuildable from '{}'{}; implement 'builtin.Rewrappable for {}' with "
-                        "From = '{}'",
+                        "rebuildable from '{}'{}; implement '{} for {}' with From = '{}'",
                         ctx.type_display_name(operand_type),
                         ctx.type_display_name(residual),
                         ctx.type_display_name(*fn_->return_type),
                         ctx.type_display_name(residual),
                         reason,
+                        sema::builtin_display_name(*u_.source, "Rewrappable"),
                         ctx.type_display_name(*fn_->return_type),
                         ctx.type_display_name(residual)));
     }
@@ -283,7 +285,8 @@ auto analyzer::unwrap_value(inst_id inst, const operand& op) -> result<operand> 
         std::string note;
         if (const auto un{unref(operand_type).get_data().as_opt<sema::types::union_t>()};
             un && !un->is_untagged && un->fields.size() == 2) {
-            note = fmt::format("; add 'impl builtin.Unwrappable for {}'",
+            note = fmt::format("; add 'impl {} for {}'",
+                               sema::builtin_display_name(*u_.source, "Unwrappable"),
                                ctx.type_display_name(operand_type));
         }
 
@@ -291,8 +294,9 @@ auto analyzer::unwrap_value(inst_id inst, const operand& op) -> result<operand> 
                             src,
                             sema::error::UNWRAP_ON_NON_RESULT,
                             fmt::format("the postfix '{}' operator expects a type implementing "
-                                        "'builtin.Unwrappable'; '{}' does not implement it{}",
+                                        "'{}'; '{}' does not implement it{}",
                                         propagates ? "?" : "!",
+                                        sema::builtin_display_name(*u_.source, "Unwrappable"),
                                         ctx.type_display_name(operand_type),
                                         note));
     }
@@ -491,8 +495,9 @@ auto analyzer::capture_shape(const operand&                      op,
                             cond_src,
                             sema::error::ILLEGAL_UNWRAP_CAPTURE,
                             fmt::format("A capture on `{}` needs a condition that implements "
-                                        "'builtin.Unwrappable'; '{}' does not",
+                                        "'{}'; '{}' does not",
                                         construct,
+                                        sema::builtin_display_name(*u_.source, "Unwrappable"),
                                         ctx.type_display_name(operand_type)));
     }
 
@@ -631,8 +636,9 @@ auto analyzer::analyze_ret_failure(inst_id inst) -> result<operand> {
                             sema::error::ERRDEFER_IN_INFALLIBLE_FN,
                             fmt::format("errdefer can only be used in a function returning a "
                                         "fallible type, but '{}' does not implement "
-                                        "'builtin.Unwrappable'",
-                                        comp_.ctx().type_display_name(returned)));
+                                        "'{}'",
+                                        comp_.ctx().type_display_name(returned),
+                                        sema::builtin_display_name(*u_.source, "Unwrappable")));
     }
 
     const auto flow{TRY(emit_flow(operand_ref, value, *shape, src))};

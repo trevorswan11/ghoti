@@ -34,6 +34,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/peer_type.hh"
+#include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
@@ -447,7 +448,8 @@ auto analyzer::builtin_branch_hint(inst_id inst, gsl::span<const ref> args, cons
         return comp_.report(u_,
                             arg_at,
                             sema::error::TYPE_MISMATCH,
-                            "@branchHint requires a compile-time 'builtin.BranchHint'");
+                            fmt::format("@branchHint requires a compile-time '{}'",
+                                        sema::builtin_display_name(*u_.source, "BranchHint")));
     }
 
     // A hint leads an `if` / `else` branch, a `match` arm or a function body
