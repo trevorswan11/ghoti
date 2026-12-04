@@ -1,7 +1,9 @@
 //! In-place sorting of slices, and of index ranges through a context.
 //!
-//! Every slice sort takes the item type, the items, and a `less_than(lhs, rhs)` function, and sorts
-//! in ascending order of `less_than`.
+//! Every slice sort takes the item type, the items, and a `less_than(lhs: &T, rhs: &T)` function,
+//! and sorts in ascending order of `less_than`. Without one it sorts ascending by `<`, through
+//! `std.cmp.PartialComparable`, so `pdq(T, items)` sorts any comparable type. The comparator takes
+//! references so large items aren't copied for every comparison.
 //!
 //! The `_context` variants sort the index range `[a, b)` of a context with `less_than(i, j)` and
 //! `swap(i, j)` methods, for data that isn't one slice, such as parallel arrays.
@@ -39,7 +41,7 @@ pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
 
 impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
     pub const less_than = fn(self, a: usize, b: usize): bool {
-        return self.less_than_fn(self.items[a], self.items[b]);
+        return self.less_than_fn(&self.items[a], &self.items[b]);
     };
 
     pub const swap = fn(self, a: usize, b: usize): void {
@@ -53,7 +55,7 @@ impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
 pub const slice_context = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: T, rhs: T): bool,
+    less_than: impl Fn(lhs: &T, rhs: &T): bool = asc(T),
 ): SliceContext(T, @TypeOf(less_than)) {
     return .{ .items = items, .less_than_fn = less_than };
 };
@@ -63,7 +65,7 @@ pub const slice_context = fn(
 pub const insertion = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: T, rhs: T): bool,
+    less_than: impl Fn(lhs: &T, rhs: &T): bool = asc(T),
 ): void {
     insertion_context(0, items.len, slice_context(T, items, less_than));
 };
@@ -84,7 +86,7 @@ pub const insertion_context = fn(a: usize, b: usize, context: impl SortContext):
 pub const heap = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: T, rhs: T): bool,
+    less_than: impl Fn(lhs: &T, rhs: &T): bool = asc(T),
 ): void {
     heap_context(0, items.len, slice_context(T, items, less_than));
 };
@@ -126,26 +128,30 @@ const sift_down = fn(a: usize, target: usize, b: usize, context: impl SortContex
 pub const is_sorted = fn(
     comptime T: type,
     items: []T,
-    less_than: impl Fn(lhs: T, rhs: T): bool,
+    less_than: impl Fn(lhs: &T, rhs: &T): bool = asc(T),
 ): bool {
     let mut i: usize = 1;
     while (i < items.len) : (i += 1) {
-        if (less_than(items[i], items[i - 1])) return false;
+        if (less_than(&items[i], &items[i - 1])) return false;
     }
     return true;
 };
 
-/// A comparator for ascending order with the default comparison operator
-pub const asc = fn(comptime T: type): fn(lhs: T, rhs: T): bool where T: std.cmp.PartialComparable {
-    return fn(lhs: T, rhs: T): bool {
-        return lhs < rhs;
+/// A comparator for ascending order by `<`, which every sort here uses when given none
+pub const asc = fn(
+    comptime T: type,
+): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
+    return fn(lhs: &T, rhs: &T): bool {
+        return *lhs < *rhs;
     };
 };
 
-/// A comparator for descending order with the default comparison operator
-pub const desc = fn(comptime T: type): fn(lhs: T, rhs: T): bool where T: std.cmp.PartialComparable {
-    return fn(lhs: T, rhs: T): bool {
-        return lhs > rhs;
+/// A comparator for descending order by `>`
+pub const desc = fn(
+    comptime T: type,
+): fn(lhs: &T, rhs: &T): bool where T: std.cmp.PartialComparable {
+    return fn(lhs: &T, rhs: &T): bool {
+        return *lhs > *rhs;
     };
 };
 
@@ -180,7 +186,7 @@ const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
     comptime T: type,
     algorithm: Algorithm,
     items: []mut T,
-    less_than: impl Fn(lhs: T, rhs: T): bool,
+    less_than: impl Fn(lhs: &T, rhs: &T): bool = asc(T),
 ): void {
     match (algorithm) {
         .insertion => insertion(T, items, less_than),
@@ -305,12 +311,12 @@ test "sort a struct by a field" {
         .{ .name = "al", .age = 52 },
     };
 
-    let by_age = fn(lhs: Person, rhs: Person): bool {
-        return person_less_than(.age, lhs, rhs);
+    let by_age = fn(lhs: &Person, rhs: &Person): bool {
+        return person_less_than(.age, *lhs, *rhs);
     };
 
-    let by_name = fn(lhs: Person, rhs: Person): bool {
-        return person_less_than(.name, lhs, rhs);
+    let by_name = fn(lhs: &Person, rhs: &Person): bool {
+        return person_less_than(.name, *lhs, *rhs);
     };
 
     for (algorithms) |algorithm| {
@@ -330,11 +336,38 @@ test "sort a struct by a field" {
     }
 }
 
+test "sorts default to ascending order" {
+    for (algorithms) |algorithm| {
+        let mut items = [_]mut i32{ 5, -3, 2, -8, 0 };
+        match (algorithm) {
+            .insertion => insertion(i32, items),
+            .heap => heap(i32, items),
+            .pdq => pdq(i32, items),
+            .stable => stable(i32, items),
+        }
+        @expect(items == [_]i32{ -8, -3, 0, 2, 5 });
+        @expect(is_sorted(i32, items));
+    }
+}
+
+@[derive(std.cmp.Comparable)] const Version = struct { major: u32, minor: u32 };
+
+test "a comparable type sorts with no comparator" {
+    let mut versions = [_]mut Version{
+        .{ .major = 2, .minor = 0 },
+        .{ .major = 1, .minor = 9 },
+        .{ .major = 1, .minor = 2 },
+    };
+    pdq(Version, versions);
+    @expect(versions[0] == .{ .major = 1, .minor = 2 });
+    @expect(versions[2] == .{ .major = 2, .minor = 0 });
+}
+
 test "sort with a capturing closure" {
     let mut items = [_]mut i32{ 5, -3, 2, -8, 0 };
     let target: i32 = 0;
-    let closer = fn(lhs: i32, rhs: i32): bool {
-        return @abs(lhs - target) < @abs(rhs - target);
+    let closer = fn(lhs: &i32, rhs: &i32): bool {
+        return @abs(*lhs - target) < @abs(*rhs - target);
     };
 
     pdq(i32, items, closer);
@@ -343,7 +376,7 @@ test "sort with a capturing closure" {
 
 test "sorts stay in bounds with an inconsistent comparator" {
     // Claims every item is less than every other. The order is meaningless, but sorting must finish
-    let always = fn(lhs: i32, rhs: i32): bool {
+    let always = fn(lhs: &i32, rhs: &i32): bool {
         _ = lhs;
         _ = rhs;
         return true;
@@ -357,9 +390,9 @@ test "sorts stay in bounds with an inconsistent comparator" {
 }
 
 test "sort optionals with empty ones last" {
-    let none_last = fn(lhs: std.Option(u32), rhs: std.Option(u32)): bool {
-        return match (lhs) {
-            .some => |l| match (rhs) {
+    let none_last = fn(lhs: &std.Option(u32), rhs: &std.Option(u32)): bool {
+        return match (*lhs) {
+            .some => |l| match (*rhs) {
                 .some => |r| l < r,
                 .none => true,
             },
@@ -382,7 +415,7 @@ const IdAndValue = struct {
     id: usize,
     value: i32,
 
-    const less_than = fn(lhs: IdAndValue, rhs: IdAndValue): bool {
+    const less_than = fn(lhs: &IdAndValue, rhs: &IdAndValue): bool {
         return lhs.value < rhs.value;
     };
 };

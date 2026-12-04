@@ -290,9 +290,9 @@ pub const total_cmp = fn(a: auto, b: auto): Order {
 
 /// A less-than for sorting floats by their total order, as
 /// `std.sort.pdq(f64, items, std.math.total_order(f64))`
-pub const total_order = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
-    return fn(lhs: T, rhs: T): bool {
-        return total_cmp(lhs, rhs) == .lt;
+pub const total_order = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool {
+    return fn(lhs: &T, rhs: &T): bool {
+        return total_cmp(*lhs, *rhs) == .lt;
     };
 };
 
