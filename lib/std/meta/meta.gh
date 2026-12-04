@@ -48,11 +48,10 @@ pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
     return false;
 };
 
-/// The first of a field info's markers that the type constructor `Ctor` made, as `Units` finds
-/// `@[mark(Units(.ms))]`, so a marker can carry data in its own declarations
+/// The first of a field info's markers that the type constructor `Ctor` made
 pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
     unroll for (field.markers) |m| {
-        if comptime (@instanceOf(m, Ctor)) return .{ .some = m };
+        if comptime (@instanceOf(m, Ctor)) return .of(m);
     }
     return .empty;
 };
