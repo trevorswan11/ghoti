@@ -919,9 +919,7 @@ fn addPackageStep(b: *std.Build, config: struct {
     }
 }
 
-/// The flags `context.cc` builds with, plus a digest of the builtin module it embeds. `INCBIN`'s
-/// `.incbin` isn't in clang's dependency file, so without the digest an edit to the module would
-/// leave the cached object, and the old module, in place.
+/// Defines a hash for the builtin module to force recompiles of INCBIN translation units
 fn builtinEmbedderFlags(b: *std.Build, flags: []const []const u8) ![]const []const u8 {
     const io = b.graph.io;
     const path = ProjectPaths.builtin_module;
