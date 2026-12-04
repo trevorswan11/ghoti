@@ -10,7 +10,7 @@ const sort = std.sort;
 pub const pdq = fn(
     comptime T: type,
     items: []mut T,
-    less_than: impl Fn(lhs: T, rhs: T): bool,
+    less_than: impl Fn(lhs: &T, rhs: &T): bool = sort.asc(T),
 ): void {
     pdq_context(0, items.len, sort.slice_context(T, items, less_than));
 };

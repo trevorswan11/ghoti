@@ -1218,6 +1218,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Slices and arrays compare element by element with `==` and `!=`, and lexicographically with `<` and the others, a prefix first; `"abc" == "abc"` holds at runtime too (#772)
 - The language's types implement the comparison interfaces as their operators behave, for `@implements` and `impl` bounds: integers, `bool`, enums and pointers all four, floats only the partial ones since NaN equals nothing, slices and arrays as their elements, `void` all four, and `type` only equality (#772)
     - Two values of one enum order by their values with `<` and the others, so a derived or empty-impl `Comparable` works on an enum too
+- Fixed: a value copied out of a mutable array, as `let p = items[0];` from a `[_]mut T`, had none of `T`'s impls, so its impl methods and comparisons weren't found (#780)
 - An empty impl of a comparison interface derives it: `impl std.cmp.Comparable for Point {}` compares a struct field by field, a tagged union by its tag in declaration order and then its payload, and an enum by its value (#773)
     - A field whose type can't be compared is reported by name, as `Holder.inner is a 'Opaque', which `eq` can't compare`, and so is an untagged union
     - The defaults read the type's private fields when the impl is written in the type's own module, as a derive would
@@ -1430,4 +1431,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.math.total_cmp` orders every float, NaNs included, as IEEE 754's total order, and `std.math.total_order(T)` sorts floats by it: `std.sort.pdq(f64, items, std.math.total_order(f64))` (#774)
 - `std.mem.order(T, a, b)` gives the lexicographic `Order` of two slices (#774)
 - **Breaking:** `std.mem.Alignment` derives `std.cmp.Comparable`, so alignments compare with `<`, `>=` and the others, and `cmp`, `max`, `min` and `clamp` come from the interface; `order` and `compare` are removed: `a.order(b)` is `a.cmp(&b)` and `a.compare(.gte, b)` is `a >= b` (#780)
+- **Breaking:** `std.sort`'s comparators take references, `less_than: impl Fn(lhs: &T, rhs: &T): bool`, so a large item isn't copied for each comparison; `asc`, `desc`, `is_sorted`, `slice_context` and `std.math.total_order` follow. A comparator's body keeps working, since fields and operators read through a reference (#780)
+    - `less_than` defaults to ascending order through `std.cmp.PartialComparable`, so `std.sort.pdq(T, items)` sorts any comparable type, a derived one included
 - `std.simd.suggest_lanes`, `std.simd.bitmask`, `std.math.log2_int`, `std.math.log2_int_ceil` and `std.meta.Elem` check their arguments with `where` clauses, so a bad argument is reported at the call (#780)
