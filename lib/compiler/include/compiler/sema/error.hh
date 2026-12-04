@@ -155,6 +155,7 @@ enum class error : u8 {
     STALE_CAPTURE,
     ILLEGAL_CLOSURE_CAPTURE,
     MISSING_REQUIRED_IMPL,
+    UNMET_BOUND,
 };
 
 using diagnostic  = diagnostic<error>;

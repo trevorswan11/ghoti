@@ -1,0 +1,95 @@
+#include <string>
+#include <vector>
+
+#include <fmt/format.h>
+#include <gsl/pointers>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/nominal.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+
+namespace ghoti::sema::analysis {
+
+auto analyzer::failed_where_item(gsl::span<const where_check> items)
+    -> result<stdx::option<where_failure>> {
+    auto& ctx{comp_.ctx()};
+    for (usize i{0}; i < items.size(); ++i) {
+        const auto& item{items[i]};
+        const auto& at{mod().src_of(item.bound.back())};
+
+        // `(condition)`: a compile-time `bool`
+        if (item.subject.empty()) {
+            const auto value{TRY(eval_comptime(item.bound))};
+            const auto known{comptime_value(value)};
+            const auto holds{known ? known_as<bool>(comp_.constants(), *known) : stdx::none};
+            if (!holds) {
+                return comp_.report(u_,
+                                    at,
+                                    sema::error::TYPE_MISMATCH,
+                                    "A `where` condition must be a `bool` known at compile time");
+            }
+            if (!*holds) {
+                return stdx::option<where_failure>{
+                    where_failure{.index = i, .item = "its `where` condition", .at = at}};
+            }
+            continue;
+        }
+
+        // `Type: Interface`
+        auto& subject{*TRY(eval_type(item.subject, at))};
+        auto& iface{*TRY(eval_type(item.bound, at))};
+        if (iface.get_kind() != sema::type_kind::INTERFACE) {
+            return comp_.report(u_,
+                                at,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("`{}` is not an interface; a `where` clause can only "
+                                            "require interfaces",
+                                            ctx.type_display_name(iface)));
+        }
+        if (TRY(comp_.implements(subject, iface))) { continue; }
+
+        // Of everything the bound requires, what the subject has and what it lacks
+        std::vector<gsl::not_null<sema::type*>> required{&iface};
+        for (usize next{0}; next < required.size(); ++next) {
+            const auto n{comp_.nominal_of(*required[next])};
+            if (!n) { continue; }
+            for (const auto& more : comp_.interface_requirements(*n)) {
+                if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
+                    required.emplace_back(more.type);
+                }
+            }
+        }
+        stdx::option<sema::type&> has;
+        stdx::option<sema::type&> lacks;
+        for (const auto candidate : required) {
+            const bool implemented{TRY(comp_.implements(subject, *candidate))};
+            if (implemented && !has) { has = *candidate; }
+            if (!implemented && candidate.get() != &iface && !lacks) { lacks = *candidate; }
+        }
+
+        where_failure failure{
+            .index = i,
+            .item  = fmt::format(
+                "'{}: {}'", ctx.type_display_name(subject), ctx.type_display_name(iface)),
+            .at = at,
+        };
+        if (has && lacks) {
+            failure.close = fmt::format("'{}' implements '{}', but not '{}'",
+                                        ctx.type_display_name(subject),
+                                        ctx.type_display_name(*has),
+                                        ctx.type_display_name(*lacks));
+        }
+        return stdx::option<where_failure>{std::move(failure)};
+    }
+    return stdx::option<where_failure>{};
+}
+
+} // namespace ghoti::sema::analysis

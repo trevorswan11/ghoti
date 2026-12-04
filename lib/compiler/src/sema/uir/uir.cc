@@ -103,6 +103,7 @@ constexpr std::array ARM_ITEMS{field{REFS, "patterns"},
 constexpr std::array PAT_INIT_ITEMS{field{STR, "name"}, field{REF, "pattern"}};
 constexpr std::array IMPL_BOUND_ITEMS{field{U32, "param"}, field{REFS, "interfaces"}};
 constexpr std::array REQUIREMENT_ITEMS{field{BODY, "interface"}};
+constexpr std::array WHERE_ITEMS{field{BODY, "subject"}, field{BODY, "bound"}};
 
 constexpr std::array INT_LIT{
     field{WORDS, "limbs"}, field{U32, "width"}, field{U32, "flags", {}, INT_FLAGS}};
@@ -224,7 +225,8 @@ constexpr std::array FUNC{field{BODY, "params"},
                           field{U32, "conv", {}, {}, describe_conv},
                           field{U32, "flags", {}, FN_FLAGS},
                           field{BODY, "attrs"},
-                          field{LIST, "impl_bounds", IMPL_BOUND_ITEMS}};
+                          field{LIST, "impl_bounds", IMPL_BOUND_ITEMS},
+                          field{LIST, "where", WHERE_ITEMS}};
 constexpr std::array RECEIVER_ITEMS{field{U32, "capture"}, field{STR, "method"}};
 constexpr std::array CLOSURE{field{REF, "func"},
                              field{LIST, "captures", CAPTURE_ITEMS},
@@ -235,7 +237,8 @@ constexpr std::array ATTRIBUTE{field{U32, "kind", {}, {}, describe_attribute},
 constexpr std::array IMPL_DECL{field{BODY, "params"},
                                field{BODY, "interface"},
                                field{BODY, "target"},
-                               field{LIST, "decls", DECL_ITEMS}};
+                               field{LIST, "decls", DECL_ITEMS},
+                               field{LIST, "where", WHERE_ITEMS}};
 
 // How an INDEX field stores none
 constexpr u32 ABSENT_INDEX{~u32{0}};

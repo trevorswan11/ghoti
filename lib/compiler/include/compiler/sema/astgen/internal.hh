@@ -472,6 +472,14 @@ class generator {
     [[nodiscard]] auto optional_type(stdx::option<ast::explicit_type_id> id) -> stdx::option<ref>;
     [[nodiscard]] auto type_inner(ast::explicit_type_id id) -> ref;
     [[nodiscard]] auto type_body(ast::explicit_type_id id) -> std::vector<inst_id>;
+    // A `where` clause as (subject, bound) bodies: one per interface a subject must implement,
+    // and an empty subject with a `bool` body for a `(condition)`
+    [[nodiscard]] auto where_bodies(const std::vector<ast::where_item>& items)
+        -> std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>>;
+    static auto
+    write_where(record_writer&                                                            record,
+                const std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>>& bodies)
+        -> void;
     [[nodiscard]] auto fn_type(ast::explicit_type_id id, const ast::explicit_function_type& fn)
         -> ref;
     // Pushes an aggregate's namespace scope and reserves its instruction

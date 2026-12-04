@@ -309,6 +309,13 @@ auto compilation::impls_of(sema::type& target)
             .interface = TRY(impl_interface(*entry)),
             .prefix    = impl_symbol_prefix(*entry, target),
         })};
+
+        // An instance the impl's `where` clause doesn't hold for isn't given the impl
+        if (const auto wheres{impl_where(*entry->owner->uir, entry->inst)}; !wheres.empty()) {
+            analyzer a{*this, *entry->owner};
+            enter_impl(applied, a);
+            if (TRY(a.failed_where_item(wheres))) { continue; }
+        }
         impl_instances_.insert_or_assign(key, applied);
         found.emplace_back(&applied);
     }

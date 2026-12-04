@@ -105,6 +105,17 @@ struct impl_instance {
     stdx::option<std::string> vtable{};
 };
 
+// One item of a `where` clause as AstGen lowers it: an interface type `bound` that the type
+// `subject` must implement, or a `bool` condition `bound` with an empty `subject`
+struct where_check {
+    gsl::span<const inst_id> subject;
+    gsl::span<const inst_id> bound;
+};
+// A function's `where` clause
+[[nodiscard]] auto func_where(const module_t& m, inst_id func) -> std::vector<where_check>;
+// An impl's `where` clause
+[[nodiscard]] auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check>;
+
 // `builtin`'s comparison interfaces, from the weakest promise to the strongest
 enum class comparison : u8 {
     PARTIAL_EQUATABLE,
