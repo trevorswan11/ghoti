@@ -383,7 +383,9 @@ auto analyzer::init_union(inst_id inst, sema::type& type, const source& src) -> 
             u_, src, sema::error::TYPE_MISMATCH, "A union initializer must set exactly one field");
     }
 
-    const auto index{TRY(field_index(type, entries.front().name, src))};
+    // Looked up at the initializer, since `src` may be the declaration it's stored into, which the
+    // index would then record as the field
+    const auto index{TRY(field_index(type, entries.front().name, src_of(inst)))};
     const auto given{TRY(resolve_value(entries.front().value, src))};
     return union_of(type, index, given, src);
 }

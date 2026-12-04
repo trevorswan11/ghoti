@@ -7,6 +7,8 @@
 #include <stdx/memory.hh>
 
 #include "compiler/module/overlay_loader.hh"
+#include "compiler/sema/type.hh"
+#include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/test.hh"
@@ -285,6 +287,39 @@ pub const g = fn(r: R): i32 {
     const auto item_def{UNWRAP(lsp::definition_location_at(*module, {12, 31}))};
     CHECK(item_def.span.start.line == 12);
     CHECK(item_def.span.start.column == 15);
+}
+
+TEST_CASE(
+    "a variable initialized from an anonymous union initializer is not indexed as the field") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_union_init_index.gh"};
+    CHECK(loader.add(path,
+                     "const U = union(enum) { int: i32, flt: f64 };\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let u: U = .{ .int = 3 };\n"
+                     "    let g = u;\n"
+                     "    return 0;\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    // `u` is its own declaration, and its use names it rather than the field `int`
+    const auto declaration{UNWRAP(lsp::definition_location_at(*module, {2, 8}))};
+    CHECK(declaration.span.start.line == 2);
+    CHECK(declaration.span.start.column == 8);
+    CHECK(UNWRAP(lsp::definition_location_at(*module, {3, 12})) == declaration);
+    const auto declared{module->get_sema_type_opt(UNWRAP(lsp::identifier_at(*module, {2, 8})))};
+    REQUIRE(declared);
+    CHECK(declared->get_kind() == sema::type_kind::UNION);
+
+    // So the field's references, which a rename edits, never reach the variable
+    const auto field{UNWRAP(lsp::definition_location_at(*module, {0, 24}))};
+    CHECK(field.span.start.line == 0);
+    for (const auto& ref : lsp::find_references(session->get_manager(), field)) {
+        CHECK(ref.span.start.line != 2);
+        CHECK(ref.span.start.line != 3);
+    }
 }
 
 } // namespace ghoti::tests
