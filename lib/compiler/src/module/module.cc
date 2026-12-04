@@ -183,6 +183,13 @@ auto module_manager::find_loaded_library_module(std::string_view name) -> stdx::
     return *loaded->second;
 }
 
+auto module_manager::find_loaded_library_module(std::string_view name) const
+    -> stdx::option<const module_t&> {
+    const auto path{module_lut_.find(name)};
+    if (path == module_lut_.end()) { return stdx::none; }
+    return find_loaded(path->second);
+}
+
 auto module_manager::add_library_module(std::string_view name, const std::filesystem::path& path)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();

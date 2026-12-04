@@ -1128,6 +1128,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A `builtin` declaration shows its std path, as `std.cmp.Comparable: type`, with "Defined in `builtin` as `builtin.Comparable`" under it, in a module that imports std
     - A generic function shows its written header and its `where` clause, which it had no hover for before a call instantiated it
     - A type declared with `@[derive(...)]` shows the list above its type
+- LSP completion after `x.` in a generic function offers the methods and constants of `x`'s bounds, from `where T: I` on its type or `x: impl I`, and of every interface those require, following imports and aliases like `std.cmp.Comparable`; `.` now triggers completion (#778)
 
 ## Language
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
