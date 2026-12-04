@@ -399,6 +399,11 @@ auto compilation::comparison_of(const sema::type& iface) -> stdx::option<compari
 }
 
 auto compilation::implements(sema::type& target, sema::type& iface) -> result<bool> {
+    // A stand-in implements exactly its bounds
+    if (const auto info{stand_in_of(target)}) {
+        return std::ranges::contains(info->bounds, gsl::not_null{&iface});
+    }
+
     // The language's own types compare as their operators do, with no impl to find
     if (const auto level{comparison_of(iface)}) {
         const auto kind{target.get_kind()};

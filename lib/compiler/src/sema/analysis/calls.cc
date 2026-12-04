@@ -317,6 +317,9 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         if (const auto through_vtable{TRY(call_dyn(inst, object, name, args, src))}) {
             return *through_vtable;
         }
+        if (const auto through_bounds{TRY(call_stand_in(object, name, args, src))}) {
+            return *through_bounds;
+        }
 
         const auto owner{receiver_type(object)};
         if (!owner) {

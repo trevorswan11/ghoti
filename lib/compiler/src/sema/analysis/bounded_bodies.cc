@@ -1,0 +1,357 @@
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+#include <stdx/utility.hh>
+
+#include "compiler/ast/id.hh"
+#include "compiler/gir/module.hh"
+#include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
+#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
+#include "compiler/sema/uir/uir.hh"
+
+namespace ghoti::sema::analysis {
+
+namespace {
+
+// Marks a stand-in's type key apart from every nominal's
+constexpr u64 STAND_IN_MARKER{0x73746e645f696e5f};
+
+// The stand-in a value's type is, or points or refers to
+[[nodiscard]] auto stand_in_behind(sema::type& t) -> stdx::option<sema::type&> {
+    if (t.get_kind() == sema::type_kind::STAND_IN) { return t; }
+    const auto pointee{sema::pointee_of(t)};
+    if (pointee && pointee->get_kind() == sema::type_kind::STAND_IN) { return *pointee; }
+    return stdx::none;
+}
+
+// How a binary operator reads in a message
+[[nodiscard]] auto spelled(tag t) -> std::string_view {
+    switch (t) {
+    case tag::cmp_eq: return "==";
+    case tag::cmp_ne: return "!=";
+    case tag::cmp_lt: return "<";
+    case tag::cmp_le: return "<=";
+    case tag::cmp_gt: return ">";
+    case tag::cmp_ge: return ">=";
+    default:          return "this operator";
+    }
+}
+
+} // namespace
+
+auto compilation::make_stand_in(const unit& owner, std::string_view name, std::string_view generic)
+    -> sema::type& {
+    const sema::types::key_t key{sema::type_kind::STAND_IN,
+                                 sema::types::mut::CONSTANT,
+                                 STAND_IN_MARKER,
+                                 ctx_.declared_types++};
+    auto&                    type{*ctx_.pool[key]};
+    const auto               id{static_cast<u32>(stand_ins_.size())};
+    type.resolve<sema::types::stand_in>(lasting_name(name), id);
+    stand_ins_.emplace_back<stand_in_info>({.owner = &owner, .generic = lasting_name(generic)});
+    return type;
+}
+
+auto compilation::stand_in_of(const sema::type& t) -> stdx::option<stand_in_info&> {
+    const auto s{t.get_data().as_opt<sema::types::stand_in>()};
+    if (!s || s->id >= stand_ins_.size()) { return stdx::none; }
+    return stand_ins_[s->id];
+}
+
+auto compilation::bound_stand_in(stand_in_info& info, sema::type& iface) -> void {
+    std::vector<gsl::not_null<sema::type*>> pending{&iface};
+    while (!pending.empty()) {
+        const auto next{pending.back()};
+        pending.pop_back();
+        if (std::ranges::contains(info.bounds, next)) { continue; }
+        info.bounds.emplace_back(next);
+        if (const auto n{nominal_of(*next)}) {
+            for (const auto& required : interface_requirements(*n)) {
+                pending.emplace_back(required.type);
+            }
+        }
+    }
+}
+
+auto compilation::note_bounded_generic(generic_fn& g) -> void {
+    if (bounded_seen_.insert(&g).second) { bounded_pending_.emplace_back(&g); }
+}
+
+auto compilation::check_bounded_generics() -> void {
+    while (!bounded_pending_.empty() && !cancelled()) {
+        const auto g{bounded_pending_.back()};
+        bounded_pending_.pop_back();
+        check_bounded_body(*g);
+    }
+}
+
+auto compilation::check_bounded_body(generic_fn& g) -> void {
+    // Only a plain generic is checked here; impls, type members and closures come later
+    if (g.env || g.impl || g.scope || g.enclosing || g.self_type) { return; }
+    if (func_where(*g.owner->uir, g.func).empty()) { return; }
+
+    const usize warnings_before{warnings_.size()};
+    const auto  before{speculate()};
+    ++checking_bounds_;
+    {
+        analyzer checker{*this, *g.owner};
+        DISCARD(checker.check_bounded_body(g));
+    }
+    --checking_bounds_;
+
+    // Only a use the bounds don't allow is the check's to report; a call reports the rest
+    auto produced{diagnostics_.split_off(before.diagnostics)};
+    abandon(before);
+    DISCARD(warnings_.split_off(warnings_before));
+    for (auto& d : produced) {
+        if (d.get_error() == sema::error::BODY_EXCEEDS_BOUNDS) {
+            diagnostics_.emplace_back(std::move(d));
+        }
+    }
+}
+
+auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
+    const auto&   m{*g.owner->uir};
+    const auto&   at_fn{m.src_of(g.func)};
+    record_reader rec{m, m.data_of(g.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+
+    // Each `comptime T: type` gets a stand-in; any other comptime or `auto` parameter waits
+    analyzer sig{comp_, *g.owner};
+    sig.enter(member_context{.captures = g.captures});
+    std::vector<call_arg>                   args;
+    std::vector<gsl::not_null<sema::type*>> stand_ins;
+    for (const auto param : params) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        const auto    name{p.str_field()};
+        const auto    type_body{p.body_field()};
+        p.skip_body();
+        const auto param_flags{p.u32_field()};
+        if ((param_flags & (flags::PARAM_PACK | flags::PARAM_SELF)) != 0) { return {}; }
+
+        if ((param_flags & flags::PARAM_COMPTIME) != 0) {
+            if (written_type(m, type_body) != well_known::type_type) { return {}; }
+            auto& stand_in{comp_.make_stand_in(*g.owner, name, g.name)};
+            sig.bind(param, operand{stand_in.get_ip_index()});
+            args.emplace_back(call_arg{.value = operand{stand_in.get_ip_index()}});
+            stand_ins.emplace_back(&stand_in);
+            continue;
+        }
+
+        if (type_body.empty() || written_type(m, type_body) == well_known::auto_type ||
+            is_auto_pattern(m, type_body)) {
+            return {};
+        }
+        args.emplace_back(call_arg{.value = void_value()});
+    }
+    if (stand_ins.empty()) { return {}; }
+
+    // The bounds each stand-in takes; a subject that isn't a bare parameter waits
+    for (const auto& item : func_where(m, g.func)) {
+        if (item.subject.empty()) { continue; }
+        const auto& at{m.src_of(item.bound.back())};
+        auto&       subject{*TRY(sig.eval_type(item.subject, at))};
+        auto&       iface{*TRY(sig.eval_type(item.bound, at))};
+        const auto  info{comp_.stand_in_of(subject)};
+        if (!info || iface.get_kind() != sema::type_kind::INTERFACE) { return {}; }
+        comp_.bound_stand_in(*info, iface);
+        info->written.emplace_back(&iface);
+        if (!info->bound_at) { info->bound_at.emplace(at); }
+    }
+
+    // An unbounded type parameter stays duck-typed, so its generic isn't checked yet
+    const bool all_bounded{std::ranges::all_of(stand_ins, [&](const auto stand_in) {
+        return !comp_.stand_in_of(*stand_in)->bounds.empty();
+    })};
+    if (!all_bounded) { return {}; }
+
+    placeholder_args_ = true;
+    auto binding{TRY(bind_generic(g, args, at_fn))};
+    placeholder_args_ = false;
+    auto& fn{*TRY(comp_.instance_for(g, std::move(binding)))};
+    fn.queued   = true;
+    fn.analyzed = true;
+
+    // The body is emitted into a function nothing keeps
+    gir::module_t scratch{*g.owner->source, comp_.arena(), comp_.constants()};
+    auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
+    analyzer      body{comp_, *g.owner, fn, gir_fn};
+    return body.analyze_function();
+}
+
+auto analyzer::exceeds_bounds(const sema::type& stand_in, std::string message, const source& src)
+    -> stdx::err<stop> {
+    const auto info{comp_.stand_in_of(stand_in)};
+    if (!info || !info->bound_at) {
+        return comp_.report(u_, src, sema::error::BODY_EXCEEDS_BOUNDS, std::move(message));
+    }
+
+    std::vector<std::string> names;
+    for (const auto bound : info->written) {
+        names.emplace_back(fmt::format("'{}'", comp_.ctx().type_display_name(*bound)));
+    }
+    const auto note{fmt::format("'{}' is bounded here by {}",
+                                comp_.ctx().type_display_name(stand_in),
+                                fmt::join(names, ", "))};
+    return comp_.report(u_,
+                        src,
+                        sema::error::BODY_EXCEEDS_BOUNDS,
+                        std::move(message),
+                        comp_.located_note(*info->owner, *info->bound_at, note));
+}
+
+auto analyzer::opaque_value(sema::type& type) -> operand {
+    if (type.get_kind() == sema::type_kind::VOID_) { return void_value(); }
+    const gir::value slot{builder_.emit_alloca(type), type};
+    return operand{gir::value{builder_.emit_load(slot, type), type}};
+}
+
+auto analyzer::call_stand_in(const operand&       object,
+                             std::string_view     name,
+                             gsl::span<const ref> args,
+                             const source&        src) -> result<stdx::option<operand>> {
+    const auto behind{stand_in_behind(type_of(object))};
+    if (!behind) { return stdx::option<operand>{}; }
+    auto&      stand_in{*behind};
+    const auto info{comp_.stand_in_of(stand_in)};
+    if (!info) { return stdx::option<operand>{}; }
+
+    // The method comes from one of the bounds, which its requirements are among
+    stdx::option<nominal&> iface;
+    stdx::option<inst_id>  func;
+    stdx::option<inst_id>  closure;
+    for (const auto bound : info->bounds) {
+        const auto n{comp_.nominal_of(*bound)};
+        if (!n) { continue; }
+        const auto methods{comp_.interface_methods(*n)};
+        const auto chosen{comp_.defaulted_method(*n, name, args.size())};
+        const auto found{std::ranges::find(methods, chosen, &interface_method::name)};
+        if (found == methods.end()) { continue; }
+        iface.emplace(*n);
+        func.emplace(found->func);
+        closure = found->closure;
+        break;
+    }
+    if (!iface) {
+        return exceeds_bounds(stand_in,
+                              fmt::format("'{}' calls `{}` on '{}', which its bounds don't provide",
+                                          info->generic,
+                                          name,
+                                          comp_.ctx().type_display_name(stand_in)),
+                              src);
+    }
+
+    // A method reading an associated item waits until the check knows those
+    if (closure) { return stdx::err{stop::POISON}; }
+
+    const auto&   owner{*iface->owner};
+    const auto&   m{*owner.uir};
+    record_reader rec{m, m.data_of(*func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    const auto    ret{rec.body_field()};
+    if (params.size() != args.size() + 1) { return stdx::err{stop::POISON}; }
+
+    // The interface's own signature, read with `@This()` as the stand-in
+    analyzer sig{comp_, owner};
+    sig.enter(member_context{.self_type = stand_in});
+    {
+        record_reader self{m, m.data_of(params.front()).pl.extra};
+        self.skip_str().skip_body().skip_body();
+        const auto bits{self.u32_field()};
+        const auto how{static_cast<ast::type_modifier::modifier>(self.u32_field())};
+        if ((bits & flags::PARAM_SELF) == 0) { return stdx::err{stop::POISON}; }
+        const auto self_type{comp_.self_param_type({.self_type = stand_in}, how)};
+        if (!self_type) { return stdx::err{stop::POISON}; }
+        sig.bind(params.front(), operand{gir::value{gir::local_id{}, *self_type}});
+    }
+
+    // Each argument is analyzed, so what it uses is checked too
+    for (usize i{0}; i < args.size(); ++i) {
+        record_reader p{m, m.data_of(params[i + 1]).pl.extra};
+        p.skip_str();
+        auto& param_type{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
+        sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
+        const auto arg{TRY(resolve_value(args[i], src))};
+        DISCARD(TRY(coerce_to(
+            arg, param_type, src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1})));
+    }
+
+    auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(*func)))};
+    TRY(require_runtime(src));
+    return stdx::option<operand>{opaque_value(ret_type)};
+}
+
+auto analyzer::stand_in_field(sema::type& object, std::string_view name, const source& src)
+    -> result<void> {
+    const auto behind{stand_in_behind(object)};
+    if (!behind) { return {}; }
+    const auto info{comp_.stand_in_of(*behind)};
+    if (!info) { return {}; }
+    return exceeds_bounds(*behind,
+                          fmt::format("'{}' reads `{}` of '{}', but a bounded type's bounds give "
+                                      "it no fields",
+                                      info->generic,
+                                      name,
+                                      comp_.ctx().type_display_name(*behind)),
+                          src);
+}
+
+auto analyzer::stand_in_binary(tag t, const operand& lhs, const operand& rhs, const source& src)
+    -> result<stdx::option<operand>> {
+    auto&      lhs_type{type_of(lhs)};
+    auto&      rhs_type{type_of(rhs)};
+    const auto side{
+        lhs_type.get_kind() == sema::type_kind::STAND_IN   ? stdx::option<sema::type&>{lhs_type}
+        : rhs_type.get_kind() == sema::type_kind::STAND_IN ? stdx::option<sema::type&>{rhs_type}
+                                                           : stdx::none};
+    if (!side) { return stdx::option<operand>{}; }
+    const auto info{comp_.stand_in_of(*side)};
+    if (!info) { return stdx::option<operand>{}; }
+
+    // Comparisons are backed by the comparison interfaces; nothing backs any other operator
+    const bool equality{t == tag::cmp_eq || t == tag::cmp_ne};
+    const bool ordering{t == tag::cmp_lt || t == tag::cmp_le || t == tag::cmp_gt ||
+                        t == tag::cmp_ge};
+    if (equality || ordering) {
+        const auto needed{equality ? "PartialEquatable" : "PartialComparable"};
+        auto&      iface{*TRY(comp_.prelude_type(needed, u_, src))};
+        if (std::ranges::contains(info->bounds, gsl::not_null{&iface})) {
+            TRY(require_runtime(src));
+            return stdx::option<operand>{opaque_value(builtin(sema::type_kind::BOOL))};
+        }
+        return exceeds_bounds(*side,
+                              fmt::format("'{}' uses `{}` on '{}', which its bounds don't "
+                                          "provide; `{}` needs '{}'",
+                                          info->generic,
+                                          spelled(t),
+                                          comp_.ctx().type_display_name(*side),
+                                          spelled(t),
+                                          needed),
+                              src);
+    }
+
+    return exceeds_bounds(*side,
+                          fmt::format("'{}' uses an operator on '{}' that no interface provides",
+                                      info->generic,
+                                      comp_.ctx().type_display_name(*side)),
+                          src);
+}
+
+} // namespace ghoti::sema::analysis

@@ -73,6 +73,8 @@ enum class type_kind : u8 {
     BLOCK,
     MATCH_ARM,
     MODULE,
+    // A where-bounded type parameter while its generic's body is checked against the bounds
+    STAND_IN,
 
     AUTO,
     OPAQUE,
@@ -506,6 +508,13 @@ struct meta_type {
     type& instance;
 };
 
+// What a bounded-body check knows of a stand-in: its parameter's name; its bounds live with
+// the compilation
+struct stand_in {
+    std::string_view name;
+    u32              id;
+};
+
 struct deferred_call {
     const ast::call_expr& call;
     mod::module_t&        enclosing; // owns `call`'s nodes
@@ -644,6 +653,7 @@ class type {
                                  types::closure_t,
                                  types::builtin_function,
                                  types::meta_type,
+                                 types::stand_in,
                                  types::deferred_call,
                                  types::deferred_array>;
 

@@ -108,6 +108,19 @@ struct impl_instance {
     stdx::option<std::string> vtable{};
 };
 
+// What a bounded-body check knows of a stand-in for a where-bounded type parameter
+struct stand_in_info {
+    gsl::not_null<const unit*> owner;
+    // The generic being checked, as messages name it
+    std::string_view generic;
+    // Its bounds, their requirements included
+    std::vector<gsl::not_null<sema::type*>> bounds{};
+    // The bounds the `where` clause wrote, as notes name them
+    std::vector<gsl::not_null<sema::type*>> written{};
+    // The first `where` item bounding it, which notes point at
+    stdx::option<source> bound_at{};
+};
+
 // One item of a `where` clause as AstGen lowers it
 struct where_check {
     gsl::span<const inst_id> subject; // a `bool` condition `bound` with an empty `subject`

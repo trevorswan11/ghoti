@@ -1233,6 +1233,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A clause on a function type, an `extern` function or a required interface method is an error, and one naming nothing generic is checked once, where the function is
     - `where` is a keyword
 - std bounds its generic functions with `where`: `std.mem.eql`, `std.mem.order`, `std.sort.asc`, `std.sort.desc` and `std.math.order` report a type that can't be compared at the call (#775)
+- A generic's body is checked against its `where` bounds: calling a method, reading a field or using an operator on a bounded type that its bounds don't provide is `BODY_EXCEEDS_BOUNDS`, reported in the body with a note at the bound, even when nothing calls the generic (#804)
+    - Only a type a `where` item names is restricted; an unbounded `comptime T: type` stays duck-typed
+    - The bounds' requirements count, so `where T: Comparable` allows `eq`, and `==` and `<` need `PartialEquatable` and `PartialComparable`
 - `@[derive(I, ...)]` on a struct, union or enum declaration implements each interface through its default methods, as `@[derive(std.cmp.Comparable)] const Point = struct { ... };` (#776)
     - On a type constructor's declaration it applies to every instance whose fields allow it, so `Pair(i32, f32)` from `@[derive(std.cmp.Equatable)]` is `PartialEquatable` but not `Equatable`
     - The interfaces a derived one requires come along, unless the type implements them by hand
