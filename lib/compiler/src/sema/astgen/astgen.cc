@@ -143,6 +143,7 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
         const auto index{add_value_decl(decl, id, stdx::none)};
         out_.root_namespace_mut().decls.emplace_back(index);
         pending.emplace_back<pending_decl>({index, id});
+        declare_derives(id, decl, index, pending);
         declare_member(name_of(decl.name),
                        location_of(decl.name),
                        {
@@ -222,7 +223,13 @@ auto generator::lower_pending(const pending_decl& item) -> void {
         lower_decl_bodies(item.decl, ast_.get_as<ast::decl_stmt>(item.node));
         break;
     case decl_kind::TEST:     lower_test(item.decl, ast_.get_as<ast::test_stmt>(item.node)); break;
-    case decl_kind::IMPL:     lower_impl(item.decl, ast_.get_as<ast::impl_stmt>(item.node)); break;
+    case decl_kind::IMPL:
+        if (item.derives) {
+            lower_derived_impl(item.decl, item.node, *item.derives, *item.derived_type);
+        } else {
+            lower_impl(item.decl, ast_.get_as<ast::impl_stmt>(item.node));
+        }
+        break;
     case decl_kind::COMPTIME: {
         functions_.emplace_back();
         std::vector<inst_id> instructions;
@@ -439,6 +446,115 @@ auto generator::lower_test(decl_id id, const ast::test_stmt& test) -> void {
     out_.decl_at_mut(id).value_body = out_.add_body(instructions);
 }
 
+namespace {
+
+// A function of `comptime` parameters returning `type`
+[[nodiscard]] auto type_constructor(const ast::AST& ast, const ast::decl_stmt& decl)
+    -> stdx::option<const ast::function_expr&> {
+    if (!decl.value) { return stdx::none; }
+    const auto fn{ast.get_as_opt<ast::function_expr>(*decl.value)};
+    if (!fn || !fn->body || fn->self ||
+        fn->explicit_return_type.get_token_type() != syntax::token_type_t::TYPE_TYPE) {
+        return stdx::none;
+    }
+    const bool all_comptime{std::ranges::all_of(
+        fn->parameters, [](const auto& param) { return param.is_comptime_written; })};
+    return all_comptime ? stdx::option<const ast::function_expr&>{*fn} : stdx::none;
+}
+
+} // namespace
+
+auto generator::declare_derives(ast::node_id               id,
+                                const ast::decl_stmt&      decl,
+                                decl_id                    declared,
+                                std::vector<pending_decl>& pending) -> void {
+    if (!decl.attributes) { return; }
+    for (const auto& item : decl.attributes->items) {
+        if (item.kind != ast::attribute_kind::DERIVE) { continue; }
+
+        // A struct, union or enum, or a type constructor whose instances take the impls
+        const bool names_type{
+            decl.value &&
+            ast::node_id{*decl.value}.any<ast::struct_expr, ast::union_expr, ast::enum_expr>()};
+        if (!names_type && !type_constructor(ast_, decl)) {
+            report(location_of(item.name),
+                   sema::error::ILLEGAL_ATTRIBUTE,
+                   "Attribute 'derive' applies to a struct, union or enum declaration, or to a "
+                   "type constructor: a function of `comptime` parameters returning `type`");
+            continue;
+        }
+
+        for (const auto arg : item.args) {
+            const auto index{out_.add_decl({.kind = decl_kind::IMPL, .node = id})};
+            out_.root_namespace_mut().decls.emplace_back(index);
+            pending.emplace_back<pending_decl>(
+                {.decl = index, .node = id, .derives = arg, .derived_type = declared});
+        }
+    }
+}
+
+auto generator::lower_derived_impl(decl_id          id,
+                                   ast::node_id     decl_node,
+                                   ast::expr_handle iface,
+                                   decl_id          type_decl) -> void {
+    functions_.emplace_back();
+    const auto  pop_state{gsl::finally([this] { functions_.pop_back(); })};
+    const auto& decl{ast_.get_as<ast::decl_stmt>(decl_node)};
+    const auto  ctor{type_constructor(ast_, decl)};
+
+    std::vector<inst_id> instructions;
+    const body_guard     guard{*this, instructions};
+    const auto           inst{reserve(iface)};
+    {
+        const scope_guard scoped{*this, scope_kind::NAMESPACE};
+        scoped.get().is_aggregate = true;
+        scoped.get().is_boundary  = true;
+        scoped.get().is_impl      = true;
+
+        // A constructor's parameters are the impl's, which its instances bind
+        std::vector<inst_id> params;
+        std::vector<ref>     args;
+        {
+            const body_guard params_guard{*this, params};
+            if (ctor) {
+                for (const auto& param : ctor->parameters) {
+                    args.emplace_back(lower_param(param, 0));
+                }
+            }
+        }
+
+        std::vector<inst_id> interface;
+        {
+            const body_guard iface_guard{*this, interface};
+            yields(expr(iface), iface);
+        }
+
+        std::vector<inst_id> target;
+        {
+            const body_guard target_guard{*this, target};
+            const auto       named{
+                add_un(tag::decl_val, stdx::none, std::to_underlying(type_decl), decl.name)};
+            const auto made{ctor ? add_pl(tag::call,
+                                          writer()
+                                              .ref_field(named)
+                                              .ref_field(stdx::none)
+                                              .refs_field(args)
+                                              .words_field({}),
+                                          decl.name)
+                                 : named};
+            yields(made, decl.name);
+        }
+
+        auto record{writer()};
+        record.body_field(params).body_field(interface).body_field(target).count(0);
+        write_where(record, {});
+        record.u32_field(flags::IMPL_DERIVED);
+        fill_pl(inst, tag::impl_decl, record);
+    }
+    yields(inst_ref(inst), iface);
+    out_.decl_at_mut(id).value_body = out_.add_body(instructions);
+}
+
 auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
     functions_.emplace_back();
     const auto pop_state{gsl::finally([this] { functions_.pop_back(); })};
@@ -474,6 +590,7 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         record.body_field(params).body_field(iface).body_field(target).count(decls.size());
         for (const auto d : decls) { record.decl_field(d); }
         write_where(record, where);
+        record.u32_field(0);
         fill_pl(inst, tag::impl_decl, record);
     }
     yields(inst_ref(inst), node);
@@ -632,6 +749,8 @@ auto generator::lower_attributes(const stdx::option<ast::attribute_list>& attrib
     const body_guard guard{*this, into};
     for (const auto& item : attributes->items) {
         if (routed && ast::routes_to_fn_literal(item.kind) != *routed) { continue; }
+        // A derive is expanded into impls where its declaration is declared
+        if (item.kind == ast::attribute_kind::DERIVE) { continue; }
         std::vector<ref> args;
         args.reserve(item.args.size());
         const auto reads_before{param_reads_};

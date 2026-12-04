@@ -1219,6 +1219,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A clause on a function type, an `extern` function or a required interface method is an error, and one naming nothing generic is checked once, where the function is
     - `where` is a keyword
 - std bounds its generic functions with `where`: `std.mem.eql`, `std.mem.order`, `std.sort.asc`, `std.sort.desc` and `std.math.order` report a type that can't be compared at the call (#775)
+- `@[derive(I, ...)]` on a struct, union or enum declaration implements each interface through its default methods, as `@[derive(std.cmp.Comparable)] const Point = struct { ... };` (#776)
+    - On a type constructor's declaration it applies to every instance whose fields allow it, so `Pair(i32, f32)` from `@[derive(std.cmp.Equatable)]` is `PartialEquatable` but not `Equatable`
+    - The interfaces a derived one requires come along, unless the type implements them by hand
+    - A field that can't take the interface is an error at the derive, as `` `Sample` can't derive `Comparable`: field `value` is a 'f64', which doesn't implement it ``, and so is an interface with a member that has no default
+    - A hand-written impl of an interface the derive lists wins, with an error asking to drop it from the derive
+    - A derived impl's methods never take a module's bare name, so a type's derived `eq` and a module-level `eq` don't clash
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)

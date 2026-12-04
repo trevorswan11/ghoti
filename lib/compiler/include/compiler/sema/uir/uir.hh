@@ -305,6 +305,10 @@ enum : u32 {
 
     // attribute
     ATTR_READS_PARAMS = 1U << 0, // its arguments read the function's parameters
+
+    // impl_decl
+    IMPL_DERIVED = 1U
+        << 0, // written by `@[derive(...)]`, so its interface's defaults are all of it
 };
 
 } // namespace flags

@@ -186,6 +186,10 @@ class generator {
     struct pending_decl {
         decl_id      decl;
         ast::node_id node;
+        // An impl a `@[derive(...)]` on the declaration `node` writes, of this interface
+        stdx::option<ast::expr_handle> derives{};
+        // The declaration a derived impl's target is
+        stdx::option<decl_id> derived_type{};
     };
 
     // A name a match arm's patterns bind, in the order the arm first binds it
@@ -472,6 +476,16 @@ class generator {
     [[nodiscard]] auto optional_type(stdx::option<ast::explicit_type_id> id) -> stdx::option<ref>;
     [[nodiscard]] auto type_inner(ast::explicit_type_id id) -> ref;
     [[nodiscard]] auto type_body(ast::explicit_type_id id) -> std::vector<inst_id>;
+    // The impls a module-level declaration's `@[derive(...)]` writes, queued after it
+    auto declare_derives(ast::node_id               id,
+                         const ast::decl_stmt&      decl,
+                         decl_id                    declared,
+                         std::vector<pending_decl>& pending) -> void;
+    // `impl Interface for T {}`, or `impl(P...) Interface for T(P...)` for a type constructor
+    auto               lower_derived_impl(decl_id          id,
+                                          ast::node_id     decl_node,
+                                          ast::expr_handle iface,
+                                          decl_id          type_decl) -> void;
     // A `where` clause as (subject, bound) bodies
     [[nodiscard]] auto where_bodies(const std::vector<ast::where_item>& items)
         -> std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>>;

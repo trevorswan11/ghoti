@@ -19,6 +19,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
+#include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
@@ -289,39 +290,191 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
 auto compilation::impls_of(sema::type& target)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     std::vector<gsl::not_null<impl_instance*>> found;
+    for (const auto entry : impls_) { TRY(apply_impl(*entry, target, found)); }
+
+    // A derive brings along every interface its interface requires
     for (const auto entry : impls_) {
-        const impl_key key{.entry = entry, .target = &target};
-        if (const auto known{impl_instances_.find(key)}; known != impl_instances_.end()) {
-            if (known->second) { found.emplace_back(known->second.get()); }
-            continue;
+        if (!derived_matches_.contains(impl_key{.entry = entry, .target = &target})) { continue; }
+        const auto iface{TRY(impl_interface(*entry))};
+        if (!iface) { continue; }
+        std::vector<gsl::not_null<sema::type*>> required;
+        if (const auto n{nominal_of(*iface)}) {
+            for (const auto& more : interface_requirements(*n)) {
+                required.emplace_back(more.type);
+            }
         }
-
-        // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
-        // inside `C`, which doesn't count the impl still being matched
-        impl_instances_.emplace(key, stdx::none);
-        const auto params{TRY(impl_params_for(*entry, target))};
-        if (!params) { continue; }
-
-        auto& applied{*arena_.make<impl_instance>(impl_instance{
-            .entry     = entry,
-            .target    = &target,
-            .params    = std::move(*params),
-            .interface = TRY(impl_interface(*entry)),
-            .prefix    = impl_symbol_prefix(*entry, target),
-        })};
-
-        // An instance the impl's `where` clause doesn't hold for isn't given the impl
-        if (const auto wheres{impl_where(*entry->owner->uir, entry->inst)}; !wheres.empty()) {
-            analyzer a{*this, *entry->owner};
-            enter_impl(applied, a);
-            if (TRY(a.failed_where_item(wheres))) { continue; }
+        for (usize i{0}; i < required.size(); ++i) {
+            auto& wanted{*required[i]};
+            if (const auto n{nominal_of(wanted)}) {
+                for (const auto& more : interface_requirements(*n)) {
+                    if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
+                        required.emplace_back(more.type);
+                    }
+                }
+            }
+            if (std::ranges::any_of(found,
+                                    [&](const auto other) { return other->interface == wanted; })) {
+                continue;
+            }
+            TRY(apply_impl(derived_requirement(*entry, wanted), target, found));
         }
-        impl_instances_.insert_or_assign(key, applied);
-        found.emplace_back(&applied);
     }
+
+    // A derive of an interface the type also implements by hand gives way to the hand-written impl
+    std::erase_if(found, [&](const auto applied) {
+        if (!is_derived(*applied->entry) || applied->entry->derived_as) { return false; }
+        const bool by_hand{std::ranges::any_of(found, [&](const auto other) {
+            return other != applied && !is_derived(*other->entry) &&
+                   other->interface == applied->interface;
+        })};
+        if (!by_hand) { return false; }
+        const auto& u{*applied->entry->owner};
+        const auto  shape{shape_of(*u.uir, applied->entry->inst)};
+        DISCARD(report(u,
+                       shape.interface.empty() ? u.uir->src_of(applied->entry->inst)
+                                               : u.uir->src_of(shape.interface.back()),
+                       sema::error::DUPLICATE_IMPL,
+                       fmt::format("`{}` already implements `{}` by hand; drop it from the derive",
+                                   ctx_.type_display_name(target),
+                                   ctx_.type_display_name(*applied->interface))));
+        impl_instances_.insert_or_assign(impl_key{.entry = applied->entry, .target = &target},
+                                         stdx::none);
+        return true;
+    });
 
     if (!found.empty()) { check_impls(target, found); }
     return found;
+}
+
+auto compilation::apply_impl(const impl_entry&                           entry,
+                             sema::type&                                 target,
+                             std::vector<gsl::not_null<impl_instance*>>& found) -> result<void> {
+    const impl_key key{.entry = &entry, .target = &target};
+    if (const auto known{impl_instances_.find(key)}; known != impl_instances_.end()) {
+        if (known->second) { found.emplace_back(known->second.get()); }
+        return {};
+    }
+
+    // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
+    // inside `C`, which doesn't count the impl still being matched
+    impl_instances_.emplace(key, stdx::none);
+    const auto params{TRY(impl_params_for(entry, target))};
+    if (!params) { return {}; }
+
+    // A derive written for this target brings its requirements along, whatever its fields hold
+    if (is_derived(entry) && !entry.derived_as) { derived_matches_.insert(key); }
+
+    auto& applied{*arena_.make<impl_instance>(impl_instance{
+        .entry     = &entry,
+        .target    = &target,
+        .params    = std::move(*params),
+        .interface = TRY(impl_interface(entry)),
+        .prefix    = impl_symbol_prefix(entry, target),
+    })};
+
+    // An instance the impl's `where` clause doesn't hold for isn't given the impl
+    if (const auto wheres{impl_where(*entry.owner->uir, entry.inst)}; !wheres.empty()) {
+        analyzer a{*this, *entry.owner};
+        enter_impl(applied, a);
+        if (TRY(a.failed_where_item(wheres))) { return {}; }
+    }
+
+    // Nor is an instance whose fields can't take a derived impl's defaults
+    if (is_derived(entry) && !TRY(derived_fields_hold(applied))) { return {}; }
+    impl_instances_.insert_or_assign(key, applied);
+    found.emplace_back(&applied);
+    return {};
+}
+
+auto compilation::derived_requirement(const impl_entry& entry, sema::type& required)
+    -> const impl_entry& {
+    for (const auto& known : derived_requirements_) {
+        if (known.base == &entry && known.required == &required) { return *known.entry; }
+    }
+    auto& made{*arena_.make<impl_entry>(impl_entry{
+        .owner      = entry.owner,
+        .decl       = entry.decl,
+        .inst       = entry.inst,
+        .derived_as = required,
+    })};
+    derived_requirements_.emplace_back<derived_requirement_entry>(
+        {.base = &entry, .required = &required, .entry = &made});
+    return made;
+}
+
+auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
+    auto&       target{*applied.target};
+    auto&       iface{*applied.interface};
+    const auto& u{*applied.entry->owner};
+    const auto& m{*u.uir};
+    const auto  shape{shape_of(m, applied.entry->inst)};
+    const auto& at{shape.interface.empty() ? m.src_of(applied.entry->inst)
+                                           : m.src_of(shape.interface.back())};
+
+    // A plain type's own derive is reported where it's written, an instance's leaves the impl off
+    const bool reports{shape.params.empty() && !applied.entry->derived_as};
+    const auto fail{[&](std::string why) -> result<bool> {
+        if (reports) {
+            DISCARD(report(u,
+                           at,
+                           sema::error::UNMET_BOUND,
+                           fmt::format("`{}` can't derive `{}`: {}",
+                                       ctx_.type_display_name(target),
+                                       ctx_.type_display_name(iface),
+                                       why)));
+        }
+        return false;
+    }};
+
+    // Every member must have a default, which is all a derived impl has
+    if (const auto n{nominal_of(iface)}) {
+        for (const auto& method : interface_methods(*n)) {
+            record_reader fn{*n->owner->uir, n->owner->uir->data_of(method.func).pl.extra};
+            fn.skip_body().skip_body().skip_body().skip_u32();
+            if ((fn.u32_field() & flags::BODYLESS) == 0) { continue; }
+            if (shape.params.empty() || !applied.entry->derived_as) {
+                DISCARD(report(u,
+                               at,
+                               sema::error::MISSING_IMPL_METHOD,
+                               fmt::format("`{}` can't be derived: method `{}` has no default",
+                                           ctx_.type_display_name(iface),
+                                           method.name)));
+            }
+            return false;
+        }
+        for (const auto& item : associated_items(*n->owner->uir, n->inst, true)) {
+            if (item.defaulted) { continue; }
+            DISCARD(report(u,
+                           at,
+                           sema::error::MISSING_IMPL_METHOD,
+                           fmt::format("`{}` can't be derived: associated type `{}` has no default",
+                                       ctx_.type_display_name(iface),
+                                       item.name)));
+            return false;
+        }
+    }
+
+    const auto kind{target.get_kind()};
+    if (kind == sema::type_kind::ENUM) { return true; }
+    if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION) {
+        return fail("only a struct, union or enum can be derived for");
+    }
+
+    TRY(require_fields(u, at, target));
+    const auto st{target.get_data().as_opt<sema::types::struct_t>()};
+    const auto un{target.get_data().as_opt<sema::types::union_t>()};
+    const auto fields{st ? st->fields : un->fields};
+    const auto names{st ? st->field_names : un->field_names};
+    for (usize i{0}; i < fields.size(); ++i) {
+        // A `void` variant has nothing to compare
+        if (!fields[i]) { continue; }
+        if (TRY(implements(*fields[i], iface))) { continue; }
+        return fail(fmt::format("{} `{}` is a '{}', which doesn't implement it",
+                                st ? "field" : "variant",
+                                i < names.size() ? names[i] : std::string_view{"?"},
+                                ctx_.type_display_name(*fields[i])));
+    }
+    return true;
 }
 
 auto compilation::scan_impls(sema::type& target) -> result<void> {
@@ -331,6 +484,7 @@ auto compilation::scan_impls(sema::type& target) -> result<void> {
 }
 
 auto compilation::impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>> {
+    if (entry.derived_as) { return stdx::option<sema::type&>{*entry.derived_as}; }
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<sema::type&>{}; }
@@ -352,6 +506,20 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
     // A parameterized impl's methods are named for the instance they serve
     const auto n{nominal_of(target)};
     const auto shape{shape_of(*entry.owner->uir, entry.inst)};
+
+    // A derived impl's methods never take a bare name, which a type's own function may want
+    if (is_derived(entry)) {
+        const auto iface{entry.derived_as ? nominal_of(*entry.derived_as) : stdx::none};
+        const auto iface_name{
+            iface && iface->declaring_decl
+                ? iface->owner->uir->string(iface->owner->uir->decl_at(*iface->declaring_decl).name)
+                : std::string_view{}};
+        return fmt::format("derived{}{}{}#{}",
+                           std::to_underlying(entry.inst),
+                           iface_name.empty() ? "" : ".",
+                           iface_name,
+                           n ? n->symbol_prefix : std::string{});
+    }
     if (shape.params.empty() || !n) { return {}; }
     return fmt::format("pimpl{}#{}", std::to_underlying(entry.inst), n->symbol_prefix);
 }

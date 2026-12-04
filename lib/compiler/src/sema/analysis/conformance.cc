@@ -88,6 +88,16 @@ auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check> {
     return where_items(rec);
 }
 
+auto is_derived(const impl_entry& entry) -> bool {
+    if (entry.derived_as) { return true; }
+    const auto&   m{*entry.owner->uir};
+    record_reader rec{m, m.data_of(entry.inst).pl.extra};
+    rec.skip_body().skip_body().skip_body();
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { DISCARD(rec.decl_field()); }
+    DISCARD(where_items(rec));
+    return (rec.u32_field() & flags::IMPL_DERIVED) != 0;
+}
+
 namespace {
 
 // The type bodies of `interface : A + B`, which follow the interface's methods
@@ -463,7 +473,8 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
     }};
 
     // A requirement's own requirements are reported at the impl that has them
-    if (const auto impls{impls_of(*applied.target)}) {
+    const bool derived{is_derived(*applied.entry)};
+    if (const auto impls{impls_of(*applied.target)}; impls && !derived) {
         for (const auto& required : interface_requirements(*iface)) {
             if (std::ranges::any_of(
                     *impls, [&](const auto other) { return other->interface == *required.type; })) {
@@ -495,10 +506,15 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                 DISCARD(report(u,
                                site,
                                sema::error::MISSING_IMPL_METHOD,
-                               fmt::format("`{}` does not implement `{}`: missing method `{}`",
-                                           target_name,
-                                           iface_name,
-                                           method.name)));
+                               derived ? fmt::format("`{}` can't be derived: method `{}` has no "
+                                                     "default",
+                                                     iface_name,
+                                                     method.name)
+                                       : fmt::format("`{}` does not implement `{}`: missing "
+                                                     "method `{}`",
+                                                     target_name,
+                                                     iface_name,
+                                                     method.name)));
             }
             continue;
         }
@@ -589,14 +605,17 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
     const auto consts{associated_items(im, iface->inst, false)};
     for (const auto& item : types) {
         if (item.defaulted || written(item.name)) { continue; }
-        DISCARD(
-            report(u,
-                   site,
-                   sema::error::MISSING_IMPL_METHOD,
-                   fmt::format("`{}` does not implement `{}`: associated type `{}` is not bound",
-                               target_name,
-                               iface_name,
-                               item.name)));
+        DISCARD(report(
+            u,
+            site,
+            sema::error::MISSING_IMPL_METHOD,
+            derived ? fmt::format("`{}` can't be derived: associated type `{}` has no default",
+                                  iface_name,
+                                  item.name)
+                    : fmt::format("`{}` does not implement `{}`: associated type `{}` is not bound",
+                                  target_name,
+                                  iface_name,
+                                  item.name)));
     }
 
     // A static `let mut` may hold the impl's state, but nothing else outside the interface

@@ -907,6 +907,10 @@ TEST_CASE("formatter prints an interface's requirements") {
     round_trips("const C = interface : A + B { pub const c = fn(&self): i32; };");
 }
 
+TEST_CASE("formatter prints derive attributes") {
+    round_trips("@[derive(std.cmp.Comparable, std.hash.Hashable)] const P = struct { x: i32 };");
+}
+
 TEST_CASE("formatter prints where clauses on functions and impls") {
     CHECK(format_source(
               "const f = fn(comptime T: type, x: T): T where T:A+B,(true) { return x; };") ==

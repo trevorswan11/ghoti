@@ -272,6 +272,16 @@ class compilation {
     // The interfaces `interface : A + B` requires, each reported once if it isn't an interface
     [[nodiscard]] auto interface_requirements(nominal& iface)
         -> gsl::span<const interface_requirement>;
+    // Applies `entry` to `target` if it holds there, adding the instance to `found`
+    [[nodiscard]] auto apply_impl(const impl_entry&                           entry,
+                                  sema::type&                                 target,
+                                  std::vector<gsl::not_null<impl_instance*>>& found)
+        -> result<void>;
+    // The impl of `required` that a derive of `entry`'s interface brings along
+    [[nodiscard]] auto derived_requirement(const impl_entry& entry, sema::type& required)
+        -> const impl_entry&;
+    // Whether every field of a derived impl's target implements the derived interface
+    [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(sema::type& target, sema::type& iface) -> result<bool>;
     // Which of `builtin`'s comparison interfaces `iface` is, if it is one
@@ -715,6 +725,14 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                                                    requirements_;
+    struct derived_requirement_entry {
+        gsl::not_null<const impl_entry*> base;
+        gsl::not_null<const sema::type*> required;
+        gsl::not_null<impl_entry*>       entry;
+    };
+    std::vector<derived_requirement_entry> derived_requirements_;
+    // The targets each written derive matched, whether or not their fields could take it
+    ankerl::unordered_dense::set<impl_key, impl_key_hash>          derived_matches_;
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
     std::vector<gsl::not_null<const instance*>>                    bodies_;
