@@ -1631,17 +1631,18 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     auto  mods{TRY(flag("is_mut")) ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT};
     if (TRY(flag("is_volatile"))) { mods |= sema::types::mut::VOLATILE; }
 
-    // A nonzero `alignment` is an `align(n)`, which a reference can't take
+    // An `alignment` that holds a value is an `align(n)`, which a reference can't take
     const auto alignment{[&] -> result<stdx::option<sema::alignment>> {
         const auto known{TRY(known_field(desc, "alignment", src))};
-        const auto value{known ? int_of(pool, *known) : stdx::none};
-        if (!value || value->is_zero()) { return stdx::none; }
+        const auto held{known ? option_payload(pool, *known) : stdx::none};
+        if (!held) { return stdx::none; }
+        const auto value{int_of(pool, *held)};
         if (which == builtin_t::REFERENCE) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
                                 fmt::format("'{}': a reference has no `align(n)`, so its "
-                                            "alignment must be 0",
+                                            "alignment must be empty",
                                             name));
         }
         return stdx::option<sema::alignment>{TRY(checked_alignment(value, src))};

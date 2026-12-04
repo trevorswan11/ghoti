@@ -134,7 +134,7 @@ TEST_CASE("@typeInfo describes aggregates, enums and scalars") {
         const E = enum : u8 { x = 2, y };
         const U = union(enum) { p: u8, q: bool };
         const fields = @typeInfo(S).@"struct".fields.len;
-        const second_default_is_set = @typeInfo(S).@"struct".fields[1].default_value != nullptr;
+        const second_default_is_set = @typeInfo(S).@"struct".fields[1].default_value.is_some();
         const y_value = @typeInfo(E).@"enum".fields[1].value;
         const u_tagged = @typeInfo(U).@"union".tagged;
         const bits = @typeInfo(i24).int.bits;
@@ -155,7 +155,7 @@ TEST_CASE("@typeInfo of a function reflects its declaration's attributes") {
         @[inline(.never), align(16)]
         const f = fn(x: i32): bool { return x > 0; };
         const never = @typeInfo(f).function.inline_mode == .never;
-        const aligned = @typeInfo(f).function.alignment;
+        const aligned = @typeInfo(f).function.alignment.unwrap();
         const params = @typeInfo(f).function.params.len;
     )")};
     CHECK(run.gir().contains("const never: bool = true"));
@@ -300,14 +300,14 @@ TEST_CASE("@typeInfo of a function declaration reflects its attributes") {
         const plain = fn(): i32 { return 0; };
         comptime {
             @assert(@typeInfo(fast).function.inline_mode == .always);
-            @assert(@typeInfo(fast).function.alignment == 32);
+            @assert(@typeInfo(fast).function.alignment.unwrap() == 32);
             @assert(@typeInfo(stub).function.naked);
             @assert(@typeInfo(stub).function.inline_mode == .never);
             @assert(@typeInfo(log).function.discardable);
             @assert(@typeInfo(slow).function.cold);
             @assert(@typeInfo(plain).function.inline_mode == .default);
             @assert(!@typeInfo(plain).function.discardable);
-            @assert(@typeInfo(plain).function.alignment == 0);
+            @assert(@typeInfo(plain).function.alignment.is_none());
         }
     )");
 }
@@ -318,7 +318,7 @@ TEST_CASE("@typeInfo of a bare function type reports attribute defaults") {
         comptime {
             @assert(@typeInfo(@TypeOf(fast)).function.inline_mode == .default);
             @assert(!@typeInfo(@TypeOf(fast)).function.discardable);
-            @assert(@typeInfo(@TypeOf(fast)).function.alignment == 0);
+            @assert(@typeInfo(@TypeOf(fast)).function.alignment.is_none());
         }
     )");
 }
@@ -346,7 +346,7 @@ TEST_CASE("@typeInfo of a generic function reflects its parameter-independent at
         comptime {
             @assert(@typeInfo(g).function.inline_mode == .always);
             @assert(@typeInfo(g).function.discardable);
-            @assert(@typeInfo(g).function.alignment == 16);
+            @assert(@typeInfo(g).function.alignment.unwrap() == 16);
             @assert(@typeInfo(pick).function.cold);
         }
         pub const main = fn(): i32 {
@@ -391,7 +391,7 @@ TEST_CASE("@typeInfo of a member function reflects its attributes") {
         };
         comptime {
             @assert(@typeInfo(S.f).function.inline_mode == .never);
-            @assert(@typeInfo(S.f).function.alignment == 32);
+            @assert(@typeInfo(S.f).function.alignment.unwrap() == 32);
         }
     )");
 }
@@ -407,7 +407,7 @@ TEST_CASE("@typeInfo of a type constructor's member reflects that instantiation'
             };
         };
         comptime {
-            @assert(@typeInfo(Box(u8).plain).function.alignment == 16);
+            @assert(@typeInfo(Box(u8).plain).function.alignment.unwrap() == 16);
             @assert(@typeInfo(Box(u8).get).function.inline_mode == .always);
             @assert(@typeInfo(Box(u8).get).function.discardable);
             @assert(@typeInfo(Box(i64).get).function.inline_mode == .never);
@@ -428,15 +428,15 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
         const S = struct { a: u8, @[align(16)] b: u8 };
         const Rebuilt = @Struct(@typeInfo(S).@"struct");
         comptime {
-            @assert(@typeInfo(S).@"struct".fields[0].alignment == 0);
-            @assert(@typeInfo(S).@"struct".fields[1].alignment == 16);
+            @assert(@typeInfo(S).@"struct".fields[0].alignment.is_none());
+            @assert(@typeInfo(S).@"struct".fields[1].alignment.unwrap() == 16);
             @assert(@alignOf(Rebuilt) == 16);
             @assert(@sizeOf(Rebuilt) == 32);
         }
     )");
     CHECK(helpers::raised(R"(
         const Bad = @Struct(.{
-            .fields = &.{ .{ .name = "a", .@"type" = u8, .alignment = 3 } },
+            .fields = &.{ .{ .name = "a", .@"type" = u8, .alignment = .of(3) } },
             .is_extern = false,
             .is_packed = false,
             .backing_bits = 0,

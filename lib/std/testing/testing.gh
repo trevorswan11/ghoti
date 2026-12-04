@@ -57,8 +57,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         loc: builtin.SourceLocation,
     ): void {
         std.io.eprint(prefix ++ " ")!;
-        if (loc.function.len > 0) {
-            std.io.eprint("{} ({}:{}:{}):", loc.function, loc.file, loc.line, loc.column)!;
+        if (loc.function) |function| {
+            std.io.eprint("{} ({}:{}:{}):", function, loc.file, loc.line, loc.column)!;
         } else {
             std.io.eprint("{}:{}:{}:", loc.file, loc.line, loc.column)!;
         }

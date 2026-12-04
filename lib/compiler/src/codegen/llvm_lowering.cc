@@ -551,9 +551,10 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
         return builder_.CreateLoad(slice_ty, table, "tests.slice");
     }
 
-    // Mirrors `builtin.SourceLocation { file: []u8, line: u32, column: u32, function: []u8 }`
+    // Mirrors `builtin.SourceLocation`; its `function: Option([]u8)` payload lays out like a slice
+    auto* option_ty{llvm::StructType::get(context_, {types_.get_int32_ty(), slice_ty})};
     auto* loc_struct_ty{llvm::StructType::get(
-        context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), slice_ty})};
+        context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), option_ty})};
     // Mirrors `builtin.Test { name: []u8, loc: SourceLocation, func: extern fn(): bool }`
     auto* test_struct_ty{
         llvm::StructType::get(context_, {slice_ty, loc_struct_ty, types_.get_ptr_ty()})};
@@ -581,12 +582,11 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
                                                      : fn->get_test_file()};
         auto*       line{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_line())};
         auto*       col{llvm::ConstantInt::get(types_.get_int32_ty(), fn->get_test_column())};
-        auto*       loc{llvm::ConstantStruct::get(
-            loc_struct_ty,
-            {string_slice(file, fmt::format("str.test_file.{}", i)),
-             line,
-             col,
-             string_slice(fn->get_qualified_name(), fmt::format("str.test_fn.{}", i))})};
+        auto* loc{llvm::ConstantStruct::get(loc_struct_ty,
+                                            {string_slice(file, fmt::format("str.test_file.{}", i)),
+                                             line,
+                                             col,
+                                             option_text(fn->get_qualified_name(), option_ty)})};
         descriptors.emplace_back(llvm::ConstantStruct::get(
             test_struct_ty,
             {string_slice(desc, fmt::format("str.test_name.{}", i)), loc, test_llvm_fn}));
@@ -784,9 +784,39 @@ auto llvm_lowering::with_function(llvm::Value* location, llvm::StructType* locat
     -> llvm::Value* {
     constexpr u32 FUNCTION_FIELD{3};
     if (location_ty->getNumElements() <= FUNCTION_FIELD) { return location; }
-    const auto name{lowering_fn_ ? lowering_fn_->get_qualified_name() : std::string_view{}};
-    return builder_.CreateInsertValue(
-        location, text_slice(name, location_ty->getElementType(FUNCTION_FIELD)), {FUNCTION_FIELD});
+    auto* option_ty{llvm::dyn_cast<llvm::StructType>(location_ty->getElementType(FUNCTION_FIELD))};
+    if (!option_ty) { return location; }
+    const auto name{lowering_fn_
+                        ? stdx::option<std::string_view>{lowering_fn_->get_qualified_name()}
+                        : stdx::none};
+    return builder_.CreateInsertValue(location, option_text(name, option_ty), {FUNCTION_FIELD});
+}
+
+auto llvm_lowering::option_text(stdx::option<std::string_view> text, llvm::StructType* option_ty)
+    -> llvm::Constant* {
+    // `Option`'s variants are `some`, then `none`
+    constexpr u64 SOME{0};
+    constexpr u64 NONE{1};
+    auto*         tag{llvm::ConstantInt::get(option_ty->getElementType(0), text ? SOME : NONE)};
+    if (option_ty->getNumElements() < 2) { return llvm::ConstantStruct::get(option_ty, {tag}); }
+    auto* payload_ty{option_ty->getElementType(1)};
+    if (!text) {
+        return llvm::ConstantStruct::get(option_ty,
+                                         {tag, llvm::Constant::getNullValue(payload_ty)});
+    }
+
+    auto* slice_ty{types_.translate_slice_type()};
+    auto* data{llvm::ConstantDataArray::getString(context_, *text, false)};
+    auto* chars{new llvm::GlobalVariable(
+        *llvm_module_, data->getType(), true, llvm::GlobalValue::PrivateLinkage, data, "loc.str")};
+    chars->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    auto* slice{llvm::ConstantStruct::get(
+        slice_ty, {chars, llvm::ConstantInt::get(types_.get_usize_ty(), text->size())})};
+    // A payload stored as words reads the slice back from its bytes
+    auto* payload{payload_ty == slice_ty
+                      ? static_cast<llvm::Constant*>(slice)
+                      : reinterpret_constant(slice, payload_ty, 0, llvm_module_->getDataLayout())};
+    return llvm::ConstantStruct::get(option_ty, {tag, payload});
 }
 
 auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::instruction& inst)

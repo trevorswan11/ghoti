@@ -96,7 +96,7 @@ TEST_CASE("`@typeInfo` of a generic function reflects the attributes no paramete
         comptime {
             @assert(@typeInfo(g).function.inline_mode == .always);
             @assert(@typeInfo(g).function.discardable);
-            @assert(@typeInfo(g).function.alignment == 16);
+            @assert(@typeInfo(g).function.alignment.unwrap() == 16);
             @assert(@typeInfo(pick).function.cold);
         }
         pub const main = fn(): i32 {

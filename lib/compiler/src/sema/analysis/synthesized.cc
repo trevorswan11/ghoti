@@ -438,13 +438,15 @@ auto analyzer::descriptor_fields(ip::index        desc,
         }
 
         // A default is a pointer to the value, known at compile time
-        const auto default_index{TRY(known_field(*element, "default_value", src))};
+        const auto default_option{TRY(known_field(*element, "default_value", src))};
+        const auto default_index{default_option ? option_payload(pool, *default_option)
+                                                : stdx::none};
         if (default_index) {
             const auto& default_data{pool.value_at(*default_index).data};
             if (const auto pointed{default_data.as_opt<ip::address_value>()};
                 pointed && pointed->pointee.size() == 1) {
                 field.default_value = pointed->pointee.front();
-            } else if (!default_data.is<ip::nullptr_value>()) {
+            } else {
                 return comp_.report(u_,
                                     src,
                                     sema::error::COMPTIME_EVALUATION_FAILED,
@@ -454,12 +456,13 @@ auto analyzer::descriptor_fields(ip::index        desc,
         }
 
         const auto align_index{TRY(known_field(*element, "alignment", src))};
-        const auto requested{align_index ? int_of(pool, *align_index) : stdx::none};
+        const auto held{align_index ? option_payload(pool, *align_index) : stdx::none};
+        const auto requested{held ? int_of(pool, *held) : stdx::none};
         const auto alignment{requested ? requested->to_u128().value_or(0) : u128{0}};
-        if (alignment != 0 && (alignment & (alignment - 1)) != 0) {
+        if (held && (!requested || alignment == 0 || (alignment & (alignment - 1)) != 0)) {
             return failed(fmt::format("field '{}' alignment {} is not a power of two",
                                       field.name,
-                                      requested->to_string()));
+                                      requested ? requested->to_string() : "?"));
         }
 
         const auto pub_index{TRY(known_field(*element, "is_pub", src))};
@@ -522,14 +525,14 @@ auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const sour
             u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Union': {}", what));
     }};
 
-    // `tag_type` defaults to `void`, so a descriptor without it is a `union(enum)`
+    // `tag_type` defaults to empty, so a descriptor without it is a `union(enum)`
     stdx::option<sema::type&> tag_enum;
-    const auto                tag_index{TRY(known_field(desc, "tag_type", src))};
-    if (tag_index && pool.is_type(*tag_index) &&
-        pool.type_at(*tag_index).get_kind() != sema::type_kind::VOID_) {
+    const auto                tag_option{TRY(known_field(desc, "tag_type", src))};
+    const auto tag_index{tag_option ? option_payload(pool, *tag_option) : stdx::none};
+    if (tag_index && pool.is_type(*tag_index)) {
         auto& tag{pool.type_at(*tag_index)};
         if (tag.get_kind() != sema::type_kind::ENUM) {
-            return failed(fmt::format("'tag_type' must be an enum or void, found '{}'",
+            return failed(fmt::format("'tag_type' must hold an enum, found '{}'",
                                       comp_.ctx().type_display_name(tag)));
         }
 

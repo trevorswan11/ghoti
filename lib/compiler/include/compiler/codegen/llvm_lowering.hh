@@ -235,6 +235,9 @@ class llvm_lowering {
     auto text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value*;
     // Fills a `SourceLocation`'s `function` with the function being lowered, when it has one
     auto with_function(llvm::Value* location, llvm::StructType* location_ty) -> llvm::Value*;
+    // `text` as an `Option([]u8)` of type `option_ty`, empty when there is none
+    auto option_text(stdx::option<std::string_view> text, llvm::StructType* option_ty)
+        -> llvm::Constant*;
     // A float `%`, by name where LLVM's `fmodl` would be another type's
     auto emit_frem(llvm::Value* lhs, llvm::Value* rhs) -> llvm::Value*;
     // `@sqrt`, `@sin`, ... on a runtime float

@@ -1088,7 +1088,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 ## Testing
 - `@fail(msg)` fails the test, like `@require(false, msg)`, and is `noreturn`, so no `unreachable` has to follow it (#499)
 - A postfix `?` in a `test` block fails the test when it finds a residual, like `try` in a Zig test, so a test unwraps results without spelling the failure out: `let v = parse(input)?;` (#596)
-- `builtin.SourceLocation` has a `function` field naming the function it's in, as `module.Type.name`, so the panic, assert and test handlers report where a check failed without the message spelling it (#506)
+- `builtin.SourceLocation` has a `function: Option([]u8)` field naming the function it's in, as `module.Type.name`, and empty outside one, so the panic, assert and test handlers report where a check failed without the message spelling it (#506)
     - std's handlers print `function (file:line:column): message`, and its assertion messages drop their hand-written `"os.shrink: "` prefixes
     - `@src()` fills it in too, and leaves it empty outside a function
 - A `const` that names a `@[testing]` function, as in `pub const test_allocator = suite.test_allocator;`, is an alias of it, and calls through the alias are held to the same rule (#457)
@@ -1191,7 +1191,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Under-aligned pointers and slices: `^align(1) u32`, `^align(2) mut u16` and `[]align(1) u8` only promise that alignment, and loads and stores through them use it (#430)
     - One converts implicitly to a smaller alignment, as `^u32` to `^align(1) u32`; going to a larger one needs `@alignCast`
     - The alignment is a power of two known at compile time, and `^align(n) T` and `[]align(n) T` work where a type is written as a value too, as in `@ptrCast(^align(1) u32, p)`
-    - `PointerInfo.alignment` and `SliceInfo.alignment` reflect it (0 when natural), and `@Pointer` and `@Slice` honor it
+    - `PointerInfo.alignment` and `SliceInfo.alignment` reflect it as an `Option(usize)`, empty when natural, and `@Pointer` and `@Slice` honor it
     - `@alignCast` to a larger alignment panics on a runtime address that doesn't have it, and rejects a known one at compile time
 - **Breaking:** binary operator precedence follows C's more closely (#421)
     - Shifts bind looser than `+` and `-`, so `u >> bits - 1` is `u >> (bits - 1)`; they used to share `*`'s precedence
@@ -1252,9 +1252,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.cmp.Skip` leaves a field out of the default `eq`, `partial_cmp` and `cmp`, so a derive or an empty impl ignores it and the field needn't implement the interface; a skipped union variant's payloads compare equal
     - `std.meta.has_marker(field, M)` asks whether a field info carries `M`
 - `@instanceOf(T, Ctor)` says whether a call of the type constructor `Ctor` made `T`, as `@instanceOf(Box(i32), Box)`; it folds at compile time, for `if comptime` and `where (...)` (#803)
-    - `std.meta.marker(field, Ctor)` finds the first marker a type constructor made, as an `Option(type)` read with `match comptime`, so a marker can carry data: `@[mark(Units(.ms))]`
+    - `std.meta.marker(field, Ctor)` finds the first marker a type constructor made, as an `Option(type)` read with `if comptime (std.meta.marker(field, Units)) |M|`, so a marker can carry data: `@[mark(Units(.ms))]`
     - A type constructor passes through a `comptime` parameter, as `apply(Box, u8)`, where before it couldn't be evaluated at compile time
     - A call returning a value that holds a `type`, like `Option(type)`, runs at compile time, as one returning `type` does
+    - So does a method call, comparison or unwrap capture on such a value, from runtime code too, as `opt.is_some()`, `opt == other` and `if (opt) |T|` (#806)
 - A diagnostic that names a `builtin` declaration uses its std path in a module that imports std, as `add 'impl std.ops.Unwrappable for U'`; a module without std, like compiler_rt, still sees `builtin.Unwrappable` (#778)
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
@@ -1429,6 +1430,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The calls go to compiler_rt's own names (`__ghoti_sin_f64`, ...) on every target, macOS and glibc ones included, so a linked libc never replaces the routine a fold ran
     - Only the routine's own file is loaded for a fold, which doesn't need std
 - A compile-time call through a known struct's function field, like `ops.f(x)` with `comptime ops`, runs at compile time
+- **Breaking:** reflection fields that used a sentinel for "none" are `Option`s (#806)
+    - `StructFieldInfo.alignment` and `FnInfo.alignment` are `Option(usize)`, empty for a natural alignment where they were 0, so a descriptor writes `.alignment = .of(16)`
+    - `UnionInfo.tag_type` is an `Option(type)`, empty for `union(enum)` and untagged unions where it was `void`, so `@Union` takes `.tag_type = .of(MyEnum)`
+    - `StructFieldInfo.default_value` is an `Option(^opaque)`, empty for a field with no default where it was `nullptr`, so a field whose default is itself a null pointer is told apart: `.default_value = .of(@ptrCast(^opaque, ^x))`
 
 ## Standard Library
 - `Option` and `Result` are declared in `builtin`, beside the `?` protocols they implement; `std.Option` and `std.Result` name the same types (#771)

@@ -107,16 +107,16 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
         const Bytes = []align(1) u32;
         const Exact = [:0]align(2) mut u16;
         const Loose = ^align(1) u32;
-        const Built = @Pointer(.{ .child = u32, .is_mut = true, .is_volatile = false, .alignment = 2 });
+        const Built = @Pointer(.{ .child = u32, .is_mut = true, .is_volatile = false, .alignment = .of(2) });
         const Plain = @Slice(.{ .child = u8, .sentinel = false, .is_mut = false, .is_volatile = false });
         pub const main = fn(): i32 {
-            if (@typeInfo(Bytes).slice.alignment != 1) { return 1; }
-            if (@typeInfo(Exact).slice.alignment != 2 or !@typeInfo(Exact).slice.sentinel) {
+            if (@typeInfo(Bytes).slice.alignment.unwrap() != 1) { return 1; }
+            if (@typeInfo(Exact).slice.alignment.unwrap() != 2 or !@typeInfo(Exact).slice.sentinel) {
                 return 2;
             }
-            if (@typeInfo(Loose).pointer.alignment != 1) { return 3; }
-            if (@typeInfo(^u32).pointer.alignment != 0) { return 4; }
-            if (@typeInfo(&u32).reference.alignment != 0) { return 5; }
+            if (@typeInfo(Loose).pointer.alignment.unwrap() != 1) { return 3; }
+            if (@typeInfo(^u32).pointer.alignment.is_some()) { return 4; }
+            if (@typeInfo(&u32).reference.alignment.is_some()) { return 5; }
             if (Built != ^align(2) mut u32) { return 6; }
             if (Plain != []u8) { return 7; }
             if (@sizeOf([]align(1) u32) != @sizeOf([]u32)) { return 8; }
@@ -124,11 +124,11 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
         };
     )") == 0);
     helpers::expect_compile_error(R"(
-        const Bad = @Pointer(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = 3 });
+        const Bad = @Pointer(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = .of(3) });
         pub const main = fn(): i32 { let p: Bad = @ptrFromInt(Bad, 4); return 0; };
     )");
     helpers::expect_compile_error(R"(
-        const Bad = @Reference(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = 4 });
+        const Bad = @Reference(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = .of(4) });
         pub const main = fn(): i32 { let x: u32 = 1; let r: Bad = &x; return 0; };
     )");
 }

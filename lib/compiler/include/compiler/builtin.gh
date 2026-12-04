@@ -79,7 +79,7 @@ pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
-    pub function: []u8 = "", /// The function it's in, as `module.Type.name`, or empty outside one
+    pub function: Option([]u8) = .empty, /// The function it's in, as `module.Type.name`
 };
 
 pub const Test = struct {
@@ -1077,9 +1077,9 @@ pub const PointerInfo = struct {
     pub child: type,
     pub is_mut: bool,
     pub is_volatile: bool,
-    /// The pointer's `align(n)`, or 0 when it keeps the pointee's natural alignment
-    /// A reference is always 0.
-    pub alignment: usize = 0,
+    /// The pointer's `align(n)`, empty when it keeps the pointee's natural alignment.
+    /// A reference's is always empty.
+    pub alignment: Option(usize) = .empty,
 };
 
 pub const SliceInfo = struct {
@@ -1087,8 +1087,8 @@ pub const SliceInfo = struct {
     pub sentinel: bool,
     pub is_mut: bool,
     pub is_volatile: bool,
-    /// The slice's `align(n)`, or 0 when it keeps the element's natural alignment.
-    pub alignment: usize = 0,
+    /// The slice's `align(n)`, empty when it keeps the element's natural alignment.
+    pub alignment: Option(usize) = .empty,
 };
 
 pub const ArrayInfo = struct {
@@ -1112,10 +1112,10 @@ pub const VectorInfo = struct {
 pub const StructFieldInfo = struct {
     pub name: []u8,
     pub @"type": type,
-    /// The field's default value, cast through `^opaque`, or `nullptr` for none.
-    pub default_value: ^opaque = nullptr,
-    /// The field's `@[align(n)]`, or 0 when it keeps its type's natural alignment.
-    pub alignment: usize = 0,
+    /// A pointer to the field's default value, cast through `^opaque`, empty when it has none.
+    pub default_value: Option(^opaque) = .empty,
+    /// The field's `@[align(n)]`, empty when it keeps its type's natural alignment.
+    pub alignment: Option(usize) = .empty,
     /// Whether the field is `pub`, readable from other modules like a hand-written `pub` field.
     pub is_pub: bool = false,
     /// The field's `@[mark(M)]` types, in written order.
@@ -1141,8 +1141,8 @@ pub const UnionInfo = struct {
     pub is_extern: bool,
     pub is_packed: bool,
     pub tagged: bool,
-    /// The enum a `union(MyEnum)` is tagged by; `void` for `union(enum)` and untagged unions
-    pub tag_type: type = void,
+    /// The enum a `union(MyEnum)` is tagged by; empty for `union(enum)` and untagged unions
+    pub tag_type: Option(type) = .empty,
 };
 
 pub const EnumFieldInfo = struct {
@@ -1174,8 +1174,8 @@ pub const FnInfo = struct {
     pub discardable: bool = false,
     /// Opened by `@branchHint(.cold)`.
     pub cold: bool = false,
-    /// The function's `@[align(n)]`, or 0 for the target's default.
-    pub alignment: usize = 0,
+    /// The function's `@[align(n)]`, empty for the target's default.
+    pub alignment: Option(usize) = .empty,
     /// The function's `@[visibility(...)]`.
     pub visibility: Visibility = .default,
 };
