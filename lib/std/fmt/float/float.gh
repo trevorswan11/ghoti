@@ -28,8 +28,10 @@ pub const MIN_BUFFER_SIZE = 53;
 pub const Mode = enum { scientific, decimal };
 
 /// Returns the minimum buffer size needed to render every value of `T` in `mode` at full precision
-pub const buffer_size = fn(comptime mode: Mode, comptime T: type): comptime_int {
-    comptime @assert(@typeInfo(T) == .float);
+pub const buffer_size = fn(
+    comptime mode: Mode,
+    comptime T: type,
+): comptime_int where (@typeInfo(T) == .float) {
     return match comptime (mode) {
         .scientific => MIN_BUFFER_SIZE,
         // Based on the minimum subnormal values
@@ -379,7 +381,7 @@ pub const format_decimal = fn(
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
     let mut buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, .{})) {
-        .ok => |s| @expect(std.mem.eql(u8, expected, s)),
+        .ok => |s| @expect(expected == s),
         .err => @expect(false, "render failed"),
     }
 };
@@ -388,7 +390,7 @@ pub const format_decimal = fn(
 @[testing] const check_render = fn(value: auto, options: Options, expected: []u8): void {
     let mut buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, options)) {
-        .ok => |s| @expect(std.mem.eql(u8, expected, s)),
+        .ok => |s| @expect(expected == s),
         .err => @expect(false, "render failed"),
     }
 };
@@ -398,7 +400,7 @@ pub const format_decimal = fn(
     let mut backing: [128]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
-        .ok => @expect(std.mem.eql(u8, expected, backing[..stream.pos])),
+        .ok => @expect(expected == backing[..stream.pos]),
         .err => @expect(false, "format failed"),
     }
 };

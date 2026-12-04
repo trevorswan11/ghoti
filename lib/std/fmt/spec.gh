@@ -378,11 +378,11 @@ test pad "applies default and explicit alignment" {
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
     @expect(pad(^mut stream, .{ .width = .of(6) }, "hi", .left) == .ok);
-    @expect(std.mem.eql(u8, "hi    ", backing[..stream.pos]));
+    @expect("hi    " == backing[..stream.pos]);
 
     stream.pos = 0;
     @expect(pad(^mut stream, .{ .width = .of(6), .align = .of(.right) }, "hi", .left) == .ok);
-    @expect(std.mem.eql(u8, "    hi", backing[..stream.pos]));
+    @expect("    hi" == backing[..stream.pos]);
 }
 
 /// Write N bytes of value `byte` to the writer
@@ -425,15 +425,15 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
     @expect(pad_number(&mut stream, .{}, "-0x1f", 3) == .ok);
-    @expect(std.mem.eql(u8, "-0x1f", backing[..stream.pos]));
+    @expect("-0x1f" == backing[..stream.pos]);
 
     stream.pos = 0;
     @expect(pad_number(&mut stream, .{ .width = .of(3), .zero = true }, "-0x1f", 3) == .ok);
-    @expect(std.mem.eql(u8, "-0x1f", backing[..stream.pos]));
+    @expect("-0x1f" == backing[..stream.pos]);
 
     stream.pos = 0;
     @expect(pad_number(&mut stream, .{ .width = .of(8), .zero = true }, "-0x1f", 3) == .ok);
-    @expect(std.mem.eql(u8, "-0x0001f", backing[..stream.pos]));
+    @expect("-0x0001f" == backing[..stream.pos]);
 
     stream.pos = 0;
     let zero_with_align: Spec = .{
@@ -443,11 +443,11 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
         .align = .of(.left),
     };
     @expect(pad_number(&mut stream, zero_with_align, "-42", 1) == .ok);
-    @expect(std.mem.eql(u8, "-00042", backing[..stream.pos]));
+    @expect("-00042" == backing[..stream.pos]);
 
     stream.pos = 0;
     @expect(pad_number(&mut stream, .{ .width = .of(6) }, "-42", 1) == .ok);
-    @expect(std.mem.eql(u8, "   -42", backing[..stream.pos]));
+    @expect("   -42" == backing[..stream.pos]);
 
     stream.pos = 0;
     @expect(pad_number(
@@ -456,7 +456,7 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
         "42",
         0,
     ) == .ok);
-    @expect(std.mem.eql(u8, "**42**", backing[..stream.pos]));
+    @expect("**42**" == backing[..stream.pos]);
 }
 
 /// Writes a literal/escaped curly brace sequence to the writer
@@ -489,5 +489,5 @@ test write_literal "unescapes braces and coalesces runs" {
     let mut backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     @expect(write_literal(&mut stream, "a{{b}}c") == .ok);
-    @expect(std.mem.eql(u8, "a{b}c", backing[..stream.pos]));
+    @expect("a{b}c" == backing[..stream.pos]);
 }

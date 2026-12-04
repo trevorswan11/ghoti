@@ -342,7 +342,7 @@ pub const Allocator = struct {
             .none => {},
         }
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
-        let copy_len = if (new_len < mem.len) new_len else mem.len;
+        let copy_len = @min(new_len, mem.len);
         @memcpy(new_mem[0uz..copy_len], mem[0uz..copy_len]);
         self.free_with_ret_addr(mem, ret_addr);
         return .of(new_mem);

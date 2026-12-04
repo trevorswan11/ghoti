@@ -156,10 +156,7 @@ pub const log2_f80 = fn(a: f80): f80 {
 };
 
 pub const log2_f128 = fn(x: f128): f128 {
-    match (log_f128_impl.special_cases(x)) {
-        .some => |y| return y,
-        .none => {},
-    }
+    if (log_f128_impl.special_cases(x)) |y| return y;
 
     if (log_f128_impl.Proc2.lo < x and x < log_f128_impl.Proc2.hi) {
         const poly: log_f128_impl.Proc2.Poly = .{

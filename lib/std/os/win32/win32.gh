@@ -206,7 +206,7 @@ const R = fn(comptime T: type): type {
 /// Write the contents of `buf` to the file, returning the number of written bytes
 pub const write = fn(h: Handle, buf: []u8): R(usize) {
     let mut put: u32 = 0u32;
-    let to_write = @intCast(u32, if (buf.len > DWORD_MAX) DWORD_MAX else buf.len);
+    let to_write = @intCast(u32, @min(buf.len, DWORD_MAX));
     let ok = WriteFile(h, buf.ptr, to_write, ^mut put, nullptr);
     return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .of(@as(usize, put));
 };
@@ -214,7 +214,7 @@ pub const write = fn(h: Handle, buf: []u8): R(usize) {
 /// Read the contents of the file into `buf`, returning the number of read bytes
 pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
     let mut got: u32 = 0u32;
-    let to_read = @intCast(u32, if (buf.len > DWORD_MAX) DWORD_MAX else buf.len);
+    let to_read = @intCast(u32, @min(buf.len, DWORD_MAX));
     let ok = ReadFile(h, buf.ptr, to_read, ^mut got, nullptr);
     if (ok == 0i32) {
         let e = GetLastError();

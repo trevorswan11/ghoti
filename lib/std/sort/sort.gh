@@ -198,7 +198,7 @@ const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
 
         @memcpy(items, input);
         run(i32, algorithm, items, asc(i32));
-        @expect(std.mem.eql(i32, items, expected));
+        @expect(items == expected);
 
         @memcpy(items, input);
         run(i32, algorithm, items, desc(i32));
@@ -269,7 +269,7 @@ test "sort large inputs" {
         for (algorithms) |algorithm| {
             @memcpy(items, input);
             run(i32, algorithm, items, asc(i32));
-            @expect(std.mem.eql(i32, items, expected));
+            @expect(items == expected);
         }
     }
 }
@@ -318,15 +318,15 @@ test "sort a struct by a field" {
 
         run(Person, algorithm, items, by_age);
         @expect(is_sorted(Person, items, by_age));
-        @expect(std.mem.eql(u8, items[0].name, "dave"));
-        @expect(std.mem.eql(u8, items[4].name, "al"));
+        @expect(items[0].name == "dave");
+        @expect(items[4].name == "al");
 
         run(Person, algorithm, items, by_name);
-        @expect(std.mem.eql(u8, items[0].name, "al"));
-        @expect(std.mem.eql(u8, items[1].name, "alice"));
-        @expect(std.mem.eql(u8, items[2].name, "bob"));
-        @expect(std.mem.eql(u8, items[3].name, "carol"));
-        @expect(std.mem.eql(u8, items[4].name, "dave"));
+        @expect(items[0].name == "al");
+        @expect(items[1].name == "alice");
+        @expect(items[2].name == "bob");
+        @expect(items[3].name == "carol");
+        @expect(items[4].name == "dave");
     }
 }
 
@@ -338,7 +338,7 @@ test "sort with a capturing closure" {
     };
 
     pdq(i32, items, closer);
-    @expect(std.mem.eql(i32, items, [_]i32{ 0, 2, -3, 5, -8 }));
+    @expect(items == [_]i32{ 0, 2, -3, 5, -8 });
 }
 
 test "sorts stay in bounds with an inconsistent comparator" {
@@ -459,8 +459,8 @@ test "context sorts move parallel arrays within a range" {
 
     // The first and last items are outside the range
     pdq_context(1, 5, ctx);
-    @expect(std.mem.eql(u8, keys, [_]u8{ 9, 1, 2, 3, 4, 0 }));
-    @expect(std.mem.eql(u8, values, "zabcdy"));
+    @expect(keys == [_]u8{ 9, 1, 2, 3, 4, 0 });
+    @expect(values == "zabcdy");
 
     for (0..3) |which| {
         keys = .{ 5, 3, 4, 1, 2, 0 };
@@ -470,6 +470,6 @@ test "context sorts move parallel arrays within a range" {
             1 => heap_context(0, 5, ctx),
             _ => stable_context(0, 5, ctx),
         }
-        @expect(std.mem.eql(u8, values, "abcdez"));
+        @expect(values == "abcdez");
     }
 }

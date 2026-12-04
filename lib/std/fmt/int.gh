@@ -175,7 +175,7 @@ pub const format = fn(
     let mut backing: [32]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     _ = format_radix(&mut stream, value, base, case, .{});
-    @expect(std.mem.eql(u8, expected, backing[..stream.pos]));
+    @expect(expected == backing[..stream.pos]);
 };
 
 /// Formats `value` with `format` and expects `expected`
@@ -184,7 +184,7 @@ pub const format = fn(
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
         .ok => {
-            @expect(std.mem.eql(u8, expected, backing[..stream.pos]));
+            @expect(expected == backing[..stream.pos]);
         },
         .err => {
             @expect(false, "format failed");
