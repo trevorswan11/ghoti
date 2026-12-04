@@ -1129,6 +1129,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A generic function shows its written header and its `where` clause, which it had no hover for before a call instantiated it
     - A type declared with `@[derive(...)]` shows the list above its type
 - LSP completion after `x.` in a generic function offers the methods and constants of `x`'s bounds, from `where T: I` on its type or `x: impl I`, and of every interface those require, following imports and aliases like `std.cmp.Comparable`; `.` now triggers completion (#778)
+- The LSP answers `textDocument/signatureHelp` inside a call, triggered by `(` and `,`: the callee's parameters with the one being typed marked, and its `///` doc (#778)
+    - A function a path names, like `pick` or `std.mem.eql`, shows as written, `comptime` parameters and defaults included, even while the call is half typed
+    - Any other callee, like a local holding a function, shows its analyzed type
 
 ## Language
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`

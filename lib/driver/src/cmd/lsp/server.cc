@@ -36,6 +36,7 @@
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/worker.hh"
@@ -116,7 +117,7 @@ auto is_analysis_query(std::string_view method) -> bool {
     return method == "textDocument/hover" || method == "textDocument/definition" ||
            method == "textDocument/documentSymbol" || method == "workspace/symbol" ||
            method == "textDocument/completion" || method == "textDocument/references" ||
-           method == "textDocument/rename";
+           method == "textDocument/rename" || method == "textDocument/signatureHelp";
 }
 
 auto write_cancelled(const nlohmann::json& id) -> void {
@@ -287,6 +288,8 @@ auto lsp_server::answer_query(const nlohmann::json& message, lsp::analysis_snaps
         handle_hover(message, snap);
     } else if (method == "textDocument/definition") {
         handle_definition(message, snap);
+    } else if (method == "textDocument/signatureHelp") {
+        handle_signature_help(message, snap);
     } else if (method == "textDocument/documentSymbol") {
         handle_document_symbol(message, snap);
     } else if (method == "workspace/symbol") {
@@ -378,6 +381,7 @@ auto lsp_server::handle_initialize(const nlohmann::json& message) -> void {
         {"positionEncoding", lsp::position_encoding_name(encoding)},
         {"textDocumentSync", std::to_underlying(lsp::document_sync_kind::INCREMENTAL)},
         {"hoverProvider", true},
+        {"signatureHelpProvider", {{"triggerCharacters", nlohmann::json::array({"(", ","})}}},
         {"definitionProvider", true},
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
@@ -511,6 +515,22 @@ auto lsp_server::handle_completion(const nlohmann::json& message, lsp::analysis_
     auto items{lsp::bound_member_completions(snap.manager(), *module, target)};
     if (items.is_null()) { items = lsp::completion_items(*module, target); }
     lsp::write_message(std::cout, make_response(message.at("id"), std::move(items)));
+}
+
+auto lsp_server::handle_signature_help(const nlohmann::json& message, lsp::analysis_snapshot& snap)
+    -> void {
+    const auto& params{message.at("params")};
+    const auto  path{
+        path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
+    if (!path) { return write_null_id(message); }
+
+    const auto module{snap.module_of(*path)};
+    if (!module) { return write_null_id(message); }
+    const auto target{lsp::source_position(module->source, params.at("position"))};
+    lsp::write_message(
+        std::cout,
+        make_response(message.at("id"),
+                      lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *module, target)));
 }
 
 auto lsp_server::handle_code_action(const nlohmann::json& message, state& server) -> void {

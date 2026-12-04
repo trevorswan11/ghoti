@@ -1,0 +1,120 @@
+#include "driver/cmd/lsp/resolve.hh"
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <string_view>
+#include <vector>
+
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/ast/statement.hh"
+#include "compiler/ast/type.hh"
+#include "compiler/module/module.hh"
+#include "support/diagnostic.hh"
+
+namespace ghoti::lsp {
+
+namespace {
+
+// Paths that alias each other can't send resolution around forever
+constexpr usize MAX_ALIAS_DEPTH{16};
+
+// The module `import` brings in, if it's loaded
+[[nodiscard]] auto imported_module(const mod::module_manager& manager,
+                                   const mod::module_t&       from,
+                                   const ast::import_stmt&    import_node)
+    -> stdx::option<const mod::module_t&> {
+    if (const auto file{from.ast.get_as_opt<ast::string_expr>(import_node.payload)}) {
+        return manager.find_loaded((from.parent_path / file->value).lexically_normal());
+    }
+    const auto library{from.ast.get_as_opt<ast::identifier_expr>(import_node.payload)};
+    if (!library) { return stdx::none; }
+    return manager.find_loaded_library_module(library->name);
+}
+
+[[nodiscard]] auto resolve_from(const mod::module_manager&        manager,
+                                const mod::module_t&              from,
+                                gsl::span<const std::string_view> path,
+                                usize depth) -> stdx::option<found_declaration> {
+    if (path.empty() || depth > MAX_ALIAS_DEPTH) { return stdx::none; }
+    const auto head{path.front()};
+    const auto rest{path.subspan(1)};
+    if (head == "builtin" && manager.has_builtin_module() && &manager.builtin_module() != &from) {
+        return resolve_from(manager, manager.builtin_module(), rest, depth + 1);
+    }
+
+    for (const auto root : from.ast.get_roots()) {
+        if (const auto import_node{from.ast.get_as_opt<ast::import_stmt>(root)}) {
+            const auto named{import_node->get_name(from.ast)};
+            if (!named || named->second != head) { continue; }
+            const auto target{imported_module(manager, from, *import_node)};
+            if (!target) { return stdx::none; }
+            return resolve_from(manager, *target, rest, depth + 1);
+        }
+
+        const auto decl{from.ast.get_as_opt<ast::decl_stmt>(root)};
+        if (!decl || !decl->value) { continue; }
+        const auto name{from.ast.get_as_opt<ast::identifier_expr>(decl->name)};
+        if (!name || name->name != head) { continue; }
+
+        // An alias goes on from what it names; anything else ends the path
+        auto aliased{path_of(from.ast, *decl->value)};
+        if (!aliased) {
+            if (!rest.empty()) { return stdx::none; }
+            return found_declaration{.owner = &from, .decl = decl.get()};
+        }
+        aliased->insert(aliased->end(), rest.begin(), rest.end());
+        return resolve_from(manager, from, *aliased, depth + 1);
+    }
+    return stdx::none;
+}
+
+} // namespace
+
+auto is_word_char(char c) -> bool { return std::isalnum(static_cast<u8>(c)) != 0 || c == '_'; }
+
+auto path_of(const ast::AST& tree, ast::node_id expr)
+    -> stdx::option<std::vector<std::string_view>> {
+    if (const auto ident{tree.get_as_opt<ast::identifier_expr>(expr)}) {
+        return std::vector{ident->name};
+    }
+    const auto dot{tree.get_as_opt<ast::dot_expr>(expr)};
+    if (!dot) { return stdx::none; }
+    auto       path{path_of(tree, dot->object)};
+    const auto member{tree.get_as_opt<ast::identifier_expr>(dot->member)};
+    if (!path || !member) { return stdx::none; }
+    path->emplace_back(member->name);
+    return path;
+}
+
+auto type_path_of(const ast::AST& tree, ast::explicit_type_id type)
+    -> stdx::option<std::vector<std::string_view>> {
+    // A named type is its identifier or `a.b` access itself
+    if (const auto ident{tree.get_as_opt<ast::identifier_expr>(type)}) {
+        return std::vector{ident->name};
+    }
+    if (const auto dot{tree.get_as_opt<ast::dot_expr>(type)}) {
+        auto       path{path_of(tree, dot->object)};
+        const auto member{tree.get_as_opt<ast::identifier_expr>(dot->member)};
+        if (!path || !member) { return stdx::none; }
+        path->emplace_back(member->name);
+        return path;
+    }
+    const auto named{tree.get_as_opt<ast::explicit_expr_type>(type)};
+    if (!named) { return stdx::none; }
+    return path_of(tree, named->expr);
+}
+
+auto resolve_declaration(const mod::module_manager&        manager,
+                         const mod::module_t&              from,
+                         gsl::span<const std::string_view> path)
+    -> stdx::option<found_declaration> {
+    return resolve_from(manager, from, path, 0);
+}
+
+} // namespace ghoti::lsp
