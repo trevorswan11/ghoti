@@ -40,6 +40,14 @@ pub const return_type = fn(comptime T: type): type {
     return info.function.return_type;
 };
 
+/// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`, from `@[mark(M)]`
+pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
+    unroll for (field.markers) |marker| {
+        if comptime (marker == M) return true;
+    }
+    return false;
+};
+
 /// The element type of a slice or array type
 pub const Elem = fn(comptime T: type): type {
     const info = @typeInfo(T);
@@ -49,6 +57,16 @@ pub const Elem = fn(comptime T: type): type {
     @assert(info == .array, "Elem expects a slice or array type");
     return info.array.child;
 };
+
+const Units = struct {};
+
+const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
+
+test has_marker "finds a field's markers" {
+    const fields = @typeInfo(Reading).struct.fields;
+    @expect(comptime has_marker(fields[0], Units));
+    @expect(comptime !has_marker(fields[1], Units));
+}
 
 test Elem "of slices and arrays" {
     @expect(Elem([]u8) == u8);
