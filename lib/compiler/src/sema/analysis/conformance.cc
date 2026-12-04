@@ -472,8 +472,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         return stdx::none;
     }};
 
-    // A requirement's own requirements are reported at the impl that has them, and a derive brings
-    // its own along
+    // A requirement's own requirements are reported at the impl that has them
     const bool derived{is_derived(*applied.entry)};
     if (const auto impls{impls_of(*applied.target)}; impls && !derived) {
         for (const auto& required : interface_requirements(*iface)) {
