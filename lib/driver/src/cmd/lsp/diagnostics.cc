@@ -20,6 +20,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/syntax/lexer.hh"
+#include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -106,8 +107,7 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
                              [&key](json_view a, json_view b) { return key(a) < key(b); });
 }
 
-// The names of top-level `const` and `let` declarations written in `module` that its tree lacks,
-// since the parser drops a whole top-level statement holding a syntax error
+// Top-level `const`/`let` names in `module` omitted from its AST due to syntax errors
 [[nodiscard]] auto dropped_declarations(const mod::module_t& module)
     -> ankerl::unordered_dense::set<std::string_view> {
     ankerl::unordered_dense::set<std::string_view> kept;

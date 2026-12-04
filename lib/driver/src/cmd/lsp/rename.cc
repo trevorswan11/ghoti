@@ -96,8 +96,7 @@ template <typename Groups>
     });
 }
 
-// Whether `decl` is declared in a struct, union, enum or impl body rather than at the top level or
-// in a function
+// Whether `decl` is in an aggregate or impl body rather than at the top level or in a function
 [[nodiscard]] auto is_member(const ast::AST& tree, ast::node_id decl) -> bool {
     for (const auto id : tree.nodes_of<ast::struct_expr>()) {
         const auto& st{tree.get_as<ast::struct_expr>(id)};

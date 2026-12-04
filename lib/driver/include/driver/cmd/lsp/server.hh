@@ -70,8 +70,8 @@ class lsp_server final : public command {
 
     // A query waiting on an analysis at least as new as the revision it arrived at
     struct parked_query {
-        lsp::json      message;
-        u64            revision;
+        lsp::json message;
+        u64       revision;
     };
 
   private:

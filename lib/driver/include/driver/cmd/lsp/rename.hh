@@ -34,7 +34,7 @@ struct rename_target {
                                     const editable_file&       may_edit)
     -> stdx::result<rename_target, std::string>;
 
-// Why `name` can't replace an identifier, when it can't
+// Why `name` can't replace an identifier when it can't
 [[nodiscard]] auto invalid_new_name(std::string_view name) -> stdx::option<std::string>;
 
 } // namespace ghoti::lsp

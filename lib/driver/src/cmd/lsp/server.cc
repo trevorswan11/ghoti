@@ -307,8 +307,7 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> bool {
     const auto is_request{message.contains("id")};
     if (method == "exit") { return false; }
 
-    // Before `initialize` a request is refused and a notification dropped; after `shutdown` only
-    // `exit` is expected
+    // After `shutdown` only `exit` is expected
     if (shutdown_received_) {
         if (is_request) {
             lsp::write_message(std::cout,

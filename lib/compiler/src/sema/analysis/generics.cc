@@ -1026,10 +1026,7 @@ auto analyzer::written_arg(usize i) const -> usize {
     return std::max<usize>(i + 1 - (binding_receiver_ ? 1 : 0), 1);
 }
 
-namespace {
-
-
-} // namespace
+namespace {} // namespace
 
 auto analyzer::call_generic(generic_fn&              g,
                             std::vector<call_arg>    args,
@@ -1038,14 +1035,14 @@ auto analyzer::call_generic(generic_fn&              g,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
     // A call over a stand-in checks the callee's bounds but never makes its body
-    const bool over_stand_ins{
-        comp_.checking_bounds() && std::ranges::any_of(args, [&](const call_arg& arg) {
-            const auto known{comptime_value(arg.value)};
-            auto&      type{known && comp_.constants().is_type(*known)
-                                ? comp_.constants().type_at(*known)
-                                : type_of(arg.value)};
-            return comp_.stand_in_within(type).has_value();
-        })};
+    const bool over_stand_ins{comp_.checking_bounds() &&
+                              std::ranges::any_of(args, [&](const call_arg& arg) {
+                                  const auto known{comptime_value(arg.value)};
+                                  auto&      type{known && comp_.constants().is_type(*known)
+                                                      ? comp_.constants().type_at(*known)
+                                                      : type_of(arg.value)};
+                                  return comp_.stand_in_within(type).has_value();
+                              })};
     if (!comp_.checking_bounds()) { comp_.note_bounded_generic(g); }
 
     // A method's receiver comes first, which the call didn't list

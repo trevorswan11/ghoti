@@ -12,9 +12,9 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
-#include <stdx/string.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/attributes.hh"
@@ -3269,7 +3269,7 @@ auto default_wrapper_name(std::string_view fn_name, usize kept) -> std::string {
 
 auto wrapped_name(std::string_view name) noexcept -> stdx::option<std::string_view> {
     static constexpr std::string_view PREFIX{"__ghoti_"};
-    const auto                 at{name.rfind("@default")};
+    const auto                        at{name.rfind("@default")};
     if (!name.starts_with(PREFIX) || at == std::string_view::npos || at < PREFIX.size()) {
         return stdx::none;
     }

@@ -62,7 +62,7 @@ struct synthetic_field {
     stdx::option<sema::alignment> alignment{};
     bool                          is_public{true};
     // The value a `@Struct` descriptor's `default_value` points at
-    stdx::option<ip::index> default_value{};
+    stdx::option<ip::index>                 default_value{};
     std::vector<gsl::not_null<sema::type*>> markers{};
 };
 

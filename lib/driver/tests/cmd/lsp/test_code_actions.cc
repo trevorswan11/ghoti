@@ -78,8 +78,8 @@ TEST_CASE("code_actions offers each binding form as a missing-binding quick fix"
 }
 
 TEST_CASE("code_actions offers quick fixes for other unambiguous missing tokens") {
-    const auto           spelling{GENERATE(as<std::string_view>{}, "}", ")", "]", ":", ",")};
-    const auto           diagnostics = lsp::json::array({point_diagnostic(
+    const auto spelling{GENERATE(as<std::string_view>{}, "}", ")", "]", ":", ",")};
+    const auto diagnostics = lsp::json::array({point_diagnostic(
         "UNEXPECTED_TOKEN", fmt::format("Expected '{}', found the end of input", spelling))});
 
     const auto actions = lsp::code_actions("file:///test.gh", diagnostics);

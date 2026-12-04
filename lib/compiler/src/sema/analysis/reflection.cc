@@ -331,8 +331,9 @@ auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::ind
             info_field{"name", info_name(ut.field_names[i])},
             info_field{"type", interned_type(ut.type_at(i))},
             info_field{"markers",
-                       info_types(i < ut.field_markers.size() ? ut.field_markers[i]
-                                                              : gsl::span<const gsl::not_null<sema::type*>>{})},
+                       info_types(i < ut.field_markers.size()
+                                      ? ut.field_markers[i]
+                                      : gsl::span<const gsl::not_null<sema::type*>>{})},
         };
         fields.emplace_back(TRY(info_struct("UnionFieldInfo", field, src)));
     }

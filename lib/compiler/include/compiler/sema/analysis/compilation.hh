@@ -772,7 +772,7 @@ class compilation {
     // Each type whose impls were checked
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
-                                                                   requirements_;
+        requirements_;
     struct derived_requirement_entry {
         gsl::not_null<const impl_entry*> base;
         gsl::not_null<const sema::type*> required;
@@ -790,12 +790,12 @@ class compilation {
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // The targets each written derive matched, whether or not their fields could take it
-    ankerl::unordered_dense::set<impl_key, impl_key_hash>          derived_matches_;
-    usize                                                          reports_{0};
-    usize                                                          compile_errors_reached_{0};
-    std::vector<gsl::not_null<const instance*>>                    bodies_;
-    u32                                                            tests_{0};
-    u32                                                            anonymous_tests_{0};
+    ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
+    usize                                                 reports_{0};
+    usize                                                 compile_errors_reached_{0};
+    std::vector<gsl::not_null<const instance*>>           bodies_;
+    u32                                                   tests_{0};
+    u32                                                   anonymous_tests_{0};
     // Each type whose impls were applied for a member lookup
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> scanned_impls_;
     // How many aggregates' fields are resolving inside one another

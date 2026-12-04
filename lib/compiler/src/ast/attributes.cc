@@ -144,8 +144,8 @@ constexpr std::array ALL_ATTRIBUTES{
         .max_args  = 1,
         .targets   = attribute_target::FIELD,
         .signature = "mark(type)",
-        .doc       = "Tags a field or variant with a type, which `@typeInfo` lists in its `markers` "
-                     "for code that walks the fields, like `std.cmp.Skip` for the derived comparisons",
+        .doc = "Tags a field or variant with a type, which `@typeInfo` lists in its `markers` "
+               "for code that walks the fields, like `std.cmp.Skip` for the derived comparisons",
         .repeatable = true,
     },
 };

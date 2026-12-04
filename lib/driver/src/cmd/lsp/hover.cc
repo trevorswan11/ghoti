@@ -158,7 +158,6 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
     return fmt::format("|{}|", fmt::join(entries, ", "));
 }
 
-
 // The declaration statement `id` resolves to, with the module that owns it
 struct resolved_decl {
     gsl::not_null<const mod::module_t*>  owner;

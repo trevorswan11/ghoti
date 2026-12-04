@@ -59,8 +59,9 @@ TEST_CASE("json object literals nest, and arrays are written out") {
     CHECK(value.at("changes").size() == 1);
     CHECK(value.at("changes").at(0).at("text") == "x");
     CHECK(value.at("none").is_null());
-    CHECK(value.dump() ==
-          R"({"changes":[{"text":"x"}],"none":null,"params":{"textDocument":{"uri":"file:///a.gh"}}})");
+    CHECK(
+        value.dump() ==
+        R"({"changes":[{"text":"x"}],"none":null,"params":{"textDocument":{"uri":"file:///a.gh"}}})");
 }
 
 TEST_CASE("json copies keep their value") {

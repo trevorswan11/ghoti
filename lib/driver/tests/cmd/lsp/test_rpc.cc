@@ -80,8 +80,8 @@ TEST_CASE("read_framed_message rejects an absurd Content-Length without allocati
 }
 
 TEST_CASE("write_message frames the body with a matching byte-exact Content-Length") {
-    std::ostringstream   out;
-    const lsp::json      message{{"jsonrpc", "2.0"}, {"method", "exit"}};
+    std::ostringstream out;
+    const lsp::json    message{{"jsonrpc", "2.0"}, {"method", "exit"}};
     lsp::write_message(out, message);
 
     const auto expected_body{message.dump()};
@@ -90,8 +90,8 @@ TEST_CASE("write_message frames the body with a matching byte-exact Content-Leng
 }
 
 TEST_CASE("write_message output round-trips through read_message") {
-    std::stringstream    channel;
-    const lsp::json      sent{{"jsonrpc", "2.0"}, {"id", 7}, {"method", "shutdown"}};
+    std::stringstream channel;
+    const lsp::json   sent{{"jsonrpc", "2.0"}, {"id", 7}, {"method", "shutdown"}};
     lsp::write_message(channel, sent);
 
     std::stringstream errors;
