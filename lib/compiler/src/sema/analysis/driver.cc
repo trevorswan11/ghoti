@@ -358,6 +358,12 @@ auto compilation::drain_queue() -> void {
         const auto fn{queue_.back()};
         queue_.pop_back();
         if (fn->analyzed) { continue; }
+        // A signature holding types, known once its fields are, leaves no runtime body
+        const auto& d{fn->owner->uir->decl_at(fn->decl)};
+        if (d.node) {
+            const auto settled{settle_comptime_only(*fn, *fn->owner, source{*d.node})};
+            if (!settled || *settled) { continue; }
+        }
         DISCARD(analyze_body(*fn));
     }
 }
@@ -412,6 +418,25 @@ auto compilation::request_body(instance& fn) -> void {
     if (fn.queued || fn.comptime_only || checking_bounds_ > 0) { return; }
     fn.queued = true;
     queue_.emplace_back(&fn);
+}
+
+auto compilation::settle_comptime_only(instance& fn, const unit& u, const source& use)
+    -> result<bool> {
+    if (fn.comptime_only) { return true; }
+    const auto holding{[&](sema::type& type) -> result<bool> {
+        const auto n{nominal_of(type)};
+        if (n && n->state == nominal_state::DECLARED) { TRY(require_fields(u, use, type)); }
+        return holds_types(type);
+    }};
+    fn.comptime_only = TRY(holding(*fn.return_type));
+    for (usize i{0}; i < fn.params.size() && !fn.comptime_only; ++i) {
+        // A type parameter's value is already bound, and `&self` reads through to its type
+        auto& param{*fn.params[i]};
+        if (!fn.bindings.empty() && param.get_kind() == sema::type_kind::TYPE) { continue; }
+        const auto pointee{sema::pointee_of(param)};
+        fn.comptime_only = TRY(holding(pointee ? *pointee : param));
+    }
+    return fn.comptime_only;
 }
 
 auto compilation::infer_return(instance& fn, const unit& caller, const source& use)

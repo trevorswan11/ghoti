@@ -233,8 +233,8 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                             .mut   = sema::types::mut::MUTABLE};
     }
 
-    // At compile time a read-only method takes a reference holding the object's value
-    if (!gir_fn_ || is_comptime()) {
+    // A read-only method at compile time, or on a value holding types, takes a reference to it
+    if (!gir_fn_ || is_comptime() || holds_types(*sema::pointee_of(self_type))) {
         const bool pointer{how == modifier::PTR || how == modifier::POLY_PTR};
         const bool reads_only{how == modifier::REF || how == modifier::POLY_REF || pointer};
         // An object in runtime storage needs the call to run at runtime

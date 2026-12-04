@@ -110,10 +110,12 @@ auto analyzer::emit_flow(ref                 operand_ref,
                          const operand&      op,
                          const unwrap_shape& shape,
                          const source&       src) -> result<flow_result> {
-    if (is_comptime()) { return comptime_flow(operand_ref, op, shape, src); }
     auto& ctx{comp_.ctx()};
     auto& operand_type{type_of(op)};
     auto& target{unref(operand_type)};
+
+    // A value holding types, like `Option(type)`, only branches at compile time
+    if (is_comptime() || holds_types(target)) { return comptime_flow(operand_ref, op, shape, src); }
 
     // `branch` only reads its operand, so a `mut?` reference to it is enough
     gir::value address;
