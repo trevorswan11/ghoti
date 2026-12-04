@@ -145,4 +145,38 @@ TEST_CASE("the language's types implement the comparison interfaces by their ope
     )");
 }
 
+TEST_CASE("enums order by their values, as their comparison interfaces say") {
+    CHECK(helpers::compile_and_run(R"(
+        const E = enum { a, b, c };
+        const S = enum : i8 { lo = -5, hi = 3 };
+        const Wide = enum : u8 { x = 0, y = 200, _ };
+        const folded = (E.a < E.c) and !(S.hi < S.lo);
+        pub const main = fn(): i32 {
+            if comptime (!folded) return 1;
+            let p: E = .a;
+            let q: E = .c;
+            if (!(p < q) or p >= q or !(q > .b)) return 2;
+            let lo: S = .lo;
+            let hi: S = .hi;
+            if (!(lo < hi)) return 3;
+            let y: Wide = .y;
+            let past: Wide = @fromBackingInt(250);
+            if (!(y < past)) return 4;
+            return 42;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a derive on an enum gives it the interfaces' methods") {
+    CHECK(helpers::compile_and_run(R"(
+        @[derive(builtin.Comparable)]
+        const Level = enum : u8 { low = 1, high = 9, _ };
+        pub const main = fn(): i32 {
+            let a: Level = .low;
+            let b: Level = .high;
+            return if (a.max(b) == b and a.cmp(&b) == .lt and b.clamp(a, a) == a) 42 else 1;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

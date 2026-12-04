@@ -106,14 +106,15 @@ constexpr u64 MAX_COMPTIME_INT_BITS{u64{1} << 24};
 [[nodiscard]] auto applies(op_class cls, const sema::type& lhs, const sema::type& rhs) noexcept
     -> bool {
     const auto numeric{sema::is_numeric(lhs.get_kind()) && sema::is_numeric(rhs.get_kind())};
+    const bool same_enum{lhs.get_kind() == sema::type_kind::ENUM &&
+                         sema::is_same_unqualified(lhs, rhs)};
     switch (cls) {
-    case op_class::ARITHMETIC:
-    case op_class::ORDERING:   return numeric;
+    case op_class::ARITHMETIC: return numeric;
+    // An enum orders by its values, as its comparison interfaces say
+    case op_class::ORDERING:   return numeric || same_enum;
     case op_class::BITWISE:
     case op_class::SHIFT:      return is_int_like(lhs) && is_int_like(rhs);
-    case op_class::EQUALITY:
-        return numeric || (is_bool(lhs) && is_bool(rhs)) ||
-               (lhs.get_kind() == sema::type_kind::ENUM && sema::is_same_unqualified(lhs, rhs));
+    case op_class::EQUALITY:   return numeric || (is_bool(lhs) && is_bool(rhs)) || same_enum;
     }
 
     return false;
