@@ -86,6 +86,8 @@ struct impl_entry {
     gsl::not_null<const unit*> owner;
     decl_id                    decl;
     inst_id                    inst;
+    // An interface a derived impl's interface requires, which the derive implements beside it
+    stdx::option<sema::type&> derived_as{};
 };
 
 // An impl applied to one target type, with its parameters bound for that target
@@ -115,6 +117,8 @@ struct where_check {
 [[nodiscard]] auto func_where(const module_t& m, inst_id func) -> std::vector<where_check>;
 // An impl's `where` clause
 [[nodiscard]] auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check>;
+// Whether `@[derive(...)]` wrote the impl, or brought it along for another it wrote
+[[nodiscard]] auto is_derived(const impl_entry& entry) -> bool;
 
 // `builtin`'s comparison interfaces, from the weakest promise to the strongest
 enum class comparison : u8 {

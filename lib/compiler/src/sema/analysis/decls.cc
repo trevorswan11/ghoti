@@ -216,6 +216,17 @@ auto compilation::analyze_members(const unit& u, sema::type& owner) -> void {
         return;
     }
 
+    // A derive is checked where its type is declared, not only where something compares it
+    if (n->declaring_decl) {
+        const auto written{u.uir->decl_at(*n->declaring_decl).node};
+        const bool derives{std::ranges::any_of(impls_, [&](const auto entry) {
+            const auto node{u.uir->decl_at(entry->decl).node};
+            return entry->owner.get() == &u && written && node &&
+                   node->get_index() == written->get_index() && is_derived(*entry);
+        })};
+        if (derives) { DISCARD(scan_impls(owner)); }
+    }
+
     const auto ns{u.uir->namespace_of(n->inst)};
     if (!ns) { return; }
     for (const auto decl : ns->decls) {
@@ -397,7 +408,7 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
     for (const auto entry : impls_) {
         const auto& u{*entry->owner};
         if (record_reader params{*u.uir, u.uir->data_of(entry->inst).pl.extra};
-            !params.body_field().empty()) {
+            !params.body_field().empty() || is_derived(*entry)) {
             continue;
         }
 

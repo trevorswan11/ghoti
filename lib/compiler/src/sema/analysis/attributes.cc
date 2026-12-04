@@ -273,6 +273,8 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
         case attribute_kind::TARGET_FEATURES:
             resolved.target_features = attribute_features(item);
             break;
+        // AstGen expands a derive into impls, so it never reaches here
+        case attribute_kind::DERIVE: break;
         }
     }
 
