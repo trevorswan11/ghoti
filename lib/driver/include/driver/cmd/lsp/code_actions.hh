@@ -8,8 +8,7 @@
 
 namespace ghoti::lsp {
 
-// Quick-fix `CodeAction[]` for the diagnostics the client reports in a `textDocument/codeAction`,
-// failing with `InvalidParams` on a diagnostic with no range
+// Quick-fix `CodeAction[]` for the diagnostics the client reports in a `textDocument/codeAction`
 [[nodiscard]] auto code_actions(const std::string& uri, json_view diagnostics)
     -> request_result<json>;
 

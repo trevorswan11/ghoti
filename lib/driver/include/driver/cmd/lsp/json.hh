@@ -261,8 +261,7 @@ namespace json_detail {
 // The null every missing member views
 [[nodiscard]] auto null_json() noexcept -> const nlohmann::json&;
 
-// Whether `value` holds a `T`, checked first so reading it can't throw or convert between kinds
-// of number
+// Whether `value` holds a `T`, checked first so reading it can't throw or convert accidentally
 template <json_readable T> [[nodiscard]] auto holds(const nlohmann::json& value) noexcept -> bool {
     if constexpr (std::same_as<T, bool>) {
         return value.is_boolean();

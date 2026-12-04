@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <gsl/pointers>
 #include <gsl/span>
 #include <nlohmann/json.hpp>
 #include <stdx/assert.hh>
@@ -132,9 +133,8 @@ auto json::set_at(std::string_view pointer, json value) -> bool {
         return true;
     }
 
-    // Values are only created once the walk has left what's already there, after which it can't
-    // fail, so a failure changes nothing
-    auto* at{&value_};
+    // Values are only created once the walk has left what's already there
+    gsl::not_null at{&value_};
     for (const auto& token : parent_tokens(*tokens)) {
         if (at->is_null()) { *at = nlohmann::json::object(); }
         if (at->is_object()) {

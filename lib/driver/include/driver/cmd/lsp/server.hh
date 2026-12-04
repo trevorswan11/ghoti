@@ -29,8 +29,7 @@ namespace ghoti::lsp {
 // What the server loop waits on: a message from the client, or an analysis the worker finished
 using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>>;
 
-// What handling a message sends back: a request's result or error, or none for a notification or
-// a request answered later
+// A request's result, error, or none for a notification or a request answered later
 using reply = stdx::option<request_result<json>>;
 
 } // namespace ghoti::lsp
@@ -72,8 +71,7 @@ class lsp_server final : public command {
     // without running them. Returns false once `exit` has been handled
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
 
-    // Runs `handler` and sends what it replies. An exception from code outside the server is
-    // caught here, the server's only catch, and answered as an internal error
+    // Runs `handler` and sends what it replies
     auto guarded(lsp::json_view message, const std::function<lsp::reply()>& handler) -> void;
     // Answers a request with `result`. A notification has no answer, so its error is logged
     auto respond(lsp::json_view message, lsp::request_result<lsp::json> result) -> void;

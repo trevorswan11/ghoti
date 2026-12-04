@@ -196,9 +196,9 @@ auto code_actions(const std::string& uri, json_view diagnostics) -> request_resu
     auto out = json::array();
 
     for (const auto& diag : diagnostics) {
-        const auto  code{diag.value("code", std::string{})};
-        const auto  message{diag.value("message", std::string{})};
-        const auto  start{diag.member("range").at_opt("start")};
+        const auto code{diag.value("code", std::string{})};
+        const auto message{diag.value("message", std::string{})};
+        const auto start{diag.member("range").at_opt("start")};
         if (!start) { return invalid_params("a diagnostic's range has a start"); }
 
         const auto spelling{code == "UNEXPECTED_TOKEN" ? expected_spelling(message) : stdx::none};
