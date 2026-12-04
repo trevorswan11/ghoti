@@ -44,6 +44,7 @@
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 
@@ -84,27 +85,8 @@ struct archive_memo {
                        root.string());
 }
 
-// FNV-1a, which names a cached archive the same in every run and every build of the compiler
-class digest {
-  public:
-    auto add(std::string_view bytes) noexcept -> void {
-        for (const char c : bytes) {
-            state_ ^= static_cast<u8>(c);
-            state_ *= 0x100000001b3ULL;
-        }
-
-        // A separator, so `ab` + `c` and `a` + `bc` differ
-        state_ ^= 0xffU;
-        state_ *= 0x100000001b3ULL;
-    }
-    [[nodiscard]] auto value() const noexcept -> u64 { return state_; }
-
-  private:
-    u64 state_{0xcbf29ce484222325ULL};
-};
-
 // Every `.gh` file under `dir`, by its path there and its bytes, in a stable order
-auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
+auto add_sources(string_utils::digest& d, const std::filesystem::path& dir) -> void {
     std::error_code                    ec;
     std::vector<std::filesystem::path> files;
     for (auto it{std::filesystem::recursive_directory_iterator{dir, ec}};
@@ -116,14 +98,13 @@ auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
     }
     std::ranges::sort(files);
     for (const auto& file : files) {
-        d.add(file.lexically_relative(dir).generic_string());
-        d.add(path_utils::read_file(file));
+        d.add(file.lexically_relative(dir).generic_string()).add(path_utils::read_file(file));
     }
 }
 
 [[nodiscard]] auto cached_name(const std::string& key, const std::filesystem::path& root)
     -> std::string {
-    digest d;
+    string_utils::digest d;
     d.add(key);
     std::error_code ec;
     const auto      exe{self_exe_path()};

@@ -3,7 +3,6 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
-#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -13,20 +12,11 @@
 
 #include "support/env.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
 namespace {
-
-// FNV-1a, so a source names the same file in every run
-[[nodiscard]] auto digest_of(std::string_view bytes) noexcept -> u64 {
-    u64 state{0xcbf29ce484222325ULL};
-    for (const char c : bytes) {
-        state ^= static_cast<u8>(c);
-        state *= 0x100000001b3ULL;
-    }
-    return state;
-}
 
 // Removes a file this module made read-only, if it's there
 auto remove_read_only(const std::filesystem::path& path) -> void {
@@ -43,7 +33,7 @@ auto builtin_module_file(std::string_view source) -> stdx::option<std::filesyste
     if (!cache) { return stdx::none; }
 
     const auto      dir{*cache / "lsp"};
-    const auto      path{dir / fmt::format("builtin-{:016x}.gh", digest_of(source))};
+    const auto      path{dir / fmt::format("builtin-{:016x}.gh", string_utils::digest::of(source))};
     std::error_code ec;
     if (path_utils::is_file(path) && std::filesystem::file_size(path, ec) == source.size() && !ec) {
         return path;
