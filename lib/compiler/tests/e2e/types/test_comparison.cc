@@ -1,0 +1,134 @@
+#include <algorithm>
+#include <string>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "compiler/sema/error.hh"
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// A struct with hand-written comparison impls, ordered by `x` then `y`
+constexpr auto POINT{R"(
+const Point = struct { x: i32, y: i32 };
+impl builtin.PartialEquatable for Point {
+    pub const eq = fn(&self, other: &Point): bool { return self.x == other.x and self.y == other.y; };
+}
+impl builtin.Equatable for Point {}
+impl builtin.PartialComparable for Point {}
+impl builtin.Comparable for Point {
+    pub const cmp = fn(&self, other: &Point): builtin.Order {
+        const by = fn(a: i32, b: i32): builtin.Order {
+            if (a < b) return .lt;
+            if (a > b) return .gt;
+            return .eq;
+        };
+        return by(self.x, other.x).then(by(self.y, other.y));
+    };
+}
+)"};
+
+} // namespace
+
+TEST_CASE("struct operators call the comparison interfaces") {
+    CHECK(helpers::compile_and_run(std::string{POINT} + R"(
+        pub const main = fn(): i32 {
+            let a = Point{ .x = 1, .y = 2 };
+            let b = Point{ .x = 1, .y = 3 };
+            if (!(a == a) or a == b or !(a != b)) return 1;
+            if (!(a < b) or !(a <= b) or !(b > a) or !(b >= a) or a < a) return 2;
+            if (a.max(b) != b or a.min(b) != a or b.clamp(a, a) != a) return 3;
+            return 42;
+        };
+    )") == 42);
+}
+
+TEST_CASE("an untyped operand takes the other side's type") {
+    CHECK(helpers::compile_and_run(std::string{POINT} + R"(
+        pub const main = fn(): i32 {
+            let a = Point{ .x = 1, .y = 2 };
+            if (a != .{ .x = 1, .y = 2 }) return 1;
+            if (!(.{ .x = 0, .y = 9 } < a)) return 2;
+            return 42;
+        };
+    )") == 42);
+}
+
+TEST_CASE("struct comparisons fold at compile time") {
+    CHECK(helpers::compile_and_run(std::string{POINT} + R"(
+        const less = Point{ .x = 0, .y = 0 } < Point{ .x = 0, .y = 1 };
+        pub const main = fn(): i32 { return if (less) 42 else 1; };
+    )") == 42);
+}
+
+TEST_CASE("slices and arrays compare element by element") {
+    CHECK(helpers::compile_and_run(std::string{POINT} + R"(
+        pub const main = fn(): i32 {
+            let s: []u8 = "abc";
+            let t: []u8 = "abd";
+            let short: []u8 = "ab";
+            if (s == t or !(s < t) or !(short < s) or !(s == s)) return 1;
+            let x = [3]i32{ 1, 2, 3 };
+            let y = [3]i32{ 1, 2, 4 };
+            if (x == y or !(x < y)) return 2;
+            let ps = [2]Point{ .{ .x = 1, .y = 1 }, .{ .x = 2, .y = 2 } };
+            let qs = [2]Point{ .{ .x = 1, .y = 1 }, .{ .x = 2, .y = 3 } };
+            if (ps == qs or !(ps < qs)) return 3;
+            return 42;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a NaN element makes slices unequal and unordered") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let zero: f32 = 0.0;
+            let nan = zero / zero;
+            let a = [2]f32{ 1.0, nan };
+            let b = [2]f32{ 1.0, nan };
+            if (a == b) return 1;
+            if (a < b or a > b or a <= b or a >= b) return 2;
+            return 42;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a struct without the interfaces can't be compared, and the error says how to fix it") {
+    const auto found{helpers::analysis_diagnostics(R"(
+        const S = struct { v: i32 };
+        pub const main = fn(): i32 {
+            let a = S{ .v = 1 };
+            return if (a < a) 0 else 1;
+        };
+    )")};
+    const auto at{std::ranges::find_if(found.errors, [](const auto& d) {
+        return d.get_error() == sema::error::OPERATOR_TYPE_MISMATCH;
+    })};
+    REQUIRE(at != found.errors.end());
+    REQUIRE(at->get_notes().size() == 1);
+    CHECK(at->get_notes()[0].text == "add `impl std.cmp.PartialComparable for S`, or derive it");
+}
+
+TEST_CASE("the language's types implement the comparison interfaces by their operators") {
+    helpers::expect_accepted(R"(
+        const Color = enum { red, blue };
+        const check = fn(): void {
+            if comptime (!@implements(i32, builtin.Comparable)) @compileError("i32");
+            if comptime (!@implements(bool, builtin.Comparable)) @compileError("bool");
+            if comptime (!@implements(Color, builtin.Comparable)) @compileError("enum");
+            if comptime (!@implements(^i32, builtin.Equatable)) @compileError("pointer");
+            if comptime (!@implements(f64, builtin.PartialComparable)) @compileError("f64 partial");
+            if comptime (@implements(f64, builtin.Equatable)) @compileError("f64 isn't Equatable");
+            if comptime (!@implements([]u8, builtin.Comparable)) @compileError("slice");
+            if comptime (!@implements([4]f32, builtin.PartialEquatable)) @compileError("array");
+            if comptime (@implements([4]f32, builtin.Comparable)) @compileError("float array");
+            if comptime (!@implements(type, builtin.Equatable)) @compileError("type");
+            if comptime (@implements(type, builtin.PartialComparable)) @compileError("type order");
+        };
+    )");
+}
+
+} // namespace ghoti::tests

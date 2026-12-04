@@ -349,7 +349,48 @@ auto compilation::interface_requirements(nominal& iface) -> gsl::span<const inte
     return stored;
 }
 
+auto compilation::comparison_of(const sema::type& iface) -> stdx::option<comparison> {
+    const auto n{nominal_of(iface)};
+    if (!n || !is_prelude(*n->owner) || !n->declaring_decl) { return stdx::none; }
+    const auto& m{*n->owner->uir};
+    const auto  name{m.string(m.decl_at(*n->declaring_decl).name)};
+    if (name == "PartialEquatable") { return comparison::PARTIAL_EQUATABLE; }
+    if (name == "Equatable") { return comparison::EQUATABLE; }
+    if (name == "PartialComparable") { return comparison::PARTIAL_COMPARABLE; }
+    if (name == "Comparable") { return comparison::COMPARABLE; }
+    return stdx::none;
+}
+
 auto compilation::implements(sema::type& target, sema::type& iface) -> result<bool> {
+    // The language's own types compare as their operators do, with no impl to find
+    if (const auto level{comparison_of(iface)}) {
+        const auto kind{target.get_kind()};
+        const bool ordered{*level == comparison::PARTIAL_COMPARABLE ||
+                           *level == comparison::COMPARABLE};
+        if (sema::is_integer(kind) || kind == sema::type_kind::COMPTIME_INT ||
+            kind == sema::type_kind::BOOL || kind == sema::type_kind::ENUM ||
+            kind == sema::type_kind::POINTER) {
+            return true;
+        }
+        // NaN equals nothing and orders against nothing, so floats keep only the partial promises
+        if (sema::is_float(kind) || kind == sema::type_kind::COMPTIME_FLOAT) {
+            return *level == comparison::PARTIAL_EQUATABLE ||
+                   *level == comparison::PARTIAL_COMPARABLE;
+        }
+        if (kind == sema::type_kind::TYPE || kind == sema::type_kind::VOID_) { return !ordered; }
+        if (const auto s{target.get_data().as_opt<sema::types::slice>()}) {
+            return implements(s->underlying, iface);
+        }
+        if (const auto a{target.get_data().as_opt<sema::types::array>()}) {
+            return implements(a->underlying, iface);
+        }
+        if (kind == sema::type_kind::REFERENCE) {
+            if (const auto pointee{sema::pointee_of(target)}) {
+                return implements(*pointee, iface);
+            }
+        }
+    }
+
     // Each interface is asked once, so a cycle of requirements ends
     std::vector<gsl::not_null<sema::type*>> pending{&iface};
     std::vector<gsl::not_null<sema::type*>> seen;

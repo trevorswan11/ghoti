@@ -3,6 +3,18 @@
 /// How one value orders against another, with combinators like `then` and `reverse`
 pub const Order = builtin.Order;
 
+/// `==` and `!=`: symmetric and transitive. Floats implement it, NaN equal to nothing.
+pub const PartialEquatable = builtin.PartialEquatable;
+
+/// `a == a` for every `a`, so the type is safe as a hash map key or in a sort
+pub const Equatable = builtin.Equatable;
+
+/// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered
+pub const PartialComparable = builtin.PartialComparable;
+
+/// A total order, with `max`, `min` and `clamp`
+pub const Comparable = builtin.Comparable;
+
 test Order "then chains keys and reverse flips" {
     @expect(Order.eq.then(.lt) == .lt);
     @expect(Order.gt.then(.lt) == .gt);
@@ -13,4 +25,38 @@ test Order "then chains keys and reverse flips" {
     }) == .gt);
     @expect(Order.lt.is_lt() and Order.lt.is_le() and !Order.lt.is_ge());
     @expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt());
+}
+
+const Version = struct { major: u32, minor: u32 };
+
+impl PartialEquatable for Version {
+    pub const eq = fn(&self, other: &Version): bool {
+        return self.major == other.major and self.minor == other.minor;
+    };
+}
+
+impl Equatable for Version {}
+
+impl PartialComparable for Version {}
+
+impl Comparable for Version {
+    pub const cmp = fn(&self, other: &Version): Order {
+        return order_of(self.major, other.major).then(order_of(self.minor, other.minor));
+    };
+}
+
+const order_of = fn(a: u32, b: u32): Order {
+    if (a < b) return .lt;
+    if (a > b) return .gt;
+    return .eq;
+};
+
+test Comparable "operators, max, min and clamp go through the impls" {
+    const v1 = Version{ .major = 1, .minor = 4 };
+    const v2 = Version{ .major = 2, .minor = 0 };
+    @expect(v1 < v2 and v2 >= v1 and v1 != v2 and v1 == .{ .major = 1, .minor = 4 });
+    @expect(v1.max(v2) == v2 and v1.min(v2) == v1);
+    @expect((Version{ .major = 3, .minor = 0 }).clamp(v1, v2) == v2);
+    @expect(@implements(Version, Comparable) and @implements(Version, PartialEquatable));
+    @expect(@implements(i32, Comparable) and !@implements(f64, Comparable));
 }

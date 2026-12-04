@@ -488,6 +488,13 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
     // Two known strings concatenate with `+` and compare by their bytes
     if (const auto folded{string_binary(info, lhs, rhs)}) { return operand{*folded}; }
 
+    // Other types compare through `builtin`'s comparison interfaces, elements included
+    if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {
+        if (const auto compared{TRY(compare_through_interfaces(t, lhs, rhs, src))}) {
+            return *compared;
+        }
+    }
+
     // What's left applies only to numbers, bools and enums
     const auto plain{[](const sema::type& type) {
         return sema::is_numeric(type.get_kind()) || type.get_kind() == sema::type_kind::BOOL ||

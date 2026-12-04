@@ -274,6 +274,8 @@ class compilation {
         -> gsl::span<const interface_requirement>;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(sema::type& target, sema::type& iface) -> result<bool>;
+    // Which of `builtin`'s comparison interfaces `iface` is, if it is one
+    [[nodiscard]] auto comparison_of(const sema::type& iface) -> stdx::option<comparison>;
 
     // `dyn` (dyn.cc)
     [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;

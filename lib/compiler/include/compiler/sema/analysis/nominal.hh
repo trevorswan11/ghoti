@@ -105,6 +105,14 @@ struct impl_instance {
     stdx::option<std::string> vtable{};
 };
 
+// `builtin`'s comparison interfaces, from the weakest promise to the strongest
+enum class comparison : u8 {
+    PARTIAL_EQUATABLE,
+    EQUATABLE,
+    PARTIAL_COMPARABLE,
+    COMPARABLE,
+};
+
 // An interface `interface : A + B` requires its implementers to implement too
 struct interface_requirement {
     gsl::not_null<sema::type*> type;
