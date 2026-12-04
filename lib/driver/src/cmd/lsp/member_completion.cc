@@ -15,11 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
-#include "compiler/arena.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/completion.hh"
@@ -92,7 +92,7 @@ constexpr std::string_view PLACEHOLDER_STMT{"__ghoti_completion;"};
     }
     const auto dot{tree.get_as_opt<ast::dot_expr>(expr)};
     if (!dot) { return stdx::none; }
-    auto path{path_of(tree, dot->object)};
+    auto       path{path_of(tree, dot->object)};
     const auto member{tree.get_as_opt<ast::identifier_expr>(dot->member)};
     if (!path || !member) { return stdx::none; }
     path->emplace_back(member->name);
@@ -119,7 +119,7 @@ constexpr std::string_view PLACEHOLDER_STMT{"__ghoti_completion;"};
 
 // An interface declaration with the module that holds it
 struct found_interface {
-    gsl::not_null<const mod::module_t*>        owner;
+    gsl::not_null<const mod::module_t*>       owner;
     gsl::not_null<const ast::interface_expr*> iface;
 };
 
@@ -137,15 +137,14 @@ struct found_interface {
 }
 
 // Follows `path` from `from`'s top level through imports and aliases to an interface
-[[nodiscard]] auto resolve_interface(const mod::module_manager&      manager,
-                                     const mod::module_t&            from,
+[[nodiscard]] auto resolve_interface(const mod::module_manager&        manager,
+                                     const mod::module_t&              from,
                                      gsl::span<const std::string_view> path,
                                      usize depth) -> stdx::option<found_interface> {
     if (path.empty() || depth > MAX_ALIAS_DEPTH) { return stdx::none; }
     const auto head{path.front()};
     const auto rest{path.subspan(1)};
-    if (head == "builtin" && manager.has_builtin_module() &&
-        &manager.builtin_module() != &from) {
+    if (head == "builtin" && manager.has_builtin_module() && &manager.builtin_module() != &from) {
         return resolve_interface(manager, manager.builtin_module(), rest, depth + 1);
     }
 
@@ -179,10 +178,9 @@ struct found_interface {
 }
 
 // What the receiver's bounds name: its `impl I` interfaces, or the `where` items on its type
-[[nodiscard]] auto bounds_of(const ast::AST&            tree,
+[[nodiscard]] auto bounds_of(const ast::AST&           tree,
                              const ast::function_expr& fn,
-                             std::string_view          receiver)
-    -> std::vector<ast::explicit_type_id> {
+                             std::string_view receiver) -> std::vector<ast::explicit_type_id> {
     for (usize i{0}; i < fn.parameters.size(); ++i) {
         const auto& param{fn.parameters[i]};
         const auto  name{tree.get_as_opt<ast::identifier_expr>(param.name)};
@@ -237,7 +235,9 @@ auto collect_members(const mod::module_manager& manager,
     for (const auto& constant : found.iface->assoc_consts) {
         const auto name{owner.ast.get_as_opt<ast::identifier_expr>(constant.name)};
         if (!name) { continue; }
-        add(name->name, completion_kind::CONSTANT, std::string{owner.source_of(constant.explicit_type)});
+        add(name->name,
+            completion_kind::CONSTANT,
+            std::string{owner.source_of(constant.explicit_type)});
     }
 
     for (const auto required : found.iface->requirements) {

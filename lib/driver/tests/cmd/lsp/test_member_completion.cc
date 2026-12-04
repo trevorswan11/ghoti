@@ -33,10 +33,10 @@ namespace {
 
 TEST_CASE("a where bound offers its interface's methods and those it requires") {
     const auto items = members_at("const biggest = fn(comptime T: type, x: T, y: T): T where T: "
-                                "builtin.Comparable {\n"
-                                "    return x.\n"
-                                "};\n",
-                                {1, 13});
+                                  "builtin.Comparable {\n"
+                                  "    return x.\n"
+                                  "};\n",
+                                  {1, 13});
     INFO(items.dump());
     REQUIRE(items.is_array());
     CHECK(lsp::has_field(items, "label", "cmp"));
@@ -48,12 +48,12 @@ TEST_CASE("a where bound offers its interface's methods and those it requires") 
 
 TEST_CASE("an impl bound offers its interface's methods") {
     const auto items = members_at("const Shown = interface { pub const show = fn(&self): i32; };\n"
-                                "const Named = interface : Shown { pub const name = fn(&self): "
-                                "i32; };\n"
-                                "const use = fn(w: impl Named): i32 {\n"
-                                "    return w.na\n"
-                                "};\n",
-                                {3, 15});
+                                  "const Named = interface : Shown { pub const name = fn(&self): "
+                                  "i32; };\n"
+                                  "const use = fn(w: impl Named): i32 {\n"
+                                  "    return w.na\n"
+                                  "};\n",
+                                  {3, 15});
     INFO(items.dump());
     REQUIRE(items.is_array());
     CHECK(lsp::has_field(items, "label", "name"));
@@ -62,11 +62,11 @@ TEST_CASE("an impl bound offers its interface's methods") {
 
 TEST_CASE("a bound reached through std's aliases offers its methods") {
     const auto items = members_at("import std;\n"
-                                "const lowest = fn(comptime T: type, x: T, y: T): T where T: "
-                                "std.cmp.Comparable {\n"
-                                "    return x.\n"
-                                "};\n",
-                                {2, 13});
+                                  "const lowest = fn(comptime T: type, x: T, y: T): T where T: "
+                                  "std.cmp.Comparable {\n"
+                                  "    return x.\n"
+                                  "};\n",
+                                  {2, 13});
     INFO(items.dump());
     REQUIRE(items.is_array());
     CHECK(lsp::has_field(items, "label", "min"));
