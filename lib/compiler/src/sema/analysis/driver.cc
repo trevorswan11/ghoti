@@ -209,6 +209,7 @@ auto compilation::run() -> outcome {
     PROFILE_FUNCTION();
     analyze_roots();
     drain_queue();
+    check_bounded_generics();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
     }
@@ -278,6 +279,7 @@ auto compilation::analyze_roots() -> void {
                     break;
                 }
                 if (!value || !checked) { break; }
+                if (const auto g{value->as_opt<generic_ref>()}) { note_bounded_generic(*g->fn); }
                 if (const auto type{declared_type(u, d.value_body, *value)}) {
                     analyze_members(u, *type);
                 }
@@ -406,7 +408,8 @@ auto compilation::root_values() -> ankerl::unordered_dense::map<std::string, ip:
 }
 
 auto compilation::request_body(instance& fn) -> void {
-    if (fn.queued || fn.comptime_only) { return; }
+    // A check queues nothing; a body it reached is queued again when real code reaches it
+    if (fn.queued || fn.comptime_only || checking_bounds_ > 0) { return; }
     fn.queued = true;
     queue_.emplace_back(&fn);
 }

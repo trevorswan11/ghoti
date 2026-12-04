@@ -287,6 +287,25 @@ class compilation {
     // Which of `builtin`'s comparison interfaces `iface` is, if it is one
     [[nodiscard]] auto comparison_of(const sema::type& iface) -> stdx::option<comparison>;
 
+    // Bounded bodies (bounded_bodies.cc)
+    // A new stand-in for the type parameter `name` of the generic `generic`
+    [[nodiscard]] auto make_stand_in(const unit&      owner,
+                                     std::string_view name,
+                                     std::string_view generic) -> sema::type&;
+    // What a bounded-body check knows of `t`, a stand-in or a qualified copy of one
+    [[nodiscard]] auto stand_in_of(const sema::type& t) -> stdx::option<stand_in_info&>;
+    // Adds `iface` and every interface it requires to a stand-in's bounds
+    auto bound_stand_in(stand_in_info& info, sema::type& iface) -> void;
+    // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
+    auto check_bounded_body(generic_fn& g) -> void;
+    // Queues a generic for its bounded-body check, once
+    auto note_bounded_generic(generic_fn& g) -> void;
+    // Runs every queued bounded-body check, once nothing else is being analyzed
+    auto check_bounded_generics() -> void;
+    // Whether a bounded-body check is running
+    [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
+    [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return arena_; }
+
     // `dyn` (dyn.cc)
     [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
     // Whether the interface's method `name` gives any parameter a default argument
@@ -734,6 +753,12 @@ class compilation {
         gsl::not_null<impl_entry*>       entry;
     };
     std::vector<derived_requirement_entry> derived_requirements_;
+    // Each stand-in's knowledge, by its id
+    std::vector<stand_in_info> stand_ins_;
+    u32                        checking_bounds_{0};
+    // Generics waiting for their bounded-body check, and every one ever queued
+    std::vector<gsl::not_null<generic_fn*>>                        bounded_pending_;
+    ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash>          derived_matches_;
     usize                                                          reports_{0};

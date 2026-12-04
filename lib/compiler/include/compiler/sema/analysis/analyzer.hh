@@ -132,6 +132,8 @@ class analyzer {
     [[nodiscard]] auto check_naked_body() -> result<void>;
     // Analyzes the function's parameters and body into its GIR function
     [[nodiscard]] auto analyze_function() -> result<void>;
+    // Analyzes a bounded generic's body over stand-ins for its where-bounded type parameters
+    [[nodiscard]] auto check_bounded_body(generic_fn& g) -> result<void>;
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
     // Reports what an `extern` aggregate's field holds that has no C ABI
@@ -643,6 +645,24 @@ class analyzer {
                                 std::string_view     name,
                                 gsl::span<const ref> args,
                                 const source&        src) -> result<stdx::option<operand>>;
+    // A method call on a stand-in, through its bounds' signatures; none when it isn't one
+    [[nodiscard]] auto call_stand_in(const operand&       object,
+                                     std::string_view     name,
+                                     gsl::span<const ref> args,
+                                     const source&        src) -> result<stdx::option<operand>>;
+    // Reports a field read on a stand-in, which its bounds never give
+    [[nodiscard]] auto stand_in_field(sema::type& object, std::string_view name, const source& src)
+        -> result<void>;
+    // A binary operator with a stand-in operand, none when neither side is one
+    [[nodiscard]] auto
+    stand_in_binary(tag t, const operand& lhs, const operand& rhs, const source& src)
+        -> result<stdx::option<operand>>;
+    // Reports a use of a stand-in its bounds don't allow, with a note at the bound
+    [[nodiscard]] auto exceeds_bounds(const sema::type& stand_in,
+                                      std::string       message,
+                                      const source&     src) -> stdx::err<stop>;
+    // A runtime value of `type` the check knows nothing about, as a stand-in's method returns
+    [[nodiscard]] auto opaque_value(sema::type& type) -> operand;
     // Loads a `dyn` receiver's data and vtable entry before the call's arguments are computed
     void prepare_dyn_call(inst_id call);
     [[nodiscard]] auto
@@ -2114,6 +2134,8 @@ class analyzer {
     stdx::option<gir::value> call_env_;
     // Whether the next call's first argument is a method's receiver, which the call didn't list
     bool receiver_first_{false};
+    // Binds a generic's runtime parameters to their declared types, without arguments
+    bool placeholder_args_{false};
     // Whether the generic call binding its arguments has a receiver first
     bool binding_receiver_{false};
     // The frame whose compile-time memory a compile-time closure's body may store to

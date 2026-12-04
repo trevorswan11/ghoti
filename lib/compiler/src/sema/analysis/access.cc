@@ -337,6 +337,7 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
     const auto base{TRY(through_pointer(object, src))};
     auto&      type{*base.pointee};
     auto&      ctx{comp_.ctx()};
+    TRY(stand_in_field(type, name, src));
     if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
         const bool is_len{name == "len"};
         if (!is_len && name != "ptr") {
@@ -432,6 +433,8 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     if (const auto m{object.as_opt<module_ref>()}) {
         return declaration_use(TRY(module_member(*m, name, src)), false, src);
     }
+
+    TRY(stand_in_field(type_of(object), name, src));
 
     // A closure's `.thunk` is its body, which takes the environment as its first argument
     if (const auto body{comp_.closure_body(type_of(object))}; body && name == "thunk") {

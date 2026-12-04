@@ -53,13 +53,6 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
     return std::string{name};
 }
 
-// The well-known type a parameter's or return's type body yields directly, if any
-[[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
-    -> stdx::option<well_known> {
-    if (body.size() != 1 || m.tag_of(body.front()) != tag::yield) { return stdx::none; }
-    return as_well_known(m.data_of(body.front()).un.operand);
-}
-
 // Whether a type written this way makes every call bind the parameter anew
 [[nodiscard]] auto is_generic_type(stdx::option<well_known> w) noexcept -> bool {
     return w == well_known::auto_type || w == well_known::type_type ||
@@ -86,25 +79,6 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
     if (const auto slice{t.get_data().as_opt<sema::types::slice>()}) { return slice->underlying; }
 
     return sema::pointee_of(t);
-}
-
-// Whether a type body spells `auto` behind pointers, references, slices or an array
-[[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool {
-    if (body.empty() || m.tag_of(body.back()) != tag::yield) { return false; }
-    auto at{m.data_of(body.back()).un.operand};
-    while (const auto inst{as_inst(at)}) {
-        const auto t{m.tag_of(*inst)};
-        if (t != tag::ptr_type && t != tag::ref_type && t != tag::slice_type &&
-            t != tag::array_type && t != tag::ptr_type_aligned && t != tag::slice_type_aligned) {
-            return false;
-        }
-
-        record_reader rec{m, m.data_of(*inst).pl.extra};
-        if (t == tag::array_type) { rec.skip_ref(); }
-        at = *rec.ref_field();
-    }
-
-    return as_well_known(at) == well_known::auto_type;
 }
 
 // Whether a parameter's type is an `impl Fn(...)` bound, which binds the callable passed
@@ -200,6 +174,29 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
 }
 
 } // namespace
+
+auto written_type(const module_t& m, gsl::span<const inst_id> body) -> stdx::option<well_known> {
+    if (body.size() != 1 || m.tag_of(body.front()) != tag::yield) { return stdx::none; }
+    return as_well_known(m.data_of(body.front()).un.operand);
+}
+
+auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    if (body.empty() || m.tag_of(body.back()) != tag::yield) { return false; }
+    auto at{m.data_of(body.back()).un.operand};
+    while (const auto inst{as_inst(at)}) {
+        const auto t{m.tag_of(*inst)};
+        if (t != tag::ptr_type && t != tag::ref_type && t != tag::slice_type &&
+            t != tag::array_type && t != tag::ptr_type_aligned && t != tag::slice_type_aligned) {
+            return false;
+        }
+
+        record_reader rec{m, m.data_of(*inst).pl.extra};
+        if (t == tag::array_type) { rec.skip_ref(); }
+        at = *rec.ref_field();
+    }
+
+    return as_well_known(at) == well_known::auto_type;
+}
 
 auto instance_key_hash::operator()(const instance_key& key) const noexcept -> u64 {
     stdx::hasher h{static_cast<u64>(std::bit_cast<uptr>(key.fn.get()))};
@@ -392,6 +389,8 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
         const auto& r{data.as<sema::types::reference>()};
         return fmt::format("ref_{}{}", mut_prefix(t), mangle_type(r.underlying));
     }
+    case sema::type_kind::STAND_IN:
+        return fmt::format("standin{}", data.as<sema::types::stand_in>().id);
     default: return std::string{sema::type_kind_display_name(t)};
     }
 }
@@ -808,7 +807,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             written_arg(i)));
         }
 
-        auto& type{declared ? *TRY(matched_type(*declared, arg, src)) : inferred_type(arg)};
+        auto& type{declared && placeholder_args_ ? *declared
+                   : declared                    ? *TRY(matched_type(*declared, arg, src))
+                                                 : inferred_type(arg)};
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {
@@ -1011,12 +1012,54 @@ auto analyzer::written_arg(usize i) const -> usize {
     return std::max<usize>(i + 1 - (binding_receiver_ ? 1 : 0), 1);
 }
 
+namespace {
+
+// Whether a type is or holds a stand-in, which no instance outside a check may take
+[[nodiscard]] auto involves_stand_in(compilation& comp, const sema::type& t, u32 depth = 0)
+    -> bool {
+    constexpr u32 DEPTH_LIMIT{8};
+    if (depth > DEPTH_LIMIT) { return false; }
+    if (t.get_kind() == sema::type_kind::STAND_IN) { return true; }
+    const auto& data{t.get_data()};
+    if (const auto pointee{sema::pointee_of(t)}) {
+        return involves_stand_in(comp, *pointee, depth + 1);
+    }
+    if (const auto s{data.as_opt<sema::types::slice>()}) {
+        return involves_stand_in(comp, s->underlying, depth + 1);
+    }
+    if (const auto a{data.as_opt<sema::types::array>()}) {
+        return involves_stand_in(comp, a->underlying, depth + 1);
+    }
+
+    // A type constructor's instance made from a stand-in, like `Option(T)`
+    const auto n{comp.nominal_of(t)};
+    if (!n || !n->creator) { return false; }
+    return std::ranges::any_of(n->creator->bindings, [&](const param_binding& b) {
+        return b.value && comp.constants().is_type(*b.value) &&
+               involves_stand_in(comp, comp.constants().type_at(*b.value), depth + 1);
+    });
+}
+
+} // namespace
+
 auto analyzer::call_generic(generic_fn&              g,
                             std::vector<call_arg>    args,
                             const source&            src,
                             const source&            callee_src,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
+    // A check never makes an instance over a stand-in, whose body would outlive the check
+    if (comp_.checking_bounds() && std::ranges::any_of(args, [&](const call_arg& arg) {
+            const auto known{comptime_value(arg.value)};
+            auto&      type{known && comp_.constants().is_type(*known)
+                                ? comp_.constants().type_at(*known)
+                                : type_of(arg.value)};
+            return involves_stand_in(comp_, type);
+        })) {
+        return stdx::err{stop::POISON};
+    }
+    if (!comp_.checking_bounds()) { comp_.note_bounded_generic(g); }
+
     // A method's receiver comes first, which the call didn't list
     const bool    receiver{std::exchange(receiver_first_, false)};
     const auto    outer{std::exchange(binding_receiver_, receiver)};

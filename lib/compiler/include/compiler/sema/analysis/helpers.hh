@@ -57,6 +57,13 @@ namespace ghoti::sema::analysis {
 // Whether a value of `type` holds a `type` somewhere, which only exists at compile time
 [[nodiscard]] auto holds_types(const sema::type& type) -> bool;
 
+// The well-known type a parameter's or return's type body yields directly, if any
+[[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
+    -> stdx::option<well_known>;
+
+// Whether a type body spells `auto` behind pointers, references, slices or an array
+[[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool;
+
 // The `param` instructions of a function's parameter body, which also holds what its `impl`
 // bounds name
 [[nodiscard]] auto params_of(const module_t& m, gsl::span<const inst_id> body)

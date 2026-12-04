@@ -501,6 +501,7 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
 
     // Two known strings concatenate with `+` and compare by their bytes
     if (const auto folded{string_binary(info, lhs, rhs)}) { return operand{*folded}; }
+    if (const auto standing{TRY(stand_in_binary(t, lhs, rhs, src))}) { return *standing; }
 
     // Other types compare through `builtin`'s comparison interfaces, elements included
     if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {

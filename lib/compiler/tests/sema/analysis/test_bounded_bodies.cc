@@ -1,0 +1,101 @@
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
+#include "helpers/codegen.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// The messages of a program, every declaration analyzed
+[[nodiscard]] auto checked_messages(std::string_view source) -> std::vector<std::string> {
+    const helpers::analysis_run run{source, {.check_all = true}};
+    return run.messages();
+}
+
+} // namespace
+
+TEST_CASE("a bounded body calling a method its bounds don't provide is reported (#808)") {
+    // A call with a type that has `weight` compiles; the check catches what the bound doesn't say
+    const auto run{helpers::analyze_rejected(R"(
+        @[derive(builtin.Comparable)]
+        const Crate = struct { kg: i32 };
+        impl Crate { pub const weight = fn(&self): i32 { return self.kg; }; }
+        const heaviest = fn(comptime T: type, items: []T): T where T: builtin.Comparable {
+            let mut best = items[0];
+            for (items) |x| {
+                if (x.weight() > best.weight()) best = x;
+            }
+            return best;
+        };
+        pub const main = fn(): i32 {
+            let crates = [_]Crate{ .{ .kg = 3 }, .{ .kg = 9 } };
+            return heaviest(Crate, &crates).kg;
+        };
+    )")};
+    CHECK(run.codes() ==
+          std::vector{sema::error::BODY_EXCEEDS_BOUNDS, sema::error::BODY_EXCEEDS_BOUNDS});
+    CHECK(run.messages().front() ==
+          "'heaviest' calls `weight` on 'T', which its bounds don't provide");
+}
+
+TEST_CASE("a bounded body may use its bounds, what they require, and the operators they back") {
+    helpers::expect_accepted(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Named = interface : Shape { pub const name = fn(&self): []u8; };
+        const describe = fn(comptime T: type, a: T, b: T): i32 where T: builtin.Comparable, T: Named {
+            let copy = a;
+            if (copy == b or a < b or a.eq(&b) or a.cmp(&b) == .gt) return a.area();
+            _ = a.name();
+            return a.max(b).area();
+        };
+        const Sq = struct { s: i32 };
+        impl builtin.PartialEquatable for Sq {}
+        impl builtin.Equatable for Sq {}
+        impl builtin.PartialComparable for Sq {}
+        impl builtin.Comparable for Sq {}
+        impl Shape for Sq { pub const area = fn(&self): i32 { return self.s * self.s; }; }
+        impl Named for Sq { pub const name = fn(&self): []u8 { return "sq"; }; }
+        pub const main = fn(): i32 { return describe(Sq, .{ .s = 2 }, .{ .s = 3 }); };
+    )");
+}
+
+TEST_CASE("a bounded type has no fields and no operators its bounds don't back") {
+    const auto messages{checked_messages(R"(
+        const f = fn(comptime T: type, a: T, b: T): T where T: builtin.PartialEquatable {
+            if (a < b) return b;
+            _ = a.size;
+            return a + b;
+        };
+    )")};
+    REQUIRE(messages.size() == 3);
+    CHECK(messages[0] ==
+          "'f' uses `<` on 'T', which its bounds don't provide; `<` needs 'PartialComparable'");
+    CHECK(messages[1] == "'f' reads `size` of 'T', but a bounded type's bounds give it no fields");
+    CHECK(messages[2] == "'f' uses an operator on 'T' that no interface provides");
+}
+
+TEST_CASE("an uncalled bounded generic is still checked") {
+    const auto messages{checked_messages(R"(
+        const g = fn(comptime T: type, x: T): i32 where T: builtin.Equatable { return x.len(); };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() == "'g' calls `len` on 'T', which its bounds don't provide");
+}
+
+TEST_CASE("an unbounded generic stays duck-typed") {
+    helpers::expect_accepted(R"(
+        const Crate = struct { kg: i32 };
+        impl Crate { pub const weight = fn(&self): i32 { return self.kg; }; }
+        const weigh = fn(comptime T: type, x: T): i32 { return x.weight(); };
+        pub const main = fn(): i32 { return weigh(Crate, .{ .kg = 4 }); };
+    )");
+}
+
+} // namespace ghoti::tests

@@ -660,6 +660,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             if (bound.empty()) { return fmt::format("dyn {}", iface_name); }
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
+        [](types::stand_in s) { return std::string{s.name}; },
         [this](const auto&) {
             return fmt::format("{}{}", leaf_qualifier(*this), type_kind_display_name(get_kind()));
         });
@@ -880,6 +881,8 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
         const auto id_b{b.get_instance_id()};
         return !id_a || !id_b || id_a == id_b;
     }
+    case type_kind::STAND_IN:
+        return a.get_data().as<types::stand_in>().id == b.get_data().as<types::stand_in>().id;
     case type_kind::DYN: {
         const auto d_a{a.get_data().as_opt<types::dyn_t>()};
         const auto d_b{b.get_data().as_opt<types::dyn_t>()};
