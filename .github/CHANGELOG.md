@@ -1429,3 +1429,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.eq` and `Result.eq` are removed: `opt.eq(3)` is `opt == .of(3)`, and a result's error is `res == .fail(e)`. Comparing against a number of another type, as an `Option(i16)` against an `i64`, is gone with them (#774)
 - `std.math.total_cmp` orders every float, NaNs included, as IEEE 754's total order, and `std.math.total_order(T)` sorts floats by it: `std.sort.pdq(f64, items, std.math.total_order(f64))` (#774)
 - `std.mem.order(T, a, b)` gives the lexicographic `Order` of two slices (#774)
+- **Breaking:** `std.mem.Alignment` derives `std.cmp.Comparable`, so alignments compare with `<`, `>=` and the others, and `cmp`, `max`, `min` and `clamp` come from the interface; `order` and `compare` are removed: `a.order(b)` is `a.cmp(&b)` and `a.compare(.gte, b)` is `a >= b` (#780)
+- `std.simd.suggest_lanes`, `std.simd.bitmask`, `std.math.log2_int`, `std.math.log2_int_ceil` and `std.meta.Elem` check their arguments with `where` clauses, so a bad argument is reported at the call (#780)
