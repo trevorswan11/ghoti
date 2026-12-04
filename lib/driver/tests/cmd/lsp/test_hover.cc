@@ -69,4 +69,17 @@ TEST_CASE("hover shows the interfaces a type derives") {
     CHECK(text.contains("@[derive(builtin.Equatable)]"));
 }
 
+TEST_CASE("hover names a value copied out of a mutable array by its type") {
+    const auto text{hover_text(R"(const V = struct { a: u32 };
+pub const main = fn(): i32 {
+    let vs = [_]mut V{ .{ .a = 1 } };
+    let p = vs[0];
+    return @intCast(p.a);
+};
+)",
+                               {3, 8})};
+    INFO(text);
+    CHECK(text == "V");
+}
+
 } // namespace ghoti::tests

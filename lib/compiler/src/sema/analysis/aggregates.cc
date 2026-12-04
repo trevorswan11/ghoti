@@ -177,7 +177,7 @@ auto compilation::declare_nominal(const unit&            u,
         n.creator.emplace(call);
     }
 
-    ctx_.user_type_names.insert_or_assign(&type, lasting_name(n.name));
+    ctx_.user_type_names.insert_or_assign(type, lasting_name(n.name));
     return n;
 }
 
@@ -221,7 +221,7 @@ auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
     const auto n{nominal_of(t)};
     if (!n || n->name != default_name(t.get_kind())) { return; }
     n->name = std::string{name};
-    ctx_.user_type_names.insert_or_assign(n->type.get(), lasting_name(n->name));
+    ctx_.user_type_names.insert_or_assign(*n->type, lasting_name(n->name));
 }
 
 auto compilation::is_anonymous(const sema::type& t) -> bool {

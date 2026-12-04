@@ -307,8 +307,9 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
         // Another generic's type is its signature, its comptime and `auto` parts left open
         auto& type{own_instance ? *fn_->type
                    : generic    ? *TRY(comp_.generic_value_type(*generic->fn))
-                   : known && comp_.constants().is_type(*known) ? comp_.constants().type_at(*known)
-                                                                : type_of(value)};
+                   : known && comp_.constants().is_type(*known)
+                       ? comp_.constants().type_at(*known)
+                       : *comp_.ctx().pool.value_type(type_of(value))};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
 
         peers.emplace_back<sema::peer_operand>({.type = &type});

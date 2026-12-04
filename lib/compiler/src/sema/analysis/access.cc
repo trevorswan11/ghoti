@@ -61,15 +61,14 @@ auto analyzer::load(const place& p) -> gir::value {
                           *p.pointee};
     }
 
-    // A volatile load still reads through the volatile type, but the value it gives is plain
+    // A load reads through the place's type, but the value it gives is plain
     auto& pointee{*p.pointee};
+    auto& plain{*comp_.ctx().pool.value_type(pointee)};
     if (pointee.is_volatile() && sema::is_value_type(pointee.get_kind())) {
-        auto& pool{comp_.ctx().pool};
-        auto& plain{*pool.with_const(*pool.strip_volatile(pointee), true)};
         return gir::value{builder_.emit_load(p.address, pointee), plain};
     }
 
-    return gir::value{builder_.emit_load(p.address, pointee, p.alignment), pointee};
+    return gir::value{builder_.emit_load(p.address, pointee, p.alignment), plain};
 }
 
 auto analyzer::settle(const place& p) -> place {

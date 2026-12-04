@@ -537,10 +537,41 @@ auto cast_rejection_reason(const type&                        from,
     return stdx::none;
 }
 
+auto type_name_map::identity_of(const type& t) -> stdx::option<identity> {
+    const auto table{t.get_symbol_table_idx_opt()};
+    if (!table) { return stdx::none; }
+    const auto instance{t.get_instance_id()};
+    return identity{.table = *table, .instance = instance ? static_cast<u64>(*instance) : ~u64{0}};
+}
+
+auto type_name_map::identity_hash::operator()(const identity& id) const noexcept -> u64 {
+    stdx::hasher h{static_cast<u64>(id.table)};
+    h.combine(id.instance);
+    return h.finalize();
+}
+
+auto type_name_map::insert_or_assign(const type& t, std::string_view name) -> void {
+    if (const auto id{identity_of(t)}) {
+        by_identity_.insert_or_assign(*id, name);
+        return;
+    }
+    by_type_.insert_or_assign(&t, name);
+}
+
+auto type_name_map::find(const type& t) const -> stdx::option<std::string_view> {
+    if (const auto id{identity_of(t)}) {
+        if (const auto it{by_identity_.find(*id)}; it != by_identity_.end()) { return it->second; }
+        return stdx::none;
+    }
+    if (const auto it{by_type_.find(&t)}; it != by_type_.end()) { return it->second; }
+    return stdx::none;
+}
+
 auto type::to_string(stdx::option<const type_name_map&> names) const -> std::string {
     if (names) {
-        if (const auto it{names->find(this)}; it != names->end()) {
-            return std::string{it->second};
+        // A `volatile` copy says so, as a scalar's does; `mut` shows on the container holding it
+        if (const auto name{names->find(*this)}) {
+            return fmt::format("{}{}", leaf_qualifier(*this), *name);
         }
     }
 
