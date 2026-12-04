@@ -89,6 +89,8 @@ class analyzer {
         source at;
         // What the subject implements of what the item requires, when it has part of it
         stdx::option<std::string> close{};
+        // The type that didn't implement the bound, for a `Type: Interface` item
+        stdx::option<sema::type&> subject{};
     };
 
   public:
@@ -663,6 +665,10 @@ class analyzer {
                                       const source&     src) -> stdx::err<stop>;
     // A runtime value of `type` the check knows nothing about, as a stand-in's method returns
     [[nodiscard]] auto opaque_value(sema::type& type) -> operand;
+    // Checks a default wrapper's body over stand-ins, reporting at the call that left defaults off
+    [[nodiscard]] auto follow_default_wrapper(generic_fn&     g,
+                                              generic_binding binding,
+                                              const source&   src) -> result<operand>;
     // Loads a `dyn` receiver's data and vtable entry before the call's arguments are computed
     void prepare_dyn_call(inst_id call);
     [[nodiscard]] auto

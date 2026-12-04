@@ -13,6 +13,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/ip/pool.hh"
@@ -212,6 +213,17 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
 
 auto analyzer::exceeds_bounds(const sema::type& stand_in, std::string message, const source& src)
     -> stdx::err<stop> {
+    // A use inside a default wrapper is the caller's, made where it left the argument off
+    if (const auto site{comp_.check_site_here()}) {
+        analyzer   at_site{comp_, *site->u};
+        const auto restore{comp_.enter_check_site(stdx::none)};
+        DISCARD(at_site.exceeds_bounds(
+            stand_in,
+            fmt::format("{}, through the default arguments of '{}'", message, site->callee),
+            site->at));
+        DISCARD(comp_.enter_check_site(restore));
+        return stdx::err{stop::POISON};
+    }
     const auto info{comp_.stand_in_of(stand_in)};
     if (!info || !info->bound_at) {
         return comp_.report(u_, src, sema::error::BODY_EXCEEDS_BOUNDS, std::move(message));
@@ -229,6 +241,29 @@ auto analyzer::exceeds_bounds(const sema::type& stand_in, std::string message, c
                         sema::error::BODY_EXCEEDS_BOUNDS,
                         std::move(message),
                         comp_.located_note(*info->owner, *info->bound_at, note));
+}
+
+auto analyzer::follow_default_wrapper(generic_fn& g, generic_binding binding, const source& src)
+    -> result<operand> {
+    auto& returned{*binding.return_type};
+    auto& fn{*TRY(comp_.instance_for(g, std::move(binding)))};
+    fn.queued   = true;
+    fn.analyzed = true;
+
+    // The wrapper only fills the defaults in, so its body is checked where the call was made
+    const auto    callee{ast::wrapped_name(g.name).value_or(g.name)};
+    const auto    outer{comp_.enter_check_site(
+        comp_.check_site_here() ? comp_.check_site_here()
+                                : stdx::option<check_site>{check_site{&u_, src, callee}})};
+    gir::module_t scratch{*g.owner->source, comp_.arena(), comp_.constants()};
+    auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
+    {
+        analyzer body{comp_, *g.owner, fn, gir_fn};
+        DISCARD(body.analyze_function());
+    }
+    DISCARD(comp_.enter_check_site(outer));
+    TRY(require_runtime(src));
+    return opaque_value(returned);
 }
 
 auto analyzer::opaque_value(sema::type& type) -> operand {

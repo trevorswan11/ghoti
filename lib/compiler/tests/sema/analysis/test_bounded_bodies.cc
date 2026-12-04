@@ -128,4 +128,53 @@ TEST_CASE("a generic whose only type is unbounded isn't checked") {
               .empty());
 }
 
+TEST_CASE("passing a bounded type on checks the callee's bounds against the caller's (#810)") {
+    const auto messages{checked_messages(R"(
+        const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {
+            return items[0];
+        };
+        const caller = fn(comptime T: type, items: []T): T where T: builtin.PartialEquatable {
+            return smallest(T, items);
+        };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() ==
+          "'caller' passes 'T' to 'smallest', which requires 'T: PartialComparable'");
+}
+
+TEST_CASE("bounds a caller's bounds imply pass, and a callee's body isn't checked for it") {
+    CHECK(checked_messages(R"(
+        const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {
+            return items[0];
+        };
+        const loose = fn(comptime T: type, x: T): i32 { return x.anything(); };
+        const caller = fn(comptime T: type, items: []T): bool where T: builtin.Comparable {
+            const low = smallest(T, items);
+            _ = loose(T, low);
+            let maybe: builtin.Option(T) = .of(low);
+            return maybe.is_some() and low == items[0];
+        };
+    )")
+              .empty());
+}
+
+TEST_CASE("an omitted default argument's bounds are checked at the call") {
+    const auto messages{checked_messages(R"(
+        const asc = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool where T: builtin.PartialComparable {
+            return fn(lhs: &T, rhs: &T): bool { return *lhs < *rhs; };
+        };
+        const sorts = fn(comptime T: type, items: []mut T, less: impl Fn(lhs: &T, rhs: &T): bool = asc(T)): void {
+            _ = items;
+            _ = less;
+        };
+        const caller = fn(comptime T: type, items: []mut T): void where T: builtin.PartialEquatable {
+            sorts(T, items);
+        };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() ==
+          "'caller' passes 'T' to 'asc', which requires 'T: PartialComparable', "
+          "through the default arguments of 'sorts'");
+}
+
 } // namespace ghoti::tests

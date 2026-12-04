@@ -304,6 +304,14 @@ class compilation {
     auto check_bounded_generics() -> void;
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
+    // The call a check followed into a default wrapper, if it's inside one
+    [[nodiscard]] auto check_site_here() const noexcept -> const stdx::option<check_site>& {
+        return check_site_;
+    }
+    // Follows a call into a default wrapper, returning the site it replaced
+    auto enter_check_site(stdx::option<check_site> site) -> stdx::option<check_site> {
+        return std::exchange(check_site_, site);
+    }
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return arena_; }
 
     // `dyn` (dyn.cc)
@@ -756,6 +764,7 @@ class compilation {
     // Each stand-in's knowledge, by its id
     std::vector<stand_in_info> stand_ins_;
     u32                        checking_bounds_{0};
+    stdx::option<check_site>   check_site_;
     // Generics waiting for their bounded-body check, and every one ever queued
     std::vector<gsl::not_null<generic_fn*>>                        bounded_pending_;
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;

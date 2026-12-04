@@ -82,7 +82,9 @@ auto analyzer::failed_where_item(gsl::span<const where_check> items)
             .index = i,
             .item  = fmt::format(
                 "'{}: {}'", ctx.type_display_name(subject), ctx.type_display_name(iface)),
-            .at = at,
+            .at      = at,
+            .close   = stdx::none,
+            .subject = subject,
         };
         if (has && lacks) {
             failure.close = fmt::format("'{}' implements '{}', but not '{}'",
