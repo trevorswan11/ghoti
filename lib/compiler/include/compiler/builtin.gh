@@ -661,14 +661,17 @@ pub const Order = enum {
 /// nothing. `std.cmp.PartialEquatable` is this interface.
 pub const PartialEquatable = interface {
     /// Whether the two are equal. The default compares a struct field by field, and a tagged
-    /// union by its tag, then its payload, so an empty impl derives it.
+    /// union by its tag, then its payload, so an empty impl derives it. Fields marked
+    /// `@[mark(Skip)]` are left out.
     pub const eq = fn(&self, other: &@This()): bool {
         const T = @This();
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
-                require_field(T, field.name, field.type, PartialEquatable, "eq");
-                if (@field(self, field.name) != @field(other, field.name)) return false;
+                if comptime (!has_marker(field, Skip)) {
+                    require_field(T, field.name, field.type, PartialEquatable, "eq");
+                    if (@field(self, field.name) != @field(other, field.name)) return false;
+                }
             }
             return true;
         } else if comptime (info == .union) {
@@ -677,6 +680,7 @@ pub const PartialEquatable = interface {
             if (tag != @tagName(*other)) return false;
             unroll for (info.union.fields) |field| {
                 if (tag == field.name) {
+                    if comptime (has_marker(field, Skip)) return true;
                     require_field(T, field.name, field.type, PartialEquatable, "eq");
                     return @field(self, field.name) == @field(other, field.name);
                 }
@@ -704,14 +708,16 @@ pub const PartialComparable = interface : PartialEquatable {
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
-                require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
-                let order =
-                    field_partial_order(@field(self, field.name), @field(other, field.name));
-                let equal = match (order) {
-                    .some => |o| o == .eq,
-                    .none => false,
-                };
-                if (!equal) return order;
+                if comptime (!has_marker(field, Skip)) {
+                    require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
+                    let order =
+                        field_partial_order(@field(self, field.name), @field(other, field.name));
+                    let equal = match (order) {
+                        .some => |o| o == .eq,
+                        .none => false,
+                    };
+                    if (!equal) return order;
+                }
             }
             return .of(.eq);
         } else if comptime (info == .union) {
@@ -721,6 +727,7 @@ pub const PartialComparable = interface : PartialEquatable {
             let tag = @tagName(*self);
             unroll for (info.union.fields) |field| {
                 if (tag == field.name) {
+                    if comptime (has_marker(field, Skip)) return .of(.eq);
                     require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
                     return field_partial_order(@field(self, field.name), @field(other, field.name));
                 }
@@ -741,9 +748,11 @@ pub const Comparable = interface : PartialComparable + Equatable {
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
-                require_field(T, field.name, field.type, Comparable, "cmp");
-                let order = field_order(@field(self, field.name), @field(other, field.name));
-                if (order != .eq) return order;
+                if comptime (!has_marker(field, Skip)) {
+                    require_field(T, field.name, field.type, Comparable, "cmp");
+                    let order = field_order(@field(self, field.name), @field(other, field.name));
+                    if (order != .eq) return order;
+                }
             }
             return .eq;
         } else if comptime (info == .union) {
@@ -753,6 +762,7 @@ pub const Comparable = interface : PartialComparable + Equatable {
             let tag = @tagName(*self);
             unroll for (info.union.fields) |field| {
                 if (tag == field.name) {
+                    if comptime (has_marker(field, Skip)) return .eq;
                     require_field(T, field.name, field.type, Comparable, "cmp");
                     return field_order(@field(self, field.name), @field(other, field.name));
                 }
@@ -779,6 +789,18 @@ pub const Comparable = interface : PartialComparable + Equatable {
         if (self.cmp(&high) == .gt) return high;
         return *self;
     };
+};
+
+/// Marks a field, `@[mark(Skip)]`, for the derived comparisons to leave out. A skipped union
+/// variant's payload always compares equal. `std.cmp.Skip` is this type.
+pub const Skip = struct {};
+
+/// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`
+const has_marker = fn(comptime field: auto, comptime M: type): bool {
+    unroll for (field.markers) |marker| {
+        if comptime (marker == M) return true;
+    }
+    return false;
 };
 
 /// Reports a field the default `method` can't compare, naming it
@@ -1096,6 +1118,8 @@ pub const StructFieldInfo = struct {
     pub alignment: usize = 0,
     /// Whether the field is `pub`, readable from other modules like a hand-written `pub` field.
     pub is_pub: bool = false,
+    /// The field's `@[mark(M)]` types, in written order.
+    pub markers: []type = &.{},
 };
 
 pub const StructInfo = struct {
@@ -1108,6 +1132,8 @@ pub const StructInfo = struct {
 pub const UnionFieldInfo = struct {
     pub name: []u8,
     pub @"type": type,
+    /// The variant's `@[mark(M)]` types, in written order.
+    pub markers: []type = &.{},
 };
 
 pub const UnionInfo = struct {

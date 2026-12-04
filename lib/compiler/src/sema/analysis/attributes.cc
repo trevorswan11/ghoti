@@ -224,8 +224,10 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
     // A declaration's function-only attributes reach its literal, so a kind may come twice
     std::vector<attribute_item> applied;
     for (const auto& item : items) {
-        const auto seen{std::ranges::any_of(
-            applied, [&](const attribute_item& earlier) { return earlier.kind == item.kind; })};
+        const auto seen{!ast::attribute_spec_of(item.kind).repeatable &&
+                        std::ranges::any_of(applied, [&](const attribute_item& earlier) {
+                            return earlier.kind == item.kind;
+                        })};
         if (seen) {
             DISCARD(comp_.report(u_,
                                  item.src,
@@ -275,6 +277,9 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
             break;
         // AstGen expands a derive into impls, so it never reaches here
         case attribute_kind::DERIVE: break;
+        case attribute_kind::MARK:
+            resolved.markers.emplace_back(TRY(resolve_type(item.args.front(), item.src)));
+            break;
         }
     }
 

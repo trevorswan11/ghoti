@@ -15,6 +15,10 @@ pub const PartialComparable = builtin.PartialComparable;
 /// A total order, with `max`, `min` and `clamp`
 pub const Comparable = builtin.Comparable;
 
+/// Marks a field, `@[mark(std.cmp.Skip)]`, for the derived comparisons to leave out. A skipped
+/// union variant's payload always compares equal.
+pub const Skip = builtin.Skip;
+
 test Order "then chains keys and reverse flips" {
     @expect(Order.eq.then(.lt) == .lt);
     @expect(Order.gt.then(.lt) == .gt);
@@ -25,6 +29,15 @@ test Order "then chains keys and reverse flips" {
     }) == .gt);
     @expect(Order.lt.is_lt() and Order.lt.is_le() and !Order.lt.is_ge());
     @expect(Order.eq.is_le() and Order.eq.is_ge() and !Order.eq.is_gt());
+}
+
+@[derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
+
+test Skip "a skipped field is left out of derived comparisons" {
+    const a = Entry{ .key = 1, .hits = 5 };
+    const b = Entry{ .key = 1, .hits = 9 };
+    @expect(a == b and !(a < b));
+    @expect(a < Entry{ .key = 2, .hits = 0 });
 }
 
 const Version = struct { major: u32, minor: u32 };

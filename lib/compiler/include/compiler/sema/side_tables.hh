@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include <gsl/pointers>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -59,6 +60,8 @@ struct resolved_attributes {
     stdx::option<ast::attribute_kind>    dependent{};
     stdx::option<ast::symbol_visibility> visibility{};
     stdx::option<sema::alignment>        alignment{};
+    // A field's `@[mark(M)]` types, in written order
+    std::vector<gsl::not_null<type*>> markers{};
 
     [[nodiscard]] auto operator==(const resolved_attributes&) const noexcept -> bool = default;
 };

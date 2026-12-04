@@ -63,6 +63,7 @@ struct synthetic_field {
     bool                          is_public{true};
     // The value a `@Struct` descriptor's `default_value` points at
     stdx::option<ip::index> default_value{};
+    std::vector<gsl::not_null<sema::type*>> markers{};
 };
 
 // How a `@Union` descriptor lays its union out

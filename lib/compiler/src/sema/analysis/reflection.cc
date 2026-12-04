@@ -76,6 +76,15 @@ auto analyzer::info_slice(std::string_view       elem_name,
     return comp_.constants().intern(ip::aggregate_value{std::move(items)}, slice);
 }
 
+auto analyzer::info_types(gsl::span<const gsl::not_null<sema::type*>> types) -> ip::index {
+    auto& slice{
+        comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, builtin(sema::type_kind::TYPE))};
+    std::vector<stdx::option<ip::index>> items;
+    items.reserve(types.size());
+    for (const auto type : types) { items.emplace_back(interned_type(*type)); }
+    return comp_.constants().intern(ip::aggregate_value{std::move(items)}, slice);
+}
+
 auto analyzer::info_name(std::string_view name) -> ip::index {
     auto& ctx{comp_.ctx()};
     auto& text{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
@@ -270,6 +279,9 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
                        info_int(sema::to_bytes_or_zero(st.explicit_field_alignment(i)),
                                 builtin(sema::type_kind::USIZE))},
             info_field{"is_pub", info_bool(st.is_field_public(i))},
+            info_field{"markers",
+                       info_types(i < st.field_markers.size() ? st.field_markers[i]
+                                                              : gsl::span<const gsl::not_null<sema::type*>>{})},
         };
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));
     }
@@ -293,6 +305,9 @@ auto analyzer::union_info(sema::type& type, const source& src) -> result<ip::ind
         const std::array field{
             info_field{"name", info_name(ut.field_names[i])},
             info_field{"type", interned_type(ut.type_at(i))},
+            info_field{"markers",
+                       info_types(i < ut.field_markers.size() ? ut.field_markers[i]
+                                                              : gsl::span<const gsl::not_null<sema::type*>>{})},
         };
         fields.emplace_back(TRY(info_struct("UnionFieldInfo", field, src)));
     }

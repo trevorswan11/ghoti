@@ -1607,6 +1607,8 @@ class analyzer {
                                   std::vector<ip::index> elements,
                                   const source&          src) -> result<ip::index>;
     [[nodiscard]] auto info_name(std::string_view name) -> ip::index;
+    // A `[]type` of `types`
+    [[nodiscard]] auto info_types(gsl::span<const gsl::not_null<sema::type*>> types) -> ip::index;
     [[nodiscard]] auto info_bool(bool value) -> ip::index;
     [[nodiscard]] auto info_int(u64 value, sema::type& type) -> ip::index;
     // Field `index`'s default folded at compile time, none when it has none or it doesn't fold

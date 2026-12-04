@@ -39,6 +39,7 @@ constexpr std::array ALIASES{
     std_alias{"Equatable", "std.cmp.Equatable"},
     std_alias{"PartialComparable", "std.cmp.PartialComparable"},
     std_alias{"Comparable", "std.cmp.Comparable"},
+    std_alias{"Skip", "std.cmp.Skip"},
     std_alias{"Flow", "std.ops.Flow", "(i32, bool)"},
     std_alias{"Unwrappable", "std.ops.Unwrappable"},
     std_alias{"Rewrappable", "std.ops.Rewrappable"},

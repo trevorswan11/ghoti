@@ -465,9 +465,12 @@ auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
     const auto un{target.get_data().as_opt<sema::types::union_t>()};
     const auto fields{st ? st->fields : un->fields};
     const auto names{st ? st->field_names : un->field_names};
+    const auto markers{st ? st->field_markers : un->field_markers};
+    const auto skip{TRY(prelude_type("Skip", u, at))};
     for (usize i{0}; i < fields.size(); ++i) {
-        // A `void` variant has nothing to compare
+        // A `void` variant has nothing to compare, and a skipped field is left out
         if (!fields[i]) { continue; }
+        if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
         if (TRY(implements(*fields[i], iface))) { continue; }
         return fail(fmt::format("{} `{}` is a '{}', which doesn't implement it",
                                 st ? "field" : "variant",

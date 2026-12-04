@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -185,6 +186,13 @@ auto compilation::lasting_name(std::string_view name) -> std::string_view {
     auto chars{make_uninit_span<char>(ctx_.arena, name.size())};
     std::ranges::copy(name, chars.begin());
     return {chars.data(), chars.size()};
+}
+
+auto compilation::lasting_markers(gsl::span<const gsl::not_null<sema::type*>> markers)
+    -> gsl::span<const gsl::not_null<sema::type*>> {
+    auto span{make_uninit_span<gsl::not_null<sema::type*>>(ctx_.arena, markers.size())};
+    std::ranges::uninitialized_copy(markers, span);
+    return span;
 }
 
 auto compilation::nominal_number(const sema::type& t) -> usize {
@@ -425,6 +433,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const auto count{rec.count()};
     auto       field_types{ctx.pool.get_many_pending(count)};
     auto       alignments{ctx.arena.make_span<stdx::option<sema::alignment>>(count)};
+    auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
         rec.skip_u32();
@@ -434,6 +443,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
         const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         alignments[i]  = resolved.alignment;
+        markers[i]     = comp_.lasting_markers(resolved.markers);
         field_types[i] = *TRY(field_type_of(type_body, default_body, name, field_src));
         TRY(check_storable(*field_types[i], field_src));
         TRY(check_inhabited(*field_types[i], field_src));
@@ -464,7 +474,9 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            is_extern,
                                            is_packed,
                                            alignments,
-                                           sema::declared_names(ctx.arena, *u_.source, fields));
+                                           sema::declared_names(ctx.arena, *u_.source, fields),
+                                           gsl::span<const bool>{},
+                                           markers);
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
@@ -513,12 +525,14 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
     auto&      ctx{comp_.ctx()};
     const auto count{rec.count()};
     auto       field_types{ctx.pool.get_many_pending(count)};
+    auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto  name{rec.str_field()};
         const auto  type_body{rec.body_field()};
         const auto  attrs{rec.body_field()};
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
         const auto  resolved{TRY(fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
+        markers[i]     = comp_.lasting_markers(resolved.markers);
         field_types[i] = *TRY(field_type_of(type_body, stdx::none, name, field_src));
         TRY(check_storable(*field_types[i], field_src));
         // A type constructor's instance may hold a `mut?` view its call was given
@@ -586,7 +600,8 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                           is_extern,
                                           is_packed,
                                           tag_enum,
-                                          sema::declared_names(ctx.arena, *u_.source, fields));
+                                          sema::declared_names(ctx.arena, *u_.source, fields),
+                                          markers);
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }

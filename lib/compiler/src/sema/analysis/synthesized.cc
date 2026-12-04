@@ -84,11 +84,13 @@ auto compilation::synthesize_struct(nominal&                         n,
     auto alignments{ctx_.arena.make_span<stdx::option<sema::alignment>>(fields.size())};
     auto names{make_uninit_span<std::string_view>(ctx_.arena, fields.size())};
     auto publics{make_uninit_span<bool>(ctx_.arena, fields.size())};
+    auto markers{ctx_.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
         alignments[i]  = fields[i].alignment;
         names[i]       = lasting_name(fields[i].name);
         publics[i]     = fields[i].is_public;
+        markers[i]     = lasting_markers(fields[i].markers);
         n.synthetic_defaults.emplace_back(fields[i].default_value);
     }
 
@@ -100,7 +102,8 @@ auto compilation::synthesize_struct(nominal&                         n,
                                            is_packed,
                                            alignments,
                                            gsl::span<const std::string_view>{names},
-                                           gsl::span<const bool>{publics});
+                                           gsl::span<const bool>{publics},
+                                           markers);
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -111,9 +114,11 @@ auto compilation::synthesize_union(nominal&                         n,
     if (n.state == nominal_state::RESOLVED) { return; }
     auto field_types{ctx_.pool.get_many_pending(fields.size())};
     auto names{make_uninit_span<std::string_view>(ctx_.arena, fields.size())};
+    auto markers{ctx_.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
         names[i]       = lasting_name(fields[i].name);
+        markers[i]     = lasting_markers(fields[i].markers);
     }
 
     n.type->resolve<sema::types::union_t>(field_types,
@@ -124,7 +129,8 @@ auto compilation::synthesize_union(nominal&                         n,
                                           shape.is_extern,
                                           shape.is_packed,
                                           shape.tag_enum,
-                                          gsl::span<const std::string_view>{names});
+                                          gsl::span<const std::string_view>{names},
+                                          markers);
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -417,6 +423,15 @@ auto analyzer::descriptor_fields(ip::index        desc,
                 fmt::format("field '{}' can't be a 'noreturn', which has no values", *name));
         }
         synthetic_field field{.name = *name, .type = &pool.type_at(*type_index)};
+        if (const auto markers_index{TRY(known_field(*element, "markers", src))}) {
+            const auto markers{known_as<ip::aggregate_value>(pool, *markers_index)};
+            const auto not_types{fmt::format("field '{}' markers must be types", field.name)};
+            if (!markers) { return failed(not_types); }
+            for (const auto marker : markers->elements) {
+                if (!marker || !pool.is_type(*marker)) { return failed(not_types); }
+                field.markers.emplace_back(&pool.type_at(*marker));
+            }
+        }
         if (!is_struct) {
             out.emplace_back(std::move(field));
             continue;
