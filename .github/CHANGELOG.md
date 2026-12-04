@@ -1218,6 +1218,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Slices and arrays compare element by element with `==` and `!=`, and lexicographically with `<` and the others, a prefix first; `"abc" == "abc"` holds at runtime too (#772)
 - The language's types implement the comparison interfaces as their operators behave, for `@implements` and `impl` bounds: integers, `bool`, enums and pointers all four, floats only the partial ones since NaN equals nothing, slices and arrays as their elements, `void` all four, and `type` only equality (#772)
     - Two values of one enum order by their values with `<` and the others, so a derived or empty-impl `Comparable` works on an enum too
+- Fixed: a type constructor's instance given `undefined`, as `let r: B(u8) = undefined;`, crashed the compiler when its storage was laid out, unless a field was read first; locals, `let mut`, arrays of instances, globals and an `Option` of one all resolve the instance now (#787)
 - Fixed: a value copied out of a mutable array, as `let p = items[0];` from a `[_]mut T`, had none of `T`'s impls, so its impl methods and comparisons weren't found (#780)
 - An empty impl of a comparison interface derives it: `impl std.cmp.Comparable for Point {}` compares a struct field by field, a tagged union by its tag in declaration order and then its payload, and an enum by its value (#773)
     - A field whose type can't be compared is reported by name, as `Holder.inner is a 'Opaque', which `eq` can't compare`, and so is an untagged union

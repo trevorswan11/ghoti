@@ -1165,4 +1165,26 @@ TEST_CASE("a rejecting ctor from another module works in a generic signature") {
     }
 }
 
+TEST_CASE("an instance stored as undefined resolves its fields for its storage (#787)") {
+    CHECK(helpers::compile_and_run(R"(
+        const B = fn(comptime T: type): type { return struct { v: T }; };
+        let mut global: B(u32) = undefined;
+        pub const main = fn(): i32 {
+            let r: B(u8) = undefined;
+            _ = r;
+            let copy = r;
+            _ = copy;
+            let mut m: B(u16) = undefined;
+            _ = m;
+            let many: [2]B(i8) = undefined;
+            _ = many;
+            let maybe: builtin.Option(B(u64)) = undefined;
+            _ = maybe;
+            _ = global;
+            global = .{ .v = 42 };
+            return @intCast(global.v);
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

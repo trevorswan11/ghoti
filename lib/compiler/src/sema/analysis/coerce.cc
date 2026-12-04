@@ -458,6 +458,12 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         if (pool.is_type(*index)) { return stdx::none; }
         const auto& v{pool.value_at(*index)};
         if (from.get_kind() == sema::type_kind::UNDEFINED) {
+            // Nothing builds the value, so a type constructor's instance resolves its fields here
+            gsl::not_null leaf{&target};
+            while (const auto arr{leaf->get_data().as_opt<sema::types::array>()}) {
+                leaf = &arr->underlying;
+            }
+            TRY(comp_.require_fields(u_, src, *leaf));
             return operand{pool.intern(ip::undefined_value{}, target)};
         }
 
