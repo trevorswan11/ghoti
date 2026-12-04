@@ -3,7 +3,6 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/memory.hh>
@@ -15,10 +14,11 @@
 
 namespace ghoti::tests {
 
-// A `ghoti lsp` child process a test drives through the server's real message loop. Requests are
-// answered in order: whatever the server publishes before a response is kept, so diagnostics can
-// be read afterwards. Document text may hold `$name` markers, which are removed and remembered as
-// positions, as in `let x = b.$cursor`; `${name}` marks the start of a word, as in `${call}add(1)`
+// A `ghoti lsp` child process a test drives through the server's real message loop.
+// - Requests are answered in order and publishes are keptso diagnostics can be read afterwards
+// - Document text may hold `$name` markers, which are removed and remembered as positions
+//   - e.g. `let x = b.$cursor`
+//   - e.g. `${name}` marks the start of a word, as in `${call}add(1)`
 class lsp_session {
   public:
     struct options {
@@ -31,12 +31,12 @@ class lsp_session {
         bool initialize{true};
     };
 
+  public:
     lsp_session();
     explicit lsp_session(options opts);
     lsp_session(const lsp_session&)                    = delete;
     auto operator=(const lsp_session&) -> lsp_session& = delete;
-    // Shuts the server down if the test didn't, asserting nothing, since a failed test may be
-    // unwinding
+    // Shuts the server down if the test didn't
     ~lsp_session();
 
     // The URI the server reports for a document named `name` that exists only in the editor

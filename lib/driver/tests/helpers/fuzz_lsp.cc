@@ -19,6 +19,8 @@
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
+#include "helpers/fuzz.hh"
+#include "helpers/fuzz_syntax.hh"
 
 namespace ghoti::tests::fuzz {
 
@@ -258,8 +260,7 @@ auto try_remove(const std::filesystem::path& path) -> void {
     return lsp::json::parse(message.substr(start + 4)).value_or(nullptr);
 }
 
-// The JSON pointer to where the whole document text sits in a message, a `didOpen`'s or a full
-// `didChange`'s
+// The JSON pointer to where the whole document text sits in a didOpen/didChange message
 [[nodiscard]] auto text_slot(lsp::json_view json) -> stdx::option<std::string_view> {
     const auto method{json.member("method")};
     const auto params{json.member("params")};

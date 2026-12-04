@@ -23,8 +23,7 @@ namespace ghoti::path_utils {
 // which turns anything it can't hold into '?'
 [[nodiscard]] auto display(const std::filesystem::path& path) -> std::string;
 
-// Whether `path` is `dir` or under it, by name: neither is resolved, and names compare without case
-// on Windows
+// Whether `path` is `dir` or under it by name: case insensitive (Windows) and neither is resolved
 [[nodiscard]] auto is_within(const std::filesystem::path& path, const std::filesystem::path& dir)
     -> bool;
 
