@@ -1,8 +1,11 @@
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -11,7 +14,7 @@
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/nominal.hh"
-#include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"

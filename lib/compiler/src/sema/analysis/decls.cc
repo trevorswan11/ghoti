@@ -393,14 +393,14 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
         for (const auto decl : u.uir->root_namespace().decls) { scan(u, decl); }
     }
 
-    // An impl's methods are its interface's, or its own when it implements none. A parameterized
-    // impl's are named for each instance they serve, so they never claim a bare name
+    // An impl's methods are its interface's, or its own when it implements none
     for (const auto entry : impls_) {
         const auto& u{*entry->owner};
         if (record_reader params{*u.uir, u.uir->data_of(entry->inst).pl.extra};
             !params.body_field().empty()) {
             continue;
         }
+
         // An impl of something not an interface reports itself and declares nothing
         const auto implemented{impl_interface(*entry)};
         if (!implemented) { continue; }

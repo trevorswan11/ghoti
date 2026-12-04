@@ -221,12 +221,11 @@ struct closure_capture {
     stdx::option<expr_handle> init{};
 };
 
-// One item of a `where` clause: `Type: A + B`, the interfaces a type must implement, or
-// `(condition)`, a compile-time `bool`
+// One item of a `where` clause
 struct where_item {
     stdx::option<explicit_type_id> subject{};
-    std::vector<explicit_type_id>  interfaces{};
-    stdx::option<expr_handle>      condition{};
+    std::vector<explicit_type_id>  interfaces{}; // the interfaces a type must implement
+    stdx::option<expr_handle>      condition{};  // a compile-time `bool` `(condition)`
 };
 
 struct function_expr {

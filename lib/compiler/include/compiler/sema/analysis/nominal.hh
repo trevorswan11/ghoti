@@ -105,12 +105,12 @@ struct impl_instance {
     stdx::option<std::string> vtable{};
 };
 
-// One item of a `where` clause as AstGen lowers it: an interface type `bound` that the type
-// `subject` must implement, or a `bool` condition `bound` with an empty `subject`
+// One item of a `where` clause as AstGen lowers it
 struct where_check {
-    gsl::span<const inst_id> subject;
-    gsl::span<const inst_id> bound;
+    gsl::span<const inst_id> subject; // a `bool` condition `bound` with an empty `subject`
+    gsl::span<const inst_id> bound;   // an interface type `bound` that `subject` must implement
 };
+
 // A function's `where` clause
 [[nodiscard]] auto func_where(const module_t& m, inst_id func) -> std::vector<where_check>;
 // An impl's `where` clause

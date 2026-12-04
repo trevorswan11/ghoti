@@ -213,8 +213,7 @@ class parser {
         bool           outside_functions_{false};
     };
 
-    // While alive, a `:` ends an expression instead of starting a label, as after a `where`
-    // clause's subject
+    // While alive, a `:` ends an expression instead of starting a label
     class colon_ends_scope {
       public:
         explicit colon_ends_scope(parser& p)
