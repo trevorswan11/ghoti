@@ -136,14 +136,14 @@ pub const is_sorted = fn(
 };
 
 /// A comparator for ascending order with the default comparison operator
-pub const asc = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
+pub const asc = fn(comptime T: type): fn(lhs: T, rhs: T): bool where T: std.cmp.PartialComparable {
     return fn(lhs: T, rhs: T): bool {
         return lhs < rhs;
     };
 };
 
 /// A comparator for descending order with the default comparison operator
-pub const desc = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
+pub const desc = fn(comptime T: type): fn(lhs: T, rhs: T): bool where T: std.cmp.PartialComparable {
     return fn(lhs: T, rhs: T): bool {
         return lhs > rhs;
     };

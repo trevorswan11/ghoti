@@ -268,7 +268,7 @@ test min {
 pub const Order = builtin.Order;
 
 /// Given two numbers, this function returns the order they are with respect to each other.
-pub const order = fn(a: auto, b: auto): Order {
+pub const order = fn(a: auto, b: auto): Order where @TypeOf(a, b): std.cmp.PartialComparable {
     if (a == b) return .eq;
     if (a < b) return .lt;
     if (a > b) return .gt;

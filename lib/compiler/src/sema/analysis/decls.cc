@@ -396,6 +396,11 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
     // An impl's methods are its interface's, or its own when it implements none
     for (const auto entry : impls_) {
         const auto& u{*entry->owner};
+        if (record_reader params{*u.uir, u.uir->data_of(entry->inst).pl.extra};
+            !params.body_field().empty()) {
+            continue;
+        }
+
         // An impl of something not an interface reports itself and declares nothing
         const auto implemented{impl_interface(*entry)};
         if (!implemented) { continue; }
@@ -627,6 +632,18 @@ auto compilation::declare_function(const unit&           u,
     auto& return_type{*TRY(sig.signature_type(ret, src))};
     TRY(sig.check_storable(return_type, src));
     TRY(sig.check_passable(return_type, src));
+
+    // With no parameter to bind, a `where` clause is checked once, where the function is
+    if (const auto wheres{func_where(m, func)}; !wheres.empty()) {
+        if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
+            return report(u,
+                          failed->at,
+                          sema::error::UNMET_BOUND,
+                          fmt::format("'{}' requires {}, which doesn't hold",
+                                      m.string(d.name),
+                                      failed->item));
+        }
+    }
 
     // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
     // `Unwrappable` one can be tested for

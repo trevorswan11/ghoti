@@ -808,7 +808,7 @@ TEST_CASE("formatter round trip: functions and types") {
     round_trips("const pick = fn(): fn(n: i32): i32 { return inc; };");
     round_trips("const pick = fn(): extern fn(n: i32): i32 { return inc; };");
     round_trips("_ = pick()(1);");
-    round_trips("const where = fn(): i32 { return if comptime 1 else 2; };");
+    round_trips("const here = fn(): i32 { return if comptime 1 else 2; };");
     round_trips("const f = fn(a: i32, b: i32): i32 { return if comptime (a < b) a else b; };");
     round_trips("let mut cb: ^dyn Fn(): void = undefined;");
     round_trips("let mut w: &dyn Fn(Out = i32) = undefined;");
@@ -905,6 +905,26 @@ TEST_CASE("formatter prints an interface's requirements") {
     CHECK(format_source("const E = interface : std.cmp.Eq {};") ==
           "const E = interface : std.cmp.Eq {};\n");
     round_trips("const C = interface : A + B { pub const c = fn(&self): i32; };");
+}
+
+TEST_CASE("formatter prints where clauses on functions and impls") {
+    CHECK(format_source(
+              "const f = fn(comptime T: type, x: T): T where T:A+B,(true) { return x; };") ==
+          "const f = fn(comptime T: type, x: T): T where T: A + B, (true) {\n"
+          "    return x;\n"
+          "};\n");
+    round_trips("const g = fn(x: auto): i32 where @TypeOf(x): Eq |y| { return y; };");
+    round_trips("impl(T: type) Eq for Box(T) where T: Eq {}");
+    CHECK(format_source("const long_function_name = fn(comptime T: type, comptime U: type): T "
+                        "where T: SomeLongInterface + AnotherInterface, U: YetAnotherInterface { "
+                        "return 0; };") ==
+          R"(const long_function_name = fn(
+    comptime T: type,
+    comptime U: type,
+): T where T: SomeLongInterface + AnotherInterface, U: YetAnotherInterface {
+    return 0;
+};
+)");
 }
 
 TEST_CASE("formatter keeps small interfaces inline and breaks ones with bodies") {

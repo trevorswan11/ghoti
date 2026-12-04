@@ -82,6 +82,9 @@
 (dyn_type interface: (identifier) @type)
 (dyn_type interface: (dot_expression member: (identifier) @type))
 (interface_requirements (identifier) @type)
+(where_item subject: (identifier) @type)
+(where_item interface: (identifier) @type)
+(where_item interface: (dot_expression member: (identifier) @type))
 (interface_requirements (dot_expression member: (identifier) @type))
 (dyn_function_type name: (identifier) @type.builtin)
 (dyn_function_type return_type: (identifier) @type)
@@ -140,6 +143,7 @@
   "interface"
   "impl"
   "dyn"
+  "where"
   "callconv"
   "asm"
 ] @keyword

@@ -1333,6 +1333,21 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
     const bool has_defaults{
         std::ranges::any_of(parameters, [](const auto& p) { return p.default_value.has_value(); })};
 
+    // A `where` clause is checked where the function is instantiated, which needs a body
+    std::vector<where_item> where_clause;
+    if (parser.peek_token_is(syntax::token_type_t::WHERE)) {
+        const auto where_token{parser.get_peek_token()};
+        where_clause = TRY(parse_where_clause(parser));
+        if (!parser.peek_token_is(syntax::token_type_t::LBRACE) &&
+            !parser.peek_token_is(syntax::token_type_t::BW_OR)) {
+            return make_syntax_err("A `where` clause belongs to a function with a body; a function "
+                                   "type, an `extern` function or a required interface method has "
+                                   "no instantiation to check",
+                                   syntax::error::MISPLACED_WHERE,
+                                   where_token);
+        }
+    }
+
     // A capture clause names how the body takes what it lists, so a body must follow
     capture_clause clause;
     if (parser.peek_token_is(syntax::token_type_t::BW_OR)) {
@@ -1402,8 +1417,44 @@ auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
         literal.captures             = std::move(clause.captures);
         literal.captures_force_break = clause.force_break;
     }
+    if (!where_clause.empty()) {
+        parser.get_ast().get_as_mut<function_expr>(*fn).where_clause = std::move(where_clause);
+    }
     if (has_defaults) { parser.note_defaulted_function(*fn, fn_start); }
     return fn;
+}
+
+auto parse_where_clause(syntax::parser& parser)
+    -> stdx::result<std::vector<where_item>, syntax::diagnostic> {
+    using tt = syntax::token_type_t;
+    parser.advance(); // current == where
+    std::vector<where_item> items;
+    do {
+        if (!items.empty()) { parser.advance(); } // current == ,
+
+        // `(condition)`: any compile-time `bool`
+        if (parser.peek_token_is(tt::LPAREN)) {
+            parser.advance(); // current == (
+            parser.advance();
+            const auto condition{TRY(parser.parse_expression())};
+            TRY(parser.expect_peek(tt::RPAREN));
+            items.emplace_back(where_item{.condition = condition});
+            continue;
+        }
+
+        // `Type: A + B`, where a type written as an expression, like `@TypeOf(x)`, ends at the `:`
+        where_item item{.subject = TRY([&] {
+                            const syntax::parser::colon_ends_scope colon_ends{parser};
+                            return explicit_type::parse(parser);
+                        }())};
+        TRY(parser.expect_peek(tt::COLON));
+        do {
+            if (!item.interfaces.empty()) { parser.advance(); } // current == +
+            item.interfaces.emplace_back(TRY(explicit_type::parse(parser)));
+        } while (parser.peek_token_is(tt::PLUS));
+        items.emplace_back(std::move(item));
+    } while (parser.peek_token_is(tt::COMMA));
+    return items;
 }
 
 auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {

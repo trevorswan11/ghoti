@@ -293,7 +293,7 @@ test Alignment "methods agree with the free functions" {
 
 /// Returns true if and only if the slices have the same length and all elements
 /// compare true using equality operator.
-pub const eql = fn(comptime T: type, a: []T, b: []T): bool {
+pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.PartialEquatable {
     if (a.len != b.len) return false;
     if (a.len == 0) return true;
     if (@typeInfo(T) != .float and a.ptr == b.ptr) return true;
@@ -312,7 +312,11 @@ test eql "over bytes" {
 
 /// How two slices order lexicographically: by the first elements that differ, a prefix first.
 /// `a < b` gives the same answer; this returns the whole `Order`.
-pub const order = fn(comptime T: type, a: []T, b: []T): std.math.Order {
+pub const order = fn(
+    comptime T: type,
+    a: []T,
+    b: []T,
+): std.math.Order where T: std.cmp.PartialComparable {
     let n = if (a.len < b.len) a.len else b.len;
     for (0..n) |i| {
         if (a[i] < b[i]) return .lt;

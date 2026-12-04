@@ -79,6 +79,18 @@ struct incoming {
 
 // Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 class analyzer {
+  private:
+    // The first item of a `where` clause an analysis doesn't satisfy
+    struct where_failure {
+        usize index;
+        // As a message names it: `'f32: builtin.Comparable'`, or "its `where` condition"
+        std::string item;
+        // Where the clause writes the item
+        source at;
+        // What the subject implements of what the item requires, when it has part of it
+        stdx::option<std::string> close{};
+    };
+
   public:
     // A comptime analyzer, with no GIR function. `declaring` names the declaration whose value
     // it computes, which a `func` there declares
@@ -98,6 +110,11 @@ class analyzer {
     [[nodiscard]] auto analyze_unemitted(gsl::span<const inst_id> body) -> result<flow>;
     // The top-level statement this analysis checks, which a function literal in it is declared by
     auto checking_statement(decl_id decl) -> void { statement_.emplace(decl); }
+
+    // (where.cc)
+    // The first item of `items` this analysis, with its parameters bound, doesn't satisfy
+    [[nodiscard]] auto failed_where_item(gsl::span<const where_check> items)
+        -> result<stdx::option<where_failure>>;
     // A `test` block's body, which passes when it reaches its end
     [[nodiscard]] auto analyze_test(gsl::span<const inst_id> body) -> result<void>;
     // Runs the function's body at compile time on arguments of its parameter types

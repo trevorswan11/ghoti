@@ -726,6 +726,9 @@ auto impl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
         target_type = TRY(explicit_type::parse(parser));
     }
 
+    std::vector<where_item> where_clause;
+    if (parser.peek_token_is(tt::WHERE)) { where_clause = TRY(parse_where_clause(parser)); }
+
     if (!parser.peek_token_is(tt::LBRACE)) {
         return make_syntax_err("`impl` blocks require a `{ ... }` body",
                                syntax::error::IMPL_MISSING_TARGET,
@@ -756,7 +759,8 @@ auto impl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
                                       interface_type,
                                       target_type,
                                       std::move(members),
-                                      impl_params_force_break);
+                                      impl_params_force_break,
+                                      std::move(where_clause));
 }
 
 } // namespace ghoti::ast

@@ -599,6 +599,28 @@ auto generator::lower_capture_clause(const ast::function_expr& fn)
     return inits;
 }
 
+auto generator::where_bodies(const std::vector<ast::where_item>& items)
+    -> std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>> {
+    std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>> bodies;
+    for (const auto& item : items) {
+        if (item.condition) {
+            bodies.emplace_back(std::vector<inst_id>{}, value_body(*item.condition));
+            continue;
+        }
+        for (const auto iface : item.interfaces) {
+            bodies.emplace_back(type_body(*item.subject), type_body(iface));
+        }
+    }
+    return bodies;
+}
+
+auto generator::write_where(
+    record_writer&                                                            record,
+    const std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>>& bodies) -> void {
+    record.count(bodies.size());
+    for (const auto& [subject, bound] : bodies) { record.body_field(subject).body_field(bound); }
+}
+
 auto generator::lower_function(ast::node_id                        id,
                                const ast::function_expr&           fn,
                                stdx::option<const ast::decl_stmt&> decl) -> ref {
@@ -657,6 +679,7 @@ auto generator::lower_function(ast::node_id                        id,
     }
 
     const auto           ret{type_body(fn.explicit_return_type)};
+    const auto           where{where_bodies(fn.where_clause)};
     std::vector<inst_id> attrs;
     lower_attributes(fn.attributes, stdx::none, attrs);
     if (decl) { lower_attributes(decl->attributes, true, attrs); }
@@ -718,6 +741,7 @@ auto generator::lower_function(ast::node_id                        id,
     for (const auto& [param, interfaces] : impl_bounds) {
         record.u32_field(param).refs_field(interfaces);
     }
+    write_where(record, where);
     const auto func{add_pl(tag::func, record, id)};
 
     // A listed name the body never uses captures nothing

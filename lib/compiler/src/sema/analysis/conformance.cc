@@ -63,6 +63,33 @@ auto associated_items(const module_t& m, inst_id iface, bool types)
 
 namespace {
 
+[[nodiscard]] auto where_items(record_reader& rec) -> std::vector<where_check> {
+    std::vector<where_check> items;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto subject{rec.body_field()};
+        items.emplace_back<where_check>({.subject = subject, .bound = rec.body_field()});
+    }
+    return items;
+}
+
+} // namespace
+
+auto func_where(const module_t& m, inst_id func) -> std::vector<where_check> {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32().skip_u32().skip_body();
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_u32().skip_refs(); }
+    return where_items(rec);
+}
+
+auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check> {
+    record_reader rec{m, m.data_of(impl).pl.extra};
+    rec.skip_body().skip_body().skip_body();
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { DISCARD(rec.decl_field()); }
+    return where_items(rec);
+}
+
+namespace {
+
 // The type bodies of `interface : A + B`, which follow the interface's methods
 [[nodiscard]] auto requirement_bodies(const module_t& m, inst_id iface)
     -> std::vector<gsl::span<const inst_id>> {

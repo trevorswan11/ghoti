@@ -194,6 +194,8 @@ struct impl_stmt {
     explicit_type_id                      target_type;
     member_list                           members;
     bool impl_params_force_break{false}; // trailing comma before `)`
+    // `where T: A + B, (cond)`, which limits the instantiations the impl applies to
+    std::vector<where_item> where_clause{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;

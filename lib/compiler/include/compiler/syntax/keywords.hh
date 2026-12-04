@@ -68,6 +68,7 @@ constexpr keyword_t TEST{"test", token_type_t::TEST};
 constexpr keyword_t IMPL{"impl", token_type_t::IMPL};
 constexpr keyword_t INTERFACE{"interface", token_type_t::INTERFACE};
 constexpr keyword_t DYN{"dyn", token_type_t::DYN};
+constexpr keyword_t WHERE{"where", token_type_t::WHERE};
 constexpr keyword_t ASM{"asm", token_type_t::ASM};
 constexpr keyword_t UNDEFINED{"undefined", token_type_t::UNDEFINED};
 constexpr keyword_t UNREACHABLE{"unreachable", token_type_t::UNREACHABLE};
@@ -143,6 +144,7 @@ constexpr std::array ALL_KEYWORDS{
     keywords::IMPL,
     keywords::INTERFACE,
     keywords::DYN,
+    keywords::WHERE,
 };
 
 constexpr std::array ALL_PRIMITIVES{

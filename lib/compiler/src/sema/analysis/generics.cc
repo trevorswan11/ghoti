@@ -862,6 +862,19 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     // With every parameter bound, what still can't be known is an error of its own
     for (const auto inst : pending) { TRY(sig.prepare(inst)); }
 
+    // A `where` clause holds for these arguments, or the call is reported where it's made
+    if (const auto wheres{func_where(m, g.func)}; !wheres.empty()) {
+        if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
+            std::string note{"required by this bound"};
+            if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
+            return comp_.report(u_,
+                                src,
+                                sema::error::UNMET_BOUND,
+                                fmt::format("'{}' requires {}", g.name, failed->item),
+                                comp_.located_note(*g.owner, failed->at, std::move(note)));
+        }
+    }
+
     if (written_type(m, ret) == well_known::auto_type) {
         binding.infers_return = true;
         binding.return_type.emplace(builtin(sema::type_kind::AUTO));

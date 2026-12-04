@@ -45,24 +45,24 @@ TEST_CASE("a false compile-time assertion over a pack call is reported") {
 
 TEST_CASE("a condition-less `if comptime` picks its arm from the evaluation context") {
     CHECK(helpers::compile_and_run_tests(R"(
-        pub const where = fn(): i32 { return if comptime 1 else 2; };
+        pub const here = fn(): i32 { return if comptime 1 else 2; };
         pub const tally = fn(): i32 {
             let mut n: i32 = 10;
             if comptime { n += 5; }
             return n;
         };
-        const AT_COMPILE = where();
+        const AT_COMPILE = here();
 
         test "context" {
             comptime {
-                @assert(where() == 1);
+                @assert(here() == 1);
                 @assert(tally() == 15);
             }
             comptime in_label: {
-                @assert(where() == 1);
+                @assert(here() == 1);
             }
             @expect(AT_COMPILE == 1);
-            let mut at_runtime = where();
+            let mut at_runtime = here();
             @expect(at_runtime == 2);
             let mut runtime_tally = tally();
             @expect(runtime_tally == 10);

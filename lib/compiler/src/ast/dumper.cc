@@ -304,6 +304,7 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "FunctionExpression");
     dump_attributes(function.attributes);
+    dump_where(function.where_clause);
     if (function.self) {
         const indent::guard g{indent_, false};
         fmt::print(out_, "{}", indent_.current_branch());
@@ -1187,6 +1188,7 @@ auto dumper::visit(node_id, const impl_stmt& node) -> void {
         dump(*node.interface_type);
     }
 
+    dump_where(node.where_clause);
     {
         const indent::guard g{indent_, !has_members};
         fmt::print(out_, "{}Target: ", indent_.current_branch());

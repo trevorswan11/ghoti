@@ -1212,6 +1212,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A field whose type can't be compared is reported by name, as `Holder.inner is a 'Opaque', which `eq` can't compare`, and so is an untagged union
     - The defaults read the type's private fields when the impl is written in the type's own module, as a derive would
 - A `.name` compared with a struct or union that has no field of that name is the type's declaration, as `opt == .empty` or `res == .done` (#774)
+- `where` clauses bound generic functions and impls, as `fn(comptime T: type, items: []T): T where T: std.cmp.Comparable` (#775)
+    - An item is `Type: A + B`, the interfaces a type must implement, or `(condition)`, any compile-time `bool`, as `where (n > 0)`; `Type` can be any type expression, `@TypeOf(x)` of an `auto` parameter included
+    - On a function the clause is checked at each call, before the body: an unmet bound is `UNMET_BOUND` at the call site, with a note at the bound and what the type does implement when it's close, as `'f32' implements 'PartialComparable', but not 'Equatable'`
+    - On an impl a clause that doesn't hold leaves the impl off that instance, so `@implements` says no; `Option` and `Result` implement the comparison interfaces only as their payloads do
+    - A clause on a function type, an `extern` function or a required interface method is an error, and one naming nothing generic is checked once, where the function is
+    - `where` is a keyword
+- std bounds its generic functions with `where`: `std.mem.eql`, `std.mem.order`, `std.sort.asc`, `std.sort.desc` and `std.math.order` report a type that can't be compared at the call (#775)
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)

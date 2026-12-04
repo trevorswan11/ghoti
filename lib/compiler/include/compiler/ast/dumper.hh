@@ -142,6 +142,27 @@ class dumper {
         }
     }
 
+    auto dump_where(const std::vector<where_item>& items) -> void {
+        if (items.empty()) { return; }
+        const indent::guard g{indent_, false};
+        fmt::println(out_, "{}Where:", indent_.current_branch());
+        dump_container(items, [this](const where_item& item) -> void {
+            if (item.condition) {
+                fmt::print(out_, "{}Condition: ", indent_.current_branch());
+                dump(*item.condition);
+                return;
+            }
+            fmt::print(out_, "{}Requires: ", indent_.current_branch());
+            dump(*item.subject);
+            const indent::guard g_ifaces{indent_, true};
+            fmt::println(out_, "{}Interfaces:", indent_.current_branch());
+            dump_container(item.interfaces, [this](const explicit_type_id& iface) -> void {
+                fmt::print(out_, "{}Interface: ", indent_.current_branch());
+                dump(iface);
+            });
+        });
+    }
+
     auto dump_attributes(const stdx::option<attribute_list>& attributes) -> void {
         if (!attributes) { return; }
         const indent::guard g{indent_, false};

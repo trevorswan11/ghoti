@@ -337,12 +337,12 @@ impl(T: type) Unwrappable for Option(T) {
 }
 
 // Two options are equal when both are empty or both hold equal values
-impl(T: type) PartialEquatable for Option(T) {}
+impl(T: type) PartialEquatable for Option(T) where T: PartialEquatable {}
 
-impl(T: type) Equatable for Option(T) {}
+impl(T: type) Equatable for Option(T) where T: Equatable {}
 
 // An empty option orders before any value
-impl(T: type) PartialComparable for Option(T) {
+impl(T: type) PartialComparable for Option(T) where T: PartialComparable {
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         return match (self) {
             .none => .of(if (*other == .none) Order.eq else Order.lt),
@@ -354,7 +354,7 @@ impl(T: type) PartialComparable for Option(T) {
     };
 }
 
-impl(T: type) Comparable for Option(T) {
+impl(T: type) Comparable for Option(T) where T: Comparable {
     pub const cmp = fn(&self, other: &@This()): Order {
         return match (self) {
             .none => if (*other == .none) Order.eq else Order.lt,
@@ -596,9 +596,12 @@ impl(T: type, E: type) Unwrappable for Result(T, E) {
 }
 
 // Two results are equal when both succeeded with equal values or both failed with equal errors
-impl(T: type, E: type) PartialEquatable for Result(T, E) {}
+impl(
+    T: type,
+    E: type
+) PartialEquatable for Result(T, E) where T: PartialEquatable, E: PartialEquatable {}
 
-impl(T: type, E: type) Equatable for Result(T, E) {}
+impl(T: type, E: type) Equatable for Result(T, E) where T: Equatable, E: Equatable {}
 
 impl(T: type, E: type) Rewrappable for Result(T, E) {
     const From = E;

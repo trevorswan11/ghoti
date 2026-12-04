@@ -221,6 +221,13 @@ struct closure_capture {
     stdx::option<expr_handle> init{};
 };
 
+// One item of a `where` clause
+struct where_item {
+    stdx::option<explicit_type_id> subject{};
+    std::vector<explicit_type_id>  interfaces{}; // the interfaces a type must implement
+    stdx::option<expr_handle>      condition{};  // a compile-time `bool` `(condition)`
+};
+
 struct function_expr {
     struct parameter {
         discardable_ident_handle       name;
@@ -267,6 +274,8 @@ struct function_expr {
     // A literal's capture clause, between its return type and its body
     std::vector<closure_capture> captures{};
     bool                         captures_force_break{false}; // trailing comma before `|`
+    // `where T: A + B, (cond)`, between the return type and any capture clause
+    std::vector<where_item> where_clause{};
 
     // Parse the function as a value. Meant for the parser LUT
     [[nodiscard]] static auto parse(syntax::parser& parser)
@@ -276,6 +285,10 @@ struct function_expr {
     [[nodiscard]] static auto parse(syntax::parser& parser, bool is_move, bool is_extern = false)
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
+
+// `where item, item, ...`, starting on `where`
+[[nodiscard]] auto parse_where_clause(syntax::parser& parser)
+    -> stdx::result<std::vector<where_item>, syntax::diagnostic>;
 
 // Consumes a leading `move` modifier before delegating to function_expr::parse
 // An identifier used as an expression; records compile-time reads for `comptime` inference

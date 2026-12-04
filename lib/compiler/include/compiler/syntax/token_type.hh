@@ -155,6 +155,7 @@ enum class token_type_t : u8 {
     IMPL,
     INTERFACE,
     DYN,
+    WHERE,
 
     INT_TYPE, // `iN` / `uN` for N in 1..65535; width and sign carried in the lexeme
     C_TYPE,   // `c_int`, `c_ulong`, ...: which C type is carried in the lexeme

@@ -113,6 +113,7 @@ enum class error : u8 {
     FN_PARAMETER_DEFAULT_NOT_TRAILING,
     MISPLACED_IMPL_TYPE,
     ILLEGAL_CLOSURE_CAPTURE,
+    MISPLACED_WHERE,
 };
 
 using diagnostic  = diagnostic<error>;

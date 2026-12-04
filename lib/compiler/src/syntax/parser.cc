@@ -488,7 +488,10 @@ auto parser::parse_expression(bind_precedence precedence)
         // In a pattern, `|` opens a capture and `:` a destructuring's type
         const bool ends_pattern{in_pattern_ && (peek_token_is(token_type_t::BW_OR) ||
                                                 peek_token_is(token_type_t::COLON))};
-        if (ends_type_expression() || ends_pattern) { break; }
+        if (ends_type_expression() || ends_pattern ||
+            (colon_ends_ && peek_token_is(token_type_t::COLON))) {
+            break;
+        }
         const auto infix{get_poll_infix_fn_opt(peek_token_.type)};
         if (!infix) { break; }
         if (++chain_length > MAX_OPERATOR_CHAIN) {
