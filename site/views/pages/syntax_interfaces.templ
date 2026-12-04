@@ -148,6 +148,31 @@ impl(T: type) Box(T) {               // one method per Box(...) instantiation
 		<li>On an impl, a clause that doesn't hold leaves the impl off that instance, so <code>{ "@implements" }</code> says no. <code>Option(T)</code> is <code>Comparable</code> only where <code>T</code> is</li>
 		<li>A clause on a function type, an <code>extern</code> function or a required interface method is an error</li>
 	</ul>
+	<h3>Checked bodies</h3>
+	<ul>
+		<li>
+			A bounded generic's body is checked against its bounds where it's declared, even when nothing calls it: a bounded type may only be used as its bounds promise
+			<ul>
+				<li>Allowed: the methods of its bounds and of the interfaces they require, the operators those back (<code>==</code> from <code>PartialEquatable</code>, <code>&lt;</code> from <code>PartialComparable</code>), copying and passing values, and passing the type to a generic whose bounds yours imply</li>
+				<li>Anything else, such as a method or a field the bounds don't give, is <code>BODY_EXCEEDS_BOUNDS</code>, with a note at the bound</li>
+			</ul>
+		</li>
+		<li>Only a type a <code>where</code> item names is restricted, or one an <code>impl I</code> parameter takes. An unbounded <code>comptime T: type</code> stays duck-typed</li>
+		<li>What the check can't know isn't judged: an unbounded type beside a bounded one, a compile-time value parameter, and code inside a <code>comptime</code> branch that reflects on the bounded type, as <code>{ "if comptime (@typeInfo(T) == .int)" }</code></li>
+		<li>A call that leaves default arguments off checks their bounds too: <code>{ "std.sort.pdq(T, items)" }</code> needs <code>T: PartialComparable</code> through its default <code>asc(T)</code></li>
+		<li>The methods of a parameterized impl and of the type a bounded type constructor makes are checked the same way</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const heaviest = fn(comptime T: type, items: []T): T where T: std.cmp.Comparable {
+    let mut best = items[0];
+    for (items) |x| {
+        if (x.weight() > best.weight()) best = x;   // error: weight isn't in the bounds
+    }
+    return best;
+};` }
+		</code>
+	</pre>
 	<pre>
 		<code class="language-ghoti">
 			{ `const largest = fn(comptime T: type, items: []T): T where T: std.cmp.Comparable, (@sizeOf(T) > 0) {

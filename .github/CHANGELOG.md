@@ -1241,6 +1241,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An `auto` parameter bounded as `where @TypeOf(x): I`, and an `impl I` parameter, are checked the same way, named `@TypeOf(x)` in messages; an item on a type built from a bounded one, as `[]T: I`, is a fact the check uses (#811)
     - A parameterized impl's methods are checked against its `where` clause, as `impl(T: type) Shape for Box(T) where T: Shape` calling only `Shape`'s methods on `T` (#812)
     - A bounded type constructor, `fn(comptime T: type): type where T: I`, runs over the bound and the methods of the type it makes are checked (#813)
+    - The language server shows the error on the use inside the body, and the docs site's Interfaces page covers checked bodies; std, core and compiler_rt pass the check unchanged (#814)
 - `@[derive(I, ...)]` on a struct, union or enum declaration implements each interface through its default methods, as `@[derive(std.cmp.Comparable)] const Point = struct { ... };` (#776)
     - On a type constructor's declaration it applies to every instance whose fields allow it, so `Pair(i32, f32)` from `@[derive(std.cmp.Equatable)]` is `PartialEquatable` but not `Equatable`
     - The interfaces a derived one requires come along, unless the type implements them by hand
