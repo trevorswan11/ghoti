@@ -684,6 +684,110 @@ pub const Order = enum {
     };
 };
 
+/// `==` and `!=`, which must be symmetric and transitive. Floats implement it, NaN equal to
+/// nothing. `std.cmp.PartialEquatable` is this interface.
+pub const PartialEquatable = interface { pub const eq = fn(&self, other: &@This()): bool; };
+
+/// `a == a` for every `a`, so the type is safe as a hash map key or in a sort.
+/// `std.cmp.Equatable` is this interface.
+pub const Equatable = interface : PartialEquatable {};
+
+/// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered, like a NaN. It must
+/// agree with `eq`. `std.cmp.PartialComparable` is this interface.
+pub const PartialComparable = interface : PartialEquatable {
+    pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
+        // A totally ordered type answers through `cmp`, so the two can't disagree
+        if comptime (!@implements(@This(), Comparable)) {
+            @compileError(@typeName(@This()) ++
+                " must write `partial_cmp`, or implement `Comparable`");
+        }
+        return .of(self.cmp(other));
+    };
+};
+
+/// A total order. `std.cmp.Comparable` is this interface.
+pub const Comparable = interface : PartialComparable + Equatable {
+    pub const cmp = fn(&self, other: &@This()): Order;
+
+    /// The larger of the two, `self` when they're equal
+    pub const max = fn(&self, other: @This()): @This() {
+        return if (self.cmp(&other) == .lt) other else *self;
+    };
+
+    /// The smaller of the two, `self` when they're equal
+    pub const min = fn(&self, other: @This()): @This() {
+        return if (self.cmp(&other) == .gt) other else *self;
+    };
+
+    /// `self` brought into `low..=high`
+    pub const clamp = fn(&self, low: @This(), high: @This()): @This() {
+        if (self.cmp(&low) == .lt) return low;
+        if (self.cmp(&high) == .gt) return high;
+        return *self;
+    };
+};
+
+// The operators the compiler lowers to `__ghoti_compare` for a type that isn't a primitive, in
+// `op`'s numbering
+const CMP_EQ = 0;
+const CMP_NE = 1;
+const CMP_LT = 2;
+const CMP_LE = 3;
+const CMP_GT = 4;
+const CMP_GE = 5;
+
+/// `a op b` for a type implementing the comparison interfaces, or for slices and arrays,
+/// compared element by element
+const __ghoti_compare = fn(comptime op: u8, a: auto, b: auto): bool {
+    const info = @typeInfo(@TypeOf(a));
+    if comptime (info == .slice or info == .array) {
+        let xs = a[0..];
+        let ys = b[0..];
+        if comptime (op == CMP_EQ or op == CMP_NE) {
+            return (op == CMP_NE) != elements_equal(xs, ys);
+        }
+        return order_holds(op, elements_order(xs, ys));
+    }
+
+    if comptime (op == CMP_EQ) return a.eq(&b);
+    if comptime (op == CMP_NE) return !a.eq(&b);
+    return order_holds(op, a.partial_cmp(&b));
+};
+
+/// Whether two slices hold equal elements
+const elements_equal = fn(xs: auto, ys: auto): bool {
+    if (xs.len != ys.len) return false;
+    for (xs, ys) |x, y| {
+        if (x != y) return false;
+    }
+    return true;
+};
+
+/// How two slices order lexicographically: by the first elements that differ, a prefix first
+const elements_order = fn(xs: auto, ys: auto): Option(Order) {
+    let n = if (xs.len < ys.len) xs.len else ys.len;
+    for (0..n) |i| {
+        if (xs[i] < ys[i]) return .of(.lt);
+        if (ys[i] < xs[i]) return .of(.gt);
+        if (xs[i] != ys[i]) return .empty;
+    }
+    if (xs.len < ys.len) return .of(.lt);
+    if (xs.len > ys.len) return .of(.gt);
+    return .of(.eq);
+};
+
+/// Whether the ordering operator `op` holds for `order`. Nothing holds for an unordered pair.
+const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
+    let o = match (order) {
+        .some => |v| v,
+        .none => return false,
+    };
+    if comptime (op == CMP_LT) return o == .lt;
+    if comptime (op == CMP_LE) return o != .gt;
+    if comptime (op == CMP_GT) return o == .gt;
+    return o != .lt;
+};
+
 /// The return type of a callable type, directly or through a `^` / `&`
 const return_type = fn(comptime T: type): type {
     const info = @typeInfo(T);

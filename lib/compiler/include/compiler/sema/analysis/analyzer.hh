@@ -1339,6 +1339,11 @@ class analyzer {
     // What a compile-time reference refers to, none for any other operand
     [[nodiscard]] auto comptime_referent(const operand& op) -> stdx::option<ip::index>;
     // What a reference refers to, loaded, and any other operand as it is
+    // `a op b` for a struct, union, slice or array, through `builtin`'s comparison interfaces
+    // (comparison.cc). None when another path compares them, or reports why it can't.
+    [[nodiscard]] auto
+    compare_through_interfaces(tag t, operand& lhs, operand& rhs, const source& src)
+        -> result<stdx::option<operand>>;
     [[nodiscard]] auto read_through_reference(const operand& op, const source& src)
         -> result<operand>;
     [[nodiscard]] auto analyze_unreachable(inst_id inst) -> result<operand>;
