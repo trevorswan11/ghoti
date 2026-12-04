@@ -169,7 +169,7 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
 
     // A field without `pub` is only written from the module declaring its type, as it is read
     const auto n{comp_.nominal_of(type)};
-    if (!(n && n->in_call) && &st.enclosing != u_.source.get()) {
+    if (!(n && n->in_call) && !may_read_private(st.enclosing)) {
         for (const auto at : indices) {
             if (st.is_field_public(at)) { continue; }
             return comp_.report(u_,
