@@ -1,5 +1,31 @@
 import std;
 
+/// What `@typeInfo` returns: a type described by its kind
+pub const TypeInfo = builtin.TypeInfo;
+pub const IntInfo = builtin.IntInfo;
+pub const FloatInfo = builtin.FloatInfo;
+pub const PointerInfo = builtin.PointerInfo;
+pub const SliceInfo = builtin.SliceInfo;
+pub const ArrayInfo = builtin.ArrayInfo;
+pub const VectorInfo = builtin.VectorInfo;
+pub const StructInfo = builtin.StructInfo;
+pub const StructFieldInfo = builtin.StructFieldInfo;
+pub const UnionInfo = builtin.UnionInfo;
+pub const UnionFieldInfo = builtin.UnionFieldInfo;
+pub const EnumInfo = builtin.EnumInfo;
+pub const EnumFieldInfo = builtin.EnumFieldInfo;
+pub const FnInfo = builtin.FnInfo;
+pub const Signedness = builtin.Signedness;
+
+// What builtins and attributes take to describe code to the compiler
+pub const CallConv = builtin.CallConv;
+pub const CallModifier = builtin.CallModifier;
+pub const Inline = builtin.Inline;
+pub const BranchHint = builtin.BranchHint;
+pub const Visibility = builtin.Visibility;
+pub const Linkage = builtin.Linkage;
+pub const ExportOptions = builtin.ExportOptions;
+
 /// The return type of a callable type: a function, a closure, or an erased `fn`, directly or
 /// through a `^` / `&`
 pub const return_type = fn(comptime T: type): type {

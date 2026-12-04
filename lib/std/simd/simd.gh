@@ -4,6 +4,9 @@
 //! per-lane operators are the core.
 import std;
 
+/// The operation `@reduce` folds a vector's lanes with
+pub const ReduceOp = builtin.ReduceOp;
+
 @cfg (arch == .x86_64 or arch == .x86) {
     /// `pshufb`, `movemask`, and the other x86 operations, under their C intrinsic names
     pub import "x86.gh" as x86;

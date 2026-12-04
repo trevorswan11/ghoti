@@ -8,7 +8,8 @@ test {
     import "failing_allocator.gh";
 }
 
-const Test = builtin.Test;
+/// A test the test runner runs: its name, location and function
+pub const Test = builtin.Test;
 
 extern const __ghoti_test_take_skipped: fn(): bool;
 
