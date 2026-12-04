@@ -377,7 +377,9 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
             return *level == comparison::PARTIAL_EQUATABLE ||
                    *level == comparison::PARTIAL_COMPARABLE;
         }
-        if (kind == sema::type_kind::TYPE || kind == sema::type_kind::VOID_) { return !ordered; }
+        // `void` has one value, equal to and ordered the same as itself
+        if (kind == sema::type_kind::VOID_) { return true; }
+        if (kind == sema::type_kind::TYPE) { return !ordered; }
         if (const auto s{target.get_data().as_opt<sema::types::slice>()}) {
             return implements(s->underlying, iface);
         }
