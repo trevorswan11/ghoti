@@ -19,7 +19,9 @@
 #include "compiler/syntax/keywords.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -155,6 +157,56 @@ template <typename Params>
     return stdx::none;
 }
 
+[[nodiscard]] auto binds(const stdx::option<ast::capture_t>& capture, ast::node_id name) -> bool {
+    return capture && same_node(ast::node_id{capture->payload}, name);
+}
+
+// Whether `name` is bound by a loop, `if`, `while`, `match` arm, pattern or `errdefer` capture
+[[nodiscard]] auto is_capture(const ast::AST& tree, ast::node_id name) -> bool {
+    for (const auto id : tree.nodes_of<ast::for_loop_expr>()) {
+        const auto& loop{tree.get_as<ast::for_loop_expr>(id)};
+        if (std::ranges::any_of(loop.captures, [&](const auto& capture) {
+                return same_node(ast::node_id{capture.payload}, name);
+            })) {
+            return true;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::if_expr>()) {
+        const auto& branch{tree.get_as<ast::if_expr>(id)};
+        if (binds(branch.payload_capture, name) || binds(branch.else_capture, name)) {
+            return true;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::while_loop_expr>()) {
+        const auto& loop{tree.get_as<ast::while_loop_expr>(id)};
+        if (binds(loop.payload_capture, name) || binds(loop.else_capture, name)) { return true; }
+    }
+    for (const auto id : tree.nodes_of<ast::match_expr>()) {
+        const auto& match{tree.get_as<ast::match_expr>(id)};
+        if (std::ranges::any_of(match.arms,
+                                [&](const auto& arm) { return binds(arm.capture, name); })) {
+            return true;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::capture_pattern_expr>()) {
+        if (same_node(ast::node_id{tree.get_as<ast::capture_pattern_expr>(id).capture.payload},
+                      name)) {
+            return true;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::bound_pattern_expr>()) {
+        if (same_node(ast::node_id{tree.get_as<ast::bound_pattern_expr>(id).capture.payload},
+                      name)) {
+            return true;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::errdefer_stmt>()) {
+        const auto& deferred{tree.get_as<ast::errdefer_stmt>(id)};
+        if (deferred.capture && same_node(ast::node_id{*deferred.capture}, name)) { return true; }
+    }
+    return false;
+}
+
 // Classifies the declared name `name` by finding what declares it
 [[nodiscard]] auto role_of(const mod::module_t& owner, ast::node_id name) -> name_role {
     const auto& tree{owner.ast};
@@ -201,8 +253,9 @@ template <typename Params>
         }
     }
     for (const auto id : tree.nodes_of<ast::import_stmt>()) {
-        const auto& import{tree.get_as<ast::import_stmt>(id)};
-        if (import.alias && same_node(ast::node_id{*import.alias}, name)) {
+        // `import std;` names its module without an alias
+        const auto imported{tree.get_as<ast::import_stmt>(id).get_name(tree)};
+        if (imported && same_node(ast::node_id{imported->first}, name)) {
             return name_role::IMPORT;
         }
     }
@@ -211,8 +264,86 @@ template <typename Params>
         if (label.name && same_node(ast::node_id{*label.name}, name)) { return name_role::LABEL; }
     }
 
-    // Anything else that declares a name is a capture, which only expressions use
-    return name_role::RENAMEABLE;
+    // A capture binds a value that only expressions use. Anything else, like `.len` on a slice,
+    // which the index records as its own declaration, isn't something a rename knows
+    return is_capture(tree, name) ? name_role::RENAMEABLE : name_role::UNKNOWN;
+}
+
+// Whether the text of `condition` holds `name` as a whole word
+[[nodiscard]] auto mentions(const mod::module_t& m, ast::node_id condition, std::string_view name)
+    -> bool {
+    const std::string_view text{m.source};
+    const auto             start{offset_of(text, m.ast.location_of(condition))};
+    const auto             written{
+        text.substr(start, offset_of(text, m.ast.end_location_of(condition)) - start)};
+    for (auto at{written.find(name)}; at != std::string_view::npos;
+         at = written.find(name, at + 1)) {
+        const auto before{at == 0 || !string_utils::is_word(written[at - 1])};
+        const auto end{at + name.size()};
+        const auto after{end == written.size() || !string_utils::is_word(written[end])};
+        if (before && after) { return true; }
+    }
+    return false;
+}
+
+template <typename Groups>
+[[nodiscard]] auto
+groups_mention(const mod::module_t& m, const Groups& groups, std::string_view name) -> bool {
+    return std::ranges::any_of(groups, [&](const auto& group) {
+        return std::ranges::any_of(group.arms, [&](const auto& arm) {
+            return arm.predicate && mentions(m, ast::node_id{*arm.predicate}, name);
+        });
+    });
+}
+
+// Whether any `@cfg` or `@cfgValue` condition in `manager` names `name`. AstGen evaluates those
+// before Sema, so the index records nothing they use
+[[nodiscard]] auto named_in_cfg(const mod::module_manager& manager, std::string_view name) -> bool {
+    for (const auto& [path, m] : manager) {
+        const auto& tree{m->ast};
+        for (const auto id : tree.nodes_of<ast::cfg_stmt>()) {
+            for (const auto& arm : tree.get_as<ast::cfg_stmt>(id).arms) {
+                if (arm.predicate && mentions(*m, ast::node_id{*arm.predicate}, name)) {
+                    return true;
+                }
+            }
+        }
+        for (const auto id : tree.nodes_of<ast::cfg_value_expr>()) {
+            const auto& value{tree.get_as<ast::cfg_value_expr>(id)};
+            if (value.predicate && mentions(*m, ast::node_id{*value.predicate}, name)) {
+                return true;
+            }
+            for (const auto& guard : value.guards) {
+                if (std::ranges::any_of(guard.predicates, [&](const auto& predicate) {
+                        return mentions(*m, ast::node_id{predicate}, name);
+                    })) {
+                    return true;
+                }
+            }
+        }
+        for (const auto id : tree.nodes_of<ast::struct_expr>()) {
+            const auto& st{tree.get_as<ast::struct_expr>(id)};
+            if (groups_mention(*m, st.cfg_groups, name) ||
+                groups_mention(*m, st.member_cfg_groups, name)) {
+                return true;
+            }
+        }
+        for (const auto id : tree.nodes_of<ast::union_expr>()) {
+            const auto& un{tree.get_as<ast::union_expr>(id)};
+            if (groups_mention(*m, un.cfg_groups, name) ||
+                groups_mention(*m, un.member_cfg_groups, name)) {
+                return true;
+            }
+        }
+        for (const auto id : tree.nodes_of<ast::enum_expr>()) {
+            const auto& en{tree.get_as<ast::enum_expr>(id)};
+            if (groups_mention(*m, en.cfg_groups, name) ||
+                groups_mention(*m, en.member_cfg_groups, name)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The module `path` is the source of, the `builtin` module excluded
@@ -246,6 +377,14 @@ auto rename_target_at(const mod::module_manager& manager,
         return stdx::err{fmt::format("Renaming {} isn't supported yet, since the language server "
                                      "doesn't find all of its uses",
                                      *what)};
+    }
+
+    const auto& spelled{owner->ast.get_as<ast::identifier_expr>(*name).name};
+    if (named_in_cfg(manager, spelled)) {
+        return stdx::err{
+            fmt::format("'{}' is named in an `@cfg` condition, whose uses the language "
+                        "server doesn't find yet",
+                        spelled)};
     }
 
     rename_target out{
