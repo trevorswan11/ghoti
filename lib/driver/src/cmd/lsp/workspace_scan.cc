@@ -6,6 +6,7 @@
 #include <system_error>
 #include <vector>
 
+#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -54,6 +55,7 @@ auto scan_root(const std::filesystem::path&        root,
 auto discover_workspace_files(const std::vector<std::filesystem::path>& roots,
                               const std::vector<std::string>&           excludes,
                               usize max_files) -> std::vector<std::filesystem::path> {
+    PROFILE_FUNCTION();
     std::vector<std::filesystem::path> out;
     for (const auto& root : roots) {
         if (out.size() >= max_files) { break; }

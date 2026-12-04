@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 
 #include "driver/cmd/lsp/snapshot.hh"
 
@@ -23,6 +24,7 @@ analysis_worker::~analysis_worker() {
 }
 
 auto analysis_worker::schedule(analysis_inputs inputs) -> void {
+    PROFILE_FUNCTION();
     {
         const std::scoped_lock lock{mutex_};
         next_ = std::move(inputs);
@@ -32,6 +34,7 @@ auto analysis_worker::schedule(analysis_inputs inputs) -> void {
 }
 
 auto analysis_worker::cancel() -> void {
+    PROFILE_FUNCTION();
     const std::scoped_lock lock{mutex_};
     next_ = stdx::none;
     cancel_.store(true, std::memory_order_relaxed);

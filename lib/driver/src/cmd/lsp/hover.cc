@@ -11,6 +11,7 @@
 #include <gsl/pointers>
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
@@ -257,6 +258,7 @@ auto hover_at(const mod::module_manager& manager,
               const sema::type_name_map& type_names,
               const mod::module_t&       module,
               source_location            target) -> stdx::option<nlohmann::json> {
+    PROFILE_FUNCTION();
     if (auto attribute{attribute_hover(module, target)}) { return attribute; }
     const auto id{identifier_at(module, target)};
     if (!id) { return stdx::none; }

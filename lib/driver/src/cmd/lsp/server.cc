@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
@@ -196,6 +197,7 @@ auto lsp_server::execute() -> stdx::result<void, clap::error> {
 }
 
 auto lsp_server::handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool {
+    PROFILE_FUNCTION();
     const auto cancelled_ids{cancelled_request_ids(batch)};
     for (auto& event : batch) {
         if (auto snapshot{event.as_opt<stdx::box<lsp::analysis_snapshot>>()}) {
@@ -305,6 +307,7 @@ auto lsp_server::answer_query(const nlohmann::json& message, lsp::analysis_snaps
 
 auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
     -> void {
+    PROFILE_FUNCTION();
     server.store.install(std::move(snapshot));
     publish_pending_diagnostics(server.store);
 
@@ -345,6 +348,7 @@ auto lsp_server::note_edit(state& server) -> void {
 }
 
 auto lsp_server::start_analysis(state& server) -> void {
+    PROFILE_FUNCTION();
     rebuild_due_ = stdx::none;
     const auto revision{server.store.revision()};
     if (server.store.is_current() || (analyzing_revision_ && *analyzing_revision_ == revision)) {
@@ -401,6 +405,7 @@ auto lsp_server::handle_initialize(const nlohmann::json& message) -> void {
 }
 
 auto lsp_server::handle_initialized(const nlohmann::json&, state& server) -> void {
+    PROFILE_FUNCTION();
     if (workspace_roots_.empty()) { return; }
 
     server.store.add_known_roots(
@@ -414,6 +419,7 @@ auto lsp_server::handle_shutdown(const nlohmann::json& message) -> void {
 }
 
 auto lsp_server::handle_did_open(const nlohmann::json& message, state& server) -> void {
+    PROFILE_FUNCTION();
     const auto& doc{message.at("params").at("textDocument")};
     const auto  path{path_utils::uri_to_path(doc.at("uri").get<std::string>())};
     if (!path) { return; }
@@ -423,6 +429,7 @@ auto lsp_server::handle_did_open(const nlohmann::json& message, state& server) -
 }
 
 auto lsp_server::handle_did_change(const nlohmann::json& message, state& server) -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -436,6 +443,7 @@ auto lsp_server::handle_did_change(const nlohmann::json& message, state& server)
 }
 
 auto lsp_server::handle_did_close(const nlohmann::json& message, state& server) -> void {
+    PROFILE_FUNCTION();
     const auto uri{message.at("params").at("textDocument").at("uri").get<std::string>()};
     if (const auto path{path_utils::uri_to_path(uri)}) {
         server.store.close(*path);
@@ -444,6 +452,7 @@ auto lsp_server::handle_did_close(const nlohmann::json& message, state& server) 
 }
 
 auto lsp_server::handle_hover(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -460,6 +469,7 @@ auto lsp_server::handle_hover(const nlohmann::json& message, lsp::analysis_snaps
 
 auto lsp_server::handle_definition(const nlohmann::json& message, lsp::analysis_snapshot& snap)
     -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -484,6 +494,7 @@ auto lsp_server::handle_definition(const nlohmann::json& message, lsp::analysis_
 
 auto lsp_server::handle_document_symbol(const nlohmann::json& message, lsp::analysis_snapshot& snap)
     -> void {
+    PROFILE_FUNCTION();
     const auto path{path_utils::uri_to_path(
         message.at("params").at("textDocument").at("uri").get<std::string>())};
     if (!path) { return write_null_id(message); }
@@ -496,6 +507,7 @@ auto lsp_server::handle_document_symbol(const nlohmann::json& message, lsp::anal
 
 auto lsp_server::handle_workspace_symbol(const nlohmann::json&   message,
                                          lsp::analysis_snapshot& snap) -> void {
+    PROFILE_FUNCTION();
     const auto query{message.at("params").value("query", std::string{})};
     auto       symbols = snap.workspace_symbols(query);
     lsp::write_message(std::cout, make_response(message.at("id"), std::move(symbols)));
@@ -503,6 +515,7 @@ auto lsp_server::handle_workspace_symbol(const nlohmann::json&   message,
 
 auto lsp_server::handle_completion(const nlohmann::json& message, lsp::analysis_snapshot& snap)
     -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -519,6 +532,7 @@ auto lsp_server::handle_completion(const nlohmann::json& message, lsp::analysis_
 
 auto lsp_server::handle_signature_help(const nlohmann::json& message, lsp::analysis_snapshot& snap)
     -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -535,6 +549,7 @@ auto lsp_server::handle_signature_help(const nlohmann::json& message, lsp::analy
 }
 
 auto lsp_server::handle_code_action(const nlohmann::json& message, state& server) -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  uri{params.at("textDocument").at("uri").get<std::string>()};
     const auto& diagnostics{params.at("context").at("diagnostics")};
@@ -555,6 +570,7 @@ auto lsp_server::handle_code_action(const nlohmann::json& message, state& server
 
 auto lsp_server::handle_references(const nlohmann::json& message, lsp::analysis_snapshot& snap)
     -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -589,6 +605,7 @@ auto lsp_server::handle_references(const nlohmann::json& message, lsp::analysis_
 
 auto lsp_server::handle_rename(const nlohmann::json& message, lsp::analysis_snapshot& snap)
     -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -628,6 +645,7 @@ auto lsp_server::handle_rename(const nlohmann::json& message, lsp::analysis_snap
 
 auto lsp_server::handle_formatting(const nlohmann::json& message, lsp::document_store& store)
     -> void {
+    PROFILE_FUNCTION();
     const auto& params{message.at("params")};
     const auto  path{
         path_utils::uri_to_path(params.at("textDocument").at("uri").get<std::string>())};
@@ -659,6 +677,7 @@ auto lsp_server::publish_diagnostics(const std::filesystem::path& path,
 }
 
 auto lsp_server::publish_pending_diagnostics(lsp::document_store& store) -> void {
+    PROFILE_FUNCTION();
     for (const auto& [touched_path, diagnostics] : store.take_pending_diagnostics()) {
         publish_diagnostics(touched_path, diagnostics);
     }

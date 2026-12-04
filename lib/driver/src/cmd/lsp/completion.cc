@@ -13,6 +13,7 @@
 #include <gsl/span>
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -365,6 +366,7 @@ class pattern_walk {
 }
 
 auto completion_items(const mod::module_t& module, source_location target) -> nlohmann::json {
+    PROFILE_FUNCTION();
     if (const auto context{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*context);
     }

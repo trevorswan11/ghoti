@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <nlohmann/json.hpp>
+#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -82,6 +83,7 @@ auto source_position(std::string_view text, const nlohmann::json& position) -> s
 }
 
 auto apply_content_changes(std::string text, const nlohmann::json& changes) -> std::string {
+    PROFILE_FUNCTION();
     for (const auto& change : changes) {
         if (!change.contains("range")) {
             text = change.at("text").get<std::string>();

@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
 #include "compiler/arena.hh"
@@ -61,6 +62,7 @@ namespace {
 } // namespace
 
 auto format(std::string_view source_code, formatting_options opts) -> nlohmann::json {
+    PROFILE_FUNCTION();
     auto formatted{format_document(source_code, opts)};
     if (!formatted) { return nullptr; }
 

@@ -5,6 +5,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 
 #include "compiler/module/module.hh"
 #include "driver/cmd/lsp/position_index.hh"
@@ -14,6 +15,7 @@ namespace ghoti::lsp {
 
 auto definition_location_at(const mod::module_t& module, source_location target)
     -> stdx::option<located_span> {
+    PROFILE_FUNCTION();
     const auto id{identifier_at(module, target)};
     if (!id) { return stdx::none; }
     if (const auto def{module.get_identifier_definition(*id)}) { return def; }
@@ -25,6 +27,7 @@ auto definition_location_at(const mod::module_t& module, source_location target)
 
 auto find_references(const mod::module_manager& manager, const located_span& definition)
     -> std::vector<located_span> {
+    PROFILE_FUNCTION();
     // A defaulted parameter's wrappers each repeat its default expression, so a span can recur
     ankerl::unordered_dense::set<located_span, located_span_hash> results;
     for (const auto& [path, mod] : manager) {

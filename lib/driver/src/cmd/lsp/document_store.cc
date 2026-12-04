@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
 #include "compiler/module/error.hh"
@@ -31,6 +32,7 @@ auto document_store::register_known_root(const std::filesystem::path& path) -> b
 }
 
 auto document_store::edit(const std::filesystem::path& path, std::string text) -> void {
+    PROFILE_FUNCTION();
     if (auto res{loader_.add(path, text)}; !res) {
         fmt::println(error_stream_,
                      "lsp: failed to overlay '{}': {}",
@@ -53,16 +55,19 @@ auto document_store::close(const std::filesystem::path& path) -> void {
 }
 
 auto document_store::text_of(const std::filesystem::path& path) -> stdx::option<std::string> {
+    PROFILE_FUNCTION();
     auto text{loader_.load(path)};
     if (!text) { return stdx::none; }
     return std::move(*text);
 }
 
 auto document_store::inputs() const -> analysis_inputs {
+    PROFILE_FUNCTION();
     return {.revision = revision_, .files = loader_, .roots = known_roots_};
 }
 
 auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> void {
+    PROFILE_FUNCTION();
     if (snapshot_ && (*snapshot_)->revision() >= snapshot->revision()) { return; }
 
     // Anything the previous analysis reached but this one doesn't has its diagnostics cleared
@@ -74,6 +79,7 @@ auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> void {
             }
         }
     }
+    PROFILE_SCOPE("lsp: drop the previous snapshot");
     snapshot_ = std::move(snapshot);
 }
 

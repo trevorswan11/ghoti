@@ -10,6 +10,7 @@
 #include <gsl/pointers>
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -185,6 +186,7 @@ auto signature_help(const mod::module_manager& manager,
                     const sema::type_name_map& type_names,
                     const mod::module_t&       module,
                     source_location            target) -> nlohmann::json {
+    PROFILE_FUNCTION();
     const auto context{call_context_at(std::string_view{module.source}, target)};
     if (!context) { return nullptr; }
 

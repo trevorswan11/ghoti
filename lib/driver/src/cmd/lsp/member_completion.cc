@@ -12,6 +12,7 @@
 #include <gsl/span>
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -185,6 +186,7 @@ auto members_from(const mod::module_manager& manager,
 auto bound_member_completions(const mod::module_manager& manager,
                               const mod::module_t&       module,
                               source_location            target) -> nlohmann::json {
+    PROFILE_FUNCTION();
     const std::string_view source{module.source};
     const auto             receiver{receiver_at(source, target)};
     if (!receiver) { return nullptr; }
