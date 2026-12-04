@@ -30,6 +30,23 @@ TEST_CASE("to_lsp_diagnostics is empty for a clean module") {
     CHECK(lsp::to_lsp_diagnostics(*module).empty());
 }
 
+TEST_CASE("to_lsp_diagnostics reports a bounded body using more than its bounds (#814)") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_diagnostics_bounded.gh"};
+    CHECK(loader.add(path, R"(
+const heaviest = fn(comptime T: type, items: []T): T where T: builtin.Comparable {
+    _ = items[0].weight();
+    return items[0];
+};
+)"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.at(0).at("code") == "BODY_EXCEEDS_BOUNDS");
+    CHECK(diagnostics.at(0).at("range").at("start").at("line") == 2);
+}
+
 TEST_CASE("to_lsp_diagnostics reports a syntax error with a code, message, and range") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_diagnostics_broken.gh"};
