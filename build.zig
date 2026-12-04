@@ -212,6 +212,10 @@ pub const ProjectPaths = struct {
         };
     }
 
+    // The builtin module `context.cc` embeds with `INCBIN`
+    const builtin_module = "lib/compiler/include/compiler/builtin.gh";
+    const builtin_embedder = "lib/compiler/src/sema/context.cc";
+
     // Header roots each artifact can see, hashed into its dependency stamp
     const support_deps = [_][]const u8{ support.inc, support.src };
     const compiler_deps = support_deps ++ [_][]const u8{ compiler.inc, compiler.src };
@@ -555,10 +559,17 @@ fn addArtifacts(
             .config_headers = compiler_config_headers.wrapped.items,
             .link_libraries = compiler_link_libraries.wrapped.items,
             .cxx = .{
-                .files = try stdx.utils.collectFiles(b, ProjectPaths.compiler.src, .{}),
+                .files = try stdx.utils.collectFiles(b, ProjectPaths.compiler.src, .{
+                    .dropped_files = &.{std.fs.path.basename(ProjectPaths.builtin_embedder)},
+                }),
                 .flags = config.cxx_flags,
             },
         }),
+    });
+    libcompiler.root_module.addCSourceFile(.{
+        .file = b.path(ProjectPaths.builtin_embedder),
+        .flags = try builtinEmbedderFlags(b, config.cxx_flags),
+        .language = .cpp,
     });
     libcompiler.root_module.linkLibrary(libstdx);
     try stdx.DepStamp.add(b, libcompiler, &ProjectPaths.compiler_deps);
@@ -906,4 +917,21 @@ fn addPackageStep(b: *std.Build, config: struct {
             .output_dir_basename = package_artifact_dirname,
         });
     }
+}
+
+/// The flags `context.cc` builds with, plus a digest of the builtin module it embeds. `INCBIN`'s
+/// `.incbin` isn't in clang's dependency file, so without the digest an edit to the module would
+/// leave the cached object, and the old module, in place.
+fn builtinEmbedderFlags(b: *std.Build, flags: []const []const u8) ![]const []const u8 {
+    const io = b.graph.io;
+    const path = ProjectPaths.builtin_module;
+    b.dependOnFileContents(b.path(path));
+    var dir = try b.root.openDir(io, std.fs.path.dirname(path).?, .{});
+    defer dir.close(io);
+    const contents = try dir.readFileAlloc(io, std.fs.path.basename(path), b.allocator, .unlimited);
+    defer b.allocator.free(contents);
+
+    var with_digest: stdx.ArrayList([]const u8) = .fromSlice(b, flags);
+    with_digest.append(b.fmt("-DGHOTI_BUILTIN_DIGEST=0x{x:0>16}", .{std.hash.Wyhash.hash(0, contents)}));
+    return with_digest.wrapped.items;
 }
