@@ -189,6 +189,26 @@ TEST_CASE("to_lsp_diagnostics spans a parse error's whole token") {
     CHECK(range.at("end").at("character") == 18);
 }
 
+TEST_CASE("to_lsp_diagnostics leaves out uses of a declaration a syntax error dropped") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_diagnostics_dropped.gh"};
+    CHECK(loader.add(path,
+                     "pub const helper = fn(): i32 { return 1 +; };\n"
+                     "pub const main = fn(): i32 { return helper() + missing; };\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+
+    // The syntax error, and the real mistake `missing`, but nothing about `helper`
+    std::vector<std::string> messages;
+    for (const auto d : diagnostics) { messages.emplace_back(d.at("message").get<std::string>()); }
+    CAPTURE(messages);
+    REQUIRE(messages.size() == 2);
+    CHECK(diagnostics.at(0).at("range").at("start").at("line") == 0);
+    CHECK(messages[1].find("missing") != std::string::npos);
+}
+
 TEST_CASE("to_lsp_diagnostics sorts and carries labels and notes") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_diagnostics_related.gh"};

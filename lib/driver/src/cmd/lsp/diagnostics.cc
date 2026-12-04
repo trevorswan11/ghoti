@@ -8,18 +8,23 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/syntax/lexer.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -101,6 +106,55 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
                              [&key](json_view a, json_view b) { return key(a) < key(b); });
 }
 
+// The names of top-level `const` and `let` declarations written in `module` that its tree lacks,
+// since the parser drops a whole top-level statement holding a syntax error
+[[nodiscard]] auto dropped_declarations(const mod::module_t& module)
+    -> ankerl::unordered_dense::set<std::string_view> {
+    ankerl::unordered_dense::set<std::string_view> kept;
+    for (const auto root : module.ast) {
+        const auto decl{module.ast.get_as_opt<ast::decl_stmt>(root)};
+        const auto name{decl ? module.ast.get_as_opt<ast::identifier_expr>(decl->name)
+                             : stdx::none};
+        if (name) { kept.emplace(name->name); }
+    }
+
+    ankerl::unordered_dense::set<std::string_view> dropped;
+    syntax::lexer                                  lexer{std::string_view{module.source}};
+    usize                                          depth{0};
+    for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
+         token = lexer.advance()) {
+        using enum syntax::token_type_t;
+        if (token.type == LBRACE || token.type == LPAREN || token.type == LBRACKET) {
+            ++depth;
+        } else if (token.type == RBRACE || token.type == RPAREN || token.type == RBRACKET) {
+            depth -= depth > 0 ? 1 : 0;
+        } else if (depth == 0 && (token.type == CONSTANT || token.type == LET)) {
+            auto name{lexer.advance()};
+            if (name.type == MUT) { name = lexer.advance(); }
+            if (name.type == IDENT && !kept.contains(name.slice)) { dropped.emplace(name.slice); }
+        }
+    }
+    return dropped;
+}
+
+// Whether `d` is about a use of a name the parser dropped, which the user didn't get wrong
+[[nodiscard]] auto names_dropped(const sema::diagnostic&                               d,
+                                 std::string_view                                      text,
+                                 const ankerl::unordered_dense::set<std::string_view>& dropped)
+    -> bool {
+    const auto loc{d.location()};
+    if (!loc || dropped.empty()) { return false; }
+
+    // The name itself, or the callee of a call reported at its argument list
+    auto start{offset_of(text, *loc)};
+    if (start < text.size() && text[start] == '(') {
+        while (start > 0 && string_utils::is_word(text[start - 1])) { --start; }
+    }
+    auto end{start};
+    while (end < text.size() && string_utils::is_word(text[end])) { ++end; }
+    return end > start && dropped.contains(text.substr(start, end - start));
+}
+
 } // namespace
 
 auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& lookup) -> json {
@@ -112,10 +166,14 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
     for (const auto& d : module.parse_diagnostics) {
         out.push_back(converter.convert(d.to_formattable()));
     }
+    const auto dropped{module.parse_diagnostics.empty()
+                           ? ankerl::unordered_dense::set<std::string_view>{}
+                           : dropped_declarations(module)};
     if (const auto sema_diags{module.diagnostics.as_opt<sema::diagnostics>()}) {
         for (const auto& d : *sema_diags) {
             const auto origin{d.origin()};
             if (!origin || origin.get() == &module) {
+                if (names_dropped(d, std::string_view{module.source}, dropped)) { continue; }
                 out.push_back(converter.convert(d.to_formattable()));
                 continue;
             }

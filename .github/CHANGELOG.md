@@ -1139,6 +1139,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The edit carries each open document's version when the client takes `documentChanges`, so an edit computed for an older buffer isn't applied
 - Fixed: the LSP answered malformed request parameters, like a missing `textDocument` or a fractional `line`, with an internal error rather than `InvalidParams` (#825)
 - Fixed: the LSP served requests before `initialize` and after `shutdown`; they are now refused with `ServerNotInitialized` and `InvalidRequest` (#825)
+- Fixed: LSP go-to-definition into the compiler's `builtin` module, like `.of` on a `std.Option`, pointed at `<builtin>`, which no editor could open; it opens a read-only copy of the module's source kept in the user cache (#825)
+- Fixed: when a syntax error dropped a top-level declaration, the LSP also reported every use of it as undeclared or not callable (#825)
 - Fixed: LSP references listed a declaration twice when asked to include it (#825)
 - Fixed: LSP formatting took a tab size of 0, which flattened every indent, or a negative or huge one, which wrapped around; it's kept between 1 and 16 (#825)
 - Fixed: the LSP took a variable initialized from an anonymous union initializer, `let u: U = .{ .int = 3 }`, for the field it sets, so hover showed the field's type, go-to-definition went to the field, and renaming the field renamed the variable (#825)
