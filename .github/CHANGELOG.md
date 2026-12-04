@@ -1132,6 +1132,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The LSP answers `textDocument/signatureHelp` inside a call, triggered by `(` and `,`: the callee's parameters with the one being typed marked, and its `///` doc (#778)
     - A function a path names, like `pick` or `std.mem.eql`, shows as written, `comptime` parameters and defaults included, even while the call is half typed
     - Any other callee, like a local holding a function, shows its analyzed type
+- Fixed: the LSP took a variable initialized from an anonymous union initializer, `let u: U = .{ .int = 3 }`, for the field it sets, so hover showed the field's type, go-to-definition went to the field, and renaming the field renamed the variable (#825)
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language
