@@ -161,6 +161,12 @@ constexpr u16 CHAR_CONSTANT_BITS{21};
     }
 }
 
+// Whether a type's `mut` and `volatile` describe what it points at or holds, not itself
+[[nodiscard]] constexpr auto qualifies_elements(type_kind kind) noexcept -> bool {
+    return kind == type_kind::POINTER || kind == type_kind::REFERENCE || kind == type_kind::SLICE ||
+           kind == type_kind::ARRAY;
+}
+
 // Excludes implicitly structural types like closures, slices, and arrays
 [[nodiscard]] constexpr auto is_aggregate(type_kind kind) noexcept -> bool {
     switch (kind) {
@@ -189,8 +195,34 @@ class type;
 // Types that are all known, like a function's parameters
 using type_span = gsl::span<gsl::not_null<type*>>;
 
-// Declared names of user struct/enum/union types, keyed by their type
-using type_name_map = ankerl::unordered_dense::map<gsl::not_null<const type*>, std::string_view>;
+// Declared names of user struct/enum/union types, which a type's `mut` and `volatile` copies share
+class type_name_map {
+  public:
+    auto               insert_or_assign(const type& t, std::string_view name) -> void;
+    [[nodiscard]] auto find(const type& t) const -> stdx::option<std::string_view>;
+
+  private:
+    // What a type and its qualified copies have in common
+    struct identity {
+        usize table;
+        u64   instance;
+
+        [[nodiscard]] auto operator==(const identity&) const noexcept -> bool = default;
+    };
+
+    struct identity_hash {
+        using is_avalanching = void;
+        [[nodiscard]] auto operator()(const identity& id) const noexcept -> u64;
+    };
+
+  private:
+    [[nodiscard]] static auto identity_of(const type& t) -> stdx::option<identity>;
+
+  private:
+    ankerl::unordered_dense::map<identity, std::string_view, identity_hash> by_identity_;
+    // A named type with no identity, keyed by itself
+    ankerl::unordered_dense::map<gsl::not_null<const type*>, std::string_view> by_type_;
+};
 
 // What an `impl I` / `impl Fn(...)` parameter's argument must satisfy
 struct param_bound {
@@ -836,6 +868,12 @@ class type_pool {
     // Allocate a quasi-contiguous span of types with the same key types
     [[nodiscard]] auto get_many(usize count, types::key_t common_key) noexcept -> type_span {
         return get_many(count, *get_or_emplace(common_key));
+    }
+
+    // The type of a value read from a place of type `t`: a value is never `mut` or `volatile`
+    template <typename Type> [[nodiscard]] auto value_type(Type& t) -> gsl::not_null<Type*> {
+        if (!is_value_type(t.get_kind()) || qualifies_elements(t.get_kind())) { return &t; }
+        return with_const(*strip_volatile(t), true);
     }
 
     template <typename Type> [[nodiscard]] auto strip_const(Type& t) -> gsl::not_null<Type*> {

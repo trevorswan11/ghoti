@@ -129,10 +129,10 @@ TEST_CASE("a function holding `comptime <expr>` still folds when called at compi
 
 TEST_CASE("a condition-less `if comptime` in the operand takes the compile-time arm") {
     CHECK(helpers::compile_and_run(R"(
-        const where = fn(): i32 { return if comptime 1 else 2; };
+        const site = fn(): i32 { return if comptime 1 else 2; };
         pub const main = fn(): i32 {
-            let folded = comptime where();
-            let runtime = where();
+            let folded = comptime site();
+            let runtime = site();
             return folded * 10 + runtime;
         };
     )") == 12);
