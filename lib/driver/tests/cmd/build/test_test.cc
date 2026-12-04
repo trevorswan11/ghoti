@@ -590,7 +590,7 @@ TEST_CASE("test command execution") {
 
                 test "option" {{
                     let xs = [_]u32{{ 3, 8, 5 }};
-                    @expect(half_of_first_even(xs[0..]).eq(@as(u32, 4)));
+                    @expect(half_of_first_even(xs[0..]) == .of(@as(u32, 4)));
                     let ys = [_]u32{{ 1, 3 }};
                     @expect(half_of_first_even(ys[0..]) == .none);
                 }}

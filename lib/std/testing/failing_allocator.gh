@@ -68,7 +68,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         alignment: Alignment,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        if (config.fail_index.eq(self.alloc_index)) {
+        if (config.fail_index == .of(self.alloc_index)) {
             if (!self.has_induced_failure) {
                 self.induced_failure_ret_addr = ret_addr;
                 self.has_induced_failure = true;
@@ -90,7 +90,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         new_len: usize,
         ret_addr: usize,
     ): bool {
-        if (config.resize_fail_index.eq(self.resize_index)) return false;
+        if (config.resize_fail_index == .of(self.resize_index)) return false;
         if (!self.internal_allocator.raw_resize(memory, alignment, new_len, ret_addr)) {
             return false;
         }
@@ -105,7 +105,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         new_len: usize,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        if (config.resize_fail_index.eq(self.resize_index)) return .empty;
+        if (config.resize_fail_index == .of(self.resize_index)) return .empty;
         let result = self.internal_allocator.raw_remap(memory, alignment, new_len, ret_addr);
         if (result == .none) return .empty;
         self.track_resize(memory.len, new_len);

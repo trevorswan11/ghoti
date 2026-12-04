@@ -47,12 +47,12 @@ pub const char_to_digit = fn(c: u8, base: u8): std.Option(u8) {
 };
 
 test char_to_digit {
-    @expect(char_to_digit('0', 10).eq(0u8));
-    @expect(char_to_digit('9', 10).eq(9u8));
-    @expect(char_to_digit('a', 16).eq(10u8));
-    @expect(char_to_digit('F', 16).eq(15u8));
-    @expect(char_to_digit('z', 36).eq(35u8));
-    @expect(char_to_digit('Z', 36).eq(35u8));
+    @expect(char_to_digit('0', 10) == .of(0u8));
+    @expect(char_to_digit('9', 10) == .of(9u8));
+    @expect(char_to_digit('a', 16) == .of(10u8));
+    @expect(char_to_digit('F', 16) == .of(15u8));
+    @expect(char_to_digit('z', 36) == .of(35u8));
+    @expect(char_to_digit('Z', 36) == .of(35u8));
     @expect(char_to_digit('2', 2) == .none);
     @expect(char_to_digit('a', 10) == .none);
     @expect(char_to_digit('_', 36) == .none);

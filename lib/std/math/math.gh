@@ -275,6 +275,65 @@ pub const order = fn(a: auto, b: auto): Order {
     unreachable;
 };
 
+/// The IEEE 754 total order of two floats, which orders every value, NaNs included: -NaN, then
+/// -inf, the negatives, -0, +0, the positives, +inf, then +NaN. Rust's `f64::total_cmp`.
+pub const total_cmp = fn(a: auto, b: auto): Order {
+    // Two untyped literals compare as `f64`, as they'd be stored
+    const Peer = @TypeOf(a, b);
+    const F = if comptime (Peer == comptime_float) f64 else Peer;
+    let key_a = total_key(@as(F, a));
+    let key_b = total_key(@as(F, b));
+    if (key_a < key_b) return .lt;
+    if (key_a > key_b) return .gt;
+    return .eq;
+};
+
+/// A less-than for sorting floats by their total order, as
+/// `std.sort.pdq(f64, items, std.math.total_order(f64))`
+pub const total_order = fn(comptime T: type): fn(lhs: T, rhs: T): bool {
+    return fn(lhs: T, rhs: T): bool {
+        return total_cmp(lhs, rhs) == .lt;
+    };
+};
+
+/// A float's bits as a signed integer that orders as `total_cmp` does: a negative float's bits,
+/// besides the sign, count down, so they're flipped
+const total_key = fn(x: auto): @Int(
+    .{ .signedness = .signed, .bits = @typeInfo(@TypeOf(x)).float.bits }
+) {
+    const bits = @typeInfo(@TypeOf(x)).float.bits;
+    const S = @Int(.{ .signedness = .signed, .bits = bits });
+    const U = @Int(.{ .signedness = .unsigned, .bits = bits });
+    let key = @bitCast(S, x);
+    let flip = @bitCast(S, @bitCast(U, key >> (bits - 1)) >> 1);
+    return key ^ flip;
+};
+
+test total_cmp "orders every float, NaNs included" {
+    let zero: f64 = 0.0;
+    let not_a_number = zero / zero;
+    let infinity = 1.0 / zero;
+    @expect(total_cmp(-infinity, -1.0) == .lt);
+    @expect(total_cmp(-1.0, -0.0) == .lt);
+    @expect(total_cmp(-0.0, 0.0) == .lt);
+    @expect(total_cmp(0.0, 1.0) == .lt);
+    @expect(total_cmp(1.0, infinity) == .lt);
+    @expect(total_cmp(infinity, not_a_number) == .lt);
+    @expect(total_cmp(not_a_number, not_a_number) == .eq);
+    @expect(total_cmp(-not_a_number, -infinity) == .lt);
+    @expect(total_cmp(@as(f32, 2.5), 2.5) == .eq);
+}
+
+test total_order "sorts floats with NaNs" {
+    let zero: f32 = 0.0;
+    let not_a_number = zero / zero;
+    let mut items = [_]mut f32{ 3.0, not_a_number, -1.0, 0.0, -0.0 };
+    std.sort.pdq(f32, items[..], total_order(f32));
+    @expect(items[0] == -1.0 and items[3] == 3.0);
+    @expect(total_cmp(items[1], -0.0) == .eq and total_cmp(items[2], 0.0) == .eq);
+    @expect(items[4] != items[4]);
+}
+
 test order {
     @expect(order(0, 0) == .eq);
     @expect(order(1, 0) == .gt);
@@ -489,14 +548,14 @@ pub const ceil_power_of_two = fn(comptime T: type, value: T): std.Option(T) {
 };
 
 @[testing] const test_ceil_power_of_two = fn(): void {
-    @expect(ceil_power_of_two(u32, 1).eq(1u32));
-    @expect(ceil_power_of_two(u32, 2).eq(2u32));
-    @expect(ceil_power_of_two(u32, 63).eq(64u32));
-    @expect(ceil_power_of_two(u32, 64).eq(64u32));
-    @expect(ceil_power_of_two(u32, 65).eq(128u32));
-    @expect(ceil_power_of_two(u5, 7).eq(8u5));
-    @expect(ceil_power_of_two(u5, 8).eq(8u5));
-    @expect(ceil_power_of_two(u5, 9).eq(16u5));
+    @expect(ceil_power_of_two(u32, 1) == .of(1u32));
+    @expect(ceil_power_of_two(u32, 2) == .of(2u32));
+    @expect(ceil_power_of_two(u32, 63) == .of(64u32));
+    @expect(ceil_power_of_two(u32, 64) == .of(64u32));
+    @expect(ceil_power_of_two(u32, 65) == .of(128u32));
+    @expect(ceil_power_of_two(u5, 7) == .of(8u5));
+    @expect(ceil_power_of_two(u5, 8) == .of(8u5));
+    @expect(ceil_power_of_two(u5, 9) == .of(16u5));
     @expect(ceil_power_of_two(u4, 9) == .none);
 };
 
