@@ -213,6 +213,20 @@ class parser {
         bool           outside_functions_{false};
     };
 
+    // While alive, a `:` ends an expression instead of starting a label, as after a `where`
+    // clause's subject
+    class colon_ends_scope {
+      public:
+        explicit colon_ends_scope(parser& p)
+            : parser_{p}, outer_{std::exchange(p.colon_ends_, true)} {}
+        ~colon_ends_scope() { parser_.colon_ends_ = outer_; }
+        MAKE_PINNED(colon_ends_scope);
+
+      private:
+        parser& parser_;
+        bool    outer_;
+    };
+
     // While alive, an `impl I` type may stand for `auto`
     class impl_sugar_scope {
       public:
@@ -547,6 +561,7 @@ class parser {
 
     stdx::option<std::vector<ast::explicit_type_id>> pending_impl_bound_;
     bool                                             impl_sugar_allowed_{false};
+    bool                                             colon_ends_{false};
     depth_counter                                    test_block_depth_;
     depth_counter                                    type_only_depth_;
 

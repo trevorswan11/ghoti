@@ -98,12 +98,12 @@ constexpr std::string_view TEXT_HELPERS{R"(
 TEST_CASE("@src names the function it is in") {
     CHECK(helpers::compile_and_run_tests(std::string{TEXT_HELPERS} + R"(
         const outside = @src();
-        const where = fn(): builtin.SourceLocation { return @src(); };
+        const here = fn(): builtin.SourceLocation { return @src(); };
         const S = struct {
             pub const at = fn(): builtin.SourceLocation { return @src(); };
         };
         test "src names its function" {
-            @require(ends_with(where().function, ".where"));
+            @require(ends_with(here().function, ".here"));
             @require(ends_with(S.at().function, ".S.at"));
             @require(outside.function.len == 0);
         }

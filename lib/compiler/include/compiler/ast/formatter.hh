@@ -104,6 +104,8 @@ class formatter {
     [[nodiscard]] auto operand(node_id id) -> syntax::doc_id;
     // The object of a `.` access, kept apart from the `.`
     [[nodiscard]] auto member_object(node_id id) -> syntax::doc_id;
+    // ` where T: A + B, (cond)`, or nothing for an empty clause
+    [[nodiscard]] auto where_doc(const std::vector<where_item>& items) -> syntax::doc_id;
     [[nodiscard]] auto format_interface(const interface_expr& node, usize close_line)
         -> syntax::doc_id;
 

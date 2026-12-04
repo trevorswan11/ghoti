@@ -1639,10 +1639,41 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         callconv_doc,
         doc_manager_.text(": "),
         format(node.explicit_return_type),
+        where_doc(node.where_clause),
         clause,
         doc_manager_.text(" "),
         format(*node.body),
     });
+}
+
+auto formatter::where_doc(const std::vector<where_item>& items) -> syntax::doc_id {
+    if (items.empty()) { return doc_manager_.nil(); }
+    std::vector<syntax::doc_id> docs;
+    docs.reserve(items.size());
+    for (const auto& item : items) {
+        if (item.condition) {
+            docs.emplace_back(doc_manager_.concat(
+                {doc_manager_.text("("), format(*item.condition), doc_manager_.text(")")}));
+            continue;
+        }
+        std::vector<syntax::doc_id> interfaces;
+        interfaces.reserve(item.interfaces.size());
+        for (const auto iface : item.interfaces) { interfaces.emplace_back(format(iface)); }
+        docs.emplace_back(doc_manager_.concat(
+            {format(*item.subject),
+             doc_manager_.text(": "),
+             doc_manager_.join(std::move(interfaces), doc_manager_.text(" + "))}));
+    }
+
+    // One line when it fits, else one item per line after the commas
+    return doc_manager_.group(doc_manager_.concat({
+        doc_manager_.text(" where"),
+        doc_manager_.nest(doc_manager_.concat({
+            doc_manager_.line(),
+            doc_manager_.join(std::move(docs),
+                              doc_manager_.concat({doc_manager_.text(","), doc_manager_.line()})),
+        })),
+    }));
 }
 
 auto formatter::visit(node_id id, const identifier_expr& node) -> syntax::doc_id {
@@ -2520,6 +2551,7 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
     }
     head.emplace_back(format(node.target_type));
     in_impl_head_ = outer;
+    head.emplace_back(where_doc(node.where_clause));
     head.emplace_back(doc_manager_.text(" "));
 
     std::vector<syntax::doc_id>                entries;
