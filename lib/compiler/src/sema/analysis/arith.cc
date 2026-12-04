@@ -349,8 +349,7 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
                 pool.intern(t == tag::cmp_eq ? same : !same, builtin(sema::type_kind::BOOL))};
         }
 
-        // A `.name` that isn't one of the type's fields names a declaration, like `.empty`, and
-        // is that value rather than a tag
+        // A `.name` that isn't one of the type's fields names a declaration
         for (auto [side, other] : {std::pair{&lhs, &rhs}, std::pair{&rhs, &lhs}}) {
             const auto literal{side->as_opt<enum_literal>()};
             if (!literal) { continue; }
