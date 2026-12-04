@@ -1338,6 +1338,12 @@ class analyzer {
     [[nodiscard]] auto analyze_ret_value(inst_id inst) -> result<operand>;
     // What a compile-time reference refers to, none for any other operand
     [[nodiscard]] auto comptime_referent(const operand& op) -> stdx::option<ip::index>;
+    // Whether this analysis may reach the private fields of a type declared in `enclosing`: in
+    // that module, or in an interface's default method for an impl that module writes
+    [[nodiscard]] auto may_read_private(const mod::module_t& enclosing) const -> bool {
+        if (&enclosing == u_.source.get()) { return true; }
+        return impl_ && impl_->entry->owner->source.get() == &enclosing;
+    }
     // `a op b` for a struct, union, slice or array, through `builtin`'s comparison interfaces
     // (comparison.cc). None when another path compares them, or reports why it can't.
     [[nodiscard]] auto

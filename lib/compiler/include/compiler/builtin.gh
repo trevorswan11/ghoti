@@ -686,7 +686,34 @@ pub const Order = enum {
 
 /// `==` and `!=`, which must be symmetric and transitive. Floats implement it, NaN equal to
 /// nothing. `std.cmp.PartialEquatable` is this interface.
-pub const PartialEquatable = interface { pub const eq = fn(&self, other: &@This()): bool; };
+pub const PartialEquatable = interface {
+    /// Whether the two are equal. The default compares a struct field by field, and a tagged
+    /// union by its tag, then its payload, so an empty impl derives it.
+    pub const eq = fn(&self, other: &@This()): bool {
+        const T = @This();
+        const info = @typeInfo(T);
+        if comptime (info == .struct) {
+            unroll for (info.struct.fields) |field| {
+                require_field(T, field.name, field.type, PartialEquatable, "eq");
+                if (@field(self, field.name) != @field(other, field.name)) return false;
+            }
+            return true;
+        } else if comptime (info == .union) {
+            require_tagged(T, "eq");
+            let tag = @tagName(*self);
+            if (tag != @tagName(*other)) return false;
+            unroll for (info.union.fields) |field| {
+                if (tag == field.name) {
+                    require_field(T, field.name, field.type, PartialEquatable, "eq");
+                    return @field(self, field.name) == @field(other, field.name);
+                }
+            }
+            unreachable;
+        } else if comptime (info == .enum) {
+            return *self == *other;
+        } else @compileError(@typeName(T) ++ " can't take the default `eq`; write it");
+    };
+};
 
 /// `a == a` for every `a`, so the type is safe as a hash map key or in a sort.
 /// `std.cmp.Equatable` is this interface.
@@ -695,19 +722,73 @@ pub const Equatable = interface : PartialEquatable {};
 /// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered, like a NaN. It must
 /// agree with `eq`. `std.cmp.PartialComparable` is this interface.
 pub const PartialComparable = interface : PartialEquatable {
+    /// How the two order, if they do. A totally ordered type answers through `cmp`, so the two
+    /// can't disagree. Otherwise the default orders a struct field by field and a tagged union by
+    /// its tag, in declaration order, then its payload.
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
-        // A totally ordered type answers through `cmp`, so the two can't disagree
-        if comptime (!@implements(@This(), Comparable)) {
-            @compileError(@typeName(@This()) ++
-                " must write `partial_cmp`, or implement `Comparable`");
-        }
-        return .of(self.cmp(other));
+        const T = @This();
+        if comptime (@implements(T, Comparable)) return .of(self.cmp(other));
+        const info = @typeInfo(T);
+        if comptime (info == .struct) {
+            unroll for (info.struct.fields) |field| {
+                require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
+                let order =
+                    field_partial_order(@field(self, field.name), @field(other, field.name));
+                let equal = match (order) {
+                    .some => |o| o == .eq,
+                    .none => false,
+                };
+                if (!equal) return order;
+            }
+            return .of(.eq);
+        } else if comptime (info == .union) {
+            require_tagged(T, "partial_cmp");
+            let by_tag = field_order(tag_index(T, @tagName(*self)), tag_index(T, @tagName(*other)));
+            if (by_tag != .eq) return .of(by_tag);
+            let tag = @tagName(*self);
+            unroll for (info.union.fields) |field| {
+                if (tag == field.name) {
+                    require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
+                    return field_partial_order(@field(self, field.name), @field(other, field.name));
+                }
+            }
+            unreachable;
+        } else if comptime (info == .enum) {
+            return .of(field_order(*self, *other));
+        } else @compileError(@typeName(T) ++ " can't take the default `partial_cmp`; write it");
     };
 };
 
 /// A total order. `std.cmp.Comparable` is this interface.
 pub const Comparable = interface : PartialComparable + Equatable {
-    pub const cmp = fn(&self, other: &@This()): Order;
+    /// How the two order. The default orders a struct field by field and a tagged union by its
+    /// tag, in declaration order, then its payload.
+    pub const cmp = fn(&self, other: &@This()): Order {
+        const T = @This();
+        const info = @typeInfo(T);
+        if comptime (info == .struct) {
+            unroll for (info.struct.fields) |field| {
+                require_field(T, field.name, field.type, Comparable, "cmp");
+                let order = field_order(@field(self, field.name), @field(other, field.name));
+                if (order != .eq) return order;
+            }
+            return .eq;
+        } else if comptime (info == .union) {
+            require_tagged(T, "cmp");
+            let by_tag = field_order(tag_index(T, @tagName(*self)), tag_index(T, @tagName(*other)));
+            if (by_tag != .eq) return by_tag;
+            let tag = @tagName(*self);
+            unroll for (info.union.fields) |field| {
+                if (tag == field.name) {
+                    require_field(T, field.name, field.type, Comparable, "cmp");
+                    return field_order(@field(self, field.name), @field(other, field.name));
+                }
+            }
+            unreachable;
+        } else if comptime (info == .enum) {
+            return field_order(*self, *other);
+        } else @compileError(@typeName(T) ++ " can't take the default `cmp`; write it");
+    };
 
     /// The larger of the two, `self` when they're equal
     pub const max = fn(&self, other: @This()): @This() {
@@ -725,6 +806,53 @@ pub const Comparable = interface : PartialComparable + Equatable {
         if (self.cmp(&high) == .gt) return high;
         return *self;
     };
+};
+
+/// Reports a field the default `method` can't compare, naming it
+const require_field = fn(
+    comptime T: type,
+    comptime name: []u8,
+    comptime F: type,
+    comptime Iface: type,
+    comptime method: []u8,
+): void {
+    if comptime (!@implements(F, Iface)) {
+        @compileError(@typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++ "', which `" ++
+            method ++ "` can't compare; write `" ++ method ++ "` yourself");
+    }
+};
+
+/// Reports an untagged union, whose active field the default `method` can't tell
+const require_tagged = fn(comptime T: type, comptime method: []u8): void {
+    if comptime (!@typeInfo(T).union.tagged) {
+        @compileError(@typeName(T) ++ " is an untagged union, so `" ++ method ++
+            "` can't tell which field is active; write `" ++ method ++ "` yourself");
+    }
+};
+
+/// The position of the variant named `tag` in the union `T`'s declaration
+const tag_index = fn(comptime T: type, tag: []u8): usize {
+    unroll for (@typeInfo(T).union.fields, 0..) |field, i| {
+        if (tag == field.name) return i;
+    }
+    unreachable;
+};
+
+/// How two totally ordered values order, by their operators
+const field_order = fn(a: auto, b: auto): Order {
+    if comptime (@TypeOf(a) == void) return .eq;
+    if (a < b) return .lt;
+    if (b < a) return .gt;
+    return .eq;
+};
+
+/// How two values order by their operators, none when they're neither ordered nor equal
+const field_partial_order = fn(a: auto, b: auto): Option(Order) {
+    if comptime (@TypeOf(a) == void) return .of(.eq);
+    if (a < b) return .of(.lt);
+    if (b < a) return .of(.gt);
+    if (a == b) return .of(.eq);
+    return .empty;
 };
 
 // The operators the compiler lowers to `__ghoti_compare` for a type that isn't a primitive, in
