@@ -1,83 +1,7 @@
 import std;
 
-pub const Result = fn(comptime T: type, comptime E: type): type {
-    return union(enum) {
-        ok: T,
-        err: E,
-
-        pub const of = fn(val: T): @This() {
-            return .{ .ok = val };
-        };
-
-        pub const fail = fn(e: E): @This() {
-            return .{ .err = e };
-        };
-
-        /// The successful result of a `Result(void, E)`
-        pub const done: @This() = .{ .ok = {} };
-
-        /// Checks that the result is equal to the passed T, E, or Result(T, E)
-        ///
-        /// If T == E, only the comparison for T will be evaluated
-        pub const eq = fn(&self, val: auto): bool {
-            const Val = @TypeOf(val);
-            if comptime (@This() == Val) {
-                return match (self) {
-                    .ok => |a| match (val) {
-                        .ok => |b| a == b,
-                        .err => false,
-                    },
-                    .err => |a| match (val) {
-                        .ok => false,
-                        .err => |b| a == b,
-                    },
-                };
-            } else if comptime (T == Val) {
-                return match (self) {
-                    .ok => |a| a == val,
-                    .err => false,
-                };
-            } else if comptime (E == Val) {
-                return match (self) {
-                    .ok => |a| false,
-                    .err => |e| e == val,
-                };
-            } else if comptime (std.math.compares_numerically(T, Val)) {
-                return match (self) {
-                    .ok => |a| std.math.numeric_eq(a, val),
-                    .err => false,
-                };
-            } else if comptime (std.math.compares_numerically(E, Val)) {
-                return match (self) {
-                    .ok => false,
-                    .err => |e| std.math.numeric_eq(e, val),
-                };
-            } else @compileError(
-                "expects Result(T, E), T, or E, found " ++ @typeName(Val),
-            );
-        };
-
-        pub const map = fn(&self, func: impl Fn(val: T): auto): Result(
-            std.meta.return_type(@TypeOf(func)),
-            E
-        ) {
-            return match (self) {
-                .ok => |happy| .{ .ok = func(happy) },
-                .err => |sad| .{ .err = sad },
-            };
-        };
-
-        pub const map_err = fn(&self, func: impl Fn(err: E): auto): Result(
-            T,
-            std.meta.return_type(@TypeOf(func))
-        ) {
-            return match (self) {
-                .ok => |happy| .{ .ok = happy },
-                .err => |sad| .{ .err = func(sad) },
-            };
-        };
-    };
-};
+/// A success value of type `T` or an error of type `E`. Declared in `builtin`, where `?` and the compiler find it.
+pub const Result = builtin.Result;
 
 test Result "constructors build each variant" {
     let a: Result(i32, bool) = .of(1);
@@ -215,20 +139,115 @@ test Result "map takes a capturing closure" {
     });
 }
 
-impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
-    const Output = T;
-    const Residual = E;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
-        return match (self) {
-            .ok => |&mut? v| .{ .continue = v },
-            .err => |e| .{ .break = e },
-        };
-    };
+test Result "is_ok, is_err and their predicate forms" {
+    let ok: Result(i32, u8) = .of(4);
+    let err: Result(i32, u8) = .fail(2);
+    @expect(ok.is_ok() and !ok.is_err());
+    @expect(err.is_err() and !err.is_ok());
+    @expect(ok.is_ok_and(fn(v: i32): bool {
+        return v == 4;
+    }));
+    @expect(err.is_err_and(fn(e: u8): bool {
+        return e == 2;
+    }));
+    @expect(!err.is_ok_and(fn(v: i32): bool {
+        return true;
+    }));
 }
 
-impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-    const From = E;
-    pub const from_residual = fn(r: E): @This() {
-        return .{ .err = r };
+test Result "ok_value and err_value" {
+    let ok: Result(i32, u8) = .of(4);
+    let err: Result(i32, u8) = .fail(2);
+    @expect(ok.ok_value().unwrap() == 4);
+    @expect(ok.err_value().is_none());
+    @expect(err.err_value().unwrap() == 2);
+    @expect(err.ok_value().is_none());
+}
+
+test Result "unwrap, expect, unwrap_err, unwrap_or and unwrap_or_else" {
+    let ok: Result(i32, u8) = .of(4);
+    let err: Result(i32, u8) = .fail(2);
+    @expect(ok.unwrap() == 4);
+    @expect(ok.expect("ok") == 4);
+    @expect(err.unwrap_err() == 2);
+    @expect(err.expect_err("err") == 2);
+    @expect(err.unwrap_or(9) == 9);
+    @expect(err.unwrap_or_else(fn(e: u8): i32 {
+        return @as(i32, e) * 10;
+    }) == 20);
+    @expect(ok.unwrap_or_else(fn(e: u8): i32 {
+        return 0;
+    }) == 4);
+}
+
+test Result "map_or and map_or_else" {
+    let ok: Result(i32, u8) = .of(4);
+    let err: Result(i32, u8) = .fail(2);
+    const double = fn(v: i32): i32 {
+        return v * 2;
     };
+
+    @expect(ok.map_or(0, double) == 8);
+    @expect(err.map_or(5, double) == 5);
+    @expect(err.map_or_else(
+        fn(e: u8): i32 {
+            return @as(i32, e);
+        },
+        double,
+    ) == 2);
+}
+
+test Result "inspect and inspect_err" {
+    let mut seen: i32 = 0;
+    let mut seen_err: u8 = 0;
+    let ok: Result(i32, u8) = .of(4);
+    let err: Result(i32, u8) = .fail(2);
+    _ = ok.inspect(fn(v: i32): void |&mut seen| {
+        seen = v;
+    });
+    _ = err.inspect_err(fn(e: u8): void |&mut seen_err| {
+        seen_err = e;
+    });
+    _ = err.inspect(fn(v: i32): void |&mut seen| {
+        seen = 100;
+    });
+    @expect(seen == 4 and seen_err == 2);
+}
+
+test Result "and_then and or_else" {
+    const checked_half = fn(v: i32): Result(i32, u8) {
+        if (v % 2 != 0) return .fail(1);
+        return .of(@divExact(v, 2));
+    };
+
+    let eight: Result(i32, u8) = .of(8);
+    @expect(eight.and_then(checked_half).and_then(checked_half).unwrap() == 2);
+    @expect(eight.and_then(checked_half).and_then(checked_half).and_then(checked_half).and_then(
+        checked_half,
+    ).unwrap_err() == 1);
+
+    let err: Result(i32, u8) = .fail(3);
+    const recover = fn(e: u8): Result(i32, bool) {
+        return .of(@as(i32, e));
+    };
+
+    @expect(err.or_else(recover).unwrap() == 3);
+    @expect(eight.or_else(recover).unwrap() == 8);
+}
+
+test Result "as_ref, as_mut and flatten" {
+    let mut r: Result(i32, u8) = .of(1);
+    match (r.as_mut()) {
+        .ok => |v| {
+            *v = 5;
+        },
+        .err => {},
+    }
+    @expect(r.unwrap() == 5);
+    @expect(*r.as_ref().unwrap() == 5);
+
+    let nested: Result(Result(i32, u8), u8) = .of(.of(6));
+    @expect(nested.flatten().unwrap() == 6);
+    let outer: Result(Result(i32, u8), u8) = .fail(9);
+    @expect(outer.flatten().unwrap_err() == 9);
 }
