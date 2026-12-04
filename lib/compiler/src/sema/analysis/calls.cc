@@ -26,6 +26,7 @@
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
@@ -508,6 +509,15 @@ auto analyzer::call_with(instance&            target,
     const bool variadic{target.type->get_data().as<sema::types::function>().is_variadic};
     if ((target.linkage == gir::linkage::EXTERN || variadic) && is_comptime()) {
         return comp_.needs_runtime(u_, src);
+    }
+
+    // A return type holding types, like `Option(type)`, only exists at compile time too
+    if (!target.comptime_only) {
+        const auto n{comp_.nominal_of(*target.return_type)};
+        if (n && n->state == nominal_state::DECLARED) {
+            TRY(comp_.require_fields(u_, src, *target.return_type));
+        }
+        target.comptime_only = holds_types(*target.return_type);
     }
 
     // A call returning `type` always runs at compile time

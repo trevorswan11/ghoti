@@ -189,6 +189,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::C_VA_ARG:                 return builtin_c_va(which, args, src);
     case builtin_t::PANIC:                    return builtin_panic(args, src);
     case builtin_t::IMPLEMENTS:               return builtin_implements(args, src);
+    case builtin_t::INSTANCE_OF:              return builtin_instance_of(args, src);
     case builtin_t::AS:                       return builtin_as(inst, args, src);
     case builtin_t::THIS:                     return builtin_this(src);
     case builtin_t::INT:                      return builtin_int_type(args, src);
@@ -1876,6 +1877,40 @@ auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) 
 
     const bool found{TRY(comp_.implements(target, iface))};
     return operand{comp_.constants().intern(found, bool_type)};
+}
+
+auto analyzer::builtin_instance_of(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 2, src));
+    const auto subject{TRY(resolve_value(args[0], src))};
+    const auto known{comptime_value(subject)};
+    auto&      target{known && comp_.constants().is_type(*known) ? comp_.constants().type_at(*known)
+                                                                 : type_of(subject)};
+
+    // The constructor arrives as itself, or as a compile-time value through a `comptime` parameter
+    const auto                ctor_operand{TRY(resolve_value(args[1], src))};
+    stdx::option<generic_fn&> ctor;
+    if (const auto g{ctor_operand.as_opt<generic_ref>()}) { ctor = *g->fn; }
+    if (const auto value{comptime_value(ctor_operand)}; !ctor && value) {
+        ctor = comp_.known_generic(*value);
+    }
+    const auto returns_type{[&](generic_fn& g) -> result<bool> {
+        const auto& signature{TRY(comp_.generic_value_type(g))->get_data()};
+        const auto  fn{signature.as_opt<sema::types::function>()};
+        return fn && fn->return_type.get_kind() == sema::type_kind::TYPE;
+    }};
+    if (!ctor || !TRY(returns_type(*ctor))) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "'@instanceOf' takes a type constructor: a function of `comptime` "
+                            "parameters returning `type`");
+    }
+
+    const auto n{comp_.nominal_of(target)};
+    const bool made{n && n->creator && n->creator->owner.get() == ctor->owner.get() &&
+                    n->creator->decl == ctor->decl};
+    return operand{comp_.constants().intern(made, builtin(sema::type_kind::BOOL))};
 }
 
 } // namespace ghoti::sema::analysis

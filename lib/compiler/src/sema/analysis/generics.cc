@@ -974,6 +974,11 @@ auto analyzer::comptime_argument(const call_arg&           arg,
         }
 
         if (declared) { value = TRY(coerce_to(value, *declared, src, use)); }
+
+        // A generic with no environment, like a type constructor, is passed as its value
+        if (const auto g{value.as_opt<generic_ref>()}; g && !g->fn->env) {
+            return operand{TRY(comp_.generic_value(*g->fn))};
+        }
         const auto known{TRY(require_comptime(value, src))};
 
         // A `comptime` parameter takes a function as a copy of it
