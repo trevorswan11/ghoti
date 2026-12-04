@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <ios>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -80,19 +82,22 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     return {{"line", line}, {"character", at + DECL.size() - line_start}};
 }
 
-// A file of `count` chained functions, each using the one field of `S` once, as large files are
+// A formatted file of `count` chained functions, each using the one field of `S` once, as large
+// files are. Not `f<n>`, since `f16` and its kin are type names
 [[nodiscard]] auto chained_functions(usize count) -> std::string {
     std::string text{"const S = struct { v: i32 };\n"
-                     "pub const f0 = fn(x: i32): i32 {\n"
+                     "\n"
+                     "pub const step0 = fn(x: i32): i32 {\n"
                      "    return x;\n"
                      "};\n"};
     for (usize i{1}; i < count; ++i) {
-        text += fmt::format("pub const f{} = fn(x: i32): i32 {{\n"
+        text += fmt::format("\n"
+                            "pub const step{} = fn(x: i32): i32 {{\n"
                             "    let s = S{{\n"
                             "        .v = x,\n"
                             "    }};\n"
                             "    let y = s.v;\n"
-                            "    return f{}(y + 1);\n"
+                            "    return step{}(y + 1);\n"
                             "}};\n",
                             i,
                             i - 1);
@@ -100,8 +105,22 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     return text;
 }
 
-[[nodiscard]] auto measure(const workload& work, const std::filesystem::path& binary)
-    -> measurements {
+// `text` with every line's leading whitespace removed
+[[nodiscard]] auto unindented(std::string_view text) -> std::string {
+    std::string out;
+    bool        line_start{true};
+    for (const char c : text) {
+        if (line_start && (c == ' ' || c == '\t')) { continue; }
+        line_start = c == '\n';
+        out += c;
+    }
+    return out;
+}
+
+// `scratch` holds documents the measurements open only in the editor
+[[nodiscard]] auto measure(const workload&              work,
+                           const std::filesystem::path& binary,
+                           const std::filesystem::path& scratch) -> measurements {
     measurements out;
     // Printed as taken, so a long run shows where it is
     const auto   record{[&](std::string_view metric, f64 ms) {
@@ -119,6 +138,9 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     lsp_session session{{.debounce_ms = "150", .workspace = work.root, .binary = binary}};
     session.open(uri, text);
     record("cold start to diagnostics", elapsed_ms(started));
+    // A broken file would time the parser's recovery instead of the work
+    INFO(fmt::format("{} diagnostics: {}", work.name, session.diagnostics(uri).dump()));
+    REQUIRE(session.diagnostics(uri).empty());
 
     // Each edit appends a comment, so nothing semantic changes and the target stays put
     usize      edits{0};
@@ -142,12 +164,29 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
            }));
     record("workspace/symbol",
            timed([&](usize) { DISCARD(session.request("workspace/symbol", {{"query", ""}})); }));
-    record(
-        "formatting", timed([&](usize) {
-            DISCARD(session.request("textDocument/formatting",
-                                    {{"textDocument", {{"uri", uri}}},
-                                     {"options", {{"tabSize", 4}, {"insertSpaces", true}}}}));
-        }));
+    // Each answer is checked, since a refusal (`null`) is fast too and would pass for either
+    const auto format_time{[&](std::string_view document, bool changes) {
+        return timed([&](usize) {
+            const auto response =
+                session.request("textDocument/formatting",
+                                {{"textDocument", {{"uri", document}}},
+                                 {"options", {{"tabSize", 4}, {"insertSpaces", true}}}});
+            const auto edits{response.member("result")};
+            INFO(fmt::format("{} formatting {}", work.name, document));
+            REQUIRE(edits.is_array());
+            CHECK(edits.empty() != changes);
+        });
+    }};
+    // A formatted file comes back unchanged, which skips checking the result and sends no text.
+    // The edits above appended comments, which the formatter would move
+    session.change(uri, text);
+    record("formatting, unchanged", format_time(uri, false));
+
+    // The same text with no indentation, which the formatter must change
+    const auto unformatted{
+        path_utils::path_to_uri(scratch / fmt::format("{}-unformatted.gh", work.name))};
+    session.open(unformatted, unindented(text));
+    record("formatting, changed", format_time(unformatted, true));
     return out;
 }
 
@@ -164,7 +203,7 @@ constexpr std::array BUDGETS{
     budget{"repo", "edit to diagnostics", 700, 200},
     budget{"repo", "cold start to diagnostics", 1'000, 300},
     budget{"big80k", "references", 50, 50},
-    budget{"big16k", "formatting", 150, 150},
+    budget{"big16k", "formatting, changed", 150, 150},
 };
 
 // How far a number may drift above its baseline before it counts as a regression
@@ -198,7 +237,10 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
 
     tempdir         generated{"bench_lsp"};
     const auto      write_big{[&](std::string_view name, usize functions) {
-        generated.write(fmt::format("{}.gh", name), chained_functions(functions));
+        // Binary, since `tempdir::write` would turn its newlines into CRLF, which the formatter
+        // changes back, so the file wouldn't be formatted
+        std::ofstream out{generated.path / fmt::format("{}.gh", name), std::ios::binary};
+        out << chained_functions(functions);
         return generated.path / fmt::format("{}.gh", name);
     }};
     constexpr usize SMALL_FUNCTIONS{2'000};
@@ -206,7 +248,7 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
     // `v` in `const S = struct { v: i32 };`, used once by every function
     const lsp::json field{{"line", 0}, {"character", 19}};
 
-    const auto                  std_file{repo / "lib" / "std" / "mem" / "mem.gh"};
+    const auto                  std_file{repo / "lib" / "std" / "mem" / "allocator.gh"};
     const auto                  repo_file{repo / "lib" / "std" / "fmt" / "fmt.gh"};
     const std::vector<workload> workloads{
         {.name   = "std",
@@ -228,7 +270,9 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
     };
 
     std::vector<std::pair<std::string, measurements>> results;
-    for (const auto& work : workloads) { results.emplace_back(work.name, measure(work, binary)); }
+    for (const auto& work : workloads) {
+        results.emplace_back(work.name, measure(work, binary, generated.path));
+    }
     print_table(results);
 
     auto current = lsp::json::object();
