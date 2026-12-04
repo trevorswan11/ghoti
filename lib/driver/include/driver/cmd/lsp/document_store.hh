@@ -8,7 +8,6 @@
 #include <vector>
 
 #include <gsl/pointers>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -18,6 +17,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 
 namespace ghoti::lsp {
@@ -90,7 +90,7 @@ class document_store {
     [[nodiscard]] auto manager() -> const mod::module_manager&;
 
     // Top-level symbols across the current revision's modules
-    [[nodiscard]] auto workspace_symbols(std::string_view query) -> nlohmann::json;
+    [[nodiscard]] auto workspace_symbols(std::string_view query) -> json;
 
   private:
     // Registers `path` as a known root (normalized, deduplicated); returns whether it was new

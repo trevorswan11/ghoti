@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -19,6 +18,7 @@
 #include "driver/clap/error.hh"
 #include "driver/cmd/command.hh"
 #include "driver/cmd/lsp/document_store.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/workspace_scan.hh"
@@ -66,7 +66,7 @@ class lsp_server final : public command {
 
     // A query waiting on an analysis at least as new as the revision it arrived at
     struct parked_query {
-        nlohmann::json message;
+        lsp::json      message;
         u64            revision;
     };
 
@@ -76,40 +76,37 @@ class lsp_server final : public command {
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
 
     // Runs `handler`, answering `message` with an internal error if it throws
-    auto guarded(const nlohmann::json& message, const std::function<void()>& handler) -> void;
+    auto guarded(lsp::json_view message, const std::function<void()>& handler) -> void;
 
     // Dispatches one already-parsed message; returns false once `exit` has been handled
-    auto handle_message(const nlohmann::json& message, state& server) -> bool;
-    auto handle_initialize(const nlohmann::json& message) -> void;
-    auto handle_initialized(const nlohmann::json& message, state& server) -> void;
-    auto handle_shutdown(const nlohmann::json& message) -> void;
-    auto handle_did_open(const nlohmann::json& message, state& server) -> void;
-    auto handle_did_change(const nlohmann::json& message, state& server) -> void;
-    auto handle_did_close(const nlohmann::json& message, state& server) -> void;
-    auto handle_cancel_request(const nlohmann::json& message) -> void;
-    auto handle_code_action(const nlohmann::json& message, state& server) -> void;
-    auto handle_formatting(const nlohmann::json& message, lsp::document_store& store) -> void;
+    auto handle_message(lsp::json_view message, state& server) -> bool;
+    auto handle_initialize(lsp::json_view message) -> void;
+    auto handle_initialized(lsp::json_view message, state& server) -> void;
+    auto handle_shutdown(lsp::json_view message) -> void;
+    auto handle_did_open(lsp::json_view message, state& server) -> void;
+    auto handle_did_change(lsp::json_view message, state& server) -> void;
+    auto handle_did_close(lsp::json_view message, state& server) -> void;
+    auto handle_cancel_request(lsp::json_view message) -> void;
+    auto handle_code_action(lsp::json_view message, state& server) -> void;
+    auto handle_formatting(lsp::json_view message, lsp::document_store& store) -> void;
 
     // Answers a query from `snap`, which covers the text the query was asked about
-    auto answer_query(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_hover(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_definition(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_document_symbol(const nlohmann::json& message, lsp::analysis_snapshot& snap)
-        -> void;
-    auto handle_workspace_symbol(const nlohmann::json& message, lsp::analysis_snapshot& snap)
-        -> void;
-    auto handle_completion(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_signature_help(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_references(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_rename(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
+    auto answer_query(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_workspace_symbol(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
 
     // Installs an analysis the worker finished, publishes its diagnostics, then answers every
     // query it is new enough for
     auto handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
         -> void;
 
-    auto publish_diagnostics(const std::filesystem::path& path, const nlohmann::json& diagnostics)
-        -> void;
+    auto publish_diagnostics(const std::filesystem::path& path, lsp::json_view diagnostics) -> void;
     // Publishes whatever `store` accumulated from the analyses it installed
     auto publish_pending_diagnostics(lsp::document_store& store) -> void;
 

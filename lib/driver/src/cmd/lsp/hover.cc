@@ -9,7 +9,6 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -24,6 +23,7 @@
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -31,6 +31,10 @@
 namespace ghoti::lsp {
 
 namespace {
+
+[[nodiscard]] auto markdown_hover(std::string value) -> json {
+    return json{{"contents", {{"kind", "markdown"}, {"value", std::move(value)}}}};
+}
 
 // The `///` doc for whatever `id` resolves to (following go-to-definition across modules),
 // falling back to an imported module's `//!` doc when `id` is an import alias.
@@ -68,18 +72,14 @@ auto doc_comment_for(const mod::module_manager& manager,
 }
 
 // An attribute's signature and summary when `target` is on its name inside an `@[...]` list
-auto attribute_hover(const mod::module_t& entry, source_location target)
-    -> stdx::option<nlohmann::json> {
+auto attribute_hover(const mod::module_t& entry, source_location target) -> stdx::option<json> {
     const auto context{lsp::attribute_context_at(std::string_view{entry.source}, target)};
     if (!context || context->in_args_of || context->after_dot) { return stdx::none; }
     const auto spec{ast::attribute_spec_of(context->word)};
     if (!spec) { return stdx::none; }
 
-    nlohmann::json hover;
-    hover["contents"]["kind"] = "markdown";
-    hover["contents"]["value"] =
-        fmt::format("```ghoti\n@[{}]\n```\n\n---\n\n{}", spec->signature, spec->doc);
-    return hover;
+    return markdown_hover(
+        fmt::format("```ghoti\n@[{}]\n```\n\n---\n\n{}", spec->signature, spec->doc));
 }
 
 // `**Deprecated**: <message>` when `id` refers to a `@[deprecated]` declaration
@@ -229,7 +229,7 @@ auto std_path_for(const mod::module_manager& manager, const mod::module_t& entry
 
 // A generic function has no type until a call instantiates it, so it shows its written header
 auto generic_hover(const mod::module_manager& manager, const mod::module_t& module, ast::node_id id)
-    -> stdx::option<nlohmann::json> {
+    -> stdx::option<json> {
     const auto found{declaration_of(module, id)};
     if (!found) { return stdx::none; }
     const auto header{written_header_of(*found)};
@@ -243,13 +243,9 @@ auto generic_hover(const mod::module_manager& manager, const mod::module_t& modu
         signature = fmt::format("{} {}", signature, *clause);
     }
 
-    nlohmann::json hover;
-    hover["contents"]["kind"] = "markdown";
     const auto doc{doc_comment_for(manager, module, id, stdx::none)};
-    hover["contents"]["value"] =
-        doc ? fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc)
-            : fmt::format("```ghoti\n{}\n```", signature);
-    return hover;
+    return markdown_hover(doc ? fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc)
+                              : fmt::format("```ghoti\n{}\n```", signature));
 }
 
 } // namespace
@@ -257,7 +253,7 @@ auto generic_hover(const mod::module_manager& manager, const mod::module_t& modu
 auto hover_at(const mod::module_manager& manager,
               const sema::type_name_map& type_names,
               const mod::module_t&       module,
-              source_location            target) -> stdx::option<nlohmann::json> {
+              source_location            target) -> stdx::option<json> {
     PROFILE_FUNCTION();
     if (auto attribute{attribute_hover(module, target)}) { return attribute; }
     const auto id{identifier_at(module, target)};
@@ -299,11 +295,8 @@ auto hover_at(const mod::module_manager& manager,
         }
     }
 
-    nlohmann::json hover;
-    hover["contents"]["kind"] = doc ? "markdown" : "plaintext";
-    hover["contents"]["value"] =
-        doc ? fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc) : rendered;
-    return hover;
+    if (!doc) { return json{{"contents", {{"kind", "plaintext"}, {"value", rendered}}}}; }
+    return markdown_hover(fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc));
 }
 
 } // namespace ghoti::lsp

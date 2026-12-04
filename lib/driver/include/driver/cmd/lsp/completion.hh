@@ -2,12 +2,12 @@
 
 #include <string_view>
 
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -40,7 +40,6 @@ struct attribute_context {
 
 // Keyword, top-level-declaration, and local-scope `CompletionItem[]` candidates for `module`, or
 // attribute names and arguments inside an `@[...]` list
-[[nodiscard]] auto completion_items(const mod::module_t& module, source_location target)
-    -> nlohmann::json;
+[[nodiscard]] auto completion_items(const mod::module_t& module, source_location target) -> json;
 
 } // namespace ghoti::lsp

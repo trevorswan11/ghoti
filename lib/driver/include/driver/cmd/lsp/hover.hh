@@ -1,10 +1,10 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 
 #include "compiler/module/module.hh"
 #include "compiler/sema/type.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -14,6 +14,6 @@ namespace ghoti::lsp {
 [[nodiscard]] auto hover_at(const mod::module_manager& manager,
                             const sema::type_name_map& type_names,
                             const mod::module_t&       module,
-                            source_location            target) -> stdx::option<nlohmann::json>;
+                            source_location            target) -> stdx::option<json>;
 
 } // namespace ghoti::lsp

@@ -4,11 +4,11 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "support/test.hh"
@@ -18,7 +18,7 @@ namespace ghoti::tests {
 namespace {
 
 // The signature help at `target` in `source`
-[[nodiscard]] auto help_at(std::string_view source, source_location target) -> nlohmann::json {
+[[nodiscard]] auto help_at(std::string_view source, source_location target) -> lsp::json {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_signature_help.gh"};
     CHECK(loader.add(path, std::string{source}));
@@ -30,7 +30,7 @@ namespace {
 }
 
 // The label of the parameter the help marks active
-[[nodiscard]] auto active_parameter(const nlohmann::json& help) -> std::string {
+[[nodiscard]] auto active_parameter(lsp::json_view help) -> std::string {
     const auto& sig{help["signatures"][0]};
     const auto& range{sig["parameters"][help["activeParameter"].get<usize>()]["label"]};
     const auto  label{sig["label"].get<std::string>()};

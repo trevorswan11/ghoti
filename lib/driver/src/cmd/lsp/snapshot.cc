@@ -9,7 +9,6 @@
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -20,6 +19,7 @@
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
 #include "support/path_utils.hh"
@@ -88,9 +88,9 @@ auto analysis_snapshot::text_of(const std::filesystem::path& path) -> stdx::opti
     return std::move(*text);
 }
 
-auto analysis_snapshot::workspace_symbols(std::string_view query) -> nlohmann::json {
+auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
     PROFILE_FUNCTION();
-    auto out = nlohmann::json::array();
+    auto out = json::array();
     for (const auto& [path, entries] : workspace_index_) {
         const auto uri{path_utils::path_to_uri(path)};
         const auto text{text_of(path).value_or(std::string{})};

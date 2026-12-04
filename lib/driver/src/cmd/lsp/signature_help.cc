@@ -8,7 +8,6 @@
 
 #include <fmt/format.h>
 #include <gsl/pointers>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -19,6 +18,7 @@
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/keywords.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
@@ -185,7 +185,7 @@ auto call_context_at(std::string_view source, source_location target)
 auto signature_help(const mod::module_manager& manager,
                     const sema::type_name_map& type_names,
                     const mod::module_t&       module,
-                    source_location            target) -> nlohmann::json {
+                    source_location            target) -> json {
     PROFILE_FUNCTION();
     const auto context{call_context_at(std::string_view{module.source}, target)};
     if (!context) { return nullptr; }
@@ -204,20 +204,20 @@ auto signature_help(const mod::module_manager& manager,
     if (!found) { found = analyzed_signature(module, type_names, context->callee_at); }
     if (!found) { return nullptr; }
 
-    auto parameters = nlohmann::json::array();
+    auto parameters = json::array();
     for (const auto& [start, end] : found->parameters) {
-        parameters.push_back({{"label", nlohmann::json::array({start, end})}});
+        parameters.push_back({{"label", json::array({start, end})}});
     }
-    nlohmann::json sig = {{"label", found->label}, {"parameters", std::move(parameters)}};
+    json sig = {{"label", found->label}, {"parameters", std::move(parameters)}};
     if (!found->doc.empty()) {
-        sig["documentation"] = {{"kind", "markdown"}, {"value", found->doc}};
+        sig.set("documentation", {{"kind", "markdown"}, {"value", found->doc}});
     }
 
     const auto active{found->parameters.empty()
                           ? usize{0}
                           : std::min(context->active_parameter, found->parameters.size() - 1)};
     return {
-        {"signatures", nlohmann::json::array({std::move(sig)})},
+        {"signatures", json::array({std::move(sig)})},
         {"activeSignature", 0},
         {"activeParameter", active},
     };

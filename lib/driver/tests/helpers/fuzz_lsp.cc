@@ -15,9 +15,10 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+
+#include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::tests::fuzz {
 
@@ -69,8 +70,8 @@ constexpr std::array DEBOUNCES{"0", "1", "5"};
 }
 
 // Edits that split a character leave invalid UTF-8, which JSON can't carry, so it's replaced
-[[nodiscard]] auto frame(const nlohmann::json& message) -> std::string {
-    const auto body{message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)};
+[[nodiscard]] auto frame(const lsp::json& message) -> std::string {
+    const auto body{message.dump()};
     return fmt::format("Content-Length: {}\r\n\r\n{}", body.size(), body);
 }
 
@@ -80,11 +81,10 @@ class session {
         : text_{std::move(text)}, uri_{std::move(uri)}, pool_{pool}, rng_{rng} {}
 
     [[nodiscard]] auto script() -> std::string {
-        request("initialize",
-                {{"processId", nullptr},
-                 {"rootUri", nullptr},
-                 {"capabilities", nlohmann::json::object()}});
-        notify("initialized", nlohmann::json::object());
+        request(
+            "initialize",
+            {{"processId", nullptr}, {"rootUri", nullptr}, {"capabilities", lsp::json::object()}});
+        notify("initialized", lsp::json::object());
         open();
 
         const auto steps{MIN_STEPS + pick(rng_, MAX_EXTRA_STEPS)};
@@ -114,7 +114,7 @@ class session {
             open();
             break;
         case 12: ask("file:///nowhere/missing.gh"); break;
-        default: request("ghoti/unknownMethod", nlohmann::json::object()); break;
+        default: request("ghoti/unknownMethod", lsp::json::object()); break;
         }
     }
 
@@ -160,7 +160,7 @@ class session {
         return std::min(offset + at.second, line_end);
     }
 
-    [[nodiscard]] static auto json_position(std::pair<usize, usize> at) -> nlohmann::json {
+    [[nodiscard]] static auto json_position(std::pair<usize, usize> at) -> lsp::json {
         return {{"line", at.first}, {"character", at.second}};
     }
 
@@ -173,8 +173,8 @@ class session {
 
     // One to three incremental changes, applied to the local copy of the text in order
     auto edit() -> void {
-        nlohmann::json changes = nlohmann::json::array();
-        const auto     count{1 + pick(rng_, 3)};
+        auto       changes = lsp::json::array();
+        const auto count{1 + pick(rng_, 3)};
         for (usize c{0}; c < count; ++c) {
             auto start{position()};
             auto end{pick(rng_, 3) == 0 ? position() : start};
@@ -197,25 +197,24 @@ class session {
         text_ = mutate(text_, rng_);
         notify("textDocument/didChange",
                {{"textDocument", {{"uri", uri_}, {"version", ++version_}}},
-                {"contentChanges", nlohmann::json::array({{{"text", text_}}})}});
+                {"contentChanges", lsp::json::array({{{"text", text_}}})}});
     }
 
     auto ask(const std::string& uri) -> void {
         const std::string_view method{REQUESTS[pick(rng_, REQUESTS.size())]};
-        nlohmann::json         params{{"textDocument", {{"uri", uri}}},
-                                      {"position", json_position(position())}};
+        lsp::json params{{"textDocument", {{"uri", uri}}}, {"position", json_position(position())}};
         if (method == "workspace/symbol") {
             params = {{"query", text_.substr(pick(rng_, text_.size() + 1), pick(rng_, 4))}};
         } else if (method == "textDocument/references") {
-            params["context"] = {{"includeDeclaration", pick(rng_, 2) == 0}};
+            params.set("context", {{"includeDeclaration", pick(rng_, 2) == 0}});
         } else if (method == "textDocument/rename") {
-            params["newName"] = NEW_NAMES[pick(rng_, NEW_NAMES.size())];
+            params.set("newName", NEW_NAMES[pick(rng_, NEW_NAMES.size())]);
         } else if (method == "textDocument/codeAction") {
-            params["range"]   = {{"start", json_position(position())},
-                                 {"end", json_position(position())}};
-            params["context"] = {{"diagnostics", nlohmann::json::array()}};
+            params.set("range",
+                       {{"start", json_position(position())}, {"end", json_position(position())}});
+            params.set("context", {{"diagnostics", lsp::json::array()}});
         } else if (method == "textDocument/formatting") {
-            params["options"] = {{"tabSize", 4}, {"insertSpaces", true}};
+            params.set("options", {{"tabSize", 4}, {"insertSpaces", true}});
         }
         request(method, std::move(params));
     }
@@ -226,14 +225,14 @@ class session {
         notify("$/cancelRequest", {{"id", id}});
     }
 
-    auto request(std::string_view method, nlohmann::json params) -> void {
+    auto request(std::string_view method, lsp::json params) -> void {
         out_ += frame({{"jsonrpc", "2.0"},
                        {"id", next_id_++},
                        {"method", method},
                        {"params", std::move(params)}});
     }
 
-    auto notify(std::string_view method, nlohmann::json params) -> void {
+    auto notify(std::string_view method, lsp::json params) -> void {
         out_ += frame({{"jsonrpc", "2.0"}, {"method", method}, {"params", std::move(params)}});
     }
 
@@ -253,30 +252,26 @@ auto try_remove(const std::filesystem::path& path) -> void {
 }
 
 // A framed message's JSON body, which isn't an object when the message isn't whole
-[[nodiscard]] auto body_of(std::string_view message) -> nlohmann::json {
+[[nodiscard]] auto body_of(std::string_view message) -> lsp::json {
     const auto start{message.find("\r\n\r\n")};
     if (start == std::string_view::npos) { return nullptr; }
-    return nlohmann::json::parse(message.substr(start + 4), nullptr, false);
+    return lsp::json::parse(message.substr(start + 4)).value_or(nullptr);
 }
 
-// Where the whole document text sits in a message, a `didOpen`'s or a full `didChange`'s
-[[nodiscard]] auto text_slot(nlohmann::json& json) -> nlohmann::json* {
-    const auto method{json.value("method", std::string{})};
-    if (!json.contains("params") || !json["params"].is_object()) { return nullptr; }
-    auto& params{json["params"]};
-    if (method == "textDocument/didOpen" && params.contains("textDocument") &&
-        params["textDocument"].is_object()) {
-        auto& document{params["textDocument"]};
-        if (document.contains("text") && document["text"].is_string()) { return &document["text"]; }
+// The JSON pointer to where the whole document text sits in a message, a `didOpen`'s or a full
+// `didChange`'s
+[[nodiscard]] auto text_slot(lsp::json_view json) -> stdx::option<std::string_view> {
+    const auto method{json.member("method")};
+    const auto params{json.member("params")};
+    if (method == "textDocument/didOpen" && params["textDocument"]["text"].is_string()) {
+        return "/params/textDocument/text";
     }
-    if (method == "textDocument/didChange" && params.contains("contentChanges")) {
-        auto& changes{params["contentChanges"]};
-        if (changes.is_array() && changes.size() == 1 && !changes[0].contains("range") &&
-            changes[0].contains("text") && changes[0]["text"].is_string()) {
-            return &changes[0]["text"];
-        }
+    const auto changes{params["contentChanges"]};
+    if (method == "textDocument/didChange" && changes.is_array() && changes.size() == 1 &&
+        !changes[0].contains("range") && changes[0]["text"].is_string()) {
+        return "/params/contentChanges/0/text";
     }
-    return nullptr;
+    return stdx::none;
 }
 
 } // namespace
@@ -310,38 +305,32 @@ auto split_session(std::string_view script) -> std::vector<std::string> {
 }
 
 auto without_one_change(std::string_view message) -> std::vector<std::string> {
-    auto json = body_of(message);
-    if (!json.is_object() || json.value("method", std::string{}) != "textDocument/didChange" ||
-        !json["params"].is_object()) {
-        return {};
-    }
-    const auto& changes = json["params"]["contentChanges"];
+    const auto json = body_of(message);
+    if (json.member("method") != "textDocument/didChange") { return {}; }
+    const auto changes{json["params"]["contentChanges"]};
     if (!changes.is_array() || changes.size() < 2) { return {}; }
 
     std::vector<std::string> candidates;
     for (usize drop{0}; drop < changes.size(); ++drop) {
-        auto  fewer = json;
-        auto& kept{fewer["params"]["contentChanges"]};
-        kept.erase(kept.begin() + static_cast<isize>(drop));
+        auto fewer = json;
+        fewer.erase_at(fmt::format("/params/contentChanges/{}", drop));
         candidates.emplace_back(frame(fewer));
     }
     return candidates;
 }
 
 auto document_text(std::string_view message) -> stdx::option<std::string> {
-    auto json = body_of(message);
-    if (!json.is_object()) { return stdx::none; }
-    const auto* slot{text_slot(json)};
+    const auto json = body_of(message);
+    const auto slot{text_slot(json)};
     if (!slot) { return stdx::none; }
-    return slot->get<std::string>();
+    return json.at_pointer(*slot)->get<std::string>();
 }
 
 auto with_document_text(std::string_view message, std::string_view text) -> std::string {
-    auto json = body_of(message);
-    if (!json.is_object()) { return std::string{message}; }
-    auto* slot{text_slot(json)};
+    auto       json = body_of(message);
+    const auto slot{text_slot(json)};
     if (!slot) { return std::string{message}; }
-    *slot = std::string{text};
+    json.set_at(*slot, std::string{text});
     return frame(json);
 }
 

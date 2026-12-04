@@ -10,7 +10,6 @@
 
 #include <gsl/pointers>
 #include <gsl/span>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -24,6 +23,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -121,7 +121,7 @@ struct found_interface {
 auto collect_members(const mod::module_manager& manager,
                      const found_interface&     found,
                      std::vector<std::string>&  seen,
-                     nlohmann::json&            out,
+                     json&                      out,
                      usize                      depth) -> void {
     if (depth > MAX_ALIAS_DEPTH) { return; }
     const auto& owner{*found.owner};
@@ -165,11 +165,11 @@ auto collect_members(const mod::module_manager& manager,
 auto members_from(const mod::module_manager& manager,
                   const mod::module_t&       module,
                   const ast::function_expr&  fn,
-                  std::string_view           receiver) -> nlohmann::json {
+                  std::string_view           receiver) -> json {
     const auto bounds{bounds_of(module.ast, fn, receiver)};
     if (bounds.empty()) { return nullptr; }
 
-    auto                     out = nlohmann::json::array();
+    auto                     out = json::array();
     std::vector<std::string> seen;
     for (const auto bound : bounds) {
         const auto path{type_path_of(module.ast, bound)};
@@ -185,7 +185,7 @@ auto members_from(const mod::module_manager& manager,
 
 auto bound_member_completions(const mod::module_manager& manager,
                               const mod::module_t&       module,
-                              source_location            target) -> nlohmann::json {
+                              source_location            target) -> json {
     PROFILE_FUNCTION();
     const std::string_view source{module.source};
     const auto             receiver{receiver_at(source, target)};

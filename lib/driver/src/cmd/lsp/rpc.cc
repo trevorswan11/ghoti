@@ -13,13 +13,13 @@
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "driver/cmd/lsp/json.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::lsp {
@@ -43,7 +43,7 @@ auto try_parse_content_length(std::string_view line) -> stdx::option<usize> {
 } // namespace
 
 auto read_framed_message(std::istream& in, std::ostream& error_stream)
-    -> stdx::result<nlohmann::json, read_failure> {
+    -> stdx::result<json, read_failure> {
     PROFILE_FUNCTION();
     // Far beyond any real document; rejecting it avoids allocating whatever a bad header claims
     constexpr usize max_message_bytes{usize{256} * 1'024 * 1'024};
@@ -76,32 +76,31 @@ auto read_framed_message(std::istream& in, std::ostream& error_stream)
         return stdx::err{read_failure::MALFORMED_FRAME};
     }
 
-    auto parsed = nlohmann::json::parse(body, nullptr, false);
-    if (parsed.is_discarded()) {
+    auto parsed{json::parse(body)};
+    if (!parsed) {
         fmt::println(error_stream, "lsp: failed to parse message body as JSON");
         return stdx::err{read_failure::INVALID_JSON};
     }
-    return parsed;
+    return std::move(*parsed);
 }
 
-auto read_message(std::istream& in, std::ostream& error_stream) -> stdx::option<nlohmann::json> {
+auto read_message(std::istream& in, std::ostream& error_stream) -> stdx::option<json> {
     auto message{read_framed_message(in, error_stream)};
     if (!message) { return stdx::none; }
     return std::move(*message);
 }
 
-auto write_message(std::ostream& out, const nlohmann::json& message) -> void {
+auto write_message(std::ostream& out, const json& message) -> void {
     PROFILE_FUNCTION();
     const auto body{message.dump()};
     fmt::print(out, "Content-Length: {}\r\n\r\n{}", body.size(), body); // registered nurse
     out.flush();
 }
 
-auto has_field(const nlohmann::json& message,
-               std::string_view      field,
-               std::string_view      needle) noexcept -> bool {
+auto has_field(json_view message, std::string_view field, std::string_view needle) noexcept
+    -> bool {
     try {
-        return std::ranges::any_of(message, [&](const auto& s) {
+        return std::ranges::any_of(message, [&](json_view s) {
             return s.at(field).template get<std::string>() == needle;
         });
     } catch (...) { return false; }

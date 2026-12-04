@@ -11,7 +11,6 @@
 #include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <magic_enum/magic_enum.hpp>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -19,6 +18,7 @@
 
 #include "compiler/module/error.hh"
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 
 namespace ghoti::lsp {
@@ -75,7 +75,7 @@ auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> void {
     if (snapshot_) {
         for (const auto& [mod_path, entries] : (*snapshot_)->workspace_index()) {
             if (!snapshot->workspace_index().contains(mod_path)) {
-                pending_diagnostics_.emplace_back(mod_path, nlohmann::json::array());
+                pending_diagnostics_.emplace_back(mod_path, json::array());
             }
         }
     }
@@ -128,7 +128,7 @@ auto document_store::analyze(const std::filesystem::path& path)
 
 auto document_store::manager() -> const mod::module_manager& { return current().manager(); }
 
-auto document_store::workspace_symbols(std::string_view query) -> nlohmann::json {
+auto document_store::workspace_symbols(std::string_view query) -> json {
     return current().workspace_symbols(query);
 }
 

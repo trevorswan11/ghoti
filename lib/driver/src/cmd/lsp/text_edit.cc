@@ -6,11 +6,11 @@
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 #include "support/unicode.hh"
 
@@ -65,7 +65,7 @@ auto position_encoding_name(position_encoding encoding) noexcept -> std::string_
     return encoding == position_encoding::UTF8 ? "utf-8" : "utf-16";
 }
 
-auto client_position(std::string_view text, source_location loc) -> nlohmann::json {
+auto client_position(std::string_view text, source_location loc) -> json {
     auto character{loc.column};
     if (negotiated_encoding == position_encoding::UTF16) {
         const auto line{line_text(text, loc.line)};
@@ -75,14 +75,14 @@ auto client_position(std::string_view text, source_location loc) -> nlohmann::js
     return {{"line", loc.line}, {"character", character}};
 }
 
-auto source_position(std::string_view text, const nlohmann::json& position) -> source_location {
+auto source_position(std::string_view text, json_view position) -> source_location {
     const auto line{position.at("line").get<usize>()};
     const auto character{position.at("character").get<usize>()};
     if (negotiated_encoding == position_encoding::UTF8) { return {line, character}; }
     return {line, byte_offset_of_utf16(line_text(text, line), character)};
 }
 
-auto apply_content_changes(std::string text, const nlohmann::json& changes) -> std::string {
+auto apply_content_changes(std::string text, json_view changes) -> std::string {
     PROFILE_FUNCTION();
     for (const auto& change : changes) {
         if (!change.contains("range")) {

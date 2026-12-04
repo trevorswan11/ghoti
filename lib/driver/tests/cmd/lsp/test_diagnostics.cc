@@ -6,7 +6,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/utility.hh>
 
@@ -14,6 +13,7 @@
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/sema/error.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
@@ -84,7 +84,7 @@ pub const x = older();
     const auto& diag{diagnostics.at(0)};
     CHECK(diag.at("severity") == 2);
     CHECK(diag.at("code") == "DEPRECATED_USE");
-    CHECK(diag.at("tags") == nlohmann::json::array({2}));
+    CHECK(diag.at("tags") == lsp::json::array({2}));
     CHECK(diag.at("message") == "'older' is deprecated: use `newer`");
     CHECK(diag.at("range").at("start").at("line") == 3);
 }
@@ -239,9 +239,8 @@ TEST_CASE("A redeclaration sends its earlier declaration as related information"
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto module{UNWRAP(session->analyze(path))};
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
-    const auto found{std::ranges::find_if(diagnostics, [](const nlohmann::json& d) {
-        return d.at("code") == "IDENTIFIER_REDECLARATION";
-    })};
+    const auto found{std::ranges::find_if(
+        diagnostics, [](lsp::json_view d) { return d.at("code") == "IDENTIFIER_REDECLARATION"; })};
     REQUIRE(found != diagnostics.end());
 
     const auto& diag{*found};

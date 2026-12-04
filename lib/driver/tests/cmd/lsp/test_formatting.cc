@@ -1,9 +1,9 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
 
 #include "driver/cmd/lsp/formatting.hh"
+#include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::tests {
 

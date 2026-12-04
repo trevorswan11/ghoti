@@ -3,8 +3,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <nlohmann/json.hpp>
 
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "support/test.hh"
 
@@ -67,7 +67,8 @@ TEST_CASE("read_framed_message distinguishes a recoverable JSON error from a bro
                                       good_body)};
     std::ostringstream errors;
     CHECK(UNWRAP_ERR(lsp::read_framed_message(in, errors)) == lsp::read_failure::INVALID_JSON);
-    CHECK(UNWRAP(lsp::read_framed_message(in, errors)).at("method") == "exit");
+    const auto exit_message = UNWRAP(lsp::read_framed_message(in, errors));
+    CHECK(exit_message.at("method") == "exit");
     CHECK(UNWRAP_ERR(lsp::read_framed_message(in, errors)) == lsp::read_failure::END_OF_STREAM);
 }
 
@@ -80,7 +81,7 @@ TEST_CASE("read_framed_message rejects an absurd Content-Length without allocati
 
 TEST_CASE("write_message frames the body with a matching byte-exact Content-Length") {
     std::ostringstream   out;
-    const nlohmann::json message{{"jsonrpc", "2.0"}, {"method", "exit"}};
+    const lsp::json      message{{"jsonrpc", "2.0"}, {"method", "exit"}};
     lsp::write_message(out, message);
 
     const auto expected_body{message.dump()};
@@ -90,7 +91,7 @@ TEST_CASE("write_message frames the body with a matching byte-exact Content-Leng
 
 TEST_CASE("write_message output round-trips through read_message") {
     std::stringstream    channel;
-    const nlohmann::json sent{{"jsonrpc", "2.0"}, {"id", 7}, {"method", "shutdown"}};
+    const lsp::json      sent{{"jsonrpc", "2.0"}, {"id", 7}, {"method", "shutdown"}};
     lsp::write_message(channel, sent);
 
     std::stringstream errors;

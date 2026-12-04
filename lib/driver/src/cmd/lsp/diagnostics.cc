@@ -6,9 +6,9 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -16,6 +16,7 @@
 
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
@@ -37,9 +38,9 @@ class diagnostic_converter {
     // `origin` is the file the primary span points into, when it isn't this module
     [[nodiscard]] auto convert(const detail::formattable_diagnostic& d,
                                stdx::option<const mod::module_t&>    origin = stdx::none) const
-        -> nlohmann::json {
+        -> json {
         std::string message{d.message};
-        auto        related = nlohmann::json::array();
+        auto        related = json::array();
         if (d.span && !d.primary_label.empty()) {
             const auto& primary_path{origin ? origin->path : module_.path};
             related.push_back(related_entry(primary_path, *d.span, d.primary_label));
@@ -55,21 +56,21 @@ class diagnostic_converter {
             }
         }
 
-        nlohmann::json entry{
+        json entry{
             {"range", d.span ? range_of(*d.span, text_) : range_of(stdx::none, text_)},
             {"message", std::move(message)},
             {"source", "ghoti"},
             {"code", std::string{d.error_name}},
         };
-        if (const auto severity{severity_of(d.level)}) { entry["severity"] = *severity; }
-        if (!related.empty()) { entry["relatedInformation"] = std::move(related); }
+        if (const auto severity{severity_of(d.level)}) { entry.set("severity", *severity); }
+        if (!related.empty()) { entry.set("relatedInformation", std::move(related)); }
         return entry;
     }
 
   private:
     [[nodiscard]] auto related_entry(const std::filesystem::path& path,
                                      source_span                  span,
-                                     std::string_view             message) const -> nlohmann::json {
+                                     std::string_view             message) const -> json {
         const auto text{path == module_.path ? stdx::option<std::string_view>{text_}
                         : lookup_            ? lookup_(path)
                                              : stdx::option<std::string_view>{}};
@@ -88,26 +89,23 @@ class diagnostic_converter {
 };
 
 // Sorted like the terminal output, so the order analysis ran in never shows
-auto sort_by_position(nlohmann::json& diagnostics) -> void {
-    const auto key{[](const nlohmann::json& d) {
-        const auto& start{d.at("range").at("start")};
+auto sort_by_position(std::vector<json>& diagnostics) -> void {
+    const auto key{[](json_view d) {
+        const auto start{d.at("range").at("start")};
         return std::tuple{start.at("line").get<i64>(),
                           start.at("character").get<i64>(),
                           d.at("code").get<std::string>(),
                           d.at("message").get<std::string>()};
     }};
-    std::stable_sort(
-        diagnostics.begin(),
-        diagnostics.end(),
-        [&key](const nlohmann::json& a, const nlohmann::json& b) { return key(a) < key(b); });
+    std::ranges::stable_sort(diagnostics,
+                             [&key](json_view a, json_view b) { return key(a) < key(b); });
 }
 
 } // namespace
 
-auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& lookup)
-    -> nlohmann::json {
+auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& lookup) -> json {
     PROFILE_FUNCTION();
-    auto                       out = nlohmann::json::array();
+    std::vector<json>          out;
     const diagnostic_converter converter{module, lookup};
 
     // module.parse_diagnostics is a permanent record of syntax errors found at parse time
@@ -123,31 +121,36 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
             }
             // An error inside another module's code is that file's to show, if it shows it
             if (origin->reports(d)) { continue; }
-            out.push_back(converter.convert(d.to_formattable(), *origin));
+            auto       entry = converter.convert(d.to_formattable(), *origin);
             const auto loc{d.location().value_or(source_location{0, 0})};
-            out.back()["range"] = range_of(source_location{0, 0}, std::string_view{module.source});
-            out.back()["message"] = fmt::format("{}:{}:{}: {}",
-                                                path_utils::display(origin->path),
-                                                loc.line + 1,
-                                                loc.column + 1,
-                                                out.back()["message"].get<std::string>());
+            const auto message{fmt::format("{}:{}:{}: {}",
+                                           path_utils::display(origin->path),
+                                           loc.line + 1,
+                                           loc.column + 1,
+                                           entry.at("message").get<std::string>())};
+            entry.set("range", range_of(source_location{0, 0}, std::string_view{module.source}));
+            entry.set("message", message);
+            out.push_back(std::move(entry));
         }
     }
     for (const auto& warning : module.warnings) {
-        out.push_back(converter.convert(warning.to_formattable()));
+        auto entry = converter.convert(warning.to_formattable());
         // LSP DiagnosticTag 2 = Deprecated, which clients render as a strikethrough
-        if (warning.get_error() == sema::error::DEPRECATED_USE) { out.back()["tags"] = {2}; }
+        if (warning.get_error() == sema::error::DEPRECATED_USE) {
+            entry.set("tags", json::array({2}));
+        }
+        out.push_back(std::move(entry));
     }
 
     sort_by_position(out);
-    return out;
+    return json::array(std::move(out));
 }
 
-auto range_of(stdx::option<source_location> loc, std::string_view text) -> nlohmann::json {
+auto range_of(stdx::option<source_location> loc, std::string_view text) -> json {
     return range_of(source_span::point(loc.value_or(source_location{0, 0})), text);
 }
 
-auto range_of(source_span span, std::string_view text) -> nlohmann::json {
+auto range_of(source_span span, std::string_view text) -> json {
     return {
         {"start", client_position(text, span.start)},
         {"end", client_position(text, span.end)},

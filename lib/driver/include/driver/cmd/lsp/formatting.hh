@@ -2,9 +2,10 @@
 
 #include <string_view>
 
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+
+#include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::lsp {
 
@@ -14,7 +15,6 @@ struct formatting_options {
 };
 
 // Produces a TextEdit[] JSON array for `textDocument/formatting`, or nullptr if formatting fails
-[[nodiscard]] auto format(std::string_view source_code, formatting_options opts = {})
-    -> nlohmann::json;
+[[nodiscard]] auto format(std::string_view source_code, formatting_options opts = {}) -> json;
 
 } // namespace ghoti::lsp
