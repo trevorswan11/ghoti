@@ -1,0 +1,71 @@
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include <stdx/memory.hh>
+#include <stdx/types.hh>
+
+#include "compiler/module/overlay_loader.hh"
+#include "driver/cmd/lsp/hover.hh"
+#include "driver/cmd/lsp/session.hh"
+#include "support/test.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// The hover text at `target` in `source`, empty when there's no hover
+[[nodiscard]] auto hover_text(std::string_view source, source_location target) -> std::string {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_hover.gh"};
+    CHECK(loader.add(path, std::string{source}));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto hover{
+        lsp::hover_at(session->get_manager(), session->get_ctx().user_type_names, *module, target)};
+    if (!hover) { return {}; }
+    return (*hover)["contents"]["value"].get<std::string>();
+}
+
+} // namespace
+
+TEST_CASE("hover names a builtin declaration by its std path where std is imported") {
+    const auto with_std{hover_text("import std;\n"
+                                   "pub const C = builtin.Comparable;\n",
+                                   {1, 25})};
+    INFO(with_std);
+    CHECK(with_std.contains("std.cmp.Comparable: type"));
+    CHECK(with_std.contains("Defined in `builtin` as `builtin.Comparable`"));
+
+    const auto without{hover_text("pub const C = builtin.Comparable;\n", {0, 25})};
+    INFO(without);
+    CHECK(without.contains("Comparable: type"));
+    CHECK_FALSE(without.contains("std.cmp.Comparable: type"));
+    CHECK_FALSE(without.contains("Defined in `builtin`"));
+}
+
+TEST_CASE("hover shows a generic function's where clause") {
+    const auto text{hover_text("const pick = fn(comptime T: type, a: T, b: T): T where T: "
+                               "builtin.Comparable {\n"
+                               "    return if (a < b) b else a;\n"
+                               "};\n"
+                               "pub const main = fn(): i32 { return pick(i32, 1, 2); };\n",
+                               {3, 37})};
+    INFO(text);
+    CHECK(text.contains("where T: builtin.Comparable"));
+}
+
+TEST_CASE("hover shows the interfaces a type derives") {
+    const auto text{hover_text("@[derive(builtin.Equatable)]\n"
+                               "const Point = struct { x: i32 };\n"
+                               "pub const main = fn(): i32 { let p = Point{ .x = 1 }; return p.x; };\n",
+                               {2, 38})};
+    INFO(text);
+    CHECK(text.contains("@[derive(builtin.Equatable)]"));
+}
+
+} // namespace ghoti::tests

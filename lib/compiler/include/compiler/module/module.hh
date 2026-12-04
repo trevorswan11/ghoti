@@ -131,8 +131,12 @@ struct module_t {
     [[nodiscard]] auto printable_diagnostics() const -> std::vector<printable_diagnostic>;
     [[nodiscard]] auto printable_warnings() const -> std::vector<printable_diagnostic>;
 
-    // The source text a node was parsed from
+    // The source text a node or written type was parsed from
     [[nodiscard]] auto source_of(ast::node_id id) const -> std::string_view;
+    [[nodiscard]] auto source_of(ast::explicit_type_id id) const -> std::string_view;
+    // The source text between two locations
+    [[nodiscard]] auto source_between(source_location start, source_location end) const
+        -> std::string_view;
 
     // Whether this module's own error list holds a diagnostic equal to `diag`
     template <Diagnostic D> [[nodiscard]] auto reports(const D& diag) const -> bool {
