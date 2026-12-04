@@ -4,11 +4,13 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <gsl/util>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/server.hh"
 #include "helpers/lsp_session.hh"
+#include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -165,6 +167,34 @@ TEST_CASE("ghoti lsp refuses to rename a symbol declared in a file outside the w
         session.request("textDocument/rename", session.at(uri, "value", {{"newName", "amount"}}));
     CHECK(error_code(refused) == cmd::REQUEST_FAILED);
     CHECK(error_message(refused).find("outside the workspace") != std::string::npos);
+}
+
+TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-only file") {
+    tempdir    cache{"session_builtin_cache"};
+    const auto outer{std::string{get_env("GHOTI_CACHE_DIR").value_or("")}};
+    set_env("GHOTI_CACHE_DIR", cache.path.string());
+    const auto restore{gsl::finally([&] { set_env("GHOTI_CACHE_DIR", outer); })};
+
+    lsp_session session;
+    session.open(URI,
+                 "import std;\n"
+                 "pub const main = fn(): i32 {\n"
+                 "    let o: std.Option(i32) = .${of}of(1);\n"
+                 "    return 0;\n"
+                 "};\n");
+    const auto found = session.request("textDocument/definition", session.at(URI, "of"));
+    const auto path{path_utils::uri_to_path(found.at("result").at("uri").get<std::string>())};
+    REQUIRE(path);
+    CHECK(path_utils::is_within(*path, cache.path));
+    REQUIRE(path_utils::is_file(*path));
+    CHECK((std::filesystem::status(*path).permissions() & std::filesystem::perms::owner_write) ==
+          std::filesystem::perms::none);
+
+    const auto text{path_utils::read_file(*path)};
+    const auto line{found.at("result").at("range").at("start").at("line").get<usize>()};
+    usize      start{0};
+    for (usize i{0}; i < line; ++i) { start = text.find('\n', start) + 1; }
+    CHECK(text.substr(start, text.find('\n', start) - start).find("of") != std::string::npos);
 }
 
 TEST_CASE("ghoti lsp lists a declaration once in its references") {

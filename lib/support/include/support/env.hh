@@ -14,4 +14,8 @@ auto               set_env(const std::string& name, const std::string& value) ->
 // A path from an environment variable made absolute against the working directory
 [[nodiscard]] auto get_env_path(const std::string& name) -> stdx::option<std::filesystem::path>;
 
+// The per-user directory the compiler keeps files in across runs: `GHOTI_CACHE_DIR` if set, else
+// the platform's cache directory with `ghoti` under it. None when the environment names neither
+[[nodiscard]] auto user_cache_dir() -> stdx::option<std::filesystem::path>;
+
 } // namespace ghoti

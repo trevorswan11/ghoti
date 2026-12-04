@@ -25,6 +25,7 @@
 
 #include "compiler/module/module.hh"
 #include "driver/clap/error.hh"
+#include "driver/cmd/lsp/builtin_file.hh"
 #include "driver/cmd/lsp/code_actions.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
@@ -175,6 +176,17 @@ auto query_target(lsp::json_view message, lsp::analysis_snapshot& snap) -> stdx:
 }
 
 auto location_of(const located_span& loc, lsp::analysis_snapshot& snap) -> lsp::json {
+    // The `builtin` module has no file of its own, so it's shown in a copy of its source
+    const auto& manager{snap.manager()};
+    if (manager.has_builtin_module() && manager.builtin_module().path == loc.path) {
+        const auto& source{manager.builtin_module().source};
+        if (const auto file{lsp::builtin_module_file(std::string_view{source})}) {
+            return {
+                {"uri", path_utils::path_to_uri(*file)},
+                {"range", lsp::range_of(loc.span, std::string_view{source})},
+            };
+        }
+    }
     return {
         {"uri", path_utils::path_to_uri(loc.path)},
         {"range", lsp::range_of(loc.span, text_at(snap, loc.path))},
