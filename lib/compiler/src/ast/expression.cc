@@ -3266,6 +3266,15 @@ auto default_wrapper_name(std::string_view fn_name, usize kept) -> std::string {
     return fmt::format("__ghoti_{}@default{}", fn_name, kept);
 }
 
+auto wrapped_name(std::string_view name) noexcept -> stdx::option<std::string_view> {
+    constexpr std::string_view PREFIX{"__ghoti_"};
+    const auto                 at{name.rfind("@default")};
+    if (!name.starts_with(PREFIX) || at == std::string_view::npos || at < PREFIX.size()) {
+        return stdx::none;
+    }
+    return name.substr(PREFIX.size(), at - PREFIX.size());
+}
+
 namespace {
 
 // A replayed parameter list with the return type after it, which a wrapper needs when it can't

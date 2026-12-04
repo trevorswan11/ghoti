@@ -700,6 +700,8 @@ struct function_header {
 // `__ghoti_f@default1`: the hidden decl calling `fn_name` with the defaults after its first `kept`
 // params
 [[nodiscard]] auto default_wrapper_name(std::string_view fn_name, usize kept) -> std::string;
+// The function a default wrapper's name wraps, none for any other name
+[[nodiscard]] auto wrapped_name(std::string_view name) noexcept -> stdx::option<std::string_view>;
 
 // One hidden wrapper for a defaulted function
 struct default_wrapper {

@@ -123,6 +123,13 @@ struct stand_in_info {
     bool dependent{false};
 };
 
+// A call a bounded-body check follows into a default wrapper, whose uses it reports there
+struct check_site {
+    gsl::not_null<const unit*> u;
+    source                     at;
+    std::string_view           callee;
+};
+
 // One item of a `where` clause as AstGen lowers it
 struct where_check {
     gsl::span<const inst_id> subject; // a `bool` condition `bound` with an empty `subject`

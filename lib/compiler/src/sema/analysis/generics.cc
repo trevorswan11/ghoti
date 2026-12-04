@@ -45,6 +45,10 @@ namespace {
 // How many instances of itself a generic may make for each level of the recursion limit
 constexpr usize SELF_MADE_PER_DEPTH{16};
 
+// The stand-in a type is or holds, which no instance outside a check may take
+[[nodiscard]] auto stand_in_within(compilation& comp, sema::type& t, u32 depth = 0)
+    -> stdx::option<sema::type&>;
+
 // The name a generic's instances are written with, `Type.name` for a member of a type
 [[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
     if (!g.local_name.empty()) { return std::string{g.local_name}; }
@@ -866,6 +870,21 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     // A `where` clause holds for these arguments, or the call is reported where it's made
     if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
         if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
+            // Inside a check, a stand-in falling short is the checked body's to answer for
+            const auto stand_in{failed->subject && comp_.checking_bounds()
+                                    ? stand_in_within(comp_, *failed->subject)
+                                    : stdx::none};
+            if (stand_in) {
+                const auto info{comp_.stand_in_of(*stand_in)};
+                if (!info || info->dependent) { return stdx::err{stop::POISON}; }
+                return exceeds_bounds(*stand_in,
+                                      fmt::format("'{}' passes '{}' to '{}', which requires {}",
+                                                  info->generic,
+                                                  comp_.ctx().type_display_name(*failed->subject),
+                                                  g.name,
+                                                  failed->item),
+                                      src);
+            }
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
             return comp_.report(u_,
@@ -1014,30 +1033,30 @@ auto analyzer::written_arg(usize i) const -> usize {
 
 namespace {
 
-// Whether a type is or holds a stand-in, which no instance outside a check may take
-[[nodiscard]] auto involves_stand_in(compilation& comp, const sema::type& t, u32 depth = 0)
-    -> bool {
+auto stand_in_within(compilation& comp, sema::type& t, u32 depth) -> stdx::option<sema::type&> {
     constexpr u32 DEPTH_LIMIT{8};
-    if (depth > DEPTH_LIMIT) { return false; }
-    if (t.get_kind() == sema::type_kind::STAND_IN) { return true; }
+    if (depth > DEPTH_LIMIT) { return stdx::none; }
+    if (t.get_kind() == sema::type_kind::STAND_IN) { return t; }
     const auto& data{t.get_data()};
     if (const auto pointee{sema::pointee_of(t)}) {
-        return involves_stand_in(comp, *pointee, depth + 1);
+        return stand_in_within(comp, *pointee, depth + 1);
     }
     if (const auto s{data.as_opt<sema::types::slice>()}) {
-        return involves_stand_in(comp, s->underlying, depth + 1);
+        return stand_in_within(comp, s->underlying, depth + 1);
     }
     if (const auto a{data.as_opt<sema::types::array>()}) {
-        return involves_stand_in(comp, a->underlying, depth + 1);
+        return stand_in_within(comp, a->underlying, depth + 1);
     }
 
     // A type constructor's instance made from a stand-in, like `Option(T)`
     const auto n{comp.nominal_of(t)};
-    if (!n || !n->creator) { return false; }
-    return std::ranges::any_of(n->creator->bindings, [&](const param_binding& b) {
-        return b.value && comp.constants().is_type(*b.value) &&
-               involves_stand_in(comp, comp.constants().type_at(*b.value), depth + 1);
-    });
+    if (!n || !n->creator) { return stdx::none; }
+    for (const auto& b : n->creator->bindings) {
+        if (!b.value || !comp.constants().is_type(*b.value)) { continue; }
+        auto& bound{comp.constants().type_at(*b.value)};
+        if (const auto found{stand_in_within(comp, bound, depth + 1)}) { return found; }
+    }
+    return stdx::none;
 }
 
 } // namespace
@@ -1048,16 +1067,15 @@ auto analyzer::call_generic(generic_fn&              g,
                             const source&            callee_src,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
-    // A check never makes an instance over a stand-in, whose body would outlive the check
-    if (comp_.checking_bounds() && std::ranges::any_of(args, [&](const call_arg& arg) {
+    // A call over a stand-in checks the callee's bounds but never makes its body
+    const bool over_stand_ins{
+        comp_.checking_bounds() && std::ranges::any_of(args, [&](const call_arg& arg) {
             const auto known{comptime_value(arg.value)};
             auto&      type{known && comp_.constants().is_type(*known)
                                 ? comp_.constants().type_at(*known)
                                 : type_of(arg.value)};
-            return involves_stand_in(comp_, type);
-        })) {
-        return stdx::err{stop::POISON};
-    }
+            return stand_in_within(comp_, type).has_value();
+        })};
     if (!comp_.checking_bounds()) { comp_.note_bounded_generic(g); }
 
     // A method's receiver comes first, which the call didn't list
@@ -1107,6 +1125,20 @@ auto analyzer::call_generic(generic_fn&              g,
     }
 
     auto binding{TRY(bind_generic(g, args, src))};
+
+    // Only a type constructor runs over a stand-in; anything else gives what its type says
+    if (over_stand_ins) {
+        if (ast::wrapped_name(g.name)) {
+            return follow_default_wrapper(g, std::move(binding), src);
+        }
+        auto& type{*binding.return_type};
+        if (binding.infers_return) { return stdx::err{stop::POISON}; }
+        if (type.get_kind() != sema::type_kind::TYPE &&
+            !sema::is_comptime_numeric(type.get_kind())) {
+            TRY(require_runtime(src));
+            return opaque_value(type);
+        }
+    }
 
     // An arm a known condition skips runs no call, so it makes no new instance, which a
     // recursion ending on a compile-time argument would otherwise keep making
