@@ -699,7 +699,12 @@ auto analyzer::comptime_slice_of(ip::index array, sema::type& from, sema::type& 
 
 auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const source& src)
     -> result<operand> {
-    if (mod().tag_of(lit.init) != tag::init_array) {
+    // `&.{}` lowers as an empty struct init, but lists no fields either
+    auto       rec{record(lit.init)};
+    const auto init_tag{mod().tag_of(lit.init)};
+    rec.skip_ref();
+    const bool empty{init_tag == tag::init_struct && rec.count() == 0};
+    if (init_tag != tag::init_array && !empty) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -707,9 +712,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
                             "names");
     }
 
-    auto rec{record(lit.init)};
-    rec.skip_ref();
-    const auto  count{rec.refs_field().size()};
+    const auto  count{empty ? 0 : rec.refs_field().size()};
     const auto& slice{target.get_data().as<sema::types::slice>()};
     auto&       elem{slice.underlying};
     auto&       array{comp_.ctx().get_array(target.is_constant() ? sema::types::mut::CONSTANT
@@ -717,6 +720,8 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
                                             slice.null_terminated,
                                             count,
                                             elem)};
+    if (empty) { return operand{comp_.constants().intern(ip::aggregate_value{}, target)}; }
+
     // At compile time the slice holds the elements themselves
     if (is_comptime()) {
         const auto value{TRY(init_as(lit.init, array, src))};
