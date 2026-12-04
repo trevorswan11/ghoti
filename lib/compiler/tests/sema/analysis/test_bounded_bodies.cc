@@ -98,4 +98,34 @@ TEST_CASE("an unbounded generic stays duck-typed") {
     )");
 }
 
+TEST_CASE("what the check can't know isn't judged, and the rest still is (#809)") {
+    // An unbounded type, a compile-time value and reflection on the bounded type
+    const auto messages{checked_messages(R"(
+        const mixed = fn(comptime T: type, comptime U: type, comptime n: usize, a: T, u: U): i32
+        where T: builtin.PartialEquatable, (n > 0) {
+            _ = u.anything();
+            let buf: [n]u8 = undefined;
+            _ = buf;
+            if comptime (@typeInfo(T) == .int) {
+                _ = a.inside_reflection();
+            }
+            if (a == a) {
+                _ = a.missing();
+            }
+            return 0;
+        };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() == "'mixed' calls `missing` on 'T', which its bounds don't provide");
+}
+
+TEST_CASE("a generic whose only type is unbounded isn't checked") {
+    CHECK(checked_messages(R"(
+        const just_value = fn(comptime T: type, comptime n: usize, x: T): i32 where (n > 0) {
+            return x.anything();
+        };
+    )")
+              .empty());
+}
+
 } // namespace ghoti::tests

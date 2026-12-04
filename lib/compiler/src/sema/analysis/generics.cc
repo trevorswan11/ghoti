@@ -864,7 +864,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     for (const auto inst : pending) { TRY(sig.prepare(inst)); }
 
     // A `where` clause holds for these arguments, or the call is reported where it's made
-    if (const auto wheres{func_where(m, g.func)}; !wheres.empty()) {
+    if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
         if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }

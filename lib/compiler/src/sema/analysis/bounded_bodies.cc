@@ -15,6 +15,7 @@
 
 #include "compiler/ast/id.hh"
 #include "compiler/gir/module.hh"
+#include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -147,11 +148,21 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         if ((param_flags & (flags::PARAM_PACK | flags::PARAM_SELF)) != 0) { return {}; }
 
         if ((param_flags & flags::PARAM_COMPTIME) != 0) {
-            if (written_type(m, type_body) != well_known::type_type) { return {}; }
-            auto& stand_in{comp_.make_stand_in(*g.owner, name, g.name)};
-            sig.bind(param, operand{stand_in.get_ip_index()});
-            args.emplace_back(call_arg{.value = operand{stand_in.get_ip_index()}});
-            stand_ins.emplace_back(&stand_in);
+            const auto written{written_type(m, type_body)};
+            if (written == well_known::type_type) {
+                auto& stand_in{comp_.make_stand_in(*g.owner, name, g.name)};
+                sig.bind(param, operand{stand_in.get_ip_index()});
+                args.emplace_back(call_arg{.value = operand{stand_in.get_ip_index()}});
+                stand_ins.emplace_back(&stand_in);
+                continue;
+            }
+
+            // A compile-time value is unknown to the check, so what reads it isn't judged
+            if (type_body.empty() || written == well_known::auto_type) { return {}; }
+            auto&      declared{*TRY(sig.signature_type(type_body, m.src_of(param)))};
+            const auto unknown{comp_.constants().intern(ip::undefined_value{}, declared)};
+            sig.bind(param, operand{unknown});
+            args.emplace_back(call_arg{.value = operand{unknown}});
             continue;
         }
 
@@ -176,11 +187,14 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
         if (!info->bound_at) { info->bound_at.emplace(at); }
     }
 
-    // An unbounded type parameter stays duck-typed, so its generic isn't checked yet
-    const bool all_bounded{std::ranges::all_of(stand_ins, [&](const auto stand_in) {
-        return !comp_.stand_in_of(*stand_in)->bounds.empty();
-    })};
-    if (!all_bounded) { return {}; }
+    // An unbounded type parameter stays duck-typed: its stand-in is dependent, its uses unjudged
+    bool any_bounded{false};
+    for (const auto stand_in : stand_ins) {
+        auto& info{*comp_.stand_in_of(*stand_in)};
+        info.dependent = info.bounds.empty();
+        any_bounded    = any_bounded || !info.dependent;
+    }
+    if (!any_bounded) { return {}; }
 
     placeholder_args_ = true;
     auto binding{TRY(bind_generic(g, args, at_fn))};
@@ -232,6 +246,7 @@ auto analyzer::call_stand_in(const operand&       object,
     auto&      stand_in{*behind};
     const auto info{comp_.stand_in_of(stand_in)};
     if (!info) { return stdx::option<operand>{}; }
+    if (info->dependent) { return stdx::err{stop::POISON}; }
 
     // The method comes from one of the bounds, which its requirements are among
     stdx::option<nominal&> iface;
@@ -304,6 +319,7 @@ auto analyzer::stand_in_field(sema::type& object, std::string_view name, const s
     if (!behind) { return {}; }
     const auto info{comp_.stand_in_of(*behind)};
     if (!info) { return {}; }
+    if (info->dependent) { return stdx::err{stop::POISON}; }
     return exceeds_bounds(*behind,
                           fmt::format("'{}' reads `{}` of '{}', but a bounded type's bounds give "
                                       "it no fields",
@@ -324,6 +340,7 @@ auto analyzer::stand_in_binary(tag t, const operand& lhs, const operand& rhs, co
     if (!side) { return stdx::option<operand>{}; }
     const auto info{comp_.stand_in_of(*side)};
     if (!info) { return stdx::option<operand>{}; }
+    if (info->dependent) { return stdx::err{stop::POISON}; }
 
     // Comparisons are backed by the comparison interfaces; nothing backs any other operator
     const bool equality{t == tag::cmp_eq || t == tag::cmp_ne};
