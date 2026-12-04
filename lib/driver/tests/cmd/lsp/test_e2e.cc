@@ -15,7 +15,6 @@
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
-#include "driver/cmd/lsp/server.hh"
 #include "helpers/json_read.hh"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
