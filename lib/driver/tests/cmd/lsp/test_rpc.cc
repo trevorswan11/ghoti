@@ -16,8 +16,8 @@ TEST_CASE("read_message parses a well-formed Content-Length frame") {
     std::ostringstream errors;
 
     const auto message = UNWRAP(lsp::read_message(in, errors));
-    CHECK(message.at("id") == 1);
-    CHECK(message.at("method") == "initialize");
+    CHECK(message["id"] == 1);
+    CHECK(message["method"] == "initialize");
 }
 
 TEST_CASE("read_message header matching ignores case") {
@@ -26,7 +26,7 @@ TEST_CASE("read_message header matching ignores case") {
     std::ostringstream errors;
 
     const auto message = UNWRAP(lsp::read_message(in, errors));
-    CHECK(message.at("method") == "initialized");
+    CHECK(message["method"] == "initialized");
 }
 
 TEST_CASE("read_message returns none on a clean empty stream") {
@@ -68,7 +68,7 @@ TEST_CASE("read_framed_message distinguishes a recoverable JSON error from a bro
     std::ostringstream errors;
     CHECK(UNWRAP_ERR(lsp::read_framed_message(in, errors)) == lsp::read_failure::INVALID_JSON);
     const auto exit_message = UNWRAP(lsp::read_framed_message(in, errors));
-    CHECK(exit_message.at("method") == "exit");
+    CHECK(exit_message["method"] == "exit");
     CHECK(UNWRAP_ERR(lsp::read_framed_message(in, errors)) == lsp::read_failure::END_OF_STREAM);
 }
 

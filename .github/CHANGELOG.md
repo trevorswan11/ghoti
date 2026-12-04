@@ -1142,6 +1142,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: LSP go-to-definition into the compiler's `builtin` module, like `.of` on a `std.Option`, pointed at `<builtin>`, which no editor could open; it opens a read-only copy of the module's source kept in the user cache (#825)
 - Fixed: when a syntax error dropped a top-level declaration, the LSP also reported every use of it as undeclared or not callable (#825)
 - Fixed: LSP references listed a declaration twice when asked to include it (#825)
+- The language server logs a notification it can't act on, like a `didChange` whose change has no text or a range that ends before it starts, instead of dropping it silently, and reads a number only as the kind it is: a fractional `tabSize` is ignored rather than truncated (#825)
 - Fixed: LSP formatting took a tab size of 0, which flattened every indent, or a negative or huge one, which wrapped around; it's kept between 1 and 16 (#825)
 - Fixed: the language server could stop reading messages while its output went unread, so a client that wrote a large edit before reading the diagnostics the server was publishing hung both of them; reading input no longer flushes output (#825)
 - Fixed: the LSP took a variable initialized from a member constant written `.name`, like `let list: ArrayList(u8) = .empty`, for the constant, so go-to-definition on the variable went to `empty` (#825)

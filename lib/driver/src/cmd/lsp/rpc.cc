@@ -92,13 +92,16 @@ auto write_message(std::ostream& out, const json& message) -> void {
     out.flush();
 }
 
-auto has_field(json_view message, std::string_view field, std::string_view needle) noexcept
-    -> bool {
-    try {
-        return std::ranges::any_of(message, [&](json_view s) {
-            return s.at(field).template get<std::string>() == needle;
-        });
-    } catch (...) { return false; }
+auto invalid_params(std::string message) -> stdx::err<request_error> {
+    return stdx::err{request_error{error_code::INVALID_PARAMS, std::move(message)}};
+}
+
+auto request_failed(std::string message) -> stdx::err<request_error> {
+    return stdx::err{request_error{error_code::REQUEST_FAILED, std::move(message)}};
+}
+
+auto has_field(json_view message, std::string_view field, std::string_view needle) -> bool {
+    return std::ranges::any_of(message, [&](json_view s) { return s.member(field) == needle; });
 }
 
 } // namespace ghoti::lsp

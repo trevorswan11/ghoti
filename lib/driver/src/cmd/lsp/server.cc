@@ -17,6 +17,7 @@
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <gsl/pointers>
+#include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -61,7 +62,8 @@ auto make_response(lsp::json id, lsp::json result) -> lsp::json {
     };
 }
 
-auto make_error_response(lsp::json id, i32 code, std::string_view message) -> lsp::json {
+auto make_error_response(lsp::json id, lsp::error_code code, std::string_view message)
+    -> lsp::json {
     return {
         {"jsonrpc", "2.0"},
         {"id", id},
@@ -83,6 +85,18 @@ auto make_notification(std::string_view method, lsp::json params) -> lsp::json {
     };
 }
 
+// A request the server answers with an error of its own rather than a method's
+auto refuse(lsp::error_code code, std::string message) -> lsp::reply {
+    return lsp::request_result<lsp::json>{
+        stdx::make_err<lsp::request_error>(code, std::move(message))};
+}
+
+// A notification is never answered, though an error in it is still logged
+auto unanswered(lsp::request_result<void> result) -> lsp::reply {
+    if (!result) { return lsp::request_result<lsp::json>{stdx::err{std::move(result.error())}}; }
+    return stdx::none;
+}
+
 // The text a location in another file is measured against
 auto text_at(lsp::analysis_snapshot& snap, const std::filesystem::path& path) -> std::string {
     return snap.text_of(path).value_or(std::string{});
@@ -92,23 +106,15 @@ auto text_at(lsp::analysis_snapshot& snap, const std::filesystem::path& path) ->
 auto negotiate_position_encoding(lsp::json_view params) -> lsp::position_encoding {
     for (const auto encoding :
          params.member("capabilities").member("general").member("positionEncodings")) {
-        if (encoding.is_string() && encoding.get<std::string>() == "utf-8") {
-            return lsp::position_encoding::UTF8;
-        }
+        if (encoding == "utf-8") { return lsp::position_encoding::UTF8; }
     }
     return lsp::position_encoding::UTF16;
 }
 
-auto write_null_id(lsp::json_view message) -> void {
-    lsp::write_message(std::cout, make_response(message.at("id"), nullptr));
-}
-
 // The id of a request, absent for a notification
 auto request_id(lsp::json_view message) -> stdx::option<lsp::json> {
-    if (!message.is_object() || !message.contains("id") || !message.contains("method")) {
-        return stdx::none;
-    }
-    return lsp::json{message.at("id")};
+    if (!message.contains("id") || !message.contains("method")) { return stdx::none; }
+    return lsp::json{message.member("id")};
 }
 
 // Requests answered from an analysis, which must cover the text as it was when they arrived
@@ -121,36 +127,39 @@ auto is_analysis_query(std::string_view method) -> bool {
 }
 
 auto write_cancelled(lsp::json_view id) -> void {
-    lsp::write_message(std::cout, make_error_response(id, REQUEST_CANCELLED, "request cancelled"));
+    lsp::write_message(
+        std::cout,
+        make_error_response(id, lsp::error_code::REQUEST_CANCELLED, "request cancelled"));
 }
 
-auto is_exit(lsp::json_view message) -> bool {
-    return message.is_object() && message.member("method") == "exit";
-}
+auto is_exit(lsp::json_view message) -> bool { return message.member("method") == "exit"; }
 
 // The ids every `$/cancelRequest` in `batch` names
 auto cancelled_request_ids(const std::vector<lsp::server_event>& batch) -> std::vector<lsp::json> {
     std::vector<lsp::json> ids;
     for (const auto& event : batch) {
         const auto message{event.as_opt<lsp::inbound_message>()};
-        if (!message || !*message || !(*message)->is_object() ||
-            (*message)->member("method") != "$/cancelRequest") {
+        if (!message || !*message || (*message)->member("method") != "$/cancelRequest") {
             continue;
         }
-        if (const auto id{(*message)->member("params").find("id")}) { ids.emplace_back(*id); }
+        if (const auto id{(*message)->member("params").at_opt("id")}) { ids.emplace_back(*id); }
     }
     return ids;
 }
 
-// The document a request names, throwing `invalid_params` when it names none
-auto document_uri(lsp::json_view params) -> std::string {
-    const auto uri{params.member("textDocument").member("uri")};
-    if (!uri.is_string()) { throw lsp::invalid_params{"textDocument.uri is a string"}; }
-    return uri.get<std::string>();
+// The document a request names, which it must name
+auto document_uri(lsp::json_view params) -> lsp::request_result<std::string> {
+    if (auto uri{params.member("textDocument").member("uri").get_as_opt<std::string>()}) {
+        return std::move(*uri);
+    }
+    return lsp::invalid_params("textDocument.uri is a string");
 }
 
-auto document_path(lsp::json_view params) -> stdx::option<std::filesystem::path> {
-    return path_utils::uri_to_path(document_uri(params));
+// The file a request's document is, when its URI names a file
+auto document_path(lsp::json_view params)
+    -> lsp::request_result<stdx::option<std::filesystem::path>> {
+    return document_uri(params).transform(
+        [](const std::string& uri) { return path_utils::uri_to_path(uri); });
 }
 
 // How an open document's version is found again from a module's path, which is canonical
@@ -166,13 +175,15 @@ struct query_at {
     source_location               target;
 };
 
-auto query_target(lsp::json_view message, lsp::analysis_snapshot& snap) -> stdx::option<query_at> {
-    const auto params{message.at("params")};
-    const auto path{document_path(params)};
+// Where a request asks about, if the analysis has its document
+auto query_target(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<stdx::option<query_at>> {
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
     const auto module{path ? snap.module_of(*path) : stdx::none};
     if (!module) { return stdx::none; }
-    return query_at{.module = module.get(),
-                    .target = lsp::source_position(module->source, params.member("position"))};
+    const auto target{TRY(lsp::source_position(module->source, params.member("position")))};
+    return query_at{.module = module.get(), .target = target};
 }
 
 auto location_of(const located_span& loc, lsp::analysis_snapshot& snap) -> lsp::json {
@@ -259,130 +270,117 @@ auto lsp_server::handle_batch(std::vector<lsp::server_event> batch, state& serve
         if (!message) {
             // A body that isn't JSON leaves the stream framed, so the client can keep going
             if (message.error() != lsp::read_failure::INVALID_JSON) { return false; }
-            lsp::write_message(std::cout, make_error_response(nullptr, PARSE_ERROR, "parse error"));
+            lsp::write_message(
+                std::cout,
+                make_error_response(nullptr, lsp::error_code::PARSE_ERROR, "parse error"));
             continue;
         }
+        if (is_exit(*message)) { return false; }
 
         if (const auto id{request_id(*message)};
             id && std::ranges::find(cancelled_ids, *id) != cancelled_ids.end()) {
             write_cancelled(*id);
             continue;
         }
-
-        bool keep_going{true};
-        guarded(*message, [&] { keep_going = handle_message(*message, server); });
-        if (!keep_going) { return false; }
+        guarded(*message, [&] { return handle_message(*message, server); });
     }
     return true;
 }
 
-auto lsp_server::guarded(lsp::json_view message, const std::function<void()>& handler) -> void {
-    const auto answer_invalid_params{[&](std::string_view what) {
-        if (const auto id{request_id(message)}) {
-            lsp::write_message(std::cout, make_error_response(*id, INVALID_PARAMS, what));
-        }
-    }};
+auto lsp_server::guarded(lsp::json_view message, const std::function<lsp::reply()>& handler)
+    -> void {
     try {
-        handler();
-    } catch (const lsp::invalid_params& ex) {
-        answer_invalid_params(ex.what());
-    } catch (const lsp::json_error& ex) {
-        answer_invalid_params(ex.what());
+        if (auto reply{handler()}) { respond(message, std::move(*reply)); }
     } catch (const std::exception& ex) {
         fmt::println(error_stream_, "lsp: error handling message: {}", ex.what());
-        if (const auto id{request_id(message)}) {
-            lsp::write_message(std::cout,
-                               make_error_response(*id, INTERNAL_ERROR, "internal error"));
-        }
+        respond(
+            message,
+            stdx::make_err<lsp::request_error>(lsp::error_code::INTERNAL_ERROR, "internal error"));
     }
 }
 
-auto lsp_server::handle_message(lsp::json_view message, state& server) -> bool {
-    // Anything but a request/notification object is an invalid request
-    if (!message.member("method").is_string()) {
-        lsp::write_message(
-            std::cout,
-            make_error_response(message.member("id"), INVALID_REQUEST, "invalid request"));
-        return true;
+auto lsp_server::respond(lsp::json_view message, lsp::request_result<lsp::json> result) -> void {
+    const auto id{request_id(message)};
+    if (!id) {
+        if (!result) {
+            fmt::println(error_stream_,
+                         "lsp: {}: {}",
+                         message.value("method", "notification"),
+                         result.error().message);
+        }
+        return;
     }
-    const auto method{message.at("method").get<std::string>()};
-    const auto is_request{message.contains("id")};
-    if (method == "exit") { return false; }
+    if (result) { return lsp::write_message(std::cout, make_response(*id, std::move(*result))); }
+    lsp::write_message(std::cout,
+                       make_error_response(*id, result.error().code, result.error().message));
+}
+
+auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::reply {
+    // Anything but a request/notification object is an invalid request
+    const auto method_name{message.member("method").get_as_opt<std::string>()};
+    if (!method_name) {
+        lsp::write_message(std::cout,
+                           make_error_response(message.member("id"),
+                                               lsp::error_code::INVALID_REQUEST,
+                                               "invalid request"));
+        return stdx::none;
+    }
+    const auto& method{*method_name};
+    const auto  is_request{message.contains("id")};
 
     // After `shutdown` only `exit` is expected
     if (shutdown_received_) {
-        if (is_request) {
-            lsp::write_message(std::cout,
-                               make_error_response(message.at("id"),
-                                                   INVALID_REQUEST,
-                                                   "the server is shutting down"));
-        }
-        return true;
+        if (!is_request) { return stdx::none; }
+        return refuse(lsp::error_code::INVALID_REQUEST, "the server is shutting down");
     }
     if (!initialize_received_ && method != "initialize") {
-        if (is_request) {
-            lsp::write_message(std::cout,
-                               make_error_response(message.at("id"),
-                                                   SERVER_NOT_INITIALIZED,
-                                                   "the server is not initialized"));
-        }
-        return true;
+        if (!is_request) { return stdx::none; }
+        return refuse(lsp::error_code::SERVER_NOT_INITIALIZED, "the server is not initialized");
     }
 
-    if (method == "initialize") {
-        handle_initialize(message);
-    } else if (method == "shutdown") {
-        handle_shutdown(message);
-    } else if (method == "initialized") {
-        handle_initialized(message, server);
-    } else if (method == "textDocument/didOpen") {
-        handle_did_open(message, server);
-    } else if (method == "textDocument/didChange") {
-        handle_did_change(message, server);
-    } else if (method == "textDocument/didClose") {
-        handle_did_close(message, server);
-    } else if (method == "$/cancelRequest") {
+    if (method == "initialize") { return handle_initialize(message); }
+    if (method == "shutdown") { return handle_shutdown(); }
+    if (method == "initialized") {
+        handle_initialized(server);
+        return stdx::none;
+    }
+    if (method == "textDocument/didOpen") { return unanswered(handle_did_open(message, server)); }
+    if (method == "textDocument/didChange") {
+        return unanswered(handle_did_change(message, server));
+    }
+    if (method == "textDocument/didClose") { return unanswered(handle_did_close(message, server)); }
+    if (method == "$/cancelRequest") {
         handle_cancel_request(message);
-    } else if (method == "textDocument/codeAction") {
-        handle_code_action(message, server);
-    } else if (method == "textDocument/formatting") {
-        handle_formatting(message, server.store);
-    } else if (is_analysis_query(method)) {
+        return stdx::none;
+    }
+    if (method == "textDocument/codeAction") { return handle_code_action(message, server); }
+    if (method == "textDocument/formatting") { return handle_formatting(message, server.store); }
+    if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
         if (auto snapshot{server.store.snapshot()}; snapshot && server.store.is_current()) {
-            answer_query(message, *snapshot);
-        } else {
-            parked_queries_.emplace_back(message, server.store.revision());
-            start_analysis(server);
+            return answer_query(message, *snapshot);
         }
-    } else if (is_request) {
-        lsp::write_message(
-            std::cout, make_error_response(message.at("id"), METHOD_NOT_FOUND, "method not found"));
+        parked_queries_.emplace_back(message, server.store.revision());
+        start_analysis(server);
+        return stdx::none;
     }
-    return true;
+    if (!is_request) { return stdx::none; }
+    return refuse(lsp::error_code::METHOD_NOT_FOUND, "method not found");
 }
 
-auto lsp_server::answer_query(lsp::json_view message, lsp::analysis_snapshot& snap) -> void {
-    const auto method{message.at("method").get<std::string>()};
-    if (method == "textDocument/hover") {
-        handle_hover(message, snap);
-    } else if (method == "textDocument/definition") {
-        handle_definition(message, snap);
-    } else if (method == "textDocument/signatureHelp") {
-        handle_signature_help(message, snap);
-    } else if (method == "textDocument/documentSymbol") {
-        handle_document_symbol(message, snap);
-    } else if (method == "workspace/symbol") {
-        handle_workspace_symbol(message, snap);
-    } else if (method == "textDocument/completion") {
-        handle_completion(message, snap);
-    } else if (method == "textDocument/references") {
-        handle_references(message, snap);
-    } else if (method == "textDocument/prepareRename") {
-        handle_prepare_rename(message, snap);
-    } else if (method == "textDocument/rename") {
-        handle_rename(message, snap);
-    }
+auto lsp_server::answer_query(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    const auto method{message.value("method", "")};
+    if (method == "textDocument/hover") { return handle_hover(message, snap); }
+    if (method == "textDocument/definition") { return handle_definition(message, snap); }
+    if (method == "textDocument/signatureHelp") { return handle_signature_help(message, snap); }
+    if (method == "textDocument/documentSymbol") { return handle_document_symbol(message, snap); }
+    if (method == "workspace/symbol") { return handle_workspace_symbol(message, snap); }
+    if (method == "textDocument/completion") { return handle_completion(message, snap); }
+    if (method == "textDocument/references") { return handle_references(message, snap); }
+    if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
+    ASSERT(method == "textDocument/rename", "Only an analysis query is answered from one");
+    return handle_rename(message, snap);
 }
 
 auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
@@ -396,14 +394,14 @@ auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snap
     if (!installed) { return; }
     std::erase_if(parked_queries_, [&](const parked_query& query) {
         if (query.revision > installed->revision()) { return false; }
-        guarded(query.message, [&] { answer_query(query.message, *installed); });
+        guarded(query.message, [&] { return lsp::reply{answer_query(query.message, *installed)}; });
         return true;
     });
     if (!parked_queries_.empty()) { start_analysis(server); }
 }
 
 auto lsp_server::handle_cancel_request(lsp::json_view message) -> void {
-    const auto id{message.member("params").find("id")};
+    const auto id{message.member("params").at_opt("id")};
     if (!id) { return; }
 
     // A request already answered has nothing left to cancel
@@ -437,7 +435,7 @@ auto lsp_server::start_analysis(state& server) -> void {
     analyzing_revision_ = revision;
 }
 
-auto lsp_server::handle_initialize(lsp::json_view message) -> void {
+auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_result<lsp::json> {
     const auto params{message.member("params")};
     initialize_received_ = true;
     versioned_edits_     = params.member("capabilities")
@@ -449,14 +447,14 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> void {
     if (const auto folders{params.member("workspaceFolders")};
         folders.is_array() && !folders.empty()) {
         for (const auto folder : folders) {
-            const auto uri{folder.member("uri")};
-            if (!uri.is_string()) { continue; }
-            if (const auto path{path_utils::uri_to_path(uri.get<std::string>())}) {
+            const auto uri{folder.member("uri").get_as_opt<std::string>()};
+            if (!uri) { continue; }
+            if (const auto path{path_utils::uri_to_path(*uri)}) {
                 workspace_roots_.emplace_back(*path);
             }
         }
-    } else if (const auto root_uri{params.member("rootUri")}; root_uri.is_string()) {
-        if (const auto path{path_utils::uri_to_path(root_uri.get<std::string>())}) {
+    } else if (const auto root_uri{params.member("rootUri").get_as_opt<std::string>()}) {
+        if (const auto path{path_utils::uri_to_path(*root_uri)}) {
             workspace_roots_.emplace_back(*path);
         }
     }
@@ -486,15 +484,13 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> void {
         {"documentFormattingProvider", true},
     };
     const lsp::json server_info{{"name", "ghoti"}, {"version", GHOTI_VERSION_STR}};
-    lsp::write_message(std::cout,
-                       make_response(message.at("id"),
-                                     {
-                                         {"capabilities", capabilities},
-                                         {"serverInfo", server_info},
-                                     }));
+    return lsp::json{
+        {"capabilities", capabilities},
+        {"serverInfo", server_info},
+    };
 }
 
-auto lsp_server::handle_initialized(lsp::json_view, state& server) -> void {
+auto lsp_server::handle_initialized(state& server) -> void {
     PROFILE_FUNCTION();
     if (workspace_roots_.empty()) { return; }
 
@@ -503,142 +499,141 @@ auto lsp_server::handle_initialized(lsp::json_view, state& server) -> void {
     note_edit(server);
 }
 
-auto lsp_server::handle_shutdown(lsp::json_view message) -> void {
+auto lsp_server::handle_shutdown() -> lsp::request_result<lsp::json> {
     shutdown_received_ = true;
-    write_null_id(message);
+    return lsp::json{};
 }
 
-auto lsp_server::handle_did_open(lsp::json_view message, state& server) -> void {
+auto lsp_server::handle_did_open(lsp::json_view message, state& server)
+    -> lsp::request_result<void> {
     PROFILE_FUNCTION();
-    const auto doc{message.at("params").at("textDocument")};
-    const auto path{document_path(message.at("params"))};
-    if (!path) { return; }
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    if (!path) { return {}; }
 
+    const auto doc{params.member("textDocument")};
+    auto       text{doc.member("text").get_as_opt<std::string>()};
+    if (!text) { return lsp::invalid_params("textDocument.text is a string"); }
     versions_.insert_or_assign(document_key(*path), doc.value("version", i64{0}));
-    server.store.edit(*path, doc.at("text").get<std::string>());
+    server.store.edit(*path, std::move(*text));
     note_edit(server);
+    return {};
 }
 
-auto lsp_server::handle_did_change(lsp::json_view message, state& server) -> void {
+auto lsp_server::handle_did_change(lsp::json_view message, state& server)
+    -> lsp::request_result<void> {
     PROFILE_FUNCTION();
-    const auto params{message.at("params")};
-    const auto path{document_path(params)};
-    const auto changes{params.at("contentChanges")};
-    if (!path || changes.empty()) { return; }
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    const auto changes{params.member("contentChanges")};
+    if (!path || changes.empty()) { return {}; }
 
+    auto text{TRY(
+        lsp::apply_content_changes(server.store.text_of(*path).value_or(std::string{}), changes))};
     versions_.insert_or_assign(document_key(*path),
-                               params.at("textDocument").value("version", i64{0}));
-    auto text{
-        lsp::apply_content_changes(server.store.text_of(*path).value_or(std::string{}), changes)};
+                               params.member("textDocument").value("version", i64{0}));
     server.store.edit(*path, std::move(text));
     note_edit(server);
+    return {};
 }
 
-auto lsp_server::handle_did_close(lsp::json_view message, state& server) -> void {
+auto lsp_server::handle_did_close(lsp::json_view message, state& server)
+    -> lsp::request_result<void> {
     PROFILE_FUNCTION();
-    if (const auto path{document_path(message.at("params"))}) {
+    if (const auto path{TRY(document_path(message.member("params")))}) {
         versions_.erase(document_key(*path));
         server.store.close(*path);
         note_edit(server);
     }
+    return {};
 }
 
-auto lsp_server::handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap) -> void {
+auto lsp_server::handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
-
-    const auto hover{
-        lsp::hover_at(snap.manager(), snap.ctx().user_type_names, *at->module, at->target)};
-    if (!hover) { return write_null_id(message); }
-    lsp::write_message(std::cout, make_response(message.at("id"), *hover));
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
+    return lsp::hover_at(snap.manager(), snap.ctx().user_type_names, *at->module, at->target)
+        .value_or(lsp::json{});
 }
 
-auto lsp_server::handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap) -> void {
+auto lsp_server::handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
 
     const auto definition{lsp::definition_location_at(*at->module, at->target)};
-    if (!definition) { return write_null_id(message); }
-    lsp::write_message(std::cout, make_response(message.at("id"), location_of(*definition, snap)));
+    if (!definition) { return lsp::json{}; }
+    return location_of(*definition, snap);
 }
 
 auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
-    -> void {
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto path{document_path(message.at("params"))};
-    if (!path) { return write_null_id(message); }
-
-    const auto module{snap.module_of(*path)};
-    if (!module) { return write_null_id(message); }
-
-    lsp::write_message(std::cout, make_response(message.at("id"), lsp::document_symbols(*module)));
+    const auto path{TRY(document_path(message.member("params")))};
+    const auto module{path ? snap.module_of(*path) : stdx::none};
+    if (!module) { return lsp::json{}; }
+    return lsp::document_symbols(*module);
 }
 
 auto lsp_server::handle_workspace_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
-    -> void {
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto query{message.at("params").member("query")};
-    if (!query.is_string()) { throw lsp::invalid_params{"a workspace symbol query is a string"}; }
-    auto symbols = snap.workspace_symbols(query.get<std::string>());
-    lsp::write_message(std::cout, make_response(message.at("id"), std::move(symbols)));
+    const auto query{message.member("params").member("query").get_as_opt<std::string>()};
+    if (!query) { return lsp::invalid_params("a workspace symbol query is a string"); }
+    return snap.workspace_symbols(*query);
 }
 
-auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap) -> void {
+auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
 
     auto items = lsp::bound_member_completions(snap.manager(), *at->module, at->target);
     if (items.is_null()) { items = lsp::completion_items(*at->module, at->target); }
-    lsp::write_message(std::cout, make_response(message.at("id"), std::move(items)));
+    return items;
 }
 
 auto lsp_server::handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap)
-    -> void {
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
-
-    lsp::write_message(
-        std::cout,
-        make_response(message.at("id"),
-                      lsp::signature_help(
-                          snap.manager(), snap.ctx().user_type_names, *at->module, at->target)));
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
+    return lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *at->module, at->target);
 }
 
-auto lsp_server::handle_code_action(lsp::json_view message, state& server) -> void {
+auto lsp_server::handle_code_action(lsp::json_view message, state& server)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto params{message.at("params")};
-    const auto uri{document_uri(params)};
-    const auto diagnostics{params.at("context").at("diagnostics")};
+    const auto params{message.member("params")};
+    const auto uri{TRY(document_uri(params))};
+    const auto diagnostics{params.member("context").member("diagnostics")};
 
     // A fix that edits a capture clause finds the closure in the latest analysis
-    auto actions = lsp::code_actions(uri, diagnostics);
-    if (const auto path{path_utils::uri_to_path(uri)}) {
-        if (auto snapshot{server.store.snapshot()}) {
-            if (const auto module{snapshot->module_of(*path)}) {
-                for (const auto action : lsp::capture_actions(uri, *module, diagnostics)) {
-                    actions.push_back(action);
-                }
-            }
-        }
+    auto       actions = TRY(lsp::code_actions(uri, diagnostics));
+    const auto path{path_utils::uri_to_path(uri)};
+    auto       snapshot{path ? server.store.snapshot() : stdx::none};
+    if (const auto module{snapshot ? snapshot->module_of(*path) : stdx::none}) {
+        const auto captures = TRY(lsp::capture_actions(uri, *module, diagnostics));
+        for (const auto action : captures) { actions.push_back(action); }
     }
-    lsp::write_message(std::cout, make_response(message.at("id"), std::move(actions)));
+    return actions;
 }
 
-auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapshot& snap) -> void {
+auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
 
     const auto definition{lsp::definition_location_at(*at->module, at->target)};
-    if (!definition) { return write_null_id(message); }
+    if (!definition) { return lsp::json{}; }
 
     // The declaration can also be in its own index entry, so a location is listed once
     std::vector<located_span> found;
-    if (message.at("params").member("context").value("includeDeclaration", false)) {
+    if (message.member("params").member("context").value("includeDeclaration", false)) {
         found.emplace_back(*definition);
     }
     for (const auto& ref : lsp::find_references(snap.manager(), *definition)) {
@@ -647,55 +642,43 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
 
     auto locations = lsp::json::array();
     for (const auto& loc : found) { locations.push_back(location_of(loc, snap)); }
-    lsp::write_message(std::cout, make_response(message.at("id"), std::move(locations)));
+    return locations;
 }
 
 auto lsp_server::handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
-    -> void {
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
 
     const auto target{
         lsp::rename_target_at(snap.manager(), *at->module, at->target, [this](const auto& path) {
             return is_editable(path);
         })};
-    if (!target) {
-        return lsp::write_message(
-            std::cout, make_error_response(message.at("id"), REQUEST_FAILED, target.error()));
-    }
-    lsp::write_message(
-        std::cout,
-        make_response(message.at("id"),
-                      {
-                          {"range", lsp::range_of(target->origin, at->module->source)},
-                          {"placeholder", target->name},
-                      }));
+    if (!target) { return lsp::request_failed(target.error()); }
+    return lsp::json{
+        {"range", lsp::range_of(target->origin, at->module->source)},
+        {"placeholder", target->name},
+    };
 }
 
-auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap) -> void {
+auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto at{query_target(message, snap)};
-    if (!at) { return write_null_id(message); }
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
 
-    const auto new_name_value{message.at("params").member("newName")};
-    if (!new_name_value.is_string()) {
-        throw lsp::invalid_params{"a rename's newName is a string"};
-    }
-    const auto new_name{new_name_value.get<std::string>()};
-    if (const auto invalid{lsp::invalid_new_name(new_name)}) {
-        return lsp::write_message(std::cout,
-                                  make_error_response(message.at("id"), REQUEST_FAILED, *invalid));
+    const auto new_name{message.member("params").member("newName").get_as_opt<std::string>()};
+    if (!new_name) { return lsp::invalid_params("a rename's newName is a string"); }
+    if (auto invalid{lsp::invalid_new_name(*new_name)}) {
+        return lsp::request_failed(std::move(*invalid));
     }
 
     const auto target{
         lsp::rename_target_at(snap.manager(), *at->module, at->target, [this](const auto& path) {
             return is_editable(path);
         })};
-    if (!target) {
-        return lsp::write_message(
-            std::cout, make_error_response(message.at("id"), REQUEST_FAILED, target.error()));
-    }
+    if (!target) { return lsp::request_failed(target.error()); }
 
     // Grouped by file, in the order each file is first reached
     std::vector<std::pair<std::filesystem::path, lsp::json>> edits_by_file;
@@ -707,7 +690,7 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         }
         file->second.push_back({
             {"range", lsp::range_of(loc.span, text_at(snap, loc.path))},
-            {"newText", new_name},
+            {"newText", *new_name},
         });
     };
     add_edit(target->definition);
@@ -730,17 +713,14 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
                 {"edits", std::move(edits)},
             });
         }
-        return lsp::write_message(
-            std::cout,
-            make_response(message.at("id"), {{"documentChanges", std::move(document_changes)}}));
+        return lsp::json{{"documentChanges", std::move(document_changes)}};
     }
 
     auto changes = lsp::json::object();
     for (auto& [path, edits] : edits_by_file) {
         changes.set(path_utils::path_to_uri(path), std::move(edits));
     }
-    lsp::write_message(std::cout,
-                       make_response(message.at("id"), {{"changes", std::move(changes)}}));
+    return lsp::json{{"changes", std::move(changes)}};
 }
 
 auto lsp_server::is_editable(const std::filesystem::path& path) const -> bool {
@@ -749,27 +729,22 @@ auto lsp_server::is_editable(const std::filesystem::path& path) const -> bool {
                                [&](const auto& root) { return path_utils::is_within(path, root); });
 }
 
-auto lsp_server::handle_formatting(lsp::json_view message, lsp::document_store& store) -> void {
+auto lsp_server::handle_formatting(lsp::json_view message, lsp::document_store& store)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
-    const auto params{message.at("params")};
-    const auto path{document_path(params)};
-    if (!path) { return write_null_id(message); }
-
-    const auto text{store.text_of(*path)};
-    if (!text) { return write_null_id(message); }
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    const auto text{path ? store.text_of(*path) : stdx::none};
+    if (!text) { return lsp::json{}; }
 
     // A tab size outside these bounds is a client mistake, and zero would flatten every indent
     constexpr i64           MIN_TAB_SIZE{1};
     constexpr i64           MAX_TAB_SIZE{16};
     lsp::formatting_options opts{};
-    if (const auto tab_size{params.member("options").member("tabSize")};
-        tab_size.is_number_integer()) {
-        opts.indent_spaces =
-            static_cast<u16>(std::clamp(tab_size.get<i64>(), MIN_TAB_SIZE, MAX_TAB_SIZE));
+    if (const auto tab_size{params.member("options").member("tabSize").get_as_opt<i64>()}) {
+        opts.indent_spaces = static_cast<u16>(std::clamp(*tab_size, MIN_TAB_SIZE, MAX_TAB_SIZE));
     }
-
-    const auto edits = lsp::format(*text, opts);
-    lsp::write_message(std::cout, make_response(message.at("id"), edits));
+    return lsp::format(*text, opts);
 }
 
 auto lsp_server::publish_diagnostics(const std::filesystem::path& path, lsp::json_view diagnostics)

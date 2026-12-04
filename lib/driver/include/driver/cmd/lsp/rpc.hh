@@ -2,7 +2,7 @@
 
 #include <istream>
 #include <ostream>
-#include <stdexcept>
+#include <string>
 #include <string_view>
 
 #include <stdx/option.hh>
@@ -13,11 +13,30 @@
 
 namespace ghoti::lsp {
 
-// A request whose parameters don't have the shape its method needs, answered `InvalidParams`
-class invalid_params : public std::runtime_error {
-  public:
-    using std::runtime_error::runtime_error;
+// JSON-RPC and LSP error codes
+enum class error_code : i32 {
+    PARSE_ERROR            = -32'700,
+    INVALID_REQUEST        = -32'600,
+    METHOD_NOT_FOUND       = -32'601,
+    INVALID_PARAMS         = -32'602,
+    INTERNAL_ERROR         = -32'603,
+    SERVER_NOT_INITIALIZED = -32'002,
+    REQUEST_FAILED         = -32'803,
+    REQUEST_CANCELLED      = -32'800,
 };
+
+// Why a request is answered with an error instead of a result
+struct request_error {
+    error_code  code;
+    std::string message;
+};
+
+template <typename T> using request_result = stdx::result<T, request_error>;
+
+// A request whose parameters don't have the shape its method needs
+[[nodiscard]] auto invalid_params(std::string message) -> stdx::err<request_error>;
+// A request the server understood but can't carry out, with the reason for the client to show
+[[nodiscard]] auto request_failed(std::string message) -> stdx::err<request_error>;
 
 enum class read_failure : u8 {
     END_OF_STREAM,   // clean EOF between messages
@@ -38,7 +57,8 @@ using inbound_message = stdx::result<json, read_failure>;
 // Writes one JSON-RPC message with Content-Length framing and flushes immediately
 auto write_message(std::ostream& out, const json& message) -> void;
 
-[[nodiscard]] auto
-has_field(json_view message, std::string_view field, std::string_view needle) noexcept -> bool;
+// Whether an element of the array `message` has a string member `field` equal to `needle`
+[[nodiscard]] auto has_field(json_view message, std::string_view field, std::string_view needle)
+    -> bool;
 
 } // namespace ghoti::lsp

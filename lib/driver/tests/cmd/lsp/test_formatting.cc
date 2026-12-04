@@ -13,11 +13,11 @@ TEST_CASE("lsp::format generates LSP TextEdit array or nullptr") {
         const auto                 edits = lsp::format(unformatted);
         REQUIRE(edits.is_array());
         REQUIRE(edits.size() == 1);
-        CHECK(edits[0].at("newText") == "const y: i32 = 42;\n");
-        CHECK(edits[0].at("range").at("start").at("line") == 0);
-        CHECK(edits[0].at("range").at("start").at("character") == 0);
-        CHECK(edits[0].at("range").at("end").at("line") == 1);
-        CHECK(edits[0].at("range").at("end").at("character") == 0);
+        CHECK(edits[0]["newText"] == "const y: i32 = 42;\n");
+        CHECK(edits[0]["range"]["start"]["line"] == 0);
+        CHECK(edits[0]["range"]["start"]["character"] == 0);
+        CHECK(edits[0]["range"]["end"]["line"] == 1);
+        CHECK(edits[0]["range"]["end"]["character"] == 0);
     }
 
     SECTION("already formatted code returns empty edits array") {

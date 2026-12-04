@@ -31,7 +31,7 @@ TEST_CASE("apply_content_changes replaces a single range in place") {
                                               {{"start", {{"line", 0}, {"character", 14}}},
                                                {"end", {{"line", 0}, {"character", 15}}}}},
                                              {"text", "42"}}});
-    CHECK(lsp::apply_content_changes(std::move(text), changes) == "pub const x = 42;\n");
+    CHECK(lsp::apply_content_changes(std::move(text), changes).value() == "pub const x = 42;\n");
 }
 
 TEST_CASE("apply_content_changes applies multiple ranged edits in order") {
@@ -44,13 +44,34 @@ TEST_CASE("apply_content_changes applies multiple ranged edits in order") {
           {{"start", {{"line", 1}, {"character", 10}}}, {"end", {{"line", 1}, {"character", 11}}}}},
          {"text", "20"}},
     });
-    CHECK(lsp::apply_content_changes(std::move(text), changes) == "const a = 10;\nconst b = 20;\n");
+    CHECK(lsp::apply_content_changes(std::move(text), changes).value() ==
+          "const a = 10;\nconst b = 20;\n");
 }
 
 TEST_CASE("apply_content_changes falls back to a full replace when a change has no range") {
     std::string text{"stale content"};
     const auto  changes = lsp::json::array({{{"text", "brand new content"}}});
-    CHECK(lsp::apply_content_changes(std::move(text), changes) == "brand new content");
+    CHECK(lsp::apply_content_changes(std::move(text), changes).value() == "brand new content");
+}
+
+TEST_CASE("apply_content_changes and source_position refuse what isn't a change or position") {
+    const auto error_of{[](const auto& result) { return result.error().code; }};
+    CHECK(error_of(lsp::source_position("x", lsp::json{{"line", -1}, {"character", 0}})) ==
+          lsp::error_code::INVALID_PARAMS);
+    CHECK(error_of(lsp::source_position("x", lsp::json{{"line", 0}, {"character", 1.5}})) ==
+          lsp::error_code::INVALID_PARAMS);
+    CHECK(error_of(lsp::source_position("x", lsp::json{{"line", 0}})) ==
+          lsp::error_code::INVALID_PARAMS);
+
+    CHECK(error_of(lsp::apply_content_changes("x", lsp::json{{"text", "y"}})) ==
+          lsp::error_code::INVALID_PARAMS);
+    CHECK(error_of(lsp::apply_content_changes("x", lsp::json::array({{{"text", 5}}}))) ==
+          lsp::error_code::INVALID_PARAMS);
+    const auto backwards = lsp::json::array(
+        {{{"range",
+           {{"start", {{"line", 0}, {"character", 1}}}, {"end", {{"line", 0}, {"character", 0}}}}},
+          {"text", ""}}});
+    CHECK(error_of(lsp::apply_content_changes("xy", backwards)) == lsp::error_code::INVALID_PARAMS);
 }
 
 TEST_CASE("positions convert between bytes and the negotiated encoding") {
@@ -60,14 +81,14 @@ TEST_CASE("positions convert between bytes and the negotiated encoding") {
     lsp::set_position_encoding(lsp::position_encoding::UTF16);
     CHECK(lsp::client_position(text, {0, 5}) == lsp::json{{"line", 0}, {"character", 3}});
     CHECK(lsp::client_position(text, {1, 2}) == lsp::json{{"line", 1}, {"character", 1}});
-    CHECK(lsp::source_position(text, lsp::json{{"line", 0}, {"character", 3}}).column == 5);
-    CHECK(lsp::source_position(text, lsp::json{{"line", 1}, {"character", 1}}).column == 2);
+    CHECK(lsp::source_position(text, lsp::json{{"line", 0}, {"character", 3}})->column == 5);
+    CHECK(lsp::source_position(text, lsp::json{{"line", 1}, {"character", 1}})->column == 2);
     // A column past the line's end stays past it
     CHECK(lsp::client_position(text, {0, 7}) == lsp::json{{"line", 0}, {"character", 5}});
 
     lsp::set_position_encoding(lsp::position_encoding::UTF8);
     CHECK(lsp::client_position(text, {0, 5}) == lsp::json{{"line", 0}, {"character", 5}});
-    CHECK(lsp::source_position(text, lsp::json{{"line", 0}, {"character", 5}}).column == 5);
+    CHECK(lsp::source_position(text, lsp::json{{"line", 0}, {"character", 5}})->column == 5);
     lsp::set_position_encoding(lsp::position_encoding::UTF16);
 }
 
@@ -78,7 +99,7 @@ TEST_CASE("apply_content_changes reads UTF-16 ranges on a line with an emoji") {
                                               {{"start", {{"line", 0}, {"character", 14}}},
                                                {"end", {{"line", 0}, {"character", 15}}}}},
                                              {"text", "42"}}});
-    CHECK(lsp::apply_content_changes(std::move(text), changes) ==
+    CHECK(lsp::apply_content_changes(std::move(text), changes).value() ==
           "const @\"\xF0\x9F\x98\x80\" = 42;\n");
 }
 

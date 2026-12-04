@@ -98,11 +98,11 @@ class diagnostic_converter {
 // Sorted like the terminal output, so the order analysis ran in never shows
 auto sort_by_position(std::vector<json>& diagnostics) -> void {
     const auto key{[](json_view d) {
-        const auto start{d.at("range").at("start")};
-        return std::tuple{start.at("line").get<i64>(),
-                          start.at("character").get<i64>(),
-                          d.at("code").get<std::string>(),
-                          d.at("message").get<std::string>()};
+        const auto start{d.member("range").member("start")};
+        return std::tuple{start.value("line", i64{0}),
+                          start.value("character", i64{0}),
+                          d.value("code", ""),
+                          d.value("message", "")};
     }};
     std::ranges::stable_sort(diagnostics,
                              [&key](json_view a, json_view b) { return key(a) < key(b); });
@@ -186,7 +186,7 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
                                            path_utils::display(origin->path),
                                            loc.line + 1,
                                            loc.column + 1,
-                                           entry.at("message").get<std::string>())};
+                                           entry.value("message", ""))};
             entry.set("range", range_of(source_location{0, 0}, std::string_view{module.source}));
             entry.set("message", message);
             out.push_back(std::move(entry));

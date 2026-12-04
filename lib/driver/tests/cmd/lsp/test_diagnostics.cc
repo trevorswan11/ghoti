@@ -15,6 +15,7 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "helpers/json_read.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 
@@ -43,8 +44,8 @@ const heaviest = fn(comptime T: type, items: []T): T where T: builtin.Comparable
     const auto module{UNWRAP(session->analyze(path))};
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     REQUIRE(diagnostics.size() == 1);
-    CHECK(diagnostics.at(0).at("code") == "BODY_EXCEEDS_BOUNDS");
-    CHECK(diagnostics.at(0).at("range").at("start").at("line") == 2);
+    CHECK(diagnostics[0]["code"] == "BODY_EXCEEDS_BOUNDS");
+    CHECK(diagnostics[0]["range"]["start"]["line"] == 2);
 }
 
 TEST_CASE("to_lsp_diagnostics reports a syntax error with a code, message, and range") {
@@ -58,12 +59,12 @@ TEST_CASE("to_lsp_diagnostics reports a syntax error with a code, message, and r
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     REQUIRE(diagnostics.size() == 1);
 
-    const auto& diag{diagnostics.at(0)};
-    CHECK(diag.at("severity") == 1);
-    CHECK(diag.at("source") == "ghoti");
-    CHECK(diag.at("code") == "MISSING_PREFIX_PARSER");
-    CHECK_FALSE(diag.at("message").get<std::string>().empty());
-    CHECK(diag.at("range").at("start").at("line") == 0);
+    const auto& diag{diagnostics[0]};
+    CHECK(diag["severity"] == 1);
+    CHECK(diag["source"] == "ghoti");
+    CHECK(diag["code"] == "MISSING_PREFIX_PARSER");
+    CHECK_FALSE(read<std::string>(diag["message"]).empty());
+    CHECK(diag["range"]["start"]["line"] == 0);
 }
 
 TEST_CASE("to_lsp_diagnostics reports a deprecated use as a tagged warning") {
@@ -81,12 +82,12 @@ pub const x = older();
 
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     REQUIRE(diagnostics.size() == 1);
-    const auto& diag{diagnostics.at(0)};
-    CHECK(diag.at("severity") == 2);
-    CHECK(diag.at("code") == "DEPRECATED_USE");
-    CHECK(diag.at("tags") == lsp::json::array({2}));
-    CHECK(diag.at("message") == "'older' is deprecated: use `newer`");
-    CHECK(diag.at("range").at("start").at("line") == 3);
+    const auto& diag{diagnostics[0]};
+    CHECK(diag["severity"] == 2);
+    CHECK(diag["code"] == "DEPRECATED_USE");
+    CHECK(diag["tags"] == lsp::json::array({2}));
+    CHECK(diag["message"] == "'older' is deprecated: use `newer`");
+    CHECK(diag["range"]["start"]["line"] == 3);
 }
 
 TEST_CASE("to_lsp_diagnostics reports a `@compileLog` as information") {
@@ -105,11 +106,11 @@ pub const main = fn(): i32 {
 
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     REQUIRE(diagnostics.size() == 1);
-    const auto& diag{diagnostics.at(0)};
-    CHECK(diag.at("severity") == 3);
-    CHECK(diag.at("code") == "COMPILE_LOG");
-    CHECK(diag.at("message") == "built here");
-    CHECK(diag.at("range").at("start").at("line") == 2);
+    const auto& diag{diagnostics[0]};
+    CHECK(diag["severity"] == 3);
+    CHECK(diag["code"] == "COMPILE_LOG");
+    CHECK(diag["message"] == "built here");
+    CHECK(diag["range"]["start"]["line"] == 2);
 }
 
 TEST_CASE("a shared session that analyzes two impls of one interface keeps inherited defaults") {
@@ -184,9 +185,9 @@ TEST_CASE("to_lsp_diagnostics spans a parse error's whole token") {
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     REQUIRE_FALSE(diagnostics.empty());
 
-    const auto& range{diagnostics.at(0).at("range")};
-    CHECK(range.at("start").at("character") == 14);
-    CHECK(range.at("end").at("character") == 18);
+    const auto& range{diagnostics[0]["range"]};
+    CHECK(range["start"]["character"] == 14);
+    CHECK(range["end"]["character"] == 18);
 }
 
 TEST_CASE("to_lsp_diagnostics leaves out uses of a declaration a syntax error dropped") {
@@ -202,10 +203,10 @@ TEST_CASE("to_lsp_diagnostics leaves out uses of a declaration a syntax error dr
 
     // The syntax error, and the real mistake `missing`, but nothing about `helper`
     std::vector<std::string> messages;
-    for (const auto d : diagnostics) { messages.emplace_back(d.at("message").get<std::string>()); }
+    for (const auto d : diagnostics) { messages.emplace_back(read<std::string>(d["message"])); }
     CAPTURE(messages);
     REQUIRE(messages.size() == 2);
-    CHECK(diagnostics.at(0).at("range").at("start").at("line") == 0);
+    CHECK(diagnostics[0]["range"]["start"]["line"] == 0);
     CHECK(messages[1].find("missing") != std::string::npos);
 }
 
@@ -230,25 +231,22 @@ TEST_CASE("to_lsp_diagnostics sorts and carries labels and notes") {
 
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     REQUIRE(diagnostics.size() == 2);
-    CHECK(diagnostics.at(0).at("message") == "early");
-    CHECK_FALSE(diagnostics.at(0).contains("relatedInformation"));
+    CHECK(diagnostics[0]["message"] == "early");
+    CHECK_FALSE(diagnostics[0].contains("relatedInformation"));
 
-    const auto& diag{diagnostics.at(1)};
-    CHECK(diag.at("message") == "late\nnote: unlocated context");
-    CHECK(diag.at("range").at("start").at("character") == 6);
-    CHECK(diag.at("range").at("end").at("character") == 7);
+    const auto& diag{diagnostics[1]};
+    CHECK(diag["message"] == "late\nnote: unlocated context");
+    CHECK(diag["range"]["start"]["character"] == 6);
+    CHECK(diag["range"]["end"]["character"] == 7);
 
-    const auto& related{diag.at("relatedInformation")};
+    const auto& related{diag["relatedInformation"]};
     REQUIRE(related.size() == 3);
-    CHECK(related.at(0).at("message") == "this one");
-    CHECK(related.at(1).at("message") == "declared here");
-    CHECK(related.at(1)
-              .at("location")
-              .at("uri")
-              .get<std::string>()
+    CHECK(related[0]["message"] == "this one");
+    CHECK(related[1]["message"] == "declared here");
+    CHECK(read<std::string>(related[1]["location"]["uri"])
               .ends_with("test_diagnostics_related_other.gh"));
-    CHECK(related.at(1).at("location").at("range").at("end").at("character") == 4);
-    CHECK(related.at(2).at("message") == "located context");
+    CHECK(related[1]["location"]["range"]["end"]["character"] == 4);
+    CHECK(related[2]["message"] == "located context");
 }
 
 TEST_CASE("A redeclaration sends its earlier declaration as related information") {
@@ -260,18 +258,18 @@ TEST_CASE("A redeclaration sends its earlier declaration as related information"
     const auto module{UNWRAP(session->analyze(path))};
     const auto diagnostics = lsp::to_lsp_diagnostics(*module);
     const auto found{std::ranges::find_if(
-        diagnostics, [](lsp::json_view d) { return d.at("code") == "IDENTIFIER_REDECLARATION"; })};
+        diagnostics, [](lsp::json_view d) { return d["code"] == "IDENTIFIER_REDECLARATION"; })};
     REQUIRE(found != diagnostics.end());
 
     const auto& diag{*found};
-    CHECK(diag.at("message") == "Redeclaration of symbol 'a'");
-    CHECK(diag.at("range").at("start").at("line") == 1);
-    const auto& related{diag.at("relatedInformation")};
+    CHECK(diag["message"] == "Redeclaration of symbol 'a'");
+    CHECK(diag["range"]["start"]["line"] == 1);
+    const auto& related{diag["relatedInformation"]};
     REQUIRE(related.size() == 1);
-    CHECK(related.at(0).at("message") == "previous declaration is here");
-    CHECK(related.at(0).at("location").at("range").at("start").at("line") == 0);
-    CHECK(related.at(0).at("location").at("range").at("start").at("character") == 6);
-    CHECK(related.at(0).at("location").at("range").at("end").at("character") == 7);
+    CHECK(related[0]["message"] == "previous declaration is here");
+    CHECK(related[0]["location"]["range"]["start"]["line"] == 0);
+    CHECK(related[0]["location"]["range"]["start"]["character"] == 6);
+    CHECK(related[0]["location"]["range"]["end"]["character"] == 7);
 }
 
 } // namespace ghoti::tests

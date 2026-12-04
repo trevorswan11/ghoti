@@ -3,9 +3,11 @@
 #include <string>
 #include <string_view>
 
+#include <stdx/result.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/rpc.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -25,12 +27,16 @@ auto               set_position_encoding(position_encoding encoding) noexcept ->
 // `text` with each run of whitespace made one space, so written code fits on one line
 [[nodiscard]] auto collapse_whitespace(std::string_view text) -> std::string;
 
-// A byte location in `text` as an LSP `Position`, and back
+// A byte location in `text` as an LSP `Position`, and back. Reading one fails with
+// `InvalidParams` unless its line and character are non-negative integers
 [[nodiscard]] auto client_position(std::string_view text, source_location loc) -> json;
-[[nodiscard]] auto source_position(std::string_view text, json_view position) -> source_location;
+[[nodiscard]] auto source_position(std::string_view text, json_view position)
+    -> request_result<source_location>;
 
 // Applies a `textDocument/didChange` `contentChanges` array to `text`, in order, materializing
-// the resulting full document text. An entry with no "range" key replaces the whole document
-[[nodiscard]] auto apply_content_changes(std::string text, json_view changes) -> std::string;
+// the resulting full document text. An entry with no "range" key replaces the whole document.
+// A change that isn't one fails with `InvalidParams`
+[[nodiscard]] auto apply_content_changes(std::string text, json_view changes)
+    -> request_result<std::string>;
 
 } // namespace ghoti::lsp

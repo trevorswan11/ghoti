@@ -8,6 +8,7 @@
 
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -110,15 +111,16 @@ auto quick_fix(std::string_view   title,
 } // namespace
 
 auto capture_actions(const std::string& uri, const mod::module_t& module, json_view diagnostics)
-    -> json {
+    -> request_result<json> {
     PROFILE_FUNCTION();
     auto        out = json::array();
     const auto& tree{module.ast};
     for (const auto& diag : diagnostics) {
         const auto code{diag.value("code", std::string{})};
         const auto message{diag.value("message", std::string{})};
-        const auto start{source_position(module.source, diag.at("range").at("start"))};
-        const auto end{source_position(module.source, diag.at("range").at("end"))};
+        const auto range{diag.member("range")};
+        const auto start{TRY(source_position(module.source, range.member("start")))};
+        const auto end{TRY(source_position(module.source, range.member("end")))};
 
         // A stale copy: share the variable, or keep the copy on purpose
         if (code == "STALE_CAPTURE") {
@@ -189,24 +191,25 @@ auto capture_actions(const std::string& uri, const mod::module_t& module, json_v
     return out;
 }
 
-auto code_actions(const std::string& uri, json_view diagnostics) -> json {
+auto code_actions(const std::string& uri, json_view diagnostics) -> request_result<json> {
     PROFILE_FUNCTION();
     auto out = json::array();
 
     for (const auto& diag : diagnostics) {
         const auto  code{diag.value("code", std::string{})};
         const auto  message{diag.value("message", std::string{})};
-        const auto& start{diag.at("range").at("start")};
+        const auto  start{diag.member("range").at_opt("start")};
+        if (!start) { return invalid_params("a diagnostic's range has a start"); }
 
         const auto spelling{code == "UNEXPECTED_TOKEN" ? expected_spelling(message) : stdx::none};
         if (spelling && std::ranges::contains(INSERTABLE_TOKENS, *spelling)) {
             out.push_back(quick_fix(
-                "Insert missing '" + std::string{*spelling} + "'", uri, start, *spelling, diag));
+                "Insert missing '" + std::string{*spelling} + "'", uri, *start, *spelling, diag));
         } else if (code == "ILLEGAL_DECL_MODIFIERS" &&
                    message == "Exactly one of 'const', 'let' or 'let mut' may be used; found 0") {
-            out.push_back(quick_fix("Add 'const'", uri, start, "const ", diag));
-            out.push_back(quick_fix("Add 'let'", uri, start, "let ", diag));
-            out.push_back(quick_fix("Add 'let mut'", uri, start, "let mut ", diag));
+            out.push_back(quick_fix("Add 'const'", uri, *start, "const ", diag));
+            out.push_back(quick_fix("Add 'let'", uri, *start, "let ", diag));
+            out.push_back(quick_fix("Add 'let mut'", uri, *start, "let mut ", diag));
         }
     }
 
