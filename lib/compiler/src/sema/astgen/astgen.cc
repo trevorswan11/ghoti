@@ -448,8 +448,7 @@ auto generator::lower_test(decl_id id, const ast::test_stmt& test) -> void {
 
 namespace {
 
-// The type constructor a declaration's value is: a function of `comptime` parameters returning
-// `type`
+// A function of `comptime` parameters returning `type`
 [[nodiscard]] auto type_constructor(const ast::AST& ast, const ast::decl_stmt& decl)
     -> stdx::option<const ast::function_expr&> {
     if (!decl.value) { return stdx::none; }
