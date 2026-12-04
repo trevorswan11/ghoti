@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -120,12 +121,20 @@ auto compilation::note_bounded_generic(generic_fn& g) -> void {
     if (bounded_seen_.insert(&g).second) { bounded_pending_.emplace_back(&g); }
 }
 
+auto compilation::note_bounded_impl(const impl_entry& entry) -> void {
+    if (bounded_impls_seen_.insert(&entry).second) { bounded_impls_.emplace_back(&entry); }
+}
+
 auto compilation::check_bounded_generics() -> void {
     // In the order they were met, so reports read top to bottom
     for (usize i{0}; i < bounded_pending_.size() && !cancelled(); ++i) {
         check_bounded_body(*bounded_pending_[i]);
     }
     bounded_pending_.clear();
+    for (usize i{0}; i < bounded_impls_.size() && !cancelled(); ++i) {
+        check_bounded_impl(*bounded_impls_[i]);
+    }
+    bounded_impls_.clear();
 }
 
 auto compilation::add_stand_in_fact(sema::type& subject, sema::type& iface) -> void {
@@ -144,15 +153,18 @@ auto compilation::check_bounded_body(generic_fn& g) -> void {
     rec.skip_body().skip_body().skip_body().skip_u32().skip_u32().skip_body();
     const bool has_impl_bounds{!impl_bounds_of(rec).empty()};
     if (func_where(m, g.func).empty() && !has_impl_bounds) { return; }
-    stand_in_facts_.clear();
+    run_bounded_check([&] {
+        analyzer checker{*this, *g.owner};
+        DISCARD(checker.check_bounded_body(g));
+    });
+}
 
+auto compilation::run_bounded_check(const std::function<void()>& check) -> void {
+    stand_in_facts_.clear();
     const usize warnings_before{warnings_.size()};
     const auto  before{speculate()};
     ++checking_bounds_;
-    {
-        analyzer checker{*this, *g.owner};
-        DISCARD(checker.check_bounded_body(g));
-    }
+    check();
     --checking_bounds_;
 
     // Only a use the bounds don't allow is the check's to report; a call reports the rest

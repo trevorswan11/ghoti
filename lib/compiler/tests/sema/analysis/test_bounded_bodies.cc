@@ -205,4 +205,38 @@ TEST_CASE("a where item on a type built from a bounded one is a fact the check u
                               "'PartialEquatable'");
 }
 
+TEST_CASE("a parameterized impl's methods are checked against its where clause (#812)") {
+    const auto messages{checked_messages(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Box = fn(comptime T: type): type { return struct { item: T }; };
+        impl(T: type) Shape for Box(T) where T: Shape {
+            pub const area = fn(&self): i32 { return self.item.area() + self.item.volume(); };
+        }
+        impl(T: type) builtin.PartialEquatable for Box(T) where T: builtin.PartialEquatable {
+            pub const eq = fn(&self, other: &Box(T)): bool { return self.item == other.item; };
+        }
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() ==
+          "'impl Shape for Box(T)' calls `volume` on 'T', which its bounds don't provide");
+}
+
+TEST_CASE("an impl a program uses is checked as well") {
+    const auto run{helpers::analyze_rejected(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Box = fn(comptime T: type): type { return struct { item: T }; };
+        impl(T: type) Shape for Box(T) where T: Shape {
+            pub const area = fn(&self): i32 { return self.item.area() * self.item.scale(); };
+        }
+        const Sq = struct { s: i32 };
+        impl Shape for Sq { pub const area = fn(&self): i32 { return self.s * self.s; }; }
+        impl Sq { pub const scale = fn(&self): i32 { return 2; }; }
+        pub const main = fn(): i32 {
+            let b = Box(Sq){ .item = .{ .s = 3 } };
+            return b.area();
+        };
+    )")};
+    CHECK(run.codes() == std::vector{sema::error::BODY_EXCEEDS_BOUNDS});
+}
+
 } // namespace ghoti::tests

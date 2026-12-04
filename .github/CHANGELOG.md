@@ -1239,6 +1239,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - What the check can't know isn't judged: an unbounded type parameter beside a bounded one, a compile-time value parameter, and code inside a `comptime` branch that reflects on a bounded type, as `if comptime (@typeInfo(T) == .int)` (#809)
     - Passing a bounded type to another generic checks the callee's `where` clause against the caller's bounds, its omitted default arguments included, as `std.sort.pdq(T, items)` needing `PartialComparable` through `asc(T)`; the callee's body isn't checked for it (#810)
     - An `auto` parameter bounded as `where @TypeOf(x): I`, and an `impl I` parameter, are checked the same way, named `@TypeOf(x)` in messages; an item on a type built from a bounded one, as `[]T: I`, is a fact the check uses (#811)
+    - A parameterized impl's methods are checked against its `where` clause, as `impl(T: type) Shape for Box(T) where T: Shape` calling only `Shape`'s methods on `T` (#812)
 - `@[derive(I, ...)]` on a struct, union or enum declaration implements each interface through its default methods, as `@[derive(std.cmp.Comparable)] const Point = struct { ... };` (#776)
     - On a type constructor's declaration it applies to every instance whose fields allow it, so `Pair(i32, f32)` from `@[derive(std.cmp.Equatable)]` is `PartialEquatable` but not `Equatable`
     - The interfaces a derived one requires come along, unless the type implements them by hand
