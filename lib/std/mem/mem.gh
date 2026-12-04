@@ -295,7 +295,7 @@ pub const order = fn(
     a: []T,
     b: []T,
 ): std.math.Order where T: std.cmp.PartialComparable {
-    let n = if (a.len < b.len) a.len else b.len;
+    let n = @min(a.len, b.len);
     for (0..n) |i| {
         if (a[i] < b[i]) return .lt;
         if (b[i] < a[i]) return .gt;
