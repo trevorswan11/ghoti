@@ -15,11 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
-#include "compiler/arena.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/completion.hh"
@@ -89,10 +89,9 @@ struct found_interface {
 }
 
 // What the receiver's bounds name: its `impl I` interfaces, or the `where` items on its type
-[[nodiscard]] auto bounds_of(const ast::AST&            tree,
+[[nodiscard]] auto bounds_of(const ast::AST&           tree,
                              const ast::function_expr& fn,
-                             std::string_view          receiver)
-    -> std::vector<ast::explicit_type_id> {
+                             std::string_view receiver) -> std::vector<ast::explicit_type_id> {
     for (usize i{0}; i < fn.parameters.size(); ++i) {
         const auto& param{fn.parameters[i]};
         const auto  name{tree.get_as_opt<ast::identifier_expr>(param.name)};
@@ -147,7 +146,9 @@ auto collect_members(const mod::module_manager& manager,
     for (const auto& constant : found.iface->assoc_consts) {
         const auto name{owner.ast.get_as_opt<ast::identifier_expr>(constant.name)};
         if (!name) { continue; }
-        add(name->name, completion_kind::CONSTANT, std::string{owner.source_of(constant.explicit_type)});
+        add(name->name,
+            completion_kind::CONSTANT,
+            std::string{owner.source_of(constant.explicit_type)});
     }
 
     for (const auto required : found.iface->requirements) {

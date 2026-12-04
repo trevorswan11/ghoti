@@ -29,9 +29,9 @@ namespace {
 
 // A signature as LSP shows it: the whole label and each parameter's part of it
 struct signature {
-    std::string                         label;
+    std::string                          label;
     std::vector<std::pair<usize, usize>> parameters;
-    std::string                         doc;
+    std::string                          doc;
 };
 
 // The location of byte `offset` in `source`
@@ -73,9 +73,8 @@ auto written_signature(const found_declaration& found) -> stdx::option<signature
     std::vector<std::string> params;
     if (fn->self) {
         const auto self_name{tree.get_as_opt<ast::identifier_expr>(fn->self->name)};
-        params.emplace_back(fmt::format("{}{}",
-                                        fn->self->modifier.is_ref() ? "&" : "",
-                                        self_name ? self_name->name : "self"));
+        params.emplace_back(fmt::format(
+            "{}{}", fn->self->modifier.is_ref() ? "&" : "", self_name ? self_name->name : "self"));
     }
     for (const auto& param : fn->parameters) {
         auto end{tree.end_location_of(param.name)};
@@ -84,10 +83,10 @@ auto written_signature(const found_declaration& found) -> stdx::option<signature
         } else if (param.explicit_type) {
             end = tree.end_location_of(*param.explicit_type);
         }
-        params.emplace_back(fmt::format("{}{}",
-                                        param.is_comptime_written ? "comptime " : "",
-                                        collapse_whitespace(owner.source_between(
-                                            tree.location_of(param.name), end))));
+        params.emplace_back(fmt::format(
+            "{}{}",
+            param.is_comptime_written ? "comptime " : "",
+            collapse_whitespace(owner.source_between(tree.location_of(param.name), end))));
     }
     if (fn->variadic) { params.emplace_back("..."); }
 
@@ -114,8 +113,8 @@ auto analyzed_signature(const mod::module_t&       module,
     const auto fn{target->get_data().as_opt<sema::types::function>()};
     if (!fn) { return stdx::none; }
 
-    const auto declaration{module.get_identifier_declaration(*id)};
-    const auto names{declaration ? sema::callable_params(*declaration) : stdx::none};
+    const auto               declaration{module.get_identifier_declaration(*id)};
+    const auto               names{declaration ? sema::callable_params(*declaration) : stdx::none};
     std::vector<std::string> params;
     for (usize i{0}; i < fn->params.size(); ++i) {
         const auto type_text{fn->params[i]->to_string(type_names)};
@@ -163,9 +162,7 @@ auto call_context_at(std::string_view source, source_location target)
     auto end{at};
     while (end > 0 && (source[end - 1] == ' ' || source[end - 1] == '\t')) { --end; }
     auto start{end};
-    while (start > 0 && (is_word_char(source[start - 1]) || source[start - 1] == '.')) {
-        --start;
-    }
+    while (start > 0 && (is_word_char(source[start - 1]) || source[start - 1] == '.')) { --start; }
     const auto callee{source.substr(start, end - start)};
     if (callee.empty() || callee.front() == '.' || callee.back() == '.') { return stdx::none; }
 
@@ -184,7 +181,7 @@ auto call_context_at(std::string_view source, source_location target)
     };
 }
 
-auto signature_help(const mod::module_manager&  manager,
+auto signature_help(const mod::module_manager& manager,
                     const sema::type_name_map& type_names,
                     const mod::module_t&       module,
                     source_location            target) -> nlohmann::json {

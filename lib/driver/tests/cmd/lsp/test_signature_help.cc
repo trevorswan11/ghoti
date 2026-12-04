@@ -57,12 +57,12 @@ TEST_CASE("call_context_at finds the open call and the argument the cursor is on
 
 TEST_CASE("signature help shows a generic function as written, marking the argument") {
     const auto help = help_at("/// The larger of two values\n"
-                            "const pick = fn(comptime T: type, a: T, b: T = a): T where T: "
-                            "builtin.Comparable {\n"
-                            "    return if (a < b) b else a;\n"
-                            "};\n"
-                            "pub const main = fn(): i32 { return pick(i32, 1, \n",
-                            {4, 49});
+                              "const pick = fn(comptime T: type, a: T, b: T = a): T where T: "
+                              "builtin.Comparable {\n"
+                              "    return if (a < b) b else a;\n"
+                              "};\n"
+                              "pub const main = fn(): i32 { return pick(i32, 1, \n",
+                              {4, 49});
     INFO(help.dump());
     REQUIRE(help.is_object());
     CHECK(help["signatures"][0]["label"] == "pick(comptime T: type, a: T, b: T = a): T");
@@ -72,9 +72,9 @@ TEST_CASE("signature help shows a generic function as written, marking the argum
 
 TEST_CASE("signature help follows a path through std") {
     const auto help = help_at("import std;\n"
-                            "pub const main = fn(): i32 {\n"
-                            "    return if (std.mem.eql(u8, \"a\", \n",
-                            {2, 35});
+                              "pub const main = fn(): i32 {\n"
+                              "    return if (std.mem.eql(u8, \"a\", \n",
+                              {2, 35});
     INFO(help.dump());
     REQUIRE(help.is_object());
     CHECK(help["signatures"][0]["label"] == "eql(comptime T: type, a: []T, b: []T): bool");
@@ -83,11 +83,11 @@ TEST_CASE("signature help follows a path through std") {
 
 TEST_CASE("signature help reads an analyzed callable's type when the path names no declaration") {
     const auto help = help_at("const add = fn(a: i32, b: i32): i32 { return a + b; };\n"
-                            "pub const main = fn(): i32 {\n"
-                            "    let f = add;\n"
-                            "    return f(1, 2);\n"
-                            "};\n",
-                            {3, 16});
+                              "pub const main = fn(): i32 {\n"
+                              "    let f = add;\n"
+                              "    return f(1, 2);\n"
+                              "};\n",
+                              {3, 16});
     INFO(help.dump());
     REQUIRE(help.is_object());
     CHECK(help["signatures"][0]["label"].get<std::string>().contains("i32"));

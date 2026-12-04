@@ -29,7 +29,7 @@ namespace ghoti::lsp {
 
 // A top-level declaration with the module that holds it
 struct found_declaration {
-    gsl::not_null<const mod::module_t*>   owner;
+    gsl::not_null<const mod::module_t*>  owner;
     gsl::not_null<const ast::decl_stmt*> decl;
 };
 

@@ -529,8 +529,9 @@ auto lsp_server::handle_signature_help(const nlohmann::json& message, lsp::analy
     const auto target{lsp::source_position(module->source, params.at("position"))};
     lsp::write_message(
         std::cout,
-        make_response(message.at("id"),
-                      lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *module, target)));
+        make_response(
+            message.at("id"),
+            lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *module, target)));
 }
 
 auto lsp_server::handle_code_action(const nlohmann::json& message, state& server) -> void {

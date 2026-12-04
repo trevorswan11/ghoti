@@ -27,7 +27,7 @@ struct call_context {
 
 // The `SignatureHelp` for the call the cursor is inside, null outside one or when its callee
 // can't be found
-[[nodiscard]] auto signature_help(const mod::module_manager&  manager,
+[[nodiscard]] auto signature_help(const mod::module_manager& manager,
                                   const sema::type_name_map& type_names,
                                   const mod::module_t&       module,
                                   source_location            target) -> nlohmann::json;
