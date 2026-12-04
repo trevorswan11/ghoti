@@ -127,6 +127,16 @@ constexpr std::array ALL_ATTRIBUTES{
         .doc       = "Compiles the function for these CPU features on top of the target's; calling "
                      "it on a CPU without them is undefined, so guard it with `std.cpu.detect()`",
     },
+    attribute_spec{
+        .name      = "derive",
+        .kind      = attribute_kind::DERIVE,
+        .min_args  = 1,
+        .max_args  = 255,
+        .targets   = attribute_target::DECL | attribute_target::FN_DECL,
+        .signature = "derive(Interface...)",
+        .doc = "Implements each interface for the declared struct, union or enum, or for every "
+               "instance a type constructor makes, through the interface's default methods",
+    },
 };
 
 [[nodiscard]] auto parse_attribute_args(syntax::parser& parser)

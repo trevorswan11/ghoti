@@ -43,6 +43,7 @@ enum class attribute_kind : u8 {
     TESTING,
     NO_BUILTINS,
     TARGET_FEATURES,
+    DERIVE,
 };
 
 // Mirrors `builtin.BranchHint`

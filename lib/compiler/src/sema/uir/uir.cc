@@ -61,6 +61,7 @@ constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "bodyless",
                                                          "has_errdefer"})};
 constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
+constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived"})};
 constexpr auto AGG_FLAGS{std::to_array<std::string_view>({"extern", "packed"})};
 constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive"})};
 constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
@@ -238,7 +239,8 @@ constexpr std::array IMPL_DECL{field{BODY, "params"},
                                field{BODY, "interface"},
                                field{BODY, "target"},
                                field{LIST, "decls", DECL_ITEMS},
-                               field{LIST, "where", WHERE_ITEMS}};
+                               field{LIST, "where", WHERE_ITEMS},
+                               field{U32, "flags", {}, IMPL_FLAGS}};
 
 // How an INDEX field stores none
 constexpr u32 ABSENT_INDEX{~u32{0}};
