@@ -1228,6 +1228,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@[mark(M)]` tags a struct field or union variant with the type `M`; a field may carry several, and `@typeInfo` lists them in `StructFieldInfo.markers` and `UnionFieldInfo.markers`, which `@Struct` and `@Union` keep (#777)
     - `std.cmp.Skip` leaves a field out of the default `eq`, `partial_cmp` and `cmp`, so a derive or an empty impl ignores it and the field needn't implement the interface; a skipped union variant's payloads compare equal
     - `std.meta.has_marker(field, M)` asks whether a field info carries `M`
+- A diagnostic that names a `builtin` declaration uses its std path in a module that imports std, as `add 'impl std.ops.Unwrappable for U'`; a module without std, like compiler_rt, still sees `builtin.Unwrappable` (#778)
 - A struct field's runtime default declared in another module, like `a: i32 = bump()`, runs in the function that builds the value, analyzed in its own module's scope, as a same-module default does (#535)
 - An impl target's parameter can sit in a nested constructor argument at any depth, as in `impl(T: type) I for Pair(Box(T), i32)`, binding `T` from the instance; a parameter written twice, as in `Pair(T, T)`, matches only equal arguments (#536)
 - A compile-time `@bitCast` folds values of any width on any target, as the runtime cast does: lanes narrower than a byte past 128 bits, and every layout on a big-endian target, where lane zero is the most significant (#537)

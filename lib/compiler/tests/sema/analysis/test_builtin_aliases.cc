@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -14,6 +15,7 @@
 #include "compiler/module/file_loader.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/sema/std_names.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "support/tempfile.hh"
@@ -22,65 +24,24 @@ namespace ghoti::tests {
 
 namespace {
 
-// Where std gives a `builtin` declaration to users. `probe` follows both names in the check that
-// they are one declaration: arguments for a type constructor, a field path for a value.
-struct std_alias {
+// What follows both names in the check that they are one declaration: arguments for a type
+// constructor, a field path for a value
+struct probe {
     std::string_view name;
-    std::string_view std_path;
-    std::string_view probe{};
+    std::string_view suffix;
 };
 
-constexpr std::array ALIASES{
-    std_alias{"Option", "std.Option", "(i32)"},
-    std_alias{"Result", "std.Result", "(i32, bool)"},
-    std_alias{"SourceLocation", "std.SourceLocation"},
-    std_alias{"Order", "std.cmp.Order"},
-    std_alias{"PartialEquatable", "std.cmp.PartialEquatable"},
-    std_alias{"Equatable", "std.cmp.Equatable"},
-    std_alias{"PartialComparable", "std.cmp.PartialComparable"},
-    std_alias{"Comparable", "std.cmp.Comparable"},
-    std_alias{"Skip", "std.cmp.Skip"},
-    std_alias{"Flow", "std.ops.Flow", "(i32, bool)"},
-    std_alias{"Unwrappable", "std.ops.Unwrappable"},
-    std_alias{"Rewrappable", "std.ops.Rewrappable"},
-    std_alias{"TypeInfo", "std.meta.TypeInfo"},
-    std_alias{"IntInfo", "std.meta.IntInfo"},
-    std_alias{"FloatInfo", "std.meta.FloatInfo"},
-    std_alias{"PointerInfo", "std.meta.PointerInfo"},
-    std_alias{"SliceInfo", "std.meta.SliceInfo"},
-    std_alias{"ArrayInfo", "std.meta.ArrayInfo"},
-    std_alias{"VectorInfo", "std.meta.VectorInfo"},
-    std_alias{"StructInfo", "std.meta.StructInfo"},
-    std_alias{"StructFieldInfo", "std.meta.StructFieldInfo"},
-    std_alias{"UnionInfo", "std.meta.UnionInfo"},
-    std_alias{"UnionFieldInfo", "std.meta.UnionFieldInfo"},
-    std_alias{"EnumInfo", "std.meta.EnumInfo"},
-    std_alias{"EnumFieldInfo", "std.meta.EnumFieldInfo"},
-    std_alias{"FnInfo", "std.meta.FnInfo"},
-    std_alias{"Signedness", "std.meta.Signedness"},
-    std_alias{"CallConv", "std.meta.CallConv"},
-    std_alias{"CallModifier", "std.meta.CallModifier"},
-    std_alias{"Inline", "std.meta.Inline"},
-    std_alias{"BranchHint", "std.meta.BranchHint"},
-    std_alias{"Visibility", "std.meta.Visibility"},
-    std_alias{"Linkage", "std.meta.Linkage"},
-    std_alias{"ExportOptions", "std.meta.ExportOptions"},
-    std_alias{"Os", "std.target.Os"},
-    std_alias{"Arch", "std.target.Arch"},
-    std_alias{"Abi", "std.target.Abi"},
-    std_alias{"Family", "std.target.Family"},
-    std_alias{"Endian", "std.target.Endian"},
-    std_alias{"OptimizeMode", "std.target.OptimizeMode"},
-    std_alias{"Cpu", "std.cpu.Cpu"},
-    std_alias{"CpuFeature", "std.cpu.CpuFeature"},
-    std_alias{"CpuFeatureSet", "std.cpu.CpuFeatureSet"},
-    std_alias{"cpu", "std.cpu.target", ".model.len"},
-    std_alias{"MemoryOrder", "std.atomic.MemoryOrder"},
-    std_alias{"AtomicRmwOp", "std.atomic.AtomicRmwOp"},
-    std_alias{"ReduceOp", "std.simd.ReduceOp"},
-    std_alias{"Test", "std.testing.Test"},
-    std_alias{"ExitCode", "std.process.ExitCode"},
+constexpr std::array PROBES{
+    probe{"Option", "(i32)"},
+    probe{"Result", "(i32, bool)"},
+    probe{"Flow", "(i32, bool)"},
+    probe{"cpu", ".model.len"},
 };
+
+[[nodiscard]] auto probe_of(std::string_view name) -> std::string_view {
+    const auto found{std::ranges::find(PROBES, name, &probe::name)};
+    return found == PROBES.end() ? std::string_view{} : found->suffix;
+}
 
 // Functions a program overrides by declaring its own, which nothing calls by name
 constexpr std::array HOOKS{std::string_view{"test_runner"},
@@ -110,21 +71,21 @@ TEST_CASE("Every public builtin declaration has a std home") {
         if (std::ranges::contains(HOOKS, name) || name == family_name) { continue; }
         ++seen;
         INFO(fmt::format("`builtin.{}` has no std alias: add one where users would look for it, "
-                         "and list it in ALIASES",
+                         "and list it in sema::STD_NAMES",
                          name));
-        CHECK(std::ranges::contains(ALIASES, name, &std_alias::name));
+        CHECK(std::ranges::contains(sema::STD_NAMES, name, &sema::std_name::builtin));
     }
-    CHECK(seen == ALIASES.size());
+    CHECK(seen == sema::STD_NAMES.size());
 }
 
 TEST_CASE("Each std alias is its builtin declaration") {
     std::string checks;
-    for (const auto& alias : ALIASES) {
+    for (const auto& alias : sema::STD_NAMES) {
         checks += fmt::format("    if comptime (builtin.{0}{2} != {1}{2}) "
                               "@compileError(\"{1} is not builtin.{0}\");\n",
-                              alias.name,
+                              alias.builtin,
                               alias.std_path,
-                              alias.probe);
+                              probe_of(alias.builtin));
     }
 
     tempfile root{"builtin_aliases.gh"};
@@ -139,6 +100,55 @@ TEST_CASE("Each std alias is its builtin declaration") {
     const auto outcome{helpers::check_program(loader, root.path, {}, {&std_lib, 1})};
     INFO(outcome.detail);
     CHECK(outcome.built);
+}
+
+namespace {
+
+// The messages of a program whose root is `source`, built with std available
+[[nodiscard]] auto messages_with_std(std::string_view source) -> std::vector<std::string> {
+    tempfile root{"std_names.gh"};
+    {
+        std::ofstream out{root.path};
+        out << source;
+    }
+    mod::file_loader                                    loader;
+    const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
+    const auto found{helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1})};
+    std::vector<std::string> messages;
+    for (const auto& d : found.errors) {
+        if (const auto message{d.get_message()}) { messages.emplace_back(*message); }
+    }
+    return messages;
+}
+
+constexpr std::string_view NOT_UNWRAPPABLE{R"(
+    const U = union(enum) { a: i32, b: void };
+    pub const f = fn(u: U): i32 { return u!; };
+    pub const main = fn(): i32 { return f(.{ .a = 0 }); };
+)"};
+
+} // namespace
+
+TEST_CASE("A diagnostic names a builtin declaration by its std path where std is imported") {
+    const auto with_std{messages_with_std(fmt::format("import std;\n{}", NOT_UNWRAPPABLE))};
+    REQUIRE(!with_std.empty());
+    CHECK(with_std.front() ==
+          "the postfix '!' operator expects a type implementing 'std.ops.Unwrappable'; 'U' does "
+          "not implement it; add 'impl std.ops.Unwrappable for U'");
+
+    const auto without{messages_with_std(NOT_UNWRAPPABLE)};
+    REQUIRE(!without.empty());
+    CHECK(without.front() ==
+          "the postfix '!' operator expects a type implementing 'builtin.Unwrappable'; 'U' does "
+          "not implement it; add 'impl builtin.Unwrappable for U'");
+}
+
+TEST_CASE("Every std name in the table is a std path") {
+    for (const auto& name : sema::STD_NAMES) {
+        INFO(name.builtin);
+        CHECK(name.std_path.starts_with("std."));
+        CHECK(sema::std_path_of(name.builtin) == stdx::option<std::string_view>{name.std_path});
+    }
 }
 
 } // namespace ghoti::tests

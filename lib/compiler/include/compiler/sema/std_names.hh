@@ -1,0 +1,86 @@
+#pragma once
+
+#include <array>
+#include <string>
+#include <string_view>
+
+#include <stdx/option.hh>
+
+namespace ghoti::mod {
+
+struct module_t;
+
+} // namespace ghoti::mod
+
+namespace ghoti::sema {
+
+// Where std gives a public `builtin` declaration to users
+struct std_name {
+    std::string_view builtin;
+    std::string_view std_path;
+};
+
+// Every public `builtin` declaration's std path, which a test keeps complete
+inline constexpr std::array STD_NAMES{
+    std_name{"Option", "std.Option"},
+    std_name{"Result", "std.Result"},
+    std_name{"SourceLocation", "std.SourceLocation"},
+    std_name{"Order", "std.cmp.Order"},
+    std_name{"PartialEquatable", "std.cmp.PartialEquatable"},
+    std_name{"Equatable", "std.cmp.Equatable"},
+    std_name{"PartialComparable", "std.cmp.PartialComparable"},
+    std_name{"Comparable", "std.cmp.Comparable"},
+    std_name{"Skip", "std.cmp.Skip"},
+    std_name{"Flow", "std.ops.Flow"},
+    std_name{"Unwrappable", "std.ops.Unwrappable"},
+    std_name{"Rewrappable", "std.ops.Rewrappable"},
+    std_name{"TypeInfo", "std.meta.TypeInfo"},
+    std_name{"IntInfo", "std.meta.IntInfo"},
+    std_name{"FloatInfo", "std.meta.FloatInfo"},
+    std_name{"PointerInfo", "std.meta.PointerInfo"},
+    std_name{"SliceInfo", "std.meta.SliceInfo"},
+    std_name{"ArrayInfo", "std.meta.ArrayInfo"},
+    std_name{"VectorInfo", "std.meta.VectorInfo"},
+    std_name{"StructInfo", "std.meta.StructInfo"},
+    std_name{"StructFieldInfo", "std.meta.StructFieldInfo"},
+    std_name{"UnionInfo", "std.meta.UnionInfo"},
+    std_name{"UnionFieldInfo", "std.meta.UnionFieldInfo"},
+    std_name{"EnumInfo", "std.meta.EnumInfo"},
+    std_name{"EnumFieldInfo", "std.meta.EnumFieldInfo"},
+    std_name{"FnInfo", "std.meta.FnInfo"},
+    std_name{"Signedness", "std.meta.Signedness"},
+    std_name{"CallConv", "std.meta.CallConv"},
+    std_name{"CallModifier", "std.meta.CallModifier"},
+    std_name{"Inline", "std.meta.Inline"},
+    std_name{"BranchHint", "std.meta.BranchHint"},
+    std_name{"Visibility", "std.meta.Visibility"},
+    std_name{"Linkage", "std.meta.Linkage"},
+    std_name{"ExportOptions", "std.meta.ExportOptions"},
+    std_name{"Os", "std.target.Os"},
+    std_name{"Arch", "std.target.Arch"},
+    std_name{"Abi", "std.target.Abi"},
+    std_name{"Family", "std.target.Family"},
+    std_name{"Endian", "std.target.Endian"},
+    std_name{"OptimizeMode", "std.target.OptimizeMode"},
+    std_name{"Cpu", "std.cpu.Cpu"},
+    std_name{"CpuFeature", "std.cpu.CpuFeature"},
+    std_name{"CpuFeatureSet", "std.cpu.CpuFeatureSet"},
+    std_name{"cpu", "std.cpu.target"},
+    std_name{"MemoryOrder", "std.atomic.MemoryOrder"},
+    std_name{"AtomicRmwOp", "std.atomic.AtomicRmwOp"},
+    std_name{"ReduceOp", "std.simd.ReduceOp"},
+    std_name{"Test", "std.testing.Test"},
+    std_name{"ExitCode", "std.process.ExitCode"},
+};
+
+// The std path of the `builtin` declaration `name`, if it has one
+[[nodiscard]] auto std_path_of(std::string_view name) noexcept -> stdx::option<std::string_view>;
+
+// Whether `module` imports the library module `name` at its top level, as `import std;`
+[[nodiscard]] auto imports_library(const mod::module_t& module, std::string_view name) -> bool;
+
+// How a diagnostic in `module` names `builtin.<name>`: its std path when the module imports std
+[[nodiscard]] auto builtin_display_name(const mod::module_t& module, std::string_view name)
+    -> std::string;
+
+} // namespace ghoti::sema
