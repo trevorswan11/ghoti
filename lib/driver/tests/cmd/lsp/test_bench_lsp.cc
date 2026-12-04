@@ -103,6 +103,12 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
 [[nodiscard]] auto measure(const workload& work, const std::filesystem::path& binary)
     -> measurements {
     measurements out;
+    // Printed as taken, so a long run shows where it is
+    const auto   record{[&](std::string_view metric, f64 ms) {
+        fmt::println(std::cout, "{} {}: {:.1f} ms", work.name, metric, ms);
+        std::cout.flush();
+        out.emplace_back(metric, ms);
+    }};
     const auto   uri{path_utils::path_to_uri(work.file)};
     const auto   text{path_utils::read_file(work.file)};
     const auto   at{
@@ -112,33 +118,31 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     const auto  started{clock::now()};
     lsp_session session{{.debounce_ms = "150", .workspace = work.root, .binary = binary}};
     session.open(uri, text);
-    out.emplace_back("cold start to diagnostics", elapsed_ms(started));
+    record("cold start to diagnostics", elapsed_ms(started));
 
     // Each edit appends a comment, so nothing semantic changes and the target stays put
     usize      edits{0};
     const auto edited{[&] { return fmt::format("{}// edit {}\n", text, ++edits); }};
-    out.emplace_back("edit to hover answer", timed([&](usize) {
-                         session.send_change(uri, edited());
-                         DISCARD(session.request("textDocument/hover", at()));
-                         session.await_diagnostics(uri);
-                     }));
-    out.emplace_back("edit to diagnostics", timed([&](usize) { session.change(uri, edited()); }));
+    record("edit to hover answer", timed([&](usize) {
+               session.send_change(uri, edited());
+               DISCARD(session.request("textDocument/hover", at()));
+               session.await_diagnostics(uri);
+           }));
+    record("edit to diagnostics", timed([&](usize) { session.change(uri, edited()); }));
 
-    out.emplace_back("hover",
-                     timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
-    out.emplace_back("references", timed([&](usize) {
-                         auto params = at();
-                         params.set("context", {{"includeDeclaration", true}});
-                         DISCARD(session.request("textDocument/references", std::move(params)));
-                     }));
-    out.emplace_back("documentSymbol", timed([&](usize) {
-                         DISCARD(session.request("textDocument/documentSymbol",
-                                                 {{"textDocument", {{"uri", uri}}}}));
-                     }));
-    out.emplace_back("workspace/symbol", timed([&](usize) {
-                         DISCARD(session.request("workspace/symbol", {{"query", ""}}));
-                     }));
-    out.emplace_back(
+    record("hover", timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
+    record("references", timed([&](usize) {
+               auto params = at();
+               params.set("context", {{"includeDeclaration", true}});
+               DISCARD(session.request("textDocument/references", std::move(params)));
+           }));
+    record("documentSymbol", timed([&](usize) {
+               DISCARD(session.request("textDocument/documentSymbol",
+                                       {{"textDocument", {{"uri", uri}}}}));
+           }));
+    record("workspace/symbol",
+           timed([&](usize) { DISCARD(session.request("workspace/symbol", {{"query", ""}})); }));
+    record(
         "formatting", timed([&](usize) {
             DISCARD(session.request("textDocument/formatting",
                                     {{"textDocument", {{"uri", uri}}},

@@ -76,6 +76,7 @@ auto lsp_session::document_uri(std::string_view name) -> std::string {
 
 auto lsp_session::open(std::string_view uri, std::string_view marked_text) -> void {
     versions_.insert_or_assign(std::string{uri}, 1);
+    expect_diagnostics(uri);
     notify(
         "textDocument/didOpen",
         {{"textDocument",
@@ -90,6 +91,7 @@ auto lsp_session::change(std::string_view uri, std::string_view marked_text) -> 
 
 auto lsp_session::send_change(std::string_view uri, std::string_view marked_text) -> void {
     const auto version{++versions_[std::string{uri}]};
+    expect_diagnostics(uri);
     notify("textDocument/didChange",
            {{"textDocument", {{"uri", uri}, {"version", version}}},
             {"contentChanges", lsp::json::array({{{"text", unmark(marked_text)}}})}});
@@ -150,22 +152,26 @@ auto lsp_session::await_response(i64 id) -> lsp::json {
 }
 
 auto lsp_session::await_diagnostics(std::string_view uri) -> void {
-    while (true) {
+    // A response read since the text changed may have been preceded by them already
+    const auto key{document_key(uri)};
+    while (published_[key] <= awaited_[key]) {
         auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
         REQUIRE(message);
         keep(*message);
-        if (message->member("method") == "textDocument/publishDiagnostics" &&
-            document_key(message->at("params").at("uri").get<std::string>()) == document_key(uri)) {
-            return;
-        }
     }
+}
+
+auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
+    const auto key{document_key(uri)};
+    awaited_.insert_or_assign(key, published_[key]);
 }
 
 auto lsp_session::keep(const lsp::json& notification) -> void {
     if (notification.member("method") != "textDocument/publishDiagnostics") { return; }
     const auto params{notification.at("params")};
-    diagnostics_.insert_or_assign(document_key(params.at("uri").get<std::string>()),
-                                  lsp::json{params.at("diagnostics")});
+    const auto key{document_key(params.at("uri").get<std::string>())};
+    ++published_[key];
+    diagnostics_.insert_or_assign(key, lsp::json{params.at("diagnostics")});
 }
 
 auto lsp_session::unmark(std::string_view marked_text) -> std::string {

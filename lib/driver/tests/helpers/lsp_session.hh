@@ -50,7 +50,7 @@ class lsp_session {
     auto change(std::string_view uri, std::string_view marked_text) -> void;
     // Replaces the whole text of `uri` without waiting for anything
     auto send_change(std::string_view uri, std::string_view marked_text) -> void;
-    // Reads messages until `uri`'s diagnostics are published
+    // Reads messages until `uri`'s diagnostics have been published since its last open or change
     auto await_diagnostics(std::string_view uri) -> void;
 
     // The position of `$marker` in the last text holding it, as an LSP `Position`
@@ -77,6 +77,8 @@ class lsp_session {
     // Reads messages until the response to `id`, keeping the notifications before it
     [[nodiscard]] auto await_response(i64 id) -> lsp::json;
     auto keep(const lsp::json& notification) -> void;
+    // Marks the diagnostics published for `uri` so far as old, for `await_diagnostics`
+    auto expect_diagnostics(std::string_view uri) -> void;
     // `marked_text` with its markers removed, recording each one's position
     [[nodiscard]] auto unmark(std::string_view marked_text) -> std::string;
 
@@ -86,6 +88,10 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, i64>       versions_;
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
+    // How many times each document's diagnostics were published, and the count when its text
+    // last changed
+    ankerl::unordered_dense::map<std::string, usize>     published_;
+    ankerl::unordered_dense::map<std::string, usize>     awaited_;
     bool                                                 shut_down_{false};
 };
 
