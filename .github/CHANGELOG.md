@@ -1124,6 +1124,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the LSP analyzed `.gh` files in hidden directories, whose second copy of std reported false errors (#501)
 - The project builds with Zig 0.17.1 (#760)
 - Fixed: editing `builtin.gh` didn't rebuild the compiler, since `INCBIN`'s embedded file isn't in clang's dependency file; `context.cc` now builds with a digest of it, so only that object recompiles (#771)
+- LSP hover shows more of a declaration (#778)
+    - A `builtin` declaration shows its std path, as `std.cmp.Comparable: type`, with "Defined in `builtin` as `builtin.Comparable`" under it, in a module that imports std
+    - A generic function shows its written header and its `where` clause, which it had no hover for before a call instantiated it
+    - A type declared with `@[derive(...)]` shows the list above its type
 
 ## Language
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`

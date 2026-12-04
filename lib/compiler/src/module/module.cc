@@ -76,6 +76,14 @@ auto sort_diagnostics(std::vector<printable_diagnostic>& diagnostics) -> void {
 }
 
 auto module_t::source_of(ast::node_id id) const -> std::string_view {
+    return source_between(ast.location_of(id), ast.end_location_of(id));
+}
+
+auto module_t::source_of(ast::explicit_type_id id) const -> std::string_view {
+    return source_between(ast.location_of(id), ast.end_location_of(id));
+}
+
+auto module_t::source_between(source_location from, source_location to) const -> std::string_view {
     const std::string_view text{source};
     const auto             offset_of{[&](const source_location& loc) -> usize {
         usize offset{0};
@@ -87,8 +95,8 @@ auto module_t::source_of(ast::node_id id) const -> std::string_view {
         return std::min(offset + loc.column, text.size());
     }};
     // `end_location_of` ends just past the node's last token
-    const auto start{offset_of(ast.location_of(id))};
-    const auto end{offset_of(ast.end_location_of(id))};
+    const auto start{offset_of(from)};
+    const auto end{offset_of(to)};
     return start < end ? stdx::string::substr(text, start, end - start) : std::string_view{};
 }
 

@@ -15,7 +15,6 @@
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
-#include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
@@ -23,14 +22,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "compiler/ast/attributes.hh"
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/id.hh"
-#include "compiler/ast/primitive.hh"
-#include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
-#include "compiler/sema/declaration.hh"
-#include "compiler/sema/type.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/code_actions.hh"
 #include "driver/cmd/lsp/completion.hh"
@@ -39,6 +31,7 @@
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/event_queue.hh"
 #include "driver/cmd/lsp/formatting.hh"
+#include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rpc.hh"
@@ -107,132 +100,6 @@ auto negotiate_position_encoding(const nlohmann::json& params) -> lsp::position_
 
 auto write_null_id(const nlohmann::json& message) -> void {
     lsp::write_message(std::cout, make_response(message.at("id"), nullptr));
-}
-
-// The `///` doc for whatever `id` resolves to (following go-to-definition across modules),
-// falling back to an imported module's `//!` doc when `id` is an import alias.
-auto doc_comment_for(const mod::module_manager& manager,
-                     const mod::module_t&       entry,
-                     ast::node_id               id,
-                     stdx::option<sema::type&>  type) -> stdx::option<std::string> {
-    const auto lookup{[&](const mod::module_t& mod, source_span span) -> stdx::option<std::string> {
-        if (const auto doc{mod.ast.doc_for(span)}) { return std::string{*doc}; }
-        return stdx::none;
-    }};
-
-    if (const auto def{entry.get_identifier_definition(id)}) {
-        for (const auto& [path, mod] : manager) {
-            if (path == def->path) { return lookup(*mod, def->span); }
-        }
-        // The compiler-provided `builtin` module lives outside the module table
-        if (manager.has_builtin_module() && manager.builtin_module().path == def->path) {
-            return lookup(manager.builtin_module(), def->span);
-        }
-        return lookup(entry, def->span);
-    }
-
-    if (auto own{lookup(entry, {entry.ast.location_of(id), entry.ast.end_location_of(id)})}) {
-        return own;
-    }
-    if (type) {
-        if (const auto mod_type{type->get_data().as_opt<sema::types::module_t>()}) {
-            if (const auto md{mod_type->imported.ast.module_doc()}; !md.empty()) {
-                return std::string{md};
-            }
-        }
-    }
-    return stdx::none;
-}
-
-// An attribute's signature and summary when `target` is on its name inside an `@[...]` list
-auto attribute_hover(const mod::module_t& entry, source_location target)
-    -> stdx::option<nlohmann::json> {
-    const auto context{lsp::attribute_context_at(std::string_view{entry.source}, target)};
-    if (!context || context->in_args_of || context->after_dot) { return stdx::none; }
-    const auto spec{ast::attribute_spec_of(context->word)};
-    if (!spec) { return stdx::none; }
-
-    nlohmann::json hover;
-    hover["contents"]["kind"] = "markdown";
-    hover["contents"]["value"] =
-        fmt::format("```ghoti\n@[{}]\n```\n\n---\n\n{}", spec->signature, spec->doc);
-    return hover;
-}
-
-// `**Deprecated**: <message>` when `id` refers to a `@[deprecated]` declaration
-auto deprecation_note_for(const mod::module_t& entry, ast::node_id id)
-    -> stdx::option<std::string> {
-    const auto declaration{entry.get_identifier_declaration(id)};
-    if (!declaration || !declaration->owner || !declaration->decl) { return stdx::none; }
-    const auto& owner{*declaration->owner};
-    const auto  decl{owner.ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
-    if (!decl || !decl->attributes) { return stdx::none; }
-    const auto deprecation{decl->attributes->find(ast::attribute_kind::DEPRECATED)};
-    if (!deprecation) { return stdx::none; }
-    if (deprecation->args.empty()) { return std::string{"**Deprecated**"}; }
-    const auto message{owner.ast.get_as_opt<ast::string_expr>(deprecation->args.front())};
-    return fmt::format("**Deprecated**: {}", message ? message->value : std::string_view{});
-}
-
-// The declared parameters of the callable `id` refers to (or declares)
-auto callable_params_for(const mod::module_t& entry, ast::node_id id)
-    -> stdx::option<std::vector<sema::callable_param>> {
-    const auto declaration{entry.get_identifier_declaration(id)};
-    if (!declaration) { return stdx::none; }
-    return sema::callable_params(*declaration);
-}
-
-// `fn(a: i32, b: i32 = a * 2): i32`, naming each parameter (and its default) when the declaration
-// wrote the names down
-auto render_hover_type(const sema::type&                                      type,
-                       const stdx::option<std::vector<sema::callable_param>>& names,
-                       const sema::type_name_map& type_names) -> std::string {
-    gsl::not_null<const sema::type*> target{&type};
-    std::string_view                 prefix;
-    if (const auto p{type.get_data().as_opt<sema::types::pointer>()}) {
-        prefix = "^";
-        target = &p->underlying;
-    }
-    if (const auto cl{target->get_data().as_opt<sema::types::closure_t>()}) {
-        target = &cl->signature;
-    }
-    const auto fn{target->get_data().as_opt<sema::types::function>()};
-    if (!fn || !names || names->size() != fn->params.size()) { return type.to_string(type_names); }
-
-    std::vector<std::string> params;
-    for (usize i{0}; i < fn->params.size(); ++i) {
-        const auto& param{(*names)[i]};
-        params.emplace_back(fmt::format("{}: {}{}{}",
-                                        param.name,
-                                        fn->params[i]->to_string(type_names),
-                                        param.default_value.empty() ? "" : " = ",
-                                        param.default_value));
-    }
-    if (fn->is_variadic) { params.emplace_back("..."); }
-    return fmt::format(
-        "{}fn({}): {}", prefix, fmt::join(params, ", "), fn->return_type.to_string(type_names));
-}
-
-// A closure's captures as a capture clause would list them, `|n, mut k, &log, &mut calls|`
-auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
-    const auto closure{type.get_data().as_opt<sema::types::closure_t>()};
-    if (!closure || closure->captures.empty()) { return stdx::none; }
-    std::vector<std::string> entries;
-    for (const auto& capture : closure->captures) {
-        // A pack's elements are one capture
-        const auto name{capture.name.substr(0, capture.name.find('#'))};
-        const auto prefix{[&] {
-            switch (capture.mode) {
-            case sema::types::capture_mode::OWNED:   return "mut ";
-            case sema::types::capture_mode::REF:     return "&";
-            case sema::types::capture_mode::MUT_REF: return "&mut ";
-            default:                                 return "";
-            }
-        }()};
-        auto       entry{fmt::format("{}{}", prefix, name)};
-        if (!std::ranges::contains(entries, entry)) { entries.emplace_back(std::move(entry)); }
-    }
-    return fmt::format("|{}|", fmt::join(entries, ", "));
 }
 
 // The id of a request, absent for a notification
@@ -581,40 +448,9 @@ auto lsp_server::handle_hover(const nlohmann::json& message, lsp::analysis_snaps
     if (!module) { return write_null_id(message); }
     const auto target{lsp::source_position(module->source, params.at("position"))};
 
-    const auto& entry_module{*module};
-    if (auto attribute{attribute_hover(entry_module, target)}) {
-        return lsp::write_message(std::cout,
-                                  make_response(message.at("id"), std::move(*attribute)));
-    }
-    const auto id{lsp::identifier_at(entry_module, target)};
-    if (!id) { return write_null_id(message); }
-
-    const auto type{entry_module.get_sema_type_opt(*id)};
-    if (!type) { return write_null_id(message); }
-
-    auto doc{doc_comment_for(snap.manager(), entry_module, *id, type)};
-    if (const auto note{deprecation_note_for(entry_module, *id)}) {
-        doc = doc ? fmt::format("{}\n\n{}", *note, *doc) : *note;
-    }
-    auto rendered{render_hover_type(
-        *type, callable_params_for(entry_module, *id), snap.ctx().user_type_names)};
-
-    std::string signature{rendered};
-    if (const auto ident{entry_module.ast.get_as_opt<ast::identifier_expr>(*id)};
-        ident && !ident->name.empty()) {
-        signature = fmt::format("{}: {}", ident->name, signature);
-    }
-    if (const auto clause{capture_clause_of(*type)}) {
-        signature = fmt::format("{} {}", signature, *clause);
-        if (!doc) { rendered = fmt::format("{} {}", rendered, *clause); }
-    }
-
-    nlohmann::json hover;
-    hover["contents"]["kind"] = doc ? "markdown" : "plaintext";
-    hover["contents"]["value"] =
-        doc ? fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc) : rendered;
-
-    lsp::write_message(std::cout, make_response(message.at("id"), std::move(hover)));
+    const auto hover{lsp::hover_at(snap.manager(), snap.ctx().user_type_names, *module, target)};
+    if (!hover) { return write_null_id(message); }
+    lsp::write_message(std::cout, make_response(message.at("id"), *hover));
 }
 
 auto lsp_server::handle_definition(const nlohmann::json& message, lsp::analysis_snapshot& snap)
