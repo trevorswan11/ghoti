@@ -59,6 +59,29 @@ templ SyntaxInterfacesPage() {
 const Marker = interface {};   // zero-member marker interface` }
 		</code>
 	</pre>
+	<h2>Requirements</h2>
+	<ul>
+		<li>An interface can require others: <code>{ "const Greeter = interface : Named + Debug { ... };" }</code>. Implementing <code>Greeter</code> means implementing <code>Named</code> and <code>Debug</code> too, each in its own impl</li>
+		<li>An impl of <code>Greeter</code> { "for" } a type that lacks one of them is an error, with a note at the requirement</li>
+		<li>Default methods may call the required interfaces' methods, and so may an <code>impl Greeter</code> parameter's body</li>
+		<li><code>{ "@implements(T, Greeter)" }</code>, <code>impl Greeter</code> and <code>where T: Greeter</code> hold only when the requirements are implemented as well</li>
+		<li>A requirement must be an interface, and an interface can't reach itself through its requirements</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Named = interface { pub const name = fn(&self): []u8; };
+
+const Greeter = interface : Named {
+    pub const greeting_len = fn(&self): usize {   // calls Named's name
+        return "hello, ".len + self.name().len;
+    };
+};
+
+const Dog = struct {};
+impl Named for Dog { pub const name = fn(&self): []u8 { return "rex"; }; }
+impl Greeter for Dog {}` }
+		</code>
+	</pre>
 	<h2>impl blocks</h2>
 	<ul>
 		<li><code>impl</code> is a statement keyword. Like <code>test { "{ ... }" }</code> it takes no trailing <code>;</code></li>
@@ -112,6 +135,43 @@ impl(T: type) Box(T) {               // one method per Box(...) instantiation
 }` }
 		</code>
 	</pre>
+	<h2>where clauses</h2>
+	<ul>
+		<li>
+			A <code>where</code> clause bounds a generic function or impl: <code>{ "where T: std.cmp.Comparable, (n > 0)" }</code>. It sits after the return type, or after the impl's target
+			<ul>
+				<li><code>Type: A + B</code> requires the type to implement each interface; <code>Type</code> can be any type expression, <code>{ "@TypeOf(x)" }</code> of an <code>auto</code> parameter or <code>[]T</code> included</li>
+				<li><code>(condition)</code> requires a compile-time <code>bool</code></li>
+			</ul>
+		</li>
+		<li>On a function, the clause is checked at each call, before the body: an unmet bound is an error at the call site, with a note at the bound and, when the type is close, what it does implement, as <code>'f32' implements 'PartialComparable', but not 'Equatable'</code></li>
+		<li>On an impl, a clause that doesn't hold leaves the impl off that instance, so <code>{ "@implements" }</code> says no. <code>Option(T)</code> is <code>Comparable</code> only where <code>T</code> is</li>
+		<li>A clause on a function type, an <code>extern</code> function or a required interface method is an error</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const largest = fn(comptime T: type, items: []T): T where T: std.cmp.Comparable, (@sizeOf(T) > 0) {
+    let mut best = items[0];
+    for (items) |x| {
+        if (x > best) best = x;
+    }
+    return best;
+};
+
+const Box = fn(comptime T: type): type {
+    return struct { value: T };
+};
+
+// Each Box(T) compares as its value does, if it does
+impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquatable {}` }
+		</code>
+	</pre>
+	<h2>Deriving</h2>
+	<ul>
+		<li><code>{ "@[derive(I, ...)]" }</code> on a struct, union or enum declaration, or on a type constructor, implements each interface through its default methods, as if written <code>{ "impl I for T {}" }</code>; the interfaces they require come along</li>
+		<li>Every member of a derived interface must have a default</li>
+		<li>The comparison interfaces are the main use; see <a href="/doc/syntax/comparisons">Comparisons</a></li>
+	</ul>
 	<h2>Coherence</h2>
 	<ul>
 		<li>
