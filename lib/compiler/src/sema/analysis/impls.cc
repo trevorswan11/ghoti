@@ -207,14 +207,9 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         const auto& d{m.decl_at(member)};
         if (d.kind != decl_kind::VALUE || !d.node) { continue; }
         const auto value{analyze_impl_decl(**applied, member, *d.node)};
-        const auto fn{value ? value->as_opt<function_ref>() : stdx::none};
-        if (!fn || fn->fn->analyzed) { continue; }
-        fn->fn->queued   = true;
-        fn->fn->analyzed = true;
-        gir::module_t scratch{*u.source, arena_, constants()};
-        auto&         gir_fn{scratch.add_function(fn->fn->symbol, *fn->fn->type)};
-        analyzer      body{*this, u, *fn->fn, gir_fn};
-        DISCARD(body.analyze_function());
+        if (const auto fn{value ? value->as_opt<function_ref>() : stdx::none}) {
+            analyze_scratch(*fn->fn);
+        }
     }
     return {};
 }

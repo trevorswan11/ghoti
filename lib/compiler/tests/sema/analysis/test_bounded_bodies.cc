@@ -239,4 +239,26 @@ TEST_CASE("an impl a program uses is checked as well") {
     CHECK(run.codes() == std::vector{sema::error::BODY_EXCEEDS_BOUNDS});
 }
 
+TEST_CASE("a bounded type constructor's struct methods are checked (#813)") {
+    const auto messages{checked_messages(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Stack = fn(comptime T: type): type where T: Shape {
+            return struct {
+                items: [4]T,
+                len: usize,
+                pub const total = fn(&self): i32 {
+                    let mut sum: i32 = 0;
+                    for (self.items[0..self.len]) |it| {
+                        sum += it.area() + it.weight();
+                    }
+                    return sum;
+                };
+                pub const top = fn(&self): T { return self.items[self.len - 1]; };
+            };
+        };
+    )")};
+    REQUIRE(messages.size() == 1);
+    CHECK(messages.front() == "'Stack' calls `weight` on 'T', which its bounds don't provide");
+}
+
 } // namespace ghoti::tests
