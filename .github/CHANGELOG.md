@@ -1236,6 +1236,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A generic's body is checked against its `where` bounds: calling a method, reading a field or using an operator on a bounded type that its bounds don't provide is `BODY_EXCEEDS_BOUNDS`, reported in the body with a note at the bound, even when nothing calls the generic (#804)
     - Only a type a `where` item names is restricted; an unbounded `comptime T: type` stays duck-typed
     - The bounds' requirements count, so `where T: Comparable` allows `eq`, and `==` and `<` need `PartialEquatable` and `PartialComparable`
+    - What the check can't know isn't judged: an unbounded type parameter beside a bounded one, a compile-time value parameter, and code inside a `comptime` branch that reflects on a bounded type, as `if comptime (@typeInfo(T) == .int)` (#809)
 - `@[derive(I, ...)]` on a struct, union or enum declaration implements each interface through its default methods, as `@[derive(std.cmp.Comparable)] const Point = struct { ... };` (#776)
     - On a type constructor's declaration it applies to every instance whose fields allow it, so `Pair(i32, f32)` from `@[derive(std.cmp.Equatable)]` is `PartialEquatable` but not `Equatable`
     - The interfaces a derived one requires come along, unless the type implements them by hand

@@ -119,6 +119,8 @@ struct stand_in_info {
     std::vector<gsl::not_null<sema::type*>> written{};
     // The first `where` item bounding it, which notes point at
     stdx::option<source> bound_at{};
+    // An unbounded type parameter, whose uses the check can't judge
+    bool dependent{false};
 };
 
 // One item of a `where` clause as AstGen lowers it
