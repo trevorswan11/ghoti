@@ -322,4 +322,29 @@ TEST_CASE(
     }
 }
 
+TEST_CASE("a variable initialized from a member constant written `.name` is not indexed as it") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_member_constant_index.gh"};
+    CHECK(loader.add(path,
+                     "const S = struct { x: i32, pub const empty: S = .{ .x = 0 }; };\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let s: S = .empty;\n"
+                     "    let t = s;\n"
+                     "    return t.x;\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    const auto declaration{UNWRAP(lsp::definition_location_at(*module, {2, 8}))};
+    CHECK(declaration.span.start.line == 2);
+    CHECK(declaration.span.start.column == 8);
+    CHECK(UNWRAP(lsp::definition_location_at(*module, {3, 12})) == declaration);
+
+    // `.empty` itself goes to the constant
+    const auto constant{UNWRAP(lsp::definition_location_at(*module, {2, 16}))};
+    CHECK(constant.span.start.line == 0);
+    CHECK(constant.span.start.column == 37);
+}
+
 } // namespace ghoti::tests

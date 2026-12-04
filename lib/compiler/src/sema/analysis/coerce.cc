@@ -149,6 +149,9 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         const auto name{literal_name(*literal)};
         const auto kind{target.get_kind()};
         if (kind == sema::type_kind::ENUM_LITERAL) { return op; }
+        // Members are looked up where `.name` is written, since `src` may be the declaration it's
+        // stored into, which the index would then record as the member
+        const auto& name_src{src_of(literal->inst)};
 
         // `.name` as a function is the member of the type it returns
         const auto pointee{sema::pointee_of(target)};
@@ -160,7 +163,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
                          returned->get_kind() == sema::type_kind::UNION ||
                          returned->get_kind() == sema::type_kind::ENUM)) {
             TRY(comp_.require_fields(u_, src, *returned));
-            const auto member{TRY(member_of(*returned, name, src))};
+            const auto member{TRY(member_of(*returned, name, name_src))};
             return operand{TRY(coerce_to(member, target, src, {.what = use_site::kind::STORE}))};
         }
 
@@ -173,7 +176,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return ut && std::ranges::contains(ut->field_names, name);
         }};
         if ((kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION) && !union_field()) {
-            auto member{TRY(member_of(target, name, src))};
+            auto member{TRY(member_of(target, name, name_src))};
 
             // Compile time reads a constant's value rather than its global
             if (const auto g{member.as_opt<global_const>()}; g && is_comptime()) {
