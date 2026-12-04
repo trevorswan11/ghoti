@@ -16,6 +16,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
+#include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -83,6 +84,7 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
     const auto& m{*u.uir};
     const auto  shape{shape_of(m, (*entry)->inst)};
     if (!shape.params.empty()) {
+        note_bounded_impl(**entry);
         // An inherent impl of an imported module's ctor belongs to that module
         const auto call{yielded_inst(m, shape.target)};
         if (shape.interface.empty() && call && m.tag_of(*call) == tag::field_call) {
@@ -123,6 +125,98 @@ auto compilation::analyze_impl_roots(const unit& u, decl_id decl) -> void {
         if (written) { continue; }
         DISCARD(default_method(impl, method.name));
     }
+}
+
+auto compilation::check_bounded_impl(const impl_entry& entry) -> void {
+    const auto& m{*entry.owner->uir};
+    const auto  shape{shape_of(m, entry.inst)};
+    if (shape.params.empty() || impl_where(m, entry.inst).empty()) { return; }
+    run_bounded_check([&] { DISCARD(bounded_impl_methods(entry)); });
+}
+
+auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> {
+    const auto& u{*entry.owner};
+    const auto& m{*u.uir};
+    const auto  shape{shape_of(m, entry.inst)};
+    const auto& src{m.src_of(entry.inst)};
+
+    // Each type parameter gets a stand-in, each value parameter an unknown value
+    analyzer                                a{*this, u};
+    std::vector<gsl::not_null<sema::type*>> stand_ins;
+    for (const auto param : params_of(m, shape.params)) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        const auto    name{p.str_field()};
+        const auto    type_body{p.body_field()};
+        const auto    written{written_type(m, type_body)};
+        if (written == well_known::type_type) {
+            auto& stand_in{make_stand_in(u, name, "impl")};
+            a.bind(param, operand{stand_in.get_ip_index()});
+            stand_ins.emplace_back(&stand_in);
+            continue;
+        }
+        if (type_body.empty() || written == well_known::auto_type) { return {}; }
+        auto& declared{*TRY(a.signature_type(type_body, m.src_of(param)))};
+        a.bind(param, operand{constants().intern(ip::undefined_value{}, declared)});
+    }
+    if (stand_ins.empty()) { return {}; }
+
+    // The bounds the impl's clause gives them, and facts about types built from them
+    for (const auto& item : impl_where(m, entry.inst)) {
+        if (item.subject.empty()) { continue; }
+        const auto& at{m.src_of(item.bound.back())};
+        auto&       subject{*TRY(a.eval_type(item.subject, at))};
+        auto&       iface{*TRY(a.eval_type(item.bound, at))};
+        if (iface.get_kind() != sema::type_kind::INTERFACE) { return {}; }
+        if (const auto info{stand_in_of(subject)}) {
+            bound_stand_in(*info, iface);
+            info->written.emplace_back(&iface);
+            if (!info->bound_at) { info->bound_at.emplace(at); }
+            continue;
+        }
+        if (stand_in_within(subject)) { add_stand_in_fact(subject, iface); }
+    }
+    bool any_bounded{false};
+    for (const auto stand_in : stand_ins) {
+        auto& info{*stand_in_of(*stand_in)};
+        info.dependent = info.bounds.empty();
+        any_bounded    = any_bounded || !info.dependent;
+    }
+    if (!any_bounded) { return {}; }
+
+    // The impl applies to its target built over the stand-ins, as it would to any instance
+    auto&      target{*TRY(a.eval_type(shape.target, src))};
+    const auto iface{TRY(impl_interface(entry))};
+    const auto generic{lasting_name(iface
+                                        ? fmt::format("impl {} for {}",
+                                                      ctx_.type_display_name(*iface),
+                                                      ctx_.type_display_name(target))
+                                        : fmt::format("impl {}", ctx_.type_display_name(target)))};
+    for (const auto stand_in : stand_ins) { stand_in_of(*stand_in)->generic = generic; }
+    const auto applied{[&] -> result<stdx::option<impl_instance&>> {
+        for (const auto impl : TRY(impls_of(target))) {
+            if (impl->entry.get() == &entry) { return stdx::option<impl_instance&>{*impl}; }
+        }
+        return stdx::option<impl_instance&>{};
+    }()};
+    if (!applied || !*applied) { return {}; }
+
+    // Each method the impl writes is analyzed into a function nothing keeps
+    const auto ns{m.namespace_of(entry.inst)};
+    if (!ns) { return {}; }
+    for (const auto member : ns->decls) {
+        const auto& d{m.decl_at(member)};
+        if (d.kind != decl_kind::VALUE || !d.node) { continue; }
+        const auto value{analyze_impl_decl(**applied, member, *d.node)};
+        const auto fn{value ? value->as_opt<function_ref>() : stdx::none};
+        if (!fn || fn->fn->analyzed) { continue; }
+        fn->fn->queued   = true;
+        fn->fn->analyzed = true;
+        gir::module_t scratch{*u.source, arena_, constants()};
+        auto&         gir_fn{scratch.add_function(fn->fn->symbol, *fn->fn->type)};
+        analyzer      body{*this, u, *fn->fn, gir_fn};
+        DISCARD(body.analyze_function());
+    }
+    return {};
 }
 
 auto compilation::plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>> {
@@ -386,6 +480,7 @@ auto compilation::apply_impl(const impl_entry&                           entry,
 
     // Nor is an instance whose fields can't take a derived impl's defaults
     if (is_derived(entry) && !TRY(derived_fields_hold(applied))) { return {}; }
+    if (!applied.params.empty() && !checking_bounds()) { note_bounded_impl(entry); }
     impl_instances_.insert_or_assign(key, applied);
     found.emplace_back(&applied);
     return {};

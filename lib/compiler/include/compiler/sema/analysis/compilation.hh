@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -304,6 +305,14 @@ class compilation {
     auto check_bounded_body(generic_fn& g) -> void;
     // Queues a generic for its bounded-body check, once
     auto note_bounded_generic(generic_fn& g) -> void;
+    // Queues a parameterized impl for its bounded-body check, once
+    auto note_bounded_impl(const impl_entry& entry) -> void;
+    // Checks each method a parameterized impl writes against the impl's `where` bounds
+    auto check_bounded_impl(const impl_entry& entry) -> void;
+    // The stand-in check of a parameterized impl's written methods
+    [[nodiscard]] auto bounded_impl_methods(const impl_entry& entry) -> result<void>;
+    // Runs `check` speculatively, keeping only the uses of stand-ins their bounds don't allow
+    auto run_bounded_check(const std::function<void()>& check) -> void;
     // Runs every queued bounded-body check, once nothing else is being analyzed
     auto check_bounded_generics() -> void;
     // Whether a bounded-body check is running
@@ -773,6 +782,8 @@ class compilation {
     // Generics waiting for their bounded-body check, and every one ever queued
     std::vector<gsl::not_null<generic_fn*>>                        bounded_pending_;
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
+    std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
+    ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash>          derived_matches_;
     usize                                                          reports_{0};
