@@ -24,6 +24,7 @@
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/position_index.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -156,18 +157,6 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
     return fmt::format("|{}|", fmt::join(entries, ", "));
 }
 
-// `text` with each run of whitespace made one space, so written code fits one hover line
-auto collapse_whitespace(std::string_view text) -> std::string {
-    std::string out;
-    bool        spaced{false};
-    for (const char c : text) {
-        const bool space{c == ' ' || c == '\t' || c == '\r' || c == '\n'};
-        if (space && spaced) { continue; }
-        out += space ? ' ' : c;
-        spaced = space;
-    }
-    return out;
-}
 
 // The declaration statement `id` resolves to, with the module that owns it
 struct resolved_decl {

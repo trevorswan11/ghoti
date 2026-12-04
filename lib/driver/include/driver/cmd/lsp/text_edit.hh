@@ -22,6 +22,9 @@ auto               set_position_encoding(position_encoding encoding) noexcept ->
 // Byte offset of `pos` within `text`; a line/column past the end clamps to `text.size()`
 [[nodiscard]] auto offset_of(std::string_view text, source_location pos) -> usize;
 
+// `text` with each run of whitespace made one space, so written code fits on one line
+[[nodiscard]] auto collapse_whitespace(std::string_view text) -> std::string;
+
 // A byte location in `text` as an LSP `Position`, and back
 [[nodiscard]] auto client_position(std::string_view text, source_location loc) -> nlohmann::json;
 [[nodiscard]] auto source_position(std::string_view text, const nlohmann::json& position)

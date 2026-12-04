@@ -23,6 +23,8 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/resolve.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"
 
@@ -36,21 +38,6 @@ constexpr usize MAX_ALIAS_DEPTH{16};
 // What finishes a half-typed `x.` so the function around it parses
 constexpr std::string_view PLACEHOLDER{"__ghoti_completion"};
 constexpr std::string_view PLACEHOLDER_STMT{"__ghoti_completion;"};
-
-[[nodiscard]] auto is_word_char(char c) -> bool {
-    return std::isalnum(static_cast<u8>(c)) != 0 || c == '_';
-}
-
-// Byte offset of a zero-based line and column, clamped to the end of the text
-[[nodiscard]] auto offset_of(std::string_view source, source_location target) -> usize {
-    usize offset{0};
-    for (usize line{0}; line < target.line && offset < source.size(); ++line) {
-        const auto newline{source.find('\n', offset)};
-        if (newline == std::string_view::npos) { return source.size(); }
-        offset = newline + 1;
-    }
-    return std::min(offset + target.column, source.size());
-}
 
 // The identifier before the `.` the cursor follows, skipping the word being typed after it
 [[nodiscard]] auto receiver_at(std::string_view source, source_location target)
@@ -84,97 +71,21 @@ constexpr std::string_view PLACEHOLDER_STMT{"__ghoti_completion;"};
     return stdx::none;
 }
 
-// `a.b.c` as its names, none for any other expression
-[[nodiscard]] auto path_of(const ast::AST& tree, ast::node_id expr)
-    -> stdx::option<std::vector<std::string_view>> {
-    if (const auto ident{tree.get_as_opt<ast::identifier_expr>(expr)}) {
-        return std::vector{ident->name};
-    }
-    const auto dot{tree.get_as_opt<ast::dot_expr>(expr)};
-    if (!dot) { return stdx::none; }
-    auto       path{path_of(tree, dot->object)};
-    const auto member{tree.get_as_opt<ast::identifier_expr>(dot->member)};
-    if (!path || !member) { return stdx::none; }
-    path->emplace_back(member->name);
-    return path;
-}
-
-// A written type's names when it's a plain path like `T` or `std.cmp.Comparable`
-[[nodiscard]] auto type_path_of(const ast::AST& tree, ast::explicit_type_id type)
-    -> stdx::option<std::vector<std::string_view>> {
-    if (const auto ident{tree.get_as_opt<ast::identifier_expr>(type)}) {
-        return std::vector{ident->name};
-    }
-    if (const auto dot{tree.get_as_opt<ast::dot_expr>(type)}) {
-        auto       path{path_of(tree, dot->object)};
-        const auto member{tree.get_as_opt<ast::identifier_expr>(dot->member)};
-        if (!path || !member) { return stdx::none; }
-        path->emplace_back(member->name);
-        return path;
-    }
-    const auto named{tree.get_as_opt<ast::explicit_expr_type>(type)};
-    if (!named) { return stdx::none; }
-    return path_of(tree, named->expr);
-}
-
 // An interface declaration with the module that holds it
 struct found_interface {
     gsl::not_null<const mod::module_t*>       owner;
     gsl::not_null<const ast::interface_expr*> iface;
 };
 
-// The module `import` brings in, if it's loaded
-[[nodiscard]] auto imported_module(const mod::module_manager& manager,
-                                   const mod::module_t&       from,
-                                   const ast::import_stmt&    import_node)
-    -> stdx::option<const mod::module_t&> {
-    if (const auto file{from.ast.get_as_opt<ast::string_expr>(import_node.payload)}) {
-        return manager.find_loaded((from.parent_path / file->value).lexically_normal());
-    }
-    const auto library{from.ast.get_as_opt<ast::identifier_expr>(import_node.payload)};
-    if (!library) { return stdx::none; }
-    return manager.find_loaded_library_module(library->name);
-}
-
-// Follows `path` from `from`'s top level through imports and aliases to an interface
 [[nodiscard]] auto resolve_interface(const mod::module_manager&        manager,
                                      const mod::module_t&              from,
-                                     gsl::span<const std::string_view> path,
-                                     usize depth) -> stdx::option<found_interface> {
-    if (path.empty() || depth > MAX_ALIAS_DEPTH) { return stdx::none; }
-    const auto head{path.front()};
-    const auto rest{path.subspan(1)};
-    if (head == "builtin" && manager.has_builtin_module() && &manager.builtin_module() != &from) {
-        return resolve_interface(manager, manager.builtin_module(), rest, depth + 1);
-    }
-
-    for (const auto root : from.ast.get_roots()) {
-        if (const auto import_node{from.ast.get_as_opt<ast::import_stmt>(root)}) {
-            const auto named{import_node->get_name(from.ast)};
-            if (!named || named->second != head) { continue; }
-            const auto target{imported_module(manager, from, *import_node)};
-            if (!target) { return stdx::none; }
-            return resolve_interface(manager, *target, rest, depth + 1);
-        }
-
-        const auto decl{from.ast.get_as_opt<ast::decl_stmt>(root)};
-        if (!decl || !decl->value) { continue; }
-        const auto name{from.ast.get_as_opt<ast::identifier_expr>(decl->name)};
-        if (!name || name->name != head) { continue; }
-
-        if (rest.empty()) {
-            if (const auto iface{from.ast.get_as_opt<ast::interface_expr>(*decl->value)}) {
-                return found_interface{.owner = &from, .iface = iface.get()};
-            }
-        }
-
-        // An alias like `pub const Comparable = builtin.Comparable;` goes on from what it names
-        auto aliased{path_of(from.ast, *decl->value)};
-        if (!aliased) { return stdx::none; }
-        aliased->insert(aliased->end(), rest.begin(), rest.end());
-        return resolve_interface(manager, from, *aliased, depth + 1);
-    }
-    return stdx::none;
+                                     gsl::span<const std::string_view> path)
+    -> stdx::option<found_interface> {
+    const auto found{resolve_declaration(manager, from, path)};
+    if (!found) { return stdx::none; }
+    const auto iface{found->owner->ast.get_as_opt<ast::interface_expr>(*found->decl->value)};
+    if (!iface) { return stdx::none; }
+    return found_interface{.owner = found->owner, .iface = iface.get()};
 }
 
 // What the receiver's bounds name: its `impl I` interfaces, or the `where` items on its type
@@ -243,7 +154,7 @@ auto collect_members(const mod::module_manager& manager,
     for (const auto required : found.iface->requirements) {
         const auto path{type_path_of(owner.ast, required)};
         if (!path) { continue; }
-        if (const auto next{resolve_interface(manager, owner, *path, 0)}) {
+        if (const auto next{resolve_interface(manager, owner, *path)}) {
             collect_members(manager, *next, seen, out, depth + 1);
         }
     }
@@ -262,7 +173,7 @@ auto members_from(const mod::module_manager& manager,
     for (const auto bound : bounds) {
         const auto path{type_path_of(module.ast, bound)};
         if (!path) { continue; }
-        if (const auto found{resolve_interface(manager, module, *path, 0)}) {
+        if (const auto found{resolve_interface(manager, module, *path)}) {
             collect_members(manager, *found, seen, out, 0);
         }
     }

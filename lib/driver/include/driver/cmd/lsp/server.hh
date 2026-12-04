@@ -99,6 +99,7 @@ class lsp_server final : public command {
     auto handle_workspace_symbol(const nlohmann::json& message, lsp::analysis_snapshot& snap)
         -> void;
     auto handle_completion(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_signature_help(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
     auto handle_references(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
     auto handle_rename(const nlohmann::json& message, lsp::analysis_snapshot& snap) -> void;
 

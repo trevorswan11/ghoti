@@ -1,5 +1,8 @@
 #include "driver/cmd/lsp/completion.hh"
 
+#include "driver/cmd/lsp/resolve.hh"
+#include "driver/cmd/lsp/text_edit.hh"
+
 #include <algorithm>
 #include <cctype>
 #include <string>
@@ -20,6 +23,7 @@
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
+#include "driver/cmd/lsp/resolve.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -83,22 +87,6 @@ auto local_scope_completions(const mod::module_t& module, source_location target
     }
 
     return out;
-}
-
-[[nodiscard]] auto is_word_char(char c) -> bool {
-    return std::isalnum(static_cast<u8>(c)) != 0 || c == '_';
-}
-
-// Byte offset of a zero-based line and column, clamped to the end of that line
-[[nodiscard]] auto offset_of(std::string_view source, source_location target) -> usize {
-    usize offset{0};
-    for (usize line{0}; line < target.line; ++line) {
-        const auto newline{source.find('\n', offset)};
-        if (newline == std::string_view::npos) { return source.size(); }
-        offset = newline + 1;
-    }
-    const auto line_end{std::min(source.find('\n', offset), source.size())};
-    return std::min(offset + target.column, line_end);
 }
 
 [[nodiscard]] auto attribute_completions(const attribute_context& context) -> nlohmann::json {

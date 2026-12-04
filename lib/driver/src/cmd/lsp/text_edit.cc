@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <string>
 #include <string_view>
 
@@ -24,6 +25,18 @@ auto offset_of(std::string_view text, source_location pos) -> usize {
     const auto line_end{text.find('\n', offset)};
     const auto line_len{(line_end == std::string_view::npos ? text.size() : line_end) - offset};
     return offset + std::min(pos.column, line_len);
+}
+
+auto collapse_whitespace(std::string_view text) -> std::string {
+    std::string out;
+    bool        spaced{false};
+    for (const char c : text) {
+        const bool space{std::isspace(static_cast<u8>(c)) != 0};
+        if (space && spaced) { continue; }
+        out += space ? ' ' : c;
+        spaced = space;
+    }
+    return out;
 }
 
 namespace {
