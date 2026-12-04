@@ -113,6 +113,29 @@ auto path_to_uri(const std::filesystem::path& path) -> std::string {
     return fmt::format("file://{}{}", prefix, percent_encode(utf8));
 }
 
+auto is_within(const std::filesystem::path& path, const std::filesystem::path& dir) -> bool {
+    const auto same{[](const std::filesystem::path& a, const std::filesystem::path& b) {
+#if GHOTI_WINDOWS
+        const auto lhs{a.generic_string()};
+        const auto rhs{b.generic_string()};
+        return lhs.size() == rhs.size() && string_utils::starts_with_ci(lhs, rhs);
+#else
+        return a == b;
+#endif
+    }};
+
+    const auto normal_path{path.lexically_normal()};
+    const auto normal_dir{dir.lexically_normal()};
+    auto       inner{normal_path.begin()};
+    for (const auto& part : normal_dir) {
+        // A trailing separator leaves an empty last element, which matches anything
+        if (part.empty()) { break; }
+        if (inner == normal_path.end() || !same(*inner, part)) { return false; }
+        ++inner;
+    }
+    return true;
+}
+
 auto exists(const std::filesystem::path& path) -> bool {
     std::error_code ec;
     return std::filesystem::exists(path, ec);

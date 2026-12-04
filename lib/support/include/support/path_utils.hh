@@ -23,6 +23,11 @@ namespace ghoti::path_utils {
 // which turns anything it can't hold into '?'
 [[nodiscard]] auto display(const std::filesystem::path& path) -> std::string;
 
+// Whether `path` is `dir` or under it, by name: neither is resolved, and names compare without case
+// on Windows
+[[nodiscard]] auto is_within(const std::filesystem::path& path, const std::filesystem::path& dir)
+    -> bool;
+
 [[nodiscard]] auto exists(const std::filesystem::path& path) -> bool;
 [[nodiscard]] auto is_file(const std::filesystem::path& path) -> bool;
 
