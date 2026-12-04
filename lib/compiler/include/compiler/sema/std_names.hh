@@ -6,11 +6,7 @@
 
 #include <stdx/option.hh>
 
-namespace ghoti::mod {
-
-struct module_t;
-
-} // namespace ghoti::mod
+namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
 
 namespace ghoti::sema {
 

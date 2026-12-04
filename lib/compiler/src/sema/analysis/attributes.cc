@@ -27,8 +27,8 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/side_tables.hh"
-#include "compiler/sema/type.hh"
 #include "compiler/sema/std_names.hh"
+#include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
 

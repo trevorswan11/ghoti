@@ -113,7 +113,7 @@ namespace {
     }
     mod::file_loader                                    loader;
     const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
-    const auto found{helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1})};
+    const auto               found{helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1})};
     std::vector<std::string> messages;
     for (const auto& d : found.errors) {
         if (const auto message{d.get_message()}) { messages.emplace_back(*message); }
