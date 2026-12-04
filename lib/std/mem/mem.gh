@@ -13,7 +13,9 @@ test {
     import "allocator.gh";
 }
 
-/// Stored as a power-of-two.
+/// Stored as a power-of-two. Alignments compare by strictness, so `a >= b` is "`a` is at least
+/// as strict as `b`", and `max` is the stricter of two
+@[derive(std.cmp.Comparable)]
 pub const Alignment = enum : std.math.Log2Int(usize) {
     @"1" = 0,
     @"2" = 1,
@@ -40,30 +42,6 @@ pub const Alignment = enum : std.math.Log2Int(usize) {
 
     pub const of = fn(comptime T: type): Alignment {
         return from_byte_units(@alignOf(T));
-    };
-
-    /// How `self` orders against `other`
-    ///
-    /// Larger alignments are stricter
-    pub const order = fn(self, other: Alignment): std.math.Order {
-        return std.math.order(@backingInt(self), @backingInt(other));
-    };
-
-    /// Applies `op` to the two alignments.
-    ///
-    /// `a.compare(.gte, b)` is "`a` is at least as strict as `b`"
-    pub const compare = fn(self, op: std.math.CompareOperator, other: Alignment): bool {
-        return std.math.compare(@backingInt(self), op, @backingInt(other));
-    };
-
-    /// The stricter of the two alignments
-    pub const max = fn(self, other: Alignment): Alignment {
-        return if (@backingInt(self) >= @backingInt(other)) self else other;
-    };
-
-    /// The looser of the two alignments
-    pub const min = fn(self, other: Alignment): Alignment {
-        return if (@backingInt(self) <= @backingInt(other)) self else other;
     };
 
     /// The smallest address `>= address` with this alignment.
@@ -119,17 +97,17 @@ test Alignment.from_byte_units_optional {
     @expect(Alignment.from_byte_units_optional(.empty) == .none);
 }
 
-test Alignment "order, compare, max, min" {
+test Alignment "orders by strictness, with max and min" {
     const a1: Alignment = .@"1";
     const a8: Alignment = .@"8";
-    @expect(a1.order(a8) == .lt);
-    @expect(a8.order(a1) == .gt);
-    @expect(a8.order(.@"8") == .eq);
+    @expect(a1.cmp(&a8) == .lt);
+    @expect(a8.cmp(&a1) == .gt);
+    @expect(a8.cmp(&a8) == .eq);
 
-    @expect(a8.compare(.gt, a1));
-    @expect(a8.compare(.gte, a8));
-    @expect(!a1.compare(.gte, a8));
-    @expect(a1.compare(.neq, a8));
+    @expect(a8 > a1);
+    @expect(a8 >= a8);
+    @expect(!(a1 >= a8));
+    @expect(a1 != a8);
 
     @expect(a1.max(a8) == .@"8");
     @expect(a8.max(a1) == .@"8");
