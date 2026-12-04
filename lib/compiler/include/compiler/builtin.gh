@@ -322,30 +322,6 @@ pub const Option = fn(comptime T: type): type {
                 .none => .empty,
             };
         };
-
-        /// Checks that the option is equal to the passed T or Option(T)
-        pub const eq = fn(&self, val: auto): bool {
-            const Val = @TypeOf(val);
-            if comptime (@This() == Val) {
-                return match (self) {
-                    .some => |s1| match (val) {
-                        .some => |s2| s1 == s2,
-                        .none => false,
-                    },
-                    .none => match (val) { .some => false, .none => true },
-                };
-            } else if comptime (T == Val) {
-                return match (self) {
-                    .some => |s| s == val,
-                    .none => false,
-                };
-            } else if comptime (compares_numerically(T, Val)) {
-                return match (self) {
-                    .some => |s| numeric_eq(s, val),
-                    .none => false,
-                };
-            } else @compileError("expects Option(T) or T, found " ++ @typeName(Val));
-        };
     };
 };
 
@@ -356,6 +332,36 @@ impl(T: type) Unwrappable for Option(T) {
         return match (self) {
             .some => |&mut? v| .{ .continue = v },
             .none => .{ .break = {} },
+        };
+    };
+}
+
+// Two options are equal when both are empty or both hold equal values
+impl(T: type) PartialEquatable for Option(T) {}
+
+impl(T: type) Equatable for Option(T) {}
+
+// An empty option orders before any value
+impl(T: type) PartialComparable for Option(T) {
+    pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
+        return match (self) {
+            .none => .of(if (*other == .none) Order.eq else Order.lt),
+            .some => |a| match (other) {
+                .some => |b| field_partial_order(a, b),
+                .none => .of(.gt),
+            },
+        };
+    };
+}
+
+impl(T: type) Comparable for Option(T) {
+    pub const cmp = fn(&self, other: &@This()): Order {
+        return match (self) {
+            .none => if (*other == .none) Order.eq else Order.lt,
+            .some => |a| match (other) {
+                .some => |b| field_order(a, b),
+                .none => .gt,
+            },
         };
     };
 }
@@ -556,47 +562,6 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// Checks that the result is equal to the passed T, E, or Result(T, E)
-        ///
-        /// If T == E, only the comparison for T will be evaluated
-        pub const eq = fn(&self, val: auto): bool {
-            const Val = @TypeOf(val);
-            if comptime (@This() == Val) {
-                return match (self) {
-                    .ok => |a| match (val) {
-                        .ok => |b| a == b,
-                        .err => false,
-                    },
-                    .err => |a| match (val) {
-                        .ok => false,
-                        .err => |b| a == b,
-                    },
-                };
-            } else if comptime (T == Val) {
-                return match (self) {
-                    .ok => |a| a == val,
-                    .err => false,
-                };
-            } else if comptime (E == Val) {
-                return match (self) {
-                    .ok => |a| false,
-                    .err => |e| e == val,
-                };
-            } else if comptime (compares_numerically(T, Val)) {
-                return match (self) {
-                    .ok => |a| numeric_eq(a, val),
-                    .err => false,
-                };
-            } else if comptime (compares_numerically(E, Val)) {
-                return match (self) {
-                    .ok => false,
-                    .err => |e| numeric_eq(e, val),
-                };
-            } else @compileError(
-                "expects Result(T, E), T, or E, found " ++ @typeName(Val),
-            );
-        };
-
         pub const map = fn(&self, func: impl Fn(val: T): auto): Result(
             return_type(@TypeOf(func)),
             E
@@ -629,6 +594,11 @@ impl(T: type, E: type) Unwrappable for Result(T, E) {
         };
     };
 }
+
+// Two results are equal when both succeeded with equal values or both failed with equal errors
+impl(T: type, E: type) PartialEquatable for Result(T, E) {}
+
+impl(T: type, E: type) Equatable for Result(T, E) {}
 
 impl(T: type, E: type) Rewrappable for Result(T, E) {
     const From = E;
@@ -923,61 +893,6 @@ const return_type = fn(comptime T: type): type {
     if comptime (info == .reference) return return_type(info.reference.child);
     @assert(info == .function, "return_type expects a callable type");
     return info.function.return_type;
-};
-
-// `Option.eq` and `Result.eq` compare a payload against a number of another type by value. Both
-// go away once `==` compares options and results (#774), and these helpers with them.
-
-/// Whether a `V` compares against a `T` payload by value
-const compares_numerically = fn(comptime T: type, comptime V: type): bool {
-    return (is_integer(V) and (@typeInfo(T) == .int or @typeInfo(T) == .float)) or
-        (is_float(V) and @typeInfo(T) == .float);
-};
-
-const is_integer = fn(comptime V: type): bool {
-    return @typeInfo(V) == .int or @typeInfo(V) == .comptime_int;
-};
-
-const is_float = fn(comptime V: type): bool {
-    return @typeInfo(V) == .float or @typeInfo(V) == .comptime_float;
-};
-
-/// Compares `payload` with `val` by value. An integer equals only if it fits `payload`'s type,
-/// and a float is rounded first.
-const numeric_eq = fn(payload: auto, val: auto): bool {
-    const P = @TypeOf(payload);
-    if comptime (@typeInfo(P) == .float) {
-        if comptime (is_float(@TypeOf(val))) return payload == @floatCast(P, val);
-        return payload == @floatFromInt(P, val);
-    }
-    if (!int_fits(P, val)) return false;
-    return payload == @intCast(P, val);
-};
-
-/// Whether the integer `x` is in the range of the integer type `T`
-const int_fits = fn(comptime T: type, x: auto): bool {
-    const X = @TypeOf(x);
-    if comptime (X == comptime_int) return x >= int_min(T) and x <= int_max(T);
-    if comptime (int_max(X) > int_max(T)) {
-        if (x > int_max(T)) return false;
-    }
-    if comptime (int_min(X) < int_min(T)) {
-        if (x < int_min(T)) return false;
-    }
-    return true;
-};
-
-const int_max = fn(comptime T: type): comptime_int {
-    const info = @typeInfo(T).int;
-    if comptime (info.bits == 0) return 0;
-    if comptime (info.signedness == .signed) return (1 << (info.bits - 1)) - 1;
-    return (1 << info.bits) - 1;
-};
-
-const int_min = fn(comptime T: type): comptime_int {
-    const info = @typeInfo(T).int;
-    if comptime (info.bits == 0 or info.signedness == .unsigned) return 0;
-    return -(1 << (info.bits - 1));
 };
 
 /// What a value means as the process's exit code, so `main` can return it: any type implementing

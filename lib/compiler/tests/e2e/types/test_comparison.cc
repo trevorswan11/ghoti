@@ -96,6 +96,20 @@ TEST_CASE("a NaN element makes slices unequal and unordered") {
     )") == 42);
 }
 
+TEST_CASE("options and results compare with == and order an empty option first") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let some: builtin.Option(i32) = .of(3);
+            let none: builtin.Option(i32) = .empty;
+            if (some != .of(3) or some == .of(4) or some == .empty or none != .empty) return 1;
+            if (!(none < some) or !(some > none) or none != none) return 2;
+            let ok: builtin.Result(u8, bool) = .of(7);
+            if (ok != .of(7) or ok == .fail(true)) return 3;
+            return 42;
+        };
+    )") == 42);
+}
+
 TEST_CASE("a struct without the interfaces can't be compared, and the error says how to fix it") {
     const auto found{helpers::analysis_diagnostics(R"(
         const S = struct { v: i32 };
