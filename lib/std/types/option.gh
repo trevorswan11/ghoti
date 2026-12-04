@@ -35,7 +35,7 @@ test Option "map changes the payload type" {
         return "Hello, World!";
     });
     @expect(match (mapped) {
-        .some => |s| std.mem.eql(u8, s, "Hello, World!"),
+        .some => |s| s == "Hello, World!",
         .none => false,
     });
 }

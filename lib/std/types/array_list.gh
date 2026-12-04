@@ -107,10 +107,10 @@ test ArrayList "owned slice conversions" {
     }
 
     let mut a: ArrayList(i64) = .from_owned_slice(owned_buf);
-    @expect(mem.eql(i64, a.items, owned_buf));
+    @expect(a.items == owned_buf);
     @expect(a.capacity == 8);
 
     let into_buf = a.into_owned_slice(allocator)?;
-    @expect(mem.eql(i64, into_buf, owned_buf));
+    @expect(into_buf == owned_buf);
     allocator.free(into_buf);
 }

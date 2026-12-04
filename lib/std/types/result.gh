@@ -48,7 +48,7 @@ test Result "map transforms ok variant" {
     });
 
     @expect(match (mapped) {
-        .ok => |o| std.mem.eql(u8, o, "Hello, World!"),
+        .ok => |o| o == "Hello, World!",
         .err => false,
     });
 }

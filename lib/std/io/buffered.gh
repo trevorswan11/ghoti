@@ -57,10 +57,10 @@ test BufferedWriter "holds writes until flushed or full" {
     @expect(w.write_all("i") == .ok);
     @expect(sink.pos == 8);
     @expect(buffered.flush() == .ok);
-    @expect(std.mem.eql(u8, "abcdefghi", backing[..sink.pos]));
+    @expect("abcdefghi" == backing[..sink.pos]);
 
     // Longer than the whole buffer: written through, in order
     @expect(w.write_all("xy") == .ok);
     @expect(w.write_all("0123456789") == .ok);
-    @expect(std.mem.eql(u8, "abcdefghixy0123456789", backing[..sink.pos]));
+    @expect("abcdefghixy0123456789" == backing[..sink.pos]);
 }
