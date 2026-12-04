@@ -13,21 +13,7 @@ namespace ghoti::tests {
 namespace {
 
 constexpr std::string_view RESULT_PRELUDE = R"(
-const Result = fn(comptime T: type, comptime E: type): type { return union(enum) { ok: T, err: E }; };
-impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
-    const Output = T;
-    const Residual = E;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
-        return match (self) {
-            .ok => |&mut? v| .{ .@"continue" = v },
-            .err => |e| .{ .@"break" = e },
-        };
-    };
-}
-impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-    const From = E;
-    pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
-}
+const Result = builtin.Result;
 )";
 
 } // namespace

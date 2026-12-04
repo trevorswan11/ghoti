@@ -14,28 +14,8 @@ namespace ghoti::tests {
 namespace {
 
 constexpr std::string_view PRELUDE{R"(
-const Result = fn(comptime T: type, comptime E: type): type { return union(enum) { ok: T, err: E }; };
-impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
-    const Output = T;
-    const Residual = E;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
-        return match (self) {
-            .ok => |&mut? v| .{ .@"continue" = v },
-            .err => |e| .{ .@"break" = e },
-        };
-    };
-}
-const Option = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
-impl(T: type) builtin.Unwrappable for Option(T) {
-    const Output = T;
-    const Residual = void;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
-        return match (self) {
-            .some => |&mut? v| .{ .@"continue" = v },
-            .none => .{ .@"break" = {} },
-        };
-    };
-}
+const Result = builtin.Result;
+const Option = builtin.Option;
 const O = Option(i32);
 const R = Result(i32, u8);
 const mk = fn(n: i32): O { return if (n > 0) O{ .some = n } else O{ .none = {} }; };

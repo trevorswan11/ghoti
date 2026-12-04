@@ -12,36 +12,8 @@ namespace ghoti::tests {
 namespace {
 
 constexpr std::string_view RESULT_PRELUDE = R"(
-const Result = fn(comptime T: type, comptime E: type): type { return union(enum) { ok: T, err: E }; };
-impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
-    const Output = T;
-    const Residual = E;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, E) {
-        return match (self) {
-            .ok => |&mut? v| .{ .@"continue" = v },
-            .err => |e| .{ .@"break" = e },
-        };
-    };
-}
-impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-    const From = E;
-    pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
-}
-const Option = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
-impl(T: type) builtin.Unwrappable for Option(T) {
-    const Output = T;
-    const Residual = void;
-    pub const branch = fn(&mut? self): builtin.Flow(&mut? T, void) {
-        return match (self) {
-            .some => |&mut? v| .{ .@"continue" = v },
-            .none => .{ .@"break" = {} },
-        };
-    };
-}
-impl(T: type) builtin.Rewrappable for Option(T) {
-    const From = void;
-    pub const from_residual = fn(_: void): @This() { return .{ .none = {} }; };
-}
+const Result = builtin.Result;
+const Option = builtin.Option;
 )";
 
 auto check_has_sema_error(std::string_view code, sema::error expected_error) -> void {
