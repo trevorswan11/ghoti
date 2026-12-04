@@ -123,6 +123,12 @@ struct stand_in_info {
     bool dependent{false};
 };
 
+// What a `where` item says of a type built from a stand-in, as `[]T: I`
+struct stand_in_fact {
+    gsl::not_null<sema::type*> subject;
+    gsl::not_null<sema::type*> iface;
+};
+
 // A call a bounded-body check follows into a default wrapper, whose uses it reports there
 struct check_site {
     gsl::not_null<const unit*> u;

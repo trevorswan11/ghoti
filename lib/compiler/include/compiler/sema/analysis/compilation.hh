@@ -294,6 +294,10 @@ class compilation {
                                      std::string_view generic) -> sema::type&;
     // What a bounded-body check knows of `t`, a stand-in or a qualified copy of one
     [[nodiscard]] auto stand_in_of(const sema::type& t) -> stdx::option<stand_in_info&>;
+    // The stand-in a type is or holds, which no instance outside a check may take
+    [[nodiscard]] auto stand_in_within(sema::type& t, u32 depth = 0) -> stdx::option<sema::type&>;
+    // Records that a type built from a stand-in implements `iface` and what it requires
+    auto add_stand_in_fact(sema::type& subject, sema::type& iface) -> void;
     // Adds `iface` and every interface it requires to a stand-in's bounds
     auto bound_stand_in(stand_in_info& info, sema::type& iface) -> void;
     // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
@@ -765,6 +769,7 @@ class compilation {
     std::vector<stand_in_info> stand_ins_;
     u32                        checking_bounds_{0};
     stdx::option<check_site>   check_site_;
+    std::vector<stand_in_fact> stand_in_facts_;
     // Generics waiting for their bounded-body check, and every one ever queued
     std::vector<gsl::not_null<generic_fn*>>                        bounded_pending_;
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;

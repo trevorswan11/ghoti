@@ -45,10 +45,6 @@ namespace {
 // How many instances of itself a generic may make for each level of the recursion limit
 constexpr usize SELF_MADE_PER_DEPTH{16};
 
-// The stand-in a type is or holds, which no instance outside a check may take
-[[nodiscard]] auto stand_in_within(compilation& comp, sema::type& t, u32 depth = 0)
-    -> stdx::option<sema::type&>;
-
 // The name a generic's instances are written with, `Type.name` for a member of a type
 [[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
     if (!g.local_name.empty()) { return std::string{g.local_name}; }
@@ -164,8 +160,9 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
     return view.is_constant() ? "" : "mut_";
 }
 
-// The `impl` bounds a function record lists, read from where its attributes end
-[[nodiscard]] auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound> {
+} // namespace
+
+auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound> {
     std::vector<impl_bound> bounds;
     const auto              count{rec.count()};
     for (u32 i{0}; i < count; ++i) {
@@ -176,8 +173,6 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
 
     return bounds;
 }
-
-} // namespace
 
 auto written_type(const module_t& m, gsl::span<const inst_id> body) -> stdx::option<well_known> {
     if (body.size() != 1 || m.tag_of(body.front()) != tag::yield) { return stdx::none; }
@@ -872,7 +867,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if (const auto failed{TRY(sig.failed_where_item(wheres))}) {
             // Inside a check, a stand-in falling short is the checked body's to answer for
             const auto stand_in{failed->subject && comp_.checking_bounds()
-                                    ? stand_in_within(comp_, *failed->subject)
+                                    ? comp_.stand_in_within(*failed->subject)
                                     : stdx::none};
             if (stand_in) {
                 const auto info{comp_.stand_in_of(*stand_in)};
@@ -1033,31 +1028,6 @@ auto analyzer::written_arg(usize i) const -> usize {
 
 namespace {
 
-auto stand_in_within(compilation& comp, sema::type& t, u32 depth) -> stdx::option<sema::type&> {
-    constexpr u32 DEPTH_LIMIT{8};
-    if (depth > DEPTH_LIMIT) { return stdx::none; }
-    if (t.get_kind() == sema::type_kind::STAND_IN) { return t; }
-    const auto& data{t.get_data()};
-    if (const auto pointee{sema::pointee_of(t)}) {
-        return stand_in_within(comp, *pointee, depth + 1);
-    }
-    if (const auto s{data.as_opt<sema::types::slice>()}) {
-        return stand_in_within(comp, s->underlying, depth + 1);
-    }
-    if (const auto a{data.as_opt<sema::types::array>()}) {
-        return stand_in_within(comp, a->underlying, depth + 1);
-    }
-
-    // A type constructor's instance made from a stand-in, like `Option(T)`
-    const auto n{comp.nominal_of(t)};
-    if (!n || !n->creator) { return stdx::none; }
-    for (const auto& b : n->creator->bindings) {
-        if (!b.value || !comp.constants().is_type(*b.value)) { continue; }
-        auto& bound{comp.constants().type_at(*b.value)};
-        if (const auto found{stand_in_within(comp, bound, depth + 1)}) { return found; }
-    }
-    return stdx::none;
-}
 
 } // namespace
 
@@ -1074,7 +1044,7 @@ auto analyzer::call_generic(generic_fn&              g,
             auto&      type{known && comp_.constants().is_type(*known)
                                 ? comp_.constants().type_at(*known)
                                 : type_of(arg.value)};
-            return stand_in_within(comp_, type).has_value();
+            return comp_.stand_in_within(type).has_value();
         })};
     if (!comp_.checking_bounds()) { comp_.note_bounded_generic(g); }
 
