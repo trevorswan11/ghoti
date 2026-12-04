@@ -10,6 +10,7 @@
 #include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -164,7 +165,7 @@ auto call_context_at(std::string_view source, source_location target)
     while (end > 0 && (source[end - 1] == ' ' || source[end - 1] == '\t')) { --end; }
     auto start{end};
     while (start > 0 && (is_word_char(source[start - 1]) || source[start - 1] == '.')) { --start; }
-    const auto callee{source.substr(start, end - start)};
+    const auto callee{stdx::string::substr(source, start, end - start)};
     if (callee.empty() || callee.front() == '.' || callee.back() == '.') { return stdx::none; }
 
     // `if (`, `while (` and `fn(` aren't calls
@@ -194,7 +195,7 @@ auto signature_help(const mod::module_manager& manager,
     std::vector<std::string_view> path;
     for (usize from{0}; from <= context->callee.size();) {
         const auto dot{std::min(context->callee.find('.', from), context->callee.size())};
-        path.emplace_back(context->callee.substr(from, dot - from));
+        path.emplace_back(stdx::string::substr(context->callee, from, dot - from));
         from = dot + 1;
     }
     stdx::option<signature> found;

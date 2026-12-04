@@ -347,8 +347,8 @@ auto compilation::plain_function(ip::index value) -> stdx::option<instance&> {
 auto compilation::mangle_value(ip::index value) -> std::string {
     // A copy is spelled by what it was copied from
     if (const auto copy{named_function(const_functions_, value)}) {
-        return std::string{
-            std::string_view{copy->symbol}.substr(std::string_view{"closureconst."}.size())};
+        constexpr auto PREFIX_LEN{std::string_view{"closureconst."}.size()};
+        return copy->symbol.substr(PREFIX_LEN);
     }
 
     return gir::const_value::from_interned(constants(), value).mangle();

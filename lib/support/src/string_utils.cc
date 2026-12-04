@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 namespace ghoti::string_utils {
@@ -14,7 +15,7 @@ auto split(std::string_view text, std::string_view delimiter) -> std::vector<std
     std::vector<std::string_view> pieces;
     while (!text.empty()) {
         const auto end{text.find(delimiter)};
-        pieces.emplace_back(text.substr(0, std::min(end, text.size())));
+        pieces.emplace_back(stdx::string::substr(text, 0, std::min(end, text.size())));
         if (end == std::string_view::npos) { break; }
         text.remove_prefix(end + delimiter.size());
     }

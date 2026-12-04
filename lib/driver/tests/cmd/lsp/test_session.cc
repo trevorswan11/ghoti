@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <gsl/util>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
@@ -194,7 +195,7 @@ TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-on
     const auto line{found.at("result").at("range").at("start").at("line").get<usize>()};
     usize      start{0};
     for (usize i{0}; i < line; ++i) { start = text.find('\n', start) + 1; }
-    CHECK(text.substr(start, text.find('\n', start) - start).find("of") != std::string::npos);
+    CHECK(stdx::string::substr(text, start, text.find('\n', start) - start).contains("of"));
 }
 
 TEST_CASE("ghoti lsp lists a declaration once in its references") {

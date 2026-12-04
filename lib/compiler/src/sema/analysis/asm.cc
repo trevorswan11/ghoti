@@ -12,6 +12,7 @@
 #include <stdx/enum.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -54,13 +55,13 @@ namespace {
 [[nodiscard]] auto absolute_branch(std::string_view tmpl) -> stdx::option<std::string_view> {
     while (!tmpl.empty()) {
         const auto cut{tmpl.find_first_of("\n;")};
-        auto       stmt{tmpl.substr(0, cut)};
+        auto       stmt{stdx::string::substr(tmpl, 0, cut)};
         tmpl.remove_prefix(cut == std::string_view::npos ? tmpl.size() : cut + 1);
 
         const auto blank{std::string_view{" \t\r"}};
         stmt.remove_prefix(std::min(stmt.find_first_not_of(blank), stmt.size()));
-        const auto mnemonic{stmt.substr(0, stmt.find_first_of(blank))};
-        auto       operand{stmt.substr(mnemonic.size())};
+        const auto mnemonic{stdx::string::substr(stmt, 0, stmt.find_first_of(blank))};
+        auto       operand{stdx::string::substr(stmt, mnemonic.size())};
         operand.remove_prefix(std::min(operand.find_first_not_of(blank), operand.size()));
 
         const bool branch{mnemonic.starts_with('j') || mnemonic.starts_with("call") ||

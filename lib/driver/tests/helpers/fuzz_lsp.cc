@@ -208,7 +208,8 @@ class session {
         const std::string_view method{REQUESTS[pick(rng_, REQUESTS.size())]};
         lsp::json params{{"textDocument", {{"uri", uri}}}, {"position", json_position(position())}};
         if (method == "workspace/symbol") {
-            params = {{"query", text_.substr(pick(rng_, text_.size() + 1), pick(rng_, 4))}};
+            params = {{"query",
+                       stdx::string::substr(text_, pick(rng_, text_.size() + 1), pick(rng_, 4))}};
         } else if (method == "textDocument/references") {
             params.set("context", {{"includeDeclaration", pick(rng_, 2) == 0}});
         } else if (method == "textDocument/rename") {
@@ -259,7 +260,7 @@ auto try_remove(const std::filesystem::path& path) -> void {
 [[nodiscard]] auto body_of(std::string_view message) -> lsp::json {
     const auto start{message.find("\r\n\r\n")};
     if (start == std::string_view::npos) { return nullptr; }
-    return lsp::json::parse(message.substr(start + 4)).value_or(nullptr);
+    return lsp::json::parse(stdx::string::substr(message, start + 4)).value_or(nullptr);
 }
 
 // The JSON pointer to where the whole document text sits in a didOpen/didChange message
@@ -298,12 +299,12 @@ auto split_session(std::string_view script) -> std::vector<std::string> {
             stdx::string::substr(script, at + HEADER.size(), body - at - HEADER.size())};
         const auto length{UNWRAP(string_utils::parse_int<usize>(digits))};
         const auto end{std::min(script.size(), body + 4 + length)};
-        messages.emplace_back(script.substr(at, end - at));
+        messages.emplace_back(stdx::string::substr(script, at, end - at));
         at = end;
     }
 
     // Whatever doesn't parse as frames stays as one last unit, so nothing is lost
-    if (at < script.size()) { messages.emplace_back(script.substr(at)); }
+    if (at < script.size()) { messages.emplace_back(stdx::string::substr(script, at)); }
     return messages;
 }
 

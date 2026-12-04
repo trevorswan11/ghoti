@@ -343,10 +343,11 @@ constexpr std::array<std::string_view, 13> CRASH_LITERALS{
          at = output.find("panic:", at + 1)) {
         const auto start{output.rfind('\n', at == 0 ? 0 : at - 1)};
         const auto line{start == std::string_view::npos || at == 0 ? 0 : start + 1};
-        const auto lead{output.substr(line, at - line)};
+        const auto lead{stdx::string::substr(output, line, at - line)};
         if (lead.empty()) { return at; }
         if (lead.starts_with("thread ") && lead.ends_with(' ') &&
-            std::ranges::all_of(lead.substr(7, lead.size() - 8), string_utils::is_digit)) {
+            std::ranges::all_of(stdx::string::substr(lead, 7, lead.size() - 8),
+                                string_utils::is_digit)) {
             return at;
         }
     }
@@ -758,8 +759,10 @@ auto signature(const outcome& run) -> std::string {
         }
 
         // A changed meaning is told apart by the syntax tree nodes it changed
-        if (const auto nodes{changed_nodes(output.substr(*marker))}) { blanked += *nodes; }
-        return fmt::format("{}{}", prefix, blanked.substr(0, SIGNATURE_LENGTH));
+        if (const auto nodes{changed_nodes(stdx::string::substr(output, *marker))}) {
+            blanked += *nodes;
+        }
+        return fmt::format("{}{}", prefix, stdx::string::substr(blanked, 0, SIGNATURE_LENGTH));
     }
 
     // The last line of output, if any

@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -187,9 +188,10 @@ auto lsp_session::unmark(std::string_view marked_text) -> std::string {
             const auto start{i + (braced ? 2 : 1)};
             auto       end{start};
             while (end < marked_text.size() && string_utils::is_word(marked_text[end])) { ++end; }
-            const auto column{utf16_length(std::string_view{text}.substr(line_start))};
-            markers_.insert_or_assign(std::string{marked_text.substr(start, end - start)},
-                                      lsp::json{{"line", line}, {"character", column}});
+            const auto column{utf16_length(stdx::string::substr(text, line_start))};
+            markers_.insert_or_assign(
+                std::string{stdx::string::substr(marked_text, start, end - start)},
+                lsp::json{{"line", line}, {"character", column}});
             i = braced ? end : end - 1;
             continue;
         }

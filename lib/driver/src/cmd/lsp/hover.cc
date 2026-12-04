@@ -11,6 +11,7 @@
 #include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
@@ -143,7 +144,7 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
     std::vector<std::string> entries;
     for (const auto& capture : closure->captures) {
         // A pack's elements are one capture
-        const auto name{capture.name.substr(0, capture.name.find('#'))};
+        const auto name{stdx::string::substr(capture.name, 0, capture.name.find('#'))};
         const auto prefix{[&] {
             switch (capture.mode) {
             case sema::types::capture_mode::OWNED:   return "mut ";
@@ -182,11 +183,11 @@ auto where_clause_of(const resolved_decl& found) -> stdx::option<std::string> {
     // The clause sits between the return type and the body, before any capture clause
     auto text{owner.source_between(owner.ast.end_location_of(fn->explicit_return_type),
                                    owner.ast.location_of(*fn->body))};
-    text = text.substr(0, text.find('|'));
+    text = stdx::string::substr(text, 0, text.find('|'));
     const auto first{text.find_first_not_of(" \t\r\n")};
     const auto last{text.find_last_not_of(" \t\r\n")};
     if (first == std::string_view::npos) { return stdx::none; }
-    return collapse_whitespace(text.substr(first, last - first + 1));
+    return collapse_whitespace(stdx::string::substr(text, first, last - first + 1));
 }
 
 // A generic function's header as written, which has no type to render

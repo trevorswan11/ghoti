@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
@@ -152,7 +153,7 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
     }
     auto end{start};
     while (end < text.size() && string_utils::is_word(text[end])) { ++end; }
-    return end > start && dropped.contains(text.substr(start, end - start));
+    return end > start && dropped.contains(stdx::string::substr(text, start, end - start));
 }
 
 } // namespace

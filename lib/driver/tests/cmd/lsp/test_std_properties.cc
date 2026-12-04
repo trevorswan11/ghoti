@@ -14,6 +14,7 @@
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <stdx/memory.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -67,7 +68,7 @@ auto for_each_identifier(const mod::module_manager&   manager,
 // The text of `span` in `text`
 [[nodiscard]] auto text_of(std::string_view text, source_span span) -> std::string_view {
     const auto start{lsp::offset_of(text, span.start)};
-    return text.substr(start, lsp::offset_of(text, span.end) - start);
+    return stdx::string::substr(text, start, lsp::offset_of(text, span.end) - start);
 }
 
 // `rename` applied to the sources it touches

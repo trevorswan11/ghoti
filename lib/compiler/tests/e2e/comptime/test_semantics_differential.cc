@@ -14,6 +14,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "helpers/differential.hh"
@@ -309,7 +310,7 @@ auto math_functions() -> std::vector<diff::expr_template> {
 auto with_type(std::string_view text, std::string_view type) -> std::string {
     std::string out;
     for (usize i{0}; i < text.size(); ++i) {
-        if (text.substr(i).starts_with("$T")) {
+        if (stdx::string::substr(text, i).starts_with("$T")) {
             out += type;
             ++i;
         } else {

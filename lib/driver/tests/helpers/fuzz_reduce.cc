@@ -12,8 +12,10 @@
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "helpers/fuzz.hh"
 #include "helpers/fuzz_lsp.hh"
 #include "helpers/fuzz_syntax.hh"
 #include "support/string_utils.hh"
@@ -41,7 +43,7 @@ constexpr usize PINNED_TAIL{2};
     while (start < source.size()) {
         const auto end{source.find('\n', start)};
         const auto stop{end == std::string_view::npos ? source.size() : end + 1};
-        lines.emplace_back(source.substr(start, stop - start));
+        lines.emplace_back(stdx::string::substr(source, start, stop - start));
         start = stop;
     }
     return lines;
@@ -108,12 +110,12 @@ class reducer {
             std::vector<std::string> candidates;
             for (const auto& span : spans) {
                 if (candidates.size() == NODE_CANDIDATES) { break; }
-                const auto text{std::string_view{source}.substr(span.begin, span.end - span.begin)};
+                const auto text{stdx::string::substr(source, span.begin, span.end - span.begin)};
                 const std::string_view with{span.kind == fragment_kind::EXPRESSION ? "0" : ""};
                 if (text == with) { continue; }
-                std::string candidate{source.substr(0, span.begin)};
+                std::string candidate{stdx::string::substr(source, 0, span.begin)};
                 candidate += with;
-                candidate += source.substr(span.end);
+                candidate += stdx::string::substr(source, span.end);
                 candidates.emplace_back(std::move(candidate));
             }
             const auto found{first_failing_(candidates)};
@@ -177,7 +179,8 @@ auto reduce(const harness& h, const fuzz_case& c, std::chrono::steady_clock::tim
     const auto             target{signature(first.result)};
     const std::string_view name{c.name};
     const auto             release{is_release_case(name)};
-    const auto base{release ? name.substr(0, name.size() - RELEASE_SUFFIX.size()) : name};
+    const auto base{release ? stdx::string::substr(name, 0, name.size() - RELEASE_SUFFIX.size())
+                            : name};
     const auto suffix{release ? RELEASE_SUFFIX : std::string_view{}};
     usize      next{0};
 

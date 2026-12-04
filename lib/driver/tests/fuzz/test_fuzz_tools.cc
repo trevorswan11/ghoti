@@ -83,7 +83,7 @@ TEST_CASE("Node spans cut out each node's own text") {
 
     std::vector<std::string_view> texts;
     for (const auto& span : spans) {
-        texts.emplace_back(PROGRAM.substr(span.begin, span.end - span.begin));
+        texts.emplace_back(stdx::string::substr(PROGRAM, span.begin, span.end - span.begin));
     }
     CHECK(std::ranges::contains(texts, std::string_view{"1 + 2"}));
     CHECK(std::ranges::contains(texts, std::string_view{"return s.x;"}));
@@ -144,7 +144,7 @@ TEST_CASE("Language server scripts are framed sessions") {
         REQUIRE(header_end != std::string::npos);
         const auto length{UNWRAP(string_utils::parse_int<usize>(
             stdx::string::substr(script_view, at + 16, header_end - at - 16)))};
-        last = script.substr(header_end + 4, length);
+        last = stdx::string::substr(script, header_end + 4, length);
         at   = header_end + 4 + length;
         ++messages;
     }

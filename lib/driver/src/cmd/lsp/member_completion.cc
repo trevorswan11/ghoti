@@ -12,6 +12,7 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -19,7 +20,6 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "compiler/ast/type.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/completion.hh"
@@ -49,7 +49,7 @@ constexpr std::string_view PLACEHOLDER_STMT{"__ghoti_completion;"};
     const auto end{--at};
     while (at > 0 && is_word_char(source[at - 1])) { --at; }
     if (at == end) { return stdx::none; }
-    return source.substr(at, end - at);
+    return stdx::string::substr(source, at, end - at);
 }
 
 [[nodiscard]] auto contains(const ast::AST& tree, ast::node_id id, source_location point) -> bool {
@@ -198,9 +198,9 @@ auto bound_member_completions(const mod::module_manager& manager,
     // placeholder member, then with a `;` after that too
     const auto cursor{offset_of(source, target)};
     for (const auto patch : {std::string_view{PLACEHOLDER}, std::string_view{PLACEHOLDER_STMT}}) {
-        std::string text{source.substr(0, cursor)};
+        std::string text{stdx::string::substr(source, 0, cursor)};
         text += patch;
-        text += source.substr(cursor);
+        text += stdx::string::substr(source, cursor);
 
         mod::module_t patched{module.path, module.parent_path, source_file{std::move(text)}};
         ghoti::arena  arena;

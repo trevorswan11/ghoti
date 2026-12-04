@@ -1,6 +1,7 @@
 #include "driver/cmd/lsp/rename.hh"
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -9,6 +10,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -17,6 +19,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/keywords.hh"
+#include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/text_edit.hh"
@@ -273,8 +276,8 @@ template <typename Params>
     -> bool {
     const std::string_view text{m.source};
     const auto             start{offset_of(text, m.ast.location_of(condition))};
-    const auto             written{
-        text.substr(start, offset_of(text, m.ast.end_location_of(condition)) - start)};
+    const auto             written{stdx::string::substr(
+        text, start, offset_of(text, m.ast.end_location_of(condition)) - start)};
     for (auto at{written.find(name)}; at != std::string_view::npos;
          at = written.find(name, at + 1)) {
         const auto before{at == 0 || !string_utils::is_word(written[at - 1])};
