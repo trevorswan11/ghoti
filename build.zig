@@ -283,6 +283,29 @@ const TestArtifacts = struct {
         const full_step = b.step("test-semantics", "Run the compile-time vs runtime differential suite over every type and boundary value");
         full_step.dependOn(&full.step);
 
+        // The language server's answers over all of std: slow, for changes to the index or rename
+        const lsp_std = BuildHelper.runArtifactWithEnv(b, self.driver_tests, stdlib_env);
+        lsp_std.addArg("[.lsp-std]");
+        lsp_std.has_side_effects = true;
+        const lsp_std_step = b.step("test-lsp-std", "Check the language server's hover, definitions and renames over all of std");
+        lsp_std_step.dependOn(&lsp_std.step);
+
+        // The language server's latency, held to a baseline kept in zig-out/bench-lsp. Meaningful
+        // only in a release build: `zig build bench-lsp --release`
+        const bench_record = b.option(bool, "bench-record", "Make this bench-lsp run the baseline later runs are held to") orelse false;
+        const bench_budget = b.option([]const u8, "bench-budget", "Also hold bench-lsp to the plan's budgets after a phase: none, phase1 or phase2 (default: none)") orelse "none";
+        const bench = BuildHelper.runArtifactWithEnv(b, self.driver_tests, &.{
+            stdlib_env[0],
+            .{ .name = "GHOTI_REPO_ROOT", .value = .{ .directory = b.path(".") } },
+            .{ .name = "GHOTI_BENCH_RECORD", .value = .{ .string = if (bench_record) "1" else "0" } },
+            .{ .name = "GHOTI_BENCH_BUDGET", .value = .{ .string = bench_budget } },
+        });
+        bench.addArg("[.bench-lsp]");
+        bench.has_side_effects = true;
+        bench.step.dependOn(b.getInstallStep());
+        const bench_step = b.step("bench-lsp", "Measure the language server's latency against this machine's baseline");
+        bench_step.dependOn(&bench.step);
+
         // Otherwise `zig build -Dinstall-tests-only=true` silently leaves stale test binaries behind
         if (install_only) b.getInstallStep().dependOn(test_step);
     }
