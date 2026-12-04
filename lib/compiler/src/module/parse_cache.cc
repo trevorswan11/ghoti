@@ -17,6 +17,7 @@ namespace ghoti::mod {
 
 auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena)
     -> syntax::diagnostics {
+    PROFILE_FUNCTION();
     syntax::parser p{source};
     p.enable_default_wrappers();
     return p.consume(ast, arena);

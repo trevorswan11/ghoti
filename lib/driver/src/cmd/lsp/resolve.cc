@@ -8,6 +8,7 @@
 
 #include <gsl/span>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -114,6 +115,7 @@ auto resolve_declaration(const mod::module_manager&        manager,
                          const mod::module_t&              from,
                          gsl::span<const std::string_view> path)
     -> stdx::option<found_declaration> {
+    PROFILE_FUNCTION();
     return resolve_from(manager, from, path, 0);
 }
 

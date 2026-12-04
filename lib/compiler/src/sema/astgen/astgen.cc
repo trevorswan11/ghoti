@@ -1032,6 +1032,7 @@ auto lower_module(const mod::module_t& mod, const settings& cx) -> lowered {
 }
 
 auto index_names(lowered_module& item) -> void {
+    PROFILE_FUNCTION();
     auto& m{*item.source};
     for (const auto& name : item.result.names) {
         const auto declaration{
@@ -1070,6 +1071,7 @@ auto index_names(lowered_module& item) -> void {
 }
 
 auto lower_reachable(mod::module_t& root, const settings& cx) -> std::vector<lowered_module> {
+    PROFILE_FUNCTION();
     std::vector<lowered_module>                                       out;
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> seen{&root};
     std::vector<gsl::not_null<mod::module_t*>>                        pending{&root};

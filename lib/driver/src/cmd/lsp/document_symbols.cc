@@ -4,6 +4,7 @@
 #include <utility>
 
 #include <nlohmann/json.hpp>
+#include <stdx/profiler.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
@@ -29,6 +30,7 @@ auto symbol_kind_of(const mod::module_t& module, const ast::decl_stmt& decl) -> 
 }
 
 auto document_symbols(const mod::module_t& module) -> nlohmann::json {
+    PROFILE_FUNCTION();
     auto out = nlohmann::json::array();
 
     for (const auto root_id : module.ast) {

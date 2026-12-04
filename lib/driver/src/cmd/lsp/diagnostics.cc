@@ -10,6 +10,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
@@ -105,6 +106,7 @@ auto sort_by_position(nlohmann::json& diagnostics) -> void {
 
 auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& lookup)
     -> nlohmann::json {
+    PROFILE_FUNCTION();
     auto                       out = nlohmann::json::array();
     const diagnostic_converter converter{module, lookup};
 

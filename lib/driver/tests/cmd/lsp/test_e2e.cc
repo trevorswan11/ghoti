@@ -2019,6 +2019,61 @@ TEST_CASE("ghoti lsp answers a request it was asked to cancel exactly once") {
     CHECK(UNWRAP(proc->close_stdin_and_wait()) == 0);
 }
 
+TEST_CASE("ghoti lsp answers completion with a flat list of items") {
+    constexpr std::string_view uri{"file:///test_e2e_completion.gh"};
+    auto                       proc{start_with_document("0", uri, R"(const Shape = interface {
+    pub const area = fn(&self): i32;
+};
+const total = fn(s: &impl Shape): i32 {
+    return s.area();
+};
+)")};
+
+    const auto complete_at{[&](i32 id, i32 line, i32 character) {
+        lsp::write_message(proc->stdin_stream(),
+                           {
+                               {"jsonrpc", "2.0"},
+                               {"id", id},
+                               {"method", "textDocument/completion"},
+                               {
+                                   "params",
+                                   {
+                                       {"textDocument", {{"uri", uri}}},
+                                       {"position", {{"line", line}, {"character", character}}},
+                                   },
+                               },
+                           });
+        auto response = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
+        while (!response.contains("id")) {
+            response = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
+        }
+        CHECK(response.at("id") == id);
+        return response.at("result");
+    }};
+    const auto labels_of{[](const nlohmann::json& items) {
+        std::vector<std::string> labels;
+        for (const auto& item : items) {
+            REQUIRE(item.is_object());
+            labels.emplace_back(item.at("label").get<std::string>());
+        }
+        return labels;
+    }};
+
+    // No bounded receiver, so the general list answers
+    const auto general = complete_at(2, 4, 4);
+    REQUIRE(general.is_array());
+    const auto general_labels{labels_of(general)};
+    CHECK(std::ranges::contains(general_labels, "total"));
+    CHECK(std::ranges::contains(general_labels, "return"));
+
+    // After `s.`, the members its `impl Shape` bound provides
+    const auto members = complete_at(3, 4, 13);
+    REQUIRE(members.is_array());
+    CHECK(labels_of(members) == std::vector<std::string>{"area"});
+
+    shut_down(*proc);
+}
+
 TEST_CASE("ghoti lsp analyzes code reading a missing import without verifying its GIR (#647)") {
     // The missing `ryu` poisons the generic instance silently, since its load error was reported
     constexpr std::string_view uri{"file:///test_e2e_missing_import.gh"};

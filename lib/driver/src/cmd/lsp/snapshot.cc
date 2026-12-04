@@ -65,6 +65,7 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
         return manager.find_loaded(path).transform(
             [](const mod::module_t& found) { return std::string_view{found.source}; });
     }};
+    PROFILE_SCOPE("lsp: index symbols and diagnostics");
     for (const auto& [mod_path, mod] : manager) {
         snapshot->workspace_index_[mod_path] = module_workspace_symbols(*mod);
         snapshot->diagnostics_.emplace_back(mod_path, to_lsp_diagnostics(*mod, lookup));
@@ -81,12 +82,14 @@ auto analysis_snapshot::module_of(const std::filesystem::path& path)
 }
 
 auto analysis_snapshot::text_of(const std::filesystem::path& path) -> stdx::option<std::string> {
+    PROFILE_FUNCTION();
     auto text{files_.load(path)};
     if (!text) { return stdx::none; }
     return std::move(*text);
 }
 
 auto analysis_snapshot::workspace_symbols(std::string_view query) -> nlohmann::json {
+    PROFILE_FUNCTION();
     auto out = nlohmann::json::array();
     for (const auto& [path, entries] : workspace_index_) {
         const auto uri{path_utils::path_to_uri(path)};

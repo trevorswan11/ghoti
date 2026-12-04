@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -111,6 +112,7 @@ auto quick_fix(std::string_view      title,
 auto capture_actions(const std::string&    uri,
                      const mod::module_t&  module,
                      const nlohmann::json& diagnostics) -> nlohmann::json {
+    PROFILE_FUNCTION();
     auto        out = nlohmann::json::array();
     const auto& tree{module.ast};
     for (const auto& diag : diagnostics) {
@@ -190,6 +192,7 @@ auto capture_actions(const std::string&    uri,
 }
 
 auto code_actions(const std::string& uri, const nlohmann::json& diagnostics) -> nlohmann::json {
+    PROFILE_FUNCTION();
     auto out = nlohmann::json::array();
 
     for (const auto& diag : diagnostics) {
