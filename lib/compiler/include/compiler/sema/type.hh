@@ -339,6 +339,8 @@ struct union_t {
     stdx::option<type&> tag_enum{};
     // Each field's declared name, in declaration order
     gsl::span<const std::string_view> field_names{};
+    // Each field's `@[mark(M)]` types
+    gsl::span<const gsl::span<const gsl::not_null<type*>>> field_markers{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -370,6 +372,8 @@ struct struct_t {
     gsl::span<const std::string_view> field_names{};
     // Whether each field is `pub`, for a struct with no declaration in any AST
     gsl::span<const bool> field_public{};
+    // Each field's `@[mark(M)]` types
+    gsl::span<const gsl::span<const gsl::not_null<type*>>> field_markers{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;

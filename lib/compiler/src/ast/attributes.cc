@@ -137,6 +137,17 @@ constexpr std::array ALL_ATTRIBUTES{
         .doc = "Implements each interface for the declared struct, union or enum, or for every "
                "instance a type constructor makes, through the interface's default methods",
     },
+    attribute_spec{
+        .name      = "mark",
+        .kind      = attribute_kind::MARK,
+        .min_args  = 1,
+        .max_args  = 1,
+        .targets   = attribute_target::FIELD,
+        .signature = "mark(type)",
+        .doc       = "Tags a field or variant with a type, which `@typeInfo` lists in its `markers` "
+                     "for code that walks the fields, like `std.cmp.Skip` for the derived comparisons",
+        .repeatable = true,
+    },
 };
 
 [[nodiscard]] auto parse_attribute_args(syntax::parser& parser)
@@ -187,7 +198,7 @@ check_arity(const attribute_spec& spec, usize arg_count, const syntax::token_t& 
                                syntax::error::UNKNOWN_ATTRIBUTE,
                                name_token);
     }
-    if (seen.find(spec->kind)) {
+    if (!spec->repeatable && seen.find(spec->kind)) {
         return make_syntax_err(fmt::format("Attribute '{}' may only appear once", spec->name),
                                syntax::error::DUPLICATE_ATTRIBUTE,
                                name_token);

@@ -471,6 +471,9 @@ class compilation {
     [[nodiscard]] static auto nominal_number(const sema::type& t) -> usize;
     // A copy of `name` that lives as long as the context
     [[nodiscard]] auto lasting_name(std::string_view name) -> std::string_view;
+    // A copy of a field's markers that lives as long as the context
+    [[nodiscard]] auto lasting_markers(gsl::span<const gsl::not_null<sema::type*>> markers)
+        -> gsl::span<const gsl::not_null<sema::type*>>;
     // The nominal `inst` declared outside any comptime call, if it was declared yet
     [[nodiscard]] auto existing_nominal(const unit& u, inst_id inst) -> stdx::option<nominal&>;
     // Names an anonymous nominal type for the declaration that declared it

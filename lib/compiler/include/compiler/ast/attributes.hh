@@ -44,6 +44,7 @@ enum class attribute_kind : u8 {
     NO_BUILTINS,
     TARGET_FEATURES,
     DERIVE,
+    MARK,
 };
 
 // Mirrors `builtin.BranchHint`
@@ -102,6 +103,8 @@ struct attribute_spec {
     attribute_target targets;
     std::string_view signature; // For tooling, e.g. `visibility(builtin.Visibility)`
     std::string_view doc;
+    // Whether one list may name it more than once
+    bool repeatable{false};
 };
 
 [[nodiscard]] auto attribute_spec_of(std::string_view name) noexcept
