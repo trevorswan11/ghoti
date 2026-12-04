@@ -28,8 +28,10 @@ pub const MIN_BUFFER_SIZE = 53;
 pub const Mode = enum { scientific, decimal };
 
 /// Returns the minimum buffer size needed to render every value of `T` in `mode` at full precision
-pub const buffer_size = fn(comptime mode: Mode, comptime T: type): comptime_int {
-    comptime @assert(@typeInfo(T) == .float);
+pub const buffer_size = fn(
+    comptime mode: Mode,
+    comptime T: type,
+): comptime_int where (@typeInfo(T) == .float) {
     return match comptime (mode) {
         .scientific => MIN_BUFFER_SIZE,
         // Based on the minimum subnormal values

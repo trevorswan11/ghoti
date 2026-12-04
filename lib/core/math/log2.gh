@@ -77,14 +77,16 @@ test "Log2Int construction" {
     @expect(Log2Int(u32) == u5);
 }
 
-/// Return the log base 2 of integer value x, rounding down to the nearest integer.
-pub const log2_int = fn(comptime T: type, x: T): Log2Int(T) {
+/// Whether `T` is an unsigned integer type
+const is_unsigned_int = fn(comptime T: type): bool {
     const info = @typeInfo(T);
-    if comptime (info != .int or info.int.signedness != .unsigned) {
-        @compileError("requires an unsigned integer, got " ++ @typeName(T));
-    }
+    return info == .int and info.int.signedness == .unsigned;
+};
+
+/// Return the log base 2 of integer value x, rounding down to the nearest integer.
+pub const log2_int = fn(comptime T: type, x: T): Log2Int(T) where (is_unsigned_int(T)) {
     @assert(x != 0);
-    return @intCast(Log2Int(T), info.int.bits - 1 - @clz(x));
+    return @intCast(Log2Int(T), @typeInfo(T).int.bits - 1 - @clz(x));
 };
 
 test "log2_int" {
@@ -113,11 +115,7 @@ pub const Log2IntCeil = fn(comptime T: type): type {
     };
 };
 
-pub const log2_int_ceil = fn(comptime T: type, x: T): Log2IntCeil(T) {
-    const info = @typeInfo(T);
-    if comptime (info != .int or info.int.signedness != .unsigned) {
-        @compileError("requires an unsigned integer, got " ++ @typeName(T));
-    }
+pub const log2_int_ceil = fn(comptime T: type, x: T): Log2IntCeil(T) where (is_unsigned_int(T)) {
     @assert(x != 0);
     if (x == 1) return 0;
     let log2_val: Log2IntCeil(T) = log2_int(T, x - 1);

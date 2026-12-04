@@ -49,12 +49,13 @@ pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
 };
 
 /// The element type of a slice or array type
-pub const Elem = fn(comptime T: type): type {
+pub const Elem = fn(
+    comptime T: type,
+): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array) {
     const info = @typeInfo(T);
     if comptime (info == .slice) {
         return info.slice.child;
     }
-    @assert(info == .array, "Elem expects a slice or array type");
     return info.array.child;
 };
 

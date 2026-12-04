@@ -13,8 +13,7 @@ const pow5_bits = backend.pow5_bits;
 pub const SPECIAL_EXPONENT: i32 = 0x7fffffff;
 
 /// A float decomposed into `mantissa * 10^exponent`, with nan and inf flagged by `SPECIAL_EXPONENT`
-pub const FloatDecimal = fn(comptime T: type): type {
-    comptime @assert(T == u64 or T == u128);
+pub const FloatDecimal = fn(comptime T: type): type where (T == u64 or T == u128) {
     return struct {
         pub mantissa: T,
         pub exponent: i32,
@@ -28,8 +27,10 @@ pub const DecimalInt = fn(comptime T: type): type {
 };
 
 /// Decomposes `value` into its shortest round-trip decimal form
-pub const to_decimal = fn(comptime T: type, value: T): FloatDecimal(DecimalInt(T)) {
-    comptime @assert(@typeInfo(T) == .float);
+pub const to_decimal = fn(
+    comptime T: type,
+    value: T,
+): FloatDecimal(DecimalInt(T)) where (@typeInfo(T) == .float) {
     const Bits = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
     const mantissa_bits = std.math.float_mantissa_bits(T);
     const explicit_leading_bit = mantissa_bits != std.math.float_fractional_bits(T);
