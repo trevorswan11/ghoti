@@ -99,6 +99,11 @@ templ InternalsBuiltinsPage() {
 	<p>
 		A compile-time is-a predicate. The first argument may be a type or a value (a value is treated as <code>{ "@TypeOf(value)" }</code>); <code>I</code> is an interface or an intersection <code>(A + B)</code>. Folds to <code>true</code> when the type implements every interface named, <code>false</code> otherwise.
 	</p>
+	<h3>{ "@instanceOf" }</h3>
+	<pre><code class="language-ghoti">{ `@instanceOf(T_or_value: auto, comptime Ctor: auto): bool` }</code></pre>
+	<p>
+		Whether a call of the type constructor <code>Ctor</code> made the type: <code>{ "@instanceOf(Box(i32), Box)" }</code> is <code>true</code>, and so is it through an alias of <code>Box</code>. As with <code>{ "@implements" }</code>, a value stands for its type. <code>Ctor</code> must be a function of <code>comptime</code> parameters returning <code>type</code>. It folds at compile time, so it works in <code>{ "if comptime" }</code> and in a <code>where</code> condition: <code>{ "where (@instanceOf(B, Box))" }</code>.
+	</p>
 	<h2>Target Information</h2>
 	<h3>{ "@targetOs" }</h3>
 	<pre><code class="language-ghoti">{ `@targetOs(): [:0]u8` }</code></pre>

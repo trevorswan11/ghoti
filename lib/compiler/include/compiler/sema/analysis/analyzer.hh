@@ -1851,6 +1851,9 @@ class analyzer {
         -> result<operand>;
     [[nodiscard]] auto builtin_implements(gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    // Whether a type is an instance the type constructor in `args[1]` made
+    [[nodiscard]] auto builtin_instance_of(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
     // A runtime `@assert` or `@verify`, a call to the handler where the condition fails
     [[nodiscard]] auto builtin_llvm_intrinsic(gsl::span<const ref> args, const source& src)
         -> result<operand>;

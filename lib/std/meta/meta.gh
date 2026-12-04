@@ -42,10 +42,19 @@ pub const return_type = fn(comptime T: type): type {
 
 /// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`, from `@[mark(M)]`
 pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
-    unroll for (field.markers) |marker| {
-        if comptime (marker == M) return true;
+    unroll for (field.markers) |m| {
+        if comptime (m == M) return true;
     }
     return false;
+};
+
+/// The first of a field info's markers that the type constructor `Ctor` made, as `Units` finds
+/// `@[mark(Units(.ms))]`, so a marker can carry data in its own declarations
+pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
+    unroll for (field.markers) |m| {
+        if comptime (@instanceOf(m, Ctor)) return .{ .some = m };
+    }
+    return .empty;
 };
 
 /// The element type of a slice or array type
@@ -62,6 +71,33 @@ pub const Elem = fn(
 const Units = struct {};
 
 const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
+
+const TimeUnit = enum { ms, us };
+
+const Timing = fn(comptime u: TimeUnit): type {
+    return struct {
+        pub const unit = u;
+    };
+};
+
+const Plain = struct {};
+
+const Timed =
+    struct { @[mark(Plain), mark(Timing(.ms)), mark(Timing(.us))] latency: u64, plain: u64 };
+
+test marker "finds the first marker a type constructor made" {
+    const fields = @typeInfo(Timed).struct.fields;
+    const unit = match comptime (marker(fields[0], Timing)) {
+        .some => |M| M.unit,
+        .none => @compileError("expected a Timing marker"),
+    };
+    @expect(unit == .ms);
+    const missing = match comptime (marker(fields[1], Timing)) {
+        .some => false,
+        .none => true,
+    };
+    @expect(missing);
+}
 
 test has_marker "finds a field's markers" {
     const fields = @typeInfo(Reading).struct.fields;

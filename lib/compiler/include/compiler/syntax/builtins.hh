@@ -114,6 +114,7 @@ enum class builtin_t : u8 {
     FAIL,
     SKIP,
     IMPLEMENTS,
+    INSTANCE_OF,
     ASSERT,
     VERIFY,
     DYN_CAST,
@@ -261,6 +262,7 @@ constexpr builtin_def TRAP{"@trap", builtin_t::TRAP};
 
 constexpr builtin_def SRC{"@src", builtin_t::SRC};
 constexpr builtin_def IMPLEMENTS{"@implements", builtin_t::IMPLEMENTS};
+constexpr builtin_def INSTANCE_OF{"@instanceOf", builtin_t::INSTANCE_OF};
 constexpr builtin_def EXPECT{"@expect", builtin_t::EXPECT};
 constexpr builtin_def REQUIRE{"@require", builtin_t::REQUIRE};
 constexpr builtin_def FAIL{"@fail", builtin_t::FAIL};
@@ -399,6 +401,7 @@ constexpr std::array ALL_BUILTINS{
     builtins::TRAP,
     builtins::SRC,
     builtins::IMPLEMENTS,
+    builtins::INSTANCE_OF,
     builtins::EXPECT,
     builtins::REQUIRE,
     builtins::FAIL,
