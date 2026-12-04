@@ -39,8 +39,11 @@ namespace {
 lsp_session::lsp_session() : lsp_session{options{}} {}
 
 lsp_session::lsp_session(options opts)
-    : proc_{stdx::make_box<piped_process>(mock_argv{std::vector<std::string>{
-          ghoti_binary_path().string(), "lsp", "--debounce-ms", std::move(opts.debounce_ms)}})} {
+    : proc_{stdx::make_box<piped_process>(
+          mock_argv{std::vector<std::string>{opts.binary.value_or(ghoti_binary_path()).string(),
+                                             "lsp",
+                                             "--debounce-ms",
+                                             std::move(opts.debounce_ms)}})} {
     REQUIRE(proc_->is_running());
     if (!opts.initialize) { return; }
 
@@ -81,11 +84,15 @@ auto lsp_session::open(std::string_view uri, std::string_view marked_text) -> vo
 }
 
 auto lsp_session::change(std::string_view uri, std::string_view marked_text) -> void {
+    send_change(uri, marked_text);
+    await_diagnostics(uri);
+}
+
+auto lsp_session::send_change(std::string_view uri, std::string_view marked_text) -> void {
     const auto version{++versions_[std::string{uri}]};
     notify("textDocument/didChange",
            {{"textDocument", {{"uri", uri}, {"version", version}}},
             {"contentChanges", lsp::json::array({{{"text", unmark(marked_text)}}})}});
-    await_diagnostics(uri);
 }
 
 auto lsp_session::position(std::string_view marker) const -> lsp::json {

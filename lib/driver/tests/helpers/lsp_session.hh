@@ -29,6 +29,8 @@ class lsp_session {
         stdx::option<std::filesystem::path> workspace{};
         // False to drive `initialize` from the test
         bool initialize{true};
+        // The server to run, when not the `ghoti` beside the tests
+        stdx::option<std::filesystem::path> binary{};
     };
 
   public:
@@ -46,6 +48,10 @@ class lsp_session {
     auto open(std::string_view uri, std::string_view marked_text) -> void;
     // Replaces the whole text of `uri`, waiting for the diagnostics of the new text
     auto change(std::string_view uri, std::string_view marked_text) -> void;
+    // Replaces the whole text of `uri` without waiting for anything
+    auto send_change(std::string_view uri, std::string_view marked_text) -> void;
+    // Reads messages until `uri`'s diagnostics are published
+    auto await_diagnostics(std::string_view uri) -> void;
 
     // The position of `$marker` in the last text holding it, as an LSP `Position`
     [[nodiscard]] auto position(std::string_view marker) const -> lsp::json;
@@ -70,8 +76,6 @@ class lsp_session {
     auto send(const lsp::json& message) -> void;
     // Reads messages until the response to `id`, keeping the notifications before it
     [[nodiscard]] auto await_response(i64 id) -> lsp::json;
-    // Reads messages until `uri`'s diagnostics are published
-    auto await_diagnostics(std::string_view uri) -> void;
     auto keep(const lsp::json& notification) -> void;
     // `marked_text` with its markers removed, recording each one's position
     [[nodiscard]] auto unmark(std::string_view marked_text) -> std::string;
