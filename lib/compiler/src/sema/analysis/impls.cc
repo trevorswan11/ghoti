@@ -289,6 +289,11 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
 
 auto compilation::impls_of(sema::type& target)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
+    // A `mut` view of a nominal type, like an element of a `[]mut T`, has the type's impls
+    if (const auto n{nominal_of(target)}; n && n->type.get() != &target) {
+        return impls_of(*n->type);
+    }
+
     std::vector<gsl::not_null<impl_instance*>> found;
     for (const auto entry : impls_) { TRY(apply_impl(*entry, target, found)); }
 
