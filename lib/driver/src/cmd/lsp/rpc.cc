@@ -1,18 +1,16 @@
 #include "driver/cmd/lsp/rpc.hh"
 
 #include <algorithm>
-#include <cctype>
-#include <charconv>
 #include <ios>
 #include <istream>
 #include <ostream>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -33,11 +31,7 @@ auto try_parse_content_length(std::string_view line) -> stdx::option<usize> {
 
     auto value{stdx::string::substr(line, prefix.size())};
     while (!value.empty() && value.front() == ' ') { value.remove_prefix(1); }
-
-    usize      length{0};
-    const auto res{std::from_chars(value.cbegin(), value.cend(), length)};
-    if (res.ec != std::errc{} || res.ptr != value.cend()) { return stdx::none; }
-    return length;
+    return string_utils::parse_int<usize>(value);
 }
 
 } // namespace
@@ -45,8 +39,9 @@ auto try_parse_content_length(std::string_view line) -> stdx::option<usize> {
 auto read_framed_message(std::istream& in, std::ostream& error_stream)
     -> stdx::result<json, read_failure> {
     PROFILE_FUNCTION();
+    using namespace stdx::size_literals;
     // Far beyond any real document; rejecting it avoids allocating whatever a bad header claims
-    constexpr usize max_message_bytes{usize{256} * 1'024 * 1'024};
+    constexpr usize max_message_bytes{256_MiB};
 
     stdx::option<usize> content_length;
     std::string         line;

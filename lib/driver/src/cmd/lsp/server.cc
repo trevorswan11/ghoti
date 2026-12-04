@@ -212,8 +212,7 @@ auto lsp_server::execute() -> stdx::result<void, clap::error> {
 #if GHOTI_WINDOWS
     win32::set_binary_stdio();
 #endif
-    // `std::cin` flushes `std::cout` before each read. The reader thread would then write the
-    // loop's output too, and wait on a client that isn't reading until it can write its own message
+    // Prevent hangs as `std::cin` flushes `std::cout` before each read
     std::cin.tie(nullptr);
 
     state server{error_stream_};

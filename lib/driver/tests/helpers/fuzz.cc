@@ -34,6 +34,7 @@
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests::fuzz {
 
@@ -839,7 +840,7 @@ auto harness::from_env() -> harness {
     std::filesystem::create_directories(h.work_dir);
     std::filesystem::create_directories(h.cases_dir);
     if (const auto jobs{get_env("GHOTI_FUZZ_JOBS")}) {
-        h.jobs = std::max<usize>(1, std::stoul(std::string{*jobs}));
+        h.jobs = std::max<usize>(1, UNWRAP(string_utils::parse_int<usize>(*jobs)));
     } else {
         h.jobs = std::max<usize>(1, std::thread::hardware_concurrency());
     }

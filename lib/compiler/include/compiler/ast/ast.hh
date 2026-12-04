@@ -18,8 +18,10 @@
 #include "compiler/ast/kind.hh"
 #include "compiler/ast/traits.hh"
 #include "compiler/ast/visitor.hh"
+#include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/interner.hh"
 #include "compiler/syntax/token.hh"
+#include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::ast {

@@ -264,8 +264,7 @@ template <typename Params>
         if (label.name && same_node(ast::node_id{*label.name}, name)) { return name_role::LABEL; }
     }
 
-    // A capture binds a value that only expressions use. Anything else, like `.len` on a slice,
-    // which the index records as its own declaration, isn't something a rename knows
+    // A capture binds a value that only expressions use. Anything like `.len` on a slice is unknown
     return is_capture(tree, name) ? name_role::RENAMEABLE : name_role::UNKNOWN;
 }
 

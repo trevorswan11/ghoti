@@ -221,8 +221,6 @@ TEST_CASE("ghoti lsp keeps reading edits while the client hasn't read what it pu
     std::string large{broken};
     while (large.size() < 64 * 1'024) { large += "// padding the edit out to a large message\n"; }
 
-    // Before the fix the server's reader thread waited to flush its output before reading these,
-    // while this thread waited to finish writing them before reading anything
     session.open(uri, "pub const ${x}x = 1;\n");
     for (usize i{0}; i < 16; ++i) { session.send_change(uri, large); }
     session.send_change(uri, "pub const ${x}x = 1;\n");

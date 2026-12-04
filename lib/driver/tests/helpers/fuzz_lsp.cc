@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -16,11 +15,14 @@
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
 #include "helpers/fuzz.hh"
 #include "helpers/fuzz_syntax.hh"
+#include "support/string_utils.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests::fuzz {
 
@@ -292,9 +294,9 @@ auto split_session(std::string_view script) -> std::vector<std::string> {
         const auto header{script.find(HEADER, at)};
         const auto body{script.find("\r\n\r\n", at)};
         if (header != at || body == std::string_view::npos) { break; }
-        usize      length{0};
-        const auto digits{script.substr(at + HEADER.size(), body - at - HEADER.size())};
-        std::from_chars(digits.data(), digits.data() + digits.size(), length);
+        const auto digits{
+            stdx::string::substr(script, at + HEADER.size(), body - at - HEADER.size())};
+        const auto length{UNWRAP(string_utils::parse_int<usize>(digits))};
         const auto end{std::min(script.size(), body + 4 + length)};
         messages.emplace_back(script.substr(at, end - at));
         at = end;

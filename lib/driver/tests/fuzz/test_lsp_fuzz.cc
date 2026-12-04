@@ -1,11 +1,8 @@
-#include <atomic>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <ios>
-#include <mutex>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -15,7 +12,10 @@
 
 #include "helpers/fuzz.hh"
 #include "helpers/fuzz_lsp.hh"
+#include "helpers/fuzz_syntax.hh"
 #include "support/env.hh"
+#include "support/string_utils.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -37,10 +37,10 @@ TEST_CASE("Language server fuzz", "[.fuzz-lsp]") {
         pool.add(program.source, fuzz::node_spans(program.source));
     }
 
-    const auto           seed{u64{std::random_device{}()}};
-    const auto           deadline{std::chrono::steady_clock::now() +
-                                  std::chrono::minutes{std::stoul(std::string{*budget})}};
-    std::mt19937_64      rng{seed};
+    const auto      seed{u64{std::random_device{}()}};
+    const auto      deadline{std::chrono::steady_clock::now() +
+                             std::chrono::minutes{UNWRAP(string_utils::parse_int<u32>(*budget))}};
+    std::mt19937_64 rng{seed};
     fuzz::failure_groups groups;
     usize                sessions{0};
     for (usize round{0}; std::chrono::steady_clock::now() < deadline; ++round) {

@@ -149,8 +149,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         const auto name{literal_name(*literal)};
         const auto kind{target.get_kind()};
         if (kind == sema::type_kind::ENUM_LITERAL) { return op; }
-        // Members are looked up where `.name` is written, since `src` may be the declaration it's
-        // stored into, which the index would then record as the member
+        // Resolved at `.name`, as `src` may be the receiving decl recorded as the member
         const auto& name_src{src_of(literal->inst)};
 
         // `.name` as a function is the member of the type it returns

@@ -290,8 +290,7 @@ const TestArtifacts = struct {
         const lsp_std_step = b.step("test-lsp-std", "Check the language server's hover, definitions and renames over all of std");
         lsp_std_step.dependOn(&lsp_std.step);
 
-        // The language server's latency, held to a baseline kept in zig-out/bench-lsp. Meaningful
-        // only in a release build: `zig build bench-lsp --release`
+        // The language server's latency, held to a baseline kept in zig-out/bench-lsp
         const bench_record = b.option(bool, "bench-record", "Make this bench-lsp run the baseline later runs are held to") orelse false;
         const bench_budget = b.option([]const u8, "bench-budget", "Also hold bench-lsp to the plan's budgets after a phase: none, phase1 or phase2 (default: none)") orelse "none";
         const bench = BuildHelper.runArtifactWithEnv(b, self.driver_tests, &.{

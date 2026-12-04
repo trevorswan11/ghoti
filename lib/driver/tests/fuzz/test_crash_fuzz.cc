@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -23,7 +22,9 @@
 #include "helpers/fuzz_reduce.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 #include "support/subprocess.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -40,12 +41,6 @@ constexpr std::chrono::seconds REDUCE_BUDGET{90};
     return {.name = "case", .exit_code = exit_code, .output = std::move(output), .check = check};
 }
 
-[[nodiscard]] auto parse_u64(std::string_view text) -> u64 {
-    u64 value{0};
-    std::from_chars(text.data(), text.data() + text.size(), value);
-    return value;
-}
-
 [[nodiscard]] auto repo_root() -> std::filesystem::path {
     const auto root{get_env("GHOTI_REPO_ROOT")};
     return root ? std::filesystem::path{*root} : std::filesystem::current_path();
@@ -59,7 +54,7 @@ constexpr std::chrono::seconds REDUCE_BUDGET{90};
 
 [[nodiscard]] auto minutes_from_env() -> std::chrono::minutes {
     const auto budget{get_env("GHOTI_FUZZ_MINUTES")};
-    return std::chrono::minutes{budget ? parse_u64(*budget) : 0};
+    return std::chrono::minutes{budget ? UNWRAP(string_utils::parse_int<u64>(*budget)) : 0};
 }
 
 auto print_summary(const fuzz::harness&        h,
@@ -241,7 +236,8 @@ TEST_CASE("Crash fuzz", "[.fuzz-crash]") {
     REQUIRE(std::filesystem::exists(h.ghoti));
 
     const auto   replay_seed{get_env("GHOTI_FUZZ_SEED")};
-    const u64    seed{replay_seed ? parse_u64(*replay_seed) : u64{std::random_device{}()}};
+    const u64    seed{replay_seed ? UNWRAP(string_utils::parse_int<u64>(*replay_seed))
+                                  : u64{std::random_device{}()}};
     const auto   start{std::chrono::steady_clock::now()};
     fuzz::corpus evolving{corpus_dir};
     const auto result{fuzz::run_campaign(h, programs, evolving, seed, start + minutes_from_env())};

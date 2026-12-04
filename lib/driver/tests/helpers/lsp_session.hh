@@ -76,7 +76,7 @@ class lsp_session {
     auto send(const lsp::json& message) -> void;
     // Reads messages until the response to `id`, keeping the notifications before it
     [[nodiscard]] auto await_response(i64 id) -> lsp::json;
-    auto keep(const lsp::json& notification) -> void;
+    auto               keep(const lsp::json& notification) -> void;
     // Marks the diagnostics published for `uri` so far as old, for `await_diagnostics`
     auto expect_diagnostics(std::string_view uri) -> void;
     // `marked_text` with its markers removed, recording each one's position
@@ -88,11 +88,11 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, i64>       versions_;
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
-    // How many times each document's diagnostics were published, and the count when its text
-    // last changed
-    ankerl::unordered_dense::map<std::string, usize>     published_;
-    ankerl::unordered_dense::map<std::string, usize>     awaited_;
-    bool                                                 shut_down_{false};
+    // How many times each document's diagnostics were published
+    ankerl::unordered_dense::map<std::string, usize> published_;
+    // The count when each document's diagnostics' text last changed
+    ankerl::unordered_dense::map<std::string, usize> awaited_;
+    bool                                             shut_down_{false};
 };
 
 } // namespace ghoti::tests

@@ -1,9 +1,9 @@
 #include <array>
 #include <filesystem>
 #include <iostream>
-#include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/memory.hh>
@@ -11,9 +11,11 @@
 
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/syntax/lexer.hh"
+#include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -48,6 +50,7 @@ struct floors {
     usize hover;
     usize definition;
 };
+
 constexpr std::array FLOORS{
     floors{.hover = 87, .definition = 92}, // name
     floors{.hover = 59, .definition = 59}, // member
@@ -57,8 +60,7 @@ constexpr std::array FLOORS{
 
 } // namespace
 
-TEST_CASE(
-    "hover and go-to-definition answer on the probe's identifiers at least as often as before") {
+TEST_CASE("hover and go-to-def answer on the probe's identifiers at least as often as before") {
     const auto path{std::filesystem::weakly_canonical("lib/driver/tests/data/lsp/probe/probe.gh")};
     mod::overlay_loader loader;
     auto                session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};

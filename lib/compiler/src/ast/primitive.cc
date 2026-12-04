@@ -31,7 +31,7 @@ namespace ghoti::ast {
 
 namespace {
 
-// `std::from_chars` has no 128-bit overload; fold digits by hand and flag overflow.
+// `std::from_chars` has no 128-bit overload so fold digits by hand and flag overflow.
 [[nodiscard]] auto parse_u128(std::string_view digits, u32 radix, bool& overflow) noexcept -> u128 {
     constexpr u128 max{~static_cast<u128>(0)};
     u128           value{0};

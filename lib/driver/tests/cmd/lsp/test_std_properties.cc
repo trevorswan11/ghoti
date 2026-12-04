@@ -8,9 +8,11 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <gsl/pointers>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -18,6 +20,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/syntax/lexer.hh"
+#include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/references.hh"
@@ -27,19 +30,16 @@
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 #include "support/test.hh"
-
-// Properties of the language server's answers over the whole standard library. Slow, so hidden:
-// `zig build test-lsp-std` runs them
 
 namespace ghoti::tests {
 
 namespace {
 
 [[nodiscard]] auto std_entry() -> std::filesystem::path {
-    const auto entry{get_env_path("GHOTI_STDLIB")};
-    REQUIRE(entry);
-    return std::filesystem::weakly_canonical(*entry);
+    const auto entry{UNWRAP(get_env_path("GHOTI_STDLIB"))};
+    return std::filesystem::weakly_canonical(entry);
 }
 
 // Every identifier token of each std module the entry reaches, with the module it's in
@@ -104,9 +104,7 @@ auto for_each_identifier(const mod::module_manager&   manager,
 
 } // namespace
 
-TEST_CASE("hover and definition answer every std identifier without throwing, and a definition "
-          "names what was asked about",
-          "[.lsp-std]") {
+TEST_CASE("hover and definition answer every std identifier without throwing", "[.lsp-std]") {
     const auto          entry{std_entry()};
     mod::overlay_loader loader;
     auto                session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
@@ -156,11 +154,10 @@ TEST_CASE("renaming a sample of std declarations adds no diagnostics", "[.lsp-st
     const auto& manager{baseline->get_manager()};
     const auto  expected{diagnostic_count(manager)};
 
-    // Each symbol once, by where it's declared. Asking the rename guard is slow, so it's asked
-    // only about the sample below
+    // Each symbol once, by where it's declared
     struct candidate {
-        const mod::module_t* module;
-        source_location      at;
+        gsl::not_null<const mod::module_t*> module;
+        source_location                     at;
     };
     std::vector<candidate>                                        candidates;
     ankerl::unordered_dense::set<located_span, located_span_hash> seen;
@@ -176,7 +173,10 @@ TEST_CASE("renaming a sample of std declarations adds no diagnostics", "[.lsp-st
 
     // An even sample of as many as GHOTI_LSP_STD_RENAMES asks for, from the symbols the guard
     // accepts. The step leaves room for the ones it refuses
-    const auto wanted{std::stoul(std::string{get_env("GHOTI_LSP_STD_RENAMES").value_or("40")})};
+    const auto wanted{
+        get_env("GHOTI_LSP_STD_RENAMES")
+            .and_then([](std::string_view envvar) { return string_utils::parse_int<u32>(envvar); })
+            .value_or(40)};
     constexpr usize REFUSED_SHARE{4};
     const auto      step{
         std::max<usize>(1, candidates.size() / std::max<usize>(1, wanted * REFUSED_SHARE))};

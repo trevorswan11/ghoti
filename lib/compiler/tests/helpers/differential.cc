@@ -1,11 +1,10 @@
 #include "helpers/differential.hh"
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <random>
 #include <string>
@@ -15,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
 #include <fmt/format.h>
+#include <fmt/ostream.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -34,8 +34,10 @@
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/int128.hh"
+#include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests::differential {
 
@@ -103,7 +105,7 @@ class phase_timer {
         static const bool enabled{get_env("GHOTI_DIFF_TRACE").has_value()};
         if (!enabled) { return; }
         const std::chrono::duration<double> elapsed{std::chrono::steady_clock::now() - start_};
-        fmt::println(stderr, "[diff] {:8.3f}s  {}", elapsed.count(), label_);
+        fmt::println(std::cerr, "[diff] {:8.3f}s  {}", elapsed.count(), label_);
     }
     MAKE_PINNED(phase_timer);
 
@@ -710,15 +712,15 @@ auto scalar_type::mask() const -> u128 { return ones(kind == scalar_kind::BOOL ?
 auto int_type(std::string_view name) -> scalar_type {
     if (name == "isize") { return {std::string{name}, scalar_kind::SIGNED, 64}; }
     if (name == "usize") { return {std::string{name}, scalar_kind::UNSIGNED, 64}; }
-    u16 bits{0};
-    std::from_chars(name.data() + 1, name.data() + name.size(), bits);
+    const auto bits{
+        UNWRAP(string_utils::parse_int<u16>({name.data() + 1, name.data() + name.size()}))};
     return {
         std::string{name}, name.front() == 'i' ? scalar_kind::SIGNED : scalar_kind::UNSIGNED, bits};
 }
 
 auto float_type(std::string_view name) -> scalar_type {
-    u16 bits{0};
-    std::from_chars(name.data() + 1, name.data() + name.size(), bits);
+    const auto bits{
+        UNWRAP(string_utils::parse_int<u16>({name.data() + 1, name.data() + name.size()}))};
     return {std::string{name}, scalar_kind::FLOAT, bits};
 }
 
@@ -774,7 +776,7 @@ auto random_value(const scalar_type& type, std::mt19937_64& rng) -> u128 {
 auto make_rng() -> std::mt19937_64 {
     u64 seed{0x9e3779b97f4a7c15ULL};
     if (const auto env{get_env("GHOTI_DIFF_SEED")}) {
-        std::from_chars(env->data(), env->data() + env->size(), seed);
+        seed = UNWRAP(string_utils::parse_int<u64>(*env));
     }
     return std::mt19937_64{seed};
 }
@@ -782,7 +784,7 @@ auto make_rng() -> std::mt19937_64 {
 auto random_iterations() -> usize {
     usize iters{full_depth() ? 32UZ : 8UZ};
     if (const auto env{get_env("GHOTI_DIFF_ITERS")}) {
-        std::from_chars(env->data(), env->data() + env->size(), iters);
+        iters = UNWRAP(string_utils::parse_int<usize>(*env));
     }
     return iters;
 }
@@ -907,7 +909,7 @@ auto check_all(const std::vector<expr_template>& templates, const options& opts)
             // Set aside what can't link yet, then rerun the rest of the batch
             if (!missing.empty()) {
                 if (get_env("GHOTI_DIFF_TRACE")) {
-                    fmt::println(stderr, "[diff] batch is missing {}", fmt::join(missing, ", "));
+                    fmt::println(std::cerr, "[diff] batch is missing {}", fmt::join(missing, ", "));
                 }
                 const auto before{batch.size()};
                 std::erase_if(batch, [&](usize t) {

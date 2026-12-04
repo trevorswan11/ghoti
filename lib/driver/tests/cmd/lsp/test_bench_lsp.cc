@@ -1,16 +1,20 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iostream>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <fmt/ostream.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -19,12 +23,8 @@
 #include "helpers/lsp_session.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
+#include "support/subprocess.hh"
 #include "support/tempfile.hh"
-#include "support/test.hh"
-
-// `zig build bench-lsp`: the language server's latency on real workspaces, against a baseline kept
-// on this machine. Hidden, since it takes minutes and its numbers only mean something in a release
-// build. Section 6.1 of the LSP quality plan describes each measurement
 
 namespace ghoti::tests {
 
@@ -82,8 +82,7 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     return {{"line", line}, {"character", at + DECL.size() - line_start}};
 }
 
-// A formatted file of `count` chained functions, each using the one field of `S` once, as large
-// files are. Not `f<n>`, since `f16` and its kin are type names
+// A formatted file of `count` chained functions, each using the one field of `S` once
 [[nodiscard]] auto chained_functions(usize count) -> std::string {
     std::string text{"const S = struct { v: i32 };\n"
                      "\n"
@@ -123,14 +122,14 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
                            const std::filesystem::path& scratch) -> measurements {
     measurements out;
     // Printed as taken, so a long run shows where it is
-    const auto   record{[&](std::string_view metric, f64 ms) {
+    const auto record{[&](std::string_view metric, f64 ms) {
         fmt::println(std::cout, "{} {}: {:.1f} ms", work.name, metric, ms);
         std::cout.flush();
         out.emplace_back(metric, ms);
     }};
-    const auto   uri{path_utils::path_to_uri(work.file)};
-    const auto   text{path_utils::read_file(work.file)};
-    const auto   at{
+    const auto uri{path_utils::path_to_uri(work.file)};
+    const auto text{path_utils::read_file(work.file)};
+    const auto at{
         [&] { return lsp::json{{"textDocument", {{"uri", uri}}}, {"position", work.target}}; }};
 
     // The server's default debounce, as an editor runs it
@@ -237,8 +236,7 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
 
     tempdir         generated{"bench_lsp"};
     const auto      write_big{[&](std::string_view name, usize functions) {
-        // Binary, since `tempdir::write` would turn its newlines into CRLF, which the formatter
-        // changes back, so the file wouldn't be formatted
+        // Binary, since `tempdir::write` would turn its newlines into CRLF
         std::ofstream out{generated.path / fmt::format("{}.gh", name), std::ios::binary};
         out << chained_functions(functions);
         return generated.path / fmt::format("{}.gh", name);
