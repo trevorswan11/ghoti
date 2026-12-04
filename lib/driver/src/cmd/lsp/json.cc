@@ -1,6 +1,5 @@
 #include "driver/cmd/lsp/json.hh"
 
-#include <charconv>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -45,10 +44,7 @@ auto parse_pointer(std::string_view pointer) -> stdx::option<std::vector<std::st
 // The element an array index token names, which is digits with no leading zero
 auto array_index(std::string_view token) -> stdx::option<usize> {
     if (token.empty() || (token.size() > 1 && token.front() == '0')) { return stdx::none; }
-    usize      index{};
-    const auto res{std::from_chars(token.data(), token.data() + token.size(), index)};
-    if (res.ec != std::errc{} || res.ptr != token.data() + token.size()) { return stdx::none; }
-    return index;
+    return string_utils::parse_int<usize>(token);
 }
 
 // Every token but the last, which lead to the value the last one is a member or element of
