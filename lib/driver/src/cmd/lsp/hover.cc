@@ -156,7 +156,6 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
     return fmt::format("|{}|", fmt::join(entries, ", "));
 }
 
-
 // `text` with each run of whitespace made one space, so written code fits one hover line
 auto collapse_whitespace(std::string_view text) -> std::string {
     std::string out;
@@ -207,8 +206,9 @@ auto written_header_of(const resolved_decl& found) -> stdx::option<std::string> 
     if (!found.decl->value) { return stdx::none; }
     const auto fn{owner.ast.get_as_opt<ast::function_expr>(*found.decl->value)};
     if (!fn) { return stdx::none; }
-    return collapse_whitespace(owner.source_between(
-        owner.ast.location_of(*found.decl->value), owner.ast.end_location_of(fn->explicit_return_type)));
+    return collapse_whitespace(
+        owner.source_between(owner.ast.location_of(*found.decl->value),
+                             owner.ast.end_location_of(fn->explicit_return_type)));
 }
 
 // `@[derive(A, B)]` as a type's declaration wrote it
@@ -219,10 +219,10 @@ auto derive_list_of(const resolved_decl& found) -> stdx::option<std::string> {
 
     // A member access starts at its `.`, so the list runs from the attribute's name instead
     const auto& owner{*found.owner};
-    return fmt::format("@[{})]",
-                       collapse_whitespace(owner.source_between(
-                           owner.ast.location_of(derive->name),
-                           owner.ast.end_location_of(derive->args.back()))));
+    return fmt::format(
+        "@[{})]",
+        collapse_whitespace(owner.source_between(owner.ast.location_of(derive->name),
+                                                 owner.ast.end_location_of(derive->args.back()))));
 }
 
 // The std path a `builtin` declaration goes by where `entry` imports std
@@ -264,7 +264,7 @@ auto generic_hover(const mod::module_manager& manager, const mod::module_t& modu
 
 } // namespace
 
-auto hover_at(const mod::module_manager&  manager,
+auto hover_at(const mod::module_manager& manager,
               const sema::type_name_map& type_names,
               const mod::module_t&       module,
               source_location            target) -> stdx::option<nlohmann::json> {

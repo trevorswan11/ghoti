@@ -60,10 +60,11 @@ TEST_CASE("hover shows a generic function's where clause") {
 }
 
 TEST_CASE("hover shows the interfaces a type derives") {
-    const auto text{hover_text("@[derive(builtin.Equatable)]\n"
-                               "const Point = struct { x: i32 };\n"
-                               "pub const main = fn(): i32 { let p = Point{ .x = 1 }; return p.x; };\n",
-                               {2, 38})};
+    const auto text{
+        hover_text("@[derive(builtin.Equatable)]\n"
+                   "const Point = struct { x: i32 };\n"
+                   "pub const main = fn(): i32 { let p = Point{ .x = 1 }; return p.x; };\n",
+                   {2, 38})};
     INFO(text);
     CHECK(text.contains("@[derive(builtin.Equatable)]"));
 }

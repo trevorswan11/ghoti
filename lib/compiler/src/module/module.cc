@@ -83,8 +83,7 @@ auto module_t::source_of(ast::explicit_type_id id) const -> std::string_view {
     return source_between(ast.location_of(id), ast.end_location_of(id));
 }
 
-auto module_t::source_between(source_location from, source_location to) const
-    -> std::string_view {
+auto module_t::source_between(source_location from, source_location to) const -> std::string_view {
     const std::string_view text{source};
     const auto             offset_of{[&](const source_location& loc) -> usize {
         usize offset{0};
