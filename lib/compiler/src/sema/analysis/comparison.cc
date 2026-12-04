@@ -53,8 +53,7 @@ namespace {
 
 auto analyzer::compare_through_interfaces(tag t, operand& lhs, operand& rhs, const source& src)
     -> result<stdx::option<operand>> {
-    // A bare `.tag` naming one of a union's fields keeps comparing its tag, as the operator did
-    // before. Any other `.name` is a declaration of the type, like `.empty`, and that value.
+    // A bare `.tag` naming one of a union's fields keeps comparing its tag
     const auto names_field{[&](const operand& literal_side, const operand& other) {
         const auto literal{literal_side.as_opt<enum_literal>()};
         if (!literal) { return false; }
