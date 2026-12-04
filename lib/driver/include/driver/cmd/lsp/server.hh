@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -33,11 +34,14 @@ using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>
 namespace ghoti::cmd {
 
 enum : i32 {
-    PARSE_ERROR       = -32'700,
-    INVALID_REQUEST   = -32'600,
-    METHOD_NOT_FOUND  = -32'601,
-    INTERNAL_ERROR    = -32'603,
-    REQUEST_CANCELLED = -32'800,
+    PARSE_ERROR            = -32'700,
+    INVALID_REQUEST        = -32'600,
+    METHOD_NOT_FOUND       = -32'601,
+    INVALID_PARAMS         = -32'602,
+    INTERNAL_ERROR         = -32'603,
+    SERVER_NOT_INITIALIZED = -32'002,
+    REQUEST_FAILED         = -32'803,
+    REQUEST_CANCELLED      = -32'800,
 };
 
 // A JSON-RPC/LSP server over stdio
@@ -75,7 +79,8 @@ class lsp_server final : public command {
     // without running them. Returns false once `exit` has been handled
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
 
-    // Runs `handler`, answering `message` with an internal error if it throws
+    // Runs `handler`, answering `message` with an error if it throws: `InvalidParams` when the
+    // parameters weren't what the method needs, an internal error otherwise
     auto guarded(lsp::json_view message, const std::function<void()>& handler) -> void;
 
     // Dispatches one already-parsed message; returns false once `exit` has been handled
@@ -99,7 +104,11 @@ class lsp_server final : public command {
     auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
     auto handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
     auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
     auto handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+
+    // Whether a rename may edit `path`: an open document or a file in a workspace folder
+    [[nodiscard]] auto is_editable(const std::filesystem::path& path) const -> bool;
 
     // Installs an analysis the worker finished, publishes its diagnostics, then answers every
     // query it is new enough for
@@ -118,7 +127,13 @@ class lsp_server final : public command {
     auto start_analysis(state& server) -> void;
 
   private:
-    bool                      shutdown_received_{false};
+    bool initialize_received_{false};
+    bool shutdown_received_{false};
+    // Whether the client takes `documentChanges` in a workspace edit, which carry versions
+    bool versioned_edits_{false};
+    // Each open document's version, keyed by its canonical path
+    ankerl::unordered_dense::map<std::string, i64> versions_;
+
     std::chrono::milliseconds debounce_interval_;
     // When the debounced analysis is due, if an edit is waiting for one
     stdx::option<std::chrono::steady_clock::time_point> rebuild_due_;

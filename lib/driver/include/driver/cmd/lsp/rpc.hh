@@ -2,6 +2,7 @@
 
 #include <istream>
 #include <ostream>
+#include <stdexcept>
 #include <string_view>
 
 #include <stdx/option.hh>
@@ -11,6 +12,12 @@
 #include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::lsp {
+
+// A request whose parameters don't have the shape its method needs, answered `InvalidParams`
+class invalid_params : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
 
 enum class read_failure : u8 {
     END_OF_STREAM,   // clean EOF between messages

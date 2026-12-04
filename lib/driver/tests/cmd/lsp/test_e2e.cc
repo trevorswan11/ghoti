@@ -119,6 +119,13 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
 TEST_CASE("ghoti lsp answers malformed messages with JSON-RPC errors and keeps serving") {
     piped_process proc{lsp_argv("0")};
     REQUIRE(proc.is_running());
+    lsp::write_message(proc.stdin_stream(),
+                       {{"jsonrpc", "2.0"},
+                        {"id", 1},
+                        {"method", "initialize"},
+                        {"params", {{"capabilities", lsp::json::object()}}}});
+    const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    CHECK(init_resp.at("id") == 1);
 
     constexpr std::string_view bad_body{"{not json"};
     proc.stdin_stream() << fmt::format("Content-Length: {}\r\n\r\n{}", bad_body.size(), bad_body);

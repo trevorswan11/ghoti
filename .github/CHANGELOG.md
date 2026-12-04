@@ -1132,6 +1132,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The LSP answers `textDocument/signatureHelp` inside a call, triggered by `(` and `,`: the callee's parameters with the one being typed marked, and its `///` doc (#778)
     - A function a path names, like `pick` or `std.mem.eql`, shows as written, `comptime` parameters and defaults included, even while the call is half typed
     - Any other callee, like a local holding a function, shows its analyzed type
+- LSP rename is checked before it edits (#825)
+    - The server answers `textDocument/prepareRename`, so an editor says why a symbol can't be renamed before asking for a new name
+    - Types, type constructors, generic parameters, fields, enum variants, interface members, members of a type or impl, import aliases and labels are refused until the server finds all of their uses, since renaming them left uses in type position behind and broke the code
+    - A new name that isn't an identifier, or is a keyword, is refused, as is a symbol declared or used in a file that is neither open nor in the workspace, like std's or the compiler's `builtin` module's
+    - The edit carries each open document's version when the client takes `documentChanges`, so an edit computed for an older buffer isn't applied
+- Fixed: the LSP answered malformed request parameters, like a missing `textDocument` or a fractional `line`, with an internal error rather than `InvalidParams` (#825)
+- Fixed: the LSP served requests before `initialize` and after `shutdown`; they are now refused with `ServerNotInitialized` and `InvalidRequest` (#825)
+- Fixed: LSP references listed a declaration twice when asked to include it (#825)
+- Fixed: LSP formatting took a tab size of 0, which flattened every indent, or a negative or huge one, which wrapped around; it's kept between 1 and 16 (#825)
 - Fixed: the LSP took a variable initialized from an anonymous union initializer, `let u: U = .{ .int = 3 }`, for the field it sets, so hover showed the field's type, go-to-definition went to the field, and renaming the field renamed the variable (#825)
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 

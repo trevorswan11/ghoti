@@ -20,6 +20,9 @@ class json;
 class json_view;
 struct json_member;
 
+// What reading a value as the wrong type, or a missing member with `at`, throws
+using json_error = nlohmann::json::exception;
+
 namespace json_detail {
 
 template <typename T>
