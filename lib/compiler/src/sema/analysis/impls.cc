@@ -292,8 +292,7 @@ auto compilation::impls_of(sema::type& target)
     std::vector<gsl::not_null<impl_instance*>> found;
     for (const auto entry : impls_) { TRY(apply_impl(*entry, target, found)); }
 
-    // A derive brings along every interface its interface requires, even when its own fields fall
-    // short of it, unless the type has the requirement some other way
+    // A derive brings along every interface its interface requires
     for (const auto entry : impls_) {
         if (!derived_matches_.contains(impl_key{.entry = entry, .target = &target})) { continue; }
         const auto iface{TRY(impl_interface(*entry))};
@@ -508,8 +507,7 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
     const auto n{nominal_of(target)};
     const auto shape{shape_of(*entry.owner->uir, entry.inst)};
 
-    // A derived impl's methods never take a bare name, which a type's own function may want; the
-    // interfaces a derive brings along share its record, so they're told apart by name
+    // A derived impl's methods never take a bare name, which a type's own function may want
     if (is_derived(entry)) {
         const auto iface{entry.derived_as ? nominal_of(*entry.derived_as) : stdx::none};
         const auto iface_name{
