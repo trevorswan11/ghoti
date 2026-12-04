@@ -6,7 +6,6 @@
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests {
 

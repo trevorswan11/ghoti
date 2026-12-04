@@ -31,17 +31,13 @@ concept json_type =
     std::same_as<std::remove_cvref_t<T>, json_member> ||
     std::same_as<std::remove_cvref_t<T>, nlohmann::json>;
 
-// What a `json` is built from implicitly: numbers, enumerators, booleans and strings. Arrays and
-// objects are built through `json` itself, so a braced list never reaches nlohmann's list
-// constructor
+// What a `json` is built from implicitly including numbers, enumerators, booleans and strings
 template <typename T>
 concept json_scalar = !json_type<T> && (std::is_arithmetic_v<std::remove_cvref_t<T>> ||
                                         std::is_enum_v<std::remove_cvref_t<T>> ||
                                         std::convertible_to<T, std::string_view>);
 
-// Only ever named by a deleted constructor of `json`, so neither constructor is defined. It's made
-// from one `json` or one object literal, never from a `{"key", value}` pair, so it never competes
-// with `json_member`
+// Only ever named by a deleted constructor of `json`
 struct json_braced {
     json_braced(const json& value);
     json_braced(std::initializer_list<json_member> members);
@@ -53,6 +49,7 @@ template <typename Self> class json_reader {
     class iterator;
     class item_range;
 
+  public:
     [[nodiscard]] auto is_null() const noexcept -> bool { return node().is_null(); }
     [[nodiscard]] auto is_object() const noexcept -> bool { return node().is_object(); }
     [[nodiscard]] auto is_array() const noexcept -> bool { return node().is_array(); }
@@ -115,13 +112,11 @@ template <typename Self> class json_reader {
 
 } // namespace json_detail
 
-// A read-only view of a JSON value, cheap to copy. Like a `std::string_view`, it must not outlive
-// the `json` it views
+// A read-only view of a JSON value, cheap to copy. It must not outlive the `json` it views
 class json_view : public json_detail::json_reader<json_view> {
   public:
-    // A view of null
     json_view() noexcept;
-    explicit json_view(const nlohmann::json& value) noexcept : value_{&value} {}
+    explicit json_view(const nlohmann::json& value) noexcept : value_{value} {}
 
     json_view(const json_view&) noexcept = default;
     // Lvalues only, so `j["key"] = x` doesn't compile into a write that goes nowhere
@@ -130,21 +125,16 @@ class json_view : public json_detail::json_reader<json_view> {
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& { return *value_; }
 
   private:
-    const nlohmann::json* value_;
+    stdx::option<const nlohmann::json&> value_;
 };
 
-// A JSON value that can't be brace-initialized from values. `nlohmann::json x{other}` (and
-// `auto x{f()}`) wraps `other` in a one-element array; here it doesn't compile, nor do `json x{1}`
-// and the triple braces nlohmann reads as an array of one object. Initialize with `=`. The one
-// braced form is an object literal, `{{"key", value}, ...}`; arrays are `json::array({...})`
+// A JSON value that can't be brace-initialized from values
 class json : public json_detail::json_reader<json> {
   public:
     json() noexcept = default;
     json(std::nullptr_t) noexcept {}
     json(std::initializer_list<json_member> members);
-    // What makes `json x{other}` and `json x{{{"key", value}}}` errors: either one converts to a
-    // `json_braced`, which picks this constructor over the copy constructor
-    json(std::initializer_list<json_detail::json_braced>) = delete;
+    json(std::initializer_list<json_detail::json_braced>) = delete; // I hate
     json(json_view view) : value_(view.node()) {}
     explicit json(nlohmann::json value) noexcept : value_(std::move(value)) {}
 
