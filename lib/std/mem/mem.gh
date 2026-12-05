@@ -271,6 +271,12 @@ test Alignment "methods agree with the free functions" {
 /// Returns true if and only if the slices have the same length and all elements
 /// compare true using equality operator.
 pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.PartialEquatable {
+    if comptime (bytewise_equal(T)) {
+        bytes: {
+            if comptime break :bytes;
+            return eql_bytes(as_bytes(a), as_bytes(b));
+        }
+    }
     if (a.len != b.len) return false;
     if (a.len == 0) return true;
     if (@typeInfo(T) != .float and a.ptr == b.ptr) return true;
@@ -281,10 +287,131 @@ pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.Part
     return true;
 };
 
+/// Whether two `T` are equal exactly when their bytes are
+const bytewise_equal = fn(comptime T: type): bool {
+    return match comptime (@typeInfo(T)) {
+        .int => @sizeOf(T) > 0 and @bitSizeOf(T) == @sizeOf(T) * 8,
+        .bool => true,
+        _ => false,
+    };
+};
+
+pub const as_bytes = fn(xs: []auto): []u8 {
+    const Elem = std.meta.Elem(@TypeOf(xs));
+    if comptime (Elem == u8) return xs;
+    return @sliceFromPtr(@ptrCast(^u8, xs.ptr), xs.len * @sizeOf(Elem));
+};
+
+/// How many bytes `eql_bytes` compares at once
+const scan_bytes =
+    if (std.simd.suggest_lanes(u8) > 1) std.simd.suggest_lanes(u8) else @sizeOf(usize);
+
+/// The `n` bytes at `p`, which needs no alignment
+@[inline(.always)] const load_bytes = fn(comptime n: comptime_int, p: ^u8): @Vector(n, u8) {
+    return @maskedLoad(p, @as(@Vector(n, bool), @splat(true)), undefined);
+};
+
+/// The `W` at `p`, which needs no alignment
+@[inline(.always)] const load_word = fn(comptime W: type, p: ^u8): W {
+    return *@ptrCast(^align(1) W, p);
+};
+
+/// Whether the `scan_bytes` bytes at `a` and `b` differ
+@[inline(.always)] const block_differs = fn(a: ^u8, b: ^u8): bool {
+    if comptime (std.simd.suggest_lanes(u8) > 1) {
+        return @reduce(.or, load_bytes(scan_bytes, a) != load_bytes(scan_bytes, b));
+    }
+    return load_word(usize, a) != load_word(usize, b);
+};
+
+/// `eql` over and optimized for bytes.
+///
+/// Short slices take a few overlapping loads instead of a loop, and longer ones go a block at a time.
+const eql_bytes = fn(a: []u8, b: []u8): bool {
+    if (a.len != b.len) return false;
+    let len = a.len;
+    if (len == 0 or a.ptr == b.ptr) return true;
+
+    if (len <= 16) {
+        if (len < 4) {
+            let x = (a[0] ^ b[0]) | (a[len - 1] ^ b[len - 1]) | (a[len / 2] ^ b[len / 2]);
+            return x == 0;
+        }
+        // Four overlapping words cover 4 to 16 bytes
+        let mid = (len / 8) * 4;
+        let x = (load_word(u32, a.ptr) ^ load_word(u32, b.ptr)) |
+            (load_word(u32, a.ptr + (len - 4)) ^ load_word(u32, b.ptr + (len - 4))) |
+            (load_word(u32, a.ptr + mid) ^ load_word(u32, b.ptr + mid)) |
+            (load_word(u32, a.ptr + (len - 4 - mid)) ^ load_word(u32, b.ptr + (len - 4 - mid)));
+        return x == 0;
+    }
+
+    // Up to a register's worth, two overlapping half-size loads from each end
+    unroll for (1..6) |s| {
+        const n = 16 << s;
+        if comptime (n <= scan_bytes) {
+            if (len <= n) {
+                const half = n / 2;
+                let x = (load_bytes(half, a.ptr) ^ load_bytes(half, b.ptr)) |
+                    (load_bytes(half, a.ptr + (len - half)) ^
+                        load_bytes(half, b.ptr + (len - half)));
+                return !@reduce(.or, x != @as(@Vector(half, u8), @splat(0)));
+            }
+        }
+    }
+
+    // Every block but the last, which overlaps the one before it instead of running past the end
+    for (0..(len - 1) / scan_bytes) |i| {
+        if (block_differs(a.ptr + i * scan_bytes, b.ptr + i * scan_bytes)) return false;
+    }
+    return !block_differs(a.ptr + (len - scan_bytes), b.ptr + (len - scan_bytes));
+};
+
 test eql "over bytes" {
     @expect(eql(u8, "abcd", "abcd"));
     @expect(!eql(u8, "abcdef", "abZdef"));
     @expect(!eql(u8, "abcdefg", "abcdef"));
+}
+
+test eql "finds a difference at any byte of any length" {
+    let mut x: [600]mut u8 = undefined;
+    let mut y: [600]mut u8 = undefined;
+    for (0..600) |i| {
+        x[i] = @truncate(i * 7 + 3);
+        y[i] = x[i];
+    }
+    // Every length through each load strategy, and a difference at every byte of it
+    for (0..600) |len| {
+        @expect(eql(u8, x[0..len], y[0..len]));
+        if (len < 600) @expect(!eql(u8, x[0..len], y[0..len + 1]));
+        for (0..len) |i| {
+            y[i] ^= 0x40;
+            @expect(!eql(u8, x[0..len], y[0..len]));
+            y[i] ^= 0x40;
+        }
+    }
+    // Unaligned starts
+    @expect(eql(u8, x[1..200], y[1..200]));
+    @expect(!eql(u8, x[1..200], y[2..201]));
+}
+
+test eql "over other element types" {
+    let a = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    let b = [_]u32{ 1, 2, 3, 4, 5, 6, 7, 8, 0 };
+    @expect(eql(u32, a[0..], a[0..]));
+    @expect(!eql(u32, a[0..], b[0..]));
+    @expect(eql(u32, a[0..8], b[0..8]));
+    @expect(eql(bool, &.{ true, false }, &.{ true, false }));
+    @expect(!eql(bool, &.{ true, false }, &.{ false, false }));
+
+    // A float isn't compared by its bytes: NaN differs from itself, and -0.0 equals 0.0
+    let f = [_]f64{ 42.0, std.math.nan(f64) };
+    @expect(!eql(f64, f[0..], f[0..]));
+    @expect(eql(f64, &.{ -0.0 }, &.{ 0.0 }));
+
+    const folded = eql(u8, "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz") and
+        !eql(u32, &.{ 1, 2 }, &.{ 1, 3 });
+    comptime @expect(folded);
 }
 
 /// How two slices order lexicographically: by the first elements that differ, a prefix first.

@@ -3,9 +3,7 @@
 import std;
 import "util.gh" as util;
 
-const Shape = interface {
-    pub const area = fn(&self): i32;
-};
+const Shape = interface { pub const area = fn(&self): i32; };
 
 const Box = struct {
     w: i32,
@@ -80,8 +78,11 @@ pub const main = fn(): i32 {
     let clo = fn(n: i32): i32 |acc| {
         return n + acc;
     };
+
     acc += clo(1) + total_area(&bigger) + describe(v) + p.dist(q) + swapped.first;
-    if (c == .green) { acc += 1; }
+    if (c == .green) {
+        acc += 1;
+    }
     acc += @as(i32, @intCast(sl.len));
     return acc;
 };

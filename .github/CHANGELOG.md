@@ -1502,5 +1502,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `trim`, `trim_start` and `trim_end` strip matches from the ends: `trim(u8, .any, line, " \t\r\n")`, `trim_start(u8, .scalar, digits, '0')`. A `.sequence` is stripped as many whole times as it repeats
     - Integer and float slices are scanned a vector register at a time. A sub-slice is found by comparing its first and last items across a block before the rest, and a set of more than two bytes is looked up in a 256-bit table with `tbl` / `pshufb`, so its size doesn't matter
 - `std.mem.ends_with` pairs with `starts_with`
+- `std.mem.eql` compares integer and `bool` slices by their bytes, as Zig's `eqlBytes` does: up to 16 bytes in a few overlapping loads, and longer slices a vector register at a time, the last block overlapping the one before. Floats still compare with `==`, so NaN and -0.0 keep their meaning, and compile-time calls compare item by item
 - `Comparable.max`, `min` and `clamp`, `Option.unwrap_or` and `Result.unwrap_or` take their arguments as `&T`, so a large one isn't copied; calls are written as before
 - Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
