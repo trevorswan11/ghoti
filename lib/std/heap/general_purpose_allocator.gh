@@ -1,48 +1,1413 @@
-//! A general purpose memory allocator
+//! A general purpose heap allocator
+//!
+//! Based on MIT licensed implementations:
+//! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/debug_allocator.zig
+//! - https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/std/heap/SmpAllocator.zig
 import std;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
+const max_int = std.math.max_int;
 
-pub const GeneralPurposeAllocator = struct {};
+/// A misuse the debug allocator caught.
+pub const SafetyError = enum : u8 {
+    /// The allocation was already freed.
+    double_free,
+    /// The pointer was never handed out by this allocator, or its memory has
+    /// already gone back to `backing`.
+    invalid_free,
+    /// The length or alignment differs from the allocation's.
+    wrong_size,
+    /// `resize` or `remap` of memory that was already freed.
+    use_after_free,
 
-impl mem.AllocatorVTable for GeneralPurposeAllocator {
+    pub const describe = fn(self): []u8 {
+        return match (self) {
+            .double_free => "double free",
+            .invalid_free => "invalid free",
+            .wrong_size => "wrong size or alignment",
+            .use_after_free => "resize of freed memory",
+        };
+    };
+};
+
+/// What `Config.on_safety_error` receives.
+pub const SafetyReport = struct {
+    pub kind: SafetyError,
+    /// The address the faulting call passed.
+    pub addr: usize,
+    /// The length the faulting call passed.
+    pub len: usize,
+    /// The faulting call's return address.
+    pub ret_addr: usize,
+    /// Where the allocation was made, when `capture_return_address` is on and
+    /// the allocation is known. Otherwise 0.
+    pub alloc_ret_addr: usize = 0uz,
+    /// Where the allocation was first freed (double frees only, with
+    /// `capture_return_address`). Otherwise 0.
+    pub free_ret_addr: usize = 0uz,
+    /// The length the allocation was made with, when known. Otherwise 0.
+    pub expected_len: usize = 0uz,
+};
+
+/// A live allocation found by `deinit`.
+pub const Leak = struct {
+    pub addr: usize,
+    pub len: usize,
+    /// Where it was allocated, with `capture_return_address`. Otherwise 0.
+    pub ret_addr: usize,
+};
+
+/// Prints the report and panics.
+pub const default_safety_handler = fn(report: SafetyReport): void {
+    _ = std.io.eprintln(
+        "error(gpa): {}: {} bytes at 0x{:x}, called from 0x{:x}",
+        report.kind.describe(),
+        report.len,
+        report.addr,
+        report.ret_addr,
+    );
+    if (report.expected_len != 0uz) {
+        _ = std.io.eprintln("error(gpa):   allocated with {} bytes", report.expected_len);
+    }
+    if (report.alloc_ret_addr != 0uz) {
+        _ = std.io.eprintln("error(gpa):   allocated at 0x{:x}", report.alloc_ret_addr);
+    }
+    if (report.free_ret_addr != 0uz) {
+        _ = std.io.eprintln("error(gpa):   first freed at 0x{:x}", report.free_ret_addr);
+    }
+    @panic("safety check failed");
+};
+
+pub const default_leak_handler = fn(leak: Leak): void {
+    if (leak.ret_addr != 0uz) {
+        _ = std.io.eprintln(
+            "error(gpa): memory leaked: {} bytes at 0x{:x}, allocated at 0x{:x}",
+            leak.len,
+            leak.addr,
+            leak.ret_addr,
+        );
+    } else {
+        _ = std.io.eprintln("error(gpa): memory leaked: {} bytes at 0x{:x}", leak.len, leak.addr);
+    }
+};
+
+const default_safety = @cfgValue(optimize != .release_fast);
+
+/// Defaults to safe behvaior in non-release-fast modes
+pub const Config = struct {
+    /// Double/invalid-free detection, wrong-size detection, leak reporting in
+    /// `deinit`, and no reuse of freed small slots
+    pub safety: bool = default_safety,
+    /// Fill freed small slots with 0xAA (safety only)
+    pub poison_on_free: bool = default_safety,
+    /// Record the return address of each live allocation and of each free
+    /// (safety only)
+    pub capture_return_address: bool = false,
+    /// Track `total_requested_bytes` and fail allocations that would take it
+    /// past `requested_memory_limit`.
+    pub enable_memory_limit: bool = false,
+    /// Slab size; a power of two of at least 64 bytes. Requests whose size
+    /// class is larger than `slab_len / 2` bypass the slabs.
+    pub slab_len: usize = 65536uz,
+    /// Called on a detected misuse. The faulting operation is then ignored.
+    pub on_safety_error: fn(report: SafetyReport): void = default_safety_handler,
+    /// Called by `deinit` once per leaked allocation (safety only).
+    pub on_leak: fn(leak: Leak): void = default_leak_handler,
+};
+
+const word_bits = @bitSizeOf(usize);
+const min_class_log2 = 3uz;
+
+const log2_floor = fn(n: usize): usize {
+    return @as(usize, word_bits - 1) - @as(usize, @clz(n));
+};
+
+/// Per-class allocation state. The fast layout uses `free_list`, `bump` and
+/// `bump_end`; the debug layout uses `current` and `slot_count`.
+const ClassState = struct {
+    /// Every slab of this class: singly linked in the fast layout, doubly in
+    /// the debug layout. 0 ends the list.
+    slabs: usize = 0uz,
+    free_list: usize = 0uz,
+    bump: usize = 0uz,
+    bump_end: usize = 0uz,
+    /// The slab new slots are carved from (debug), or 0.
+    current: usize = 0uz,
+    /// Slots per slab for this class (debug), computed on first use.
+    slot_count: usize = 0uz,
+};
+
+/// The fast layout's slab header.
+const FastSlab = struct {
+    next: usize,
+};
+
+/// The debug layout's slab header. It is followed by the used bitset, then
+/// (with `capture_return_address`) the alloc and free return addresses, then
+/// the requested lengths (`u32`) and alignments (`u8`) of every slot.
+const DebugSlab = struct {
+    prev: usize,
+    next: usize,
+    class: usize,
+    slot_count: usize,
+    /// Live slots.
+    used: usize,
+    /// Slots handed out so far; freed slots below it are never reused.
+    cursor: usize,
+    /// Offset of slot 0 from the slab base.
+    first_slot: usize,
+};
+
+/// In-band header before every large allocation.
+const LargeHeader = struct {
+    prev: usize,
+    next: usize,
+    /// What `backing` returned.
+    base: usize,
+    /// Bytes requested from `backing`.
+    total_len: usize,
+    /// Bytes the user requested.
+    len: usize,
+    alignment: Alignment,
+    alloc_ret_addr: usize,
+};
+
+/// Offsets into a debug slab relative to its base.
+const DebugLayout = struct {
+    bits: usize,
+    alloc_rets: usize,
+    free_rets: usize,
+    lens: usize,
+    aligns: usize,
+    first_slot: usize,
+};
+
+/// A general purpose memory allocator
+///
+/// `GeneralPurposeAllocator(.{})` is a debug allocator: 
+/// - Detects double frees
+/// - Detects frees of memory it never handed out
+/// - Detects frees with the wrong size or alignment
+/// - Poisons freed memory, never reuses a freed small slot
+/// - Reports leaks from `deinit`
+///
+/// `GeneralPurposeAllocator(.{ .safety = false })`:
+/// - Compiles debug checks out and becomes a fast allocator
+/// - Utilizes a bump pointer and an intrusive free list per size class with freed
+///   slots reused immediately.
+///
+/// Requests round up to a power-of-two size class of at least 8 bytes. Classes
+/// up to `slab_len / 2` are carved out of `slab_len`-aligned slabs taken from
+/// `backing`; larger requests go to `backing` directly, behind an in-band
+/// header. A request's class depends only on its length and alignment, so
+/// `free` finds the right path without a lookup.
+///
+/// Not thread safe.
+pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
+    return struct {
+        /// Where slabs and large allocations come from.
+        pub backing: Allocator = std.heap.page_allocator,
+        /// Sum of the lengths of live allocations (`enable_memory_limit`).
+        pub total_requested_bytes: usize = 0uz,
+        /// Allocations that would push `total_requested_bytes` past this fail
+        /// (`enable_memory_limit`).
+        pub requested_memory_limit: usize = max_int(usize),
+        small: [log2_floor(config.slab_len) - min_class_log2]mut ClassState = @splat(.{}),
+        large_head: usize = 0uz,
+
+        const Self = @This();
+
+        /// Number of small size classes: 8 bytes up to `slab_len / 2`.
+        pub const class_count = log2_floor(config.slab_len) - min_class_log2;
+        const slab_alignment = Alignment.from_byte_units(config.slab_len);
+        const large_alignment = Alignment.of(LargeHeader);
+        const capture = config.safety and config.capture_return_address;
+
+        pub const new = fn(backing: Allocator): Self {
+            return .{ .backing = backing };
+        };
+
+        /// The `Allocator` view of this instance. `self` must outlive it.
+        pub const allocator = fn(&mut self): Allocator {
+            return .{ .vtable = self };
+        };
+
+        /// Releases everything back to `backing`. Returns true if anything
+        /// leaked; in safety mode each leak also goes to `on_leak`. The
+        /// allocator is empty afterwards and may be used again.
+        ///
+        /// Tests: `defer @expect(!gpa.deinit());`
+        pub const deinit = fn(&mut self): bool {
+            let mut leaked = false;
+            for (0uz..class_count) |class| {
+                let mut slab = self.small[class].slabs;
+                while (slab != 0uz) {
+                    let next = if comptime (config.safety) debug_slab(slab).next else fast_slab(slab).next;
+                    if comptime (config.safety) {
+                        if (self.report_slab_leaks(slab)) leaked = true;
+                    }
+                    self.release_slab(slab);
+                    slab = next;
+                }
+                self.small[class] = .{};
+            }
+            let mut node = self.large_head;
+            while (node != 0uz) {
+                let h = large_header(node);
+                let next = h.next;
+                if comptime (config.safety) {
+                    leaked = true;
+                    config.on_leak(.{
+                        .addr = node + @sizeOf(LargeHeader),
+                        .len = h.len,
+                        .ret_addr = h.alloc_ret_addr,
+                    });
+                }
+                self.backing.raw_free(
+                    @sliceFromPtr(@ptrFromInt(^mut u8, h.base), h.total_len),
+                    backing_alignment(h.alignment),
+                    0uz,
+                );
+                node = next;
+            }
+            self.large_head = 0uz;
+            self.total_requested_bytes = 0uz;
+            return leaked;
+        };
+
+        /// The small class for a request, or `none` for the large path.
+        pub const size_class = fn(len: usize, alignment: Alignment): std.Option(usize) {
+            let size = @max(@max(len, alignment.to_byte_units()), 8uz);
+            if (size > config.slab_len / 2uz) return .empty;
+            // ceil(log2(size)), size >= 8
+            let log2 = @as(usize, word_bits) - @as(usize, @clz(size - 1uz));
+            return .of(log2 - min_class_log2);
+        };
+
+        const class_size = fn(class: usize): usize {
+            return 8uz << class;
+        };
+
+        // -- memory limit --------------------------------------------------
+
+        const limit_allows = fn(&self, extra: usize): bool {
+            if comptime (!config.enable_memory_limit) return true;
+            return extra <= self.requested_memory_limit - self.total_requested_bytes;
+        };
+
+        const track_alloc = fn(&mut self, len: usize): void {
+            if comptime (config.enable_memory_limit) {
+                self.total_requested_bytes += len;
+            }
+        };
+
+        const track_free = fn(&mut self, len: usize): void {
+            if comptime (config.enable_memory_limit) {
+                self.total_requested_bytes -= len;
+            }
+        };
+
+        /// Whether a resize from `old_len` to `new_len` fits the limit
+        const limit_allows_resize = fn(&self, old_len: usize, new_len: usize): bool {
+            if (new_len <= old_len) return true;
+            return self.limit_allows(new_len - old_len);
+        };
+
+        const track_resize = fn(&mut self, old_len: usize, new_len: usize): void {
+            self.track_free(old_len);
+            self.track_alloc(new_len);
+        };
+
+        // -- slabs ---------------------------------------------------------
+
+        const fast_slab = fn(addr: usize): ^mut FastSlab {
+            return @ptrFromInt(^mut FastSlab, addr);
+        };
+
+        const debug_slab = fn(addr: usize): ^mut DebugSlab {
+            return @ptrFromInt(^mut DebugSlab, addr);
+        };
+
+        const word_at = fn(addr: usize): ^mut usize {
+            return @ptrFromInt(^mut usize, addr);
+        };
+
+        const new_slab = fn(&mut self, ret_addr: usize): usize {
+            return match (self.backing.raw_alloc(config.slab_len, slab_alignment, ret_addr)) {
+                .some => |p| @intFromPtr(p),
+                .none => 0uz,
+            };
+        };
+
+        const release_slab = fn(&mut self, slab: usize): void {
+            self.backing.raw_free(
+                @sliceFromPtr(@ptrFromInt(^mut u8, slab), config.slab_len),
+                slab_alignment,
+                0uz,
+            );
+        };
+
+        /// Where everything in a debug slab of `slots` slots of class `class` lives
+        const debug_layout = fn(class: usize, slots: usize): DebugLayout {
+            let bits: usize = @sizeOf(DebugSlab);
+            let words = (slots + word_bits - 1uz) / word_bits;
+            let alloc_rets = bits + words * @sizeOf(usize);
+            let ret_bytes = if comptime (capture) slots * @sizeOf(usize) else 0uz;
+            let free_rets = alloc_rets + ret_bytes;
+            let lens = free_rets + ret_bytes;
+            let aligns = lens + slots * @sizeOf(u32);
+            let meta_end = aligns + slots;
+            let size = class_size(class);
+            return .{
+                .bits = bits,
+                .alloc_rets = alloc_rets,
+                .free_rets = free_rets,
+                .lens = lens,
+                .aligns = aligns,
+                .first_slot = (meta_end + size - 1uz) & ~(size - 1uz),
+            };
+        };
+
+        /// The most slots of class `class` that fit a debug slab with their metadata
+        const debug_slot_count = fn(class: usize): usize {
+            let size = class_size(class);
+            // Per-slot bytes, in eighths so the used bit counts
+            let meta_eighths = 8uz * (size + @sizeOf(u32) + 1uz) + 1uz +
+                (if comptime (capture) 16uz * @sizeOf(usize) else 0uz);
+            let room = config.slab_len - @sizeOf(DebugSlab);
+            let mut slots = (8uz * room) / meta_eighths + 1uz;
+            while (slots > 1uz and
+                debug_layout(class, slots).first_slot + slots * size > config.slab_len) {
+                slots -= 1uz;
+            }
+            return slots;
+        };
+
+        const fast_first_slot = fn(class: usize): usize {
+            let size = class_size(class);
+            return (@sizeOf(FastSlab) + size - 1uz) & ~(size - 1uz);
+        };
+
+        // -- fast small path -----------------------------------------------
+
+        const fast_alloc = fn(&mut self, class: usize, ret_addr: usize): usize {
+            let st = ^mut self.small[class];
+            if (st.free_list != 0uz) {
+                let slot = st.free_list;
+                st.free_list = *word_at(slot);
+                return slot;
+            }
+            let size = class_size(class);
+            if (st.bump == st.bump_end) {
+                let slab = self.new_slab(ret_addr);
+                if (slab == 0uz) return 0uz;
+                fast_slab(slab).next = st.slabs;
+                st.slabs = slab;
+                let first = fast_first_slot(class);
+                st.bump = slab + first;
+                st.bump_end = st.bump + ((config.slab_len - first) / size) * size;
+            }
+            let slot = st.bump;
+            st.bump += size;
+            return slot;
+        };
+
+        const fast_free = fn(&mut self, class: usize, addr: usize): void {
+            let st = ^mut self.small[class];
+            *word_at(addr) = st.free_list;
+            st.free_list = addr;
+        };
+
+        // -- debug small path ----------------------------------------------
+
+        const debug_alloc = fn(
+            &mut self,
+            class: usize,
+            len: usize,
+            alignment: Alignment,
+            ret_addr: usize,
+        ): usize {
+            let st = ^mut self.small[class];
+            if (st.slot_count == 0uz) st.slot_count = debug_slot_count(class);
+            if (st.current != 0uz and debug_slab(st.current).cursor == st.slot_count) {
+                let full = st.current;
+                st.current = 0uz;
+                // Every slot was freed while it was still current
+                if (debug_slab(full).used == 0uz) self.unlink_and_release(class, full);
+            }
+            if (st.current == 0uz) {
+                let slab = self.new_slab(ret_addr);
+                if (slab == 0uz) return 0uz;
+                let layout = debug_layout(class, st.slot_count);
+                @memset(@sliceFromPtr(@ptrFromInt(^mut u8, slab), layout.first_slot), 0u8);
+                let h = debug_slab(slab);
+                h.class = class;
+                h.slot_count = st.slot_count;
+                h.first_slot = layout.first_slot;
+                h.prev = 0uz;
+                h.next = st.slabs;
+                if (st.slabs != 0uz) debug_slab(st.slabs).prev = slab;
+                st.slabs = slab;
+                st.current = slab;
+            }
+            let slab = st.current;
+            let h = debug_slab(slab);
+            let layout = debug_layout(class, h.slot_count);
+            let idx = h.cursor;
+            h.cursor += 1uz;
+            h.used += 1uz;
+            let word = word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
+            *word = *word | (1uz << (idx % word_bits));
+            *@ptrFromInt(^mut u32, slab + layout.lens + idx * @sizeOf(u32)) = @intCast(u32, len);
+            *@ptrFromInt(^mut u8, slab + layout.aligns + idx) = @intCast(u8, @backingInt(alignment));
+            if comptime (capture) {
+                *word_at(slab + layout.alloc_rets + idx * @sizeOf(usize)) = ret_addr;
+                *word_at(slab + layout.free_rets + idx * @sizeOf(usize)) = 0uz;
+            }
+            return slab + h.first_slot + idx * class_size(class);
+        };
+
+        const unlink_and_release = fn(&mut self, class: usize, slab: usize): void {
+            let st = ^mut self.small[class];
+            let h = debug_slab(slab);
+            if (h.prev != 0uz) {
+                debug_slab(h.prev).next = h.next;
+            } else {
+                st.slabs = h.next;
+            }
+            if (h.next != 0uz) debug_slab(h.next).prev = h.prev;
+            if (st.current == slab) st.current = 0uz;
+            self.release_slab(slab);
+        };
+
+        const owns_slab = fn(&self, class: usize, slab: usize): bool {
+            let mut node = self.small[class].slabs;
+            while (node != 0uz) {
+                if (node == slab) return true;
+                node = debug_slab(node).next;
+            }
+            return false;
+        };
+
+        /// Finds the live slot `memory` names in class `class`, or reports why
+        /// it can't and returns `none`. Its value is the slot index; the slab
+        /// is `memory.ptr` masked to `slab_len`.
+        const debug_locate = fn(
+            &mut self,
+            class: usize,
+            memory: []mut u8,
+            alignment: Alignment,
+            ret_addr: usize,
+            freed_kind: SafetyError,
+        ): std.Option(usize) {
+            let addr = @intFromPtr(memory.ptr);
+            let slab = addr & ~(config.slab_len - 1uz);
+            let mut report: SafetyReport = .{
+                .kind = .invalid_free,
+                .addr = addr,
+                .len = memory.len,
+                .ret_addr = ret_addr,
+            };
+            if (!self.owns_slab(class, slab)) {
+                // Slots of another class mean the length or alignment changed
+                for (0uz..class_count) |other| {
+                    if (other != class and self.owns_slab(other, slab)) {
+                        report.kind = .wrong_size;
+                        break;
+                    }
+                }
+                config.on_safety_error(report);
+                return .empty;
+            }
+            let h = debug_slab(slab);
+            let size = class_size(class);
+            let offset = addr - slab;
+            if (offset < h.first_slot or (offset - h.first_slot) % size != 0uz or
+                (offset - h.first_slot) / size >= h.cursor) {
+                config.on_safety_error(report);
+                return .empty;
+            }
+            let idx = (offset - h.first_slot) / size;
+            let layout = debug_layout(class, h.slot_count);
+            let word = *word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
+            let expected_len = @as(usize, *@ptrFromInt(^mut u32, slab + layout.lens + idx * @sizeOf(u32)));
+            report.expected_len = expected_len;
+            if comptime (capture) {
+                report.alloc_ret_addr = *word_at(slab + layout.alloc_rets + idx * @sizeOf(usize));
+            }
+            if (word & (1uz << (idx % word_bits)) == 0uz) {
+                report.kind = freed_kind;
+                if comptime (capture) {
+                    report.free_ret_addr = *word_at(slab + layout.free_rets + idx * @sizeOf(usize));
+                }
+                config.on_safety_error(report);
+                return .empty;
+            }
+            let expected_align = *@ptrFromInt(^mut u8, slab + layout.aligns + idx);
+            if (memory.len != expected_len or @as(u8, @intCast(u8, @backingInt(alignment))) != expected_align) {
+                report.kind = .wrong_size;
+                config.on_safety_error(report);
+                return .empty;
+            }
+            return .of(idx);
+        };
+
+        const debug_free = fn(
+            &mut self,
+            class: usize,
+            memory: []mut u8,
+            alignment: Alignment,
+            ret_addr: usize,
+        ): void {
+            let idx = match (self.debug_locate(class, memory, alignment, ret_addr, .double_free)) {
+                .some => |i| i,
+                .none => return,
+            };
+            let addr = @intFromPtr(memory.ptr);
+            let slab = addr & ~(config.slab_len - 1uz);
+            let h = debug_slab(slab);
+            let layout = debug_layout(class, h.slot_count);
+            let word = word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
+            *word = *word & ~(1uz << (idx % word_bits));
+            if comptime (capture) {
+                *word_at(slab + layout.free_rets + idx * @sizeOf(usize)) = ret_addr;
+            }
+            if comptime (config.poison_on_free) {
+                @memset(@sliceFromPtr(memory.ptr, class_size(class)), 0xAAu8);
+            }
+            self.track_free(memory.len);
+            h.used -= 1uz;
+            // Keep a current slab that still has fresh slots to hand out
+            if (h.used == 0uz and (self.small[class].current != slab or h.cursor == h.slot_count)) {
+                self.unlink_and_release(class, slab);
+            }
+        };
+
+        /// Records a successful in-place resize of a debug slot
+        const debug_set_len = fn(class: usize, addr: usize, idx: usize, new_len: usize): void {
+            let slab = addr & ~(config.slab_len - 1uz);
+            let layout = debug_layout(class, debug_slab(slab).slot_count);
+            *@ptrFromInt(^mut u32, slab + layout.lens + idx * @sizeOf(u32)) = @intCast(u32, new_len);
+        };
+
+        /// Reports every live slot of a debug slab. Returns true if there were any.
+        const report_slab_leaks = fn(&self, slab: usize): bool {
+            let h = debug_slab(slab);
+            let layout = debug_layout(h.class, h.slot_count);
+            let size = class_size(h.class);
+            let mut leaked = false;
+            for (0uz..h.cursor) |idx| {
+                let word = *word_at(slab + layout.bits + (idx / word_bits) * @sizeOf(usize));
+                if (word & (1uz << (idx % word_bits)) == 0uz) continue;
+                leaked = true;
+                let ret_addr = if comptime (capture)
+                    *word_at(slab + layout.alloc_rets + idx * @sizeOf(usize))
+                else
+                    0uz;
+                config.on_leak(.{
+                    .addr = slab + h.first_slot + idx * size,
+                    .len = @as(usize, *@ptrFromInt(^mut u32, slab + layout.lens + idx * @sizeOf(u32))),
+                    .ret_addr = ret_addr,
+                });
+            }
+            return leaked;
+        };
+
+        // -- large path ----------------------------------------------------
+
+        const large_header = fn(node: usize): ^mut LargeHeader {
+            return @ptrFromInt(^mut LargeHeader, node);
+        };
+
+        const backing_alignment = fn(alignment: Alignment): Alignment {
+            return if (@backingInt(alignment) > @backingInt(large_alignment)) alignment else large_alignment;
+        };
+
+        /// Bytes from the backing base to the user pointer
+        const large_pad = fn(alignment: Alignment): usize {
+            return backing_alignment(alignment).forward(@sizeOf(LargeHeader));
+        };
+
+        const large_alloc = fn(&mut self, len: usize, alignment: Alignment, ret_addr: usize): usize {
+            let pad = large_pad(alignment);
+            let mut total: usize = undefined;
+            if (@addWithOverflow(pad, len, ^mut total)) return 0uz;
+            let base = match (self.backing.raw_alloc(total, backing_alignment(alignment), ret_addr)) {
+                .some => |p| @intFromPtr(p),
+                .none => return 0uz,
+            };
+            let user = base + pad;
+            let node = user - @sizeOf(LargeHeader);
+            let h = large_header(node);
+            *h = .{
+                .prev = 0uz,
+                .next = self.large_head,
+                .base = base,
+                .total_len = total,
+                .len = len,
+                .alignment = alignment,
+                .alloc_ret_addr = if comptime (capture) ret_addr else 0uz,
+            };
+            if (self.large_head != 0uz) large_header(self.large_head).prev = node;
+            self.large_head = node;
+            return user;
+        };
+
+        /// The header for `memory`, checked against the large list in safety
+        /// mode. `none` after reporting a misuse.
+        const large_locate = fn(
+            &mut self,
+            memory: []mut u8,
+            alignment: Alignment,
+            ret_addr: usize,
+        ): std.Option(^mut LargeHeader) {
+            let addr = @intFromPtr(memory.ptr);
+            let node = addr - @sizeOf(LargeHeader);
+            if comptime (!config.safety) return .of(large_header(node));
+            let mut report: SafetyReport = .{
+                .kind = .invalid_free,
+                .addr = addr,
+                .len = memory.len,
+                .ret_addr = ret_addr,
+            };
+            let mut found = self.large_head;
+            while (found != 0uz and found != node) {
+                found = large_header(found).next;
+            }
+            if (found == 0uz) {
+                config.on_safety_error(report);
+                return .empty;
+            }
+            let h = large_header(node);
+            if (h.len != memory.len or h.alignment != alignment) {
+                report.kind = .wrong_size;
+                report.expected_len = h.len;
+                report.alloc_ret_addr = h.alloc_ret_addr;
+                config.on_safety_error(report);
+                return .empty;
+            }
+            return .of(h);
+        };
+
+        const large_unlink = fn(&mut self, h: ^mut LargeHeader): void {
+            if (h.prev != 0uz) {
+                large_header(h.prev).next = h.next;
+            } else {
+                self.large_head = h.next;
+            }
+            if (h.next != 0uz) large_header(h.next).prev = h.prev;
+        };
+
+        const large_free = fn(&mut self, memory: []mut u8, alignment: Alignment, ret_addr: usize): void {
+            let h = match (self.large_locate(memory, alignment, ret_addr)) {
+                .some => |h| h,
+                .none => return,
+            };
+            self.large_unlink(h);
+            self.track_free(memory.len);
+            self.backing.raw_free(
+                @sliceFromPtr(@ptrFromInt(^mut u8, h.base), h.total_len),
+                backing_alignment(alignment),
+                ret_addr,
+            );
+        };
+
+        /// Shared by `resize` and `remap` on the large path. Returns the new
+        /// user address, or 0 if the request was refused.
+        const large_resize = fn(
+            &mut self,
+            memory: []mut u8,
+            alignment: Alignment,
+            new_len: usize,
+            ret_addr: usize,
+            may_move: bool,
+        ): usize {
+            let h = match (self.large_locate(memory, alignment, ret_addr)) {
+                .some => |h| h,
+                .none => return 0uz,
+            };
+            // Shrinking into small territory would change the path `free` takes
+            if (size_class(new_len, alignment) != .none) return 0uz;
+            if (!self.limit_allows_resize(memory.len, new_len)) return 0uz;
+            let pad = large_pad(alignment);
+            let mut new_total: usize = undefined;
+            if (@addWithOverflow(pad, new_len, ^mut new_total)) return 0uz;
+            let old_block = @sliceFromPtr(@ptrFromInt(^mut u8, h.base), h.total_len);
+            let back_align = backing_alignment(alignment);
+            if (!may_move) {
+                if (!self.backing.raw_resize(old_block, back_align, new_total, ret_addr)) return 0uz;
+                h.total_len = new_total;
+                h.len = new_len;
+                self.track_resize(memory.len, new_len);
+                return h.base + pad;
+            }
+            let new_base = match (self.backing.raw_remap(old_block, back_align, new_total, ret_addr)) {
+                .some => |p| @intFromPtr(p),
+                .none => return 0uz,
+            };
+            let node = new_base + pad - @sizeOf(LargeHeader);
+            let moved = large_header(node);
+            moved.base = new_base;
+            moved.total_len = new_total;
+            moved.len = new_len;
+            // The neighbors still point at the old header address
+            if (moved.prev != 0uz) {
+                large_header(moved.prev).next = node;
+            } else {
+                self.large_head = node;
+            }
+            if (moved.next != 0uz) large_header(moved.next).prev = node;
+            self.track_resize(memory.len, new_len);
+            return new_base + pad;
+        };
+
+        // -- shared small resize -------------------------------------------
+
+        /// Whether `memory` can be resized to `new_len` without moving
+        const small_resize = fn(
+            &mut self,
+            class: usize,
+            memory: []mut u8,
+            alignment: Alignment,
+            new_len: usize,
+            ret_addr: usize,
+        ): bool {
+            let mut idx = 0uz;
+            if comptime (config.safety) {
+                idx = match (self.debug_locate(class, memory, alignment, ret_addr, .use_after_free)) {
+                    .some => |i| i,
+                    .none => return false,
+                };
+            }
+            if (size_class(new_len, alignment) != .of(class)) return false;
+            if (!self.limit_allows_resize(memory.len, new_len)) return false;
+            if comptime (config.safety) {
+                debug_set_len(class, @intFromPtr(memory.ptr), idx, new_len);
+            }
+            self.track_resize(memory.len, new_len);
+            return true;
+        };
+    };
+};
+
+impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(config) {
     pub const alloc = fn(
         &mut self,
         len: usize,
-        alignment: std.mem.Alignment,
+        alignment: Alignment,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        unreachable;
+        @assert(len > 0uz, "len must be greater than zero");
+        if (!self.limit_allows(len)) return .empty;
+        let addr = match (@This().size_class(len, alignment)) {
+            .some => |class| if comptime (config.safety)
+                self.debug_alloc(class, len, alignment, ret_addr)
+            else
+                self.fast_alloc(class, ret_addr),
+            .none => self.large_alloc(len, alignment, ret_addr),
+        };
+        if (addr == 0uz) return .empty;
+        self.track_alloc(len);
+        return .of(@ptrFromInt(^mut u8, addr));
     };
 
     pub const resize = fn(
         &mut self,
         memory: []mut u8,
-        alignment: std.mem.Alignment,
+        alignment: Alignment,
         new_len: usize,
         ret_addr: usize,
     ): bool {
-        unreachable;
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        return match (@This().size_class(memory.len, alignment)) {
+            .some => |class| self.small_resize(class, memory, alignment, new_len, ret_addr),
+            .none => self.large_resize(memory, alignment, new_len, ret_addr, false) != 0uz,
+        };
     };
 
     pub const remap = fn(
         &mut self,
         memory: []mut u8,
-        alignment: std.mem.Alignment,
+        alignment: Alignment,
         new_len: usize,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        unreachable;
+        @assert(new_len > 0uz, "new_len must be greater than zero");
+        let addr = match (@This().size_class(memory.len, alignment)) {
+            .some => |class| if (self.small_resize(class, memory, alignment, new_len, ret_addr))
+                @intFromPtr(memory.ptr)
+            else
+                0uz,
+            .none => self.large_resize(memory, alignment, new_len, ret_addr, true),
+        };
+        if (addr == 0uz) return .empty;
+        return .of(@ptrFromInt(^mut u8, addr));
     };
 
     pub const free = fn(
         &mut self,
         memory: []mut u8,
-        alignment: std.mem.Alignment,
+        alignment: Alignment,
         ret_addr: usize,
     ): void {
-        unreachable;
+        if (memory.len == 0uz) return;
+        match (@This().size_class(memory.len, alignment)) {
+            .some => |class| {
+                if comptime (config.safety) {
+                    self.debug_free(class, memory, alignment, ret_addr);
+                } else {
+                    self.fast_free(class, @intFromPtr(memory.ptr));
+                    self.track_free(memory.len);
+                }
+            },
+            .none => self.large_free(memory, alignment, ret_addr),
+        }
     };
+}
+
+test GeneralPurposeAllocator "allocator test suite, debug" {
+    let mut gpa: GeneralPurposeAllocator(.{}) = .{};
+    std.heap.test_allocator(gpa.allocator());
+    std.heap.test_allocator_errors(gpa.allocator());
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "allocator test suite, fast" {
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = false }) = .{};
+    std.heap.test_allocator(gpa.allocator());
+    std.heap.test_allocator_errors(gpa.allocator());
+    @expect(!gpa.deinit());
+}
+
+const FailingAllocator = std.testing.FailingAllocator;
+
+/// Records safety errors so tests can provoke them without panicking
+let mut safety_errors: usize = 0uz;
+let mut last_report: SafetyReport = undefined;
+const record_safety_error = fn(report: SafetyReport): void {
+    safety_errors += 1uz;
+    last_report = report;
+};
+
+let mut leaks: usize = 0uz;
+let mut leaked_bytes: usize = 0uz;
+let mut last_leak: Leak = undefined;
+const record_leak = fn(leak: Leak): void {
+    leaks += 1uz;
+    leaked_bytes += leak.len;
+    last_leak = leak;
+};
+
+const reset_records = fn(): void {
+    safety_errors = 0uz;
+    leaks = 0uz;
+    leaked_bytes = 0uz;
+};
+
+const Recording = GeneralPurposeAllocator(.{
+    .on_safety_error = record_safety_error,
+    .on_leak = record_leak,
+    .capture_return_address = true,
+});
+
+/// Allocates through the raw interface so tests choose the alignment at runtime
+const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
+    return match (a.raw_alloc(len, alignment, 0uz)) {
+        .some => |p| @sliceFromPtr(p, len),
+        .none => @panic("GeneralPurposeAllocator test: allocation failed"),
+    };
+};
+
+test GeneralPurposeAllocator "size classes" {
+    const G = GeneralPurposeAllocator(.{});
+    @expect(G.class_count == 13uz);
+    @expect(G.size_class(1uz, .@"1") == .of(0uz));
+    @expect(G.size_class(8uz, .@"1") == .of(0uz));
+    @expect(G.size_class(9uz, .@"1") == .of(1uz));
+    @expect(G.size_class(1uz, .@"16") == .of(1uz));
+    @expect(G.size_class(32768uz, .@"1") == .of(12uz));
+    @expect(G.size_class(32769uz, .@"1") == .none);
+    @expect(G.size_class(1uz, Alignment.from_byte_units(65536uz)) == .none);
+    @expect(G.size_class(max_int(usize), .@"1") == .none);
+}
+
+test GeneralPurposeAllocator "fast layout reuses freed slots" {
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = false }) = .{};
+    defer _ = gpa.deinit();
+    let a = gpa.allocator();
+    let x = a.create(u64)?;
+    let y = a.create(u64)?;
+    @expect(x != y);
+    a.destroy(x);
+    let z = a.create(u64)?;
+    @expect(z == x, "the freed slot is handed out next");
+    a.destroy(y);
+    a.destroy(z);
+}
+
+test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
+    let mut gpa: GeneralPurposeAllocator(.{}) = .{};
+    defer @expect(!gpa.deinit());
+    let a = gpa.allocator();
+    let keep = a.create(u64)?;
+    let x = a.create(u64)?;
+    a.destroy(x);
+    let y = a.create(u64)?;
+    @expect(y != x);
+    @expect(*@ptrCast(^mut u64, x) == 0xAAAAAAAAAAAAAAAAu64, "freed memory is poisoned");
+    a.destroy(y);
+    a.destroy(keep);
+}
+
+@[testing] const every_class_and_alignment = fn(a: Allocator, slab_len: usize): void {
+    let mut log2 = 0uz;
+    while ((1uz << log2) <= 2uz * slab_len) {
+        let alignment = Alignment.from_byte_units(1uz << log2);
+        let lens = [5uz]usize{ 1uz, 7uz, (1uz << log2) + 1uz, slab_len / 2uz, slab_len + 3uz };
+        for (lens) |len| {
+            let first = raw_alloc(a, len, alignment);
+            let second = raw_alloc(a, len, alignment);
+            @expect(alignment.check(@intFromPtr(first.ptr)), "aligned");
+            @expect(alignment.check(@intFromPtr(second.ptr)), "aligned");
+            @expect(first.ptr != second.ptr);
+            @memset(first, 0x11u8);
+            @memset(second, 0x22u8);
+            @expect(first[0] == 0x11u8 and first[len - 1uz] == 0x11u8, "no overlap");
+            @expect(second[0] == 0x22u8 and second[len - 1uz] == 0x22u8, "no overlap");
+            a.raw_free(first, alignment, 0uz);
+            a.raw_free(second, alignment, 0uz);
+        }
+        log2 += 1uz;
+    }
+};
+
+test GeneralPurposeAllocator "every class and alignment" {
+    let mut debug: GeneralPurposeAllocator(.{}) = .{};
+    every_class_and_alignment(debug.allocator(), 65536uz);
+    @expect(!debug.deinit());
+
+    let mut fast: GeneralPurposeAllocator(.{ .safety = false }) = .{};
+    every_class_and_alignment(fast.allocator(), 65536uz);
+    @expect(!fast.deinit());
+
+    let mut tiny: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .{};
+    every_class_and_alignment(tiny.allocator(), 4096uz);
+    @expect(!tiny.deinit());
+}
+
+test GeneralPurposeAllocator "fills a slab of every class" {
+    let mut gpa: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .{};
+    let a = gpa.allocator();
+    let mut ptrs: [1100uz]mut []mut u8 = undefined;
+    for (0uz..@TypeOf(gpa).class_count) |class| {
+        let size = 8uz << class;
+        // More slots than one slab holds for the 8-byte class
+        let n = @min(1100uz, 3uz * 4096uz / size);
+        for (0uz..n) |i| {
+            ptrs[i] = raw_alloc(a, size, .@"1");
+            @memset(ptrs[i], @intCast(u8, i % 251uz));
+        }
+        for (0uz..n) |i| {
+            @expect(ptrs[i][0] == @intCast(u8, i % 251uz) and ptrs[i][size - 1uz] == @intCast(u8, i % 251uz));
+        }
+        for (0uz..n) |i| {
+            a.raw_free(ptrs[i], .@"1", 0uz);
+        }
+    }
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "double free" {
+    reset_records();
+    let mut gpa: Recording = .{};
+    let a = gpa.allocator();
+    let keep = a.create(u32)?;
+    let p = a.create(u32)?;
+    a.destroy(p);
+    @expect(safety_errors == 0uz);
+    a.destroy(p);
+    @expect(safety_errors == 1uz);
+    @expect(last_report.kind == .double_free);
+    @expect(last_report.addr == @intFromPtr(p));
+    @expect(last_report.alloc_ret_addr != 0uz, "allocation site captured");
+    @expect(last_report.free_ret_addr != 0uz, "first free captured");
+    @expect(last_report.ret_addr != 0uz);
+    a.destroy(keep);
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "invalid free" {
+    reset_records();
+    let mut gpa: Recording = .{};
+    let a = gpa.allocator();
+
+    // Never allocated by this allocator
+    let mut local: u64 = 0u64;
+    a.destroy(^mut local);
+    @expect(safety_errors == 1uz and last_report.kind == .invalid_free);
+
+    // Inside an owned slab, but not a slot boundary
+    let buf = a.alloc(u8, 16uz)?;
+    a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(buf.ptr) + 1uz), 16uz));
+    @expect(safety_errors == 2uz and last_report.kind == .invalid_free);
+
+    // A slot past the cursor was never handed out
+    a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(buf.ptr) + 64uz), 16uz));
+    @expect(safety_errors == 3uz and last_report.kind == .invalid_free);
+
+    // Large: not in the list
+    let big = a.alloc(u8, 100000uz)?;
+    a.free(@sliceFromPtr(@ptrFromInt(^mut u8, @intFromPtr(big.ptr) + 4096uz), 100000uz));
+    @expect(safety_errors == 4uz and last_report.kind == .invalid_free);
+
+    // Large double free: the memory went back to `backing`
+    a.free(big);
+    a.free(big);
+    @expect(safety_errors == 5uz and last_report.kind == .invalid_free);
+
+    a.free(buf);
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "wrong size or alignment" {
+    reset_records();
+    let mut gpa: Recording = .{};
+    let a = gpa.allocator();
+
+    // Same class, different length
+    let buf = raw_alloc(a, 10uz, .@"1");
+    a.raw_free(buf[0uz..9uz], .@"1", 0uz);
+    @expect(safety_errors == 1uz and last_report.kind == .wrong_size);
+    @expect(last_report.expected_len == 10uz);
+
+    // Same class, different alignment
+    a.raw_free(buf, .@"2", 0uz);
+    @expect(safety_errors == 2uz and last_report.kind == .wrong_size);
+
+    // Different class
+    a.raw_free(@sliceFromPtr(buf.ptr, 100uz), .@"1", 0uz);
+    @expect(safety_errors == 3uz and last_report.kind == .wrong_size);
+
+    // The allocation survived all three and still frees cleanly
+    a.raw_free(buf, .@"1", 0uz);
+    @expect(safety_errors == 3uz);
+
+    // Large
+    let big = raw_alloc(a, 100000uz, .@"1");
+    a.raw_free(big[0uz..99999uz], .@"1", 0uz);
+    @expect(safety_errors == 4uz and last_report.kind == .wrong_size);
+    @expect(last_report.expected_len == 100000uz);
+    @expect(!a.raw_resize(big, .@"8", 120000uz, 0uz));
+    @expect(safety_errors == 5uz and last_report.kind == .wrong_size);
+    a.raw_free(big, .@"1", 0uz);
+
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "resize of freed memory" {
+    reset_records();
+    let mut gpa: Recording = .{};
+    let a = gpa.allocator();
+    let keep = a.alloc(u8, 16uz)?;
+    let buf = a.alloc(u8, 16uz)?;
+    a.free(buf);
+    @expect(!a.resize(buf, 12uz));
+    @expect(safety_errors == 1uz and last_report.kind == .use_after_free);
+    @expect(a.remap(buf, 12uz) == .none);
+    @expect(safety_errors == 2uz);
+    a.free(keep);
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "resize within and across classes" {
+    let mut gpa: GeneralPurposeAllocator(.{}) = .{};
+    let a = gpa.allocator();
+    let buf = a.alloc(u8, 20uz)?;
+    @expect(a.resize(buf, 32uz), "same class grows in place");
+    let grown = buf.ptr[0uz..32uz];
+    @expect(a.resize(grown, 17uz), "same class shrinks in place");
+    let shrunk = buf.ptr[0uz..17uz];
+    @expect(!a.resize(shrunk, 33uz), "a new class moves");
+    @expect(!a.resize(shrunk, 16uz), "a new class moves");
+    // The recorded length followed the resizes, so this free is not wrong_size
+    a.free(shrunk);
+
+    let big = a.alloc(u8, 40000uz)?;
+    @expect(!a.resize(big, 100uz), "large never shrinks into a slab");
+    @expect(a.resize(big, 40001uz), "large grows within its pages");
+    let big2 = big.ptr[0uz..40001uz];
+    let again = a.realloc(big2, 8uz)?;
+    @expect(again.len == 8uz);
+    a.free(again);
+    @expect(!gpa.deinit());
+}
+
+test GeneralPurposeAllocator "empty slabs go back to backing" {
+    let mut counting: FailingAllocator(.{}) = .new(std.heap.page_allocator);
+    let mut gpa: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .new(counting.allocator());
+    let a = gpa.allocator();
+
+    // Fill more than one slab of the 64-byte class, then free everything
+    let mut ptrs: [100uz]mut ^mut [64uz]u8 = undefined;
+    for (0uz..100uz) |i| {
+        ptrs[i] = a.create([64uz]u8)?;
+    }
+    @expect(counting.allocations >= 2uz);
+    for (0uz..100uz) |i| {
+        a.destroy(ptrs[i]);
+    }
+    // Only the current slab, which still has fresh slots, stays
+    @expect(counting.allocations - counting.deallocations <= 1uz);
+    @expect(!gpa.deinit());
+    @expect(counting.allocations == counting.deallocations);
+}
+
+test GeneralPurposeAllocator "leak reporting" {
+    reset_records();
+    let mut gpa: Recording = .{};
+    let a = gpa.allocator();
+    let small = a.alloc(u8, 24uz)?;
+    let big = a.alloc(u8, 70000uz)?;
+    let freed = a.alloc(u8, 24uz)?;
+    a.free(freed);
+    @expect(gpa.deinit(), "deinit reports the leak");
+    @expect(leaks == 2uz);
+    @expect(leaked_bytes == 24uz + 70000uz);
+    @expect(last_leak.ret_addr != 0uz);
+    _ = small;
+    _ = big;
+
+    // deinit left it empty and usable
+    let again = a.alloc(u8, 24uz)?;
+    a.free(again);
+    @expect(!gpa.deinit());
+    @expect(leaks == 2uz);
+}
+
+test GeneralPurposeAllocator "memory limit" {
+    let mut gpa: GeneralPurposeAllocator(.{ .enable_memory_limit = true }) = .{};
+    gpa.requested_memory_limit = 1000uz;
+    let a = gpa.allocator();
+    let x = a.alloc(u8, 600uz)?;
+    @expect(gpa.total_requested_bytes == 600uz);
+    @expect(a.alloc(u8, 401uz) == .err, "over the limit");
+    let y = a.alloc(u8, 400uz)?;
+    @expect(gpa.total_requested_bytes == 1000uz);
+    @expect(!a.resize(y, 401uz), "a resize over the limit fails");
+    @expect(a.resize(y, 300uz));
+    @expect(gpa.total_requested_bytes == 900uz);
+    a.free(y.ptr[0uz..300uz]);
+    a.free(x);
+    @expect(gpa.total_requested_bytes == 0uz);
+    @expect(!gpa.deinit());
+}
+
+/// Moves every growing remap, so the GPA has to re-link a moved large header
+const MovingAllocator = struct {
+    pub moves: usize = 0uz,
+};
+
+impl mem.AllocatorVTable for MovingAllocator {
+    pub const alloc = fn(&mut self, len: usize, alignment: Alignment, ret_addr: usize): std.Option(^mut u8) {
+        return std.heap.page_allocator.raw_alloc(len, alignment, ret_addr);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        return std.heap.page_allocator.raw_resize(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        let p = match (std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr)) {
+            .some => |p| p,
+            .none => return .empty,
+        };
+        let n = @min(memory.len, new_len);
+        @memcpy(@sliceFromPtr(p, n), memory[0uz..n]);
+        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
+        self.moves += 1uz;
+        return .of(p);
+    };
+
+    pub const free = fn(&mut self, memory: []mut u8, alignment: Alignment, ret_addr: usize): void {
+        std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
+    };
+}
+
+test GeneralPurposeAllocator "remap re-links a moved large allocation" {
+    reset_records();
+    let mut moving: MovingAllocator = .{};
+    let mut gpa: Recording = .new(.{ .vtable = ^mut moving });
+    let a = gpa.allocator();
+
+    // The list is newest first: c, b, a. Move each position in turn.
+    let mut bufs: [3uz]mut []mut u8 = undefined;
+    for (0uz..3uz) |i| {
+        bufs[i] = a.alloc(u8, 50000uz)?;
+        @memset(bufs[i], @intCast(u8, i + 1uz));
+    }
+    for ([3uz]usize{ 1uz, 2uz, 0uz }) |i| {
+        let old = bufs[i];
+        let moved = match (a.remap(old, 90000uz)) {
+            .some => |m| m,
+            .none => @fail("remap should move"),
+        };
+        @expect(moved.ptr != old.ptr);
+        @expect(moved[0] == @intCast(u8, i + 1uz) and moved[49999uz] == @intCast(u8, i + 1uz));
+        bufs[i] = moved;
+    }
+    @expect(moving.moves == 3uz);
+
+    // Every header is still reachable: frees validate against the list
+    for (0uz..3uz) |i| {
+        a.free(bufs[i]);
+    }
+    @expect(safety_errors == 0uz);
+    @expect(!gpa.deinit());
+}
+
+@[testing] const stress = fn(a: Allocator, seed: u64): void {
+    let mut rng: std.random.Xorshift64 = .new(seed);
+    let mut live: [64uz]mut []mut u8 = undefined;
+    let mut aligns: [64uz]mut Alignment = undefined;
+    for (0uz..64uz) |i| {
+        live[i] = @sliceFromPtr(@ptrFromInt(^mut u8, 1uz), 0uz);
+    }
+    for (0uz..4000uz) |_| {
+        let i = rng.below(usize, 64uz);
+        let tag = @intCast(u8, i + 1uz);
+        if (live[i].len == 0uz) {
+            // Mostly small, sometimes large
+            let len = if (rng.below(usize, 8uz) == 0uz) 1uz + rng.below(usize, 200000uz) else 1uz + rng.below(usize, 2000uz);
+            let alignment = Alignment.from_byte_units(1uz << rng.below(usize, 13uz));
+            live[i] = raw_alloc(a, len, alignment);
+            aligns[i] = alignment;
+            @expect(alignment.check(@intFromPtr(live[i].ptr)));
+            @memset(live[i], tag);
+            continue;
+        }
+        let buf = live[i];
+        @expect(buf[0] == tag and buf[buf.len - 1uz] == tag, "contents intact");
+        match (rng.below(usize, 3uz)) {
+            0 => {
+                a.raw_free(buf, aligns[i], 0uz);
+                live[i].len = 0uz;
+            },
+            1 => {
+                let new_len = 1uz + rng.below(usize, 2uz * buf.len);
+                if (a.raw_resize(buf, aligns[i], new_len, 0uz)) {
+                    live[i] = buf.ptr[0uz..new_len];
+                    @memset(live[i], tag);
+                }
+            },
+            _ => {
+                let new_len = 1uz + rng.below(usize, 2uz * buf.len);
+                match (a.raw_remap(buf, aligns[i], new_len, 0uz)) {
+                    .some => |p| {
+                        live[i] = @sliceFromPtr(p, new_len);
+                        @memset(live[i], tag);
+                    },
+                    .none => {},
+                }
+            },
+        }
+    }
+    for (0uz..64uz) |i| {
+        if (live[i].len != 0uz) a.raw_free(live[i], aligns[i], 0uz);
+    }
+};
+
+test GeneralPurposeAllocator "random stress" {
+    let mut debug: GeneralPurposeAllocator(.{ .capture_return_address = true }) = .{};
+    stress(debug.allocator(), 0x9E3779B97F4A7C15u64);
+    @expect(!debug.deinit());
+
+    let mut fast: GeneralPurposeAllocator(.{ .safety = false }) = .{};
+    stress(fast.allocator(), 0x2545F4914F6CDD1Du64);
+    @expect(!fast.deinit());
+
+    let mut moving: MovingAllocator = .{};
+    let mut moved: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .new(.{ .vtable = ^mut moving });
+    stress(moved.allocator(), 0xD1B54A32D192ED03u64);
+    @expect(!moved.deinit());
+}
+
+@[testing] const oom_at_every_backing_call = fn(comptime safety: bool): void {
+    let mut index = 0uz;
+    while (true) {
+        let mut failing: FailingAllocator(.{}) = .new(std.heap.page_allocator);
+        // A runtime fail index: count successes and stop the test at `index`
+        let mut limited: LimitedAllocator = .{ .inner = failing.allocator(), .remaining = index };
+        let mut gpa: GeneralPurposeAllocator(.{ .safety = safety }) = .new(.{ .vtable = ^mut limited });
+        let a = gpa.allocator();
+        let mut completed = true;
+        let small = a.alloc(u8, 100uz);
+        let big = a.alloc(u8, 100000uz);
+        let other = a.alloc(u64, 3uz);
+        if (small == .err or big == .err or other == .err) completed = false;
+        if (small) |s| a.free(s);
+        if (big) |b| a.free(b);
+        if (other) |o| a.free(o);
+        @expect(!gpa.deinit());
+        @expect(failing.allocations == failing.deallocations, "nothing leaked from backing");
+        if (completed) break;
+        index += 1uz;
+    }
+    @expect(index == 3uz, "three backing calls: two slabs and one large block");
+};
+
+/// Fails every allocation once `remaining` reaches zero
+const LimitedAllocator = struct {
+    pub inner: Allocator,
+    pub remaining: usize,
+};
+
+impl mem.AllocatorVTable for LimitedAllocator {
+    pub const alloc = fn(&mut self, len: usize, alignment: Alignment, ret_addr: usize): std.Option(^mut u8) {
+        if (self.remaining == 0uz) return .empty;
+        self.remaining -= 1uz;
+        return self.inner.raw_alloc(len, alignment, ret_addr);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        return self.inner.raw_resize(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        return self.inner.raw_remap(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const free = fn(&mut self, memory: []mut u8, alignment: Alignment, ret_addr: usize): void {
+        self.inner.raw_free(memory, alignment, ret_addr);
+    };
+}
+
+test GeneralPurposeAllocator "out of memory at every backing call" {
+    oom_at_every_backing_call(true);
+    oom_at_every_backing_call(false);
 }
