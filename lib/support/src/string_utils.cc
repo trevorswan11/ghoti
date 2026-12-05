@@ -43,7 +43,7 @@ auto is_digit(char c) noexcept -> bool { return std::isdigit(static_cast<u8>(c))
 auto is_alnum(char c) noexcept -> bool { return std::isalnum(static_cast<u8>(c)); }
 auto is_space(char c) noexcept -> bool { return std::isspace(static_cast<u8>(c)); }
 auto is_word(char c) noexcept -> bool { return is_alnum(c) || c == '_'; }
-auto is_upper(char c) noexcept -> bool { return std::islower(static_cast<u8>(c)); }
+auto is_upper(char c) noexcept -> bool { return std::isupper(static_cast<u8>(c)); }
 auto is_lower(char c) noexcept -> bool { return std::islower(static_cast<u8>(c)); }
 
 auto is_ascii_identifier(std::string_view token) noexcept -> bool {

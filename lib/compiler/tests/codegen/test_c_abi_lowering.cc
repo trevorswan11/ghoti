@@ -18,6 +18,7 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Metadata.h>
 #include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <stdx/memory.hh>
@@ -937,6 +938,31 @@ TEST_CASE("RISC-V takes its float ABI from the target-abi flag") {
                                  {"take_D1", "i32(i64)"},
                                  {"take_FI", "i32([2 x i32])"},
                              });
+}
+
+TEST_CASE("A coerced parameter after one passed by reference rebinds at the top of the body") {
+    llvm::LLVMContext context;
+    const auto        module{raw_module(context, "x86_64-pc-windows-msvc")};
+    auto*             i32{llvm::Type::getInt32Ty(context)};
+    auto*             big{llvm::StructType::get(i32, i32, i32)};
+    auto*             small{llvm::StructType::get(i32, i32)};
+    auto*             fn{llvm::Function::Create(llvm::FunctionType::get(i32, {big, small}, false),
+                                                llvm::Function::ExternalLinkage,
+                                                "take_big_small",
+                                                *module)};
+
+    llvm::IRBuilder<> builder{llvm::BasicBlock::Create(context, "entry", fn)};
+    auto*             slot{builder.CreateAlloca(big)};
+    builder.CreateStore(fn->getArg(0), slot);
+    auto* first{builder.CreateLoad(i32, slot)};
+    builder.CreateRet(builder.CreateAdd(first, builder.CreateExtractValue(fn->getArg(1), 1)));
+
+    codegen::lower_c_abi(*module, {});
+    CHECK_FALSE(llvm::verifyModule(*module, &llvm::errs()));
+    std::string              ir;
+    llvm::raw_string_ostream out{ir};
+    module->print(out, nullptr);
+    CHECK(signature_of(ir, "take_big_small") == "i32(ptr, i64)");
 }
 
 } // namespace ghoti::tests

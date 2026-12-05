@@ -213,12 +213,15 @@ const has_lookup16 = fn(): bool {
 /// Byte `i` is `table[idx[i]]`, for every `idx[i]` below 16
 @[inline(.always)] const lookup16 = fn(table: u8x16, idx: u8x16): u8x16 {
     @cfg (arch == .aarch64) {
-        return std.simd.aarch64.vqtbl1q_u8(table, idx);
+        @cfg (cpu.has(.neon)) {
+            return std.simd.aarch64.vqtbl1q_u8(table, idx);
+        }
     } else @cfg (arch == .x86_64 or arch == .x86) {
-        return std.simd.x86.mm_shuffle_epi8(table, idx);
-    } else {
-        unreachable;
+        @cfg (cpu.has(.ssse3)) {
+            return std.simd.x86.mm_shuffle_epi8(table, idx);
+        }
     }
+    unreachable;
 };
 
 /// Whether `pattern`'s answer is flipped once `invert` is applied

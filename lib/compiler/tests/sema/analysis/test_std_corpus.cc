@@ -29,7 +29,6 @@ namespace {
 } // namespace
 
 TEST_CASE("std's tests analyze with the entry code") {
-    // TODO: std's SIMD tests need runtime vectors, which phase 8e analyzes
     const auto outcome{diff_std(UNWRAP(mod::find_stdlib()), {.testing = true, .entry = true})};
     CHECK(builds(outcome));
 }

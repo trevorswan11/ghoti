@@ -1164,8 +1164,7 @@ class abi_rewriter {
     // Rebuilds each old parameter from its lowered form at the top of the body
     auto rebind_params(llvm::Function& old_fn, llvm::Function& new_fn, const signature_plan& plan)
         -> void {
-        llvm::IRBuilder<> builder{&*new_fn.getEntryBlock().getFirstInsertionPt()};
-        u32               next{plan.ret.kind == pass_kind::INDIRECT ? 1U : 0U};
+        u32 next{plan.ret.kind == pass_kind::INDIRECT ? 1U : 0U};
         for (auto& old_arg : old_fn.args()) {
             const auto& param{plan.params[old_arg.getArgNo()]};
             switch (param.kind) {
@@ -1180,6 +1179,8 @@ class abi_rewriter {
                 for (usize p{0}; p < param.parts.size(); ++p) {
                     parts.emplace_back(new_fn.getArg(next++));
                 }
+                // Redirecting an indirect parameter can erase the entry's first instruction
+                llvm::IRBuilder<> builder{&*new_fn.getEntryBlock().getFirstInsertionPt()};
                 old_arg.replaceAllUsesWith(join(builder, parts, param));
                 break;
             }
