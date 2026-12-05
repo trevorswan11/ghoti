@@ -51,6 +51,7 @@
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
+#include "support/source_file.hh"
 
 namespace ghoti::cmd {
 
@@ -200,8 +201,7 @@ auto edits_since(const std::filesystem::path& path,
     return lsp::line_mapping::between(std::string_view{*before}, *after);
 }
 
-// `location`, from `snap`, moved through the edits made to its file since, unless they changed it.
-// A file the analysis didn't read, like the builtin module's copy, hasn't moved
+// Shifts `snap`'s `location` across untouched edits; unread files (e.g. builtins) stay put
 auto relocated(lsp::json location, lsp::analysis_snapshot& snap, lsp::document_store& store)
     -> stdx::option<lsp::json> {
     const auto uri{location["uri"].get_as_opt<std::string>()};
@@ -209,7 +209,7 @@ auto relocated(lsp::json location, lsp::analysis_snapshot& snap, lsp::document_s
     const auto mapping{path ? edits_since(*path, snap, store) : stdx::none};
     if (!mapping || mapping->is_identity()) { return location; }
 
-    for (const auto* end : {"/range/start/line", "/range/end/line"}) {
+    for (const std::string_view end : {"/range/start/line", "/range/end/line"}) {
         const auto found{location.at_pointer_opt(end)};
         const auto line{found ? found->get_as_opt<usize>() : stdx::none};
         const auto moved{line ? mapping->to_after(*line) : stdx::none};
