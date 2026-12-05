@@ -8,7 +8,7 @@ import std;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
-const max_int = std.math.max_int;
+const math = std.math;
 
 /// A misuse the debug allocator caught.
 pub const SafetyError = enum : u8 {
@@ -224,7 +224,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         pub total_requested_bytes: usize = 0uz,
         /// Allocations that would push `total_requested_bytes` past this fail
         /// (`enable_memory_limit`).
-        pub requested_memory_limit: usize = max_int(usize),
+        pub requested_memory_limit: usize = math.max_int(usize),
         small: [class_count]mut ClassState(config.safety) = @splat(.{}),
         large_head: usize = 0uz,
 
@@ -288,7 +288,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
 
         /// The small class for a request, or `none` for the large path.
         pub const size_class = fn(len: usize, alignment: Alignment): std.Option(usize) {
-            let size = @max(@max(len, alignment.to_byte_units()), 8uz);
+            let size = math.max(len, alignment.to_byte_units(), 8uz);
             if (size > config.slab_len / 2uz) return .empty;
             // ceil(log2(size)), size >= 8
             let log2 = @as(usize, word_bits) - @as(usize, @clz(size - 1uz));
@@ -955,7 +955,7 @@ test GeneralPurposeAllocator "size classes" {
     @expect(G.size_class(32768uz, .@"1") == .of(12uz));
     @expect(G.size_class(32769uz, .@"1") == .none);
     @expect(G.size_class(1uz, Alignment.from_byte_units(65536uz)) == .none);
-    @expect(G.size_class(max_int(usize), .@"1") == .none);
+    @expect(G.size_class(math.max_int(usize), .@"1") == .none);
 }
 
 test GeneralPurposeAllocator "fast layout reuses freed slots" {
