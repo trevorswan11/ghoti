@@ -219,9 +219,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// Allocations that would push `total_requested_bytes` past this fail
         /// (`enable_memory_limit`).
         pub requested_memory_limit: usize = max_int(usize),
-        small: [log2_floor(config.slab_len) - min_class_log2]mut ClassState(
-            config.safety
-        ) = @splat(.{}),
+        small: [class_count]mut ClassState(config.safety) = @splat(.{}),
         large_head: usize = 0uz,
 
         const Self = @This();
@@ -242,10 +240,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         };
 
         /// Releases everything back to `backing`. Returns true if anything
-        /// leaked; in safety mode each leak also goes to `on_leak`. The
-        /// allocator is empty afterwards and may be used again.
-        ///
-        /// Tests: `defer @expect(!gpa.deinit());`
+        /// leaked, calling the leak handler in safety mode.
         pub const deinit = fn(&mut self): bool {
             let mut leaked = false;
             for (0uz..class_count) |class| {
@@ -298,8 +293,6 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return 8uz << class;
         };
 
-        // -- memory limit --------------------------------------------------
-
         const limit_allows = fn(&self, extra: usize): bool {
             if comptime (!config.enable_memory_limit) return true;
             return extra <= self.requested_memory_limit - self.total_requested_bytes;
@@ -327,8 +320,6 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             self.track_free(old_len);
             self.track_alloc(new_len);
         };
-
-        // -- slabs ---------------------------------------------------------
 
         const fast_slab = fn(addr: usize): ^mut FastSlab {
             return @ptrFromInt(^mut FastSlab, addr);
@@ -398,8 +389,6 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             return (@sizeOf(FastSlab) + size - 1uz) & ~(size - 1uz);
         };
 
-        // -- fast small path -----------------------------------------------
-
         const fast_alloc = fn(&mut self, class: usize, ret_addr: usize): usize {
             let st = ^mut self.small[class];
             if (st.free_list != 0uz) {
@@ -427,8 +416,6 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             *word_at(addr) = st.free_list;
             st.free_list = addr;
         };
-
-        // -- debug small path ----------------------------------------------
 
         const debug_alloc = fn(
             &mut self,
@@ -501,7 +488,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         };
 
         /// Finds the live slot `memory` names in class `class`, or reports why
-        /// it can't and returns `none`. Its value is the slot index; the slab
+        /// it can't and returns `none`. Its value is the slot index and the slab
         /// is `memory.ptr` masked to `slab_len`.
         const debug_locate = fn(
             &mut self,
@@ -572,10 +559,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             alignment: Alignment,
             ret_addr: usize,
         ): void {
-            let idx = match (self.debug_locate(class, memory, alignment, ret_addr, .double_free)) {
-                .some => |i| i,
-                .none => return,
-            };
+            let .some(|idx|) =
+                self.debug_locate(class, memory, alignment, ret_addr, .double_free) else return;
             let addr = @intFromPtr(memory.ptr);
             let slab = addr & ~(config.slab_len - 1uz);
             let h = debug_slab(slab);
@@ -626,8 +611,6 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             }
             return leaked;
         };
-
-        // -- large path ----------------------------------------------------
 
         const large_header = fn(node: usize): ^mut LargeHeader {
             return @ptrFromInt(^mut LargeHeader, node);
@@ -751,10 +734,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             ret_addr: usize,
             may_move: bool,
         ): usize {
-            let h = match (self.large_locate(memory, alignment, ret_addr)) {
-                .some => |h| h,
-                .none => return 0uz,
-            };
+            let .some(|h|) = self.large_locate(memory, alignment, ret_addr) else return 0;
             // Shrinking into small territory would change the path `free` takes
             if (size_class(new_len, alignment) != .none) return 0uz;
             if (!self.limit_allows_resize(memory.len, new_len)) return 0uz;
@@ -799,8 +779,6 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             self.track_resize(memory.len, new_len);
             return new_base + pad;
         };
-
-        // -- shared small resize -------------------------------------------
 
         /// Whether `memory` can be resized to `new_len` without moving
         const small_resize = fn(
@@ -957,7 +935,7 @@ const Recording = GeneralPurposeAllocator(.{
 const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
     return match (a.raw_alloc(len, alignment, 0uz)) {
         .some => |p| @sliceFromPtr(p, len),
-        .none => @panic("GeneralPurposeAllocator test: allocation failed"),
+        .none => @panic("allocation failed"),
     };
 };
 
