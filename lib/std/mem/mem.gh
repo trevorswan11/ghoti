@@ -99,9 +99,9 @@ test Alignment.from_byte_units_optional {
 test Alignment "orders by strictness, with max and min" {
     const a1: Alignment = .@"1";
     const a8: Alignment = .@"8";
-    @expect(a1.cmp(&a8) == .lt);
-    @expect(a8.cmp(&a1) == .gt);
-    @expect(a8.cmp(&a8) == .eq);
+    @expect(a1.cmp(a8) == .lt);
+    @expect(a8.cmp(a1) == .gt);
+    @expect(a8.cmp(a8) == .eq);
 
     @expect(a8 > a1);
     @expect(a8 >= a8);
