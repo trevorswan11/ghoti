@@ -1,0 +1,211 @@
+//! Pseudorandom number generators. None of them are cryptographically secure.
+import std;
+
+/// Steele, Lea & Flood's SplitMix64. Every seed is valid, and nearby seeds give
+/// unrelated streams, which makes it a good seeder for other generators.
+pub const SplitMix64 = struct {
+    pub state: u64,
+
+    pub const new = fn(seed: u64): SplitMix64 {
+        return .{ .state = seed };
+    };
+
+    pub const next = fn(&mut self): u64 {
+        self.state +%= 0x9E3779B97F4A7C15u64;
+        let mut z = self.state;
+        z = (z ^ (z >> 30)) *% 0xBF58476D1CE4E5B9u64;
+        z = (z ^ (z >> 27)) *% 0x94D049BB133111EBu64;
+        return z ^ (z >> 31);
+    };
+};
+
+test SplitMix64 "matches the reference stream" {
+    // Seed 1234567, from the reference implementation
+    let mut rng: SplitMix64 = .new(1234567u64);
+    @expect(rng.next() == 6457827717110365317u64);
+    @expect(rng.next() == 3203168211198807973u64);
+    @expect(rng.next() == 9817491932198370423u64);
+}
+
+/// Marsaglia's xorshift64 (shifts 13, 7, 17): one `u64` of state, period
+/// 2^64 - 1. A state of 0 after initialization traps the generator.
+pub const Xorshift64 = struct {
+    pub state: u64,
+
+    /// A generator seeded from any `seed` (including 0)
+    pub const new = fn(seed: u64): Xorshift64 {
+        let mut mix: SplitMix64 = .new(seed);
+        let mut state = mix.next();
+        if (state == 0u64) state = 0x9E3779B97F4A7C15u64;
+        return .{ .state = state };
+    };
+
+    /// A generator that starts from exactly `state`, which must not be 0.
+    ///
+    /// Use this to reproduce a known xorshift64 stream. Prefer `new` otherwise.
+    pub const from_state = fn(state: u64): Xorshift64 {
+        @assert(state != 0u64, "xorshift64 state must not be zero");
+        return .{ .state = state };
+    };
+
+    pub const next = fn(&mut self): u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        return x;
+    };
+
+    /// A uniformly distributed at most 64-bit integer of type `T`
+    pub const int = fn(&mut self, comptime T: type): T where
+        (@typeInfo(T) == .int and @typeInfo(T).int.bits <= 64) {
+        const info = @typeInfo(T).int;
+        const Bits = @Int(.{ .signedness = .unsigned, .bits = info.bits });
+        // The high bits are the better mixed ones
+        let bits = @truncate(Bits, self.next() >> @intCast(u6, 64 - info.bits));
+        return @bitCast(T, bits);
+    };
+
+    test int "covers signed and narrow types" {
+        let mut rng: Xorshift64 = .new(7u64);
+        let mut negative = false;
+        let mut positive = false;
+        for (0uz..64uz) |_| {
+            let v = rng.int(i16);
+            if (v < 0i16) negative = true;
+            if (v > 0i16) positive = true;
+        }
+        @expect(negative and positive);
+        let mut hits: [4uz]mut bool = @splat(false);
+        for (0uz..64uz) |_| {
+            hits[@intCast(usize, rng.int(u2))] = true;
+        }
+        @expect(hits[0] and hits[1] and hits[2] and hits[3]);
+    }
+
+    const is_at_most_64_bit_uint = fn(comptime T: type): bool {
+        return match comptime (@typeInfo(T)) {
+            .int => |info| {
+                if (info.signedness != .unsigned) return false;
+                return info.bits <= 64;
+            },
+            _ => false,
+        };
+    };
+
+    /// A uniformly distributed integer in `[0, less_than)`, without modulo
+    /// bias. `T` is unsigned and at most 64 bits wide.
+    /// Asserts that `less_than` is greater than zero.
+    pub const below = fn(&mut self, comptime T: type, less_than: T): T where
+        (is_at_most_64_bit_uint(T)) {
+        @assert(less_than > 0, "less_than must be greater than zero");
+        // Lemire's multiply-shift: the high half of next() * n is uniform in
+        // [0, n) once low halves below 2^64 mod n are rejected.
+        let n = @intCast(u64, less_than);
+        let mut m = @as(u128, self.next()) * @as(u128, n);
+        if (@truncate(u64, m) < n) {
+            let threshold = (0u64 -% n) % n;
+            while (@truncate(u64, m) < threshold) {
+                m = @as(u128, self.next()) * @as(u128, n);
+            }
+        }
+        return @intCast(T, @truncate(u64, m >> 64));
+    };
+
+    test below "stays in range and covers it" {
+        let mut rng: Xorshift64 = .new(42u64);
+        let mut seen: [7uz]mut usize = @splat(0uz);
+        for (0uz..7000uz) |_| {
+            let v = rng.below(usize, 7uz);
+            @expect(v < 7uz);
+            seen[v] += 1uz;
+        }
+        for (seen) |count| {
+            // Expected 1000 each; a fair generator lands well inside this
+            @expect(count > 850uz and count < 1150uz);
+        }
+        for (0uz..100uz) |_| {
+            @expect(rng.below(u8, 1u8) == 0u8);
+            @expect(rng.below(u64, std.math.max_int(u64)) < std.math.max_int(u64));
+        }
+    }
+
+    /// true or false with equal probability
+    pub const boolean = fn(&mut self): bool {
+        return (self.next() >> 63) == 1u64;
+    };
+
+    /// Fills `bytes` with random bytes.
+    pub const fill = fn(&mut self, bytes: []mut u8): void {
+        let mut i = 0uz;
+        while (i < bytes.len) {
+            let mut word = self.next();
+            let mut k = 0uz;
+            while (k < 8uz and i < bytes.len) : (k += 1uz) {
+                bytes[i] = @truncate(u8, word);
+                word >>= 8;
+                i += 1uz;
+            }
+        }
+    };
+
+    /// Shuffles `items` in place, each permutation equally likely (Fisher-Yates).
+    pub const shuffle = fn(&mut self, items: []mut auto): void {
+        if (items.len < 2uz) return;
+        let mut i = items.len - 1uz;
+        while (i > 0uz) : (i -= 1uz) {
+            let j = self.below(usize, i + 1uz);
+            let tmp = items[i];
+            items[i] = items[j];
+            items[j] = tmp;
+        }
+    };
+};
+
+test Xorshift64 "matches the reference stream" {
+    let mut rng: Xorshift64 = .from_state(1u64);
+    @expect(rng.next() == 1082269761u64);
+    @expect(rng.next() == 1152992998833853505u64);
+    @expect(rng.next() == 11177516664432764457u64);
+}
+
+test Xorshift64 "new accepts every seed" {
+    let mut zero: Xorshift64 = .new(0u64);
+    @expect(zero.state != 0u64);
+    @expect(zero.next() != 0u64);
+    let a: Xorshift64 = .new(1u64);
+    let b: Xorshift64 = .new(2u64);
+    @expect(a.state != b.state, "nearby seeds diverge");
+}
+
+test Xorshift64 "boolean, fill and shuffle" {
+    let mut rng: Xorshift64 = .new(99u64);
+    let mut trues = 0uz;
+    for (0uz..1000uz) |_| {
+        if (rng.boolean()) trues += 1uz;
+    }
+    @expect(trues > 400uz and trues < 600uz);
+
+    let mut bytes: [13uz]mut u8 = @splat(0u8);
+    rng.fill(bytes);
+    let mut nonzero = 0uz;
+    for (bytes) |b| {
+        if (b != 0u8) nonzero += 1uz;
+    }
+    @expect(nonzero >= 10uz, "fill reaches every byte, including the tail");
+
+    let mut items: [10uz]mut u32 = undefined;
+    for (0uz..10uz) |i| {
+        items[i] = @intCast(u32, i);
+    }
+    rng.shuffle(items[0uz..]);
+    let mut sum = 0u32;
+    let mut moved = false;
+    for (items, 0..) |v, i| {
+        sum += v;
+        if (v != @intCast(u32, i)) moved = true;
+    }
+    @expect(sum == 45u32, "a permutation");
+    @expect(moved);
+}

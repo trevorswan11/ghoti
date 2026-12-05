@@ -29,6 +29,7 @@ pub import "cpu/cpu.gh" as cpu;
 pub import "simd/simd.gh" as simd;
 pub import "process/process.gh" as process;
 pub import "sort/sort.gh" as sort;
+pub import "random/random.gh" as random;
 pub import "cmp/cmp.gh" as cmp;
 pub import "ops/ops.gh" as ops;
 pub import "target/target.gh" as target;
@@ -37,6 +38,7 @@ pub import "atomic/atomic.gh" as atomic;
 test {
     import "os/os.gh";
     import "io/io.gh";
+    import "testing/testing.gh";
     import "mem/mem.gh";
     import "heap/heap.gh";
     import "fmt/fmt.gh";
@@ -50,6 +52,7 @@ test {
     import "target/target.gh";
     import "atomic/atomic.gh";
     import "sort/sort.gh";
+    import "random/random.gh";
 }
 
 @cfg (os.HAS_BACKEND) {

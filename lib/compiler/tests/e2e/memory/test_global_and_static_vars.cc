@@ -274,4 +274,34 @@ TEST_CASE("Globals reading each other's values are still a cycle (#592)") {
                           sema::error::CYCLIC_DEPENDENCY));
 }
 
+TEST_CASE("A global's `.{}` can't fill a field default that reads a `let mut` global") {
+    CHECK(helpers::raised(R"(
+        const G = struct { x: i32 };
+        let mut g: G = .{ .x = 5 };
+        const S = struct { a: i32 = g.x };
+        let mut inst: S = .{};
+        pub const main = fn(): i32 { return inst.a; };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised(R"(
+        const G = struct { x: i32 };
+        let mut g: G = .{ .x = 5 };
+        const S = struct { a: i32 = g.x, pub const get = fn(&mut self): i32 { return 3; }; };
+        let mut inst: S = .{};
+        pub const main = fn(): i32 { return inst.get(); };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+
+    CHECK(helpers::compile_and_run(R"(
+        const G = struct { x: i32 };
+        let mut g: G = .{ .x = 5 };
+        const S = struct { a: i32 = g.x };
+        pub const main = fn(): i32 {
+            g.x = 42;
+            let inst: S = .{};
+            return inst.a;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

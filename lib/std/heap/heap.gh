@@ -27,10 +27,10 @@ test {
 
     pub const ArenaAllocator = arena_alloc.ArenaAllocator;
 
-    import "general_purpose_allocator.gh" as general_alloc;
+    pub import "general_purpose_allocator.gh" as general_purpose_allocator;
 
-    pub const GeneralPurposeAllocator = general_alloc.GeneralPurposeAllocator;
-
+    pub const GeneralPurposeAllocator = general_purpose_allocator.GeneralPurposeAllocator;
+    
     test {
         import "page_allocator.gh";
         import "arena_allocator.gh";
