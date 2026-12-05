@@ -775,18 +775,18 @@ pub const Comparable = interface : PartialComparable + Equatable {
 
     /// The larger of the two, `self` when they're equal
     pub const max = fn(&self, other: @This()): @This() {
-        return if (self.cmp(&other) == .lt) other else *self;
+        return if (self.cmp(other) == .lt) other else *self;
     };
 
     /// The smaller of the two, `self` when they're equal
     pub const min = fn(&self, other: @This()): @This() {
-        return if (self.cmp(&other) == .gt) other else *self;
+        return if (self.cmp(other) == .gt) other else *self;
     };
 
     /// `self` brought into `low..=high`
     pub const clamp = fn(&self, low: @This(), high: @This()): @This() {
-        if (self.cmp(&low) == .lt) return low;
-        if (self.cmp(&high) == .gt) return high;
+        if (self.cmp(low) == .lt) return low;
+        if (self.cmp(high) == .gt) return high;
         return *self;
     };
 };
@@ -872,9 +872,9 @@ const __ghoti_compare = fn(comptime op: u8, a: auto, b: auto): bool {
         return order_holds(op, elements_order(xs, ys));
     }
 
-    if comptime (op == CMP_EQ) return a.eq(&b);
-    if comptime (op == CMP_NE) return !a.eq(&b);
-    return order_holds(op, a.partial_cmp(&b));
+    if comptime (op == CMP_EQ) return a.eq(b);
+    if comptime (op == CMP_NE) return !a.eq(b);
+    return order_holds(op, a.partial_cmp(b));
 };
 
 /// Whether two slices hold equal elements

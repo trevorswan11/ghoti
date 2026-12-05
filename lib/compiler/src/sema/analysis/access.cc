@@ -804,8 +804,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 
     if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
         auto&      ptr_type{ctx.get_pointer(type.is_constant() ? sema::types::mut::CONSTANT
-                                                               : sema::types::mut::MUTABLE,
-                                            s->underlying)};
+                                                          : sema::types::mut::MUTABLE,
+                                       s->underlying)};
         const auto ptr_slot{builder_.emit_get_element_ptr(
             base.address, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
         const auto ptr{builder_.emit_load(gir::value{ptr_slot, ptr_type}, ptr_type)};
@@ -1009,9 +1009,7 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
     const auto  operand_ref{*rec.ref_field()};
     const auto  bits{rec.u32_field()};
 
-    // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
-    const bool is_mut{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
-    const auto target{TRY(resolve(operand_ref, src))};
+    TRY(resolve(operand_ref, src));
     if ((bits & flags::POLY) != 0 && addresses_frame(inst_ref(inst))) {
         return comp_.report(u_,
                             src,
@@ -1019,6 +1017,14 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
                             "`&mut?` needs a place reached through a `mut?` parameter, which is "
                             "where its mutability comes from");
     }
+    return reference_to(operand_ref, bits, is_pointer, src);
+}
+
+auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
+    -> result<operand> {
+    // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
+    const bool is_mut{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
+    const auto target{TRY(resolve(operand_ref, src))};
     auto&      ctx{comp_.ctx()};
     const auto mut{(bits & flags::POLY) != 0 ? sema::types::mut::POLY
                    : is_mut                  ? sema::types::mut::MUTABLE

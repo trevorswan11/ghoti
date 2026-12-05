@@ -251,9 +251,9 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         }
         if (!known) { return comp_.needs_runtime(u_, src); }
 
-        auto& pointee{*sema::pointee_of(self_type)};
-        auto& ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
-                               : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
+        auto&      pointee{*sema::pointee_of(self_type)};
+        auto&      ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
+                                    : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
         const auto held{comptime_referent(object).value_or(*known)};
         return receiver_arg{.value = comp_.constants().intern(
                                 ip::address_value{.symbol = {}, .pointee = {held}}, ref_type),
@@ -446,7 +446,12 @@ auto analyzer::call_method(sema::type&          owner,
     if (given) {
         for (auto& arg : *given) { values.emplace_back(std::move(arg.value)); }
     } else {
-        for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
+        for (usize i{0}; i < args.size(); ++i) {
+            const use_site site{.what      = use_site::kind::ARGUMENT,
+                                .arg_index = i + 1,
+                                .callee    = comp_.callee_name(method)};
+            values.emplace_back(TRY(argument_for(*method.params[i + 1], args[i], site, src)));
+        }
     }
 
     // A method given compile-time memory runs at compile time, where alone it may write it

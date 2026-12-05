@@ -199,9 +199,9 @@ auto compilation::new_generic_value(generic_fn& g, sema::type& signature) -> sem
     const auto& sig{signature.get_data().as<sema::types::function>()};
     const auto  id{local_count_++};
     auto&       value_type{*ctx_.pool[sema::types::key_t{sema::type_kind::FUNCTION,
-                                                         sema::types::mut::CONSTANT,
-                                                         GENERIC_VALUE_MARKER,
-                                                         ctx_.declared_types++}]};
+                                                   sema::types::mut::CONSTANT,
+                                                   GENERIC_VALUE_MARKER,
+                                                   ctx_.declared_types++}]};
     value_type.resolve<sema::types::function>(sig.params, sig.return_type, false, false, sig.conv);
     value_type.mark_generic_value();
     g.value_type.emplace(value_type);
@@ -1053,12 +1053,10 @@ auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const sourc
     TRY(require_runtime_body(body, src));
     std::vector<gir::value> values;
     for (usize i{0}; i < args.size(); ++i) {
-        const auto given{TRY(resolve_value(args[i], src))};
-        const auto coerced{TRY(coerce_to(
-            given,
-            *impl.params[i],
-            src,
-            {.what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol}))};
+        const use_site site{
+            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
+        const auto given{TRY(argument_for(*impl.params[i], args[i], site, src))};
+        const auto coerced{TRY(coerce_to(given, *impl.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 
@@ -1094,12 +1092,10 @@ auto analyzer::call_closure(const operand&       callee,
     env.type.emplace(*impl.params[0]);
     std::vector<gir::value> values{env};
     for (usize i{0}; i < args.size(); ++i) {
-        const auto given{TRY(resolve_value(args[i], src))};
-        const auto coerced{TRY(coerce_to(
-            given,
-            *body.params[i],
-            src,
-            {.what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol}))};
+        const use_site site{
+            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
+        const auto given{TRY(argument_for(*body.params[i], args[i], site, src))};
+        const auto coerced{TRY(coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 
@@ -1177,8 +1173,8 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
         const auto  why{sema::is_same_unqualified(have.return_type, erased->return_type)
                             ? std::string{"its parameters differ"}
                             : fmt::format("it returns '{}', not '{}'",
-                                          ctx.type_display_name(have.return_type),
-                                          ctx.type_display_name(erased->return_type))};
+                                         ctx.type_display_name(have.return_type),
+                                         ctx.type_display_name(erased->return_type))};
         return comp_.report(u_,
                             src,
                             sema::error::CLOSURE_SIGNATURE_MISMATCH,

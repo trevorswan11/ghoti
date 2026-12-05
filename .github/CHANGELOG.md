@@ -1438,6 +1438,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a parameter, local or capture named like a field, union variant or enum variant of the enclosing type was reported as shadowing it, as `init = fn(x: i32, y: i32): Point`, though a field is only reached through an instance (#767)
     - A name matching a member declaration, like `const limit = 4;`, still shadows it, since methods read members bare
 - Fixed: a `for` loop with an `else` value, or a labeled `while` with one, had to end in `;`, so it couldn't be a match arm or an argument: `_ => found: for (set) |v| { if (v == x) break :found true; } else false,`
+- A `T` passed for a read-only `&T` parameter is borrowed implicitly: `peek(big)` is `peek(&big)`, so a function can take a large argument by reference without its callers writing `&`
+    - The argument is borrowed where it lives, an element or field included: `peek(items[i])` and `peek(s.inner)` read the caller's storage, not a copy
+    - An untyped value of the parameter's kind, as `5` for a `&i32` or `.{ .x = 1 }` for a `&P`, becomes a `T` that lives for the call
+    - Direct, generic, method, closure and function-value calls all borrow; `&mut T` still takes only a written `&mut`, and a `let r: &T = x` still needs `&x`
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
