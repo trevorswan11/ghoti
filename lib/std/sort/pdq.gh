@@ -239,18 +239,14 @@ const break_patterns = fn(a: usize, b: usize, context: impl sort.SortContext): v
     let len = b - a;
     if (len < 8) return;
 
-    let mut rand = @intCast(u64, len);
+    // Seeded by the length, so a given input always sorts the same way
+    let mut rng = std.random.Xorshift64.from_state(@intCast(u64, len));
     // The ceiling power of two of the length
     let modulus = 1u64 << @intCast(u6, 64 - @clz(@intCast(u64, len - 1)));
 
     let mut i = a + (len / 4) * 2 - 1;
     while (i <= a + (len / 4) * 2 + 1) : (i += 1) {
-        // xorshift64
-        rand ^= rand << 13;
-        rand ^= rand >> 7;
-        rand ^= rand << 17;
-
-        let mut other = @intCast(usize, rand & (modulus - 1));
+        let mut other = @intCast(usize, rng.next() & (modulus - 1));
         if (other >= len) other -= len;
         context.swap(i, a + other);
     }

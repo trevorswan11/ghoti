@@ -228,12 +228,9 @@ test "sort small inputs" {
 
 /// Fills `items` with pseudorandom values in `[0, modulus)`
 @[testing] const fill_random = fn(items: []mut i32, seed: u32, modulus: u32): void {
-    let mut state = seed;
+    let mut rng = std.random.Xorshift64.new(@intCast(u64, seed));
     for (items) |&mut item| {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        item = @intCast(i32, state % modulus);
+        item = @intCast(i32, rng.below(u32, modulus));
     }
 };
 
