@@ -466,33 +466,17 @@ test {
 
 import "search.gh" as search;
 
+pub const Pattern = search.Pattern;
+pub const Needle = search.Needle;
 pub const find = search.find;
-pub const find_last = search.find_last;
-pub const find_pos = search.find_pos;
-pub const find_scalar = search.find_scalar;
-pub const find_scalar_last = search.find_scalar_last;
-pub const find_scalar_pos = search.find_scalar_pos;
-pub const find_any = search.find_any;
-pub const find_last_any = search.find_last_any;
-pub const find_any_pos = search.find_any_pos;
-pub const find_none = search.find_none;
-pub const find_last_none = search.find_last_none;
-pub const find_none_pos = search.find_none_pos;
+pub const rfind = search.rfind;
+pub const contains = search.contains;
 pub const count = search.count;
-pub const count_scalar = search.count_scalar;
 pub const contains_at_least = search.contains_at_least;
-pub const contains_at_least_scalar = search.contains_at_least_scalar;
+pub const trim = search.trim;
+pub const trim_start = search.trim_start;
+pub const trim_end = search.trim_end;
 
 test {
     import "search.gh";
-}
-
-import "trim.gh" as trimming;
-
-pub const trim = trimming.trim;
-pub const trim_start = trimming.trim_start;
-pub const trim_end = trimming.trim_end;
-
-test {
-    import "trim.gh";
 }

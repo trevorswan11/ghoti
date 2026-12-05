@@ -1437,6 +1437,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a compile-time `[N]u8` built from integers, as `.{ 104, 105 }` or an array a compile-time call filled, couldn't be read as text, so it couldn't be a `@compileError` message or a known `[]u8`
 - Fixed: a parameter, local or capture named like a field, union variant or enum variant of the enclosing type was reported as shadowing it, as `init = fn(x: i32, y: i32): Point`, though a field is only reached through an instance (#767)
     - A name matching a member declaration, like `const limit = 4;`, still shadows it, since methods read members bare
+- Fixed: a `for` loop with an `else` value, or a labeled `while` with one, had to end in `;`, so it couldn't be a match arm or an argument: `_ => found: for (set) |v| { if (v == x) break :found true; } else false,`
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
@@ -1483,9 +1484,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `std.sort`'s comparators take references, `less_than: impl Fn(lhs: &T, rhs: &T): bool`, so a large item isn't copied for each comparison; `asc`, `desc`, `is_sorted`, `slice_context` and `std.math.total_order` follow. A comparator's body keeps working, since fields and operators read through a reference (#780)
     - `less_than` defaults to ascending order through `std.cmp.PartialComparable`, so `std.sort.pdq(T, items)` sorts any comparable type, a derived one included
 - `std.simd.suggest_lanes`, `std.simd.bitmask`, `std.math.log2_int`, `std.math.log2_int_ceil` and `std.meta.Elem` check their arguments with `where` clauses, so a bad argument is reported at the call (#780)
-- `std.mem` searches slices, with Zig 0.17's names in snake case and `std.Option(usize)` where Zig returns `?usize`
-    - `find`, `find_last` and `find_pos` find a sub-slice; `find_scalar`, `find_scalar_last` and `find_scalar_pos` find one item
-    - `find_any` / `find_none` find the first item that is, or isn't, one of a set, with `_last` and `_pos` forms
-    - `count` / `count_scalar` count occurrences without overlap, and `contains_at_least` / `contains_at_least_scalar` stop once enough are found
-    - `ends_with` pairs with `starts_with`
-- `std.mem.trim`, `trim_start` and `trim_end` strip a set of values from the ends of a slice: `trim(u8, line, " \t\r\n")`
+- `std.mem` searches, counts and trims slices by a `std.mem.Pattern` given at compile time, as `tokenize` takes its delimiter: `.scalar` is one item, `.any` / `.not_any` an item in, or not in, a set, and `.sequence` a whole sub-slice
+    - `find` / `rfind` give the first / last index as a `std.Option(usize)`: `find(u8, .scalar, line, ',')`, `rfind(u8, .scalar, path, '/')`. To start later, search `s[i..]` and add `i`
+    - `contains`, `count` and `contains_at_least` follow: `count(u8, .any, csv, ",;")`. A `.sequence` is counted without overlap
+    - `trim`, `trim_start` and `trim_end` strip matches from the ends: `trim(u8, .any, line, " \t\r\n")`, `trim_start(u8, .scalar, digits, '0')`. A `.sequence` is stripped as many whole times as it repeats
+    - Integer and float slices are scanned a vector register at a time. A sub-slice is found by comparing its first and last items across a block before the rest, and a set of more than two bytes is looked up in a 256-bit table with `tbl` / `pshufb`, so its size doesn't matter
+- `std.mem.ends_with` pairs with `starts_with`
+- Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
