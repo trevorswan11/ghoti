@@ -218,6 +218,21 @@ test int_cast {
     @expect(@TypeOf(int_cast(u8, 255u32)?) == u8);
 }
 
+/// `a + b`, or `none` on overflow for a fixed-size integer.
+pub const add = fn(
+    a: auto,
+    b: auto,
+): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
+    let mut sum: @TypeOf(a, b) = undefined;
+    if (@addWithOverflow(a, b, &mut sum)) return .empty;
+    return .of(sum);
+};
+
+test add {
+    @expect(add(4u8, 254u8) == .none);
+    @expect(add(4i32, 254) == .of(258));
+}
+
 const limits_ = core.math.limits;
 pub const max_int = limits_.max_int;
 pub const min_int = limits_.min_int;
