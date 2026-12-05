@@ -316,6 +316,26 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
         rhs = TRY(coerce_to(rhs, type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
 
+    // Branches yielding untyped literals take the other side's type
+    for (auto [side, other] : {std::pair{&lhs, &rhs}, std::pair{&rhs, &lhs}}) {
+        if (!side->is<merge_ref>() || !awaits_type(*side) || awaits_type(*other) ||
+            other->is<merge_ref>()) {
+            continue;
+        }
+
+        auto&      other_type{type_of(*other)};
+        const auto referent{other_type.get_kind() == sema::type_kind::REFERENCE
+                                ? sema::pointee_of(other_type)
+                                : stdx::none};
+        auto&      target{referent ? *referent : other_type};
+        if (sema::is_comptime_numeric(target.get_kind()) || !untyped_takes(*side, target)) {
+            continue;
+        }
+
+        *side = TRY(coerce_to(*side, target, src, {.what = use_site::kind::STORE}));
+        break;
+    }
+
     // A type only takes part in an operator alongside another type
     {
         auto&      pool{comp_.constants()};

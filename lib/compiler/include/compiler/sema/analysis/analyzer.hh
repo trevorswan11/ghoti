@@ -1268,6 +1268,13 @@ class analyzer {
         return op.is<anon_init>() || op.is<enum_literal>() || op.is<cast_ref>() ||
                op.is<implicit_call>() || op.is<implicit_unwrap>() || op.is<slice_literal>();
     }
+    // An untyped literal, or a merge of untyped literal arms, still waiting for a type
+    [[nodiscard]] auto awaits_type(const operand& op) const -> bool {
+        if (const auto m{op.as_opt<merge_ref>()}) { return merge_holds_literals(*m); }
+        return is_untyped_literal(op);
+    }
+    // Whether an untyped value, or every arm of a merge of them, can take the type of `target`
+    [[nodiscard]] auto untyped_takes(const operand& op, const sema::type& target) const -> bool;
     [[nodiscard]] auto slice_literal_as(slice_literal lit, sema::type& target, const source& src)
         -> result<operand>;
     [[nodiscard]] auto concrete(const operand& op, const source& src) -> result<operand>;

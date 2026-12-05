@@ -96,21 +96,62 @@ auto decays_to(const sema::type& from, const sema::type& to) -> bool {
     return permitted && sema::is_same_unqualified(ref->underlying, ptr->underlying);
 }
 
+auto analyzer::untyped_takes(const operand& op, const sema::type& target) const -> bool {
+    using sema::type_kind;
+    const auto kind{target.get_kind()};
+    const auto through_function{[&] {
+        // `.name` as a function is the member of the type it returns
+        const auto pointee{sema::pointee_of(target)};
+        const auto signature{
+            (pointee ? *pointee : target).get_data().as_opt<sema::types::function>()};
+        if (!signature) { return false; }
+        const auto returned{signature->return_type.get_kind()};
+        return returned == type_kind::STRUCT || returned == type_kind::UNION ||
+               returned == type_kind::ENUM;
+    }};
+
+    if (const auto m{op.as_opt<merge_ref>()}) {
+        const auto& arrivals{merges_[m->index].arrivals};
+        // An inferred cast takes whatever type it meets
+        if (std::ranges::any_of(arrivals,
+                                [](const incoming& a) { return a.value.is<cast_ref>(); })) {
+            return true;
+        }
+        return std::ranges::all_of(
+            arrivals, [&](const incoming& a) { return untyped_takes(a.value, target); });
+    }
+    if (op.is<cast_ref>()) { return true; }
+    if (op.is<slice_literal>()) { return kind == type_kind::SLICE; }
+    if (op.is<implicit_call>() || op.is<implicit_unwrap>()) {
+        return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ENUM;
+    }
+    if (const auto literal{op.as_opt<enum_literal>()}) {
+        // A union's field makes a value only when it holds nothing
+        if (const auto ut{target.get_data().as_opt<sema::types::union_t>()}) {
+            const auto at{std::ranges::find(ut->field_names, literal_name(*literal))};
+            if (at == ut->field_names.end()) { return true; }
+            const auto field{ut->type_at_opt(static_cast<usize>(at - ut->field_names.begin()))};
+            return !field || field->get_kind() == type_kind::VOID_;
+        }
+        return kind == type_kind::STRUCT || kind == type_kind::ENUM ||
+               kind == type_kind::ENUM_LITERAL || through_function();
+    }
+    if (const auto init{op.as_opt<anon_init>()}) {
+        if (mod().tag_of(init->inst) == tag::range) {
+            return kind == type_kind::ARRAY || kind == type_kind::SLICE;
+        }
+        return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ARRAY ||
+               kind == type_kind::VECTOR;
+    }
+
+    // An untyped number takes a number's type
+    return sema::is_numeric(kind);
+}
+
 auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
     if (const auto m{op.as_opt<merge_ref>()}) {
-        const auto  kind{target.get_kind()};
-        const auto& arrivals{merges_[m->index].arrivals};
-        const bool  literals{merge_holds_literals(*m)};
-        // An inferred cast takes whatever type it meets
-        const bool casts{std::ranges::any_of(
-            arrivals, [](const incoming& a) { return a.value.is<cast_ref>(); })};
-        const bool takes{casts ||
-                         (literals
-                              ? kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
-                                    kind == sema::type_kind::ARRAY || kind == sema::type_kind::ENUM
-                              : sema::is_numeric(kind))};
-        if (!takes) { return stdx::none; }
+        if (!untyped_takes(op, target)) { return stdx::none; }
         return operand{TRY(materialize_merge(*m, target, src))};
     }
 
