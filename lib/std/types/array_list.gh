@@ -74,8 +74,6 @@ pub const ArrayList = fn(comptime T: type): type {
     };
 };
 
-const FixedBufferAllocator = std.heap.FixedBufferAllocator;
-
 test ArrayList "empty initialization" {
     let a1: ArrayList(u8) = .empty;
     @expect(a1.capacity == 0);
@@ -84,10 +82,7 @@ test ArrayList "empty initialization" {
 }
 
 test ArrayList "with capacity" {
-    let mut alloc_buf: [1024]mut u8 = undefined;
-    let mut fba: FixedBufferAllocator = .new(alloc_buf);
-    let allocator = fba.allocator();
-
+    let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .with_capacity(allocator, 64)?;
     defer a.deinit(allocator);
 
@@ -97,9 +92,7 @@ test ArrayList "with capacity" {
 }
 
 test ArrayList "owned slice conversions" {
-    let mut alloc_buf: [1024]mut u8 = undefined;
-    let mut fba: FixedBufferAllocator = .new(alloc_buf);
-    let allocator = fba.allocator();
+    let allocator = std.testing.allocator;
 
     let mut owned_buf = allocator.alloc(i64, 8)?;
     for (owned_buf) |&mut i| {
