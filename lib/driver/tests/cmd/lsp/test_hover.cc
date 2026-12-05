@@ -108,8 +108,6 @@ TEST_CASE("hover names a type its own analysis declared after another root's ana
                      "};\n"
                      "test position_of { @expect(position_of('o').unwrap_or(9) == 1); }\n"));
 
-    // Each root is analyzed in turn, as the server does a workspace's files. The later one's
-    // types once took numbers the earlier one's had, and their names with them
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto module{UNWRAP(session->analyze("hover_option.gh"))};
     DISCARD(UNWRAP(session->analyze("hover_skip.gh")));
