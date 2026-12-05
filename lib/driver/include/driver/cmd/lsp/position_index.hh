@@ -8,8 +8,7 @@
 
 namespace ghoti::lsp {
 
-// Finds the identifier_expr reference whose token spans `target`, if any, by a binary search of
-// the module's identifiers in source order
+// Finds the identifier_expr reference whose token spans `target`, if any
 [[nodiscard]] auto identifier_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id>;
 
