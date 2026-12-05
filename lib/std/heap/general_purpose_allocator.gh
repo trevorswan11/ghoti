@@ -93,7 +93,7 @@ pub const default_leak_handler = fn(leak: Leak): void {
     }
 };
 
-const default_safety = @cfgValue(optimize != .release_fast);
+const default_safety = @cfgValue(optimize != .release_fast and optimize != .release_small);
 
 /// Defaults to safe behvaior in non-release-fast modes
 pub const Config = struct {
@@ -202,6 +202,7 @@ const DebugLayout = struct {
 /// - Compiles debug checks out and becomes a fast allocator
 /// - Utilizes a bump pointer and an intrusive free list per size class with freed
 ///   slots reused immediately.
+/// - This is the default in release fast and small builds
 ///
 /// Requests round up to a power-of-two size class of at least 8 bytes. Classes
 /// up to `slab_len / 2` are carved out of `slab_len`-aligned slabs taken from
