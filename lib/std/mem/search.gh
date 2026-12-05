@@ -238,9 +238,9 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
         pub const width = lanes(T);
         const flip = flipped(pattern, invert);
 
-        @[inline(.always)] pub const item = fn(&self, x: T): bool {
+        @[inline(.always)] pub const item = fn(&self, x: &T): bool {
             let hit = match comptime (pattern) {
-                .scalar => x == self.needle,
+                .scalar => *x == self.needle,
                 .any, .not_any => set_has(T, self.needle, x),
                 .sequence => unreachable,
             };
@@ -264,9 +264,9 @@ const ItemMatcher = fn(comptime T: type, comptime pattern: Pattern, comptime inv
     };
 };
 
-@[inline(.always)] const set_has = fn(comptime T: type, set: []T, item: T): bool {
+@[inline(.always)] const set_has = fn(comptime T: type, set: []T, item: &T): bool {
     for (set) |&value| {
-        if (item == value) return true;
+        if (*item == *value) return true;
     }
     return false;
 };
@@ -301,8 +301,8 @@ const ByteSetMatcher = fn(comptime flip: bool): type {
             return .{ .words = words, .low = low, .high = high };
         };
 
-        @[inline(.always)] pub const item = fn(&self, x: u8): bool {
-            return ((self.words[x >> 6] >> @truncate(u6, x)) & 1 != 0) != flip;
+        @[inline(.always)] pub const item = fn(&self, x: &u8): bool {
+            return ((self.words[*x >> 6] >> @truncate(u6, *x)) & 1 != 0) != flip;
         };
 
         @[inline(.always)] pub const block = fn(&self, p: ^u8): @Vector(16, bool) {
@@ -408,7 +408,7 @@ const find_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T): 
         return .empty;
     }
 
-    for (slice[i..], i..) |x, j| {
+    for (slice[i..], i..) |&x, j| {
         if (matcher.item(x)) return .of(j);
     }
     return .empty;
@@ -487,7 +487,7 @@ const count_by = fn(
         return found;
     }
 
-    for (slice[i..]) |x| {
+    for (slice[i..]) |&x| {
         found += @intFromBool(usize, matcher.item(x));
         if (found >= limit) return found;
     }
