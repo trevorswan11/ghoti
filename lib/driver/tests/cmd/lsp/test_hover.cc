@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/hover.hh"
@@ -83,6 +84,40 @@ pub const main = fn(): i32 {
                                {3, 8})};
     INFO(text);
     CHECK(text == "V");
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("hover names a type its own analysis declared after another root's analysis") {
+    mod::overlay_loader loader;
+    CHECK(loader.add("hover_skip.gh",
+                     "import std;\n"
+                     "@[derive(std.cmp.Comparable)]\n"
+                     "pub const Entry = struct { key: u32, @[mark(std.cmp.Skip)] hits: u32 };\n"
+                     "test \"entries compare\" { @expect(Entry{ .key = 1, .hits = 2 } == Entry{ "
+                     ".key = 1, .hits = 3 }); }\n"));
+    CHECK(loader.add("hover_option.gh",
+                     "import std;\n"
+                     "const waypoints = \"roygbv\";\n"
+                     "const position_of = fn(inst: u8): std.Option(usize) {\n"
+                     "    return blk: for (waypoints, 0..) |w, i| {\n"
+                     "        if (w == inst) break :blk .of(i);\n"
+                     "    } else .empty;\n"
+                     "};\n"
+                     "test position_of { @expect(position_of('o').unwrap_or(9) == 1); }\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze("hover_option.gh"))};
+    DISCARD(UNWRAP(session->analyze("hover_skip.gh")));
+
+    const auto hover{lsp::hover_at(
+        session->get_manager(), session->get_ctx().user_type_names, *module, {7, 15})};
+    REQUIRE(hover);
+    const auto text{read<std::string>((*hover)["contents"]["value"])};
+    INFO(text);
+    CHECK(text.contains("fn(inst: u8): Option(usize)"));
 }
 
 } // namespace ghoti::tests

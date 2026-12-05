@@ -746,6 +746,8 @@ class compilation {
     u32                                                               next_frame_{0};
     u32                                                               literal_globals_{0};
     std::vector<gsl::not_null<nominal*>>                              nominals_;
+    // How many nominals earlier analyses of the context declared, which this one's follow
+    u64 nominal_base_{0};
     ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
     ankerl::unordered_dense::map<nominal_key, u32, nominal_key_hash> nominal_ids_;
     // The `builtin` module, lowered here since the program's modules don't import it

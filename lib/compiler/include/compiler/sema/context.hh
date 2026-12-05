@@ -58,6 +58,8 @@ struct context {
     type_pool            pool;
     // Keys the types an analysis declares, so analyses sharing the pool never get another's
     u64 declared_types{0};
+    // Shared context nominal types; per-analysis types number after them to avoid clashes
+    u64 nominals_declared{0};
 
     diagnostics             diags;
     std::ostream&           error_stream;

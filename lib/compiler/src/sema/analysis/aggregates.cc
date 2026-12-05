@@ -157,7 +157,8 @@ auto compilation::declare_nominal(const unit&            u,
     const sema::types::key_t type_key{
         kind, sema::types::mut::CONSTANT, NOMINAL_MARKER, ctx_.declared_types++};
     auto& type{*ctx_.pool[type_key]};
-    type.set_symbol_table_idx(NOMINAL_TABLE_BASE + id);
+    type.set_symbol_table_idx(NOMINAL_TABLE_BASE + nominal_base_ + id);
+    ++ctx_.nominals_declared;
     auto& n{*nominals_.emplace_back(arena_.make<nominal>(nominal{
         .owner       = units_[u.index],
         .inst        = inst,
@@ -209,12 +210,14 @@ auto compilation::existing_nominal(const unit& u, inst_id inst) -> stdx::option<
 }
 
 auto compilation::nominal_of(const sema::type& t) -> stdx::option<nominal&> {
+    // A nominal an earlier analysis of the context declared isn't one of this analysis's
     const auto table{t.get_symbol_table_idx_opt()};
-    if (!table || *table < NOMINAL_TABLE_BASE || *table - NOMINAL_TABLE_BASE >= nominals_.size()) {
+    if (!table || *table < NOMINAL_TABLE_BASE + nominal_base_ ||
+        *table - NOMINAL_TABLE_BASE - nominal_base_ >= nominals_.size()) {
         return stdx::none;
     }
 
-    return *nominals_[*table - NOMINAL_TABLE_BASE];
+    return *nominals_[*table - NOMINAL_TABLE_BASE - nominal_base_];
 }
 
 auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
