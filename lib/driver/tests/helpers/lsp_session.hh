@@ -79,8 +79,7 @@ class lsp_session {
     [[nodiscard]] auto published_version(std::string_view uri) const -> stdx::option<i64>;
     // How many times `uri`'s diagnostics have been published
     [[nodiscard]] auto publications(std::string_view uri) const -> usize;
-    // The `kind` of every `$/progress` the server sent, in order. The fixture creates each token
-    // the server asks it to
+    // The `kind` of every `$/progress` the server sent, in order
     [[nodiscard]] auto progress() const -> const std::vector<std::string>& { return progress_; }
 
     // Sends `shutdown` and `exit`, returning the server's exit code

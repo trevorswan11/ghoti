@@ -102,8 +102,7 @@ class lsp_server final : public command {
     auto handle_cancel_request(lsp::json_view message) -> void;
     // Handles the client's answer to a request the server sent, the creation of a progress token
     auto handle_client_response(lsp::json_view message) -> void;
-    // Begins showing progress when `installed` covers only the open documents, while the rest of
-    // the workspace is analyzed, and ends it once an analysis covers everything
+    // Starts progress if `installed` covers only open docs; ends once full analysis finishes
     auto report_progress(const lsp::analysis_snapshot& installed) -> void;
     auto handle_code_action(lsp::json_view message, state& server)
         -> lsp::request_result<lsp::json>;

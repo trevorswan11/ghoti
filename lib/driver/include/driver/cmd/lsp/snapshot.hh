@@ -67,8 +67,7 @@ class analysis_snapshot {
     MAKE_PINNED(analysis_snapshot);
 
     [[nodiscard]] auto revision() const noexcept -> u64 { return revision_; }
-    // Whether every known root was analyzed, rather than just the open ones. Only a complete
-    // analysis finds every use of a symbol, or shows which files no longer have diagnostics
+    // True if all roots were analyzed (not just open); needed for full refs and cleared diags
     [[nodiscard]] auto complete() const noexcept -> bool { return complete_; }
 
     // The analyzed module for `path`, if any root reached it

@@ -85,8 +85,7 @@ auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<
                       !snapshot_->complete())};
     if (!newer) { return shared(std::move(snapshot)); }
 
-    // Anything the last complete analysis reached but this one doesn't has its diagnostics
-    // cleared. An analysis of the open documents alone can't tell, so it clears nothing
+    // Clears diagnostics for files dropped since last full pass; open-only passes clear none
     pending_diagnostics_ = snapshot->diagnostics();
     if (snapshot->complete()) {
         for (const auto& path : reached_) {
