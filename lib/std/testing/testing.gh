@@ -32,9 +32,6 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
     /// The state behind `allocator`. The test runner checks it for leaks after
     /// every test and empties it before the next.
-    // TODO(tcs): An explicit `backing`: the `.{}` default reads `std.heap.page_allocator`,
-    // a `let mut` global in another module, which miscompiles in a global
-    // initializer (method calls on the global are silently dropped).
     pub let mut allocator_instance: TestingAllocator = .{
         .backing = .{ .vtable = ^mut page_backing },
     };
