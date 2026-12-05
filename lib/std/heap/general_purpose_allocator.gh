@@ -100,7 +100,7 @@ pub const default_leak_handler = fn(leak: Leak): void {
 
 const default_safety = @cfgValue(optimize != .release_fast and optimize != .release_small);
 
-/// Defaults to safe behvaior in non-release-fast modes
+/// Defaults to safe behavior in non-release-fast modes
 pub const Config = struct {
     /// Double/invalid-free detection, wrong-size detection, leak reporting in
     /// `deinit`, and no reuse of freed small slots

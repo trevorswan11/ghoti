@@ -42,6 +42,40 @@ TEST_CASE("Extern link-name override renames the imported symbol") {
     CHECK_FALSE(llvm_mod->getFunction("errno_loc"));
 }
 
+TEST_CASE("One extern symbol bound under different names across modules") {
+    llvm::LLVMContext context;
+
+    auto ctx{helpers::checked_program(
+        R"(
+            import "b.gh" as b;
+            import "a.gh" as a;
+            pub const main = fn(args: [][:0]u8): void {
+                b.f();
+                a.f();
+            };
+        )",
+        {helpers::mock_file{"a.gh",
+                            R"(
+                                extern("c", "calloc") const calloc: fn(n: usize, size: usize): ^mut u8;
+                                pub const f = fn(): void { _ = calloc(1uz, 4uz); };
+                            )",
+                            "a"},
+         helpers::mock_file{"b.gh",
+                            R"(
+                                extern("c", "calloc") const c_calloc: fn(n: usize, size: usize): ^mut u8;
+                                pub const f = fn(): void { _ = c_calloc(1uz, 4uz); };
+                            )",
+                            "b"}})};
+
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    CHECK_FALSE(llvm::verifyModule(*llvm_mod));
+
+    auto& calloc_fn{UNWRAP(llvm_mod->getFunction("calloc"))};
+    CHECK(calloc_fn.isDeclaration());
+    CHECK(calloc_fn.getNumUses() == 2);
+    CHECK_FALSE(llvm_mod->getFunction("c_calloc"));
+}
+
 TEST_CASE("Export link-name override renames the exported symbol") {
     llvm::LLVMContext context;
 

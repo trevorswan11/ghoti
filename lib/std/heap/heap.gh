@@ -37,3 +37,21 @@ test {
         import "general_purpose_allocator.gh";
     }
 }
+
+/// TODO(tcs): Flesh out linux support and libc linking
+pub const has_c_allocator = @cfgValue(os == .macos or os == .windows);
+
+@cfg (has_c_allocator) {
+    import "c_allocator.gh" as c_alloc;
+
+    pub const CAllocator = c_alloc.CAllocator;
+
+    let mut c_alloc_impl: CAllocator = .{};
+    pub let mut c_allocator: std.mem.Allocator = .{
+        .vtable = ^mut c_alloc_impl,
+    };
+
+    test {
+        import "c_allocator.gh";
+    }
+}
