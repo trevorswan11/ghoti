@@ -1541,7 +1541,11 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
     }
 
     auto* existing{llvm_module_->getFunction(fn_name)};
-    if (existing && (fixed_symbol || existing->getFunctionType() == fn_ty)) { return existing; }
+    if (existing && (fixed_symbol || existing->getFunctionType() == fn_ty)) {
+        // Another declaration may bind the same symbol under a different name
+        globals_[fn.get_name()] = existing;
+        return existing;
+    }
 
     // An internal/pub ghoti definition whose natural name collides with a C-ABI symbol
     if (!fixed_symbol && (existing != nullptr || reserved_symbols_.contains(fn_name))) {
