@@ -619,8 +619,7 @@ class generator {
     u32                 param_reads_{0}; // reads of the current function's own parameters
     bool deprecated_scope_{false};       // lowering a deprecated declaration or one inside it
     std::vector<name_use> names_;        // what each resolved name refers to, for the LSP
-    // While lowering a default parameter wrapper, its name's location, where every identifier its
-    // parser made up sits. The LSP doesn't index those, since none is written there
+    // While lowering a default parameter wrapper, its name's location
     stdx::option<source_location> synthesized_at_;
 };
 
