@@ -1369,16 +1369,22 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
     const bool aggregate{!pool.is_type(value) &&
                          (pool.value_at(value).data.is<ip::aggregate_value>() ||
                           pool.value_at(value).data.is<ip::union_value>())};
-    // A runtime body builds a compile-time string argument once, on entry
+    // Read the value before interning anything, which may move the pool's storage
     const auto known{pool.is_type(value) ? stdx::none
                                          : stdx::option<const ip::value&>{pool.value_at(value)}};
-    if (gir_fn_ && known && known->data.is<std::string>() && known->type &&
-        known->type->get_kind() == sema::type_kind::SLICE) {
+    const auto has_kind{[&](sema::type_kind kind) {
+        return known && known->type && known->type->get_kind() == kind;
+    }};
+    const bool string{known && known->data.is<std::string>() && has_kind(sema::type_kind::SLICE)};
+    const bool literal{known && known->data.is<ip::enum_value>() &&
+                       has_kind(sema::type_kind::ENUM_LITERAL)};
+
+    // A runtime body builds a compile-time string argument once, on entry
+    if (gir_fn_ && string) {
         entry_strings_.insert_or_assign(param, TRY(as_runtime(operand{value}, src_of(param))));
     }
 
-    if (known && known->data.is<ip::enum_value>() && known->type &&
-        known->type->get_kind() == sema::type_kind::ENUM_LITERAL) {
+    if (literal) {
         bind(param, enum_literal{.inst = param, .named = value});
         return {};
     }
