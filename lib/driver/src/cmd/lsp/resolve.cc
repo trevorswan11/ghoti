@@ -1,6 +1,5 @@
 #include "driver/cmd/lsp/resolve.hh"
 
-#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <string_view>
