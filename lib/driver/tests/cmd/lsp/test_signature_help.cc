@@ -11,6 +11,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/signature_help.hh"
+#include "helpers/json_read.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -32,9 +33,9 @@ namespace {
 // The label of the parameter the help marks active
 [[nodiscard]] auto active_parameter(lsp::json_view help) -> std::string {
     const auto& sig{help["signatures"][0]};
-    const auto& range{sig["parameters"][help["activeParameter"].get<usize>()]["label"]};
-    const auto  label{sig["label"].get<std::string>()};
-    return label.substr(range[0].get<usize>(), range[1].get<usize>() - range[0].get<usize>());
+    const auto& range{sig["parameters"][read<usize>(help["activeParameter"])]["label"]};
+    const auto  label{read<std::string>(sig["label"])};
+    return label.substr(read<usize>(range[0]), read<usize>(range[1]) - read<usize>(range[0]));
 }
 
 } // namespace
@@ -90,7 +91,7 @@ TEST_CASE("signature help reads an analyzed callable's type when the path names 
                               {3, 16});
     INFO(help.dump());
     REQUIRE(help.is_object());
-    CHECK(help["signatures"][0]["label"].get<std::string>().contains("i32"));
+    CHECK(read<std::string>(help["signatures"][0]["label"]).contains("i32"));
     CHECK(help["activeParameter"] == 1);
 }
 

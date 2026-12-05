@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
@@ -11,6 +12,8 @@
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "helpers/json_read.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -28,7 +31,7 @@ namespace {
     const auto hover{
         lsp::hover_at(session->get_manager(), session->get_ctx().user_type_names, *module, target)};
     if (!hover) { return {}; }
-    return (*hover)["contents"]["value"].get<std::string>();
+    return read<std::string>((*hover)["contents"]["value"]);
 }
 
 } // namespace

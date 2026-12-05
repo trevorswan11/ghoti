@@ -46,17 +46,17 @@ TEST_CASE("code_actions offers a missing-semicolon quick fix") {
     const auto diagnostics =
         lsp::json::array({point_diagnostic("UNEXPECTED_TOKEN", "Expected ';', found 'pub'")});
 
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
+    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].at("title") == "Insert missing ';'");
-    CHECK(actions[0].at("kind") == "quickfix");
+    CHECK(actions[0]["title"] == "Insert missing ';'");
+    CHECK(actions[0]["kind"] == "quickfix");
 
-    const auto& edits = actions[0].at("edit").at("changes").at("file:///test.gh");
+    const auto& edits = actions[0]["edit"]["changes"]["file:///test.gh"];
     REQUIRE(edits.size() == 1);
-    CHECK(edits[0].at("newText") == ";");
+    CHECK(edits[0]["newText"] == ";");
     // Zero-width insertion right at the diagnostic's reported start
-    CHECK(edits[0].at("range").at("start") == edits[0].at("range").at("end"));
-    CHECK(edits[0].at("range").at("start").at("character") == 5);
+    CHECK(edits[0]["range"]["start"] == edits[0]["range"]["end"]);
+    CHECK(edits[0]["range"]["start"]["character"] == 5);
 }
 
 TEST_CASE("code_actions offers each binding form as a missing-binding quick fix") {
@@ -64,16 +64,16 @@ TEST_CASE("code_actions offers each binding form as a missing-binding quick fix"
         {point_diagnostic("ILLEGAL_DECL_MODIFIERS",
                           "Exactly one of 'const', 'let' or 'let mut' may be used; found 0")});
 
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
+    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
     REQUIRE(actions.size() == 3);
     const auto new_text = [&](std::size_t i) {
-        return actions[i].at("edit").at("changes").at("file:///test.gh")[0].at("newText");
+        return actions[i]["edit"]["changes"]["file:///test.gh"][0]["newText"];
     };
-    CHECK(actions[0].at("title") == "Add 'const'");
+    CHECK(actions[0]["title"] == "Add 'const'");
     CHECK(new_text(0) == "const ");
-    CHECK(actions[1].at("title") == "Add 'let'");
+    CHECK(actions[1]["title"] == "Add 'let'");
     CHECK(new_text(1) == "let ");
-    CHECK(actions[2].at("title") == "Add 'let mut'");
+    CHECK(actions[2]["title"] == "Add 'let mut'");
     CHECK(new_text(2) == "let mut ");
 }
 
@@ -82,11 +82,10 @@ TEST_CASE("code_actions offers quick fixes for other unambiguous missing tokens"
     const auto diagnostics = lsp::json::array({point_diagnostic(
         "UNEXPECTED_TOKEN", fmt::format("Expected '{}', found the end of input", spelling))});
 
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
+    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].at("title") == fmt::format("Insert missing '{}'", spelling));
-    CHECK(actions[0].at("edit").at("changes").at("file:///test.gh")[0].at("newText") ==
-          std::string{spelling});
+    CHECK(actions[0]["title"] == fmt::format("Insert missing '{}'", spelling));
+    CHECK(actions[0]["edit"]["changes"]["file:///test.gh"][0]["newText"] == std::string{spelling});
 }
 
 TEST_CASE("code_actions skips diagnostics it has no known fix for") {
@@ -95,7 +94,7 @@ TEST_CASE("code_actions skips diagnostics it has no known fix for") {
                           "Exactly one of 'const', 'let' or 'let mut' may be used; found 2"),
          point_diagnostic("SOME_OTHER_ERROR", "unrelated message")});
 
-    CHECK(lsp::code_actions("file:///test.gh", diagnostics).empty());
+    CHECK(lsp::code_actions("file:///test.gh", diagnostics).value().empty());
 }
 
 TEST_CASE("code_actions handles several diagnostics at once, only fixing the known ones") {
@@ -104,7 +103,7 @@ TEST_CASE("code_actions handles several diagnostics at once, only fixing the kno
         point_diagnostic("UNEXPECTED_TOKEN", "Expected an identifier, found ';'"), // unsafe
     });
 
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics);
+    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
     CHECK(actions.size() == 1);
 }
 
@@ -127,7 +126,7 @@ TEST_CASE("capture_actions edits a closure's capture clause") {
         };
     }};
     const auto edit_of{[](lsp::json_view action) {
-        return action.at("edit").at("changes").at("file:///capture_actions.gh").at(0);
+        return action["edit"]["changes"]["file:///capture_actions.gh"][0];
     }};
 
     SECTION("a stale copy can be shared or kept") {
@@ -152,12 +151,12 @@ TEST_CASE("capture_actions edits a closure's capture clause") {
                                      "n",
                                      "5"));
         const auto actions =
-            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics);
+            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics).value();
         REQUIRE(actions.size() == 2);
         const auto body{static_cast<u32>(made.find('{'))};
-        CHECK(edit_of(actions[0]).at("newText") == "|&n| ");
-        CHECK(edit_of(actions[0]).at("range").at("start").at("character") == body);
-        CHECK(edit_of(actions[1]).at("newText") == "|n| ");
+        CHECK(edit_of(actions[0])["newText"] == "|&n| ");
+        CHECK(edit_of(actions[0])["range"]["start"]["character"] == body);
+        CHECK(edit_of(actions[1])["newText"] == "|n| ");
     }
 
     SECTION("an escaping borrow becomes a copy") {
@@ -180,12 +179,12 @@ TEST_CASE("capture_actions edits a closure's capture clause") {
                                      "fn(",
                                      "};"));
         const auto actions =
-            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics);
+            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics).value();
         REQUIRE(actions.size() == 1);
         const auto entry{static_cast<u32>(returned.find("&n"))};
-        CHECK(edit_of(actions[0]).at("newText") == "n");
-        CHECK(edit_of(actions[0]).at("range").at("start").at("character") == entry);
-        CHECK(edit_of(actions[0]).at("range").at("end").at("character") == entry + 2);
+        CHECK(edit_of(actions[0])["newText"] == "n");
+        CHECK(edit_of(actions[0])["range"]["start"]["character"] == entry);
+        CHECK(edit_of(actions[0])["range"]["end"]["character"] == entry + 2);
     }
 }
 

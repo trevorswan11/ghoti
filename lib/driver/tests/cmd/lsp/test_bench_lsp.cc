@@ -20,6 +20,7 @@
 #include <stdx/utility.hh>
 
 #include "driver/cmd/lsp/json.hh"
+#include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
@@ -295,8 +296,8 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
                 const auto before{baseline->member(name).member(metric)};
                 if (!before.is_number()) { continue; }
                 INFO(fmt::format(
-                    "{} {}: {:.1f} ms, baseline {:.1f} ms", name, metric, ms, before.get<f64>()));
-                CHECK_FALSE(regressed(ms, before.get<f64>()));
+                    "{} {}: {:.1f} ms, baseline {:.1f} ms", name, metric, ms, read<f64>(before)));
+                CHECK_FALSE(regressed(ms, read<f64>(before)));
             }
         }
     }

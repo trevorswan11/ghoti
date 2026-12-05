@@ -8,6 +8,7 @@
 
 #include <fmt/format.h>
 #include <stdx/profiler.hh>
+#include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
@@ -77,32 +78,35 @@ auto client_position(std::string_view text, source_location loc) -> json {
     return {{"line", loc.line}, {"character", character}};
 }
 
-auto source_position(std::string_view text, json_view position) -> source_location {
-    const auto read{[&](std::string_view key) {
-        const auto value{position.member(key)};
-        if (!value.is_number_integer() || value.get<i64>() < 0) {
-            throw invalid_params{fmt::format("a position's '{}' is a non-negative integer", key)};
-        }
-        return value.get<usize>();
+auto source_position(std::string_view text, json_view position) -> request_result<source_location> {
+    const auto read{[&](std::string_view key) -> request_result<usize> {
+        if (const auto value{position.member(key).get_as_opt<usize>()}) { return *value; }
+        return invalid_params(fmt::format("a position's '{}' is a non-negative integer", key));
     }};
-    const auto line{read("line")};
-    const auto character{read("character")};
-    if (negotiated_encoding == position_encoding::UTF8) { return {line, character}; }
-    return {line, byte_offset_of_utf16(line_text(text, line), character)};
+    const auto line{TRY(read("line"))};
+    const auto character{TRY(read("character"))};
+    if (negotiated_encoding == position_encoding::UTF8) { return source_location{line, character}; }
+    return source_location{line, byte_offset_of_utf16(line_text(text, line), character)};
 }
 
-auto apply_content_changes(std::string text, json_view changes) -> std::string {
+auto apply_content_changes(std::string text, json_view changes) -> request_result<std::string> {
     PROFILE_FUNCTION();
-    for (const auto& change : changes) {
+    if (!changes.is_array()) { return invalid_params("contentChanges is an array"); }
+    for (const auto change : changes) {
+        const auto replacement{change.member("text").get_as_opt<std::string>()};
+        if (!replacement) { return invalid_params("a content change's text is a string"); }
         if (!change.contains("range")) {
-            text = change.at("text").get<std::string>();
+            text = *replacement;
             continue;
         }
 
-        const auto& range{change.at("range")};
-        const auto  start{offset_of(text, source_position(text, range.at("start")))};
-        const auto  end{offset_of(text, source_position(text, range.at("end")))};
-        text.replace(start, end - start, change.at("text").get<std::string>());
+        const auto range{change.member("range")};
+        const auto start{offset_of(text, TRY(source_position(text, range.member("start"))))};
+        const auto end{offset_of(text, TRY(source_position(text, range.member("end"))))};
+        if (end < start) {
+            return invalid_params("a content change's range ends before it starts");
+        }
+        text.replace(start, end - start, *replacement);
     }
     return text;
 }

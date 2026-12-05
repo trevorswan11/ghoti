@@ -11,6 +11,7 @@
 
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/server.hh"
+#include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
@@ -31,8 +32,8 @@ constexpr std::string_view RENAME_SOURCE{
     "    return bx.${field_use}w;\n"
     "};\n"};
 
-[[nodiscard]] auto error_code(lsp::json_view response) -> i64 {
-    return response.member("error").value("code", i64{0});
+[[nodiscard]] auto error_code(lsp::json_view response) -> lsp::error_code {
+    return static_cast<lsp::error_code>(response.member("error").value("code", i32{0}));
 }
 
 [[nodiscard]] auto error_message(lsp::json_view response) -> std::string {
@@ -44,7 +45,7 @@ constexpr std::string_view RENAME_SOURCE{
 TEST_CASE("ghoti lsp refuses requests before initialize and after shutdown") {
     lsp_session session{{.initialize = false}};
     const auto  early = session.request("workspace/symbol", {{"query", ""}});
-    CHECK(error_code(early) == cmd::SERVER_NOT_INITIALIZED);
+    CHECK(error_code(early) == lsp::error_code::SERVER_NOT_INITIALIZED);
 
     // A notification before `initialize` is dropped, not answered
     session.notify(
@@ -54,9 +55,9 @@ TEST_CASE("ghoti lsp refuses requests before initialize and after shutdown") {
     CHECK(init.contains("result"));
 
     const auto shutdown = session.request("shutdown");
-    CHECK(shutdown.at("result").is_null());
+    CHECK(shutdown["result"].is_null());
     const auto late = session.request("workspace/symbol", {{"query", ""}});
-    CHECK(error_code(late) == cmd::INVALID_REQUEST);
+    CHECK(error_code(late) == lsp::error_code::INVALID_REQUEST);
     CHECK(session.shut_down() == 0);
 }
 
@@ -64,26 +65,41 @@ TEST_CASE("ghoti lsp answers malformed parameters with InvalidParams") {
     lsp_session session;
     session.open(URI, "pub const ${x}x = 5;\n");
 
-    CHECK(error_code(session.request(
-              "textDocument/hover", {{"position", session.position("x")}})) == cmd::INVALID_PARAMS);
+    CHECK(
+        error_code(session.request("textDocument/hover", {{"position", session.position("x")}})) ==
+        lsp::error_code::INVALID_PARAMS);
     CHECK(error_code(session.request(
               "textDocument/hover",
               {{"textDocument", {{"uri", 5}}}, {"position", session.position("x")}})) ==
-          cmd::INVALID_PARAMS);
+          lsp::error_code::INVALID_PARAMS);
     CHECK(error_code(session.request("textDocument/hover",
                                      {{"textDocument", {{"uri", URI}}},
                                       {"position", {{"line", 0.5}, {"character", 10}}}})) ==
-          cmd::INVALID_PARAMS);
+          lsp::error_code::INVALID_PARAMS);
     CHECK(error_code(session.request("textDocument/hover",
                                      {{"textDocument", {{"uri", URI}}},
                                       {"position", {{"line", -1}, {"character", 10}}}})) ==
-          cmd::INVALID_PARAMS);
-    CHECK(error_code(session.request("workspace/symbol", {{"query", 5}})) == cmd::INVALID_PARAMS);
+          lsp::error_code::INVALID_PARAMS);
+    CHECK(error_code(session.request("workspace/symbol", {{"query", 5}})) ==
+          lsp::error_code::INVALID_PARAMS);
     CHECK(error_code(session.request("textDocument/rename", session.at(URI, "x"))) ==
-          cmd::INVALID_PARAMS);
+          lsp::error_code::INVALID_PARAMS);
+    const auto rangeless = lsp::json::array({{{"code", "UNEXPECTED_TOKEN"}, {"message", "m"}}});
+    CHECK(error_code(
+              session.request("textDocument/codeAction",
+                              session.at(URI, "x", {{"context", {{"diagnostics", rangeless}}}}))) ==
+          lsp::error_code::INVALID_PARAMS);
+
+    // A malformed change is dropped, leaving the document as it was
+    session.notify("textDocument/didChange",
+                   {
+                       {"textDocument", {{"uri", session.document_uri(URI)}, {"version", 2}}},
+                       {"contentChanges", lsp::json::array({{{"text", 5}}})},
+                   });
 
     // The server keeps serving after each one
-    CHECK(session.request("textDocument/hover", session.at(URI, "x")).contains("result"));
+    const auto hover = session.request("textDocument/hover", session.at(URI, "x"));
+    CHECK(hover["result"]["contents"]["value"].is_string());
 }
 
 TEST_CASE("ghoti lsp prepares a rename only for symbols whose uses it finds") {
@@ -92,25 +108,25 @@ TEST_CASE("ghoti lsp prepares a rename only for symbols whose uses it finds") {
 
     const auto local = session.request("textDocument/prepareRename", session.at(URI, "total_use"));
     REQUIRE(local.contains("result"));
-    CHECK(local.at("result").at("placeholder") == "total");
-    CHECK(local.at("result").at("range").at("start") == session.position("total_use"));
+    CHECK(local["result"]["placeholder"] == "total");
+    CHECK(local["result"]["range"]["start"] == session.position("total_use"));
 
     const auto function = session.request("textDocument/prepareRename", session.at(URI, "add_use"));
-    CHECK(function.at("result").at("placeholder") == "add");
+    CHECK(function["result"]["placeholder"] == "add");
 
     const auto type = session.request("textDocument/prepareRename", session.at(URI, "box_decl"));
-    CHECK(error_code(type) == cmd::REQUEST_FAILED);
+    CHECK(error_code(type) == lsp::error_code::REQUEST_FAILED);
     CHECK(error_message(type).find("a type") != std::string::npos);
     // A use in type position isn't indexed yet, so there's nothing to rename from there either
     const auto type_use = session.request("textDocument/prepareRename", session.at(URI, "box_use"));
-    CHECK(error_code(type_use) == cmd::REQUEST_FAILED);
+    CHECK(error_code(type_use) == lsp::error_code::REQUEST_FAILED);
 
     const auto field = session.request("textDocument/prepareRename", session.at(URI, "field_use"));
-    CHECK(error_code(field) == cmd::REQUEST_FAILED);
+    CHECK(error_code(field) == lsp::error_code::REQUEST_FAILED);
     CHECK(error_message(field).find("a field") != std::string::npos);
 
     const auto keyword = session.request("textDocument/prepareRename", session.at(URI, "keyword"));
-    CHECK(error_code(keyword) == cmd::REQUEST_FAILED);
+    CHECK(error_code(keyword) == lsp::error_code::REQUEST_FAILED);
 }
 
 TEST_CASE("ghoti lsp renames a function and its uses, refusing a name that isn't one") {
@@ -119,22 +135,22 @@ TEST_CASE("ghoti lsp renames a function and its uses, refusing a name that isn't
 
     const auto keyword =
         session.request("textDocument/rename", session.at(URI, "add_use", {{"newName", "fn"}}));
-    CHECK(error_code(keyword) == cmd::REQUEST_FAILED);
+    CHECK(error_code(keyword) == lsp::error_code::REQUEST_FAILED);
     const auto spaced =
         session.request("textDocument/rename", session.at(URI, "add_use", {{"newName", "a b"}}));
-    CHECK(error_code(spaced) == cmd::REQUEST_FAILED);
+    CHECK(error_code(spaced) == lsp::error_code::REQUEST_FAILED);
     const auto type =
         session.request("textDocument/rename", session.at(URI, "box_decl", {{"newName", "Crate"}}));
-    CHECK(error_code(type) == cmd::REQUEST_FAILED);
+    CHECK(error_code(type) == lsp::error_code::REQUEST_FAILED);
 
     const auto renamed =
         session.request("textDocument/rename", session.at(URI, "add_use", {{"newName", "sum"}}));
-    const auto edits{renamed.at("result").at("changes").at(URI)};
+    const auto edits{renamed["result"]["changes"][URI]};
     REQUIRE(edits.size() == 2);
     std::vector<lsp::json> starts;
     for (const auto edit : edits) {
-        CHECK(edit.at("newText") == "sum");
-        starts.emplace_back(edit.at("range").at("start"));
+        CHECK(edit["newText"] == "sum");
+        starts.emplace_back(edit["range"]["start"]);
     }
     CHECK(starts ==
           std::vector<lsp::json>{session.position("add_decl"), session.position("add_use")});
@@ -148,11 +164,11 @@ TEST_CASE("ghoti lsp renames with versioned document changes when the client tak
 
     const auto renamed =
         session.request("textDocument/rename", session.at(URI, "total_decl", {{"newName", "sum"}}));
-    const auto changes{renamed.at("result").at("documentChanges")};
+    const auto changes{renamed["result"]["documentChanges"]};
     REQUIRE(changes.size() == 1);
-    CHECK(changes.at(0).at("textDocument").at("uri") == URI);
-    CHECK(changes.at(0).at("textDocument").at("version") == 2);
-    CHECK(changes.at(0).at("edits").size() == 2);
+    CHECK(changes[0]["textDocument"]["uri"] == URI);
+    CHECK(changes[0]["textDocument"]["version"] == 2);
+    CHECK(changes[0]["edits"].size() == 2);
 }
 
 TEST_CASE("ghoti lsp refuses to rename a symbol declared in a file outside the workspace") {
@@ -166,7 +182,7 @@ TEST_CASE("ghoti lsp refuses to rename a symbol declared in a file outside the w
                  "pub const x = helper.${value}value;\n");
     const auto refused =
         session.request("textDocument/rename", session.at(uri, "value", {{"newName", "amount"}}));
-    CHECK(error_code(refused) == cmd::REQUEST_FAILED);
+    CHECK(error_code(refused) == lsp::error_code::REQUEST_FAILED);
     CHECK(error_message(refused).find("outside the workspace") != std::string::npos);
 }
 
@@ -184,7 +200,7 @@ TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-on
                  "    return 0;\n"
                  "};\n");
     const auto found = session.request("textDocument/definition", session.at(URI, "of"));
-    const auto path{path_utils::uri_to_path(found.at("result").at("uri").get<std::string>())};
+    const auto path{path_utils::uri_to_path(read<std::string>(found["result"]["uri"]))};
     REQUIRE(path);
     CHECK(path_utils::is_within(*path, cache.path));
     REQUIRE(path_utils::is_file(*path));
@@ -192,7 +208,7 @@ TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-on
           std::filesystem::perms::none);
 
     const auto text{path_utils::read_file(*path)};
-    const auto line{found.at("result").at("range").at("start").at("line").get<usize>()};
+    const auto line{read<usize>(found["result"]["range"]["start"]["line"])};
     usize      start{0};
     for (usize i{0}; i < line; ++i) { start = text.find('\n', start) + 1; }
     CHECK(stdx::string::substr(text, start, text.find('\n', start) - start).contains("of"));
@@ -205,9 +221,9 @@ TEST_CASE("ghoti lsp lists a declaration once in its references") {
     const auto found =
         session.request("textDocument/references",
                         session.at(URI, "add_decl", {{"context", {{"includeDeclaration", true}}}}));
-    const auto locations{found.at("result")};
+    const auto locations{found["result"]};
     REQUIRE(locations.size() == 2);
-    CHECK(locations.at(0) != locations.at(1));
+    CHECK(locations[0] != locations[1]);
 }
 
 TEST_CASE("ghoti lsp keeps reading edits while the client hasn't read what it published") {
@@ -237,7 +253,7 @@ TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {
             session.request("textDocument/formatting",
                             {{"textDocument", {{"uri", URI}}},
                              {"options", {{"tabSize", tab_size}, {"insertSpaces", true}}}});
-        return response.at("result").at(0).at("newText").get<std::string>();
+        return read<std::string>(response["result"][0]["newText"]);
     };
     CHECK(format_with(0) == "pub const f = fn(): i32 {\n return 1;\n};\n");
     CHECK(format_with(-4) == "pub const f = fn(): i32 {\n return 1;\n};\n");

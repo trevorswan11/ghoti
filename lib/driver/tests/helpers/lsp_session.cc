@@ -1,4 +1,5 @@
 #include "helpers/lsp_session.hh"
+#include "helpers/json_read.hh"
 
 #include <filesystem>
 #include <iostream>
@@ -169,10 +170,10 @@ auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
 
 auto lsp_session::keep(const lsp::json& notification) -> void {
     if (notification.member("method") != "textDocument/publishDiagnostics") { return; }
-    const auto params{notification.at("params")};
-    const auto key{document_key(params.at("uri").get<std::string>())};
+    const auto params{notification["params"]};
+    const auto key{document_key(read<std::string>(params["uri"]))};
     ++published_[key];
-    diagnostics_.insert_or_assign(key, lsp::json{params.at("diagnostics")});
+    diagnostics_.insert_or_assign(key, lsp::json{params["diagnostics"]});
 }
 
 auto lsp_session::unmark(std::string_view marked_text) -> std::string {

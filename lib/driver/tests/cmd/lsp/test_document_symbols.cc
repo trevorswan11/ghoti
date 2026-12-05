@@ -12,6 +12,7 @@
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "helpers/json_read.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -37,20 +38,20 @@ TEST_CASE("document_symbols outlines every top-level declaration with the right 
     const auto symbols = lsp::document_symbols(*module);
     REQUIRE(symbols.size() == 5);
 
-    CHECK(symbols.at(0).at("name") == "X");
-    CHECK(symbols.at(0).at("kind") == 14); // Constant
+    CHECK(symbols[0]["name"] == "X");
+    CHECK(symbols[0]["kind"] == 14); // Constant
 
-    CHECK(symbols.at(1).at("name") == "y");
-    CHECK(symbols.at(1).at("kind") == 13); // Variable
+    CHECK(symbols[1]["name"] == "y");
+    CHECK(symbols[1]["kind"] == 13); // Variable
 
-    CHECK(symbols.at(2).at("name") == "add");
-    CHECK(symbols.at(2).at("kind") == 12); // Function
+    CHECK(symbols[2]["name"] == "add");
+    CHECK(symbols[2]["kind"] == 12); // Function
 
-    CHECK(symbols.at(3).at("name") == "Point");
-    CHECK(symbols.at(3).at("kind") == 23); // Struct
+    CHECK(symbols[3]["name"] == "Point");
+    CHECK(symbols[3]["kind"] == 23); // Struct
 
-    CHECK(symbols.at(4).at("name") == "Color");
-    CHECK(symbols.at(4).at("kind") == 10); // Enum
+    CHECK(symbols[4]["name"] == "Color");
+    CHECK(symbols[4]["kind"] == 10); // Enum
 }
 
 TEST_CASE("document_symbols lists what a destructuring binds, not its hidden value") {
@@ -66,7 +67,7 @@ TEST_CASE("document_symbols lists what a destructuring binds, not its hidden val
     const auto symbols = lsp::document_symbols(*module);
     const auto names{[&] {
         std::vector<std::string> out;
-        for (const auto& symbol : symbols) { out.emplace_back(symbol["name"].get<std::string>()); }
+        for (const auto& symbol : symbols) { out.emplace_back(read<std::string>(symbol["name"])); }
         return out;
     }()};
     CHECK(std::ranges::contains(names, "A"));
@@ -86,15 +87,14 @@ TEST_CASE("document_symbols selectionRange lands on the name; range covers the w
     const auto symbols = lsp::document_symbols(*module);
     REQUIRE(symbols.size() == 1);
 
-    const auto& selection{symbols.at(0).at("selectionRange")};
-    CHECK(selection.at("start").at("character") == 10);
-    CHECK(selection.at("end").at("character") == 11);
+    const auto& selection{symbols[0]["selectionRange"]};
+    CHECK(selection["start"]["character"] == 10);
+    CHECK(selection["end"]["character"] == 11);
 
     // The full statement range starts at `pub` and extends past the name
-    const auto& range{symbols.at(0).at("range")};
-    CHECK(range.at("start").at("character") == 0);
-    CHECK(range.at("end").at("character").get<usize>() >
-          selection.at("end").at("character").get<usize>());
+    const auto& range{symbols[0]["range"]};
+    CHECK(range["start"]["character"] == 0);
+    CHECK(read<usize>(range["end"]["character"]) > read<usize>(selection["end"]["character"]));
 }
 
 } // namespace ghoti::tests

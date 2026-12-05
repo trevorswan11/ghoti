@@ -29,20 +29,12 @@ namespace ghoti::lsp {
 // What the server loop waits on: a message from the client, or an analysis the worker finished
 using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>>;
 
+// A request's result, error, or none for a notification or a request answered later
+using reply = stdx::option<request_result<json>>;
+
 } // namespace ghoti::lsp
 
 namespace ghoti::cmd {
-
-enum : i32 {
-    PARSE_ERROR            = -32'700,
-    INVALID_REQUEST        = -32'600,
-    METHOD_NOT_FOUND       = -32'601,
-    INVALID_PARAMS         = -32'602,
-    INTERNAL_ERROR         = -32'603,
-    SERVER_NOT_INITIALIZED = -32'002,
-    REQUEST_FAILED         = -32'803,
-    REQUEST_CANCELLED      = -32'800,
-};
 
 // A JSON-RPC/LSP server over stdio
 //
@@ -79,33 +71,46 @@ class lsp_server final : public command {
     // without running them. Returns false once `exit` has been handled
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
 
-    // Runs `handler`, answering `message` with an error if it throws: `InvalidParams` when the
-    // parameters weren't what the method needs, an internal error otherwise
-    auto guarded(lsp::json_view message, const std::function<void()>& handler) -> void;
+    // Runs `handler` and sends what it replies
+    auto guarded(lsp::json_view message, const std::function<lsp::reply()>& handler) -> void;
+    // Answers a request with `result`. A notification has no answer, so its error is logged
+    auto respond(lsp::json_view message, lsp::request_result<lsp::json> result) -> void;
 
-    // Dispatches one already-parsed message; returns false once `exit` has been handled
-    auto handle_message(lsp::json_view message, state& server) -> bool;
-    auto handle_initialize(lsp::json_view message) -> void;
-    auto handle_initialized(lsp::json_view message, state& server) -> void;
-    auto handle_shutdown(lsp::json_view message) -> void;
-    auto handle_did_open(lsp::json_view message, state& server) -> void;
-    auto handle_did_change(lsp::json_view message, state& server) -> void;
-    auto handle_did_close(lsp::json_view message, state& server) -> void;
+    // Dispatches one already-parsed message other than `exit`
+    auto handle_message(lsp::json_view message, state& server) -> lsp::reply;
+    auto handle_initialize(lsp::json_view message) -> lsp::request_result<lsp::json>;
+    auto handle_initialized(state& server) -> void;
+    auto handle_shutdown() -> lsp::request_result<lsp::json>;
+    auto handle_did_open(lsp::json_view message, state& server) -> lsp::request_result<void>;
+    auto handle_did_change(lsp::json_view message, state& server) -> lsp::request_result<void>;
+    auto handle_did_close(lsp::json_view message, state& server) -> lsp::request_result<void>;
     auto handle_cancel_request(lsp::json_view message) -> void;
-    auto handle_code_action(lsp::json_view message, state& server) -> void;
-    auto handle_formatting(lsp::json_view message, lsp::document_store& store) -> void;
+    auto handle_code_action(lsp::json_view message, state& server)
+        -> lsp::request_result<lsp::json>;
+    auto handle_formatting(lsp::json_view message, lsp::document_store& store)
+        -> lsp::request_result<lsp::json>;
 
     // Answers a query from `snap`, which covers the text the query was asked about
-    auto answer_query(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_workspace_symbol(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
-    auto handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap) -> void;
+    auto answer_query(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_workspace_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
 
     // Whether a rename may edit `path`: an open document or a file in a workspace folder
     [[nodiscard]] auto is_editable(const std::filesystem::path& path) const -> bool;

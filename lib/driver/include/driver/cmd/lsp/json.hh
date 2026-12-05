@@ -20,9 +20,6 @@ class json;
 class json_view;
 struct json_member;
 
-// What reading a value as the wrong type, or a missing member with `at`, throws
-using json_error = nlohmann::json::exception;
-
 namespace json_detail {
 
 template <typename T>
@@ -36,6 +33,10 @@ template <typename T>
 concept json_scalar = !json_type<T> && (std::is_arithmetic_v<std::remove_cvref_t<T>> ||
                                         std::is_enum_v<std::remove_cvref_t<T>> ||
                                         std::convertible_to<T, std::string_view>);
+
+// What a value can be read as
+template <typename T>
+concept json_readable = std::is_arithmetic_v<T> || std::same_as<T, std::string>;
 
 // Only ever named by a deleted constructor of `json`
 struct json_braced {
@@ -63,29 +64,28 @@ template <typename Self> class json_reader {
     [[nodiscard]] auto size() const noexcept -> usize { return node().size(); }
     [[nodiscard]] auto empty() const noexcept -> bool { return node().empty(); }
 
-    // Throws `nlohmann::json::type_error` when the value isn't a `T`
-    template <typename T> [[nodiscard]] auto get() const -> T { return node().template get<T>(); }
+    // The value as a `T` when it is one. An integer must fit `T`, and only an integer reads as one
+    template <json_readable T> [[nodiscard]] auto get_as_opt() const -> stdx::option<T>;
 
-    // The member `key`, throwing `nlohmann::json::out_of_range` when there's none
-    [[nodiscard]] auto at(std::string_view key) const& -> json_view;
-    [[nodiscard]] auto at(usize index) const& -> json_view;
+    // The member `key`, if this is an object that has one
+    [[nodiscard]] auto at_opt(std::string_view key) const& noexcept -> stdx::option<json_view>;
+    // The element at `index`, if this is an array that long
+    [[nodiscard]] auto at_opt(usize index) const& noexcept -> stdx::option<json_view>;
+    // The value an RFC 6901 pointer like `/params/contentChanges/0` names, if there is one
+    [[nodiscard]] auto at_pointer_opt(std::string_view pointer) const& -> stdx::option<json_view>;
 
     // The member `key`, or null when there's none or this isn't an object
     [[nodiscard]] auto member(std::string_view key) const& noexcept -> json_view;
     [[nodiscard]] auto operator[](std::string_view key) const& noexcept -> json_view;
     // The element at `index`, or null when there's none or this isn't an array
     [[nodiscard]] auto operator[](usize index) const& noexcept -> json_view;
-    [[nodiscard]] auto find(std::string_view key) const& noexcept -> stdx::option<json_view>;
-    // The value an RFC 6901 pointer like `/params/contentChanges/0` names, if there is one
-    [[nodiscard]] auto at_pointer(std::string_view pointer) const& -> stdx::option<json_view>;
     [[nodiscard]] auto contains(std::string_view key) const noexcept -> bool {
         return node().is_object() && node().contains(key);
     }
 
-    // The member `key` as a `T`, or `fallback` when there's none. A member of another type throws
+    // The member `key` as a `T`, or `fallback` when there's none or it isn't a `T`
     template <typename T> [[nodiscard]] auto value(std::string_view key, T fallback) const -> T {
-        if (!contains(key)) { return fallback; }
-        return node().at(key).template get<T>();
+        return member(key).template get_as_opt<T>().value_or(std::move(fallback));
     }
 
     [[nodiscard]] auto value(std::string_view key, const char* fallback) const -> std::string {
@@ -148,35 +148,34 @@ class json : public json_detail::json_reader<json> {
     // None when `text` isn't JSON
     [[nodiscard]] static auto parse(std::string_view text) -> stdx::option<json>;
 
-    using json_reader::at;
-    using json_reader::at_pointer;
-    using json_reader::find;
+    using json_reader::at_opt;
+    using json_reader::at_pointer_opt;
     using json_reader::member;
     using json_reader::operator[];
 
     // A view of a temporary would dangle, so only a `json` that outlives the view is read through
-    auto at(std::string_view) const&& -> json_view                       = delete;
-    auto at(usize) const&& -> json_view                                  = delete;
-    auto member(std::string_view) const&& -> json_view                   = delete;
-    auto operator[](std::string_view) const&& -> json_view               = delete;
-    auto operator[](usize) const&& -> json_view                          = delete;
-    auto find(std::string_view) const&& -> stdx::option<json_view>       = delete;
-    auto at_pointer(std::string_view) const&& -> stdx::option<json_view> = delete;
+    auto at_opt(std::string_view) const&& -> stdx::option<json_view>         = delete;
+    auto at_opt(usize) const&& -> stdx::option<json_view>                    = delete;
+    auto at_pointer_opt(std::string_view) const&& -> stdx::option<json_view> = delete;
+    auto member(std::string_view) const&& -> json_view                       = delete;
+    auto operator[](std::string_view) const&& -> json_view                   = delete;
+    auto operator[](usize) const&& -> json_view                              = delete;
 
     [[nodiscard]] auto view() const& noexcept -> json_view { return json_view{value_}; }
     auto               view() const&& -> json_view = delete;
                        operator json_view() const& noexcept { return view(); }
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& { return value_; }
 
-    // Sets the member `key`, making null an object first
+    // Sets the member `key` of an object, making null an object first
     auto set(std::string_view key, json value) -> json&;
     // Appends to an array, making null an array first
     auto push_back(json value) -> void;
     auto erase(std::string_view key) -> void;
-    // Replaces or creates the value `pointer` names
-    auto set_at(std::string_view pointer, json value) -> void;
-    // Removes the member or element `pointer` names, if there is one
-    auto erase_at(std::string_view pointer) -> void;
+    // Replaces or creates the value `pointer` names. False when the pointer is malformed or runs
+    // through a value that can't hold a member or element
+    [[nodiscard]] auto set_at(std::string_view pointer, json value) -> bool;
+    // Removes the member or element `pointer` names, returning whether there was one
+    auto erase_at(std::string_view pointer) -> bool;
 
   private:
     nlohmann::json value_;
@@ -215,9 +214,6 @@ template <typename Self> class json_detail::json_reader<Self>::iterator {
         return copy;
     }
     auto operator==(const iterator& other) const -> bool { return it_ == other.it_; }
-
-    // The member's key, when iterating an object
-    [[nodiscard]] auto key() const -> std::string_view { return it_.key(); }
 
   private:
     nlohmann::json::const_iterator it_;
@@ -265,17 +261,60 @@ namespace json_detail {
 // The null every missing member views
 [[nodiscard]] auto null_json() noexcept -> const nlohmann::json&;
 
-template <typename Self> auto json_reader<Self>::at(std::string_view key) const& -> json_view {
-    return json_view{node().at(key)};
+// Whether `value` holds a `T`, checked first so reading it can't throw or convert accidentally
+template <json_readable T> [[nodiscard]] auto holds(const nlohmann::json& value) noexcept -> bool {
+    if constexpr (std::same_as<T, bool>) {
+        return value.is_boolean();
+    } else if constexpr (std::is_integral_v<T>) {
+        if (value.is_number_unsigned()) {
+            return std::in_range<T>(value.get_ref<const nlohmann::json::number_unsigned_t&>());
+        }
+        if (value.is_number_integer()) {
+            return std::in_range<T>(value.get_ref<const nlohmann::json::number_integer_t&>());
+        }
+        return false;
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return value.is_number();
+    } else {
+        return value.is_string();
+    }
 }
 
-template <typename Self> auto json_reader<Self>::at(usize index) const& -> json_view {
-    return json_view{node().at(index)};
+template <typename Self>
+template <json_readable T>
+auto json_reader<Self>::get_as_opt() const -> stdx::option<T> {
+    if (!holds<T>(node())) { return stdx::none; }
+    return node().template get<T>();
+}
+
+template <typename Self>
+auto json_reader<Self>::at_opt(std::string_view key) const& noexcept -> stdx::option<json_view> {
+    if (!node().is_object()) { return stdx::none; }
+    const auto it{node().find(key)};
+    if (it == node().end()) { return stdx::none; }
+    return json_view{*it};
+}
+
+template <typename Self>
+auto json_reader<Self>::at_opt(usize index) const& noexcept -> stdx::option<json_view> {
+    if (!node().is_array() || index >= node().size()) { return stdx::none; }
+    return json_view{node()[index]};
+}
+
+// The value `pointer` names in `value`, if the pointer is well formed and names one
+[[nodiscard]] auto find_pointer(const nlohmann::json& value, std::string_view pointer)
+    -> stdx::option<const nlohmann::json&>;
+
+template <typename Self>
+auto json_reader<Self>::at_pointer_opt(std::string_view pointer) const& -> stdx::option<json_view> {
+    return find_pointer(node(), pointer).transform([](const nlohmann::json& found) {
+        return json_view{found};
+    });
 }
 
 template <typename Self>
 auto json_reader<Self>::member(std::string_view key) const& noexcept -> json_view {
-    return find(key).value_or(json_view{});
+    return at_opt(key).value_or(json_view{});
 }
 
 template <typename Self>
@@ -285,23 +324,7 @@ auto json_reader<Self>::operator[](std::string_view key) const& noexcept -> json
 
 template <typename Self>
 auto json_reader<Self>::operator[](usize index) const& noexcept -> json_view {
-    if (!node().is_array() || index >= node().size()) { return json_view{}; }
-    return json_view{node()[index]};
-}
-
-template <typename Self>
-auto json_reader<Self>::at_pointer(std::string_view pointer) const& -> stdx::option<json_view> {
-    const nlohmann::json::json_pointer at{std::string{pointer}};
-    if (!node().contains(at)) { return stdx::none; }
-    return json_view{node().at(at)};
-}
-
-template <typename Self>
-auto json_reader<Self>::find(std::string_view key) const& noexcept -> stdx::option<json_view> {
-    if (!node().is_object()) { return stdx::none; }
-    const auto it{node().find(key)};
-    if (it == node().end()) { return stdx::none; }
-    return json_view{*it};
+    return at_opt(index).value_or(json_view{});
 }
 
 } // namespace json_detail

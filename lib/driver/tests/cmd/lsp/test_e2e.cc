@@ -15,7 +15,7 @@
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
-#include "driver/cmd/lsp/server.hh"
+#include "helpers/json_read.hh"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -50,8 +50,8 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("result").at("capabilities").at("hoverProvider").get<bool>());
-    CHECK(init_resp.at("result").at("capabilities").at("textDocumentSync").get<i32>() ==
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["hoverProvider"]));
+    CHECK(read<i32>(init_resp["result"]["capabilities"]["textDocumentSync"]) ==
           std::to_underlying(lsp::document_sync_kind::INCREMENTAL));
 
     lsp::write_message(proc.stdin_stream(),
@@ -83,8 +83,8 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                            },
                        });
     const auto diag_note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(diag_note.at("method") == "textDocument/publishDiagnostics");
-    CHECK(diag_note.at("params").at("diagnostics").empty());
+    CHECK(diag_note["method"] == "textDocument/publishDiagnostics");
+    CHECK(diag_note["params"]["diagnostics"].empty());
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -106,12 +106,12 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(hover_resp.at("result").at("contents").at("value") == "comptime_int");
+    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int");
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -125,24 +125,24 @@ TEST_CASE("ghoti lsp answers malformed messages with JSON-RPC errors and keeps s
                         {"method", "initialize"},
                         {"params", {{"capabilities", lsp::json::object()}}}});
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("id") == 1);
+    CHECK(init_resp["id"] == 1);
 
     constexpr std::string_view bad_body{"{not json"};
     proc.stdin_stream() << fmt::format("Content-Length: {}\r\n\r\n{}", bad_body.size(), bad_body);
     proc.stdin_stream().flush();
     const auto parse_error = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(parse_error.at("error").at("code") == cmd::PARSE_ERROR);
-    CHECK(parse_error.at("id").is_null());
+    CHECK(parse_error["error"]["code"] == lsp::error_code::PARSE_ERROR);
+    CHECK(parse_error["id"].is_null());
 
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"id", 4}});
     const auto invalid_request = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(invalid_request.at("error").at("code") == cmd::INVALID_REQUEST);
-    CHECK(invalid_request.at("id") == 4);
+    CHECK(invalid_request["error"]["code"] == lsp::error_code::INVALID_REQUEST);
+    CHECK(invalid_request["id"] == 4);
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 5}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("id") == 5);
+    CHECK(shutdown_resp["id"] == 5);
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -235,7 +235,7 @@ pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
         const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        return response.at("result").at("contents").at("value").get<std::string>();
+        return read<std::string>(response["result"]["contents"]["value"]);
     };
 
     // A leading `///` on the variant's own declaration, hover leads with `<name>: <type>` ...
@@ -282,15 +282,14 @@ pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
     while (true) {
         published = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
         if (published.value("method", "") == "textDocument/publishDiagnostics" &&
-            published.at("params").at("uri").get<std::string>().ends_with(
-                "/test_e2e_implicit_call.gh")) {
+            read<std::string>(published["params"]["uri"]).ends_with("/test_e2e_implicit_call.gh")) {
             break;
         }
     }
-    const auto& diags{published.at("params").at("diagnostics")};
+    const auto& diags{published["params"]["diagnostics"]};
     REQUIRE(diags.size() == 1);
-    CHECK(diags[0].at("range").at("start") == lsp::json{{"line", 4}, {"character", 43}});
-    CHECK(diags[0].at("range").at("end") == lsp::json{{"line", 4}, {"character", 46}});
+    CHECK(diags[0]["range"]["start"] == lsp::json{{"line", 4}, {"character", 43}});
+    CHECK(diags[0]["range"]["end"] == lsp::json{{"line", 4}, {"character", 46}});
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 9}, {"method", "shutdown"}});
@@ -364,7 +363,7 @@ const mode = builtin.CallModifier.never_inline;
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
         const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        return response.at("result").at("contents").at("value").get<std::string>();
+        return read<std::string>(response["result"]["contents"]["value"]);
     };
 
     CHECK(hover_at(2, 1, 24).contains("A set of the target architecture's `CpuFeature`s"));
@@ -442,7 +441,7 @@ pub const main = fn(): i32 {
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
         const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        return response.at("result").at("contents").at("value").get<std::string>();
+        return read<std::string>(response["result"]["contents"]["value"]);
     };
 
     // The call site names the declaration, defaults and all
@@ -459,7 +458,7 @@ pub const main = fn(): i32 {
                            {"params", {{"textDocument", {{"uri", uri}}}}},
                        });
     const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto symbols  = response.at("result");
+    const auto symbols  = response["result"];
     CHECK(symbols.size() == 3); // scale, area, main; not __ghoti_area@default1
     CHECK_FALSE(lsp::has_field(symbols, "name", "__ghoti_area@default1"));
 
@@ -539,7 +538,7 @@ pub const main = fn(): i32 { return 0; };
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
         const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        return response.at("result").at("contents").at("value").get<std::string>();
+        return read<std::string>(response["result"]["contents"]["value"]);
     };
 
     // A function literal, an erased `fn`-typed param, a field typed through an alias, and a
@@ -574,7 +573,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("result").at("capabilities").at("codeActionProvider").get<bool>());
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["codeActionProvider"]));
     lsp::write_message(proc.stdin_stream(),
                        {
                            {"jsonrpc", "2.0"},
@@ -604,7 +603,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                            },
                        });
     const auto  diag_note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& diagnostics{diag_note.at("params").at("diagnostics")};
+    const auto& diagnostics{diag_note["params"]["diagnostics"]};
     REQUIRE(diagnostics.size() == 1);
 
     lsp::write_message(proc.stdin_stream(),
@@ -616,7 +615,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                                "params",
                                {
                                    {"textDocument", {{"uri", uri}}},
-                                   {"range", diagnostics[0].at("range")},
+                                   {"range", diagnostics[0]["range"]},
                                    {
                                        "context",
                                        {
@@ -627,11 +626,11 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                            },
                        });
     const auto  action_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& actions{action_resp.at("result")};
+    const auto& actions{action_resp["result"]};
     REQUIRE(actions.size() == 1);
-    CHECK(actions[0].at("title") == "Insert missing ';'");
-    const auto& edits{actions[0].at("edit").at("changes").at(uri)};
-    CHECK(edits[0].at("newText") == ";");
+    CHECK(actions[0]["title"] == "Insert missing ';'");
+    const auto& edits{actions[0]["edit"]["changes"][uri]};
+    CHECK(edits[0]["newText"] == ";");
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -640,7 +639,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                            {"method", "shutdown"},
                        });
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
 
     const auto exit_code = UNWRAP(proc.close_stdin_and_wait());
@@ -695,7 +694,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                            },
                        });
     const auto initial_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(initial_diag.at("params").at("diagnostics").empty());
+    CHECK(initial_diag["params"]["diagnostics"].empty());
 
     // A zero-width range past the current end of the document appends new text there
     lsp::write_message(proc.stdin_stream(),
@@ -731,7 +730,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                            },
                        });
     const auto edited_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(edited_diag.at("params").at("diagnostics").empty());
+    CHECK(edited_diag["params"]["diagnostics"].empty());
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -751,7 +750,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                            },
                        });
     const auto  symbols_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& symbols{symbols_resp.at("result")};
+    const auto& symbols{symbols_resp["result"]};
     CHECK(lsp::has_field(symbols, "name", "z"));
 
     lsp::write_message(proc.stdin_stream(),
@@ -761,7 +760,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                            {"method", "shutdown"},
                        });
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
 
     const auto exit_code = UNWRAP(proc.close_stdin_and_wait());
@@ -818,12 +817,10 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                            },
                        });
     const auto  diag_note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& diagnostics{diag_note.at("params").at("diagnostics")};
+    const auto& diagnostics{diag_note["params"]["diagnostics"]};
     REQUIRE(diagnostics.size() == 2);
     const auto has_code = [&](std::string_view code) {
-        return std::ranges::any_of(diagnostics, [&](const auto& d) {
-            return d.at("code").template get<std::string>() == code;
-        });
+        return std::ranges::any_of(diagnostics, [&](const auto& d) { return d["code"] == code; });
     };
     CHECK(has_code("UNEXPECTED_TOKEN"));      // the missing semicolon
     CHECK(has_code("UNDECLARED_IDENTIFIER")); // the reference to `undeclared_thing`
@@ -849,7 +846,7 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(hover_resp.at("result").at("contents").at("value") == "comptime_int");
+    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int");
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -858,7 +855,7 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                            {"method", "shutdown"},
                        });
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -881,7 +878,7 @@ TEST_CASE("ghoti lsp answers workspace/symbol over a real child process") {
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("result").at("capabilities").at("workspaceSymbolProvider").get<bool>());
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["workspaceSymbolProvider"]));
     lsp::write_message(proc.stdin_stream(),
                        {
                            {"jsonrpc", "2.0"},
@@ -911,9 +908,9 @@ TEST_CASE("ghoti lsp answers workspace/symbol over a real child process") {
                            },
                        });
     const auto diag_note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(diag_note.at("params").at("diagnostics").empty());
+    CHECK(diag_note["params"]["diagnostics"].empty());
     // The server normalizes the URI to an absolute form
-    const auto canonical_uri = diag_note.at("params").at("uri").get<std::string>();
+    const auto canonical_uri = read<std::string>(diag_note["params"]["uri"]);
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -928,15 +925,15 @@ TEST_CASE("ghoti lsp answers workspace/symbol over a real child process") {
                            },
                        });
     const auto  symbol_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& symbols{symbol_resp.at("result")};
+    const auto& symbols{symbol_resp["result"]};
     REQUIRE(symbols.size() == 1);
-    CHECK(symbols[0].at("name") == "findable_thing");
-    CHECK(symbols[0].at("location").at("uri") == canonical_uri);
+    CHECK(symbols[0]["name"] == "findable_thing");
+    CHECK(symbols[0]["location"]["uri"] == canonical_uri);
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -959,7 +956,7 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("result").at("capabilities").at("definitionProvider").get<bool>());
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["definitionProvider"]));
     lsp::write_message(proc.stdin_stream(),
                        {
                            {"jsonrpc", "2.0"},
@@ -994,8 +991,8 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            },
                        });
     const auto helper_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(helper_diag.at("params").at("diagnostics").empty());
-    const auto canonical_helper_uri = helper_diag.at("params").at("uri").get<std::string>();
+    CHECK(helper_diag["params"]["diagnostics"].empty());
+    const auto canonical_helper_uri = read<std::string>(helper_diag["params"]["uri"]);
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1020,8 +1017,8 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
     std::string canonical_main_uri;
     for (i32 i{0}; i < 2; ++i) {
         const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        CHECK(note.at("params").at("diagnostics").empty());
-        const auto uri = note.at("params").at("uri").get<std::string>();
+        CHECK(note["params"]["diagnostics"].empty());
+        const auto uri = read<std::string>(note["params"]["uri"]);
         if (uri != canonical_helper_uri) { canonical_main_uri = uri; }
     }
     REQUIRE_FALSE(canonical_main_uri.empty());
@@ -1047,8 +1044,8 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            },
                        });
     const auto def_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(def_resp.at("result").at("uri") == canonical_helper_uri);
-    CHECK(def_resp.at("result").at("range").at("start").at("character") == 10);
+    CHECK(def_resp["result"]["uri"] == canonical_helper_uri);
+    CHECK(def_resp["result"]["range"]["start"]["character"] == 10);
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1070,10 +1067,10 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            },
                        });
     const auto  refs_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& locations{refs_resp.at("result")};
+    const auto& locations{refs_resp["result"]};
     REQUIRE(locations.size() == 1);
-    CHECK(locations[0].at("uri") == canonical_main_uri);
-    CHECK(locations[0].at("range").at("start").at("character") == 21);
+    CHECK(locations[0]["uri"] == canonical_main_uri);
+    CHECK(locations[0]["range"]["start"]["character"] == 21);
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1095,10 +1092,10 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            },
                        });
     const auto  upstream_refs_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& upstream_locations{upstream_refs_resp.at("result")};
+    const auto& upstream_locations{upstream_refs_resp["result"]};
     REQUIRE(upstream_locations.size() == 1);
-    CHECK(upstream_locations[0].at("uri") == canonical_main_uri);
-    CHECK(upstream_locations[0].at("range").at("start").at("character") == 21);
+    CHECK(upstream_locations[0]["uri"] == canonical_main_uri);
+    CHECK(upstream_locations[0]["range"]["start"]["character"] == 21);
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1124,7 +1121,7 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                        });
     for (i32 i{0}; i < 2; ++i) {
         const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        CHECK(note.at("params").at("diagnostics").empty());
+        CHECK(note["params"]["diagnostics"].empty());
     }
 
     lsp::write_message(proc.stdin_stream(),
@@ -1147,13 +1144,13 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            },
                        });
     const auto  edited_refs_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& edited_locations{edited_refs_resp.at("result")};
+    const auto& edited_locations{edited_refs_resp["result"]};
     REQUIRE(edited_locations.size() == 2);
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 6}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1207,7 +1204,7 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
                            },
                        });
     const auto helper_diag          = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto canonical_helper_uri = helper_diag.at("params").at("uri").get<std::string>();
+    const auto canonical_helper_uri = read<std::string>(helper_diag["params"]["uri"]);
 
     lsp::write_message(
         proc.stdin_stream(),
@@ -1219,7 +1216,7 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
     std::string canonical_main_uri;
     for (i32 i{0}; i < 2; ++i) {
         const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        const auto uri  = note.at("params").at("uri").get<std::string>();
+        const auto uri  = read<std::string>(note["params"]["uri"]);
         if (uri != canonical_helper_uri) { canonical_main_uri = uri; }
     }
     REQUIRE_FALSE(canonical_main_uri.empty());
@@ -1240,17 +1237,17 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
                            },
                        });
     const auto  rename_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& changes{rename_resp.at("result").at("changes")};
+    const auto& changes{rename_resp["result"]["changes"]};
     REQUIRE(changes.contains(canonical_main_uri));
-    const auto& main_edits{changes.at(canonical_main_uri)};
+    const auto& main_edits{changes[canonical_main_uri]};
     REQUIRE(main_edits.size() == 1);
-    CHECK(main_edits[0].at("newText") == "renamed");
-    CHECK(main_edits[0].at("range").at("start").at("character") == 21);
+    CHECK(main_edits[0]["newText"] == "renamed");
+    CHECK(main_edits[0]["range"]["start"]["character"] == 21);
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1303,7 +1300,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                            },
                        });
     const auto initial_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(initial_diag.at("params").at("diagnostics").empty());
+    CHECK(initial_diag["params"]["diagnostics"].empty());
 
     // Five rapid edits, none read in between
     for (i32 i{2}; i <= 6; ++i) {
@@ -1336,13 +1333,13 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                        });
     const auto catchup_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     REQUIRE(catchup_diag.contains("method"));
-    CHECK(catchup_diag.at("method") == "textDocument/publishDiagnostics");
-    CHECK(catchup_diag.at("params").at("diagnostics").empty());
+    CHECK(catchup_diag["method"] == "textDocument/publishDiagnostics");
+    CHECK(catchup_diag["params"]["diagnostics"].empty());
 
     const auto symbols_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     REQUIRE(symbols_resp.contains("id"));
-    CHECK(symbols_resp.at("id") == 2);
-    CHECK(lsp::has_field(symbols_resp.at("result"), "name", "z"));
+    CHECK(symbols_resp["id"] == 2);
+    CHECK(lsp::has_field(symbols_resp["result"], "name", "z"));
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1351,7 +1348,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                            {"method", "shutdown"},
                        });
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1398,7 +1395,7 @@ TEST_CASE("ghoti lsp discovers workspace files and resolves references without o
     // The scan+seed publishes diagnostics for both discovered files, in no guaranteed order
     for (i32 i{0}; i < 2; ++i) {
         const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        CHECK(note.at("params").at("diagnostics").empty());
+        CHECK(note["params"]["diagnostics"].empty());
     }
 
     // Neither file was ever opened
@@ -1427,14 +1424,14 @@ TEST_CASE("ghoti lsp discovers workspace files and resolves references without o
                            },
                        });
     const auto  refs_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& locations{refs_resp.at("result")};
+    const auto& locations{refs_resp["result"]};
     REQUIRE(locations.size() == 1);
-    CHECK(locations[0].at("uri") == main_uri);
-    CHECK(locations[0].at("range").at("start").at("character") == 21);
+    CHECK(locations[0]["uri"] == main_uri);
+    CHECK(locations[0]["range"]["start"]["character"] == 21);
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1457,7 +1454,7 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("result").at("capabilities").at("documentFormattingProvider").get<bool>());
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["documentFormattingProvider"]));
     lsp::write_message(
         proc.stdin_stream(),
         {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
@@ -1484,8 +1481,8 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                            },
                        });
     const auto diag_note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(diag_note.at("params").at("diagnostics").empty());
-    const auto canonical_uri = diag_note.at("params").at("uri").get<std::string>();
+    CHECK(diag_note["params"]["diagnostics"].empty());
+    const auto canonical_uri = read<std::string>(diag_note["params"]["uri"]);
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1512,14 +1509,14 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                            },
                        });
     const auto  fmt_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto& edits{fmt_resp.at("result")};
+    const auto& edits{fmt_resp["result"]};
     REQUIRE(edits.is_array());
     REQUIRE(edits.size() == 1);
-    CHECK(edits[0].at("newText") == "pub const x: i32 = 10;\npub const y: i32 = 20;\n");
-    CHECK(edits[0].at("range").at("start").at("line") == 0);
-    CHECK(edits[0].at("range").at("start").at("character") == 0);
-    CHECK(edits[0].at("range").at("end").at("line") == 2);
-    CHECK(edits[0].at("range").at("end").at("character") == 0);
+    CHECK(edits[0]["newText"] == "pub const x: i32 = 10;\npub const y: i32 = 20;\n");
+    CHECK(edits[0]["range"]["start"]["line"] == 0);
+    CHECK(edits[0]["range"]["start"]["character"] == 0);
+    CHECK(edits[0]["range"]["end"]["line"] == 2);
+    CHECK(edits[0]["range"]["end"]["character"] == 0);
 
     // Document with syntax errors should return null
     constexpr std::string_view broken_uri{"file:///test_e2e_format_broken.gh"};
@@ -1546,10 +1543,10 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
     std::string canonical_broken_uri;
     for (i32 i{0}; i < 2; ++i) {
         const auto note     = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        const auto note_uri = note.at("params").at("uri").get<std::string>();
+        const auto note_uri = read<std::string>(note["params"]["uri"]);
         if (note_uri != canonical_uri) {
             canonical_broken_uri = note_uri;
-            CHECK_FALSE(note.at("params").at("diagnostics").empty());
+            CHECK_FALSE(note["params"]["diagnostics"].empty());
         }
     }
     REQUIRE_FALSE(canonical_broken_uri.empty());
@@ -1579,12 +1576,12 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                            },
                        });
     const auto broken_fmt_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(broken_fmt_resp.at("result").is_null());
+    CHECK(broken_fmt_resp["result"].is_null());
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 4}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1611,7 +1608,7 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(init_resp.at("result").at("capabilities").at("hoverProvider").get<bool>());
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["hoverProvider"]));
     lsp::write_message(
         proc.stdin_stream(),
         {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
@@ -1627,7 +1624,7 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
           {{"textDocument",
             {{"uri", uri}, {"languageId", "ghoti"}, {"version", 1}, {"text", text}}}}}});
     const auto diag_note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(diag_note.at("method") == "textDocument/publishDiagnostics");
+    CHECK(diag_note["method"] == "textDocument/publishDiagnostics");
 
     // Hover the use of `answer` on the third line.
     lsp::write_message(proc.stdin_stream(),
@@ -1655,14 +1652,14 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto value      = hover_resp.at("result").at("contents").at("value").get<std::string>();
-    CHECK(hover_resp.at("result").at("contents").at("kind") == "markdown");
+    const auto value      = read<std::string>(hover_resp["result"]["contents"]["value"]);
+    CHECK(hover_resp["result"]["contents"]["kind"] == "markdown");
     CHECK(value.contains("The magic number."));
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
     const auto shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(shutdown_resp.at("result").is_null());
+    CHECK(shutdown_resp["result"].is_null());
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1733,7 +1730,7 @@ pub const main = fn(): i32 {
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
         const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        return response.at("result").at("contents").at("value").get<std::string>();
+        return read<std::string>(response["result"]["contents"]["value"]);
     };
 
     CHECK(hover_at(2, 3, 9).contains("i64"));
@@ -1759,8 +1756,7 @@ auto rename_emoji_columns(lsp::json_view client_capabilities) -> std::vector<i64
          {"method", "initialize"},
          {"params", {{"processId", nullptr}, {"capabilities", client_capabilities}}}});
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    const auto encoding{
-        init_resp.at("result").at("capabilities").at("positionEncoding").get<std::string>()};
+    const auto encoding{read<std::string>(init_resp["result"]["capabilities"]["positionEncoding"])};
     lsp::write_message(
         proc.stdin_stream(),
         {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
@@ -1789,9 +1785,9 @@ auto rename_emoji_columns(lsp::json_view client_capabilities) -> std::vector<i64
                           {"newName", "smile"}}}});
     const auto       rename_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     std::vector<i64> columns;
-    for (const auto& [file, edits] : rename_resp.at("result").at("changes").items()) {
+    for (const auto& [file, edits] : rename_resp["result"]["changes"].items()) {
         for (const auto& edit : edits) {
-            columns.emplace_back(edit.at("range").at("start").at("character").get<i64>());
+            columns.emplace_back(read<i64>(edit["range"]["start"]["character"]));
         }
     }
     std::ranges::sort(columns);
@@ -1870,7 +1866,7 @@ auto start_with_document(std::string_view debounce_ms, std::string_view uri, std
     auto proc{start_server(debounce_ms)};
     open_document(*proc, uri, text);
     const auto opened = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
-    CHECK(opened.at("method") == "textDocument/publishDiagnostics");
+    CHECK(opened["method"] == "textDocument/publishDiagnostics");
     return proc;
 }
 
@@ -1940,7 +1936,7 @@ auto shut_down(piped_process& proc) -> void {
     while (!shutdown_resp.contains("id")) {
         shutdown_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     }
-    CHECK(shutdown_resp.at("id") == 99);
+    CHECK(shutdown_resp["id"] == 99);
     lsp::write_message(proc.stdin_stream(), {{"jsonrpc", "2.0"}, {"method", "exit"}});
     CHECK(UNWRAP(proc.close_stdin_and_wait()) == 0);
 }
@@ -1954,8 +1950,8 @@ TEST_CASE("ghoti lsp publishes a debounced edit's diagnostics with no request af
     // Nothing follows the edit, so only the debounce timer can publish its diagnostics
     replace_all(*proc, uri, 2, "pub const x: i32 = true;\n");
     const auto published = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
-    CHECK(published.at("method") == "textDocument/publishDiagnostics");
-    CHECK(published.at("params").at("diagnostics").size() == 1);
+    CHECK(published["method"] == "textDocument/publishDiagnostics");
+    CHECK(published["params"]["diagnostics"].size() == 1);
 
     shut_down(*proc);
 }
@@ -1970,10 +1966,10 @@ TEST_CASE("ghoti lsp answers a query right after an edit without waiting out the
 
     // The analysis's diagnostics come before the answer that waited on it
     const auto published = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
-    CHECK(published.at("method") == "textDocument/publishDiagnostics");
+    CHECK(published["method"] == "textDocument/publishDiagnostics");
     const auto hover = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
-    CHECK(hover.at("id") == 2);
-    CHECK(hover.at("result").at("contents").at("value") == "comptime_int");
+    CHECK(hover["id"] == 2);
+    CHECK(hover["result"]["contents"]["value"] == "comptime_int");
 
     shut_down(*proc);
 }
@@ -1998,10 +1994,10 @@ TEST_CASE("ghoti lsp answers a request it was asked to cancel exactly once") {
     while (true) {
         const auto message = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
         if (!message.contains("id")) { continue; }
-        if (message.at("id") == 99) { break; }
-        CHECK(message.at("id") == 7);
+        if (message["id"] == 99) { break; }
+        CHECK(message["id"] == 7);
         if (message.contains("error")) {
-            CHECK(message.at("error").at("code") == cmd::REQUEST_CANCELLED);
+            CHECK(message["error"]["code"] == lsp::error_code::REQUEST_CANCELLED);
         }
         ++answers;
     }
@@ -2039,14 +2035,14 @@ const total = fn(s: &impl Shape): i32 {
         while (!response.contains("id")) {
             response = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
         }
-        CHECK(response.at("id") == id);
-        return response.at("result");
+        CHECK(response["id"] == id);
+        return response["result"];
     }};
     const auto labels_of{[](lsp::json_view items) {
         std::vector<std::string> labels;
         for (const auto& item : items) {
             REQUIRE(item.is_object());
-            labels.emplace_back(item.at("label").get<std::string>());
+            labels.emplace_back(read<std::string>(item["label"]));
         }
         return labels;
     }};

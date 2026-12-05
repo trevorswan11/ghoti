@@ -327,14 +327,14 @@ auto document_text(std::string_view message) -> stdx::option<std::string> {
     const auto json = body_of(message);
     const auto slot{text_slot(json)};
     if (!slot) { return stdx::none; }
-    return json.at_pointer(*slot)->get<std::string>();
+    return json.at_pointer_opt(*slot).value_or(lsp::json_view{}).get_as_opt<std::string>();
 }
 
 auto with_document_text(std::string_view message, std::string_view text) -> std::string {
     auto       json = body_of(message);
     const auto slot{text_slot(json)};
     if (!slot) { return std::string{message}; }
-    json.set_at(*slot, std::string{text});
+    if (!json.set_at(*slot, std::string{text})) { return std::string{message}; }
     return frame(json);
 }
 
