@@ -11,8 +11,7 @@
 
 namespace ghoti::lsp {
 
-// Runs jobs on its own thread, one at a time in the order they came, so a slow request doesn't hold
-// up the server loop. A job left waiting when the pool is destroyed doesn't run
+// Runs jobs on its own thread through a queue
 class request_pool {
   public:
     using job = std::function<void()>;
