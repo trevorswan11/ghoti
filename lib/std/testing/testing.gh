@@ -36,9 +36,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         .backing = .{ .vtable = ^mut page_backing },
     };
 
-    /// A general purposedebug allocator for tests. A test that leaks memory from it, or frees
-    /// memory wrongly (double free, wrong size, ...), fails, with each problem
-    /// and its call sites printed to stderr.
+    /// A general purpose debug allocator for tests. Checks memory leaks and misuse,
+    /// failing with each problem reported at the end of a test.
     pub let allocator: std.mem.Allocator = .{ .vtable = ^mut allocator_instance };
 
     /// Misuses `allocator` caught in the running test
