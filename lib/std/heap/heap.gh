@@ -30,7 +30,7 @@ test {
     pub import "general_purpose_allocator.gh" as general_purpose_allocator;
 
     pub const GeneralPurposeAllocator = general_purpose_allocator.GeneralPurposeAllocator;
-    
+
     test {
         import "page_allocator.gh";
         import "arena_allocator.gh";
