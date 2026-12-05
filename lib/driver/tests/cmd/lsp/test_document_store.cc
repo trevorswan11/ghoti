@@ -7,10 +7,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 
 #include "driver/cmd/lsp/document_store.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "support/tempfile.hh"
@@ -21,7 +21,7 @@ namespace ghoti::tests {
 namespace {
 
 auto find(const lsp::document_store::touched_modules& results, const std::filesystem::path& path)
-    -> stdx::option<const nlohmann::json&> {
+    -> stdx::option<const lsp::json&> {
     for (const auto& [touched, diagnostics] : results) {
         if (touched == std::filesystem::weakly_canonical(path)) { return diagnostics; }
     }

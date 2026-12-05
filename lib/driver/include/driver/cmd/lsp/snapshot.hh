@@ -9,7 +9,6 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -18,12 +17,13 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
 
 namespace ghoti::lsp {
 
-using touched_modules = std::vector<std::pair<std::filesystem::path, nlohmann::json>>;
+using touched_modules = std::vector<std::pair<std::filesystem::path, json>>;
 using workspace_map =
     ankerl::unordered_dense::map<std::filesystem::path, std::vector<workspace_symbol_entry>>;
 
@@ -68,7 +68,7 @@ class analysis_snapshot {
     [[nodiscard]] auto text_of(const std::filesystem::path& path) -> stdx::option<std::string>;
 
     // Top-level symbols of every reached module whose name contains `query`, case-insensitively
-    [[nodiscard]] auto workspace_symbols(std::string_view query) -> nlohmann::json;
+    [[nodiscard]] auto workspace_symbols(std::string_view query) -> json;
 
     [[nodiscard]] auto workspace_index() const noexcept -> const workspace_map& {
         return workspace_index_;

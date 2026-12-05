@@ -1,10 +1,10 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
 #include <stdx/types.hh>
 
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::lsp {
 
@@ -22,6 +22,6 @@ enum class symbol_kind : i32 {
     -> symbol_kind;
 
 // Builds a flat, top-level-only `DocumentSymbol[]` outline of a module
-[[nodiscard]] auto document_symbols(const mod::module_t& module) -> nlohmann::json;
+[[nodiscard]] auto document_symbols(const mod::module_t& module) -> json;
 
 } // namespace ghoti::lsp

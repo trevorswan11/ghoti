@@ -40,4 +40,19 @@ TEST_CASE("path_to_uri leaves the drive-letter colon unencoded") {
 }
 #endif
 
+TEST_CASE("is_within compares whole names, under the directory or equal to it") {
+    CHECK(path_utils::is_within("/work/project/src/a.gh", "/work/project"));
+    CHECK(path_utils::is_within("/work/project", "/work/project/"));
+    CHECK(path_utils::is_within("/work/project/./src/../a.gh", "/work/project"));
+    CHECK_FALSE(path_utils::is_within("/work/project2/a.gh", "/work/project"));
+    CHECK_FALSE(path_utils::is_within("/work/a.gh", "/work/project"));
+    CHECK_FALSE(path_utils::is_within("/work/project/../other/a.gh", "/work/project"));
+}
+
+#if GHOTI_WINDOWS
+TEST_CASE("is_within ignores case on Windows") {
+    CHECK(path_utils::is_within("c:/Work/Project/a.gh", "C:/work/project"));
+}
+#endif
+
 } // namespace ghoti::tests

@@ -4,12 +4,12 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/hover.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/test.hh"
 

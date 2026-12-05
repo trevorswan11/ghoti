@@ -5,13 +5,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/test.hh"

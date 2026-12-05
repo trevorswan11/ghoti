@@ -222,7 +222,7 @@ auto generator::lower_pending(const pending_decl& item) -> void {
     case decl_kind::VALUE:
         lower_decl_bodies(item.decl, ast_.get_as<ast::decl_stmt>(item.node));
         break;
-    case decl_kind::TEST:     lower_test(item.decl, ast_.get_as<ast::test_stmt>(item.node)); break;
+    case decl_kind::TEST: lower_test(item.decl, ast_.get_as<ast::test_stmt>(item.node)); break;
     case decl_kind::IMPL:
         if (item.derives) {
             lower_derived_impl(item.decl, item.node, *item.derives, *item.derived_type);

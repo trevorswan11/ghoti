@@ -8,12 +8,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
 #include "driver/cmd/lsp/document_store.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/server.hh"
 #include "support/path_utils.hh"
@@ -45,7 +45,7 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -58,7 +58,7 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e.gh"};
@@ -119,6 +119,13 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
 TEST_CASE("ghoti lsp answers malformed messages with JSON-RPC errors and keeps serving") {
     piped_process proc{lsp_argv("0")};
     REQUIRE(proc.is_running());
+    lsp::write_message(proc.stdin_stream(),
+                       {{"jsonrpc", "2.0"},
+                        {"id", 1},
+                        {"method", "initialize"},
+                        {"params", {{"capabilities", lsp::json::object()}}}});
+    const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    CHECK(init_resp.at("id") == 1);
 
     constexpr std::string_view bad_body{"{not json"};
     proc.stdin_stream() << fmt::format("Content-Length: {}\r\n\r\n{}", bad_body.size(), bad_body);
@@ -153,7 +160,7 @@ TEST_CASE("ghoti lsp hover surfaces a `///` doc comment on an enum variant and i
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -162,7 +169,7 @@ TEST_CASE("ghoti lsp hover surfaces a `///` doc comment on an enum variant and i
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_field_doc.gh"};
@@ -227,11 +234,8 @@ pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
                                 {{"textDocument", {{"uri", uri}}},
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
-        return UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr))
-            .at("result")
-            .at("contents")
-            .at("value")
-            .get<std::string>();
+        const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+        return response.at("result").at("contents").at("value").get<std::string>();
     };
 
     // A leading `///` on the variant's own declaration, hover leads with `<name>: <type>` ...
@@ -274,7 +278,7 @@ pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
                                 "fn(): i32 { const t: Pt = .of(1); return t.x; };\n"}}}}},
                        });
     // The server normalizes the URI, giving it a drive on Windows, so it's matched by file name
-    nlohmann::json published;
+    lsp::json published;
     while (true) {
         published = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
         if (published.value("method", "") == "textDocument/publishDiagnostics" &&
@@ -285,8 +289,8 @@ pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
     }
     const auto& diags{published.at("params").at("diagnostics")};
     REQUIRE(diags.size() == 1);
-    CHECK(diags[0].at("range").at("start") == nlohmann::json{{"line", 4}, {"character", 43}});
-    CHECK(diags[0].at("range").at("end") == nlohmann::json{{"line", 4}, {"character", 46}});
+    CHECK(diags[0].at("range").at("start") == lsp::json{{"line", 4}, {"character", 43}});
+    CHECK(diags[0].at("range").at("end") == lsp::json{{"line", 4}, {"character", 46}});
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 9}, {"method", "shutdown"}});
@@ -308,7 +312,7 @@ TEST_CASE("ghoti lsp hover surfaces the `builtin` module's doc comments") {
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -317,7 +321,7 @@ TEST_CASE("ghoti lsp hover surfaces the `builtin` module's doc comments") {
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_builtin_doc.gh"};
@@ -359,11 +363,8 @@ const mode = builtin.CallModifier.never_inline;
                                 {{"textDocument", {{"uri", uri}}},
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
-        return UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr))
-            .at("result")
-            .at("contents")
-            .at("value")
-            .get<std::string>();
+        const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+        return response.at("result").at("contents").at("value").get<std::string>();
     };
 
     CHECK(hover_at(2, 1, 24).contains("A set of the target architecture's `CpuFeature`s"));
@@ -390,7 +391,7 @@ TEST_CASE("ghoti lsp shows default parameter values and hides their wrappers") {
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -399,7 +400,7 @@ TEST_CASE("ghoti lsp shows default parameter values and hides their wrappers") {
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_default_params.gh"};
@@ -440,11 +441,8 @@ pub const main = fn(): i32 {
                                 {{"textDocument", {{"uri", uri}}},
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
-        return UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr))
-            .at("result")
-            .at("contents")
-            .at("value")
-            .get<std::string>();
+        const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+        return response.at("result").at("contents").at("value").get<std::string>();
     };
 
     // The call site names the declaration, defaults and all
@@ -460,8 +458,8 @@ pub const main = fn(): i32 {
                            {"method", "textDocument/documentSymbol"},
                            {"params", {{"textDocument", {{"uri", uri}}}}},
                        });
-    // Assigned, since brace-initializing a json wraps it in an array
-    const auto symbols = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr)).at("result");
+    const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    const auto symbols  = response.at("result");
     CHECK(symbols.size() == 3); // scale, area, main; not __ghoti_area@default1
     CHECK_FALSE(lsp::has_field(symbols, "name", "__ghoti_area@default1"));
 
@@ -485,7 +483,7 @@ TEST_CASE("ghoti lsp hover names a callable's parameters") {
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -494,7 +492,7 @@ TEST_CASE("ghoti lsp hover names a callable's parameters") {
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_param_names.gh"};
@@ -540,11 +538,8 @@ pub const main = fn(): i32 { return 0; };
                                 {{"textDocument", {{"uri", uri}}},
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
-        return UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr))
-            .at("result")
-            .at("contents")
-            .at("value")
-            .get<std::string>();
+        const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+        return response.at("result").at("contents").at("value").get<std::string>();
     };
 
     // A function literal, an erased `fn`-typed param, a field typed through an alias, and a
@@ -574,7 +569,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -584,7 +579,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_code_action.gh"};
@@ -665,7 +660,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -675,7 +670,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_incremental.gh"};
@@ -713,7 +708,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                                    {"textDocument", {{"uri", uri}, {"version", 2}}},
                                    {
                                        "contentChanges",
-                                       {
+                                       lsp::json::array({
                                            {
                                                {
                                                    "range",
@@ -730,7 +725,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                                                },
                                                {"text", "pub const z = 99;\n"},
                                            },
-                                       },
+                                       }),
                                    },
                                },
                            },
@@ -786,7 +781,7 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -796,7 +791,7 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_mixed_errors.gh"};
@@ -881,7 +876,7 @@ TEST_CASE("ghoti lsp answers workspace/symbol over a real child process") {
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -891,7 +886,7 @@ TEST_CASE("ghoti lsp answers workspace/symbol over a real child process") {
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_workspace_symbol.gh"};
@@ -959,7 +954,7 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -969,7 +964,7 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     // Both files share a directory so the relative import resolves without touching real disk
@@ -1115,14 +1110,14 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                                    {"textDocument", {{"uri", main_uri}, {"version", 2}}},
                                    {
                                        "contentChanges",
-                                       {
+                                       lsp::json::array({
                                            {
                                                {"text",
                                                 "import \"helper.gh\" as helper;\n"
                                                 "pub const x = helper.value;\n"
                                                 "pub const y = helper.value;\n"},
                                            },
-                                       },
+                                       }),
                                    },
                                },
                            },
@@ -1176,7 +1171,7 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -1184,7 +1179,7 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
     CHECK(init_resp.contains("result"));
     lsp::write_message(
         proc.stdin_stream(),
-        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", nlohmann::json::object()}});
+        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
 
     constexpr std::string_view helper_uri{"file:///C:/ghoti_e2e_rename_xmod/helper.gh"};
     constexpr std::string_view main_uri{"file:///C:/ghoti_e2e_rename_xmod/main.gh"};
@@ -1274,7 +1269,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -1284,7 +1279,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_throttle.gh"};
@@ -1319,7 +1314,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                             {"method", "textDocument/didChange"},
                             {"params",
                              {{"textDocument", {{"uri", uri}, {"version", i}}},
-                              {"contentChanges", {{{"text", text}}}}}}});
+                              {"contentChanges", lsp::json::array({{{"text", text}}})}}}});
     }
 
     lsp::write_message(proc.stdin_stream(),
@@ -1381,15 +1376,15 @@ TEST_CASE("ghoti lsp discovers workspace files and resolves references without o
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                    {
                                        "workspaceFolders",
-                                       {
+                                       lsp::json::array({
                                            {
                                                {"uri", workspace_uri},
                                                {"name", "e2e_workspace_scan"},
                                            },
-                                       },
+                                       }),
                                    },
                                },
                            },
@@ -1399,7 +1394,7 @@ TEST_CASE("ghoti lsp discovers workspace files and resolves references without o
 
     lsp::write_message(
         proc.stdin_stream(),
-        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", nlohmann::json::object()}});
+        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
     // The scan+seed publishes diagnostics for both discovered files, in no guaranteed order
     for (i32 i{0}; i < 2; ++i) {
         const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
@@ -1457,7 +1452,7 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -1465,7 +1460,7 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
     CHECK(init_resp.at("result").at("capabilities").at("documentFormattingProvider").get<bool>());
     lsp::write_message(
         proc.stdin_stream(),
-        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", nlohmann::json::object()}});
+        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
 
     constexpr std::string_view uri{"file:///test_e2e_format.gh"};
     constexpr std::string_view text{"pub const x:i32=10;\npub const y:i32=20;\n"};
@@ -1610,7 +1605,7 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
                                    {"rootUri", nullptr},
                                    {
                                        "capabilities",
-                                       nlohmann::json::object(),
+                                       lsp::json::object(),
                                    },
                                },
                            },
@@ -1619,7 +1614,7 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
     CHECK(init_resp.at("result").at("capabilities").at("hoverProvider").get<bool>());
     lsp::write_message(
         proc.stdin_stream(),
-        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", nlohmann::json::object()}});
+        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
 
     constexpr std::string_view uri{"file:///test_e2e_doc.gh"};
     constexpr std::string_view text{"/// The magic number.\npub const answer = 42;\n"
@@ -1685,7 +1680,7 @@ TEST_CASE("ghoti lsp hover shows the peer type of a mixed-type binding") {
                                "params",
                                {
                                    {"processId", nullptr},
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -1694,7 +1689,7 @@ TEST_CASE("ghoti lsp hover shows the peer type of a mixed-type binding") {
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
 
     constexpr std::string_view uri{"file:///test_e2e_peer_hover.gh"};
@@ -1737,11 +1732,8 @@ pub const main = fn(): i32 {
                                 {{"textDocument", {{"uri", uri}}},
                                  {"position", {{"line", line}, {"character", character}}}}},
                            });
-        return UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr))
-            .at("result")
-            .at("contents")
-            .at("value")
-            .get<std::string>();
+        const auto response = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+        return response.at("result").at("contents").at("value").get<std::string>();
     };
 
     CHECK(hover_at(2, 3, 9).contains("i64"));
@@ -1757,7 +1749,7 @@ pub const main = fn(): i32 {
 namespace {
 
 // Renames the emoji identifier from its second use and returns the edits' start columns
-auto rename_emoji_columns(const nlohmann::json& client_capabilities) -> std::vector<i64> {
+auto rename_emoji_columns(lsp::json_view client_capabilities) -> std::vector<i64> {
     piped_process proc{lsp_argv("0")};
     REQUIRE(proc.is_running());
     lsp::write_message(
@@ -1771,7 +1763,7 @@ auto rename_emoji_columns(const nlohmann::json& client_capabilities) -> std::vec
         init_resp.at("result").at("capabilities").at("positionEncoding").get<std::string>()};
     lsp::write_message(
         proc.stdin_stream(),
-        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", nlohmann::json::object()}});
+        {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
 
     constexpr std::string_view uri{"file:///C:/ghoti_e2e_unicode/main.gh"};
     const std::string text{"const @\"\xF0\x9F\x98\x80\" = 1;\n"
@@ -1815,9 +1807,9 @@ auto rename_emoji_columns(const nlohmann::json& client_capabilities) -> std::vec
 } // namespace
 
 TEST_CASE("ghoti lsp counts UTF-16 units by default and bytes when the client offers UTF-8") {
-    CHECK(rename_emoji_columns(nlohmann::json::object()) == std::vector<i64>{6, 14, 22});
-    const nlohmann::json utf8{
-        {"general", {{"positionEncodings", nlohmann::json::array({"utf-8", "utf-16"})}}}};
+    CHECK(rename_emoji_columns(lsp::json::object()) == std::vector<i64>{6, 14, 22});
+    const lsp::json utf8{
+        {"general", {{"positionEncodings", lsp::json::array({"utf-8", "utf-16"})}}}};
     CHECK(rename_emoji_columns(utf8) == std::vector<i64>{6, 14, 24});
 }
 
@@ -1836,7 +1828,7 @@ auto start_server(std::string_view debounce_ms) -> stdx::box<piped_process> {
                            {
                                "params",
                                {
-                                   {"capabilities", nlohmann::json::object()},
+                                   {"capabilities", lsp::json::object()},
                                },
                            },
                        });
@@ -1845,7 +1837,7 @@ auto start_server(std::string_view debounce_ms) -> stdx::box<piped_process> {
                        {
                            {"jsonrpc", "2.0"},
                            {"method", "initialized"},
-                           {"params", nlohmann::json::object()},
+                           {"params", lsp::json::object()},
                        });
     return proc;
 }
@@ -1928,11 +1920,11 @@ auto replace_all(piped_process& proc, std::string_view uri, i32 version, std::st
                                    },
                                    {
                                        "contentChanges",
-                                       {
+                                       lsp::json::array({
                                            {
                                                {"text", text},
                                            },
-                                       },
+                                       }),
                                    },
                                },
                            },
@@ -2029,7 +2021,7 @@ const total = fn(s: &impl Shape): i32 {
 };
 )")};
 
-    const auto complete_at{[&](i32 id, i32 line, i32 character) {
+    const auto complete_at{[&](i32 id, i32 line, i32 character) -> lsp::json {
         lsp::write_message(proc->stdin_stream(),
                            {
                                {"jsonrpc", "2.0"},
@@ -2050,7 +2042,7 @@ const total = fn(s: &impl Shape): i32 {
         CHECK(response.at("id") == id);
         return response.at("result");
     }};
-    const auto labels_of{[](const nlohmann::json& items) {
+    const auto labels_of{[](lsp::json_view items) {
         std::vector<std::string> labels;
         for (const auto& item : items) {
             REQUIRE(item.is_object());

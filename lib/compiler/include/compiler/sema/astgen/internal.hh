@@ -482,10 +482,10 @@ class generator {
                          decl_id                    declared,
                          std::vector<pending_decl>& pending) -> void;
     // `impl Interface for T {}`, or `impl(P...) Interface for T(P...)` for a type constructor
-    auto               lower_derived_impl(decl_id          id,
-                                          ast::node_id     decl_node,
-                                          ast::expr_handle iface,
-                                          decl_id          type_decl) -> void;
+    auto lower_derived_impl(decl_id          id,
+                            ast::node_id     decl_node,
+                            ast::expr_handle iface,
+                            decl_id          type_decl) -> void;
     // A `where` clause as (subject, bound) bodies
     [[nodiscard]] auto where_bodies(const std::vector<ast::where_item>& items)
         -> std::vector<std::pair<std::vector<inst_id>, std::vector<inst_id>>>;

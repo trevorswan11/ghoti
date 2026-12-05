@@ -1,8 +1,7 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
-
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -12,6 +11,6 @@ namespace ghoti::lsp {
 // `target` isn't after such a receiver
 [[nodiscard]] auto bound_member_completions(const mod::module_manager& manager,
                                             const mod::module_t&       module,
-                                            source_location            target) -> nlohmann::json;
+                                            source_location            target) -> json;
 
 } // namespace ghoti::lsp

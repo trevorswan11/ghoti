@@ -93,7 +93,8 @@ TEST_CASE("document_symbols selectionRange lands on the name; range covers the w
     // The full statement range starts at `pub` and extends past the name
     const auto& range{symbols.at(0).at("range")};
     CHECK(range.at("start").at("character") == 0);
-    CHECK(range.at("end").at("character") > selection.at("end").at("character").get<usize>());
+    CHECK(range.at("end").at("character").get<usize>() >
+          selection.at("end").at("character").get<usize>());
 }
 
 } // namespace ghoti::tests

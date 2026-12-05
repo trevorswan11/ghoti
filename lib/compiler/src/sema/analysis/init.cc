@@ -18,12 +18,16 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::sema::analysis {
@@ -383,7 +387,8 @@ auto analyzer::init_union(inst_id inst, sema::type& type, const source& src) -> 
             u_, src, sema::error::TYPE_MISMATCH, "A union initializer must set exactly one field");
     }
 
-    const auto index{TRY(field_index(type, entries.front().name, src))};
+    // Looked up at initializer, as `src` may be the target decl (recorded as the field)
+    const auto index{TRY(field_index(type, entries.front().name, src_of(inst)))};
     const auto given{TRY(resolve_value(entries.front().value, src))};
     return union_of(type, index, given, src);
 }

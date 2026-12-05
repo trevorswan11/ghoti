@@ -44,6 +44,7 @@
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
+#include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 
@@ -84,41 +85,8 @@ struct archive_memo {
                        root.string());
 }
 
-// Where built builtins are kept across builds
-[[nodiscard]] auto cache_root() -> stdx::option<std::filesystem::path> {
-    if (const auto set{get_env_path("GHOTI_CACHE_DIR")}) { return *set; }
-#if defined(_WIN32)
-    if (const auto local{get_env_path("LOCALAPPDATA")}) { return *local / "ghoti" / "cache"; }
-#elif defined(__APPLE__)
-    if (const auto home{get_env_path("HOME")}) { return *home / "Library" / "Caches" / "ghoti"; }
-#else
-    if (const auto xdg{get_env_path("XDG_CACHE_HOME")}) { return *xdg / "ghoti"; }
-    if (const auto home{get_env_path("HOME")}) { return *home / ".cache" / "ghoti"; }
-#endif
-    return stdx::none;
-}
-
-// FNV-1a, which names a cached archive the same in every run and every build of the compiler
-class digest {
-  public:
-    auto add(std::string_view bytes) noexcept -> void {
-        for (const char c : bytes) {
-            state_ ^= static_cast<u8>(c);
-            state_ *= 0x100000001b3ULL;
-        }
-
-        // A separator, so `ab` + `c` and `a` + `bc` differ
-        state_ ^= 0xffU;
-        state_ *= 0x100000001b3ULL;
-    }
-    [[nodiscard]] auto value() const noexcept -> u64 { return state_; }
-
-  private:
-    u64 state_{0xcbf29ce484222325ULL};
-};
-
 // Every `.gh` file under `dir`, by its path there and its bytes, in a stable order
-auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
+auto add_sources(string_utils::digest& d, const std::filesystem::path& dir) -> void {
     std::error_code                    ec;
     std::vector<std::filesystem::path> files;
     for (auto it{std::filesystem::recursive_directory_iterator{dir, ec}};
@@ -130,14 +98,13 @@ auto add_sources(digest& d, const std::filesystem::path& dir) -> void {
     }
     std::ranges::sort(files);
     for (const auto& file : files) {
-        d.add(file.lexically_relative(dir).generic_string());
-        d.add(path_utils::read_file(file));
+        d.add(file.lexically_relative(dir).generic_string()).add(path_utils::read_file(file));
     }
 }
 
 [[nodiscard]] auto cached_name(const std::string& key, const std::filesystem::path& root)
     -> std::string {
-    digest d;
+    string_utils::digest d;
     d.add(key);
     std::error_code ec;
     const auto      exe{self_exe_path()};
@@ -405,7 +372,7 @@ auto resolve_compiler_rt(const codegen::target_options&      target_opts,
 
     // An archive an earlier run built from the same sources is reused as is
     archive_entry entry;
-    const auto    cached{cache_root().transform([&](const std::filesystem::path& dir) {
+    const auto    cached{user_cache_dir().transform([&](const std::filesystem::path& dir) {
         return dir / "compiler_rt" / cached_name(key, *root);
     })};
     if (cached && path_utils::is_file(*cached)) {

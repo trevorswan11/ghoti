@@ -11,7 +11,6 @@
 #include <vector>
 
 #include <gsl/span>
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
@@ -24,6 +23,7 @@
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "support/diagnostic.hh"
 
@@ -59,9 +59,8 @@ auto contains(source_span span, source_location point) -> bool {
 }
 
 // Every declared name that's in scope at `target`
-auto local_scope_completions(const mod::module_t& module, source_location target)
-    -> nlohmann::json {
-    auto out = nlohmann::json::array();
+auto local_scope_completions(const mod::module_t& module, source_location target) -> json {
+    auto out = json::array();
 
     stdx::option<source_span> enclosing;
     for (const auto root_id : module.ast) {
@@ -90,8 +89,8 @@ auto local_scope_completions(const mod::module_t& module, source_location target
     return out;
 }
 
-[[nodiscard]] auto attribute_completions(const attribute_context& context) -> nlohmann::json {
-    auto out = nlohmann::json::array();
+[[nodiscard]] auto attribute_completions(const attribute_context& context) -> json {
+    auto out = json::array();
     if (context.in_args_of) {
         if (!context.after_dot) { return out; }
         for (const auto variant : ast::attribute_enum_variants(*context.in_args_of)) {
@@ -325,7 +324,7 @@ class pattern_walk {
 
 // After a `.` in a match pattern, the variants of the union or enum written there, else null
 [[nodiscard]] auto pattern_completions(const mod::module_t& module, source_location target)
-    -> nlohmann::json {
+    -> json {
     const std::string_view source{module.source};
     auto                   word{offset_of(source, target)};
     while (word > 0 && is_word_char(source[word - 1])) { --word; }
@@ -342,7 +341,7 @@ class pattern_walk {
         return nullptr;
     }
 
-    auto out = nlohmann::json::array();
+    auto out = json::array();
     for (const auto name : names) {
         out.push_back({{"label", std::string{name}}, {"kind", completion_kind::MEMBER}});
     }
@@ -365,7 +364,7 @@ class pattern_walk {
     });
 }
 
-auto completion_items(const mod::module_t& module, source_location target) -> nlohmann::json {
+auto completion_items(const mod::module_t& module, source_location target) -> json {
     PROFILE_FUNCTION();
     if (const auto context{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*context);
@@ -375,7 +374,7 @@ auto completion_items(const mod::module_t& module, source_location target) -> nl
         return variants;
     }
 
-    auto out = nlohmann::json::array();
+    auto out = json::array();
 
     for (const auto& keyword : syntax::ALL_KEYWORDS) {
         out.push_back({
@@ -408,7 +407,7 @@ auto completion_items(const mod::module_t& module, source_location target) -> nl
         });
     }
 
-    for (auto& item : local_scope_completions(module, target)) { out.push_back(std::move(item)); }
+    for (const auto item : local_scope_completions(module, target)) { out.push_back(item); }
     return out;
 }
 

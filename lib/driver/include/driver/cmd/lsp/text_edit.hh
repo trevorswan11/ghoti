@@ -3,9 +3,9 @@
 #include <string>
 #include <string_view>
 
-#include <nlohmann/json.hpp>
 #include <stdx/types.hh>
 
+#include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -26,13 +26,11 @@ auto               set_position_encoding(position_encoding encoding) noexcept ->
 [[nodiscard]] auto collapse_whitespace(std::string_view text) -> std::string;
 
 // A byte location in `text` as an LSP `Position`, and back
-[[nodiscard]] auto client_position(std::string_view text, source_location loc) -> nlohmann::json;
-[[nodiscard]] auto source_position(std::string_view text, const nlohmann::json& position)
-    -> source_location;
+[[nodiscard]] auto client_position(std::string_view text, source_location loc) -> json;
+[[nodiscard]] auto source_position(std::string_view text, json_view position) -> source_location;
 
 // Applies a `textDocument/didChange` `contentChanges` array to `text`, in order, materializing
 // the resulting full document text. An entry with no "range" key replaces the whole document
-[[nodiscard]] auto apply_content_changes(std::string text, const nlohmann::json& changes)
-    -> std::string;
+[[nodiscard]] auto apply_content_changes(std::string text, json_view changes) -> std::string;
 
 } // namespace ghoti::lsp

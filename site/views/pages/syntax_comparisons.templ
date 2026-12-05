@@ -24,7 +24,8 @@ templ SyntaxComparisonsPage() {
 	</ul>
 	<h2>Built-in types</h2>
 	<ul>
-		<li>The language's types implement the interfaces as their operators behave, which <code>{ "@implements" }</code>, <code>impl I</code> parameters and <code>where</code> bounds all see:
+		<li>
+			The language's types implement the interfaces as their operators behave, which <code>{ "@implements" }</code>, <code>impl I</code> parameters and <code>where</code> bounds all see:
 			<ul>
 				<li>Integers, <code>bool</code>, enums, pointers and <code>void</code>: all four</li>
 				<li>Floats: only the partial two, since NaN equals nothing. <code>std.math.total_cmp</code> orders every float, NaNs included, and <code>std.math.total_order(f64)</code> sorts by it</li>

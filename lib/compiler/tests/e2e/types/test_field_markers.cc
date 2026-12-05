@@ -14,8 +14,8 @@ namespace {
 // Whether analyzing `src` reports an error of kind `code`
 [[nodiscard]] auto reports(std::string_view src, sema::error code) -> bool {
     const auto found{helpers::analysis_diagnostics(src)};
-    return std::ranges::any_of(
-        found.errors, [&](const sema::diagnostic& d) { return d.get_error() == code; });
+    return std::ranges::any_of(found.errors,
+                               [&](const sema::diagnostic& d) { return d.get_error() == code; });
 }
 
 } // namespace

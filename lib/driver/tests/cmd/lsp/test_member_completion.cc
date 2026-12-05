@@ -4,11 +4,11 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
@@ -19,7 +19,7 @@ namespace ghoti::tests {
 namespace {
 
 // The member completions at `target` in `source`
-[[nodiscard]] auto members_at(std::string_view source, source_location target) -> nlohmann::json {
+[[nodiscard]] auto members_at(std::string_view source, source_location target) -> lsp::json {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_member_completion.gh"};
     CHECK(loader.add(path, std::string{source}));

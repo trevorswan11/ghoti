@@ -6,7 +6,6 @@
 #include <string_view>
 #include <utility>
 
-#include <nlohmann/json.hpp>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
@@ -15,6 +14,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 
 namespace ghoti::lsp {
@@ -34,17 +34,17 @@ constexpr std::array<std::string_view, 6> INSERTABLE_TOKENS{";", "}", ")", "]", 
     return stdx::string::substr(rest, 0, close);
 }
 
-auto replacing_fix(std::string_view      title,
-                   const std::string&    uri,
-                   const nlohmann::json& range,
-                   std::string_view      text,
-                   const nlohmann::json& diagnostic) -> nlohmann::json {
-    auto edits = nlohmann::json::array();
-    edits.push_back({{"range", range}, {"newText", std::string{text}}});
+auto replacing_fix(std::string_view   title,
+                   const std::string& uri,
+                   json               range,
+                   std::string_view   text,
+                   json_view          diagnostic) -> json {
+    auto edits = json::array();
+    edits.push_back({{"range", std::move(range)}, {"newText", std::string{text}}});
 
-    auto changes     = nlohmann::json::object();
-    changes[uri]     = std::move(edits);
-    auto diagnostics = nlohmann::json::array();
+    auto changes = json::object();
+    changes.set(uri, std::move(edits));
+    auto diagnostics = json::array();
     diagnostics.push_back(diagnostic);
 
     return {
@@ -60,11 +60,11 @@ auto replacing_fix(std::string_view      title,
     };
 }
 
-auto quick_fix(std::string_view      title,
-               const std::string&    uri,
-               const nlohmann::json& insert_at,
-               std::string_view      insert_text,
-               const nlohmann::json& diagnostic) -> nlohmann::json {
+auto quick_fix(std::string_view   title,
+               const std::string& uri,
+               json_view          insert_at,
+               std::string_view   insert_text,
+               json_view          diagnostic) -> json {
     return replacing_fix(
         title, uri, {{"start", insert_at}, {"end", insert_at}}, insert_text, diagnostic);
 }
@@ -94,26 +94,25 @@ auto quick_fix(std::string_view      title,
                                const ast::function_expr& fn,
                                std::string_view          title,
                                std::string_view          entry,
-                               const nlohmann::json&     diagnostic) -> nlohmann::json {
+                               json_view                 diagnostic) -> json {
     const auto& tree{module.ast};
     if (!fn.captures.empty()) {
         const auto& last{fn.captures.back()};
         const auto  end{last.init ? tree.end_location_of(ast::node_id{*last.init})
                                   : tree.end_location_of(ast::node_id{last.name})};
-        const auto  at = range_of(end, module.source).at("start");
+        const auto  at = client_position(module.source, end);
         return quick_fix(title, uri, at, fmt::format(", {}", entry), diagnostic);
     }
-    const auto at = range_of(tree.location_of(ast::node_id{*fn.body}), module.source).at("start");
+    const auto at = client_position(module.source, tree.location_of(ast::node_id{*fn.body}));
     return quick_fix(title, uri, at, fmt::format("|{}| ", entry), diagnostic);
 }
 
 } // namespace
 
-auto capture_actions(const std::string&    uri,
-                     const mod::module_t&  module,
-                     const nlohmann::json& diagnostics) -> nlohmann::json {
+auto capture_actions(const std::string& uri, const mod::module_t& module, json_view diagnostics)
+    -> json {
     PROFILE_FUNCTION();
-    auto        out = nlohmann::json::array();
+    auto        out = json::array();
     const auto& tree{module.ast};
     for (const auto& diag : diagnostics) {
         const auto code{diag.value("code", std::string{})};
@@ -177,13 +176,12 @@ auto capture_actions(const std::string&    uri,
                                                                                            : 0U};
                 const source_location entry_at{name_at.line, name_at.column - prefix};
                 const auto            entry_end{tree.end_location_of(ast::node_id{listed->name})};
-                out.push_back(
-                    replacing_fix(title,
-                                  uri,
-                                  {{"start", range_of(entry_at, module.source).at("start")},
-                                   {"end", range_of(entry_end, module.source).at("start")}},
-                                  *name,
-                                  diag));
+                out.push_back(replacing_fix(title,
+                                            uri,
+                                            {{"start", client_position(module.source, entry_at)},
+                                             {"end", client_position(module.source, entry_end)}},
+                                            *name,
+                                            diag));
                 break;
             }
         }
@@ -191,9 +189,9 @@ auto capture_actions(const std::string&    uri,
     return out;
 }
 
-auto code_actions(const std::string& uri, const nlohmann::json& diagnostics) -> nlohmann::json {
+auto code_actions(const std::string& uri, json_view diagnostics) -> json {
     PROFILE_FUNCTION();
-    auto out = nlohmann::json::array();
+    auto out = json::array();
 
     for (const auto& diag : diagnostics) {
         const auto  code{diag.value("code", std::string{})};

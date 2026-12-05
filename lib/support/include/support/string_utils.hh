@@ -118,4 +118,31 @@ template <usize Cap = 64>
     return count == 1 ? "" : "s";
 }
 
+// FNV-1a digest
+// TODO(tcs): Better algorithm like BLAKE3?
+class digest {
+  public:
+    [[nodiscard]] static constexpr auto of(std::string_view bytes) noexcept -> u64 {
+        return digest{}.add(bytes).value();
+    }
+
+    constexpr auto add(std::string_view bytes) noexcept -> digest& {
+        for (const char c : bytes) {
+            state_ ^= static_cast<u8>(c);
+            state_ *= 0x100000001b3ULL;
+        }
+        u64 len = bytes.size();
+        for (i32 i = 0; i < 8; ++i) {
+            state_ ^= static_cast<u8>(len & 0xffU);
+            state_ *= 0x100000001b3ULL;
+            len >>= 8;
+        }
+        return *this;
+    }
+    [[nodiscard]] constexpr auto value() const noexcept -> u64 { return state_; }
+
+  private:
+    u64 state_{0xcbf29ce484222325ULL};
+};
+
 } // namespace ghoti::string_utils
