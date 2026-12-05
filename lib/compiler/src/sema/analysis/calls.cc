@@ -464,9 +464,7 @@ auto analyzer::borrow_argument(const sema::type& param,
             (mod().tag_of(*inst) == tag::load || mod().tag_of(*inst) == tag::deref) &&
             (given.is<gir::value>() || given.is<place>())) {
             const auto stored{TRY(address_of(arg, src))};
-            if (TRY(under_aligned(stored))) {
-                return borrow_copy(TRY(resolve_value(arg, src)));
-            }
+            if (TRY(under_aligned(stored))) { return borrow_copy(TRY(resolve_value(arg, src))); }
         }
         return stdx::option<operand>{TRY(reference_to(arg, 0, false, src))};
     }

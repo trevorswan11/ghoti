@@ -804,8 +804,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 
     if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
         auto&      ptr_type{ctx.get_pointer(type.is_constant() ? sema::types::mut::CONSTANT
-                                                          : sema::types::mut::MUTABLE,
-                                       s->underlying)};
+                                                               : sema::types::mut::MUTABLE,
+                                            s->underlying)};
         const auto ptr_slot{builder_.emit_get_element_ptr(
             base.address, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
         const auto ptr{builder_.emit_load(gir::value{ptr_slot, ptr_type}, ptr_type)};

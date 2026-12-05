@@ -251,9 +251,9 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         }
         if (!known) { return comp_.needs_runtime(u_, src); }
 
-        auto&      pointee{*sema::pointee_of(self_type)};
-        auto&      ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
-                                    : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
+        auto& pointee{*sema::pointee_of(self_type)};
+        auto& ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
+                               : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
         const auto held{comptime_referent(object).value_or(*known)};
         return receiver_arg{.value = comp_.constants().intern(
                                 ip::address_value{.symbol = {}, .pointee = {held}}, ref_type),

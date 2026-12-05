@@ -1,5 +1,5 @@
-#include <algorithm>
 #include "compiler/codegen/aggregate_copy.hh"
+#include <algorithm>
 
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/IR/Argument.h>
@@ -88,7 +88,7 @@ auto aggregate_copier::redirect_indirect_param(llvm::Argument& old_arg,
         return store && store->getValueOperand() == &old_arg;
     })};
     if (stores == 1) {
-        auto* store{[&] -> llvm::StoreInst* {
+        auto*      store{[&] -> llvm::StoreInst* {
             for (auto* user : old_arg.users()) {
                 auto* candidate{llvm::dyn_cast<llvm::StoreInst>(user)};
                 if (candidate && candidate->getValueOperand() == &old_arg) { return candidate; }
@@ -97,10 +97,10 @@ auto aggregate_copier::redirect_indirect_param(llvm::Argument& old_arg,
         }()};
         auto*      slot{llvm::dyn_cast<llvm::AllocaInst>(store->getPointerOperand())};
         auto&      entry{pointer.getParent()->getEntryBlock()};
-        const bool reusable{
-            !store->isVolatile() && slot && slot->isStaticAlloca() &&
-            slot->getParent() == &entry && store->getParent() == &entry &&
-            slot->getAllocatedType() == ty && slot->getAlign() <= layout_.getABITypeAlign(ty)};
+        const bool reusable{!store->isVolatile() && slot && slot->isStaticAlloca() &&
+                            slot->getParent() == &entry && store->getParent() == &entry &&
+                            slot->getAllocatedType() == ty &&
+                            slot->getAlign() <= layout_.getABITypeAlign(ty)};
         if (reusable) {
             store->eraseFromParent();
             slot->replaceAllUsesWith(&pointer);

@@ -2599,7 +2599,7 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
     const bool is_void{!inst.type || inst.type->get_kind() == sema::type_kind::VOID_ ||
                        inst.type->get_kind() == sema::type_kind::NORETURN};
     auto*      call_inst{builder_.CreateCall(fn_ty, callee_val, args, is_void ? "" : "calltmp")};
-    const u32 first_param{is_erased ? 1U : 0U};
+    const u32  first_param{is_erased ? 1U : 0U};
     call_inst->setAttributes(with_reference_attributes(
         with_integer_extensions(call_inst->getAttributes(), *ind_fn_data, first_param),
         *ind_fn_data,

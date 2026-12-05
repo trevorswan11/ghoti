@@ -629,7 +629,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if ((param_flags & flags::PARAM_PACK) != 0) {
             ASSERT(i + 1 == params.size(), "the parser keeps a pack last");
             const bool                untyped{type_body.empty() ||
-                               written_type(m, type_body) == well_known::auto_type};
+                                              written_type(m, type_body) == well_known::auto_type};
             stdx::option<sema::type&> declared;
             if (!untyped) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
@@ -711,7 +711,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         const auto&               arg{args[i].value};
         const bool                is_auto{written_type(m, type_body) == well_known::auto_type ||
-                           is_impl_fn(m, type_body)};
+                                          is_impl_fn(m, type_body)};
         stdx::option<sema::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
@@ -842,11 +842,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         const auto arg_kind{type_of(arg).get_kind()};
         // An `auto` pattern is spelled by the type it takes
         const bool  array_for_slice{type.get_kind() == sema::type_kind::SLICE &&
-                                   arg_kind == sema::type_kind::ARRAY &&
-                                   !is_auto_pattern(m, type_body)};
+                                    arg_kind == sema::type_kind::ARRAY &&
+                                    !is_auto_pattern(m, type_body)};
         const auto  pointee{sema::pointee_of(type_of(arg))};
         const bool  function_ref_arg{erased_param && arg_kind == sema::type_kind::REFERENCE &&
-                                    pointee && pointee->get_kind() == sema::type_kind::FUNCTION};
+                                     pointee && pointee->get_kind() == sema::type_kind::FUNCTION};
         std::string spelled{comp_.mangle_type(item && erased_param ? *item->fn->type
                                               : array_for_slice || function_ref_arg ? type_of(arg)
                                                                                     : type)};
