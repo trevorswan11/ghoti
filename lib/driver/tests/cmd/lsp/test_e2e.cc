@@ -1013,15 +1013,13 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                                },
                            },
                        });
-    // This didOpen touches both main.gh and helper.gh, so two unordered notifications come back
-    std::string canonical_main_uri;
-    for (i32 i{0}; i < 2; ++i) {
-        const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        CHECK(note["params"]["diagnostics"].empty());
-        const auto uri = read<std::string>(note["params"]["uri"]);
-        if (uri != canonical_helper_uri) { canonical_main_uri = uri; }
-    }
-    REQUIRE_FALSE(canonical_main_uri.empty());
+    // The analysis reaches helper.gh again, but its diagnostics didn't change, so only main.gh's
+    // are published
+    const auto main_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    CHECK(main_diag["params"]["diagnostics"].empty());
+    CHECK(main_diag["params"]["version"] == 1);
+    const auto canonical_main_uri = read<std::string>(main_diag["params"]["uri"]);
+    REQUIRE(canonical_main_uri != canonical_helper_uri);
 
     // Line 1, column 21 lands on `value` in `helper.value`
     lsp::write_message(proc.stdin_stream(),
@@ -1119,10 +1117,11 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                                },
                            },
                        });
-    for (i32 i{0}; i < 2; ++i) {
-        const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        CHECK(note["params"]["diagnostics"].empty());
-    }
+    // Only the edited document's diagnostics are published, for its new version
+    const auto edited_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    CHECK(edited_diag["params"]["uri"] == canonical_main_uri);
+    CHECK(edited_diag["params"]["version"] == 2);
+    CHECK(edited_diag["params"]["diagnostics"].empty());
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1213,13 +1212,10 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
          {"params",
           {{"textDocument",
             {{"uri", main_uri}, {"languageId", "ghoti"}, {"version", 1}, {"text", main_text}}}}}});
-    std::string canonical_main_uri;
-    for (i32 i{0}; i < 2; ++i) {
-        const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        const auto uri  = read<std::string>(note["params"]["uri"]);
-        if (uri != canonical_helper_uri) { canonical_main_uri = uri; }
-    }
-    REQUIRE_FALSE(canonical_main_uri.empty());
+    // helper.gh's diagnostics didn't change, so only main.gh's are published
+    const auto main_diag          = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    const auto canonical_main_uri = read<std::string>(main_diag["params"]["uri"]);
+    REQUIRE(canonical_main_uri != canonical_helper_uri);
 
     // Rename initiated from helper.gh's own declaration must produce an edit for main.gh too
     lsp::write_message(proc.stdin_stream(),
@@ -1392,11 +1388,7 @@ TEST_CASE("ghoti lsp discovers workspace files and resolves references without o
     lsp::write_message(
         proc.stdin_stream(),
         {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});
-    // The scan+seed publishes diagnostics for both discovered files, in no guaranteed order
-    for (i32 i{0}; i < 2; ++i) {
-        const auto note = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        CHECK(note["params"]["diagnostics"].empty());
-    }
+    // Clean files nobody opened have nothing to publish, so the next message is the answer
 
     // Neither file was ever opened
     const auto helper_uri{
@@ -1540,16 +1532,11 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                                },
                            },
                        });
-    std::string canonical_broken_uri;
-    for (i32 i{0}; i < 2; ++i) {
-        const auto note     = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-        const auto note_uri = read<std::string>(note["params"]["uri"]);
-        if (note_uri != canonical_uri) {
-            canonical_broken_uri = note_uri;
-            CHECK_FALSE(note["params"]["diagnostics"].empty());
-        }
-    }
-    REQUIRE_FALSE(canonical_broken_uri.empty());
+    // The first document's diagnostics didn't change, so only the broken one's are published
+    const auto broken_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
+    CHECK_FALSE(broken_diag["params"]["diagnostics"].empty());
+    const auto canonical_broken_uri = read<std::string>(broken_diag["params"]["uri"]);
+    REQUIRE(canonical_broken_uri != canonical_uri);
 
     lsp::write_message(proc.stdin_stream(),
                        {

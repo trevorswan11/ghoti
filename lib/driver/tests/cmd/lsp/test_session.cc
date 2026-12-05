@@ -244,6 +244,29 @@ TEST_CASE("ghoti lsp keeps reading edits while the client hasn't read what it pu
     CHECK(session.request("textDocument/hover", session.at(uri, "x")).contains("result"));
 }
 
+TEST_CASE("ghoti lsp publishes only diagnostics that changed, with the version they're for") {
+    tempdir dir{"session_publish_diff"};
+    dir.write("broken.gh", "pub const b: i32 = true;\n");
+    lsp_session session{{.workspace = dir.path}};
+    const auto  broken{path_utils::path_to_uri(dir.path / "broken.gh")};
+    const auto  edited{path_utils::path_to_uri(dir.path / "edited.gh")};
+
+    session.open(edited, "pub const e = 1;\n");
+    CHECK(session.published_version(edited) == i64{1});
+    CHECK(session.diagnostics(broken).size() == 1);
+    const auto broken_publications{session.publications(broken)};
+    const auto edited_publications{session.publications(edited)};
+
+    // An edit that changes nothing analyzed still tells the client its version is clean
+    session.change(edited, "pub const e = 1; // a comment\n");
+    session.change(edited, "pub const e: i32 = true;\n");
+    CHECK(session.publications(edited) == edited_publications + 2);
+    CHECK(session.published_version(edited) == i64{3});
+    CHECK(session.diagnostics(edited).size() == 1);
+    CHECK(session.publications(broken) == broken_publications);
+    CHECK_FALSE(session.published_version(broken));
+}
+
 TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {
     lsp_session session;
     session.open(URI, "pub const f = fn(): i32 {\nreturn 1;\n};\n");

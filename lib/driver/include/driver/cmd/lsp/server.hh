@@ -60,6 +60,9 @@ class lsp_server final : public command {
     // Everything one run owns: the event queue, the editor state, and the analysis worker
     struct state;
 
+    // Open documents' versions, keyed by canonical path
+    using document_versions = ankerl::unordered_dense::map<std::string, i64>;
+
     // A query waiting on an analysis at least as new as the revision it arrived at
     struct parked_query {
         lsp::json message;
@@ -120,9 +123,9 @@ class lsp_server final : public command {
     auto handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
         -> void;
 
-    auto publish_diagnostics(const std::filesystem::path& path, lsp::json_view diagnostics) -> void;
-    // Publishes whatever `store` accumulated from the analyses it installed
-    auto publish_pending_diagnostics(lsp::document_store& store) -> void;
+    // Publishes what `store` accumulated from the analysis of `revision` that the client wasn't
+    // already told, with the version each open document had when the analysis read it
+    auto publish_pending_diagnostics(lsp::document_store& store, u64 revision) -> void;
 
     // Abandons the stale analysis, then analyzes the new revision now if a query is waiting, or
     // once the client has been quiet for `debounce_interval_`
@@ -137,7 +140,11 @@ class lsp_server final : public command {
     // Whether the client takes `documentChanges` in a workspace edit, which carry versions
     bool versioned_edits_{false};
     // Each open document's version, keyed by its canonical path
-    ankerl::unordered_dense::map<std::string, i64> versions_;
+    document_versions versions_;
+    // The versions each analysis underway read, by the revision it analyzes
+    ankerl::unordered_dense::map<u64, document_versions> versions_analyzed_;
+    // What each file's diagnostics were last published as, by its canonical path
+    ankerl::unordered_dense::map<std::string, lsp::json> published_;
 
     std::chrono::milliseconds debounce_interval_;
     // When the debounced analysis is due, if an edit is waiting for one

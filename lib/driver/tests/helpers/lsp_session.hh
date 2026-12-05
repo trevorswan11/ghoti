@@ -68,6 +68,10 @@ class lsp_session {
 
     // The diagnostics last published for `uri`
     [[nodiscard]] auto diagnostics(std::string_view uri) const -> lsp::json;
+    // The document version `uri`'s diagnostics were last published for, if they named one
+    [[nodiscard]] auto published_version(std::string_view uri) const -> stdx::option<i64>;
+    // How many times `uri`'s diagnostics have been published
+    [[nodiscard]] auto publications(std::string_view uri) const -> usize;
 
     // Sends `shutdown` and `exit`, returning the server's exit code
     auto shut_down() -> stdx::option<u32>;
@@ -88,6 +92,7 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, i64>       versions_;
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
+    ankerl::unordered_dense::map<std::string, i64>       published_versions_;
     // How many times each document's diagnostics were published
     ankerl::unordered_dense::map<std::string, usize> published_;
     // The count when each document's diagnostics' text last changed
