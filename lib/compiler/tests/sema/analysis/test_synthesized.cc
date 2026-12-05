@@ -93,7 +93,7 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
             },
             .is_extern = false,
             .is_packed = false,
-            .backing_bits = 0,
+            .backing_bits = .empty,
         });
         const Either = @Union(.{
             .fields = [2]builtin.UnionFieldInfo{
@@ -244,7 +244,7 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
             },
             .is_extern = false,
             .is_packed = true,
-            .backing_bits = 8,
+            .backing_bits = .of(8),
         });
         const K = enum { a, b };
         const U = @Union(.{

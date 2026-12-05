@@ -629,6 +629,8 @@ class compilation {
         -> result<operand>;
     // How `@typeName` names a type a ctor instance creates: `Box(u8)`
     [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
+    // Whether a plain impl names a declaration whose value is still resolving
+    [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
     [[nodiscard]] auto impl_params_for(const impl_entry& entry, sema::type& target)
         -> result<stdx::option<std::vector<ip::index>>>;
@@ -791,11 +793,13 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
-    usize                                                 reports_{0};
-    usize                                                 compile_errors_reached_{0};
-    std::vector<gsl::not_null<const instance*>>           bodies_;
-    u32                                                   tests_{0};
-    u32                                                   anonymous_tests_{0};
+    // Plain impls whose target failed to evaluate, which match no type
+    ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> broken_impls_;
+    usize                                                          reports_{0};
+    usize                                                          compile_errors_reached_{0};
+    std::vector<gsl::not_null<const instance*>>                    bodies_;
+    u32                                                            tests_{0};
+    u32                                                            anonymous_tests_{0};
     // Each type whose impls were applied for a member lookup
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> scanned_impls_;
     // How many aggregates' fields are resolving inside one another

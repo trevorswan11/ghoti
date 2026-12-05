@@ -439,7 +439,7 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
             .fields = &.{ .{ .name = "a", .@"type" = u8, .alignment = .of(3) } },
             .is_extern = false,
             .is_packed = false,
-            .backing_bits = 0,
+            .backing_bits = .empty,
         });
     )",
                           sema::error::COMPTIME_EVALUATION_FAILED));

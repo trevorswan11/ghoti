@@ -16,7 +16,6 @@
 #include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
-#include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -226,6 +225,15 @@ auto compilation::plain_impl(const impl_entry& entry) -> result<stdx::option<imp
     return stdx::option<impl_instance&>{};
 }
 
+auto compilation::resolving_target(const impl_entry& entry) const -> bool {
+    const auto& m{*entry.owner->uir};
+    const auto  shape{shape_of(m, entry.inst)};
+    if (!shape.params.empty()) { return false; }
+    const auto named{yielded_inst(m, shape.target)};
+    if (!named || m.tag_of(*named) != tag::decl_val) { return false; }
+    return is_resolving(*entry.owner, decl_id{m.data_of(*named).un.aux});
+}
+
 auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
     -> result<stdx::option<std::vector<ip::index>>> {
     const auto& m{*entry.owner->uir};
@@ -234,9 +242,16 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
 
     // A plain impl names its target outright
     if (shape.params.empty()) {
+        // A target that failed to evaluate reported its error where the impl is written, and it
+        // matches no type rather than failing every type's impl lookup
+        if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
         analyzer   a{*this, *entry.owner};
-        const auto named{TRY(a.eval_type(shape.target, src))};
-        if (named.get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
+        const auto named{a.eval_type(shape.target, src)};
+        if (!named && named.error() == stop::POISON) {
+            broken_impls_.insert(&entry);
+            return stdx::option<std::vector<ip::index>>{};
+        }
+        if (TRY(named).get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
         return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
     }
 
@@ -448,6 +463,10 @@ auto compilation::apply_impl(const impl_entry&                           entry,
         if (known->second) { found.emplace_back(known->second.get()); }
         return {};
     }
+
+    // A plain impl of a declaration still resolving, as `impl P` while `P`'s initializer looks up
+    // another type's members, can't name a type made before it. It's matched again once it resolves
+    if (resolving_target(entry)) { return {}; }
 
     // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
     // inside `C`, which doesn't count the impl still being matched

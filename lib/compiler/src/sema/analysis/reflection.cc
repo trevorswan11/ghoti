@@ -311,12 +311,14 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));
     }
 
-    const auto       backing{sema::packed_backing_bits(st, comp_.ptr_bits()).value_or(0)};
+    // Only a packed struct has a backing integer
+    const auto bits{st.is_packed ? sema::packed_backing_bits(st, comp_.ptr_bits()) : stdx::none};
+    const auto backing{bits.transform([&](u32 b) { return info_int(b, ctx.get_int(32, false)); })};
     const std::array info{
         info_field{"fields", TRY(info_slice("StructFieldInfo", std::move(fields), src))},
         info_field{"is_extern", info_bool(st.is_c_abi)},
         info_field{"is_packed", info_bool(st.is_packed)},
-        info_field{"backing_bits", info_int(backing, ctx.get_int(32, false))},
+        info_field{"backing_bits", TRY(info_option("StructInfo", "backing_bits", backing, src))},
     };
     return info_union("struct", TRY(info_struct("StructInfo", info, src)), src);
 }

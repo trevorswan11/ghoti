@@ -55,7 +55,7 @@ TEST_CASE("`@Struct` constructs a struct type from a `StructInfo` descriptor") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 10, .y = 20 };
             return v.x + v.y;
@@ -74,7 +74,7 @@ TEST_CASE("`@Struct` accepts a `&.{...}` slice literal for its `fields` descript
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 2, .y = 9 };
             return v.x + v.y + v.z;
@@ -92,7 +92,7 @@ TEST_CASE("`@Struct` applies a field's own `default_value`") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 1 };
             return v.x + v.y;
@@ -111,7 +111,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<module-scope const>`") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 1 };
             return v.x + v.y;
@@ -132,7 +132,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<local const>`") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 1 };
             return v.x + v.y;
@@ -152,7 +152,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<comptime parameter>` inside a 
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
         };
 
@@ -176,7 +176,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts a struct-typed value") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 1 };
             return v.x + v.pt.a + v.pt.b;
@@ -195,7 +195,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts an array-typed value") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{};
             return v.arr[0] + v.arr[1];
@@ -217,7 +217,7 @@ TEST_CASE("`@Struct`'s `default_value` recurses through a nested aggregate") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{};
             return v.o.inner.n + v.o.tag;
@@ -243,7 +243,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<cross-module const>`") {
                     },
                     .is_extern = false,
                     .is_packed = false,
-                    .backing_bits = 0,
+                    .backing_bits = .empty,
                 });
                 let mut v: T = .{ .x = 1 };
                 return v.x + v.y;
@@ -281,7 +281,7 @@ TEST_CASE("`@Struct` widens an unsuffixed float `default_value` to a narrower fi
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 2f32 };
             return @intFromFloat(i32, v.x + v.y);
@@ -298,7 +298,7 @@ TEST_CASE("`@Struct` diagnoses a field descriptor with a typo'd key instead of c
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             let mut v: T = .{ .x = 1 };
             return v.x;
@@ -316,7 +316,7 @@ TEST_CASE("`@Struct`/`@Union`/`@Enum` infer an implicit `.{...}` descriptor's ty
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
             const U = @Union(.{
                 .fields = [1]builtin.UnionFieldInfo{
@@ -367,7 +367,7 @@ constexpr std::string_view SYNTHESIZED_SHAPES{R"(
         },
         .is_extern = false,
         .is_packed = false,
-        .backing_bits = 0,
+        .backing_bits = .empty,
     });
 
     pub const Written = struct { hidden: i32, pub shown: i32 };

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 
@@ -78,16 +79,16 @@ TEST_CASE("An impl for a builtin type dispatches through `impl` bounds and `dyn`
 
 TEST_CASE("`@Struct` checks its fields like a written struct (#580)") {
     CHECK(helpers::raised(R"(
-        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = .empty });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )",
                           sema::error::DUPLICATE_FIELD));
     helpers::expect_compile_error(R"(
-        const P = @Struct(.{ .fields = &.{ .{ .name = "", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        const P = @Struct(.{ .fields = &.{ .{ .name = "", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = .empty });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )");
     helpers::expect_compile_error(R"(
-        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = noreturn } }, .is_extern = false, .is_packed = false, .backing_bits = 0 });
+        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = noreturn } }, .is_extern = false, .is_packed = false, .backing_bits = .empty });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )");
 }
@@ -116,6 +117,74 @@ TEST_CASE("A private field is written only from its module, as it is read (#582)
     )",
                                 sema::error::ILLEGAL_PRIVATE_ACCESS,
                                 {helpers::mock_file{"p.gh", other, "p"}}));
+}
+
+TEST_CASE("An impl whose target fails to evaluate leaves other types' impl lookups alone") {
+    const auto found{helpers::analysis_diagnostics(R"(
+        const Bad = @as(type, 5);
+        impl Bad { pub const f = fn(): i32 { return 1; }; }
+        const Good = struct {
+            x: i32,
+            pub const get = fn(self): i32 { return self.x; };
+        };
+        pub const main = fn(): i32 {
+            let g = Good{ .x = 7 };
+            let b: bool = g.get();
+            return if (b) 1 else 0;
+        };
+    )")};
+    REQUIRE(found.errors.size() == 2);
+    CHECK(std::ranges::all_of(
+        found.errors, [](const auto& d) { return d.get_error() == sema::error::TYPE_MISMATCH; }));
+    CHECK(std::ranges::any_of(found.errors, [](const auto& d) {
+        return std::string{d.get_message().value_or("")}.contains("'comptime_int' to 'type'");
+    }));
+    CHECK(std::ranges::any_of(found.errors, [](const auto& d) {
+        return std::string{d.get_message().value_or("")}.contains("'i32' to 'bool'");
+    }));
+}
+
+TEST_CASE("An impl of a declaration whose initializer looks up members isn't a cycle") {
+    // `Option(i32).empty` scans `Option`'s impls while `P` is still resolving
+    CHECK(helpers::compile_and_run(R"(
+        const P = blk: {
+            const o: builtin.Option(i32) = .empty;
+            _ = o;
+            break :blk struct { x: i32 };
+        };
+        impl P { pub const get = fn(self): i32 { return self.x; }; }
+        pub const main = fn(): i32 { let p: P = .{ .x = 7 }; return p.get(); };
+    )") == 7);
+
+    // `@Struct`'s field descriptors default through `Option`, so a built type takes an impl
+    CHECK(helpers::compile_and_run(R"(
+        const Point = @Struct(.{
+            .fields = &.{
+                .{ .name = "x", .type = i32 },
+                .{ .name = "y", .type = i32 },
+                .{ .name = "z", .type = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
+            },
+            .is_extern = false,
+            .is_packed = false,
+        });
+        impl Point { pub const sum = fn(self): i32 { return self.x + self.y + self.z; }; }
+        pub const main = fn(): i32 { let p: Point = .{ .x = 2, .y = 9 }; return p.sum(); };
+    )") == 12);
+
+    // Skipped while resolving, the impl still applies to the type the declaration names, even
+    // one whose own members the initializer reads
+    CHECK(helpers::compile_and_run(R"(
+        const Q = struct {
+            x: i32,
+            pub const zero = fn(): i32 { return 0; };
+        };
+        const P = blk: {
+            _ = Q.zero();
+            break :blk Q;
+        };
+        impl P { pub const get = fn(self): i32 { return self.x; }; }
+        pub const main = fn(): i32 { let q = Q{ .x = 7 }; return q.get(); };
+    )") == 7);
 }
 
 } // namespace ghoti::tests

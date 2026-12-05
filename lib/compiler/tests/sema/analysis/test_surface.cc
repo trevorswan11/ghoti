@@ -302,7 +302,7 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
         };
         pub const sum = fn(x: i32): i32 {

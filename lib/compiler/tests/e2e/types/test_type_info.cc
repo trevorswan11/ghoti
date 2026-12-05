@@ -293,11 +293,27 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const P = packed struct { a: u4, b: u4 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(P)) {
-                .@"struct" => |s| @intCast(i32, s.backing_bits) + @intFromBool(s.is_packed) * 100,
+                .@"struct" => |s| @intCast(i32, s.backing_bits.unwrap()) + @intFromBool(s.is_packed) * 100,
                 _ => -1,
             };
         };
     )") == 108);
+    // Only a packed struct has a backing integer
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct { a: i32 };
+        pub const main = fn(): i32 {
+            return @intFromBool(@typeInfo(S).@"struct".backing_bits == .none);
+        };
+    )") == 1);
+    // `@Struct` takes a descriptor that leaves `backing_bits` out
+    CHECK(helpers::compile_and_run(R"(
+        const B = @Struct(.{
+            .fields = &.{ .{ .name = "x", .type = i32 } },
+            .is_extern = false,
+            .is_packed = false,
+        });
+        pub const main = fn(): i32 { let b: B = .{ .x = 5 }; return b.x; };
+    )") == 5);
 }
 
 TEST_CASE("`@typeInfo` on a union tags correctly and reads `tagged`") {

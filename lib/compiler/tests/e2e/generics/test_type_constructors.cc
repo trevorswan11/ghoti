@@ -618,7 +618,7 @@ TEST_CASE("A parameterized `impl` targeting a `@Struct`-built generic type const
                 },
                 .is_extern = false,
                 .is_packed = false,
-                .backing_bits = 0,
+                .backing_bits = .empty,
             });
         };
 
