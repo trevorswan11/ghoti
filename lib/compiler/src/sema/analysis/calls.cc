@@ -414,6 +414,20 @@ auto analyzer::call_through_field(ref                  object_ref,
     return call_value(TRY(read(field, src)), *fn, args, src);
 }
 
+auto analyzer::borrow_copy(const operand& value, sema::type& type, const source& src)
+    -> result<operand> {
+    // One only compile time has, as a type, is borrowed at compile time wherever the call is
+    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
+    const bool comptime_only{sema::holds_type_values(type)};
+    if (const auto known{comptime_value(value)}; known && (is_comptime() || comptime_only)) {
+        return operand{comp_.constants().intern(
+            ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
+    }
+    TRY(require_runtime(src));
+    const auto slot{spill(TRY(as_runtime(value, src)), type, false)};
+    return operand{gir::value{builder_.emit_address_of(slot.address, ref_type), ref_type}};
+}
+
 auto analyzer::borrow_argument(const sema::type& param,
                                ref               arg,
                                const use_site&   site,
@@ -429,15 +443,7 @@ auto analyzer::borrow_argument(const sema::type& param,
 
     // A copy of the value, which lives for the call
     const auto borrow_copy{[&](const operand& value) -> result<stdx::option<operand>> {
-        const bool comptime_only{sema::holds_type_values(underlying)};
-        if (const auto known{comptime_value(value)}; known && (is_comptime() || comptime_only)) {
-            return stdx::option<operand>{comp_.constants().intern(
-                ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
-        }
-        TRY(require_runtime(src));
-        const auto slot{spill(TRY(as_runtime(value, src)), underlying, false)};
-        return stdx::option<operand>{
-            gir::value{builder_.emit_address_of(slot.address, ref_type), ref_type}};
+        return stdx::option<operand>{TRY(this->borrow_copy(value, underlying, src))};
     }};
     // A reference assumes its referent is naturally aligned, which a `^align(1)` place isn't
     const auto under_aligned{[&](const place& at) -> result<bool> {
@@ -503,6 +509,13 @@ auto analyzer::argument_place(ref arg, const source& src) -> result<stdx::option
     }};
 
     switch (mod().tag_of(*inst)) {
+    // A read of what an aggregate's `*r` names, which lives where `r` points
+    case tag::load: {
+        const auto target{TRY(resolve(mod().data_of(*inst).un.operand, src))};
+        const auto slot{target.as_opt<slot_value>()};
+        if (!slot) { return stdx::option<place>{}; }
+        return usable(place{.address = slot->address, .pointee = slot->type, .is_mutable = false});
+    }
     case tag::elem_val: {
         const auto& d{mod().data_of(*inst)};
         const auto  object{TRY(resolve(d.bin.lhs, src))};

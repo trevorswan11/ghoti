@@ -1443,9 +1443,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An untyped value of the parameter's kind, as `5` for a `&i32` or `.{ .x = 1 }` for a `&P`, becomes a `T` that lives for the call
     - Direct, generic, method, closure and function-value calls all borrow; `&mut T` still takes only a written `&mut`, and a `let r: &T = x` still needs `&x`
     - An argument behind a `^align(1)` pointer or `[]align(1)` slice is borrowed as an aligned copy, since a reference assumes its referent's natural alignment
+    - A read-only `&auto` parameter takes a value too, binding `&T` for the value's type: `size(p)` for `size = fn(v: &auto)`
+- Comparing structs, unions, arrays and slices passes each side to `builtin`'s comparison by reference, and derived `eq`, `cmp` and `partial_cmp` compare each field where it lives, so comparing large values copies nothing
+    - `@field(x, name)` with a computed name reads an aggregate field where it lies, as a literal name already did, so `&@field(x, name)` refers to the field itself
 - `&T` and `&mut T` parameters and results are marked `nonnull` and aligned to their referent for LLVM, so a call that isn't inlined costs less. They aren't marked `dereferenceable`, which would let a load move above a call that frees the referent
 - A large by-value parameter uses the copy its caller made for the call as its own storage instead of copying it again, and is marked `noalias`, `nonnull`, aligned and `dereferenceable` for LLVM
 - Fixed: a function taking an aggregate over 256 bytes, or returning one, lost its other parameters' attributes, as a `u8`'s `zeroext`, when its signature was rewritten
+- Fixed: indexing a slice through a reference at compile time, as `xs[0]` for `xs: &[]i32`, gave the slice itself instead of its element
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

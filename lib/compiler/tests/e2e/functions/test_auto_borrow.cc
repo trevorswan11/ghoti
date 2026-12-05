@@ -162,4 +162,42 @@ TEST_CASE("an argument behind an under-aligned pointer is borrowed as an aligned
     )") == 1);
 }
 
+TEST_CASE("a value passed for a `&auto` parameter is borrowed as a `&T` of its type") {
+    check_both(R"(
+        const P = struct { x: i64, pad: [8]i64 };
+        const size = fn(v: &auto): i32 { return @intCast(i32, @sizeOf(@TypeOf(*v))); };
+        const head = fn(xs: &[]auto): i64 { return @as(i64, xs[0]); };
+        const t = fn(): i32 {
+            let p: P = .{ .x = 1, .pad = @splat(0) };
+            let n: u16 = 3;
+            let arr = [_]i32{ 7, 8 };
+            let s: []i32 = arr[0..];
+            return size(p) + size(n) + size(&p) + @intCast(i32, head(s));
+        };
+    )",
+               72 + 2 + 72 + 7);
+}
+
+TEST_CASE("comparing large structs, arrays and options passes each side by reference") {
+    check_both(R"(
+        const V = struct { a: i32, pad: [16]i64 };
+        impl builtin.PartialEquatable for V {}
+        impl builtin.Equatable for V {}
+        impl builtin.PartialComparable for V {}
+        impl builtin.Comparable for V {}
+        const v = fn(a: i32): V { return .{ .a = a, .pad = @splat(0) }; };
+        const t = fn(): i32 {
+            let a = v(1);
+            let b = v(2);
+            let r: &V = &a;
+            let xs = [_]V{ v(1), v(2) };
+            let o: builtin.Option(V) = .of(v(1));
+            let ok = a != b and a < b and r == a and xs[0] == a and xs[1] > xs[0] and
+                a == .{ .a = 1, .pad = @splat(0) } and o == .of(a) and a.max(b).a == 2;
+            return if (ok) 1 else 0;
+        };
+    )",
+               1);
+}
+
 } // namespace ghoti::tests

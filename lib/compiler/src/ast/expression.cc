@@ -2395,7 +2395,14 @@ auto label_expr::parse(syntax::parser& parser, expr_handle name)
     parser.advance();
 
     // A loop's `else` value ends the body without a semicolon
-    const auto raw_stmt{TRY(parser.parse_statement(syntax::semicolon_behavior::ALLOWED))};
+    using syntax::token_type_t;
+    const bool loop_body{parser.current_token_is(token_type_t::FOR) ||
+                         parser.current_token_is(token_type_t::WHILE) ||
+                         parser.current_token_is(token_type_t::LOOP) ||
+                         parser.current_token_is(token_type_t::DO) ||
+                         parser.current_token_is(token_type_t::UNROLL)};
+    const auto raw_stmt{TRY(parser.parse_statement(
+        loop_body ? syntax::semicolon_behavior::ALLOWED : syntax::semicolon_behavior::REQUIRE))};
     const auto body{TRY(deconstruct_body(parser, raw_stmt))};
 
     return parser.add_expr<label_expr>(

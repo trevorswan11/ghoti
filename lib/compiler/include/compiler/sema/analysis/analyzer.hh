@@ -727,6 +727,9 @@ class analyzer {
         -> result<stdx::option<operand>>;
     // Where a runtime read of an element or field, as `xs[i]` or `s.f` reads from
     [[nodiscard]] auto argument_place(ref arg, const source& src) -> result<stdx::option<place>>;
+    // A `&type` to a copy of `value` that lives for the call
+    [[nodiscard]] auto borrow_copy(const operand& value, sema::type& type, const source& src)
+        -> result<operand>;
     // The argument `arg`, borrowed when `param` is a `&T` that `borrow_argument` takes it for
     [[nodiscard]] auto
     argument_for(const sema::type& param, ref arg, const use_site& site, const source& src)
@@ -1402,8 +1405,12 @@ class analyzer {
     }
     // `a op b` for a struct, union, slice or array, through `builtin`'s comparison interfaces
     // (comparison.cc). None when another path compares them, or reports why it can't.
-    [[nodiscard]] auto
-    compare_through_interfaces(tag t, operand& lhs, operand& rhs, const source& src)
+    [[nodiscard]] auto compare_through_interfaces(tag               t,
+                                                  operand&          lhs,
+                                                  operand&          rhs,
+                                                  stdx::option<ref> lhs_ref,
+                                                  stdx::option<ref> rhs_ref,
+                                                  const source&     src)
         -> result<stdx::option<operand>>;
     // What a reference refers to, loaded, and any other operand as it is
     [[nodiscard]] auto read_through_reference(const operand& op, const source& src)

@@ -1,8 +1,9 @@
 #include <algorithm>
-#include <string>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -10,12 +11,16 @@
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
+#include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/messages.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -51,8 +56,12 @@ namespace {
 
 } // namespace
 
-auto analyzer::compare_through_interfaces(tag t, operand& lhs, operand& rhs, const source& src)
-    -> result<stdx::option<operand>> {
+auto analyzer::compare_through_interfaces(tag               t,
+                                          operand&          lhs,
+                                          operand&          rhs,
+                                          stdx::option<ref> lhs_ref,
+                                          stdx::option<ref> rhs_ref,
+                                          const source&     src) -> result<stdx::option<operand>> {
     // A bare `.tag` naming one of a union's fields keeps comparing its tag
     const auto names_field{[&](const operand& literal_side, const operand& other) {
         const auto literal{literal_side.as_opt<enum_literal>()};
@@ -70,15 +79,21 @@ auto analyzer::compare_through_interfaces(tag t, operand& lhs, operand& rhs, con
     }};
 
     // An untyped side, like `.of(3)` or `.{ ... }`, takes the type of the side it's compared with
+    bool lhs_converted{false};
+    bool rhs_converted{false};
     if (is_untyped(lhs) && !is_untyped(rhs)) {
         lhs = TRY(
             coerce_to(lhs, through_reference(type_of(rhs)), src, {.what = use_site::kind::STORE}));
+        lhs_converted = true;
     } else if (is_untyped(rhs) && !is_untyped(lhs)) {
         rhs = TRY(
             coerce_to(rhs, through_reference(type_of(lhs)), src, {.what = use_site::kind::STORE}));
+        rhs_converted = true;
     }
 
-    // A reference compares the value it refers to
+    // A reference compares the value it refers to, and is passed on as it is
+    const operand lhs_given{lhs};
+    const operand rhs_given{rhs};
     for (auto* side : {&lhs, &rhs}) {
         if (type_of(*side).get_kind() == sema::type_kind::REFERENCE) {
             *side = TRY(read_through_reference(*side, src));
@@ -122,8 +137,30 @@ auto analyzer::compare_through_interfaces(tag t, operand& lhs, operand& rhs, con
     std::vector<call_arg> args;
     args.emplace_back(call_arg{
         .value = operand{intern_int(comp_.constants(), big_int{compare_op_of(t)}, u8_type)}});
-    args.emplace_back(call_arg{.value = lhs});
-    args.emplace_back(call_arg{.value = rhs});
+    // Each side is passed as a `&T`, borrowed where it lives so an aggregate isn't copied
+    const auto borrowed{[&](const operand&    value,
+                            const operand&    given,
+                            stdx::option<ref> written,
+                            bool              converted) -> result<operand> {
+        auto& type{type_of(value)};
+        if (type_of(given).get_kind() == sema::type_kind::REFERENCE) { return given; }
+        if (written && !converted) {
+            const auto stored{TRY(resolve(*written, src))};
+            auto&      stored_type{type_of(stored)};
+            if (stored_type.get_kind() == sema::type_kind::REFERENCE &&
+                sema::is_same_unqualified(*sema::pointee_of(stored_type), type)) {
+                return stored;
+            }
+            auto& ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
+            if (auto in_place{TRY(borrow_argument(
+                    ref_type, *written, {.what = use_site::kind::ARGUMENT}, src))}) {
+                return *in_place;
+            }
+        }
+        return borrow_copy(value, type, src);
+    }};
+    args.emplace_back(call_arg{.value = TRY(borrowed(lhs, lhs_given, lhs_ref, lhs_converted))});
+    args.emplace_back(call_arg{.value = TRY(borrowed(rhs, rhs_given, rhs_ref, rhs_converted))});
     return stdx::option<operand>{TRY(call_generic(*generic->fn, std::move(args), src, src))};
 }
 

@@ -558,7 +558,17 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     }
 
     // An unchecked read, like `@field`'s, doesn't check a union's active field
-    if (!checked) { return operand{load(settle(field))}; }
+    if (!checked) {
+        // An aggregate is read where it lies so`&@field()` refers to it in place
+        const auto settled{settle(field)};
+        if (sema::is_structural(settled.pointee->get_kind()) && !settled.packed && !settled.lane &&
+            !settled.alignment) {
+            return slot_value{.address    = settled.address,
+                              .type       = settled.pointee,
+                              .is_mutable = settled.is_mutable};
+        }
+        return operand{load(settled)};
+    }
     return operand{TRY(read(field, src))};
 }
 
@@ -856,6 +866,17 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
 
     if (!object.is<module_ref>() && vector_read(type_of(object))) {
         return vector_lane(object, d.bin.rhs, src);
+    }
+
+    // A known reference to a slice indexes the slice it refers to, not the reference
+    if (const auto pointee{sema::pointee_of(type_of(object))};
+        pointee && type_of(object).get_kind() == sema::type_kind::REFERENCE &&
+        pointee->get_kind() == sema::type_kind::SLICE) {
+        if (const auto referent{comptime_referent(object)}) {
+            const auto slice{comptime_value(*referent)};
+            const auto at{comptime_value(TRY(resolve_value(d.bin.rhs, src)))};
+            if (slice && at) { return comptime_elem(*slice, *at, src); }
+        }
     }
 
     // A runtime body reads a string's bytes where the string is stored

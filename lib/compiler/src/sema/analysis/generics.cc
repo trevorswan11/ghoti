@@ -1181,7 +1181,20 @@ auto analyzer::matched_type(sema::type& declared, const operand& arg, const sour
     -> result<gsl::not_null<sema::type*>> {
     if (declared.get_kind() == sema::type_kind::AUTO) { return &inferred_type(arg); }
     if (!holds_auto(declared)) { return &declared; }
-    const auto matched{match_auto(comp_.ctx(), declared, type_of(arg))};
+
+    // A read-only `&auto` given a value takes a reference to the value's type
+    auto&      given{type_of(arg)};
+    const auto reference{declared.get_data().as_opt<sema::types::reference>()};
+    if (reference && declared.get_key().get_mut() == sema::types::mut::CONSTANT &&
+        given.get_kind() != sema::type_kind::REFERENCE &&
+        given.get_kind() != sema::type_kind::POINTER &&
+        !sema::is_comptime_numeric(given.get_kind())) {
+        if (const auto inner{match_auto(comp_.ctx(), reference->underlying, given)}) {
+            return &comp_.ctx().get_reference(sema::types::mut::CONSTANT, *inner);
+        }
+    }
+
+    const auto matched{match_auto(comp_.ctx(), declared, given)};
     if (!matched) {
         return comp_.report(u_,
                             src,
