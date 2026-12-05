@@ -35,22 +35,22 @@ pub const find_scalar_pos = fn(
 };
 
 test find_scalar "and its last and positioned forms" {
-    @expect(find_scalar(u8, "abcabc", 'b').eq(1));
+    @expect(find_scalar(u8, "abcabc", 'b') == .of(1));
     @expect(find_scalar(u8, "abcabc", 'z') == .none);
     @expect(find_scalar(u8, "", 'a') == .none);
 
-    @expect(find_scalar_last(u8, "abcabc", 'b').eq(4));
+    @expect(find_scalar_last(u8, "abcabc", 'b') == .of(4));
     @expect(find_scalar_last(u8, "abcabc", 'z') == .none);
     @expect(find_scalar_last(u8, "", 'a') == .none);
 
-    @expect(find_scalar_pos(u8, "abcabc", 2, 'b').eq(4));
-    @expect(find_scalar_pos(u8, "abcabc", 1, 'b').eq(1));
+    @expect(find_scalar_pos(u8, "abcabc", 2, 'b') == .of(4));
+    @expect(find_scalar_pos(u8, "abcabc", 1, 'b') == .of(1));
     @expect(find_scalar_pos(u8, "abcabc", 6, 'a') == .none);
     @expect(find_scalar_pos(u8, "abcabc", 100, 'a') == .none);
 
     const values = [_]i32{ 3, -1, 7, -1 };
-    @expect(find_scalar(i32, &values, -1).eq(1));
-    @expect(find_scalar_last(i32, &values, -1).eq(3));
+    @expect(find_scalar(i32, &values, -1) == .of(1));
+    @expect(find_scalar_last(i32, &values, -1) == .of(3));
 }
 
 /// The index of the first item of `slice` that is one of `values`.
@@ -87,14 +87,14 @@ pub const find_any_pos = fn(
 };
 
 test find_any "and its last and positioned forms" {
-    @expect(find_any(u8, "hello, world", ", ").eq(5));
+    @expect(find_any(u8, "hello, world", ", ") == .of(5));
     @expect(find_any(u8, "hello", "xyz") == .none);
     @expect(find_any(u8, "hello", "") == .none);
 
-    @expect(find_last_any(u8, "a,b c", ", ").eq(3));
+    @expect(find_last_any(u8, "a,b c", ", ") == .of(3));
     @expect(find_last_any(u8, "abc", "xyz") == .none);
 
-    @expect(find_any_pos(u8, "a,b,c", 2, ",").eq(3));
+    @expect(find_any_pos(u8, "a,b,c", 2, ",") == .of(3));
     @expect(find_any_pos(u8, "a,b,c", 5, ",") == .none);
 }
 
@@ -134,16 +134,16 @@ pub const find_none_pos = fn(
 };
 
 test find_none "and its last and positioned forms" {
-    @expect(find_none(u8, "abc123", "123").eq(0));
-    @expect(find_last_none(u8, "abc123", "123").eq(2));
-    @expect(find_none(u8, "123abc", "123").eq(3));
-    @expect(find_last_none(u8, "123abc", "123").eq(5));
+    @expect(find_none(u8, "abc123", "123") == .of(0));
+    @expect(find_last_none(u8, "abc123", "123") == .of(2));
+    @expect(find_none(u8, "123abc", "123") == .of(3));
+    @expect(find_last_none(u8, "123abc", "123") == .of(5));
     @expect(find_none(u8, "123123", "123") == .none);
     @expect(find_none(u8, "333333", "123") == .none);
     @expect(find_last_none(u8, "", "123") == .none);
 
     @expect(find_none_pos(u8, "abc123", 3, "321") == .none);
-    @expect(find_none_pos(u8, "  a  b", 3, " ").eq(5));
+    @expect(find_none_pos(u8, "  a  b", 3, " ") == .of(5));
 }
 
 /// The index of the first `needle` in `haystack`. An empty `needle` is found at 0.
@@ -182,24 +182,24 @@ pub const find_pos = fn(
 };
 
 test find "and its last and positioned forms" {
-    @expect(find(u8, "one two three four five six", "four").eq(14));
+    @expect(find(u8, "one two three four five six", "four") == .of(14));
     @expect(find(u8, "one two three four", "gour") == .none);
-    @expect(find(u8, "foo", "foo").eq(0));
+    @expect(find(u8, "foo", "foo") == .of(0));
     @expect(find(u8, "foo", "fool") == .none);
-    @expect(find(u8, "foo", "").eq(0));
-    @expect(find(u8, "abcabc", "c").eq(2));
+    @expect(find(u8, "foo", "") == .of(0));
+    @expect(find(u8, "abcabc", "c") == .of(2));
 
-    @expect(find_last(u8, "one two three four five six", "six").eq(24));
-    @expect(find_last(u8, "abcabc", "abc").eq(3));
-    @expect(find_last(u8, "abc", "abc").eq(0));
+    @expect(find_last(u8, "one two three four five six", "six") == .of(24));
+    @expect(find_last(u8, "abcabc", "abc") == .of(3));
+    @expect(find_last(u8, "abc", "abc") == .of(0));
     @expect(find_last(u8, "abc", "abcd") == .none);
     @expect(find_last(u8, "abc", "x") == .none);
-    @expect(find_last(u8, "abc", "").eq(3));
+    @expect(find_last(u8, "abc", "") == .of(3));
 
-    @expect(find_pos(u8, "abcabc", 1, "abc").eq(3));
+    @expect(find_pos(u8, "abcabc", 1, "abc") == .of(3));
     @expect(find_pos(u8, "abcabc", 4, "abc") == .none);
-    @expect(find_pos(u8, "abracadabra", 5, "").eq(5));
-    @expect(find_pos(u8, "abcabc", 2, "c").eq(2));
+    @expect(find_pos(u8, "abracadabra", 5, "") == .of(5));
+    @expect(find_pos(u8, "abcabc", 2, "c") == .of(2));
 }
 
 /// How many times `needle` appears in `haystack`, not counting overlaps. Asserts that
@@ -309,7 +309,7 @@ test contains_at_least_scalar {
 
 test find "at compile time" {
     const at = find(u8, "roygbv", "gb");
-    @expect(at.eq(3));
+    @expect(at == .of(3));
     const n = count(u8, "a,b,,c", ",");
     @expect(n == 3);
 }
