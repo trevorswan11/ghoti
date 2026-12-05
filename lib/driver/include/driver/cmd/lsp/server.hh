@@ -26,8 +26,15 @@
 
 namespace ghoti::lsp {
 
-// What the server loop waits on: a message from the client, or an analysis the worker finished
-using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>>;
+// A request the request pool answered, for the loop to send unless it was cancelled meanwhile
+struct finished_request {
+    json                 message;
+    request_result<json> result;
+};
+
+// What the server loop waits on: a message from the client, an analysis the worker finished, or a
+// request the request pool answered
+using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>, finished_request>;
 
 // A request's result, error, or none for a notification or a request answered later
 using reply = stdx::option<request_result<json>>;
@@ -90,20 +97,28 @@ class lsp_server final : public command {
     auto handle_cancel_request(lsp::json_view message) -> void;
     auto handle_code_action(lsp::json_view message, state& server)
         -> lsp::request_result<lsp::json>;
-    auto handle_formatting(lsp::json_view message, lsp::document_store& store)
-        -> lsp::request_result<lsp::json>;
+    auto handle_formatting(lsp::json_view message, state& server) -> lsp::reply;
+
+    // Answers `message` with `work`'s result once the request pool has run it
+    auto answer_later(lsp::json_view                                  message,
+                      state&                                          server,
+                      std::function<lsp::request_result<lsp::json>()> work) -> lsp::reply;
+    // Sends what the request pool answered, unless the request was cancelled meanwhile
+    auto handle_finished_request(lsp::finished_request finished) -> void;
 
     // Answers a query from `snap`, which covers the text the query was asked about
-    auto answer_query(lsp::json_view message, lsp::analysis_snapshot& snap)
-        -> lsp::request_result<lsp::json>;
+    auto answer_query(lsp::json_view                          message,
+                      const stdx::rc<lsp::analysis_snapshot>& snap,
+                      state&                                  server) -> lsp::reply;
     auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_workspace_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
-        -> lsp::request_result<lsp::json>;
+    auto handle_workspace_symbol(lsp::json_view                          message,
+                                 const stdx::rc<lsp::analysis_snapshot>& snap,
+                                 state&                                  server) -> lsp::reply;
     auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -152,6 +167,8 @@ class lsp_server final : public command {
     // The revision the worker is analyzing, unless it was told to stop
     stdx::option<u64>                  analyzing_revision_;
     std::vector<parked_query>          parked_queries_;
+    // The ids of the requests the request pool is answering
+    std::vector<lsp::json>             running_;
     std::vector<std::string>           workspace_excludes_;
     usize                              workspace_file_cap_;
     std::vector<std::filesystem::path> workspace_roots_;

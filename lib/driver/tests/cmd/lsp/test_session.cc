@@ -285,3 +285,61 @@ TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {
 }
 
 } // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+namespace {
+
+// Thousands of functions written with no indentation, which formatting has to indent
+[[nodiscard]] auto unindented_functions(usize count) -> std::string {
+    std::string text;
+    for (usize i{0}; i < count; ++i) {
+        text += fmt::format("pub const step{} = fn(): i32 {{\nlet x = {};\nreturn x;\n}};\n", i, i);
+    }
+    return text;
+}
+
+constexpr usize LARGE_FILE_FUNCTIONS{4'000};
+
+} // namespace
+
+TEST_CASE("ghoti lsp answers a hover while a large file is still formatting") {
+    lsp_session session;
+    const auto  large{lsp_session::document_uri("session_large.gh")};
+    session.open(large, unindented_functions(LARGE_FILE_FUNCTIONS));
+    session.open(URI, "pub const ${x}x = 5;\n");
+
+    const auto formatting{
+        session.send_request("textDocument/formatting",
+                             {{"textDocument", {{"uri", large}}},
+                              {"options", {{"tabSize", 4}, {"insertSpaces", true}}}})};
+    const auto hover = session.request("textDocument/hover", session.at(URI, "x"));
+    CHECK(hover["result"]["contents"]["value"].is_string());
+    CHECK_FALSE(session.has_response(formatting));
+
+    const auto formatted = session.await_response(formatting);
+    REQUIRE(formatted["result"].size() == 1);
+    CHECK(read<std::string>(formatted["result"][0]["newText"]).contains("\n    return x;\n"));
+}
+
+TEST_CASE("ghoti lsp answers formatting cancelled while it runs once, as cancelled") {
+    lsp_session session;
+    const auto  large{lsp_session::document_uri("session_large.gh")};
+    session.open(large, unindented_functions(LARGE_FILE_FUNCTIONS));
+
+    const auto formatting{
+        session.send_request("textDocument/formatting",
+                             {{"textDocument", {{"uri", large}}},
+                              {"options", {{"tabSize", 4}, {"insertSpaces", true}}}})};
+    session.notify("$/cancelRequest", {{"id", formatting}});
+    const auto cancelled = session.await_response(formatting);
+    CHECK(cancelled["error"]["code"] == lsp::error_code::REQUEST_CANCELLED);
+
+    // The result it finished with later isn't sent: a second response would fail the test here
+    const auto symbols =
+        session.request("textDocument/documentSymbol", {{"textDocument", {{"uri", large}}}});
+    CHECK(symbols["result"].size() == LARGE_FILE_FUNCTIONS);
+    CHECK(session.shut_down() == 0);
+}
+
+} // namespace ghoti::tests

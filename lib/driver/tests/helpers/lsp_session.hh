@@ -65,6 +65,13 @@ class lsp_session {
     // A request with no `params`, before `initialize` or after `shutdown` for instance
     [[nodiscard]] auto request(std::string_view method) -> lsp::json;
     auto               notify(std::string_view method, lsp::json params) -> void;
+    // Sends a request without waiting for its answer, returning its id
+    [[nodiscard]] auto send_request(std::string_view method, lsp::json params) -> i64;
+    // The response to `id`, reading on until it comes. Responses to other requests are kept, and a
+    // second response to one request fails the test
+    [[nodiscard]] auto await_response(i64 id) -> lsp::json;
+    // Whether the response to `id` has been read
+    [[nodiscard]] auto has_response(i64 id) const -> bool;
 
     // The diagnostics last published for `uri`
     [[nodiscard]] auto diagnostics(std::string_view uri) const -> lsp::json;
@@ -78,9 +85,7 @@ class lsp_session {
 
   private:
     auto send(const lsp::json& message) -> void;
-    // Reads messages until the response to `id`, keeping the notifications before it
-    [[nodiscard]] auto await_response(i64 id) -> lsp::json;
-    auto               keep(const lsp::json& notification) -> void;
+    auto keep(const lsp::json& notification) -> void;
     // Marks the diagnostics published for `uri` so far as old, for `await_diagnostics`
     auto expect_diagnostics(std::string_view uri) -> void;
     // `marked_text` with its markers removed, recording each one's position
@@ -92,6 +97,9 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, i64>       versions_;
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
+    // Responses read while awaiting another, and the ids of every response read
+    ankerl::unordered_dense::map<i64, lsp::json>         responses_;
+    ankerl::unordered_dense::set<i64>                    answered_;
     ankerl::unordered_dense::map<std::string, i64>       published_versions_;
     // How many times each document's diagnostics were published
     ankerl::unordered_dense::map<std::string, usize> published_;

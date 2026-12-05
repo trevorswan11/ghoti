@@ -40,20 +40,34 @@ auto analysis_worker::cancel() -> void {
     cancel_.store(true, std::memory_order_relaxed);
 }
 
+auto analysis_worker::retire(stdx::rc<analysis_snapshot> snapshot) -> void {
+    {
+        const std::scoped_lock lock{mutex_};
+        retired_.emplace_back(std::move(snapshot));
+    }
+    wake_.notify_one();
+}
+
 auto analysis_worker::run(const std::stop_token& stop) -> void {
     while (true) {
-        analysis_inputs inputs;
+        stdx::option<analysis_inputs>            inputs;
+        std::vector<stdx::rc<analysis_snapshot>> retired;
         {
             std::unique_lock lock{mutex_};
-            if (!wake_.wait(lock, stop, [this] { return next_.has_value(); })) { return; }
-            inputs = std::move(*next_);
-            next_  = stdx::none;
+            if (!wake_.wait(lock, stop, [this] { return next_ || !retired_.empty(); })) { return; }
+            retired = std::exchange(retired_, {});
+            inputs  = std::exchange(next_, stdx::none);
             // Cleared under the lock, so a `schedule` or `cancel` from here on stops this analysis
-            cancel_.store(false, std::memory_order_relaxed);
+            if (inputs) { cancel_.store(false, std::memory_order_relaxed); }
         }
+        if (!retired.empty()) {
+            PROFILE_SCOPE("lsp: drop retired snapshots");
+            retired.clear();
+        }
+        if (!inputs) { continue; }
 
         if (auto snapshot{analysis_snapshot::build(
-                std::move(inputs), parse_cache_, error_stream_, &cancel_)}) {
+                std::move(*inputs), parse_cache_, error_stream_, &cancel_)}) {
             on_finished_(std::move(*snapshot));
         }
     }

@@ -7,6 +7,7 @@
 #include <ostream>
 #include <stop_token>
 #include <thread>
+#include <vector>
 
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -36,6 +37,10 @@ class analysis_worker {
     // Abandons whatever analysis is underway or waiting, since newer inputs are coming
     auto cancel() -> void;
 
+    // Lets go of an analysis no longer installed on this thread, since freeing a whole module graph
+    // takes long enough to hold up whoever does it
+    auto retire(stdx::rc<analysis_snapshot> snapshot) -> void;
+
   private:
     auto run(const std::stop_token& stop) -> void;
 
@@ -46,7 +51,8 @@ class analysis_worker {
 
     std::mutex                    mutex_;
     std::condition_variable_any   wake_;
-    stdx::option<analysis_inputs> next_;
+    stdx::option<analysis_inputs>            next_;
+    std::vector<stdx::rc<analysis_snapshot>> retired_;
     std::atomic<bool>             cancel_{false};
     std::jthread thread_; // Last, so the thread stops before anything it uses is destroyed
 };

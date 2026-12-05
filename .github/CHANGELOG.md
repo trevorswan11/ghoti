@@ -1160,6 +1160,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each path is made canonical once per server, rather than on every lookup, which touched the file system once per component
 - The language server publishes a file's diagnostics only when they changed, rather than every reached file's after each edit, and names the document version they're for (#826)
     - An edited document is always published again for its new version, even when its diagnostics didn't change, so the client never keeps diagnostics for older text
+- The language server formats and searches workspace symbols on a thread of their own, so formatting a large file no longer holds up hovers, completions or edits, and cancelling it while it runs answers at once (#826)
+    - The analysis an edit replaces is freed on the analysis thread instead of the one answering requests
+    - Open documents' texts are shared with each analysis rather than copied into it
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language

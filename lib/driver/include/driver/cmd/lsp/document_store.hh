@@ -59,11 +59,16 @@ class document_store {
     // A copy of everything an analysis of the current revision reads
     [[nodiscard]] auto inputs() const -> analysis_inputs;
 
-    // Adopts `snapshot` unless a newer one is already installed, queueing its diagnostics
-    auto install(stdx::box<analysis_snapshot> snapshot) -> void;
+    // Adopts `snapshot` unless a newer one is already installed, queueing its diagnostics. Returns
+    // the analysis it replaced or turned down, for the caller to let go of where it chooses
+    auto install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot>;
 
     // The newest installed analysis, which may predate the current revision
     [[nodiscard]] auto snapshot() noexcept -> stdx::option<analysis_snapshot&>;
+    // The same, shared, for work that outlives the next install
+    [[nodiscard]] auto shared_snapshot() const noexcept -> stdx::rc<analysis_snapshot> {
+        return snapshot_;
+    }
 
     // Whether the installed analysis covers the current revision
     [[nodiscard]] auto is_current() const noexcept -> bool;
@@ -106,7 +111,7 @@ class document_store {
     u64                                revision_{0};
     // Parses shared by the analyses built on this thread
     mod::parse_cache                           parse_cache_;
-    stdx::option<stdx::box<analysis_snapshot>> snapshot_;
+    stdx::rc<analysis_snapshot>                snapshot_;
     touched_modules                            pending_diagnostics_;
 };
 

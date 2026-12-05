@@ -23,6 +23,14 @@
 
 namespace ghoti::lsp {
 
+namespace {
+
+[[nodiscard]] auto shared(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {
+    return stdx::rc<analysis_snapshot>{snapshot.release()};
+}
+
+} // namespace
+
 auto document_store::register_known_root(const std::filesystem::path& path) -> bool {
     auto normalized{loader_.normalize(path)};
     if (!normalized) { return false; }
@@ -66,30 +74,31 @@ auto document_store::inputs() const -> analysis_inputs {
     return {.revision = revision_, .files = loader_, .roots = known_roots_};
 }
 
-auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> void {
+auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {
     PROFILE_FUNCTION();
-    if (snapshot_ && (*snapshot_)->revision() >= snapshot->revision()) { return; }
+    if (snapshot_ && snapshot_->revision() >= snapshot->revision()) {
+        return shared(std::move(snapshot));
+    }
 
     // Anything the previous analysis reached but this one doesn't has its diagnostics cleared
     pending_diagnostics_ = snapshot->diagnostics();
     if (snapshot_) {
-        for (const auto& [mod_path, entries] : (*snapshot_)->workspace_index()) {
+        for (const auto& [mod_path, entries] : snapshot_->workspace_index()) {
             if (!snapshot->workspace_index().contains(mod_path)) {
                 pending_diagnostics_.emplace_back(mod_path, json::array());
             }
         }
     }
-    PROFILE_SCOPE("lsp: drop the previous snapshot");
-    snapshot_ = std::move(snapshot);
+    return std::exchange(snapshot_, shared(std::move(snapshot)));
 }
 
 auto document_store::snapshot() noexcept -> stdx::option<analysis_snapshot&> {
     if (!snapshot_) { return stdx::none; }
-    return **snapshot_;
+    return *snapshot_;
 }
 
 auto document_store::is_current() const noexcept -> bool {
-    return snapshot_ ? (*snapshot_)->revision() == revision_ : revision_ == 0;
+    return snapshot_ ? snapshot_->revision() == revision_ : revision_ == 0;
 }
 
 auto document_store::take_pending_diagnostics() -> touched_modules {
@@ -104,7 +113,7 @@ auto document_store::rebuild_if_dirty() -> void {
 auto document_store::current() -> analysis_snapshot& {
     rebuild_if_dirty();
     if (!snapshot_) { install(*analysis_snapshot::build(inputs(), parse_cache_, error_stream_)); }
-    return **snapshot_;
+    return *snapshot_;
 }
 
 auto document_store::update(const std::filesystem::path& path, std::string text)

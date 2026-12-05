@@ -42,7 +42,9 @@ class overlay_loader final : public source_loader {
     };
 
   private:
-    ankerl::unordered_dense::map<std::filesystem::path, std::string> overlays_;
+    // Shared, so a copy of the loader for another thread doesn't copy every open document's text
+    ankerl::unordered_dense::map<std::filesystem::path, std::shared_ptr<const std::string>>
+                              overlays_;
     stdx::rc<canonical_paths> canonical_{stdx::make_rc<canonical_paths>()};
 };
 
