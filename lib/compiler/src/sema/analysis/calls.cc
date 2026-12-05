@@ -22,6 +22,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -423,13 +424,49 @@ auto analyzer::borrow_argument(const sema::type& param,
         return stdx::option<operand>{};
     }
     auto&      underlying{reference->underlying};
+    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, underlying)};
     const auto given{TRY(resolve(arg, src))};
+
+    // A copy of the value, which lives for the call
+    const auto borrow_copy{[&](const operand& value) -> result<stdx::option<operand>> {
+        const bool comptime_only{sema::holds_type_values(underlying)};
+        if (const auto known{comptime_value(value)}; known && (is_comptime() || comptime_only)) {
+            return stdx::option<operand>{comp_.constants().intern(
+                ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
+        }
+        TRY(require_runtime(src));
+        const auto slot{spill(TRY(as_runtime(value, src)), underlying, false)};
+        return stdx::option<operand>{
+            gir::value{builder_.emit_address_of(slot.address, ref_type), ref_type}};
+    }};
+    // A reference assumes its referent is naturally aligned, which a `^align(1)` place isn't
+    const auto under_aligned{[&](const place& at) -> result<bool> {
+        if (!at.alignment) { return false; }
+        const auto natural{TRY(effective_alignment(underlying, stdx::none, src))};
+        return sema::to_bytes(*at.alignment) < sema::to_bytes(natural);
+    }};
+
     if (sema::is_same_unqualified(type_of(given), underlying)) {
+        if (sema::holds_type_values(underlying)) {
+            return borrow_copy(TRY(resolve_value(arg, src)));
+        }
+
         // An element or field read by value is borrowed where it lives, not from the read's copy
         if (const auto at{TRY(argument_place(arg, src))}) {
-            auto& ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, underlying)};
+            if (TRY(under_aligned(*at))) { return borrow_copy(TRY(resolve_value(arg, src))); }
             return stdx::option<operand>{
                 gir::value{builder_.emit_address_of(at->address, ref_type), ref_type}};
+        }
+
+        // A read through a pointer is borrowed where the pointer points, if that's aligned
+        const auto inst{as_inst(arg)};
+        if (inst && gir_fn_ && !is_comptime() &&
+            (mod().tag_of(*inst) == tag::load || mod().tag_of(*inst) == tag::deref) &&
+            (given.is<gir::value>() || given.is<place>())) {
+            const auto stored{TRY(address_of(arg, src))};
+            if (TRY(under_aligned(stored))) {
+                return borrow_copy(TRY(resolve_value(arg, src)));
+            }
         }
         return stdx::option<operand>{TRY(reference_to(arg, 0, false, src))};
     }
@@ -446,16 +483,7 @@ auto analyzer::borrow_argument(const sema::type& param,
         (sema::is_comptime_numeric(type_of(given).get_kind()) && sema::is_numeric(kind))};
     if (!untyped) { return stdx::option<operand>{}; }
     const auto written{TRY(resolve_value(arg, src))};
-    const auto value{TRY(coerce_to(written, underlying, src, site))};
-    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, underlying)};
-    if (const auto known{comptime_value(value)}; known && is_comptime()) {
-        return stdx::option<operand>{comp_.constants().intern(
-            ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
-    }
-    TRY(require_runtime(src));
-    const auto slot{spill(TRY(as_runtime(value, src)), underlying, false)};
-    return stdx::option<operand>{
-        gir::value{builder_.emit_address_of(slot.address, ref_type), ref_type}};
+    return borrow_copy(TRY(coerce_to(written, underlying, src, site)));
 }
 
 auto analyzer::argument_place(ref arg, const source& src) -> result<stdx::option<place>> {

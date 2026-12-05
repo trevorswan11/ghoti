@@ -1,0 +1,76 @@
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/string.hh>
+
+#include "compiler/codegen/opt_level.hh"
+#include "compiler/codegen/target.hh"
+#include "helpers/codegen.hh"
+#include "helpers/common.hh"
+#include "helpers/sema.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// The textual IR of `source` built as a library for `triple`, unoptimized
+[[nodiscard]] auto ir_for(std::string_view source, std::string_view triple) -> std::string {
+    auto                             ctx{helpers::program(source, {}, triple)};
+    const codegen::target_options    target_opts{.triple_str = std::string{triple},
+                                                 .level      = codegen::opt_level::O0};
+    const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O0};
+    return UNWRAP(helpers::emit_library_text(*ctx, target_opts, opt_opts, false));
+}
+
+// The `define` line of `name`
+[[nodiscard]] auto define_of(std::string_view ir, std::string_view name) -> std::string {
+    const auto at{ir.find(fmt::format(" @{}(", name))};
+    REQUIRE(at != std::string_view::npos);
+    const auto start{ir.rfind('\n', at) + 1};
+    return std::string{stdx::string::substr(ir, start, ir.find('\n', at) - start)};
+}
+
+} // namespace
+
+TEST_CASE("a reference parameter or result is nonnull and aligned to its referent") {
+    const auto ir{ir_for(R"(
+        pub const by_ref = fn(a: &i32, b: &mut i64): bool { *b += 1; return *a < 0; };
+        pub const pick = fn(a: &i64, b: &i64): &i64 { return if (*a < *b) a else b; };
+        pub const by_ptr = fn(p: ^i32): i32 { return *p; };
+    )",
+                         "aarch64-apple-macos")};
+
+    const auto by_ref{define_of(ir, "by_ref")};
+    CHECK(by_ref.contains("ptr nonnull align 4 %a"));
+    CHECK(by_ref.contains("ptr nonnull align 8 %b"));
+    // A referent may be freed during the call, which no borrow checker rules out
+    CHECK_FALSE(by_ref.contains("dereferenceable"));
+
+    CHECK(define_of(ir, "pick").contains("nonnull align 8 ptr @pick("));
+
+    // A pointer may be null
+    CHECK_FALSE(define_of(ir, "by_ptr").contains("nonnull"));
+}
+
+TEST_CASE("a large by-value aggregate arrives as its caller's private copy") {
+    constexpr std::string_view source{R"(
+        const S24 = extern struct { a: i64, b: i64, c: i64 };
+        const H = struct { xs: [40]i64, tag: i64 };
+        pub const take = fn(h: H, small: u8): i64 { return h.tag + @as(i64, small); };
+        pub const take_c = fn(s: S24) callconv(.c): i64 { return s.a; };
+    )"};
+
+    // Past the size Ghoti passes directly, on any target
+    const auto apple{ir_for(source, "aarch64-apple-macos")};
+    const auto take{define_of(apple, "take")};
+    CHECK(take.contains("ptr noalias nonnull align 8 dereferenceable(328) %h"));
+    CHECK(take.contains("i8 zeroext %small"));
+
+    // Through a C ABI that passes it by pointer
+    const auto windows{ir_for(source, "x86_64-pc-windows-msvc")};
+    CHECK(define_of(windows, "take_c").contains("ptr noalias nonnull align 8 dereferenceable(24)"));
+}
+
+} // namespace ghoti::tests

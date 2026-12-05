@@ -168,10 +168,10 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Returns the contained `some` value or a provided default.
-        pub const unwrap_or = fn(&self, default: T): T {
+        pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
                 .some => |s| s,
-                .none => default,
+                .none => *default,
             };
         };
 
@@ -465,10 +465,10 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// The success value, or `default` on an error
-        pub const unwrap_or = fn(&self, default: T): T {
+        pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
                 .ok => |v| v,
-                .err => default,
+                .err => *default,
             };
         };
 
@@ -774,19 +774,19 @@ pub const Comparable = interface : PartialComparable + Equatable {
     };
 
     /// The larger of the two, `self` when they're equal
-    pub const max = fn(&self, other: @This()): @This() {
-        return if (self.cmp(other) == .lt) other else *self;
+    pub const max = fn(&self, other: &@This()): @This() {
+        return if (self.cmp(other) == .lt) *other else *self;
     };
 
     /// The smaller of the two, `self` when they're equal
-    pub const min = fn(&self, other: @This()): @This() {
-        return if (self.cmp(other) == .gt) other else *self;
+    pub const min = fn(&self, other: &@This()): @This() {
+        return if (self.cmp(other) == .gt) *other else *self;
     };
 
     /// `self` brought into `low..=high`
-    pub const clamp = fn(&self, low: @This(), high: @This()): @This() {
-        if (self.cmp(low) == .lt) return low;
-        if (self.cmp(high) == .gt) return high;
+    pub const clamp = fn(&self, low: &@This(), high: &@This()): @This() {
+        if (self.cmp(low) == .lt) return *low;
+        if (self.cmp(high) == .gt) return *high;
         return *self;
     };
 };

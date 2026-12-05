@@ -49,6 +49,27 @@ class aggregate_lowering {
     };
 
   private:
+    // `attrs` moved to the rewritten signature: a direct parameter keeps its own
+    [[nodiscard]] auto rewritten_attributes(llvm::AttributeList attrs, const abi_shape& shape) const
+        -> llvm::AttributeList {
+        const u32                       first_param{shape.sret_type ? 1U : 0U};
+        std::vector<llvm::AttributeSet> params(shape.indirect_params.size() + first_param);
+        for (u32 idx{0}; idx < shape.indirect_params.size(); ++idx) {
+            if (auto* aggregate{shape.indirect_params[idx]}) {
+                llvm::AttrBuilder copy{context_};
+                copy.addAttribute(llvm::Attribute::NoAlias);
+                copy.addAttribute(llvm::Attribute::NonNull);
+                copy.addAlignmentAttr(layout_.getABITypeAlign(aggregate));
+                copy.addDereferenceableAttr(layout_.getTypeAllocSize(aggregate).getFixedValue());
+                params[idx + first_param] = llvm::AttributeSet::get(context_, copy);
+                continue;
+            }
+            params[idx + first_param] = attrs.getParamAttrs(idx);
+        }
+        const auto ret{shape.sret_type ? llvm::AttributeSet{} : attrs.getRetAttrs()};
+        return llvm::AttributeList::get(context_, attrs.getFnAttrs(), ret, params);
+    }
+
     [[nodiscard]] auto is_large(llvm::Type* ty) const -> bool {
         return ty->isAggregateType() && ty->isSized() &&
                layout_.getTypeAllocSize(ty).getFixedValue() > max_direct_aggregate_bytes;
@@ -91,9 +112,7 @@ class aggregate_lowering {
                 shape.lowered, old_fn->getLinkage(), old_fn->getAddressSpace(), "", &module_)};
             new_fn->copyAttributesFrom(old_fn);
             new_fn->setComdat(old_fn->getComdat());
-            // Parameter attributes no longer line up with the rewritten parameter list
-            new_fn->setAttributes(llvm::AttributeList::get(
-                context_, old_fn->getAttributes().getFnAttrs(), llvm::AttributeSet{}, {}));
+            new_fn->setAttributes(rewritten_attributes(old_fn->getAttributes(), shape));
             new_fn->takeName(old_fn);
 
             const u32 first_param{shape.sret_type ? 1U : 0U};
@@ -167,8 +186,7 @@ class aggregate_lowering {
             llvm::IRBuilder<> builder{call};
             auto* lowered{builder.CreateCall(shape.lowered, call->getCalledOperand(), args)};
             lowered->setCallingConv(call->getCallingConv());
-            lowered->setAttributes(llvm::AttributeList::get(
-                context_, call->getAttributes().getFnAttrs(), llvm::AttributeSet{}, {}));
+            lowered->setAttributes(rewritten_attributes(call->getAttributes(), shape));
             if (shape.sret_type) {
                 lowered->addParamAttr(
                     0, llvm::Attribute::getWithStructRetType(context_, shape.sret_type));

@@ -1115,6 +1115,15 @@ class abi_rewriter {
 
     [[nodiscard]] auto memory_param_attrs(const value_plan& plan) -> llvm::AttributeSet {
         llvm::AttrBuilder attrs{context_};
+        // An indirect argument points at a copy its caller made for the call alone
+        if (plan.kind == pass_kind::INDIRECT) {
+            attrs.addAttribute(llvm::Attribute::NoAlias);
+            attrs.addAttribute(llvm::Attribute::NonNull);
+
+            // At least ABI-aligned, so nothing else reaches it while the call runs
+            attrs.addAlignmentAttr(layout_.getABITypeAlign(plan.original));
+            attrs.addDereferenceableAttr(layout_.getTypeAllocSize(plan.original).getFixedValue());
+        }
         if (plan.kind == pass_kind::BYVAL) {
             attrs.addByValAttr(plan.original);
             attrs.addAlignmentAttr(plan.byval_align ? *plan.byval_align

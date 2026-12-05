@@ -120,4 +120,46 @@ TEST_CASE("a value of another type isn't borrowed for a `&T`") {
                  sema::error::TYPE_MISMATCH);
 }
 
+TEST_CASE("a large by-value parameter is the callee's own copy, even when it borrows it") {
+    CHECK(helpers::compile_and_run(R"(
+        const H = struct { xs: [40]i64, tag: i64 };
+        const make = fn(t: i64): H {
+            let mut h: H = undefined;
+            for (0uz..40) |i| { h.xs[i] = @intCast(i64, i); }
+            h.tag = t;
+            return h;
+        };
+        const peek = fn(h: &H): i64 { return h.xs[39] + h.tag; };
+        @[inline(.never)] const scribble = fn(h: H, small: u8): i64 {
+            h.tag = 1000;
+            h.xs[0] = 7;
+            return peek(h) + @as(i64, small) + h.xs[0];
+        };
+        @[inline(.never)] const twice = fn(h: H): i64 {
+            let mut local = h;
+            local.tag = 5;
+            return peek(h) + peek(h) + local.tag + h.tag;
+        };
+        pub const main = fn(): i32 {
+            let h = make(3);
+            let ok = scribble(h, 200) == 1246 and twice(h) == 92 and h.tag == 3 and h.xs[0] == 0;
+            return if (ok) 1 else 0;
+        };
+    )") == 1);
+}
+
+TEST_CASE("an argument behind an under-aligned pointer is borrowed as an aligned copy") {
+    CHECK(helpers::compile_and_run(R"(
+        const get = fn(r: &u32): u32 { return *r; };
+        const at = fn(r: &u32): usize { return @intFromPtr(^r); };
+        pub const main = fn(): i32 {
+            let mut bytes: [8]mut u8 = .{ 0, 7, 0, 0, 0, 0, 0, 0 };
+            let p: ^align(1) u32 = @ptrCast(^align(1) u32, ^bytes[1]);
+            let s: []align(1) u32 = p[0..1];
+            let aligned = at(*p) % 4 == 0 and at(s[0]) % 4 == 0;
+            return if (aligned and get(*p) == 7 and get(s[0]) == 7) 1 else 0;
+        };
+    )") == 1);
+}
+
 } // namespace ghoti::tests
