@@ -32,8 +32,7 @@ struct finished_request {
     request_result<json> result;
 };
 
-// What the server loop waits on: a message from the client, an analysis the worker finished, or a
-// request the request pool answered
+// Server loop wait sources: client messages, finished worker analyses, or pool replies
 using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>, finished_request>;
 
 // A request's result, error, or none for a notification or a request answered later
@@ -77,8 +76,7 @@ class lsp_server final : public command {
     };
 
   private:
-    // Handles events in order, answering requests the client cancelled within the same batch
-    // without running them. Returns false once `exit` has been handled
+    // Handles events in order, answering in-batch cancelled requests unrun; false on `exit`
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
 
     // Runs `handler` and sends what it replies
@@ -110,9 +108,7 @@ class lsp_server final : public command {
     auto answer_query(lsp::json_view                          message,
                       const stdx::rc<lsp::analysis_snapshot>& snap,
                       state&                                  server) -> lsp::reply;
-    // Answers a query from `snap`, an analysis older than the text it asks about, when the edits
-    // since stayed clear of its position and of any location in its answer. None leaves it to
-    // wait for an analysis of the text as it is now
+    // Answers from older `snap` if edits avoided query/answer spans; none awaits fresh pas
     auto answer_stale(lsp::json_view                          message,
                       const stdx::rc<lsp::analysis_snapshot>& snap,
                       state&                                  server) -> stdx::option<lsp::reply>;
@@ -139,17 +135,14 @@ class lsp_server final : public command {
     // Whether a rename may edit `path`: an open document or a file in a workspace folder
     [[nodiscard]] auto is_editable(const std::filesystem::path& path) const -> bool;
 
-    // Installs an analysis the worker finished, publishes its diagnostics, then answers every
-    // query it is new enough for
+    // Installs finished worker analysis, publishes diagnostics, and answers eligible queries
     auto handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
         -> void;
 
-    // Publishes what `store` accumulated from the analysis of `revision` that the client wasn't
-    // already told, with the version each open document had when the analysis read it
+    // Publishes new `store` items from `revision` with each open doc's analyzed version
     auto publish_pending_diagnostics(lsp::document_store& store, u64 revision) -> void;
 
-    // Abandons the stale analysis, then analyzes the new revision now if a query is waiting, or
-    // once the client has been quiet for `debounce_interval_`
+    // Drops stale analysis; runs new revision now if queried, else after `debounce_interval_`
     auto note_edit(state& server) -> void;
 
     // Hands the current revision to the worker unless it is already analyzed or underway
@@ -171,8 +164,8 @@ class lsp_server final : public command {
     // When the debounced analysis is due, if an edit is waiting for one
     stdx::option<std::chrono::steady_clock::time_point> rebuild_due_;
     // The revision the worker is analyzing, unless it was told to stop
-    stdx::option<u64>                  analyzing_revision_;
-    std::vector<parked_query>          parked_queries_;
+    stdx::option<u64>         analyzing_revision_;
+    std::vector<parked_query> parked_queries_;
     // The ids of the requests the request pool is answering
     std::vector<lsp::json>             running_;
     std::vector<std::string>           workspace_excludes_;
