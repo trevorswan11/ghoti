@@ -87,6 +87,8 @@ auto analysis_snapshot::module_of(const std::filesystem::path& path)
 
 auto analysis_snapshot::source_of(const std::filesystem::path& path)
     -> stdx::option<const source_file&> {
+    // A module's path is canonical, and the builtin module's isn't a file's
+    if (const auto module{module_of(path)}) { return module->source; }
     const auto found{session_->get_manager().find_loaded(path)};
     if (!found) { return stdx::none; }
     return found->source;

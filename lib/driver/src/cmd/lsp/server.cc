@@ -36,6 +36,7 @@
 #include "driver/cmd/lsp/formatting.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/line_mapping.hh"
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rename.hh"
@@ -50,6 +51,7 @@
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
+#include "support/source_file.hh"
 
 namespace ghoti::cmd {
 
@@ -186,6 +188,34 @@ auto query_target(lsp::json_view message, lsp::analysis_snapshot& snap)
     if (!module) { return stdx::none; }
     const auto target{TRY(lsp::source_position(module->source, params.member("position")))};
     return query_at{.module = module.get(), .target = target};
+}
+
+// How the lines of `path` moved since `snap` analyzed it, if it did
+auto edits_since(const std::filesystem::path& path,
+                 lsp::analysis_snapshot&      snap,
+                 lsp::document_store&         store) -> stdx::option<lsp::line_mapping> {
+    const auto before{snap.source_of(path)};
+    if (!before) { return stdx::none; }
+    const auto after{store.text_of(path)};
+    if (!after) { return stdx::none; }
+    return lsp::line_mapping::between(std::string_view{*before}, *after);
+}
+
+// Shifts `snap`'s `location` across untouched edits; unread files (e.g. builtins) stay put
+auto relocated(lsp::json location, lsp::analysis_snapshot& snap, lsp::document_store& store)
+    -> stdx::option<lsp::json> {
+    const auto uri{location["uri"].get_as_opt<std::string>()};
+    const auto path{uri ? path_utils::uri_to_path(*uri) : stdx::none};
+    const auto mapping{path ? edits_since(*path, snap, store) : stdx::none};
+    if (!mapping || mapping->is_identity()) { return location; }
+
+    for (const std::string_view end : {"/range/start/line", "/range/end/line"}) {
+        const auto found{location.at_pointer_opt(end)};
+        const auto line{found ? found->get_as_opt<usize>() : stdx::none};
+        const auto moved{line ? mapping->to_after(*line) : stdx::none};
+        if (!moved || !location.set_at(end, *moved)) { return stdx::none; }
+    }
+    return location;
 }
 
 // Converts locations into a client's, finding each file's URI and source once
@@ -389,8 +419,14 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
     if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
-        if (auto snapshot{server.store.shared_snapshot()}; snapshot && server.store.is_current()) {
+        auto snapshot{server.store.shared_snapshot()};
+        if (snapshot && server.store.is_current()) {
             return answer_query(message, snapshot, server);
+        }
+
+        // An older analysis answers when the edits since stayed clear of what the answer reads
+        if (auto stale{snapshot ? answer_stale(message, snapshot, server) : stdx::none}) {
+            return std::move(*stale);
         }
         parked_queries_.emplace_back(message, server.store.revision());
         start_analysis(server);
@@ -415,6 +451,44 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
     ASSERT(method == "textDocument/rename", "Only an analysis query is answered from one");
     return handle_rename(message, snap);
+}
+
+auto lsp_server::answer_stale(lsp::json_view                          message,
+                              const stdx::rc<lsp::analysis_snapshot>& snap,
+                              state& server) -> stdx::option<lsp::reply> {
+    PROFILE_FUNCTION();
+    const auto method{message.value("method", "")};
+    const bool positioned{method == "textDocument/hover" || method == "textDocument/definition" ||
+                          method == "textDocument/completion" ||
+                          method == "textDocument/signatureHelp"};
+    if (!positioned && method != "textDocument/documentSymbol") { return stdx::none; }
+
+    const auto params{message.member("params")};
+    const auto path{document_path(params)};
+    const auto mapping{path && *path ? edits_since(**path, *snap, server.store) : stdx::none};
+    if (!mapping) { return stdx::none; }
+
+    // Symbols span whole declarations, so they're only answered for a document no edit touched
+    if (!positioned) {
+        if (!mapping->is_identity()) { return stdx::none; }
+        return answer_query(message, snap, server);
+    }
+
+    const auto line{params.member("position").member("line").get_as_opt<usize>()};
+    const auto asked_line{line ? mapping->to_before(*line) : stdx::none};
+    if (!asked_line) { return stdx::none; }
+    auto asked = lsp::json{message};
+    if (!asked.set_at("/params/position/line", *asked_line)) { return stdx::none; }
+
+    auto reply{answer_query(asked, snap, server)};
+    if (method != "textDocument/definition" || !reply || !*reply || (*reply)->is_null()) {
+        return reply;
+    }
+
+    // A definition found in a document edited since moves with the edits, or the query waits
+    auto moved{relocated(std::move(**reply), *snap, server.store)};
+    if (!moved) { return stdx::none; }
+    return lsp::reply{std::move(*moved)};
 }
 
 auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)

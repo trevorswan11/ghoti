@@ -8,6 +8,7 @@
 #include <gsl/util>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/server.hh"
@@ -340,6 +341,41 @@ TEST_CASE("ghoti lsp answers formatting cancelled while it runs once, as cancell
         session.request("textDocument/documentSymbol", {{"textDocument", {{"uri", large}}}});
     CHECK(symbols["result"].size() == LARGE_FILE_FUNCTIONS);
     CHECK(session.shut_down() == 0);
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("ghoti lsp answers a query away from an edit from the analysis before it") {
+    // Long enough that only a query waiting on it starts the next analysis early
+    lsp_session session{{.debounce_ms = "60000"}};
+    const auto  uri{lsp_session::document_uri("session_stale.gh")};
+    session.open(uri,
+                 "pub const b = ${use}a;\n"
+                 "// a note\n"
+                 "pub const ${decl}a: i32 = 1;\n");
+
+    // A line added between the use and the declaration moves the declaration down one
+    session.send_change(uri,
+                        "pub const b = ${use}a;\n"
+                        "// a note\n"
+                        "// and another\n"
+                        "pub const ${decl}a: i32 = 1;\n");
+    const auto hover = session.request("textDocument/hover", session.at(uri, "use"));
+    CHECK(hover["result"]["contents"]["value"].is_string());
+    const auto definition = session.request("textDocument/definition", session.at(uri, "use"));
+    CHECK(definition["result"]["range"]["start"] == session.position("decl"));
+    CHECK(session.published_version(uri) == i64{1});
+
+    // On the edited line the query waits for an analysis of the text it asks about
+    session.send_change(uri,
+                        "pub const b = ${use}a;\n"
+                        "// a note, ${note}edited\n"
+                        "// and another\n"
+                        "pub const ${decl}a: i32 = 1;\n");
+    DISCARD(session.request("textDocument/hover", session.at(uri, "note")));
+    CHECK(session.published_version(uri) == i64{3});
 }
 
 } // namespace ghoti::tests
