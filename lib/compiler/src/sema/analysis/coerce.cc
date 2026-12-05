@@ -133,7 +133,8 @@ auto analyzer::untyped_takes(const operand& op, const sema::type& target) const 
             const auto field{ut->type_at_opt(static_cast<usize>(at - ut->field_names.begin()))};
             return !field || field->get_kind() == type_kind::VOID_;
         }
-        return kind == type_kind::STRUCT || kind == type_kind::ENUM ||
+        // A union whose fields aren't resolved yet is checked when the literal converts
+        return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ENUM ||
                kind == type_kind::ENUM_LITERAL || through_function();
     }
     if (const auto init{op.as_opt<anon_init>()}) {

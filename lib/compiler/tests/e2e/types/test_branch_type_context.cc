@@ -35,4 +35,16 @@ TEST_CASE("branches of untyped vector and slice literals take the declared type"
     )") == 42);
 }
 
+TEST_CASE("a folded branch's `.name` takes a union type whose fields aren't resolved yet") {
+    CHECK(helpers::compile_and_run(R"(
+        const E = enum { a, b };
+
+        pub const main = fn(): i32 {
+            let u = true;
+            let o: builtin.Option(E) = if (u) .empty else .of(.a);
+            return if (o.is_none()) 42 else 1;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests
