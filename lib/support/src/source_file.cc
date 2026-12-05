@@ -42,6 +42,12 @@ auto source_file::line_text(usize line) const noexcept -> stdx::option<std::stri
     return text;
 }
 
+auto source_file::offset_of(source_location loc) const noexcept -> usize {
+    const auto line{line_text(loc.line)};
+    if (!line) { return source_.size(); }
+    return offsets_[loc.line] + std::min(loc.column, line->size());
+}
+
 auto source_file::get_diagnostic_strings_at(const source_location& loc) const
     -> std::pair<std::string_view, stdx::option<std::string>> {
     PROFILE_FUNCTION();

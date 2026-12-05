@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
@@ -61,10 +63,12 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
 
     // Only what this analysis reached is indexed
     const auto&              manager{session.get_manager()};
-    const source_text_lookup lookup{[&manager](const std::filesystem::path& path) {
-        return manager.find_loaded(path).transform(
-            [](const mod::module_t& found) { return std::string_view{found.source}; });
-    }};
+    const source_text_lookup lookup{
+        [&manager](const std::filesystem::path& path) -> stdx::option<const source_file&> {
+            const auto found{manager.find_loaded(path)};
+            if (!found) { return stdx::none; }
+            return found->source;
+        }};
     PROFILE_SCOPE("lsp: index symbols and diagnostics");
     for (const auto& [mod_path, mod] : manager) {
         snapshot->workspace_index_[mod_path] = module_workspace_symbols(*mod);
@@ -81,19 +85,24 @@ auto analysis_snapshot::module_of(const std::filesystem::path& path)
     return session_->get_manager().find_file_module(path);
 }
 
-auto analysis_snapshot::text_of(const std::filesystem::path& path) -> stdx::option<std::string> {
-    PROFILE_FUNCTION();
-    auto text{files_.load(path)};
-    if (!text) { return stdx::none; }
-    return std::move(*text);
+auto analysis_snapshot::source_of(const std::filesystem::path& path)
+    -> stdx::option<const source_file&> {
+    const auto found{session_->get_manager().find_loaded(path)};
+    if (!found) { return stdx::none; }
+    return found->source;
+}
+
+auto analysis_snapshot::references() -> const reference_index& {
+    std::call_once(references_found_, [this] { references_.emplace(manager()); });
+    return *references_;
 }
 
 auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
     PROFILE_FUNCTION();
     auto out = json::array();
     for (const auto& [path, entries] : workspace_index_) {
-        const auto uri{path_utils::path_to_uri(path)};
-        const auto text{text_of(path).value_or(std::string{})};
+        const auto  uri{path_utils::path_to_uri(path)};
+        const auto& source{source_of(path).value_or(empty_source())};
         for (const auto& entry : entries) {
             if (!query.empty() && !string_utils::contains_ci(entry.name, query)) { continue; }
             out.push_back({
@@ -103,7 +112,7 @@ auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
                     "location",
                     {
                         {"uri", uri},
-                        {"range", range_of(entry.range, text)},
+                        {"range", range_of(entry.range, source)},
                     },
                 },
             });

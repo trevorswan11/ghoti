@@ -89,7 +89,9 @@ auto json_detail::find_pointer(const nlohmann::json& value, std::string_view poi
 json_view::json_view() noexcept : value_{&json_detail::null_json()} {}
 
 json::json(std::initializer_list<json_member> members) : value_(nlohmann::json::object()) {
-    for (const auto& entry : members) { value_[std::string{entry.key}] = entry.value.value_; }
+    for (const auto& entry : members) {
+        value_[std::string{entry.key}] = std::move(entry.value.value_);
+    }
 }
 
 auto json::array(std::initializer_list<json> elements) -> json {

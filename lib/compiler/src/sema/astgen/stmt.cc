@@ -1,6 +1,7 @@
 #include <string_view>
 #include <vector>
 
+#include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -131,6 +132,9 @@ auto generator::block_in_current_scope(ast::block_handle h) -> std::vector<inst_
 
 auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void {
     check_decl_modifiers(id, decl, in_function());
+    const auto outer_synthesized{std::exchange(
+        synthesized_at_, synthesized_location(decl).or_else([&] { return synthesized_at_; }))};
+    const auto restore{gsl::finally([&] { synthesized_at_ = outer_synthesized; })};
     using ast::decl_modifiers;
     const auto name{name_of(decl.name)};
     const auto type_ref{optional_type(decl.explicit_type)};

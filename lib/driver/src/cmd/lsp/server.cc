@@ -97,9 +97,10 @@ auto unanswered(lsp::request_result<void> result) -> lsp::reply {
     return stdx::none;
 }
 
-// The text a location in another file is measured against
-auto text_at(lsp::analysis_snapshot& snap, const std::filesystem::path& path) -> std::string {
-    return snap.text_of(path).value_or(std::string{});
+// The source a location in another file is measured against
+auto source_at(lsp::analysis_snapshot& snap, const std::filesystem::path& path)
+    -> const source_file& {
+    return snap.source_of(path).value_or(lsp::empty_source());
 }
 
 // UTF-8 when the client offers it, since compiler locations already count bytes
@@ -186,23 +187,49 @@ auto query_target(lsp::json_view message, lsp::analysis_snapshot& snap)
     return query_at{.module = module.get(), .target = target};
 }
 
-auto location_of(const located_span& loc, lsp::analysis_snapshot& snap) -> lsp::json {
-    // The `builtin` module has no file of its own, so it's shown in a copy of its source
-    const auto& manager{snap.manager()};
-    if (manager.has_builtin_module() && manager.builtin_module().path == loc.path) {
-        const auto& source{manager.builtin_module().source};
-        if (const auto file{lsp::builtin_module_file(std::string_view{source})}) {
-            return {
-                {"uri", path_utils::path_to_uri(*file)},
-                {"range", lsp::range_of(loc.span, std::string_view{source})},
-            };
-        }
+// Converts locations into a client's, finding each file's URI and source once
+class location_writer {
+  public:
+    explicit location_writer(lsp::analysis_snapshot& snap) noexcept : snap_{snap} {}
+
+    [[nodiscard]] auto operator()(const located_span& loc) -> lsp::json {
+        const auto& file{file_of(loc.path)};
+        return {
+            {"uri", file.uri},
+            {"range", lsp::range_of(loc.span, *file.source)},
+        };
     }
-    return {
-        {"uri", path_utils::path_to_uri(loc.path)},
-        {"range", lsp::range_of(loc.span, text_at(snap, loc.path))},
+
+    [[nodiscard]] auto range_of(const located_span& loc) -> lsp::json {
+        return lsp::range_of(loc.span, *file_of(loc.path).source);
+    }
+
+  private:
+    struct file {
+        std::string                       uri;
+        gsl::not_null<const source_file*> source;
     };
-}
+
+    [[nodiscard]] auto file_of(const std::filesystem::path& path) -> const file& {
+        if (const auto found{files_.find(path)}; found != files_.end()) { return found->second; }
+
+        // The `builtin` module has no file of its own, so it's shown in a copy of its source
+        const auto& manager{snap_.manager()};
+        if (manager.has_builtin_module() && manager.builtin_module().path == path) {
+            const auto& source{manager.builtin_module().source};
+            if (const auto copy{lsp::builtin_module_file(std::string_view{source})}) {
+                return files_.try_emplace(path, path_utils::path_to_uri(*copy), &source)
+                    .first->second;
+            }
+        }
+        return files_.try_emplace(path, path_utils::path_to_uri(path), &source_at(snap_, path))
+            .first->second;
+    }
+
+  private:
+    lsp::analysis_snapshot&                                   snap_;
+    ankerl::unordered_dense::map<std::filesystem::path, file> files_;
+};
 
 } // namespace
 
@@ -565,7 +592,7 @@ auto lsp_server::handle_definition(lsp::json_view message, lsp::analysis_snapsho
 
     const auto definition{lsp::definition_location_at(*at->module, at->target)};
     if (!definition) { return lsp::json{}; }
-    return location_of(*definition, snap);
+    return location_writer{snap}(*definition);
 }
 
 auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -632,16 +659,14 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
     if (!definition) { return lsp::json{}; }
 
     // The declaration can also be in its own index entry, so a location is listed once
-    std::vector<located_span> found;
+    location_writer location_of{snap};
+    auto            locations = lsp::json::array();
     if (message.member("params").member("context").value("includeDeclaration", false)) {
-        found.emplace_back(*definition);
+        locations.push_back(location_of(*definition));
     }
-    for (const auto& ref : lsp::find_references(snap.manager(), *definition)) {
-        if (std::ranges::find(found, ref) == found.end()) { found.emplace_back(ref); }
+    for (const auto& ref : snap.references().uses_of(*definition)) {
+        if (ref != *definition) { locations.push_back(location_of(ref)); }
     }
-
-    auto locations = lsp::json::array();
-    for (const auto& loc : found) { locations.push_back(location_of(loc, snap)); }
     return locations;
 }
 
@@ -651,8 +676,8 @@ auto lsp_server::handle_prepare_rename(lsp::json_view message, lsp::analysis_sna
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    const auto target{
-        lsp::rename_target_at(snap.manager(), *at->module, at->target, [this](const auto& path) {
+    const auto target{lsp::rename_target_at(
+        snap.manager(), snap.references(), *at->module, at->target, [this](const auto& path) {
             return is_editable(path);
         })};
     if (!target) { return lsp::request_failed(target.error()); }
@@ -674,14 +699,15 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         return lsp::request_failed(std::move(*invalid));
     }
 
-    const auto target{
-        lsp::rename_target_at(snap.manager(), *at->module, at->target, [this](const auto& path) {
+    const auto target{lsp::rename_target_at(
+        snap.manager(), snap.references(), *at->module, at->target, [this](const auto& path) {
             return is_editable(path);
         })};
     if (!target) { return lsp::request_failed(target.error()); }
 
     // Grouped by file, in the order each file is first reached
     std::vector<std::pair<std::filesystem::path, lsp::json>> edits_by_file;
+    location_writer                                          locations{snap};
     const auto add_edit = [&](const located_span& loc) {
         auto file{std::ranges::find(
             edits_by_file, loc.path, &decltype(edits_by_file)::value_type::first)};
@@ -689,7 +715,7 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
             file = edits_by_file.emplace(edits_by_file.end(), loc.path, lsp::json::array());
         }
         file->second.push_back({
-            {"range", lsp::range_of(loc.span, text_at(snap, loc.path))},
+            {"range", locations.range_of(loc)},
             {"newText", *new_name},
         });
     };

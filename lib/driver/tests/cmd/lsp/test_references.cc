@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -345,6 +346,53 @@ TEST_CASE("a variable initialized from a member constant written `.name` is not 
     const auto constant{UNWRAP(lsp::definition_location_at(*module, {2, 16}))};
     CHECK(constant.span.start.line == 0);
     CHECK(constant.span.start.column == 37);
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("identifier_at finds a name by its span, and nothing just past it") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_identifier_at.gh"};
+    CHECK(loader.add(path,
+                     "pub const scale = 2;\n"
+                     "pub const area = fn(w: i32, h: i32 = w * scale): i32 { return w * h; };\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    // `scale` in the default runs from column 41 to 46
+    const auto use{UNWRAP(lsp::identifier_at(*module, {1, 41}))};
+    CHECK(UNWRAP(lsp::identifier_at(*module, {1, 45})).get_index() == use.get_index());
+    CHECK_FALSE(lsp::identifier_at(*module, {1, 46}));
+    CHECK_FALSE(lsp::identifier_at(*module, {1, 40}));
+    CHECK_FALSE(lsp::identifier_at(*module, {5, 0}));
+}
+
+TEST_CASE("reference_index lists each written use once, and none a default's wrapper made up") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_reference_index.gh"};
+    CHECK(loader.add(path,
+                     "pub const scale = 2;\n"
+                     "pub const area = fn(w: i32, h: i32 = w * scale): i32 { return w * h; };\n"
+                     "pub const twice = scale + area(1);\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    const lsp::reference_index index{session->get_manager()};
+    const auto                 scale{UNWRAP(lsp::definition_location_at(*module, {0, 10}))};
+    const auto                 uses{index.uses_of(scale)};
+    REQUIRE(uses.size() == 2);
+    CHECK(uses[0].span.start == source_location{1, 41});
+    CHECK(uses[1].span.start == source_location{2, 18});
+
+    const auto w{UNWRAP(lsp::definition_location_at(*module, {1, 20}))};
+    CHECK(index.uses_of(w).size() == 2);
+    CHECK(std::ranges::equal(index.uses_of(w), lsp::find_references(session->get_manager(), w)));
+
+    CHECK(index.uses_of(located_span{.path = path, .span = {{9, 0}, {9, 1}}}).empty());
 }
 
 } // namespace ghoti::tests

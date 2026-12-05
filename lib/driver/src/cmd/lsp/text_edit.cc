@@ -58,6 +58,31 @@ std::atomic<position_encoding> negotiated_encoding{position_encoding::UTF16};
     return result;
 }
 
+// The client's `character` for byte `column` of `line`, a column past its end staying past it
+[[nodiscard]] auto client_character(std::string_view line, usize column) -> usize {
+    if (negotiated_encoding == position_encoding::UTF8) { return column; }
+    return utf16_length(stdx::string::substr(line, 0, std::min(column, line.size()))) +
+           (column > line.size() ? column - line.size() : 0);
+}
+
+// Reads a position's line and character, then finds the column in the line `line_of` gives
+template <typename LineOf>
+[[nodiscard]] auto read_position(json_view position, const LineOf& line_of)
+    -> request_result<source_location> {
+    const auto read{[&](std::string_view key) -> request_result<usize> {
+        if (const auto value{position.member(key).get_as_opt<usize>()}) { return *value; }
+        return invalid_params(fmt::format("a position's '{}' is a non-negative integer", key));
+    }};
+    const auto line{TRY(read("line"))};
+    const auto character{TRY(read("character"))};
+    if (negotiated_encoding == position_encoding::UTF8) { return source_location{line, character}; }
+    return source_location{line, byte_offset_of_utf16(line_of(line), character)};
+}
+
+[[nodiscard]] auto line_of(const source_file& source, usize line) -> std::string_view {
+    return source.line_text(line).value_or(std::string_view{});
+}
+
 } // namespace
 
 auto set_position_encoding(position_encoding encoding) noexcept -> void {
@@ -68,25 +93,32 @@ auto position_encoding_name(position_encoding encoding) noexcept -> std::string_
     return encoding == position_encoding::UTF8 ? "utf-8" : "utf-16";
 }
 
+auto empty_source() -> const source_file& {
+    static const source_file empty{std::string{}};
+    return empty;
+}
+
+auto offset_of(const source_file& source, source_location pos) -> usize {
+    return source.offset_of(pos);
+}
+
 auto client_position(std::string_view text, source_location loc) -> json {
-    auto character{loc.column};
-    if (negotiated_encoding == position_encoding::UTF16) {
-        const auto line{line_text(text, loc.line)};
-        character = utf16_length(stdx::string::substr(line, 0, std::min(loc.column, line.size()))) +
-                    (loc.column > line.size() ? loc.column - line.size() : 0);
-    }
-    return {{"line", loc.line}, {"character", character}};
+    return {{"line", loc.line},
+            {"character", client_character(line_text(text, loc.line), loc.column)}};
+}
+
+auto client_position(const source_file& source, source_location loc) -> json {
+    return {{"line", loc.line},
+            {"character", client_character(line_of(source, loc.line), loc.column)}};
 }
 
 auto source_position(std::string_view text, json_view position) -> request_result<source_location> {
-    const auto read{[&](std::string_view key) -> request_result<usize> {
-        if (const auto value{position.member(key).get_as_opt<usize>()}) { return *value; }
-        return invalid_params(fmt::format("a position's '{}' is a non-negative integer", key));
-    }};
-    const auto line{TRY(read("line"))};
-    const auto character{TRY(read("character"))};
-    if (negotiated_encoding == position_encoding::UTF8) { return source_location{line, character}; }
-    return source_location{line, byte_offset_of_utf16(line_text(text, line), character)};
+    return read_position(position, [&](usize line) { return line_text(text, line); });
+}
+
+auto source_position(const source_file& source, json_view position)
+    -> request_result<source_location> {
+    return read_position(position, [&](usize line) { return line_of(source, line); });
 }
 
 auto apply_content_changes(std::string text, json_view changes) -> request_result<std::string> {

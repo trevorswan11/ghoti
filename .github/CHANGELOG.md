@@ -1151,6 +1151,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Run it with `--release`: a debug build is several times slower
 - `zig build test-lsp-std` checks the language server over all of std: hover and go-to-definition on every identifier, and renaming a sample of declarations without adding a diagnostic (#825)
 - Fixed: the LSP took a variable initialized from an anonymous union initializer, `let u: U = .{ .int = 3 }`, for the field it sets, so hover showed the field's type, go-to-definition went to the field, and renaming the field renamed the variable (#825)
+- LSP requests over large files no longer slow down with the square of their size (#826)
+    - References to a symbol used 10,000 times take 45 ms, down from 13.8 s, and document symbols for an 80,000-line file take 70 ms, down from 6 s
+    - Positions convert through each file's line index instead of scanning the text, an identifier is found under the cursor by binary search, and every definition's uses are indexed once per analysis, on the first request that needs them
+    - Responses no longer copy every nested value of the JSON they're built from, which made workspace symbols on large files take a third less time
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language

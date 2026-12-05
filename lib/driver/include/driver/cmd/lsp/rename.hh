@@ -10,6 +10,7 @@
 #include <stdx/result.hh>
 
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -29,6 +30,7 @@ struct rename_target {
 // show. Kinds of symbols whose uses the index doesn't all record yet are refused, as are symbols
 // with a declaration or use in a file `may_edit` rejects
 [[nodiscard]] auto rename_target_at(const mod::module_manager& manager,
+                                    const reference_index&     references,
                                     const mod::module_t&       module,
                                     source_location            target,
                                     const editable_file&       may_edit)

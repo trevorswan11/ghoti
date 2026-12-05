@@ -259,9 +259,12 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
     const auto pop_path{gsl::finally([this] { decl_path_.pop_back(); })};
     const bool outer_deprecated{
         std::exchange(deprecated_scope_, out_.decl_at(id).has(decl_flags::QUIET_DEPRECATION))};
-    const auto pop_state{gsl::finally([this, outer_deprecated] {
+    const auto outer_synthesized{std::exchange(
+        synthesized_at_, synthesized_location(decl).or_else([&] { return synthesized_at_; }))};
+    const auto pop_state{gsl::finally([this, outer_deprecated, outer_synthesized] {
         functions_.pop_back();
         deprecated_scope_ = outer_deprecated;
+        synthesized_at_   = outer_synthesized;
     })};
     const bool initializes_fn{decl.value && decl.value->is<ast::function_expr>()};
 
@@ -329,7 +332,7 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
         (decl.attributes && decl.attributes->find(ast::attribute_kind::DEPRECATED))) {
         d.flags |= decl_flags::QUIET_DEPRECATION;
     }
-    note_declared(decl.name, node, stdx::none);
+    if (!synthesized_location(decl)) { note_declared(decl.name, node, stdx::none); }
     if (decl.extern_target) {
         d.extern_target = out_.intern(ast_.get_as<ast::string_expr>(*decl.extern_target).value);
     }
@@ -1063,9 +1066,12 @@ auto index_names(lowered_module& item) -> void {
         });
     }
 
-    // Lowering and Sema can each find the same identifier, which the LSP lists once
-    auto& positions{m.identifier_positions};
-    std::ranges::sort(positions, {}, &ast::node_id::get_index);
+    // Lowering and Sema can each find the same identifier, which the LSP lists once, in source
+    // order so it can search by position
+    auto&      positions{m.identifier_positions};
+    const auto by_position{
+        [&m](ast::node_id id) { return std::pair{m.ast.location_of(id), id.get_index()}; }};
+    std::ranges::sort(positions, {}, by_position);
     const auto repeated{std::ranges::unique(positions, {}, &ast::node_id::get_index)};
     positions.erase(repeated.begin(), repeated.end());
 }

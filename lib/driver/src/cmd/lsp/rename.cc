@@ -274,10 +274,9 @@ template <typename Params>
 // Whether the text of `condition` holds `name` as a whole word
 [[nodiscard]] auto mentions(const mod::module_t& m, ast::node_id condition, std::string_view name)
     -> bool {
-    const std::string_view text{m.source};
-    const auto             start{offset_of(text, m.ast.location_of(condition))};
-    const auto             written{stdx::string::substr(
-        text, start, offset_of(text, m.ast.end_location_of(condition)) - start)};
+    const auto start{offset_of(m.source, m.ast.location_of(condition))};
+    const auto written{stdx::string::substr(
+        m.source, start, offset_of(m.source, m.ast.end_location_of(condition)) - start)};
     for (auto at{written.find(name)}; at != std::string_view::npos;
          at = written.find(name, at + 1)) {
         const auto before{at == 0 || !string_utils::is_word(written[at - 1])};
@@ -360,6 +359,7 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
 } // namespace
 
 auto rename_target_at(const mod::module_manager& manager,
+                      const reference_index&     references,
                       const mod::module_t&       module,
                       source_location            target,
                       const editable_file& may_edit) -> stdx::result<rename_target, std::string> {
@@ -393,7 +393,7 @@ auto rename_target_at(const mod::module_manager& manager,
         .name       = std::string{owner->ast.get_as<ast::identifier_expr>(*name).name},
         .origin     = {module.ast.location_of(*id), module.ast.end_location_of(*id)},
         .definition = *definition,
-        .references = find_references(manager, *definition),
+        .references = {std::from_range, references.uses_of(*definition)},
     };
     if (!may_edit(out.definition.path)) {
         return stdx::err{fmt::format("'{}' is declared outside the workspace", out.name)};

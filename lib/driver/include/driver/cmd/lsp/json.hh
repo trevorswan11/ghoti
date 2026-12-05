@@ -181,10 +181,11 @@ class json : public json_detail::json_reader<json> {
     nlohmann::json value_;
 };
 
-// One `key: value` of an object literal
+// One `key: value` of an object literal. The value is mutable so the object can move it out of
+// its `initializer_list`, whose elements are const, rather than copy the whole subtree
 struct json_member {
     std::string_view key;
-    json             value;
+    mutable json     value;
 };
 
 [[nodiscard]] auto operator==(json_view lhs, json_view rhs) noexcept -> bool;

@@ -2,6 +2,8 @@
 
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <gsl/span>
 #include <stdx/option.hh>
 
 #include "compiler/module/module.hh"
@@ -13,8 +15,21 @@ namespace ghoti::lsp {
 [[nodiscard]] auto definition_location_at(const mod::module_t& module, source_location target)
     -> stdx::option<located_span>;
 
+// Every use of each definition in a module graph, found in one pass over its identifiers
+class reference_index {
+  public:
+    explicit reference_index(const mod::module_manager& manager);
+
+    // The references to `definition`, not including the declaration itself, each listed once
+    [[nodiscard]] auto uses_of(const located_span& definition) const
+        -> gsl::span<const located_span>;
+
+  private:
+    ankerl::unordered_dense::map<located_span, std::vector<located_span>, located_span_hash> uses_;
+};
+
 // Every reference to `definition` across every module in `manager`, not including the
-// declaration itself. Only finds references within `manager`'s loaded module graph
+// declaration itself. A query that asks more than once should build a `reference_index`
 [[nodiscard]] auto find_references(const mod::module_manager& manager,
                                    const located_span& definition) -> std::vector<located_span>;
 
