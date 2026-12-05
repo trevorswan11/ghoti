@@ -23,7 +23,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         .enable_memory_limit = false,
         .slab_len = 65536uz,
         .on_safety_error = record_misuse,
-        .on_leak = gpa.default_leak_handler,
+        .on_leak = record_leak,
     };
 
     pub const TestingAllocator = std.heap.GeneralPurposeAllocator(allocator_config);
@@ -42,37 +42,137 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
     /// Misuses `allocator` caught in the running test
     let mut misuses: usize = 0;
+    /// The first few misuses of the running test, printed once it ends so a
+    /// test that provokes misuse on purpose can clear `misuses` and stay quiet
+    const max_misuse_reports = 4uz;
+    let mut misuse_reports: [max_misuse_reports]mut gpa.SafetyReport = undefined;
 
-    /// Prints the report and fails the running test instead of panicking, so
+    /// Records the report and fails the running test instead of panicking, so
     /// the remaining tests still run. The faulting operation is ignored.
     const record_misuse = fn(misuse: gpa.SafetyReport): void {
-        gpa.print_safety_report(misuse);
+        if (misuses < max_misuse_reports) misuse_reports[misuses] = misuse;
         misuses += 1;
+    };
+
+    /// Leaks found when the running test's allocator is emptied
+    const max_leak_reports = 8uz;
+    let mut leaks: usize = 0;
+    let mut leaked_bytes: usize = 0;
+
+    const record_leak = fn(leak: gpa.Leak): void {
+        if (leaks == 0) {
+            begin_failure();
+            std.io.eprintln("  leaked memory:")!;
+        }
+        leaks += 1;
+        leaked_bytes += leak.len;
+        if (leaks > max_leak_reports) return;
+        if (leak.ret_addr != 0uz) {
+            std.io.eprintln(
+                "    {} bytes at 0x{:x}, allocated at 0x{:x}",
+                leak.len,
+                leak.addr,
+                leak.ret_addr,
+            )!;
+        } else {
+            std.io.eprintln("    {} bytes at 0x{:x}", leak.len, leak.addr)!;
+        }
+    };
+
+    let mut current: Test = undefined; /// The test being run
+    let mut header_printed = false; /// Whether the current test's header has been printed yet
+
+    let mut last_file: []u8 = "";
+    let mut last_line: u32 = 0;
+    let mut last_column: u32 = 0;
+    let mut last_msg: []u8 = "";
+    let mut repeats: usize = 0; /// How many times the running test failed again
+
+    /// Names the running test the first time something about it is reported
+    const begin_failure = fn(): void {
+        if (header_printed) return;
+        header_printed = true;
+        print_header("FAIL");
+    };
+
+    const flush_repeats = fn(): void {
+        if (repeats == 0) return;
+        if (repeats == 1) {
+            std.io.eprintln("    (failed again 1 more time)")!;
+        } else {
+            std.io.eprintln("    (failed again {} more times)", repeats)!;
+        }
+        repeats = 0;
+    };
+
+    const print_misuse = fn(misuse: gpa.SafetyReport): void {
+        std.io.eprintln(
+            "    {}: {} bytes at 0x{:x}, called from 0x{:x}",
+            misuse.kind.describe(),
+            misuse.len,
+            misuse.addr,
+            misuse.ret_addr,
+        )!;
+        if (misuse.expected_len != 0uz) {
+            std.io.eprintln("      allocated with {} bytes", misuse.expected_len)!;
+        }
+        if (misuse.alloc_ret_addr != 0uz) {
+            std.io.eprintln("      allocated at 0x{:x}", misuse.alloc_ret_addr)!;
+        }
+        if (misuse.free_ret_addr != 0uz) {
+            std.io.eprintln("      first freed at 0x{:x}", misuse.free_ret_addr)!;
+        }
+    };
+
+    /// Prints what the test left behind once it returns.
+    /// Returns whether anything leaked.
+    const finish_test = fn(): bool {
+        flush_repeats();
+        if (misuses > 0) {
+            begin_failure();
+            std.io.eprintln("  std.testing.allocator caught {} misuse(s):", misuses)!;
+            let shown = @min(misuses, max_misuse_reports);
+            for (0uz..shown) |i| {
+                print_misuse(misuse_reports[i]);
+            }
+            if (misuses > shown) {
+                std.io.eprintln("    ... and {} more", misuses - shown)!;
+            }
+        }
+        // Always deinit so a skipped or failed test's allocations don't leak into the next test
+        let leaked = allocator_instance.deinit();
+        if (leaks > max_leak_reports) {
+            std.io.eprintln("    ... and {} more", leaks - max_leak_reports)!;
+        }
+        if (leaks > 0) {
+            std.io.eprintln("    total: {} allocation(s), {} bytes", leaks, leaked_bytes)!;
+        }
+        return leaked;
     };
 
     pub const test_runner = fn(args: [][:0]u8, tests: []Test): i32 {
         let mut failures: usize = 0;
         let mut skipped: usize = 0;
         for (tests) |entry| {
+            current = entry;
+            header_printed = false;
+            last_file = "";
+            repeats = 0;
             misuses = 0;
+            leaks = 0;
+            leaked_bytes = 0;
+
             let passed = entry.func();
-            // Always deinit so a skipped or failed test's allocations don't leak into the next test
-            let leaked = allocator_instance.deinit();
+            let leaked = finish_test();
             if (__ghoti_test_take_skipped()) {
                 skipped += 1;
             } else if (!passed or leaked or misuses > 0) {
                 failures += 1;
-                if (leaked) {
-                    std.io.eprintln("Test failed: {}: leaked memory", display_name(entry))!;
+                if (!header_printed) {
+                    // Failed without a check saying why
+                    begin_failure();
+                    std.io.eprintln("  returned a failure")!;
                 }
-                if (misuses > 0) {
-                    std.io.eprintln(
-                        "Test failed: {}: std.testing.allocator caught {} misuse(s)",
-                        display_name(entry),
-                        misuses,
-                    )!;
-                }
-                std.io.eprintln("FAILED: {}", display_name(entry))!;
             }
         }
 
@@ -120,39 +220,79 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     }
 
     /// A test's name, or where it is declared when it has none
-    const display_name = fn(entry: Test): []u8 {
-        return if (entry.name.len > 0) entry.name else entry.loc.file;
+    /// `<tag> name (file:line:column)`, or just the location for an unnamed test
+    const print_header = fn(comptime tag: []u8): void {
+        let loc = current.loc;
+        if (current.name.len > 0) {
+            std.io.eprintln(
+                tag ++ " {} ({}:{}:{})",
+                current.name,
+                loc.file,
+                loc.line,
+                loc.column,
+            )!;
+        } else {
+            std.io.eprintln(tag ++ " {}:{}:{}", loc.file, loc.line, loc.column)!;
+        }
     };
 
-    /// Reports a failed check as `<prefix> function (file:line:column): (<label>) message`
-    @[inline(.always)] const report = fn(
-        comptime prefix: []u8,
-        comptime label: []u8,
-        msg: []u8,
-        loc: builtin.SourceLocation,
-    ): void {
-        std.io.eprint(prefix ++ " ")!;
-        if (loc.function) |function| {
-            std.io.eprint("{} ({}:{}:{}):", function, loc.file, loc.line, loc.column)!;
-        } else {
-            std.io.eprint("{}:{}:{}:", loc.file, loc.line, loc.column)!;
+    /// Prints a failed check under the running test's header as
+    ///
+    ///     <label>: message
+    ///       at file:line:column in function
+    ///
+    /// A check that fails again right after itself is only counted.
+    const report = fn(label: []u8, msg: []u8, loc: builtin.SourceLocation): void {
+        if (loc.line == last_line and loc.column == last_column and
+            std.mem.eql(u8, loc.file, last_file) and std.mem.eql(u8, msg, last_msg)) {
+            repeats += 1;
+            return;
         }
+        flush_repeats();
+        last_file = loc.file;
+        last_line = loc.line;
+        last_column = loc.column;
+        last_msg = msg;
+
+        begin_failure();
         if (msg.len > 0) {
-            std.io.eprintln(" (" ++ label ++ ") {}", msg)!;
+            std.io.eprintln("  {}: {}", label, msg)!;
         } else {
-            std.io.eprintln(" (" ++ label ++ ")")!;
+            std.io.eprintln("  {}", label)!;
+        }
+        // A test body's generated name adds nothing to the header
+        let named = match (loc.function) {
+            .some => |function| !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
+            .none => false,
+        };
+        if (named) {
+            std.io.eprintln(
+                "    at {}:{}:{} in {}",
+                loc.file,
+                loc.line,
+                loc.column,
+                loc.function.unwrap(),
+            )!;
+        } else {
+            std.io.eprintln("    at {}:{}:{}", loc.file, loc.line, loc.column)!;
         }
     };
 
     pub const expect_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
-        report("Test failed:", "EXPECTED", msg, loc);
+        report("expect failed", msg, loc);
     };
 
     pub const require_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
-        report("Test failed:", "REQUIRED", msg, loc);
+        report("require failed", msg, loc);
     };
 
     pub const skip_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
-        report("Test skipped:", "SKIPPED", msg, loc);
+        print_header("SKIP");
+        if (msg.len > 0) {
+            std.io.eprintln("  skipped: {}", msg)!;
+        } else {
+            std.io.eprintln("  skipped")!;
+        }
+        std.io.eprintln("    at {}:{}:{}", loc.file, loc.line, loc.column)!;
     };
 }
