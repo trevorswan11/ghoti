@@ -14,15 +14,68 @@ pub const Test = builtin.Test;
 extern const __ghoti_test_take_skipped: fn(): bool;
 
 @cfg (std.os.HAS_BACKEND) {
+    const gpa = std.heap.general_purpose_allocator;
+
+    pub const allocator_config: gpa.Config = .{
+        .safety = true, // Ensure identical behavior in all optimization modes
+        .poison_on_free = true,
+        .capture_return_address = true,
+        .enable_memory_limit = false,
+        .slab_len = 65536uz,
+        .on_safety_error = record_misuse,
+        .on_leak = gpa.default_leak_handler,
+    };
+
+    pub const TestingAllocator = std.heap.GeneralPurposeAllocator(allocator_config);
+
+    let mut page_backing: std.heap.PageAllocator = .{};
+
+    /// The state behind `allocator`. The test runner checks it for leaks after
+    /// every test and empties it before the next.
+    // TODO(tcs): An explicit `backing`: the `.{}` default reads `std.heap.page_allocator`,
+    // a `let mut` global in another module, which miscompiles in a global
+    // initializer (method calls on the global are silently dropped).
+    pub let mut allocator_instance: TestingAllocator = .{
+        .backing = .{ .vtable = ^mut page_backing },
+    };
+
+    /// A general purposedebug allocator for tests. A test that leaks memory from it, or frees
+    /// memory wrongly (double free, wrong size, ...), fails, with each problem
+    /// and its call sites printed to stderr.
+    pub let allocator: std.mem.Allocator = .{ .vtable = ^mut allocator_instance };
+
+    /// Misuses `allocator` caught in the running test
+    let mut misuses: usize = 0;
+
+    /// Prints the report and fails the running test instead of panicking, so
+    /// the remaining tests still run. The faulting operation is ignored.
+    const record_misuse = fn(misuse: gpa.SafetyReport): void {
+        gpa.print_safety_report(misuse);
+        misuses += 1;
+    };
+
     pub const test_runner = fn(args: [][:0]u8, tests: []Test): i32 {
         let mut failures: usize = 0;
         let mut skipped: usize = 0;
         for (tests) |entry| {
+            misuses = 0;
             let passed = entry.func();
+            // Always deinit so a skipped or failed test's allocations don't leak into the next test
+            let leaked = allocator_instance.deinit();
             if (__ghoti_test_take_skipped()) {
                 skipped += 1;
-            } else if (!passed) {
+            } else if (!passed or leaked or misuses > 0) {
                 failures += 1;
+                if (leaked) {
+                    std.io.eprintln("Test failed: {}: leaked memory", display_name(entry))!;
+                }
+                if (misuses > 0) {
+                    std.io.eprintln(
+                        "Test failed: {}: std.testing.allocator caught {} misuse(s)",
+                        display_name(entry),
+                        misuses,
+                    )!;
+                }
                 std.io.eprintln("FAILED: {}", display_name(entry))!;
             }
         }
@@ -43,6 +96,32 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
         return if (failures > 0) 1 else 0;
     };
+
+    test "testing allocator passes the allocator suite" {
+        std.heap.test_allocator(allocator);
+        std.heap.test_allocator_errors(allocator);
+    }
+
+    test "testing allocator is fully checked in every mode" {
+        @expect(allocator_config.safety and allocator_config.poison_on_free);
+        @expect(allocator_config.capture_return_address);
+        let p = allocator.create(u64)?;
+        allocator.destroy(p);
+        // Freed slots are poisoned, not reused
+        @expect(*p == 0xAAAAAAAAAAAAAAAAu64);
+        let q = allocator.create(u64)?;
+        @expect(q != p);
+        allocator.destroy(q);
+    }
+
+    test "testing allocator records misuse instead of panicking" {
+        let p = allocator.create(u32)?;
+        allocator.destroy(p);
+        allocator.destroy(p);
+        @expect(misuses == 1);
+        // Clear it so this test, which provoked the misuse on purpose, passes
+        misuses = 0;
+    }
 
     /// A test's name, or where it is declared when it has none
     const display_name = fn(entry: Test): []u8 {

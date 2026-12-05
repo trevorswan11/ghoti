@@ -38,6 +38,7 @@ pub import "atomic/atomic.gh" as atomic;
 test {
     import "os/os.gh";
     import "io/io.gh";
+    import "testing/testing.gh";
     import "mem/mem.gh";
     import "heap/heap.gh";
     import "fmt/fmt.gh";

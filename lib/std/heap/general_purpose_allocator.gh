@@ -61,6 +61,12 @@ pub const Leak = struct {
 
 /// Prints the report and panics.
 pub const default_safety_handler = fn(report: SafetyReport): void {
+    print_safety_report(report);
+    @panic("safety check failed");
+};
+
+/// Prints the report to stderr, for handlers that don't panic.
+pub const print_safety_report = fn(report: SafetyReport): void {
     _ = std.io.eprintln(
         "error(gpa): {}: {} bytes at 0x{:x}, called from 0x{:x}",
         report.kind.describe(),
@@ -77,7 +83,6 @@ pub const default_safety_handler = fn(report: SafetyReport): void {
     if (report.free_ret_addr != 0uz) {
         _ = std.io.eprintln("error(gpa):   first freed at 0x{:x}", report.free_ret_addr);
     }
-    @panic("safety check failed");
 };
 
 pub const default_leak_handler = fn(leak: Leak): void {
