@@ -5,8 +5,8 @@
     .fingerprint = 0x2f146abfbb7f6400,
     .dependencies = .{
         .stdx = .{
-            .url = "https://github.com/trevorswan11/stdx/archive/refs/tags/v3.5.2.tar.gz",
-            .hash = "stdx-3.5.2-dNitg5BXCgAL947WjmDQ_pnRoyV5ku3jcm0vQ9GVis57",
+            .url = "https://github.com/trevorswan11/stdx/archive/refs/tags/v3.5.3.tar.gz",
+            .hash = "stdx-3.5.3-dNitgyFfCgDo7WyB2fw8YN8Ipc0Dcjpxlliuf4jW-1t5",
         },
         .cli11 = .{
             .url = "https://github.com/CLIUtils/CLI11/archive/refs/tags/v2.6.2.tar.gz",
