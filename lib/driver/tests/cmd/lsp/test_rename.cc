@@ -33,8 +33,8 @@ constexpr std::string_view SOURCE{"import \"rename_helper.gh\";\n"
     mod::overlay_loader loader;
     CHECK(loader.add("rename_helper.gh", "pub const value = 1;\n"));
     CHECK(loader.add("rename_main.gh", std::string{SOURCE}));
-    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    const auto module{UNWRAP(session->analyze("rename_main.gh"))};
+    auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                 module{UNWRAP(session->analyze("rename_main.gh"))};
     const lsp::reference_index references{session->get_manager()};
     const auto                 target{lsp::rename_target_at(
         session->get_manager(), references, *module, at, [](const auto&) { return true; })};
@@ -66,8 +66,8 @@ TEST_CASE("rename refuses a name an @cfg condition uses, since conditions aren't
                      "    pub const on = 1;\n"
                      "}\n"
                      "pub const main = fn(): i32 { return @intFromBool(ENABLED); };\n"));
-    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    const auto module{UNWRAP(session->analyze("rename_cfg.gh"))};
+    auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                 module{UNWRAP(session->analyze("rename_cfg.gh"))};
     const lsp::reference_index references{session->get_manager()};
     const auto                 target{lsp::rename_target_at(
         session->get_manager(), references, *module, {0, 10}, [](const auto&) { return true; })};

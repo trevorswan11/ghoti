@@ -87,11 +87,11 @@ class analysis_snapshot {
     }
 
   private:
-    u64                         revision_;
-    mod::overlay_loader         files_;
-    stdx::box<analysis_session> session_;
-    workspace_map               workspace_index_;
-    touched_modules             diagnostics_;
+    u64                           revision_;
+    mod::overlay_loader           files_;
+    stdx::box<analysis_session>   session_;
+    workspace_map                 workspace_index_;
+    touched_modules               diagnostics_;
     std::once_flag                references_found_;
     stdx::option<reference_index> references_;
 };
