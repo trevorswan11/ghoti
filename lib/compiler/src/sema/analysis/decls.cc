@@ -171,11 +171,11 @@ auto compilation::resolve_decl(
     if (!value) {
         state.status = decl_status::FAILED;
         if (value.error() == stop::RUNTIME) {
-            return report_runtime_need(u,
-                                       d.node ? source{*d.node} : use,
-                                       sema::error::COMPTIME_EVALUATION_FAILED,
-                                       fmt::format("'{}' can't be evaluated at compile time",
-                                                   u.uir->string(d.name)));
+            return report_runtime_need(
+                u,
+                d.node ? source{*d.node} : use,
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("'{}' can't be evaluated at compile time", u.uir->string(d.name)));
         }
         return stdx::err{value.error()};
     }

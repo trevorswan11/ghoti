@@ -49,11 +49,11 @@ class analysis_worker {
     finished_callback on_finished_;
     mod::parse_cache  parse_cache_;
 
-    std::mutex                    mutex_;
-    std::condition_variable_any   wake_;
+    std::mutex                               mutex_;
+    std::condition_variable_any              wake_;
     stdx::option<analysis_inputs>            next_;
     std::vector<stdx::rc<analysis_snapshot>> retired_;
-    std::atomic<bool>             cancel_{false};
+    std::atomic<bool>                        cancel_{false};
     std::jthread thread_; // Last, so the thread stops before anything it uses is destroyed
 };
 
