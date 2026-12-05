@@ -1066,8 +1066,7 @@ auto index_names(lowered_module& item) -> void {
         });
     }
 
-    // Lowering and Sema can each find the same identifier, which the LSP lists once, in source
-    // order so it can search by position
+    // Lowering and Sema can each find the same identifier in source order
     auto&      positions{m.identifier_positions};
     const auto by_position{
         [&m](ast::node_id id) { return std::pair{m.ast.location_of(id), id.get_index()}; }};
