@@ -551,7 +551,7 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
         return builder_.CreateLoad(slice_ty, table, "tests.slice");
     }
 
-    // Mirrors `builtin.SourceLocation`; its `function: Option([]u8)` payload lays out like a slice
+    // Mirrors `builtin.SourceLocation`; its `function: Option([:0]u8)` payload lays out like a slice
     auto* option_ty{llvm::StructType::get(context_, {types_.get_int32_ty(), slice_ty})};
     auto* loc_struct_ty{llvm::StructType::get(
         context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), option_ty})};
@@ -806,7 +806,9 @@ auto llvm_lowering::option_text(stdx::option<std::string_view> text, llvm::Struc
     }
 
     auto* slice_ty{types_.translate_slice_type()};
-    auto* data{llvm::ConstantDataArray::getString(context_, *text, false)};
+    // Terminated like the `[:0]u8` it is, which also keeps an exactly 4, 8 or 16 byte name out of
+    // Mach-O's 1-aligned `__literal*` sections, where lld reads it with a word load
+    auto* data{llvm::ConstantDataArray::getString(context_, *text, true)};
     auto* chars{new llvm::GlobalVariable(
         *llvm_module_, data->getType(), true, llvm::GlobalValue::PrivateLinkage, data, "loc.str")};
     chars->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);

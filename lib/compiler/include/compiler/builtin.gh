@@ -79,7 +79,7 @@ pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
-    pub function: Option([]u8) = .empty, /// The function it's in, as `module.Type.name`
+    pub function: Option([:0]u8) = .empty, /// The function it's in, as `module.Type.name`
 };
 
 pub const Test = struct {

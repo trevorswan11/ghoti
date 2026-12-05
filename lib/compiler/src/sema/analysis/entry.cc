@@ -369,7 +369,9 @@ auto analyzer::builtin_src(const source& src) -> result<operand> {
     if (is_comptime()) {
         // At runtime codegen fills in the function, which a fold has to know now
         const auto name{
-            fn_ ? stdx::option<ip::index>{pool.intern(comp_.qualified_name(*fn_), path_type)}
+            fn_ ? stdx::option<ip::index>{pool.intern(
+                      comp_.qualified_name(*fn_),
+                      ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false)))}
                 : stdx::none};
         const auto function{TRY(info_option("SourceLocation", "function", name, src))};
         return operand{
