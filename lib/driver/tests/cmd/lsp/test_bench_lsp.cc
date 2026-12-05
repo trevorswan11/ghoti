@@ -156,8 +156,7 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     const auto target_line{read<usize>(work.target["line"])};
     const auto edited_at_target{[&] { return with_line_comment(text, target_line, ++edits); }};
 
-    // Timed until the hover is answered, then the edit's diagnostics are read so the next starts
-    // with nothing pending
+    // Timed until hover is answered, then reads edit diagnostics so the next starts clean
     const auto hover_after{[&](const auto& edit) {
         std::vector<f64> samples;
         for (usize i{0}; i < RUNS; ++i) {
