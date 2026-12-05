@@ -1,3 +1,4 @@
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <string_view>
@@ -5,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
@@ -74,6 +76,26 @@ TEST_CASE("A parse cache reparses a file whose text changed") {
 
     cache.retain([](const std::filesystem::path&) { return false; });
     CHECK(cache.size() == 0);
+}
+
+TEST_CASE("A parse cache finds a disk file's parse only while its stamp holds") {
+    mod::parse_cache      cache;
+    const mod::file_stamp stamp{.written = std::filesystem::file_time_type{}, .size = 12};
+    CHECK_FALSE(cache.find("a.gh", stamp));
+
+    const auto parsed{cache.get("a.gh", "const x = 1;", stamp)};
+    CHECK(cache.find("a.gh", stamp) == parsed);
+    CHECK_FALSE(cache.find("a.gh", mod::file_stamp{.written = stamp.written, .size = 13}));
+
+    // The same text read again under a new stamp keeps the parse and takes the stamp
+    const mod::file_stamp touched{.written = stamp.written + std::chrono::seconds{1}, .size = 12};
+    CHECK(cache.get("a.gh", "const x = 1;", touched) == parsed);
+    CHECK(cache.find("a.gh", touched) == parsed);
+    CHECK_FALSE(cache.find("a.gh", stamp));
+
+    // Text from an overlay has no stamp, so it's never found by one
+    DISCARD(cache.get("a.gh", "const x = 2;"));
+    CHECK_FALSE(cache.find("a.gh", touched));
 }
 
 } // namespace ghoti::tests

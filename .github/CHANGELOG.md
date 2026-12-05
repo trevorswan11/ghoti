@@ -1155,6 +1155,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - References to a symbol used 10,000 times take 45 ms, down from 13.8 s, and document symbols for an 80,000-line file take 70 ms, down from 6 s
     - Positions convert through each file's line index instead of scanning the text, an identifier is found under the cursor by binary search, and every definition's uses are indexed once per analysis, on the first request that needs them
     - Responses no longer copy every nested value of the JSON they're built from, which made workspace symbols on large files take a third less time
+- The language server answers sooner after an edit: a third sooner on std, from 520 ms to 340 ms, and from 1.7 s to 1.2 s on this repository (#826)
+    - A file on disk that hasn't changed since it was parsed, by its size and write time, isn't read again
+    - Each path is made canonical once per server, rather than on every lookup, which touched the file system once per component
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language

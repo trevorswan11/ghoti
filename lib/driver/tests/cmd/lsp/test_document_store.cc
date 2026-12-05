@@ -342,3 +342,25 @@ TEST_CASE("Known roots sharing a session don't get each other's declared types")
 }
 
 } // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("a closed import edited on disk is read again, and an untouched one is not") {
+    tempdir dir{"disk_stamp_root"};
+    dir.write("dep.gh", "pub const n: i32 = true;\n");
+    const auto dep{dir.path / "dep.gh"};
+    const auto root{dir.path / "root.gh"};
+
+    lsp::document_store store{std::cerr};
+    const auto          source{[](int n) {
+        return fmt::format("import \"dep.gh\" as dep; pub const m = dep.n + {};\n", n);
+    }};
+    CHECK(UNWRAP(find(store.update(root, source(1)), dep)).size() == 1);
+    CHECK(UNWRAP(find(store.update(root, source(2)), dep)).size() == 1);
+
+    // Saved by another program, with a different size and write time
+    dir.write("dep.gh", "pub const n: i32 = 1;\n");
+    CHECK(UNWRAP(find(store.update(root, source(3)), dep)).empty());
+}
+
+} // namespace ghoti::tests

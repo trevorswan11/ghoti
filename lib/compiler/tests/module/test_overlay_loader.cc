@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -60,6 +61,25 @@ TEST_CASE("Path load on directory on disk with no overlay") {
     const mod::diagnostic expected{fmt::format("Path '{}' is not a file", normalized.string()),
                                    mod::error::PATH_IS_NOT_FILE};
     CHECK(actual == expected);
+}
+
+TEST_CASE("A disk file has a stamp, and an overlaid or missing one has none") {
+    mod::overlay_loader loader;
+    const auto          stamp{UNWRAP(loader.stamp_of(mock_path))};
+    CHECK(stamp.size == std::filesystem::file_size(mock_path));
+    CHECK(loader.stamp_of(mock_path) == stamp);
+
+    CHECK(loader.add(mock_path, "overlaid content"));
+    CHECK_FALSE(loader.stamp_of(mock_path));
+    CHECK_FALSE(loader.stamp_of("lib/compiler/tests/module/mock"));
+}
+
+TEST_CASE("Copies of a loader agree on a path's canonical form") {
+    mod::overlay_loader loader;
+    const auto          canonical{UNWRAP(loader.normalize(mock_path))};
+    auto                copy{loader};
+    CHECK(UNWRAP(copy.normalize(mock_path)) == canonical);
+    CHECK(UNWRAP(copy.normalize(canonical)) == canonical);
 }
 
 } // namespace ghoti::tests
