@@ -1,9 +1,12 @@
 #include "driver/cmd/lsp/workspace_symbols.hh"
 
+#include <cctype>
 #include <string>
 #include <vector>
 
+#include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"

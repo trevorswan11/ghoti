@@ -12,6 +12,7 @@
 
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/server.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
 #include "support/env.hh"
@@ -272,14 +273,20 @@ TEST_CASE("ghoti lsp publishes only diagnostics that changed, with the version t
 
 TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {
     lsp_session session;
-    session.open(URI, "pub const f = fn(): i32 {\nreturn 1;\n};\n");
+    constexpr std::string_view unformatted{"pub const f = fn(): i32 {\nreturn 1;\n};\n"};
+    session.open(URI, unformatted);
 
+    // The document as the client has it after applying the edit, which spans only what changed
     const auto format_with = [&](i64 tab_size) {
         const auto response =
             session.request("textDocument/formatting",
                             {{"textDocument", {{"uri", URI}}},
                              {"options", {{"tabSize", tab_size}, {"insertSpaces", true}}}});
-        return read<std::string>(response["result"][0]["newText"]);
+        REQUIRE(response["result"].size() == 1);
+        const auto& edit{response["result"][0]};
+        const auto  change = lsp::json::array(
+            {{{"range", edit["range"]}, {"text", read<std::string>(edit["newText"])}}});
+        return lsp::apply_content_changes(std::string{unformatted}, change).value();
     };
     CHECK(format_with(0) == "pub const f = fn(): i32 {\n return 1;\n};\n");
     CHECK(format_with(-4) == "pub const f = fn(): i32 {\n return 1;\n};\n");

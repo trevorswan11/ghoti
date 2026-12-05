@@ -3,6 +3,9 @@
 #include <string>
 #include <vector>
 
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "support/diagnostic.hh"
 
@@ -18,5 +21,8 @@ struct workspace_symbol_entry {
 // Every top-level declaration in `module`, for accumulation into a workspace-wide index
 [[nodiscard]] auto module_workspace_symbols(const mod::module_t& module)
     -> std::vector<workspace_symbol_entry>;
+
+// The most workspace symbols a query answers with, best matches first
+inline constexpr usize MAX_WORKSPACE_SYMBOLS{1'000};
 
 } // namespace ghoti::lsp

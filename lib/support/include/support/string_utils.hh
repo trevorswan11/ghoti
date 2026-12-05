@@ -105,11 +105,13 @@ template <usize Cap = 64>
 [[nodiscard]] auto is_digit(char c) noexcept -> bool;
 [[nodiscard]] auto is_alnum(char c) noexcept -> bool;
 [[nodiscard]] auto is_space(char c) noexcept -> bool;
-[[nodiscard]] auto is_word(char c) -> bool;
-[[nodiscard]] auto is_ascii_identifier(std::string_view token) -> bool;
-[[nodiscard]] auto is_identifier_start(char c) -> bool;
+[[nodiscard]] auto is_word(char c) noexcept -> bool;
+[[nodiscard]] auto is_upper(char c) noexcept -> bool;
+[[nodiscard]] auto is_lower(char c) noexcept -> bool;
+[[nodiscard]] auto is_ascii_identifier(std::string_view token) noexcept -> bool;
+[[nodiscard]] auto is_identifier_start(char c) noexcept -> bool;
 
-[[nodiscard]] constexpr auto utf8_width(char c) -> usize {
+[[nodiscard]] constexpr auto utf8_width(char c) noexcept -> usize {
     const auto byte{static_cast<u8>(c)};
     if (byte >= 0xF0) { return 4; }
     if (byte >= 0xE0) { return 3; }
@@ -157,5 +159,9 @@ template <stdx::NumericIntegral I>
     if (res.ec == std::errc{} && res.ptr == view.cend()) { return i; }
     return stdx::none;
 }
+
+// How well `name` matches `query`, whose characters must all appear in it in order, ignoring case
+[[nodiscard]] auto fuzzy_score(std::string_view name, std::string_view query) noexcept
+    -> stdx::option<i64>;
 
 } // namespace ghoti::string_utils
