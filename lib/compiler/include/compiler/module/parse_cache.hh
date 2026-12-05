@@ -6,6 +6,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -41,14 +42,12 @@ class parse_cache {
     ~parse_cache()         = default;
     MAKE_MOVE_ONLY(parse_cache);
 
-    // The parse of `path` holding exactly `text`, parsing it on a miss. `stamp` is the disk file's
-    // the text was read from, if it was
+    // The parse of `path` holding exactly `text`, parsing it on a miss
     [[nodiscard]] auto get(const std::filesystem::path& path,
                            std::string                  text,
                            stdx::option<file_stamp> stamp = stdx::none) -> stdx::rc<const entry>;
 
-    // The parse of `path` when it was read from a disk file that still has `stamp`, so the file
-    // needn't be read again
+    // The parse of `path` when it was read from a disk file that still has `stamp`
     [[nodiscard]] auto find(const std::filesystem::path& path, const file_stamp& stamp) const
         -> stdx::option<stdx::rc<const entry>>;
 
