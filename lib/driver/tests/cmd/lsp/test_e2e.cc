@@ -1013,8 +1013,7 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                                },
                            },
                        });
-    // The analysis reaches helper.gh again, but its diagnostics didn't change, so only main.gh's
-    // are published
+    // The analysis reaches helper.gh again, but its diagnostics didn't change
     const auto main_diag = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     CHECK(main_diag["params"]["diagnostics"].empty());
     CHECK(main_diag["params"]["version"] == 1);
