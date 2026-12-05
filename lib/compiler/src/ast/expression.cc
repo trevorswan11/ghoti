@@ -937,8 +937,9 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
                                    parser.get_peek_token());
         }
     } else {
-        non_break =
-            TRY(parser.try_parse_restricted_alternate(syntax::error::ILLEGAL_LOOP_NON_BREAK));
+        // As `while`'s and `if`'s, the alternate leaves its semicolon to the enclosing context
+        non_break = TRY(parser.try_parse_restricted_alternate(
+            syntax::error::ILLEGAL_LOOP_NON_BREAK, syntax::semicolon_behavior::ALLOWED));
     }
 
     // The number of captures must align with the number of iterables
@@ -2393,8 +2394,8 @@ auto label_expr::parse(syntax::parser& parser, expr_handle name)
     }
     parser.advance();
 
-    // The body has to be constructed in place from a lambda as it cannot be default initialized
-    const auto raw_stmt{TRY(parser.parse_statement())};
+    // A loop's `else` value ends the body without a semicolon
+    const auto raw_stmt{TRY(parser.parse_statement(syntax::semicolon_behavior::ALLOWED))};
     const auto body{TRY(deconstruct_body(parser, raw_stmt))};
 
     return parser.add_expr<label_expr>(

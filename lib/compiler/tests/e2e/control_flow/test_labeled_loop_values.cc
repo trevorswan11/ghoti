@@ -162,4 +162,30 @@ TEST_CASE("labeled loop values are re-typed per generic instantiation") {
     )") == 5);
 }
 
+TEST_CASE("labeled loops with an `else` value are match arms and arguments") {
+    CHECK(helpers::compile_and_run(R"(
+        const has = fn(set: []u8, x: u8, k: u8): bool {
+            return match (k) {
+                0 => false,
+                1 => found: for (set) |v| {
+                    if (v == x) break :found true;
+                } else false,
+                _ => scan: while (k > 100) {
+                    break :scan true;
+                } else false,
+            };
+        };
+        const id = fn(n: i32): i32 { return n; };
+        pub const main = fn(): i32 {
+            let n = id(sum: for ([_]i32{ 1, 2, 3 }) |v| {
+                if (v == 9) break :sum 0;
+            } else 40);
+            let hits = @intFromBool(i32, has("abc", 'b', 1)) +
+                @intFromBool(i32, has("abc", 'z', 1)) +
+                @intFromBool(i32, has("abc", 'a', 2));
+            return n + hits + 1;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests
