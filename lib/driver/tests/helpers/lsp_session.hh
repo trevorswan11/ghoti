@@ -67,8 +67,7 @@ class lsp_session {
     auto               notify(std::string_view method, lsp::json params) -> void;
     // Sends a request without waiting for its answer, returning its id
     [[nodiscard]] auto send_request(std::string_view method, lsp::json params) -> i64;
-    // The response to `id`, reading on until it comes. Responses to other requests are kept, and a
-    // second response to one request fails the test
+    // Reads until `id` responds, buffering other responses and failing on duplicates
     [[nodiscard]] auto await_response(i64 id) -> lsp::json;
     // Whether the response to `id` has been read
     [[nodiscard]] auto has_response(i64 id) const -> bool;
@@ -98,9 +97,9 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
     // Responses read while awaiting another, and the ids of every response read
-    ankerl::unordered_dense::map<i64, lsp::json>         responses_;
-    ankerl::unordered_dense::set<i64>                    answered_;
-    ankerl::unordered_dense::map<std::string, i64>       published_versions_;
+    ankerl::unordered_dense::map<i64, lsp::json>   responses_;
+    ankerl::unordered_dense::set<i64>              answered_;
+    ankerl::unordered_dense::map<std::string, i64> published_versions_;
     // How many times each document's diagnostics were published
     ankerl::unordered_dense::map<std::string, usize> published_;
     // The count when each document's diagnostics' text last changed
