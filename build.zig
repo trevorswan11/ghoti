@@ -226,6 +226,8 @@ pub const ProjectPaths = struct {
     const compiler_rt = "lib/compiler_rt/";
     const core = "lib/core/";
     pub const stdlib_entry = "lib/std/std.gh";
+    pub const core_entry = "lib/core/core.gh";
+    pub const compiler_rt_entry = "lib/compiler_rt/compiler_rt.gh";
     pub const cabi_fixture = "lib/compiler/tests/ffi/cabi.c";
     pub const site = "site/";
     const third_party = "third-party/";
@@ -240,6 +242,7 @@ const TestArtifacts = struct {
     support_tests: *std.Build.Step.Compile = undefined,
     compiler_tests: *std.Build.Step.Compile = undefined,
     driver_tests: *std.Build.Step.Compile = undefined,
+    ghoti: *std.Build.Step.Compile = undefined,
 
     pub fn configure(
         self: *const TestArtifacts,
@@ -271,6 +274,25 @@ const TestArtifacts = struct {
                 run.step.dependOn(b.getInstallStep());
                 test_step.dependOn(&run.step);
             }
+        }
+
+        // The ghoti-side suites, each run through `ghoti test` on its library's root
+        const GhotiSuite = struct { name: []const u8, root: []const u8, desc: []const u8 };
+        const suites = [_]GhotiSuite{
+            .{ .name = "std", .root = ProjectPaths.stdlib_entry, .desc = "the standard library" },
+            .{ .name = "core", .root = ProjectPaths.core_entry, .desc = "core" },
+            .{ .name = "compiler-rt", .root = ProjectPaths.compiler_rt_entry, .desc = "compiler_rt" },
+        };
+        const ghoti_step = b.step("test-ghoti", "Run the std, core and compiler_rt tests with `ghoti test`");
+        for (suites) |suite| {
+            const run = BuildHelper.runArtifactWithEnv(b, self.ghoti, stdlib_env);
+            run.addArg("test");
+            run.addFileArg2(b.path(suite.root), .{ .make_absolute = true });
+            run.has_side_effects = true;
+            const step = b.step(b.fmt("test-ghoti-{s}", .{suite.name}), b.fmt("Run {s}'s tests with `ghoti test`", .{suite.desc}));
+            step.dependOn(&run.step);
+            ghoti_step.dependOn(&run.step);
+            if (!install_only) test_step.dependOn(&run.step);
         }
 
         // The differential suite over every type and boundary value: slow, for release prep
@@ -745,7 +767,7 @@ fn addArtifacts(
         });
         const archive_fixture = b.addSystemCommand(&.{ b.graph.zig_exe, "ar", "rcs" });
         const fixture_archive = archive_fixture.addOutputFileArg(fixture_name);
-        archive_fixture.addFileArg(cabi_fixture.getEmittedBin());
+        archive_fixture.addFileArg2(cabi_fixture.getEmittedBin(), .{ .make_absolute = true });
         compiler_tests.root_module.addIncludePath(BuildHelper.header(b, "ghoti/test_fixtures.h", &.{
             .{ .name = "GHOTI_CABI_FIXTURE", .value = .{ .file = fixture_archive } },
         }));
@@ -792,6 +814,7 @@ fn addArtifacts(
             .support_tests = support_tests,
             .compiler_tests = compiler_tests,
             .driver_tests = driver_tests,
+            .ghoti = ghoti,
         };
         try tests.?.configure(b, config.cdb_steps, test_install_dir, config.install_tests_only);
     }
