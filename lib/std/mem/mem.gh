@@ -15,8 +15,7 @@ test {
 
 /// Stored as a power-of-two. Alignments compare by strictness, so `a >= b` is "`a` is at least
 /// as strict as `b`", and `max` is the stricter of two
-@[derive(std.cmp.Comparable)]
-pub const Alignment = enum : std.math.Log2Int(usize) {
+@[derive(std.cmp.Comparable)] pub const Alignment = enum : std.math.Log2Int(usize) {
     @"1" = 0,
     @"2" = 1,
     @"4" = 2,

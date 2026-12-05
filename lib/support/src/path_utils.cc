@@ -1,7 +1,6 @@
 #include "support/path_utils.hh"
 
 #include <cctype>
-#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -42,10 +41,7 @@ auto percent_decode(std::string_view s) -> std::string {
                                 std::isxdigit(static_cast<u8>(s[i + 2])) != 0};
         if (s[i] == '%' && has_hex_pair) {
             const auto val{stdx::string::substr(s, i + 1, 2)};
-            u8         byte;
-            const auto res{std::from_chars(val.cbegin(), val.cend(), byte, 16)};
-            ASSERT(res.ec == std::errc{} && res.ptr == val.cend());
-            out.push_back(static_cast<char>(byte));
+            out.push_back(static_cast<char>(*string_utils::parse_int<u8>(val)));
             i += 2;
         } else {
             out.push_back(s[i]);

@@ -8,6 +8,9 @@
 
 #include <nlohmann/json.hpp>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -63,7 +66,7 @@ auto json::erase_at(std::string_view pointer) -> void {
     if (parent.is_object()) {
         parent.erase(last);
     } else if (parent.is_array()) {
-        parent.erase(std::stoul(last));
+        if (const auto idx{string_utils::parse_int<usize>(last)}) { parent.erase(*idx); }
     }
 }
 

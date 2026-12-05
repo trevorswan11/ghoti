@@ -77,10 +77,10 @@ constexpr std::array<std::string_view, 4> GHOTI_MATH_SUFFIXES{"_f32", "_f64", "_
 [[nodiscard]] auto is_ghoti_math_name(std::string_view symbol) -> bool {
     constexpr std::string_view prefix{"__ghoti_"};
     if (!symbol.starts_with(prefix)) { return false; }
-    const auto rest{symbol.substr(prefix.size())};
+    const auto rest{stdx::string::substr(symbol, prefix.size())};
     for (const auto suffix : GHOTI_MATH_SUFFIXES) {
         if (!rest.ends_with(suffix)) { continue; }
-        const auto base{rest.substr(0, rest.size() - suffix.size())};
+        const auto base{stdx::string::substr(rest, 0, rest.size() - suffix.size())};
         for (u8 f{0}; f <= static_cast<u8>(math_function::TRUNC); ++f) {
             const auto function{static_cast<math_function>(f)};
             if (is_transcendental(function) && base == math_function_name(function)) {

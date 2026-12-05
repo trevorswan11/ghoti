@@ -2,16 +2,20 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <functional>
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <stdx/assert.hh>
 #include <stdx/fixed/hash_table.hh>
 #include <stdx/hash.hh>
+#include <stdx/option.hh>
 #include <stdx/string.hh>
+#include <stdx/type_traits.hh>
 #include <stdx/types.hh>
 
 namespace ghoti::string_utils {
@@ -144,5 +148,14 @@ class digest {
   private:
     u64 state_{0xcbf29ce484222325ULL};
 };
+
+template <stdx::NumericIntegral I>
+[[nodiscard]] constexpr auto parse_int(std::string_view view, u8 base = 10) noexcept
+    -> stdx::option<I> {
+    I          i;
+    const auto res{std::from_chars(view.cbegin(), view.cend(), i, base)};
+    if (res.ec == std::errc{} && res.ptr == view.cend()) { return i; }
+    return stdx::none;
+}
 
 } // namespace ghoti::string_utils

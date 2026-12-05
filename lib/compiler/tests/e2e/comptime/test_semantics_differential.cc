@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <bit>
-#include <charconv>
 #include <chrono>
 #include <iterator>
 #include <random>
@@ -15,10 +14,13 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "helpers/differential.hh"
 #include "support/env.hh"
+#include "support/string_utils.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -308,7 +310,7 @@ auto math_functions() -> std::vector<diff::expr_template> {
 auto with_type(std::string_view text, std::string_view type) -> std::string {
     std::string out;
     for (usize i{0}; i < text.size(); ++i) {
-        if (text.substr(i).starts_with("$T")) {
+        if (stdx::string::substr(text, i).starts_with("$T")) {
             out += type;
             ++i;
         } else {
@@ -336,9 +338,10 @@ auto composite_routes() -> std::vector<diff::expr_template> {
               "([_]$T{ {0}, {1}, {0} -% {1} })[2]",
               "(fn(x: $T): $T { return x *% {1}; })({0})",
               "if ({0} < {1}) {1} -% {0} else {0} -% {1}",
-              "blk: { let mut acc: $T = {0}; for (0..3) |_| { acc +%= {1}; } break :blk acc; }",
-              "match (@as(union(enum) { a: $T, b: void }, .{ .a = {0} })) { .a => |v| v ^ {1}, .b "
-              "=> {1} }"}) {
+              "blk: { let mut acc: $T = {0}; for (0..3) |_| { acc +%= {1}; } break :blk "
+              "acc; }",
+              "match (@as(union(enum) { a: $T, b: void }, .{ .a = {0} })) { .a => |v| v ^ "
+              "{1}, .b => {1} }"}) {
             add(text, type, type);
         }
         // `1` doesn't fit a one-bit signed type
@@ -488,8 +491,7 @@ TEST_CASE("Semantics fuzz", "[.fuzz-semantics]") {
     const auto budget{get_env("GHOTI_DIFF_FUZZ_MINUTES")};
     const auto replay_seed{get_env("GHOTI_DIFF_FUZZ_SEED")};
     if (!budget && !replay_seed) { SKIP("set GHOTI_DIFF_FUZZ_MINUTES or GHOTI_DIFF_FUZZ_SEED"); }
-    usize minutes{0};
-    if (budget) { std::from_chars(budget->data(), budget->data() + budget->size(), minutes); }
+    const auto minutes{budget ? UNWRAP(string_utils::parse_int<usize>(*budget)) : 0};
     struct family {
         std::string_view                 name;
         std::vector<diff::expr_template> templates;
@@ -514,11 +516,7 @@ TEST_CASE("Semantics fuzz", "[.fuzz-semantics]") {
 
     // `GHOTI_DIFF_FUZZ_SEED` replays one failing seed through every family once
     stdx::option<u64> replay;
-    if (replay_seed) {
-        u64 seed{0};
-        std::from_chars(replay_seed->data(), replay_seed->data() + replay_seed->size(), seed);
-        replay.emplace(seed);
-    }
+    if (replay_seed) { replay.emplace(UNWRAP(string_utils::parse_int<u64>(*replay_seed))); }
 
     const auto         deadline{std::chrono::steady_clock::now() + std::chrono::minutes{minutes}};
     std::random_device entropy;

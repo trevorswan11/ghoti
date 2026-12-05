@@ -4,7 +4,9 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <gsl/util>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/json.hh"
@@ -193,7 +195,7 @@ TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-on
     const auto line{found.at("result").at("range").at("start").at("line").get<usize>()};
     usize      start{0};
     for (usize i{0}; i < line; ++i) { start = text.find('\n', start) + 1; }
-    CHECK(text.substr(start, text.find('\n', start) - start).find("of") != std::string::npos);
+    CHECK(stdx::string::substr(text, start, text.find('\n', start) - start).contains("of"));
 }
 
 TEST_CASE("ghoti lsp lists a declaration once in its references") {
@@ -206,6 +208,24 @@ TEST_CASE("ghoti lsp lists a declaration once in its references") {
     const auto locations{found.at("result")};
     REQUIRE(locations.size() == 2);
     CHECK(locations.at(0) != locations.at(1));
+}
+
+TEST_CASE("ghoti lsp keeps reading edits while the client hasn't read what it published") {
+    // Enough diagnostics that publishing them fills the pipe to a client busy writing
+    tempdir     dir{"session_flood"};
+    std::string broken;
+    for (usize i{0}; i < 40; ++i) { broken += fmt::format("pub const x{}: i32 = true;\n", i); }
+    for (usize file{0}; file < 60; ++file) { dir.write(fmt::format("f{}.gh", file), broken); }
+
+    lsp_session session{{.workspace = dir.path}};
+    const auto  uri{path_utils::path_to_uri(dir.path / "f0.gh")};
+    std::string large{broken};
+    while (large.size() < 64 * 1'024) { large += "// padding the edit out to a large message\n"; }
+
+    session.open(uri, "pub const ${x}x = 1;\n");
+    for (usize i{0}; i < 16; ++i) { session.send_change(uri, large); }
+    session.send_change(uri, "pub const ${x}x = 1;\n");
+    CHECK(session.request("textDocument/hover", session.at(uri, "x")).contains("result"));
 }
 
 TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {

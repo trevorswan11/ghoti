@@ -1143,6 +1143,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: when a syntax error dropped a top-level declaration, the LSP also reported every use of it as undeclared or not callable (#825)
 - Fixed: LSP references listed a declaration twice when asked to include it (#825)
 - Fixed: LSP formatting took a tab size of 0, which flattened every indent, or a negative or huge one, which wrapped around; it's kept between 1 and 16 (#825)
+- Fixed: the language server could stop reading messages while its output went unread, so a client that wrote a large edit before reading the diagnostics the server was publishing hung both of them; reading input no longer flushes output (#825)
+- Fixed: the LSP took a variable initialized from a member constant written `.name`, like `let list: ArrayList(u8) = .empty`, for the constant, so go-to-definition on the variable went to `empty` (#825)
+- `zig build bench-lsp` measures the language server's latency on std, the repository and two generated large files, and fails when a number regresses past this machine's baseline in `zig-out/bench-lsp` (#825)
+    - `-Dbench-record` makes a run the new baseline, and `-Dbench-budget=phase1` or `phase2` also holds it to the LSP plan's targets
+    - Run it with `--release`: a debug build is several times slower
+- `zig build test-lsp-std` checks the language server over all of std: hover and go-to-definition on every identifier, and renaming a sample of declarations without adding a diagnostic (#825)
 - Fixed: the LSP took a variable initialized from an anonymous union initializer, `let u: U = .{ .int = 3 }`, for the field it sets, so hover showed the field's type, go-to-definition went to the field, and renaming the field renamed the variable (#825)
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 

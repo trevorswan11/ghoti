@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -5,17 +6,20 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "helpers/fuzz.hh"
 #include "helpers/fuzz_lsp.hh"
 #include "helpers/fuzz_reduce.hh"
 #include "helpers/fuzz_syntax.hh"
+#include "support/string_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
@@ -79,7 +83,7 @@ TEST_CASE("Node spans cut out each node's own text") {
 
     std::vector<std::string_view> texts;
     for (const auto& span : spans) {
-        texts.emplace_back(PROGRAM.substr(span.begin, span.end - span.begin));
+        texts.emplace_back(stdx::string::substr(PROGRAM, span.begin, span.end - span.begin));
     }
     CHECK(std::ranges::contains(texts, std::string_view{"1 + 2"}));
     CHECK(std::ranges::contains(texts, std::string_view{"return s.x;"}));
@@ -134,11 +138,13 @@ TEST_CASE("Language server scripts are framed sessions") {
     usize       messages{0};
     std::string last;
     while (at < script.size()) {
-        REQUIRE(script.substr(at).starts_with("Content-Length: "));
+        std::string_view script_view{script};
+        REQUIRE(stdx::string::substr(script_view, at).starts_with("Content-Length: "));
         const auto header_end{script.find("\r\n\r\n", at)};
         REQUIRE(header_end != std::string::npos);
-        const auto length{std::stoul(script.substr(at + 16, header_end - at - 16))};
-        last = script.substr(header_end + 4, length);
+        const auto length{UNWRAP(string_utils::parse_int<usize>(
+            stdx::string::substr(script_view, at + 16, header_end - at - 16)))};
+        last = stdx::string::substr(script, header_end + 4, length);
         at   = header_end + 4 + length;
         ++messages;
     }

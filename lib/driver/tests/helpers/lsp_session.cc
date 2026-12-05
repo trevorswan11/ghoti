@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -39,8 +40,11 @@ namespace {
 lsp_session::lsp_session() : lsp_session{options{}} {}
 
 lsp_session::lsp_session(options opts)
-    : proc_{stdx::make_box<piped_process>(mock_argv{std::vector<std::string>{
-          ghoti_binary_path().string(), "lsp", "--debounce-ms", std::move(opts.debounce_ms)}})} {
+    : proc_{stdx::make_box<piped_process>(
+          mock_argv{std::vector<std::string>{opts.binary.value_or(ghoti_binary_path()).string(),
+                                             "lsp",
+                                             "--debounce-ms",
+                                             std::move(opts.debounce_ms)}})} {
     REQUIRE(proc_->is_running());
     if (!opts.initialize) { return; }
 
@@ -73,6 +77,7 @@ auto lsp_session::document_uri(std::string_view name) -> std::string {
 
 auto lsp_session::open(std::string_view uri, std::string_view marked_text) -> void {
     versions_.insert_or_assign(std::string{uri}, 1);
+    expect_diagnostics(uri);
     notify(
         "textDocument/didOpen",
         {{"textDocument",
@@ -81,11 +86,16 @@ auto lsp_session::open(std::string_view uri, std::string_view marked_text) -> vo
 }
 
 auto lsp_session::change(std::string_view uri, std::string_view marked_text) -> void {
+    send_change(uri, marked_text);
+    await_diagnostics(uri);
+}
+
+auto lsp_session::send_change(std::string_view uri, std::string_view marked_text) -> void {
     const auto version{++versions_[std::string{uri}]};
+    expect_diagnostics(uri);
     notify("textDocument/didChange",
            {{"textDocument", {{"uri", uri}, {"version", version}}},
             {"contentChanges", lsp::json::array({{{"text", unmark(marked_text)}}})}});
-    await_diagnostics(uri);
 }
 
 auto lsp_session::position(std::string_view marker) const -> lsp::json {
@@ -143,22 +153,26 @@ auto lsp_session::await_response(i64 id) -> lsp::json {
 }
 
 auto lsp_session::await_diagnostics(std::string_view uri) -> void {
-    while (true) {
+    // A response read since the text changed may have been preceded by them already
+    const auto key{document_key(uri)};
+    while (published_[key] <= awaited_[key]) {
         auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
         REQUIRE(message);
         keep(*message);
-        if (message->member("method") == "textDocument/publishDiagnostics" &&
-            document_key(message->at("params").at("uri").get<std::string>()) == document_key(uri)) {
-            return;
-        }
     }
+}
+
+auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
+    const auto key{document_key(uri)};
+    awaited_.insert_or_assign(key, published_[key]);
 }
 
 auto lsp_session::keep(const lsp::json& notification) -> void {
     if (notification.member("method") != "textDocument/publishDiagnostics") { return; }
     const auto params{notification.at("params")};
-    diagnostics_.insert_or_assign(document_key(params.at("uri").get<std::string>()),
-                                  lsp::json{params.at("diagnostics")});
+    const auto key{document_key(params.at("uri").get<std::string>())};
+    ++published_[key];
+    diagnostics_.insert_or_assign(key, lsp::json{params.at("diagnostics")});
 }
 
 auto lsp_session::unmark(std::string_view marked_text) -> std::string {
@@ -174,9 +188,10 @@ auto lsp_session::unmark(std::string_view marked_text) -> std::string {
             const auto start{i + (braced ? 2 : 1)};
             auto       end{start};
             while (end < marked_text.size() && string_utils::is_word(marked_text[end])) { ++end; }
-            const auto column{utf16_length(std::string_view{text}.substr(line_start))};
-            markers_.insert_or_assign(std::string{marked_text.substr(start, end - start)},
-                                      lsp::json{{"line", line}, {"character", column}});
+            const auto column{utf16_length(stdx::string::substr(text, line_start))};
+            markers_.insert_or_assign(
+                std::string{stdx::string::substr(marked_text, start, end - start)},
+                lsp::json{{"line", line}, {"character", column}});
             i = braced ? end : end - 1;
             continue;
         }

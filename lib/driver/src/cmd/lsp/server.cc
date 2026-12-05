@@ -212,6 +212,8 @@ auto lsp_server::execute() -> stdx::result<void, clap::error> {
 #if GHOTI_WINDOWS
     win32::set_binary_stdio();
 #endif
+    // Prevent hangs as `std::cin` flushes `std::cout` before each read
+    std::cin.tie(nullptr);
 
     state server{error_stream_};
     // The reader stops on its own after the last message the loop below acts on

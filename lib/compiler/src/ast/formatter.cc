@@ -305,7 +305,9 @@ auto formatter::dot_follows(const source_location& from, std::string_view op) co
 
     // Past the closing parentheses and blanks before the operator, then past it and its blanks
     skip(" \t\r\n)");
-    if (!source_.substr(std::min(at, source_.size())).starts_with(op)) { return false; }
+    if (!stdx::string::substr(source_, std::min(at, source_.size())).starts_with(op)) {
+        return false;
+    }
     at += op.size();
     skip(" \t\r\n");
     return at < source_.size() && source_[at] == '.';
@@ -319,7 +321,7 @@ auto formatter::continues_after_semicolon(const expr_stmt& stmt) const -> bool {
         while (at < source_.size()) {
             if (std::string_view{" \t\r\n"}.contains(source_[at])) {
                 ++at;
-            } else if (source_.substr(at).starts_with("//")) {
+            } else if (stdx::string::substr(source_, at).starts_with("//")) {
                 while (at < source_.size() && source_[at] != '\n') { ++at; }
             } else {
                 break;

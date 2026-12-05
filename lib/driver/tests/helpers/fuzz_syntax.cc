@@ -1,6 +1,5 @@
 #include "helpers/fuzz_syntax.hh"
 
-#include <algorithm>
 #include <array>
 #include <random>
 #include <string>
@@ -114,9 +113,9 @@ constexpr std::array STATEMENT_WRAPPERS{
 
 [[nodiscard]] auto splice(std::string_view source, usize begin, usize end, std::string_view with)
     -> std::string {
-    std::string out{source.substr(0, begin)};
+    std::string out{stdx::string::substr(source, 0, begin)};
     out += with;
-    out += source.substr(end);
+    out += stdx::string::substr(source, end);
     return out;
 }
 
@@ -234,11 +233,11 @@ auto mutate_syntax(std::string_view              source,
         if (!b) { break; }
         const auto& [first, second]{a.begin < b->begin ? std::pair{&a, &*b} : std::pair{&*b, &a}};
         if (first->end > second->begin) { break; }
-        std::string out{source.substr(0, first->begin)};
+        std::string out{stdx::string::substr(source, 0, first->begin)};
         out += text_of(source, *second);
-        out += source.substr(first->end, second->begin - first->end);
+        out += stdx::string::substr(source, first->end, second->begin - first->end);
         out += text_of(source, *first);
-        out += source.substr(second->end);
+        out += stdx::string::substr(source, second->end);
         return out;
     }
     case WRAP: {

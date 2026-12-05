@@ -34,6 +34,7 @@
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests::fuzz {
 
@@ -342,10 +343,11 @@ constexpr std::array<std::string_view, 13> CRASH_LITERALS{
          at = output.find("panic:", at + 1)) {
         const auto start{output.rfind('\n', at == 0 ? 0 : at - 1)};
         const auto line{start == std::string_view::npos || at == 0 ? 0 : start + 1};
-        const auto lead{output.substr(line, at - line)};
+        const auto lead{stdx::string::substr(output, line, at - line)};
         if (lead.empty()) { return at; }
         if (lead.starts_with("thread ") && lead.ends_with(' ') &&
-            std::ranges::all_of(lead.substr(7, lead.size() - 8), string_utils::is_digit)) {
+            std::ranges::all_of(stdx::string::substr(lead, 7, lead.size() - 8),
+                                string_utils::is_digit)) {
             return at;
         }
     }
@@ -757,8 +759,10 @@ auto signature(const outcome& run) -> std::string {
         }
 
         // A changed meaning is told apart by the syntax tree nodes it changed
-        if (const auto nodes{changed_nodes(output.substr(*marker))}) { blanked += *nodes; }
-        return fmt::format("{}{}", prefix, blanked.substr(0, SIGNATURE_LENGTH));
+        if (const auto nodes{changed_nodes(stdx::string::substr(output, *marker))}) {
+            blanked += *nodes;
+        }
+        return fmt::format("{}{}", prefix, stdx::string::substr(blanked, 0, SIGNATURE_LENGTH));
     }
 
     // The last line of output, if any
@@ -839,7 +843,7 @@ auto harness::from_env() -> harness {
     std::filesystem::create_directories(h.work_dir);
     std::filesystem::create_directories(h.cases_dir);
     if (const auto jobs{get_env("GHOTI_FUZZ_JOBS")}) {
-        h.jobs = std::max<usize>(1, std::stoul(std::string{*jobs}));
+        h.jobs = std::max<usize>(1, UNWRAP(string_utils::parse_int<usize>(*jobs)));
     } else {
         h.jobs = std::max<usize>(1, std::thread::hardware_concurrency());
     }

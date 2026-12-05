@@ -1,0 +1,23 @@
+//! Helpers the probe imports
+
+/// Adds two numbers
+pub const add = fn(a: i32, b: i32): i32 {
+    return a + b;
+};
+
+pub const LIMIT: i32 = 10;
+
+pub const Color = enum { red, green, blue };
+
+pub const Point = struct {
+    pub x: i32,
+    pub y: i32,
+
+    pub const zero = fn(): Point {
+        return Point{ .x = 0, .y = 0 };
+    };
+
+    pub const dist = fn(&self, other: Point): i32 {
+        return (self.x - other.x) + (self.y - other.y);
+    };
+};

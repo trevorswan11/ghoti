@@ -22,6 +22,7 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "ghoti/config.h"
@@ -186,7 +187,7 @@ auto open_child_stdin(const std::filesystem::path& file) -> ::HANDLE {
 auto environment_block(const std::vector<std::pair<std::string, std::string>>& overrides)
     -> std::string {
     const auto overridden{[&](std::string_view entry) {
-        const auto name{entry.substr(0, entry.find('=', 1))};
+        const auto name{stdx::string::substr(entry, 0, entry.find('=', 1))};
         return std::ranges::any_of(overrides, [&](const auto& o) {
             return std::ranges::equal(name, o.first, [](char a, char b) {
                 return std::tolower(static_cast<u8>(a)) == std::tolower(static_cast<u8>(b));
@@ -350,7 +351,7 @@ auto spawn(const mock_argv&                           args,
     if (!setup.env.empty()) {
         for (char** at{environ}; *at != nullptr; ++at) {
             const std::string_view entry{*at};
-            const auto             name{entry.substr(0, entry.find('='))};
+            const auto             name{stdx::string::substr(entry, 0, entry.find('='))};
             if (std::ranges::none_of(setup.env, [&](const auto& o) { return o.first == name; })) {
                 env_storage.emplace_back(entry);
             }

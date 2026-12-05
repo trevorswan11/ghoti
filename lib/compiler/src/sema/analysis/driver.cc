@@ -1,7 +1,7 @@
 #include <algorithm>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <iostream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +10,7 @@
 #include <ankerl/unordered_dense.h>
 #include <fmt/base.h>
 #include <fmt/format.h>
+#include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
@@ -237,7 +238,7 @@ auto compilation::run() -> outcome {
     const bool sound{std::ranges::all_of(units(), [](const unit& u) { return u.source->is_ok(); })};
     if (const auto found{sound ? gir::verify(gir_) : std::vector<gir::violation>{}};
         !found.empty()) {
-        fmt::print(stderr, "GIR verifier:\n{}", gir::format_violations(found));
+        fmt::print(std::cerr, "GIR verifier:\n{}", gir::format_violations(found));
         std::abort();
     }
 #endif
