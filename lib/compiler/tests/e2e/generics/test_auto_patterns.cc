@@ -51,9 +51,10 @@ TEST_CASE("`mut?` under `auto` takes the argument's own mutability") {
 TEST_CASE("an argument that doesn't match an `auto` pattern is an error at the call") {
     const auto mismatch{
         [](std::string_view src) { CHECK(helpers::raised(src, sema::error::TYPE_MISMATCH)); }};
+    // A value is borrowed for a read-only `&auto`, but a mutable one takes only a written `&mut`
     mismatch(R"(
-        const f = fn(x: &auto): i32 { return 1; };
-        pub const main = fn(): i32 { let a: i64 = 3; return f(a); };
+        const f = fn(x: &mut auto): i32 { return 1; };
+        pub const main = fn(): i32 { let mut a: i64 = 3; return f(a); };
     )");
     mismatch(R"(
         const f = fn(x: &mut auto): i32 { return 1; };

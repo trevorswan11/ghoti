@@ -1437,6 +1437,19 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a compile-time `[N]u8` built from integers, as `.{ 104, 105 }` or an array a compile-time call filled, couldn't be read as text, so it couldn't be a `@compileError` message or a known `[]u8`
 - Fixed: a parameter, local or capture named like a field, union variant or enum variant of the enclosing type was reported as shadowing it, as `init = fn(x: i32, y: i32): Point`, though a field is only reached through an instance (#767)
     - A name matching a member declaration, like `const limit = 4;`, still shadows it, since methods read members bare
+- Fixed: a `for` loop with an `else` value, or a labeled `while` with one, had to end in `;`, so it couldn't be a match arm or an argument: `_ => found: for (set) |v| { if (v == x) break :found true; } else false,`
+- A `T` passed for a read-only `&T` parameter is borrowed implicitly: `peek(big)` is `peek(&big)`, so a function can take a large argument by reference without its callers writing `&`
+    - The argument is borrowed where it lives, an element or field included: `peek(items[i])` and `peek(s.inner)` read the caller's storage, not a copy
+    - An untyped value of the parameter's kind, as `5` for a `&i32` or `.{ .x = 1 }` for a `&P`, becomes a `T` that lives for the call
+    - Direct, generic, method, closure and function-value calls all borrow; `&mut T` still takes only a written `&mut`, and a `let r: &T = x` still needs `&x`
+    - An argument behind a `^align(1)` pointer or `[]align(1)` slice is borrowed as an aligned copy, since a reference assumes its referent's natural alignment
+    - A read-only `&auto` parameter takes a value too, binding `&T` for the value's type: `size(p)` for `size = fn(v: &auto)`
+- Comparing structs, unions, arrays and slices passes each side to `builtin`'s comparison by reference, and derived `eq`, `cmp` and `partial_cmp` compare each field where it lives, so comparing large values copies nothing
+    - `@field(x, name)` with a computed name reads an aggregate field where it lies, as a literal name already did, so `&@field(x, name)` refers to the field itself
+- `&T` and `&mut T` parameters and results are marked `nonnull` and aligned to their referent for LLVM, so a call that isn't inlined costs less. They aren't marked `dereferenceable`, which would let a load move above a call that frees the referent
+- A large by-value parameter uses the copy its caller made for the call as its own storage instead of copying it again, and is marked `noalias`, `nonnull`, aligned and `dereferenceable` for LLVM
+- Fixed: a function taking an aggregate over 256 bytes, or returning one, lost its other parameters' attributes, as a `u8`'s `zeroext`, when its signature was rewritten
+- Fixed: indexing a slice through a reference at compile time, as `xs[0]` for `xs: &[]i32`, gave the slice itself instead of its element
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
@@ -1483,3 +1496,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `std.sort`'s comparators take references, `less_than: impl Fn(lhs: &T, rhs: &T): bool`, so a large item isn't copied for each comparison; `asc`, `desc`, `is_sorted`, `slice_context` and `std.math.total_order` follow. A comparator's body keeps working, since fields and operators read through a reference (#780)
     - `less_than` defaults to ascending order through `std.cmp.PartialComparable`, so `std.sort.pdq(T, items)` sorts any comparable type, a derived one included
 - `std.simd.suggest_lanes`, `std.simd.bitmask`, `std.math.log2_int`, `std.math.log2_int_ceil` and `std.meta.Elem` check their arguments with `where` clauses, so a bad argument is reported at the call (#780)
+- `std.mem` searches, counts and trims slices by a `std.mem.Pattern` given at compile time, as `tokenize` takes its delimiter: `.scalar` is one item, `.any` / `.not_any` an item in, or not in, a set, and `.sequence` a whole sub-slice
+    - `find` / `rfind` give the first / last index as a `std.Option(usize)`: `find(u8, .scalar, line, ',')`, `rfind(u8, .scalar, path, '/')`. To start later, search `s[i..]` and add `i`
+    - `contains`, `count` and `contains_at_least` follow: `count(u8, .any, csv, ",;")`. A `.sequence` is counted without overlap
+    - `trim`, `trim_start` and `trim_end` strip matches from the ends: `trim(u8, .any, line, " \t\r\n")`, `trim_start(u8, .scalar, digits, '0')`. A `.sequence` is stripped as many whole times as it repeats
+    - Integer and float slices are scanned a vector register at a time. A sub-slice is found by comparing its first and last items across a block before the rest, and a set of more than two bytes is looked up in a 256-bit table with `tbl` / `pshufb`, so its size doesn't matter
+- `std.mem.ends_with` pairs with `starts_with`
+- `std.mem.eql` compares integer and `bool` slices by their bytes, as Zig's `eqlBytes` does: up to 16 bytes in a few overlapping loads, and longer slices a vector register at a time, the last block overlapping the one before. Floats still compare with `==`, so NaN and -0.0 keep their meaning, and compile-time calls compare item by item
+- `Comparable.max`, `min` and `clamp`, `Option.unwrap_or` and `Result.unwrap_or` take their arguments as `&T`, so a large one isn't copied; calls are written as before
+- Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width

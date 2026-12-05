@@ -558,7 +558,17 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     }
 
     // An unchecked read, like `@field`'s, doesn't check a union's active field
-    if (!checked) { return operand{load(settle(field))}; }
+    if (!checked) {
+        // An aggregate is read where it lies so`&@field()` refers to it in place
+        const auto settled{settle(field)};
+        if (sema::is_structural(settled.pointee->get_kind()) && !settled.packed && !settled.lane &&
+            !settled.alignment) {
+            return slot_value{.address    = settled.address,
+                              .type       = settled.pointee,
+                              .is_mutable = settled.is_mutable};
+        }
+        return operand{load(settled)};
+    }
     return operand{TRY(read(field, src))};
 }
 
@@ -858,6 +868,17 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
         return vector_lane(object, d.bin.rhs, src);
     }
 
+    // A known reference to a slice indexes the slice it refers to, not the reference
+    if (const auto pointee{sema::pointee_of(type_of(object))};
+        pointee && type_of(object).get_kind() == sema::type_kind::REFERENCE &&
+        pointee->get_kind() == sema::type_kind::SLICE) {
+        if (const auto referent{comptime_referent(object)}) {
+            const auto slice{comptime_value(*referent)};
+            const auto at{comptime_value(TRY(resolve_value(d.bin.rhs, src)))};
+            if (slice && at) { return comptime_elem(*slice, *at, src); }
+        }
+    }
+
     // A runtime body reads a string's bytes where the string is stored
     const auto index{comptime_value(object)};
     const auto known_data{index && !comp_.constants().is_type(*index)
@@ -1009,9 +1030,7 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
     const auto  operand_ref{*rec.ref_field()};
     const auto  bits{rec.u32_field()};
 
-    // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
-    const bool is_mut{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
-    const auto target{TRY(resolve(operand_ref, src))};
+    TRY(resolve(operand_ref, src));
     if ((bits & flags::POLY) != 0 && addresses_frame(inst_ref(inst))) {
         return comp_.report(u_,
                             src,
@@ -1019,6 +1038,14 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
                             "`&mut?` needs a place reached through a `mut?` parameter, which is "
                             "where its mutability comes from");
     }
+    return reference_to(operand_ref, bits, is_pointer, src);
+}
+
+auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
+    -> result<operand> {
+    // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
+    const bool is_mut{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
+    const auto target{TRY(resolve(operand_ref, src))};
     auto&      ctx{comp_.ctx()};
     const auto mut{(bits & flags::POLY) != 0 ? sema::types::mut::POLY
                    : is_mut                  ? sema::types::mut::MUTABLE

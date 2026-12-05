@@ -169,6 +169,10 @@ class llvm_lowering {
     [[nodiscard]] auto with_integer_extensions(llvm::AttributeList          attrs,
                                                const sema::types::function& fn,
                                                u32 first_param = 0) -> llvm::AttributeList;
+    // `attrs` with `nonnull` and the referent's `align` on each `&T` / `&mut T` parameter/result
+    [[nodiscard]] auto with_reference_attributes(llvm::AttributeList          attrs,
+                                                 const sema::types::function& fn,
+                                                 u32 first_param = 0) -> llvm::AttributeList;
 
     // `code(ctx, args...)` for an erased `fn(...)`: the thin signature with a leading `ctx: ptr`
     auto erased_code_type(const sema::types::function& fn) -> llvm::FunctionType*;

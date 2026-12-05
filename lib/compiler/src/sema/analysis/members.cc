@@ -446,7 +446,12 @@ auto analyzer::call_method(sema::type&          owner,
     if (given) {
         for (auto& arg : *given) { values.emplace_back(std::move(arg.value)); }
     } else {
-        for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
+        for (usize i{0}; i < args.size(); ++i) {
+            const use_site site{.what      = use_site::kind::ARGUMENT,
+                                .arg_index = i + 1,
+                                .callee    = comp_.callee_name(method)};
+            values.emplace_back(TRY(argument_for(*method.params[i + 1], args[i], site, src)));
+        }
     }
 
     // A method given compile-time memory runs at compile time, where alone it may write it

@@ -22,6 +22,7 @@
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -413,6 +414,142 @@ auto analyzer::call_through_field(ref                  object_ref,
     return call_value(TRY(read(field, src)), *fn, args, src);
 }
 
+auto analyzer::borrow_copy(const operand& value, sema::type& type, const source& src)
+    -> result<operand> {
+    // One only compile time has, as a type, is borrowed at compile time wherever the call is
+    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
+    const bool comptime_only{sema::holds_type_values(type)};
+    if (const auto known{comptime_value(value)}; known && (is_comptime() || comptime_only)) {
+        return operand{comp_.constants().intern(
+            ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
+    }
+    TRY(require_runtime(src));
+    const auto slot{spill(TRY(as_runtime(value, src)), type, false)};
+    return operand{gir::value{builder_.emit_address_of(slot.address, ref_type), ref_type}};
+}
+
+auto analyzer::borrow_argument(const sema::type& param,
+                               ref               arg,
+                               const use_site&   site,
+                               const source&     src) -> result<stdx::option<operand>> {
+    // Only a read-only reference borrows implicitly; `&mut` stays written at the call
+    const auto reference{param.get_data().as_opt<sema::types::reference>()};
+    if (!reference || param.get_key().get_mut() != sema::types::mut::CONSTANT) {
+        return stdx::option<operand>{};
+    }
+    auto&      underlying{reference->underlying};
+    auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, underlying)};
+    const auto given{TRY(resolve(arg, src))};
+
+    // A copy of the value, which lives for the call
+    const auto borrow_copy{[&](const operand& value) -> result<stdx::option<operand>> {
+        return stdx::option<operand>{TRY(this->borrow_copy(value, underlying, src))};
+    }};
+    // A reference assumes its referent is naturally aligned, which a `^align(1)` place isn't
+    const auto under_aligned{[&](const place& at) -> result<bool> {
+        if (!at.alignment) { return false; }
+        const auto natural{TRY(effective_alignment(underlying, stdx::none, src))};
+        return sema::to_bytes(*at.alignment) < sema::to_bytes(natural);
+    }};
+
+    if (sema::is_same_unqualified(type_of(given), underlying)) {
+        if (sema::holds_type_values(underlying)) {
+            return borrow_copy(TRY(resolve_value(arg, src)));
+        }
+
+        // An element or field read by value is borrowed where it lives, not from the read's copy
+        if (const auto at{TRY(argument_place(arg, src))}) {
+            if (TRY(under_aligned(*at))) { return borrow_copy(TRY(resolve_value(arg, src))); }
+            return stdx::option<operand>{
+                gir::value{builder_.emit_address_of(at->address, ref_type), ref_type}};
+        }
+
+        // A read through a pointer is borrowed where the pointer points, if that's aligned
+        const auto inst{as_inst(arg)};
+        if (inst && gir_fn_ && !is_comptime() &&
+            (mod().tag_of(*inst) == tag::load || mod().tag_of(*inst) == tag::deref) &&
+            (given.is<gir::value>() || given.is<place>())) {
+            const auto stored{TRY(address_of(arg, src))};
+            if (TRY(under_aligned(stored))) { return borrow_copy(TRY(resolve_value(arg, src))); }
+        }
+        return stdx::option<operand>{TRY(reference_to(arg, 0, false, src))};
+    }
+
+    // A value with no type of its own can only mean a `T` of its kind, which lives for the call.
+    // One of another kind is left to the conversion, which reports it against the `&T`
+    using sema::type_kind;
+    const auto kind{underlying.get_kind()};
+    const bool takes_init{kind == type_kind::STRUCT || kind == type_kind::UNION ||
+                          kind == type_kind::ARRAY || kind == type_kind::VECTOR};
+    const bool takes_literal{kind == type_kind::ENUM || kind == type_kind::UNION};
+    const bool untyped{
+        (given.is<anon_init>() && takes_init) || (given.is<enum_literal>() && takes_literal) ||
+        (sema::is_comptime_numeric(type_of(given).get_kind()) && sema::is_numeric(kind))};
+    if (!untyped) { return stdx::option<operand>{}; }
+    const auto written{TRY(resolve_value(arg, src))};
+    return borrow_copy(TRY(coerce_to(written, underlying, src, site)));
+}
+
+auto analyzer::argument_place(ref arg, const source& src) -> result<stdx::option<place>> {
+    const auto inst{as_inst(arg)};
+    if (!inst || is_comptime() || !gir_fn_) { return stdx::option<place>{}; }
+
+    // Only what a runtime body holds has a place; known values and compile-time memory don't
+    const auto runtime{[&](const operand& op) {
+        return op.is<gir::value>() || op.is<place>() || op.is<slot_value>();
+    }};
+    // The object's own place when it's an element or field too, else where it's stored
+    const auto object_place{[&](ref object_ref) -> result<place> {
+        if (const auto inner{TRY(argument_place(object_ref, src))}) { return *inner; }
+        return address_of(object_ref, src);
+    }};
+    const auto usable{[](const place& at) -> stdx::option<place> {
+        if (at.packed || at.lane || at.pending) { return stdx::none; }
+        return at;
+    }};
+
+    switch (mod().tag_of(*inst)) {
+    // A read of what an aggregate's `*r` names, which lives where `r` points
+    case tag::load: {
+        const auto target{TRY(resolve(mod().data_of(*inst).un.operand, src))};
+        const auto slot{target.as_opt<slot_value>()};
+        if (!slot) { return stdx::option<place>{}; }
+        return usable(place{.address = slot->address, .pointee = slot->type, .is_mutable = false});
+    }
+    case tag::elem_val: {
+        const auto& d{mod().data_of(*inst)};
+        const auto  object{TRY(resolve(d.bin.lhs, src))};
+        if (!runtime(object) || vector_read(type_of(object))) { return stdx::option<place>{}; }
+        const auto base{TRY(object_place(d.bin.lhs))};
+        return usable(TRY(elem_place(base, d.bin.rhs, src)));
+    }
+    case tag::field_val: {
+        auto       rec{record(*inst)};
+        const auto object_ref{*rec.ref_field()};
+        const auto name{rec.str_field()};
+        const auto object{TRY(resolve(object_ref, src))};
+        if (!runtime(object) || is_bit_packed(type_of(object)) ||
+            comp_.closure_body(type_of(object))) {
+            return stdx::option<place>{};
+        }
+        const auto stored{TRY(object_place(object_ref))};
+        const auto base{TRY(through_pointer(stored, src))};
+        // An array's `len` and `ptr` are computed, not stored
+        if (base.pointee->get_kind() == sema::type_kind::ARRAY) { return stdx::option<place>{}; }
+        return usable(TRY(field_place(base, name, src)));
+    }
+    default: return stdx::option<place>{};
+    }
+}
+
+auto analyzer::argument_for(const sema::type& param,
+                            ref               arg,
+                            const use_site&   site,
+                            const source&     src) -> result<operand> {
+    if (auto borrowed{TRY(borrow_argument(param, arg, site, src))}) { return *borrowed; }
+    return resolve_value(arg, src);
+}
+
 auto analyzer::call_value(const gir::value&            callee,
                           const sema::types::function& fn,
                           gsl::span<const ref>         args,
@@ -428,9 +565,9 @@ auto analyzer::call_value(const gir::value&            callee,
     std::vector<gir::value> values;
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
-        const auto given{TRY(resolve_value(args[i], src))};
-        const auto coerced{TRY(coerce_to(
-            given, *fn.params[i], src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1}))};
+        const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
+        const auto     given{TRY(argument_for(*fn.params[i], args[i], site, src))};
+        const auto     coerced{TRY(coerce_to(given, *fn.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 
@@ -490,6 +627,13 @@ auto analyzer::call_function(instance&            target,
             }
         }
 
+        if (i < target.params.size()) {
+            const use_site site{.what      = use_site::kind::ARGUMENT,
+                                .arg_index = written_position(target, i),
+                                .callee    = comp_.callee_name(target)};
+            values.emplace_back(TRY(argument_for(*target.params[i], args[i], site, src)));
+            continue;
+        }
         values.emplace_back(TRY(resolve_value(args[i], src)));
     }
 

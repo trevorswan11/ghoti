@@ -1053,12 +1053,10 @@ auto analyzer::call_thunk(instance& body, gsl::span<const ref> args, const sourc
     TRY(require_runtime_body(body, src));
     std::vector<gir::value> values;
     for (usize i{0}; i < args.size(); ++i) {
-        const auto given{TRY(resolve_value(args[i], src))};
-        const auto coerced{TRY(coerce_to(
-            given,
-            *impl.params[i],
-            src,
-            {.what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol}))};
+        const use_site site{
+            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
+        const auto given{TRY(argument_for(*impl.params[i], args[i], site, src))};
+        const auto coerced{TRY(coerce_to(given, *impl.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 
@@ -1094,12 +1092,10 @@ auto analyzer::call_closure(const operand&       callee,
     env.type.emplace(*impl.params[0]);
     std::vector<gir::value> values{env};
     for (usize i{0}; i < args.size(); ++i) {
-        const auto given{TRY(resolve_value(args[i], src))};
-        const auto coerced{TRY(coerce_to(
-            given,
-            *body.params[i],
-            src,
-            {.what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol}))};
+        const use_site site{
+            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
+        const auto given{TRY(argument_for(*body.params[i], args[i], site, src))};
+        const auto coerced{TRY(coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
 

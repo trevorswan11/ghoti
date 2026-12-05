@@ -41,7 +41,7 @@ pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
 
 impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
     pub const less_than = fn(self, a: usize, b: usize): bool {
-        return self.less_than_fn(&self.items[a], &self.items[b]);
+        return self.less_than_fn(self.items[a], self.items[b]);
     };
 
     pub const swap = fn(self, a: usize, b: usize): void {
@@ -132,7 +132,7 @@ pub const is_sorted = fn(
 ): bool {
     let mut i: usize = 1;
     while (i < items.len) : (i += 1) {
-        if (less_than(&items[i], &items[i - 1])) return false;
+        if (less_than(items[i], items[i - 1])) return false;
     }
     return true;
 };

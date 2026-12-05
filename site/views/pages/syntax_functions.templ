@@ -26,7 +26,9 @@ templ SyntaxFunctionsPage() {
 		<li>
 			A parameter may be passed by const reference by marking it as <code>&amp;</code>
 			<ul>
-				<li>To call such a function, the call site must also indicate with the <code>&amp;</code> operator</li>
+				<li>The call passes a <code>T</code> as it would by value, and it is borrowed where it lives instead of copied: <code>foo(a)</code>, <code>foo(xs[i])</code> and <code>foo(s.field)</code> all read the caller's storage. Writing <code>&amp;a</code> works too</li>
+				<li>An untyped value of the parameter's kind, as <code>5</code> or <code>{ ".{ .x = 1 }" }</code>, becomes a <code>T</code> that lives for the call</li>
+				<li>So a library can take a large argument as <code>&amp;T</code> to avoid the copy without changing how it is called</li>
 				<li>A const pointer is created with the <code>^</code> operator which the function must also indicate</li>
 			</ul>
 		</li>
@@ -70,12 +72,14 @@ const baz = fn(c: &mut i32): u64 {
 };
 
 let mut a = 2;
-_ = foo(&a);        // Allowed, passed by const reference
+_ = foo(a);         // Allowed, a is borrowed by const reference
+_ = foo(&a);        // Allowed, the same borrow written out
 _ = bar(a);         // Allowed, passed by value
 _ = baz(&mut a);    // Allowed, passed by mutable reference
+_ = baz(a);         // Illegal, a mutable reference is always written
 
 const b = 1;
-_ = foo(&b);        // Allowed, passed by const reference
+_ = foo(b);         // Allowed, passed by const reference
 _ = bar(b);         // Allowed, passed by value
 _ = baz(&mut b);    // Illegal, cannot mutate const` }
 		</code>

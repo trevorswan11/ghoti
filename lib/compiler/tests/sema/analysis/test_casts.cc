@@ -631,10 +631,10 @@ TEST_CASE("Explicit reference construction from value types") {
     )");
 }
 
-TEST_CASE("Implicit reference type construction from value types is rejected") {
+TEST_CASE("A value passed for a `&mut T` parameter isn't borrowed implicitly") {
     helpers::expect_diagnostics(
         R"(
-        pub const take_ref = fn(r: &i32): i32 {
+        pub const take_ref = fn(r: &mut i32): i32 {
             return *r;
         };
 
@@ -643,8 +643,8 @@ TEST_CASE("Implicit reference type construction from value types is rejected") {
             return take_ref(x);
         };
     )",
-        sema::diagnostic{"Argument 1 of type 'i32' is not assignable to parameter type '&i32' in "
-                         "call to 'take_ref'",
+        sema::diagnostic{"Argument 1 of type 'i32' is not assignable to parameter type '&mut i32' "
+                         "in call to 'take_ref'",
                          sema::error::TYPE_MISMATCH,
                          std::pair{7UZ, 28UZ}});
 }

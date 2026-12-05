@@ -1550,7 +1550,8 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
     }
 
     auto* llvm_fn{llvm::Function::Create(fn_ty, g_linkage, fn_name, llvm_module_.get())};
-    llvm_fn->setAttributes(with_integer_extensions(llvm_fn->getAttributes(), *fn_data));
+    llvm_fn->setAttributes(with_reference_attributes(
+        with_integer_extensions(llvm_fn->getAttributes(), *fn_data), *fn_data));
     llvm_fn->addFnAttr(llvm::Attribute::NoBuiltin);
     // Non x86-64 Windows links no runtime that could provide a probe symbol
     if (!windows_stack_probe_symbol()) { llvm_fn->addFnAttr("no-stack-arg-probe", "true"); }
@@ -2598,8 +2599,11 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
     const bool is_void{!inst.type || inst.type->get_kind() == sema::type_kind::VOID_ ||
                        inst.type->get_kind() == sema::type_kind::NORETURN};
     auto*      call_inst{builder_.CreateCall(fn_ty, callee_val, args, is_void ? "" : "calltmp")};
-    call_inst->setAttributes(
-        with_integer_extensions(call_inst->getAttributes(), *ind_fn_data, is_erased ? 1U : 0U));
+    const u32  first_param{is_erased ? 1U : 0U};
+    call_inst->setAttributes(with_reference_attributes(
+        with_integer_extensions(call_inst->getAttributes(), *ind_fn_data, first_param),
+        *ind_fn_data,
+        first_param));
     // An indirect call's target may have a non-default calling convention now that it's part of
     // `types::function`'s own identity
     call_inst->setCallingConv(
@@ -2691,6 +2695,38 @@ auto llvm_lowering::with_integer_extensions(llvm::AttributeList          attrs,
         if (types_.translate(*param)->isVoidTy()) { continue; }
         if (const auto ext{integer_extension(*param)}) {
             attrs = attrs.addParamAttribute(context, idx, *ext);
+        }
+        ++idx;
+    }
+    return attrs;
+}
+
+auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs,
+                                              const sema::types::function& fn,
+                                              u32 first_param) -> llvm::AttributeList {
+    auto&       context{llvm_module_->getContext()};
+    const auto& layout{llvm_module_->getDataLayout()};
+    // A reference is never null and its referent sits at its natural alignment
+    const auto attributes{[&](const sema::type& type) -> stdx::option<llvm::AttrBuilder> {
+        const auto reference{type.get_data().as_opt<sema::types::reference>()};
+        if (!reference) { return stdx::none; }
+        llvm::AttrBuilder builder{context};
+        builder.addAttribute(llvm::Attribute::NonNull);
+        auto* referent{types_.translate(reference->underlying)};
+        if (referent->isSized() && !referent->isVoidTy()) {
+            builder.addAlignmentAttr(layout.getABITypeAlign(referent));
+        }
+        return builder;
+    }};
+
+    if (const auto ret{attributes(fn.return_type)}) {
+        attrs = attrs.addRetAttributes(context, *ret);
+    }
+    u32 idx{first_param};
+    for (const auto param : fn.params) {
+        if (types_.translate(*param)->isVoidTy()) { continue; }
+        if (const auto added{attributes(*param)}) {
+            attrs = attrs.addParamAttributes(context, idx, *added);
         }
         ++idx;
     }

@@ -168,10 +168,10 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Returns the contained `some` value or a provided default.
-        pub const unwrap_or = fn(&self, default: T): T {
+        pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
                 .some => |s| s,
-                .none => default,
+                .none => *default,
             };
         };
 
@@ -344,24 +344,22 @@ impl(T: type) Equatable for Option(T) where T: Equatable {}
 // An empty option orders before any value
 impl(T: type) PartialComparable for Option(T) where T: PartialComparable {
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
-        return match (self) {
-            .none => .of(if (*other == .none) Order.eq else Order.lt),
-            .some => |a| match (other) {
-                .some => |b| field_partial_order(a, b),
-                .none => .of(.gt),
-            },
+        return match (.{ self, other }) {
+            .{ .some(|&a|), .some(|&b|) } => field_partial_order(a, b),
+            .{ .some, .none } => .of(.gt),
+            .{ .none, .some } => .of(.lt),
+            .{ .none, .none } => .of(.eq),
         };
     };
 }
 
 impl(T: type) Comparable for Option(T) where T: Comparable {
     pub const cmp = fn(&self, other: &@This()): Order {
-        return match (self) {
-            .none => if (*other == .none) Order.eq else Order.lt,
-            .some => |a| match (other) {
-                .some => |b| field_order(a, b),
-                .none => .gt,
-            },
+        return match (.{ self, other }) {
+            .{ .some(|&a|), .some(|&b|) } => field_order(a, b),
+            .{ .some, .none } => .gt,
+            .{ .none, .some } => .lt,
+            .{ .none, .none } => .eq,
         };
     };
 }
@@ -465,10 +463,10 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// The success value, or `default` on an error
-        pub const unwrap_or = fn(&self, default: T): T {
+        pub const unwrap_or = fn(&self, default: &T): T {
             return match (self) {
                 .ok => |v| v,
-                .err => default,
+                .err => *default,
             };
         };
 
@@ -734,7 +732,7 @@ pub const PartialComparable = interface : PartialEquatable {
             }
             unreachable;
         } else if comptime (info == .enum) {
-            return .of(field_order(*self, *other));
+            return .of(field_order(self, other));
         } else @compileError(@typeName(T) ++ " can't take the default `partial_cmp`; write it");
     };
 };
@@ -769,24 +767,24 @@ pub const Comparable = interface : PartialComparable + Equatable {
             }
             unreachable;
         } else if comptime (info == .enum) {
-            return field_order(*self, *other);
+            return field_order(self, other);
         } else @compileError(@typeName(T) ++ " can't take the default `cmp`; write it");
     };
 
     /// The larger of the two, `self` when they're equal
-    pub const max = fn(&self, other: @This()): @This() {
-        return if (self.cmp(&other) == .lt) other else *self;
+    pub const max = fn(&self, other: &@This()): @This() {
+        return if (self.cmp(other) == .lt) *other else *self;
     };
 
     /// The smaller of the two, `self` when they're equal
-    pub const min = fn(&self, other: @This()): @This() {
-        return if (self.cmp(&other) == .gt) other else *self;
+    pub const min = fn(&self, other: &@This()): @This() {
+        return if (self.cmp(other) == .gt) *other else *self;
     };
 
     /// `self` brought into `low..=high`
-    pub const clamp = fn(&self, low: @This(), high: @This()): @This() {
-        if (self.cmp(&low) == .lt) return low;
-        if (self.cmp(&high) == .gt) return high;
+    pub const clamp = fn(&self, low: &@This(), high: &@This()): @This() {
+        if (self.cmp(low) == .lt) return *low;
+        if (self.cmp(high) == .gt) return *high;
         return *self;
     };
 };
@@ -834,19 +832,19 @@ const tag_index = fn(comptime T: type, tag: []u8): usize {
 };
 
 /// How two totally ordered values order, by their operators
-const field_order = fn(a: auto, b: auto): Order {
-    if comptime (@TypeOf(a) == void) return .eq;
-    if (a < b) return .lt;
-    if (b < a) return .gt;
+const field_order = fn(a: &auto, b: &auto): Order {
+    if comptime (@TypeOf(*a) == void) return .eq;
+    if (*a < *b) return .lt;
+    if (*b < *a) return .gt;
     return .eq;
 };
 
 /// How two values order by their operators, none when they're neither ordered nor equal
-const field_partial_order = fn(a: auto, b: auto): Option(Order) {
-    if comptime (@TypeOf(a) == void) return .of(.eq);
-    if (a < b) return .of(.lt);
-    if (b < a) return .of(.gt);
-    if (a == b) return .of(.eq);
+const field_partial_order = fn(a: &auto, b: &auto): Option(Order) {
+    if comptime (@TypeOf(*a) == void) return .of(.eq);
+    if (*a < *b) return .of(.lt);
+    if (*b < *a) return .of(.gt);
+    if (*a == *b) return .of(.eq);
     return .empty;
 };
 
@@ -860,21 +858,21 @@ const CMP_GT = 4;
 const CMP_GE = 5;
 
 /// `a op b` for a type implementing the comparison interfaces, or for slices and arrays,
-/// compared element by element
-const __ghoti_compare = fn(comptime op: u8, a: auto, b: auto): bool {
-    const info = @typeInfo(@TypeOf(a));
+/// compared element by element without copying unnecessarily
+const __ghoti_compare = fn(comptime op: u8, a: &auto, b: &auto): bool {
+    const info = @typeInfo(@TypeOf(*a));
     if comptime (info == .slice or info == .array) {
-        let xs = a[0..];
-        let ys = b[0..];
+        let xs = (*a)[0..];
+        let ys = (*b)[0..];
         if comptime (op == CMP_EQ or op == CMP_NE) {
             return (op == CMP_NE) != elements_equal(xs, ys);
         }
         return order_holds(op, elements_order(xs, ys));
     }
 
-    if comptime (op == CMP_EQ) return a.eq(&b);
-    if comptime (op == CMP_NE) return !a.eq(&b);
-    return order_holds(op, a.partial_cmp(&b));
+    if comptime (op == CMP_EQ) return a.eq(b);
+    if comptime (op == CMP_NE) return !a.eq(b);
+    return order_holds(op, a.partial_cmp(b));
 };
 
 /// Whether two slices hold equal elements
