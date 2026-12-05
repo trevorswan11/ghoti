@@ -22,8 +22,7 @@ enum class position_encoding : u8 {
 auto               set_position_encoding(position_encoding encoding) noexcept -> void;
 [[nodiscard]] auto position_encoding_name(position_encoding encoding) noexcept -> std::string_view;
 
-// Byte offset of `pos` within `text`; a line/column past the end clamps to `text.size()`. The
-// `source_file` overloads here find the line from its index rather than scanning for it
+// Byte offset of `pos` in `text` (clamped at EOF); `source_file` uses its line index
 [[nodiscard]] auto offset_of(std::string_view text, source_location pos) -> usize;
 [[nodiscard]] auto offset_of(const source_file& source, source_location pos) -> usize;
 
