@@ -10,6 +10,7 @@
 
 #include <fmt/format.h>
 #include <stdx/assert.hh>
+#include <stdx/memory.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
@@ -22,7 +23,7 @@ auto overlay_loader::add(const std::filesystem::path& path, const std::string& c
     -> stdx::result<void, error> {
     PROFILE_FUNCTION();
     const auto normalized{TRY(normalize(path))};
-    overlays_.insert_or_assign(normalized, std::make_shared<const std::string>(content));
+    overlays_.insert_or_assign(normalized, stdx::make_rc<const std::string>(content));
     return {};
 }
 
