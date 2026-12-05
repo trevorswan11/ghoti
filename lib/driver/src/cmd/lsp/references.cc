@@ -40,8 +40,7 @@ reference_index::reference_index(const mod::module_manager& manager) {
         }
     }
 
-    // A defaulted parameter's wrappers each repeat its default expression, so a span can recur.
-    // Each module's positions are sorted, so a repeat follows the span it repeats
+    // Default param wrappers repeat default exprs; sorted module positions group repeats
     for (auto& [definition, uses] : uses_) {
         const auto repeated{std::ranges::unique(uses)};
         uses.erase(repeated.begin(), repeated.end());
