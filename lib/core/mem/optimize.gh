@@ -15,7 +15,7 @@ pub const do_not_optimize_away = fn(val: auto): void {
                     17..=32 => 32,
                     _ => 64,
                 };
-                let widened = @as(@Int(.{ .signedness = int.signedness, .bits = bits }), val);
+                let widened = @intCast(@Int(.{ .signedness = int.signedness, .bits = bits }), val);
                 asm { template: "", inputs: ("r" = widened), options: (volatile) };
             } else {
                 do_not_optimize_away(^val);
@@ -67,6 +67,10 @@ test "do_not_optimize_away" {
     do_not_optimize_away(@as(u96, 0));
     do_not_optimize_away(@as(u200, 0));
     do_not_optimize_away(@as(i7, -1));
+    do_not_optimize_away(@as(usize, 0));
+    do_not_optimize_away(@as(isize, -1));
+    do_not_optimize_away(@as(c_int, 0));
+    do_not_optimize_away(@as(c_long, 0));
     do_not_optimize_away(@as(f16, 0.0));
     do_not_optimize_away(@as(f32, 0.0));
     do_not_optimize_away(@as(f64, 0.0));
