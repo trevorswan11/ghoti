@@ -234,8 +234,7 @@ class location_writer {
 
 } // namespace
 
-// Everything one run of the server owns, torn down in reverse: the request pool and the worker
-// stop before the store and the queue they report into go away
+// Everything one run of the server owns (order important so resources freed correctly)
 struct lsp_server::state {
     lsp::event_queue<lsp::server_event> events;
     lsp::document_store                 store;
@@ -660,8 +659,6 @@ auto lsp_server::handle_workspace_symbol(lsp::json_view                         
     auto query{message.member("params").member("query").get_as_opt<std::string>()};
     if (!query) { return lsp::reply{lsp::invalid_params("a workspace symbol query is a string")}; }
 
-    // Searching every module's symbols is the slow part, and the snapshot it keeps alive is only
-    // read
     return answer_later(message, server, [snap, query = std::move(*query)] {
         return lsp::request_result<lsp::json>{snap->workspace_symbols(query)};
     });
