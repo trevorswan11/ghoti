@@ -7,8 +7,7 @@
 
 namespace ghoti::lsp {
 
-// How the lines of a text line up with the lines of an edited copy. The lines both start with and
-// both end with map to each other, and the lines between, which edits changed, map to none
+// How the lines of a text line up with the lines of an edited copy
 class line_mapping {
   public:
     [[nodiscard]] static auto between(std::string_view before, std::string_view after)
