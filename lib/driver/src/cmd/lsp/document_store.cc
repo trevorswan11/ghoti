@@ -71,22 +71,32 @@ auto document_store::text_of(const std::filesystem::path& path) -> stdx::option<
 
 auto document_store::inputs() const -> analysis_inputs {
     PROFILE_FUNCTION();
-    return {.revision = revision_, .files = loader_, .roots = known_roots_};
+    return {.revision   = revision_,
+            .files      = loader_,
+            .roots      = known_roots_,
+            .open_roots = loader_.overlaid_paths()};
 }
 
 auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {
     PROFILE_FUNCTION();
-    if (snapshot_ && snapshot_->revision() >= snapshot->revision()) {
-        return shared(std::move(snapshot));
-    }
+    // A complete analysis of a revision also replaces the open documents' one before it
+    const auto newer{!snapshot_ || snapshot->revision() > snapshot_->revision() ||
+                     (snapshot->revision() == snapshot_->revision() && snapshot->complete() &&
+                      !snapshot_->complete())};
+    if (!newer) { return shared(std::move(snapshot)); }
 
-    // Anything the previous analysis reached but this one doesn't has its diagnostics cleared
+    // Anything the last complete analysis reached but this one doesn't has its diagnostics
+    // cleared. An analysis of the open documents alone can't tell, so it clears nothing
     pending_diagnostics_ = snapshot->diagnostics();
-    if (snapshot_) {
-        for (const auto& [mod_path, entries] : snapshot_->workspace_index()) {
-            if (!snapshot->workspace_index().contains(mod_path)) {
-                pending_diagnostics_.emplace_back(mod_path, json::array());
+    if (snapshot->complete()) {
+        for (const auto& path : reached_) {
+            if (!snapshot->workspace_index().contains(path)) {
+                pending_diagnostics_.emplace_back(path, json::array());
             }
+        }
+        reached_.clear();
+        for (const auto& [path, entries] : snapshot->workspace_index()) {
+            reached_.emplace_back(path);
         }
     }
     return std::exchange(snapshot_, shared(std::move(snapshot)));

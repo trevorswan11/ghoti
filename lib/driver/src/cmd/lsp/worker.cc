@@ -66,6 +66,14 @@ auto analysis_worker::run(const std::stop_token& stop) -> void {
         }
         if (!inputs) { continue; }
 
+        // The open documents first, so their diagnostics don't wait on the rest of the workspace
+        if (auto open{inputs->open_only()}) {
+            auto partial{
+                analysis_snapshot::build(std::move(*open), parse_cache_, error_stream_, &cancel_)};
+            if (!partial) { continue; }
+            on_finished_(std::move(*partial));
+        }
+
         if (auto snapshot{analysis_snapshot::build(
                 std::move(*inputs), parse_cache_, error_stream_, &cancel_)}) {
             on_finished_(std::move(*snapshot));

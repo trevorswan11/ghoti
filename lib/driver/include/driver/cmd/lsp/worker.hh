@@ -18,7 +18,8 @@
 
 namespace ghoti::lsp {
 
-// Builds analyses on its own thread, one at a time, always of the newest inputs it was given.
+// Builds analyses on its own thread, one at a time, always of the newest inputs it was given. An
+// analysis of just the open documents comes first when the workspace has other roots.
 //
 // Owns the parse cache its analyses share, which no other thread touches
 class analysis_worker {

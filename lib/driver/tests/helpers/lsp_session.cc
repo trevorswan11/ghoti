@@ -196,6 +196,14 @@ auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
 }
 
 auto lsp_session::keep(const lsp::json& notification) -> void {
+    if (notification.member("method") == "window/workDoneProgress/create") {
+        send({{"jsonrpc", "2.0"}, {"id", notification["id"]}, {"result", nullptr}});
+        return;
+    }
+    if (notification.member("method") == "$/progress") {
+        progress_.emplace_back(notification["params"]["value"].value("kind", ""));
+        return;
+    }
     if (notification.member("method") != "textDocument/publishDiagnostics") { return; }
     const auto params{notification["params"]};
     const auto key{document_key(read<std::string>(params["uri"]))};

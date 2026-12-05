@@ -7,6 +7,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #include <fmt/format.h>
 #include <stdx/assert.hh>
@@ -30,6 +31,13 @@ auto overlay_loader::add(const std::filesystem::path& path, const std::string& c
 auto overlay_loader::remove(const std::filesystem::path& path) -> void {
     PROFILE_FUNCTION();
     if (const auto normalized{normalize(path)}) { overlays_.erase(*normalized); }
+}
+
+auto overlay_loader::overlaid_paths() const -> std::vector<std::filesystem::path> {
+    std::vector<std::filesystem::path> paths;
+    paths.reserve(overlays_.size());
+    for (const auto& [path, text] : overlays_) { paths.emplace_back(path); }
+    return paths;
 }
 
 auto overlay_loader::load(const std::filesystem::path& path)

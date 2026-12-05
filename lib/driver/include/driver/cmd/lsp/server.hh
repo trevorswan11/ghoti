@@ -69,6 +69,13 @@ class lsp_server final : public command {
     // Open documents' versions, keyed by canonical path
     using document_versions = ankerl::unordered_dense::map<std::string, i64>;
 
+    // The analysis of the whole workspace a client is shown progress for
+    struct progress_report {
+        std::string token;
+        // Whether the client created the token and was told the work began
+        bool begun{false};
+    };
+
     // A query waiting on an analysis at least as new as the revision it arrived at
     struct parked_query {
         lsp::json message;
@@ -93,6 +100,11 @@ class lsp_server final : public command {
     auto handle_did_change(lsp::json_view message, state& server) -> lsp::request_result<void>;
     auto handle_did_close(lsp::json_view message, state& server) -> lsp::request_result<void>;
     auto handle_cancel_request(lsp::json_view message) -> void;
+    // Handles the client's answer to a request the server sent, the creation of a progress token
+    auto handle_client_response(lsp::json_view message) -> void;
+    // Begins showing progress when `installed` covers only the open documents, while the rest of
+    // the workspace is analyzed, and ends it once an analysis covers everything
+    auto report_progress(const lsp::analysis_snapshot& installed) -> void;
     auto handle_code_action(lsp::json_view message, state& server)
         -> lsp::request_result<lsp::json>;
     auto handle_formatting(lsp::json_view message, state& server) -> lsp::reply;
@@ -153,6 +165,10 @@ class lsp_server final : public command {
     bool shutdown_received_{false};
     // Whether the client takes `documentChanges` in a workspace edit, which carry versions
     bool versioned_edits_{false};
+    // Whether the client shows the server's work in progress
+    bool                          reports_progress_{false};
+    stdx::option<progress_report> progress_;
+    u64                           next_progress_{0};
     // Each open document's version, keyed by its canonical path
     document_versions versions_;
     // The versions each analysis underway read, by the revision it analyzes
