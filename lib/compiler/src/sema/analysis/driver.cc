@@ -58,7 +58,8 @@ constexpr usize DEFAULT_RECURSION_LIMIT{256};
 compilation::compilation(sema::context& ctx, const program& prog, const analyze_options& opts)
     : ctx_{ctx}, prog_{prog}, opts_{opts}, gir_{*prog.root, ctx.arena, ctx.pool.intern()},
       ptr_bits_{codegen::target_facts::resolve(ctx.target_opts.triple_str).ptr_bits},
-      limits_{.recursion = DEFAULT_RECURSION_LIMIT, .unroll = ctx.eval_unroll_limit} {
+      limits_{.recursion = DEFAULT_RECURSION_LIMIT, .unroll = ctx.eval_unroll_limit},
+      nominal_base_{ctx.nominals_declared} {
     // The builtin types are resolved when the prelude is injected
     ctx_.inject_prelude();
 

@@ -58,6 +58,9 @@ struct context {
     type_pool            pool;
     // Keys the types an analysis declares, so analyses sharing the pool never get another's
     u64 declared_types{0};
+    // Nominal types every analysis of this context declared. Each analysis numbers its own after
+    // them, so types from analyses sharing the context never share a number, and with it a name
+    u64 nominals_declared{0};
 
     diagnostics             diags;
     std::ostream&           error_stream;
