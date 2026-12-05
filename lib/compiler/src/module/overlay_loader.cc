@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -63,10 +64,32 @@ auto overlay_loader::load(const std::filesystem::path& path)
 auto overlay_loader::normalize(const std::filesystem::path& path)
     -> stdx::result<std::filesystem::path, error> {
     PROFILE_FUNCTION();
+    {
+        const std::scoped_lock guard{canonical_->lock};
+        if (const auto known{canonical_->known.find(path)}; known != canonical_->known.end()) {
+            return known->second;
+        }
+    }
+
     std::error_code ec;
     auto            canonical_path{std::filesystem::weakly_canonical(path, ec)};
     if (ec) { return stdx::err{error::NORMALIZATION_FAILED}; }
+    const std::scoped_lock guard{canonical_->lock};
+    canonical_->known.try_emplace(path, canonical_path);
     return canonical_path;
+}
+
+auto overlay_loader::stamp_of(const std::filesystem::path& path) -> stdx::option<file_stamp> {
+    PROFILE_FUNCTION();
+    const auto normalized{normalize(path)};
+    if (!normalized || overlays_.contains(*normalized)) { return stdx::none; }
+
+    std::error_code ec;
+    const auto      written{std::filesystem::last_write_time(*normalized, ec)};
+    if (ec) { return stdx::none; }
+    const auto size{std::filesystem::file_size(*normalized, ec)};
+    if (ec) { return stdx::none; }
+    return file_stamp{.written = written, .size = size};
 }
 
 } // namespace ghoti::mod

@@ -295,12 +295,16 @@ auto module_manager::try_get(const std::filesystem::path& path)
     // Prevent re-parsing by checking the map, safe as pointers are stable
     PROFILE_FUNCTION();
     if (auto it{modules_.find(path)}; it != modules_.end()) { return it->second.get(); }
-    auto source{TRY(loader_.load(path))};
+
+    // A disk file unchanged since it was parsed isn't read again
+    const auto stamp{parse_cache_ ? loader_.stamp_of(path) : stdx::none};
+    auto       cached{stamp ? parse_cache_->find(path, *stamp) : stdx::none};
 
     stdx::box<module_t> mod;
     syntax::diagnostics diagnostics;
     if (parse_cache_) {
-        auto parsed{parse_cache_->get(path, std::move(source))};
+        auto parsed{cached ? std::move(*cached)
+                           : parse_cache_->get(path, TRY(loader_.load(path)), stamp)};
         mod = stdx::make_box<module_t>(
             path, path.parent_path(), source_file{std::string_view{parsed->source}});
         mod->ast    = parsed->ast.borrow(*arena_);
@@ -308,6 +312,7 @@ auto module_manager::try_get(const std::filesystem::path& path)
         for (const auto& d : parsed->diagnostics) { diagnostics.emplace_back(d); }
         mod->parsed_from = std::move(parsed);
     } else {
+        auto source{TRY(loader_.load(path))};
         mod = stdx::make_box<module_t>(path, path.parent_path(), source_file{std::move(source)});
         diagnostics = parse_source(mod->source, mod->ast, *arena_);
     }

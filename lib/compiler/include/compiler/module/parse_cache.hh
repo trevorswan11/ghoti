@@ -11,6 +11,7 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/module/source_loader.hh"
 #include "compiler/syntax/error.hh"
 #include "support/source_file.hh"
 
@@ -40,9 +41,16 @@ class parse_cache {
     ~parse_cache()         = default;
     MAKE_MOVE_ONLY(parse_cache);
 
-    // The parse of `path` holding exactly `text`, parsing it on a miss
-    [[nodiscard]] auto get(const std::filesystem::path& path, std::string text)
-        -> stdx::rc<const entry>;
+    // The parse of `path` holding exactly `text`, parsing it on a miss. `stamp` is the disk file's
+    // the text was read from, if it was
+    [[nodiscard]] auto get(const std::filesystem::path& path,
+                           std::string                  text,
+                           stdx::option<file_stamp> stamp = stdx::none) -> stdx::rc<const entry>;
+
+    // The parse of `path` when it was read from a disk file that still has `stamp`, so the file
+    // needn't be read again
+    [[nodiscard]] auto find(const std::filesystem::path& path, const file_stamp& stamp) const
+        -> stdx::option<stdx::rc<const entry>>;
 
     // Drops every entry whose path `keep` rejects
     template <typename Keep> auto retain(Keep&& keep) -> void {
@@ -54,7 +62,13 @@ class parse_cache {
     [[nodiscard]] auto size() const noexcept -> usize { return entries_.size(); }
 
   private:
-    ankerl::unordered_dense::map<std::filesystem::path, stdx::rc<const entry>> entries_;
+    struct slot {
+        stdx::rc<const entry>    parsed;
+        stdx::option<file_stamp> stamp;
+    };
+
+  private:
+    ankerl::unordered_dense::map<std::filesystem::path, slot> entries_;
 };
 
 } // namespace ghoti::mod

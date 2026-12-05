@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <string>
 
 #include <ankerl/unordered_dense.h>
@@ -24,11 +26,24 @@ class overlay_loader final : public source_loader {
     [[nodiscard]] auto load(const std::filesystem::path& path)
         -> stdx::result<std::string, diagnostic> override;
 
+    // Canonical, remembered for every copy of this loader, since canonicalizing touches the file
+    // system once per component
     [[nodiscard]] auto normalize(const std::filesystem::path& path)
         -> stdx::result<std::filesystem::path, error> override;
 
+    [[nodiscard]] auto stamp_of(const std::filesystem::path& path)
+        -> stdx::option<file_stamp> override;
+
+  private:
+    // Each path's canonical form, shared by copies of a loader, which may be on other threads
+    struct canonical_paths {
+        std::mutex                                                                 lock;
+        ankerl::unordered_dense::map<std::filesystem::path, std::filesystem::path> known;
+    };
+
   private:
     ankerl::unordered_dense::map<std::filesystem::path, std::string> overlays_;
+    std::shared_ptr<canonical_paths> canonical_{std::make_shared<canonical_paths>()};
 };
 
 } // namespace ghoti::mod
