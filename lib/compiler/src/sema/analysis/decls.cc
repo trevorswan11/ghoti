@@ -170,6 +170,13 @@ auto compilation::resolve_decl(
     auto& state{state_of()};
     if (!value) {
         state.status = decl_status::FAILED;
+        if (value.error() == stop::RUNTIME) {
+            return report_runtime_need(u,
+                                       d.node ? source{*d.node} : use,
+                                       sema::error::COMPTIME_EVALUATION_FAILED,
+                                       fmt::format("'{}' can't be evaluated at compile time",
+                                                   u.uir->string(d.name)));
+        }
         return stdx::err{value.error()};
     }
 
@@ -1023,7 +1030,13 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         declared.emplace(comp_.ctx().default_concrete(type_of(*value)));
     }
 
-    return analyze_global(decl, *value, declared, attrs, src);
+    const auto global{analyze_global(decl, *value, declared, attrs, src)};
+    if (!global && global.error() == stop::RUNTIME) {
+        return comp_.report_runtime_need(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
+    }
+
+    return global;
 }
 
 auto analyzer::declares_type(const decl& d) const -> bool {
