@@ -27,10 +27,13 @@
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
 #include "support/path_utils.hh"
+#include "support/source_file.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -130,7 +133,7 @@ auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
     std::vector<match> matches;
     for (const auto& [path, entries] : workspace_index_) {
         for (const auto& entry : entries) {
-            if (const auto score{fuzzy_score(entry.name, query)}) {
+            if (const auto score{string_utils::fuzzy_score(entry.name, query)}) {
                 matches.emplace_back(*score, &path, &entry);
             }
         }

@@ -158,4 +158,7 @@ template <stdx::NumericIntegral I>
     return stdx::none;
 }
 
+// How well `name` matches `query`, whose characters must all appear in it in order, ignoring case
+[[nodiscard]] auto fuzzy_score(std::string_view name, std::string_view query) -> stdx::option<i64>;
+
 } // namespace ghoti::string_utils

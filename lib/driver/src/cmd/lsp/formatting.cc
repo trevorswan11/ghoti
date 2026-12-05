@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <stdx/option.hh>
@@ -44,8 +43,7 @@ namespace {
     return client_position(text, {line, character});
 }
 
-// The one edit that turns `source` into `formatted`, spanning only the lines between the ones both
-// start and end with, so a small change doesn't send the whole document back
+// Single edit turning `source` into `formatted`, bounded by unchanged prefix/suffix lines
 [[nodiscard]] auto changed_lines(std::string_view source, std::string_view formatted) -> json {
     const auto before{lines_of(source)};
     const auto after{lines_of(formatted)};
@@ -75,8 +73,7 @@ namespace {
     };
 }
 
-// `ghoti fmt` also checks that the formatted text parses to the same tree. The editor shows the
-// edit before anything is saved, so it skips that second parse
+// Skips `ghoti fmt`'s post-format reparse check; the editor previews edits before saving
 [[nodiscard]] auto format_document(std::string_view source_code, formatting_options opts)
     -> stdx::option<std::string> {
     syntax::parser parser{source_code};
