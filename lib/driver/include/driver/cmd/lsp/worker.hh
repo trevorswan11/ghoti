@@ -37,8 +37,7 @@ class analysis_worker {
     // Abandons whatever analysis is underway or waiting, since newer inputs are coming
     auto cancel() -> void;
 
-    // Lets go of an analysis no longer installed on this thread, since freeing a whole module graph
-    // takes long enough to hold up whoever does it
+    // Lets go of an analysis no longer installed on this thread
     auto retire(stdx::rc<analysis_snapshot> snapshot) -> void;
 
   private:
