@@ -35,6 +35,13 @@ struct analysis_inputs {
     u64                                revision{0};
     mod::overlay_loader                files;
     std::vector<std::filesystem::path> roots;
+    // The roots open in the editor, which an analysis of only them answers for sooner
+    std::vector<std::filesystem::path> open_roots{};
+    // Whether `roots` is every known root, rather than the open ones alone
+    bool complete{true};
+
+    // Just the open roots, when there are others that analysis would leave out
+    [[nodiscard]] auto open_only() const -> stdx::option<analysis_inputs>;
 };
 
 // A finished analysis of one revision, which queries read while the next one is built.
@@ -52,6 +59,7 @@ class analysis_snapshot {
         -> stdx::option<stdx::box<analysis_snapshot>>;
 
     analysis_snapshot(u64                 revision,
+                      bool                complete,
                       mod::overlay_loader files,
                       std::ostream&       error_stream,
                       mod::parse_cache&   cache) noexcept;
@@ -59,6 +67,8 @@ class analysis_snapshot {
     MAKE_PINNED(analysis_snapshot);
 
     [[nodiscard]] auto revision() const noexcept -> u64 { return revision_; }
+    // True if all roots were analyzed (not just open); needed for full refs and cleared diags
+    [[nodiscard]] auto complete() const noexcept -> bool { return complete_; }
 
     // The analyzed module for `path`, if any root reached it
     [[nodiscard]] auto module_of(const std::filesystem::path& path) -> stdx::option<mod::module_t&>;
@@ -88,6 +98,7 @@ class analysis_snapshot {
 
   private:
     u64                           revision_;
+    bool                          complete_;
     mod::overlay_loader           files_;
     stdx::box<analysis_session>   session_;
     workspace_map                 workspace_index_;

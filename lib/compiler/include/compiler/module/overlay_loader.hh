@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/memory.hh>
@@ -23,6 +24,9 @@ class overlay_loader final : public source_loader {
 
     // Drops the overlay for the path, reverting future loads to its on-disk contents
     auto remove(const std::filesystem::path& path) -> void;
+
+    // Every overlaid path, normalized
+    [[nodiscard]] auto overlaid_paths() const -> std::vector<std::filesystem::path>;
 
     [[nodiscard]] auto load(const std::filesystem::path& path)
         -> stdx::result<std::string, diagnostic> override;

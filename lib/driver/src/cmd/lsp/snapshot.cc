@@ -1,5 +1,6 @@
 #include "driver/cmd/lsp/snapshot.hh"
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <mutex>
@@ -29,11 +30,24 @@
 
 namespace ghoti::lsp {
 
+auto analysis_inputs::open_only() const -> stdx::option<analysis_inputs> {
+    const auto closed{std::ranges::any_of(roots, [&](const auto& root) {
+        return std::ranges::find(open_roots, root) == open_roots.end();
+    })};
+    if (open_roots.empty() || !closed) { return stdx::none; }
+    return analysis_inputs{.revision   = revision,
+                           .files      = files,
+                           .roots      = open_roots,
+                           .open_roots = open_roots,
+                           .complete   = false};
+}
+
 analysis_snapshot::analysis_snapshot(u64                 revision,
+                                     bool                complete,
                                      mod::overlay_loader files,
                                      std::ostream&       error_stream,
                                      mod::parse_cache&   cache) noexcept
-    : revision_{revision}, files_{std::move(files)},
+    : revision_{revision}, complete_{complete}, files_{std::move(files)},
       session_{stdx::make_box<analysis_session>(files_, error_stream, cache)} {}
 
 auto analysis_snapshot::build(analysis_inputs                        inputs,
@@ -45,7 +59,7 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
     const auto cancelled{[cancel] { return cancel && cancel->load(std::memory_order_relaxed); }};
 
     auto  snapshot{stdx::make_box<analysis_snapshot>(
-        inputs.revision, std::move(inputs.files), error_stream, cache)};
+        inputs.revision, inputs.complete, std::move(inputs.files), error_stream, cache)};
     auto& session{*snapshot->session_};
 
     for (const auto& root : inputs.roots) {
@@ -74,9 +88,12 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
         snapshot->workspace_index_[mod_path] = module_workspace_symbols(*mod);
         snapshot->diagnostics_.emplace_back(mod_path, to_lsp_diagnostics(*mod, lookup));
     }
-    cache.retain([&snapshot](const std::filesystem::path& path) {
-        return snapshot->workspace_index_.contains(path);
-    });
+    // Only an analysis of every root knows which parses no file needs anymore
+    if (inputs.complete) {
+        cache.retain([&snapshot](const std::filesystem::path& path) {
+            return snapshot->workspace_index_.contains(path);
+        });
+    }
     return snapshot;
 }
 

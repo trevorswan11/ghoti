@@ -130,6 +130,18 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/signatureHelp";
 }
 
+// Requests that have to see every use of a symbol, which only a complete analysis finds
+auto needs_complete(std::string_view method) -> bool {
+    return method == "textDocument/references" || method == "textDocument/prepareRename" ||
+           method == "textDocument/rename" || method == "workspace/symbol";
+}
+
+// The client's answer to a request the server sent it
+auto is_response(lsp::json_view message) -> bool {
+    return !message.contains("method") && message.contains("id") &&
+           (message.contains("result") || message.contains("error"));
+}
+
 auto write_cancelled(lsp::json_view id) -> void {
     lsp::write_message(
         std::cout,
@@ -378,6 +390,11 @@ auto lsp_server::respond(lsp::json_view message, lsp::request_result<lsp::json> 
 }
 
 auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::reply {
+    if (is_response(message)) {
+        handle_client_response(message);
+        return stdx::none;
+    }
+
     // Anything but a request/notification object is an invalid request
     const auto method_name{message.member("method").get_as_opt<std::string>()};
     if (!method_name) {
@@ -419,10 +436,10 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
     if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
-        auto snapshot{server.store.shared_snapshot()};
-        if (snapshot && server.store.is_current()) {
-            return answer_query(message, snapshot, server);
-        }
+        auto       snapshot{server.store.shared_snapshot()};
+        const auto covered{needs_complete(method) ? server.store.is_complete()
+                                                  : server.store.is_current()};
+        if (snapshot && covered) { return answer_query(message, snapshot, server); }
 
         // An older analysis answers when the edits since stayed clear of what the answer reads
         if (auto stale{snapshot ? answer_stale(message, snapshot, server) : stdx::none}) {
@@ -503,12 +520,61 @@ auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snap
     // Diagnostics go first, so a query waiting on this analysis sees the client already has them
     const auto installed{server.store.shared_snapshot()};
     if (!installed) { return; }
+    report_progress(*installed);
     std::erase_if(parked_queries_, [&](const parked_query& query) {
         if (query.revision > installed->revision()) { return false; }
+        if (!installed->complete() && needs_complete(query.message.value("method", ""))) {
+            return false;
+        }
         guarded(query.message, [&] { return answer_query(query.message, installed, server); });
         return true;
     });
     if (!parked_queries_.empty()) { start_analysis(server); }
+}
+
+auto lsp_server::report_progress(const lsp::analysis_snapshot& installed) -> void {
+    if (!reports_progress_) { return; }
+
+    // The rest of the workspace is analyzed after the open documents, while the client shows it
+    if (!installed.complete() && !progress_) {
+        progress_.emplace(fmt::format("ghoti/workspace/{}", next_progress_++));
+        lsp::write_message(std::cout,
+                           lsp::json{
+                               {"jsonrpc", "2.0"},
+                               {"id", progress_->token},
+                               {"method", "window/workDoneProgress/create"},
+                               {"params", {{"token", progress_->token}}},
+                           });
+        return;
+    }
+    if (installed.complete() && progress_) {
+        if (progress_->begun) {
+            lsp::write_message(
+                std::cout,
+                make_notification("$/progress",
+                                  {{"token", progress_->token}, {"value", {{"kind", "end"}}}}));
+        }
+        progress_ = stdx::none;
+    }
+}
+
+auto lsp_server::handle_client_response(lsp::json_view message) -> void {
+    // Progress is only reported on a token the client created, and still underway
+    if (!progress_ || message.member("id") != progress_->token || message.contains("error")) {
+        return;
+    }
+    progress_->begun = true;
+    lsp::write_message(std::cout,
+                       make_notification("$/progress",
+                                         {
+                                             {"token", progress_->token},
+                                             {"value",
+                                              {
+                                                  {"kind", "begin"},
+                                                  {"title", "Analyzing the workspace"},
+                                                  {"cancellable", false},
+                                              }},
+                                         }));
 }
 
 auto lsp_server::handle_cancel_request(lsp::json_view message) -> void {
@@ -587,6 +653,8 @@ auto lsp_server::start_analysis(state& server) -> void {
 auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_result<lsp::json> {
     const auto params{message.member("params")};
     initialize_received_ = true;
+    reports_progress_ =
+        params.member("capabilities").member("window").value("workDoneProgress", false);
     versioned_edits_     = params.member("capabilities")
                                .member("workspace")
                                .member("workspaceEdit")

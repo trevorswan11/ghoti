@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/memory.hh>
@@ -78,6 +79,8 @@ class lsp_session {
     [[nodiscard]] auto published_version(std::string_view uri) const -> stdx::option<i64>;
     // How many times `uri`'s diagnostics have been published
     [[nodiscard]] auto publications(std::string_view uri) const -> usize;
+    // The `kind` of every `$/progress` the server sent, in order
+    [[nodiscard]] auto progress() const -> const std::vector<std::string>& { return progress_; }
 
     // Sends `shutdown` and `exit`, returning the server's exit code
     auto shut_down() -> stdx::option<u32>;
@@ -97,9 +100,10 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
     // Responses read while awaiting another, and the ids of every response read
-    ankerl::unordered_dense::map<i64, lsp::json>   responses_;
-    ankerl::unordered_dense::set<i64>              answered_;
-    ankerl::unordered_dense::map<std::string, i64> published_versions_;
+    ankerl::unordered_dense::map<i64, lsp::json>         responses_;
+    ankerl::unordered_dense::set<i64>                    answered_;
+    std::vector<std::string>                             progress_;
+    ankerl::unordered_dense::map<std::string, i64>       published_versions_;
     // How many times each document's diagnostics were published
     ankerl::unordered_dense::map<std::string, usize> published_;
     // The count when each document's diagnostics' text last changed

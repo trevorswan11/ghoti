@@ -71,6 +71,10 @@ class document_store {
 
     // Whether the installed analysis covers the current revision
     [[nodiscard]] auto is_current() const noexcept -> bool;
+    // Whether it also covers every known root, rather than just the open documents
+    [[nodiscard]] auto is_complete() const noexcept -> bool {
+        return is_current() && (!snapshot_ || snapshot_->complete());
+    }
 
     // Diagnostics from installed analyses that haven't been published yet
     [[nodiscard]] auto take_pending_diagnostics() -> touched_modules;
@@ -111,6 +115,8 @@ class document_store {
     // Parses shared by the analyses built on this thread
     mod::parse_cache                           parse_cache_;
     stdx::rc<analysis_snapshot>                snapshot_;
+    // Every module the last complete analysis reached
+    std::vector<std::filesystem::path>         reached_;
     touched_modules                            pending_diagnostics_;
 };
 

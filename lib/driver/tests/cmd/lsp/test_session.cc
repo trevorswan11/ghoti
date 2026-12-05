@@ -254,6 +254,8 @@ TEST_CASE("ghoti lsp publishes only diagnostics that changed, with the version t
 
     session.open(edited, "pub const e = 1;\n");
     CHECK(session.published_version(edited) == i64{1});
+    // A closed file's come once the rest of the workspace is analyzed, after the open document's
+    session.await_diagnostics(broken);
     CHECK(session.diagnostics(broken).size() == 1);
     const auto broken_publications{session.publications(broken)};
     const auto edited_publications{session.publications(edited)};
@@ -376,6 +378,56 @@ TEST_CASE("ghoti lsp answers a query away from an edit from the analysis before 
                         "pub const ${decl}a: i32 = 1;\n");
     DISCARD(session.request("textDocument/hover", session.at(uri, "note")));
     CHECK(session.published_version(uri) == i64{3});
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("ghoti lsp publishes an open document's diagnostics before the workspace's") {
+    tempdir dir{"session_open_first"};
+    dir.write("opened.gh", "pub const value: i32 = 1;\n");
+    dir.write("closed.gh",
+              "import \"opened.gh\" as opened;\n"
+              "pub const c: i32 = opened.value;\n"
+              "pub const bad: i32 = true;\n");
+    lsp_session session{{.workspace = dir.path}};
+    const auto  opened{path_utils::path_to_uri(dir.path / "opened.gh")};
+    const auto  closed{path_utils::path_to_uri(dir.path / "closed.gh")};
+
+    session.open(opened, "pub const ${value}value: i32 = 1;\n");
+    CHECK(session.publications(closed) == 0);
+
+    // Only an analysis of the closed file too finds its use, so references wait for one
+    const auto references = session.request(
+        "textDocument/references",
+        session.at(opened, "value", {{"context", {{"includeDeclaration", false}}}}));
+    REQUIRE(references["result"].size() == 1);
+    CHECK(references["result"][0]["uri"] == closed);
+    session.await_diagnostics(closed);
+    CHECK(session.diagnostics(closed).size() == 1);
+}
+
+TEST_CASE("ghoti lsp shows progress while it analyzes the workspace after the open documents") {
+    tempdir         dir{"session_progress"};
+    constexpr usize CLOSED_FILES{6};
+    for (usize i{0}; i < CLOSED_FILES; ++i) {
+        dir.write(fmt::format("closed{}.gh", i),
+                  "import std;\n"
+                  "pub const same = std.mem.eql(u8, \"a\", \"b\");\n"
+                  "pub const bad: i32 = true;\n");
+    }
+    lsp_session session{
+        {.capabilities = {{"window", {{"workDoneProgress", true}}}}, .workspace = dir.path}};
+    session.open(path_utils::path_to_uri(dir.path / "opened.gh"), "pub const ${o}o = 1;\n");
+    for (usize i{0}; i < CLOSED_FILES; ++i) {
+        session.await_diagnostics(
+            path_utils::path_to_uri(dir.path / fmt::format("closed{}.gh", i)));
+    }
+
+    // The end follows the last diagnostics, so a request after them reads it
+    DISCARD(session.request("workspace/symbol", {{"query", "same"}}));
+    CHECK(session.progress() == std::vector<std::string>{"begin", "end"});
 }
 
 } // namespace ghoti::tests

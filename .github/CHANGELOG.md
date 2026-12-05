@@ -1167,6 +1167,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A query on a line the edits since changed still waits, as do references, rename and workspace symbols, which have to be complete
     - A definition in a document edited since moves with the edits, and document symbols are answered early for a document no edit touched
     - `zig build bench-lsp` measures a hover at the edit and one away from it separately
+- The language server analyzes the open documents first and publishes their diagnostics as soon as that's done, then analyzes the rest of the workspace, shown as progress to a client that takes `window.workDoneProgress` (#826)
+    - References, rename and workspace symbols wait for the whole workspace, so they still find every use
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language
