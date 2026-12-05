@@ -1169,6 +1169,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `zig build bench-lsp` measures a hover at the edit and one away from it separately
 - The language server analyzes the open documents first and publishes their diagnostics as soon as that's done, then analyzes the rest of the workspace, shown as progress to a client that takes `window.workDoneProgress` (#826)
     - References, rename and workspace symbols wait for the whole workspace, so they still find every use
+- LSP formatting edits only the lines that changed instead of replacing the whole document, and skips the second parse `ghoti fmt` checks its output with, so formatting 16,000 changed lines takes 160 ms instead of 230 ms, and the answer to a small change is small (#826)
+- LSP workspace symbols match a query's characters in order rather than as one substring, so `arli` finds `ArrayList`, and answer with the best 1,000 matches, exact names first and then matches at the start of a name or a word in it, which makes an empty query over 10,000 symbols take 6 ms instead of 65 ms (#826)
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language

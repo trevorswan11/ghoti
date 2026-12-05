@@ -2,15 +2,20 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <filesystem>
 #include <mutex>
 #include <ostream>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -26,7 +31,6 @@
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
 #include "support/path_utils.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -118,24 +122,51 @@ auto analysis_snapshot::references() -> const reference_index& {
 
 auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
     PROFILE_FUNCTION();
-    auto out = json::array();
+    struct match {
+        i64                                          score;
+        gsl::not_null<const std::filesystem::path*>  path;
+        gsl::not_null<const workspace_symbol_entry*> entry;
+    };
+    std::vector<match> matches;
     for (const auto& [path, entries] : workspace_index_) {
-        const auto  uri{path_utils::path_to_uri(path)};
-        const auto& source{source_of(path).value_or(empty_source())};
         for (const auto& entry : entries) {
-            if (!query.empty() && !string_utils::contains_ci(entry.name, query)) { continue; }
-            out.push_back({
-                {"name", entry.name},
-                {"kind", std::to_underlying(entry.kind)},
-                {
-                    "location",
-                    {
-                        {"uri", uri},
-                        {"range", range_of(entry.range, source)},
-                    },
-                },
-            });
+            if (const auto score{fuzzy_score(entry.name, query)}) {
+                matches.emplace_back(*score, &path, &entry);
+            }
         }
+    }
+
+    // Only the best are converted, by score and then by name, so the answer stays the same
+    const auto best{std::min(matches.size(), MAX_WORKSPACE_SYMBOLS)};
+    std::ranges::partial_sort(matches,
+                              matches.begin() + static_cast<std::ptrdiff_t>(best),
+                              [](const match& a, const match& b) {
+                                  if (a.score != b.score) { return a.score > b.score; }
+                                  if (a.entry->name != b.entry->name) {
+                                      return a.entry->name < b.entry->name;
+                                  }
+                                  return *a.path < *b.path;
+                              });
+
+    auto                                                             out = json::array();
+    ankerl::unordered_dense::map<std::filesystem::path, std::string> uris;
+    for (const auto& found : gsl::span<const match>{matches}.first(best)) {
+        auto uri{uris.find(*found.path)};
+        if (uri == uris.end()) {
+            uri = uris.try_emplace(*found.path, path_utils::path_to_uri(*found.path)).first;
+        }
+        out.push_back({
+            {"name", found.entry->name},
+            {"kind", std::to_underlying(found.entry->kind)},
+            {
+                "location",
+                {
+                    {"uri", uri->second},
+                    {"range",
+                     range_of(found.entry->range, source_of(*found.path).value_or(empty_source()))},
+                },
+            },
+        });
     }
     return out;
 }
