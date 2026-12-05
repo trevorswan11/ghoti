@@ -35,8 +35,9 @@ constexpr std::string_view SOURCE{"import \"rename_helper.gh\";\n"
     CHECK(loader.add("rename_main.gh", std::string{SOURCE}));
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto module{UNWRAP(session->analyze("rename_main.gh"))};
-    const auto target{lsp::rename_target_at(
-        session->get_manager(), *module, at, [](const auto&) { return true; })};
+    const lsp::reference_index references{session->get_manager()};
+    const auto                 target{lsp::rename_target_at(
+        session->get_manager(), references, *module, at, [](const auto&) { return true; })};
     return target ? target->name : "refused: " + target.error();
 }
 
@@ -67,8 +68,9 @@ TEST_CASE("rename refuses a name an @cfg condition uses, since conditions aren't
                      "pub const main = fn(): i32 { return @intFromBool(ENABLED); };\n"));
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto module{UNWRAP(session->analyze("rename_cfg.gh"))};
-    const auto target{lsp::rename_target_at(
-        session->get_manager(), *module, {0, 10}, [](const auto&) { return true; })};
+    const lsp::reference_index references{session->get_manager()};
+    const auto                 target{lsp::rename_target_at(
+        session->get_manager(), references, *module, {0, 10}, [](const auto&) { return true; })};
     REQUIRE_FALSE(target);
     CHECK(target.error().contains("@cfg"));
 }

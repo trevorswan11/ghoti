@@ -2,8 +2,8 @@
 
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <ostream>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -17,9 +17,12 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "compiler/sema/context.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
+#include "support/source_file.hh"
 
 namespace ghoti::lsp {
 
@@ -64,8 +67,12 @@ class analysis_snapshot {
     // The analysis's types, which name the declared ones
     [[nodiscard]] auto ctx() -> const sema::context& { return session_->get_ctx(); }
 
-    // The text `path` had in this revision, which every location in it is measured against
-    [[nodiscard]] auto text_of(const std::filesystem::path& path) -> stdx::option<std::string>;
+    // The source `path` had in this revision, which every location in it is measured against
+    [[nodiscard]] auto source_of(const std::filesystem::path& path)
+        -> stdx::option<const source_file&>;
+
+    // Every definition's uses, found on the first request that needs them
+    [[nodiscard]] auto references() -> const reference_index&;
 
     // Top-level symbols of every reached module whose name contains `query`, case-insensitively
     [[nodiscard]] auto workspace_symbols(std::string_view query) -> json;
@@ -85,6 +92,8 @@ class analysis_snapshot {
     stdx::box<analysis_session> session_;
     workspace_map               workspace_index_;
     touched_modules             diagnostics_;
+    std::once_flag                references_found_;
+    stdx::option<reference_index> references_;
 };
 
 } // namespace ghoti::lsp

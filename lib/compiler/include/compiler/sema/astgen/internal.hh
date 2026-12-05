@@ -552,6 +552,12 @@ class generator {
         d.with_note("previous declaration is here", located_span{mod_.path, earlier});
         diags_.emplace_back(std::move(d));
     }
+    // Where the identifiers a default parameter wrapper `decl`'s parser made up sit, if it is one
+    [[nodiscard]] auto synthesized_location(const ast::decl_stmt& decl) const
+        -> stdx::option<source_location>;
+    // Whether a name at `at` was made up by the parser rather than written
+    [[nodiscard]] auto is_synthesized_name(const source& at) const -> bool;
+
     [[nodiscard]] auto location_of(ast::node_id id) const -> source_location {
         return ast_.location_of(id);
     }
@@ -613,6 +619,8 @@ class generator {
     u32                 param_reads_{0}; // reads of the current function's own parameters
     bool deprecated_scope_{false};       // lowering a deprecated declaration or one inside it
     std::vector<name_use> names_;        // what each resolved name refers to, for the LSP
+    // While lowering a default parameter wrapper, its name's location
+    stdx::option<source_location> synthesized_at_;
 };
 
 } // namespace ghoti::sema::astgen

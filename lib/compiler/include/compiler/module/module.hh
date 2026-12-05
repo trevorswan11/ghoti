@@ -77,7 +77,7 @@ struct module_t {
     // One per `(I, T)` whose `&dyn I` fat pointer is built in this module
     std::vector<dyn_vtable> dyn_vtables;
 
-    // Every identifier the LSP finds by position, its references and declared names
+    // All LSP-resolved identifiers (refs and decls), sorted by start offset once indexed
     std::vector<ast::node_id> identifier_positions;
 
     // `std/start.gh`, the program's entry code

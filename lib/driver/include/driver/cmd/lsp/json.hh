@@ -184,7 +184,7 @@ class json : public json_detail::json_reader<json> {
 // One `key: value` of an object literal
 struct json_member {
     std::string_view key;
-    json             value;
+    mutable json     value; // mutable so the object can move it out of its `initializer_list`
 };
 
 [[nodiscard]] auto operator==(json_view lhs, json_view rhs) noexcept -> bool;

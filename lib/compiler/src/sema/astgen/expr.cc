@@ -224,7 +224,19 @@ auto generator::primitive_named(std::string_view name, token_type_t type, source
     return stdx::none;
 }
 
+auto generator::synthesized_location(const ast::decl_stmt& decl) const
+    -> stdx::option<source_location> {
+    if (!decl.is_synthesized || !ast::wrapped_name(name_of(decl.name))) { return stdx::none; }
+    return location_of(decl.name);
+}
+
+auto generator::is_synthesized_name(const source& at) const -> bool {
+    return synthesized_at_ &&
+           at.visit([&](auto id) { return ast_.location_of(id) == *synthesized_at_; });
+}
+
 auto generator::note_name(source use, const binding& b) -> void {
+    if (is_synthesized_name(use)) { return; }
     if (b.kind == binding_kind::DECL) {
         const auto node{out_.decl_at(*b.decl).node};
         if (!node) { return; }
@@ -247,6 +259,7 @@ auto generator::note_name(source use, const binding& b) -> void {
 auto generator::note_declared(ast::node_id                        name,
                               stdx::option<ast::node_id>          decl,
                               stdx::option<ast::explicit_type_id> annotation) -> void {
+    if (is_synthesized_name(name)) { return; }
     names_.emplace_back(
         name_use{.use = source{name}, .name = stdx::none, .decl = decl, .annotation = annotation});
 }

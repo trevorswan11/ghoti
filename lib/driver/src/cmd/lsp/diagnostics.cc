@@ -40,7 +40,7 @@ namespace {
 class diagnostic_converter {
   public:
     diagnostic_converter(const mod::module_t& module, const source_text_lookup& lookup)
-        : module_{module}, text_{module.source}, lookup_{lookup} {}
+        : module_{module}, lookup_{lookup} {}
 
     // `origin` is the file the primary span points into, when it isn't this module
     [[nodiscard]] auto convert(const detail::formattable_diagnostic& d,
@@ -64,7 +64,8 @@ class diagnostic_converter {
         }
 
         json entry{
-            {"range", d.span ? range_of(*d.span, text_) : range_of(stdx::none, text_)},
+            {"range",
+             d.span ? range_of(*d.span, module_.source) : range_of(stdx::none, module_.source)},
             {"message", std::move(message)},
             {"source", "ghoti"},
             {"code", std::string{d.error_name}},
@@ -78,20 +79,19 @@ class diagnostic_converter {
     [[nodiscard]] auto related_entry(const std::filesystem::path& path,
                                      source_span                  span,
                                      std::string_view             message) const -> json {
-        const auto text{path == module_.path ? stdx::option<std::string_view>{text_}
-                        : lookup_            ? lookup_(path)
-                                             : stdx::option<std::string_view>{}};
+        const auto source{path == module_.path ? stdx::option<const source_file&>{module_.source}
+                          : lookup_            ? lookup_(path)
+                                               : stdx::none};
         return {
             {"location",
              {{"uri", path_utils::path_to_uri(path)},
-              {"range", range_of(span, text.value_or(std::string_view{}))}}},
+              {"range", range_of(span, source.value_or(empty_source()))}}},
             {"message", std::string{message}},
         };
     }
 
   private:
     const mod::module_t&      module_;
-    std::string_view          text_;
     const source_text_lookup& lookup_;
 };
 
@@ -140,14 +140,15 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
 
 // Whether `d` is about a use of a name the parser dropped, which the user didn't get wrong
 [[nodiscard]] auto names_dropped(const sema::diagnostic&                               d,
-                                 std::string_view                                      text,
+                                 const source_file&                                    source,
                                  const ankerl::unordered_dense::set<std::string_view>& dropped)
     -> bool {
     const auto loc{d.location()};
     if (!loc || dropped.empty()) { return false; }
 
     // The name itself, or the callee of a call reported at its argument list
-    auto start{offset_of(text, *loc)};
+    const std::string_view text{source};
+    auto                   start{offset_of(source, *loc)};
     if (start < text.size() && text[start] == '(') {
         while (start > 0 && string_utils::is_word(text[start - 1])) { --start; }
     }
@@ -174,7 +175,7 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
         for (const auto& d : *sema_diags) {
             const auto origin{d.origin()};
             if (!origin || origin.get() == &module) {
-                if (names_dropped(d, std::string_view{module.source}, dropped)) { continue; }
+                if (names_dropped(d, module.source, dropped)) { continue; }
                 out.push_back(converter.convert(d.to_formattable()));
                 continue;
             }
@@ -187,7 +188,7 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
                                            loc.line + 1,
                                            loc.column + 1,
                                            entry.value("message", ""))};
-            entry.set("range", range_of(source_location{0, 0}, std::string_view{module.source}));
+            entry.set("range", range_of(source_location{0, 0}, module.source));
             entry.set("message", message);
             out.push_back(std::move(entry));
         }
@@ -205,14 +206,14 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
     return json::array(std::move(out));
 }
 
-auto range_of(stdx::option<source_location> loc, std::string_view text) -> json {
-    return range_of(source_span::point(loc.value_or(source_location{0, 0})), text);
+auto range_of(stdx::option<source_location> loc, const source_file& source) -> json {
+    return range_of(source_span::point(loc.value_or(source_location{0, 0})), source);
 }
 
-auto range_of(source_span span, std::string_view text) -> json {
+auto range_of(source_span span, const source_file& source) -> json {
     return {
-        {"start", client_position(text, span.start)},
-        {"end", client_position(text, span.end)},
+        {"start", client_position(source, span.start)},
+        {"end", client_position(source, span.end)},
     };
 }
 

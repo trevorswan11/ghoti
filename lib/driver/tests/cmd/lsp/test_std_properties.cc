@@ -181,10 +181,13 @@ TEST_CASE("renaming a sample of std declarations adds no diagnostics", "[.lsp-st
     constexpr usize REFUSED_SHARE{4};
     const auto      step{
         std::max<usize>(1, candidates.size() / std::max<usize>(1, wanted * REFUSED_SHARE))};
-    usize renamed{0};
+    const lsp::reference_index references{manager};
+    usize                      renamed{0};
     for (usize i{0}; i < candidates.size() && renamed < wanted; i += step) {
         const auto target{lsp::rename_target_at(
-            manager, *candidates[i].module, candidates[i].at, [](const auto&) { return true; })};
+            manager, references, *candidates[i].module, candidates[i].at, [](const auto&) {
+                return true;
+            })};
         if (!target) { continue; }
         ++renamed;
         const auto& rename{*target};

@@ -51,6 +51,8 @@ class source_file {
     // The 0-indexed line without its line break, or none past the last line
     [[nodiscard]] auto line_text(usize line) const noexcept -> stdx::option<std::string_view>;
     [[nodiscard]] auto line_count() const noexcept -> usize { return offsets_.size(); }
+    // The byte offset of `loc`
+    [[nodiscard]] auto offset_of(source_location loc) const noexcept -> usize;
 
     [[nodiscard]] constexpr operator std::string_view() const noexcept { return source_; }
     [[nodiscard]] constexpr operator const std::string&() const noexcept { return source_; }
