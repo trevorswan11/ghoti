@@ -5,9 +5,9 @@
 #include <string>
 
 #include <ankerl/unordered_dense.h>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
-#include <stdx/memory.hh>
 
 #include "compiler/module/error.hh"
 #include "compiler/module/source_loader.hh"

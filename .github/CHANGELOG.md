@@ -1158,6 +1158,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The language server answers sooner after an edit: a third sooner on std, from 520 ms to 340 ms, and from 1.7 s to 1.2 s on this repository (#826)
     - A file on disk that hasn't changed since it was parsed, by its size and write time, isn't read again
     - Each path is made canonical once per server, rather than on every lookup, which touched the file system once per component
+- The language server publishes a file's diagnostics only when they changed, rather than every reached file's after each edit, and names the document version they're for (#826)
+    - An edited document is always published again for its new version, even when its diagnostics didn't change, so the client never keeps diagnostics for older text
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language

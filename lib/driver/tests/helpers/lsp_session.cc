@@ -133,6 +133,17 @@ auto lsp_session::diagnostics(std::string_view uri) const -> lsp::json {
     return found == diagnostics_.end() ? lsp::json{} : found->second;
 }
 
+auto lsp_session::published_version(std::string_view uri) const -> stdx::option<i64> {
+    const auto found{published_versions_.find(document_key(uri))};
+    if (found == published_versions_.end()) { return stdx::none; }
+    return found->second;
+}
+
+auto lsp_session::publications(std::string_view uri) const -> usize {
+    const auto found{published_.find(document_key(uri))};
+    return found == published_.end() ? 0 : found->second;
+}
+
 auto lsp_session::shut_down() -> stdx::option<u32> {
     shut_down_ = true;
     DISCARD(request("shutdown"));
@@ -174,6 +185,11 @@ auto lsp_session::keep(const lsp::json& notification) -> void {
     const auto key{document_key(read<std::string>(params["uri"]))};
     ++published_[key];
     diagnostics_.insert_or_assign(key, lsp::json{params["diagnostics"]});
+    if (const auto version{params["version"].get_as_opt<i64>()}) {
+        published_versions_.insert_or_assign(key, *version);
+    } else {
+        published_versions_.erase(key);
+    }
 }
 
 auto lsp_session::unmark(std::string_view marked_text) -> std::string {

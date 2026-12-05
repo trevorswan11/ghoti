@@ -413,8 +413,9 @@ auto lsp_server::answer_query(lsp::json_view message, lsp::analysis_snapshot& sn
 auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
     -> void {
     PROFILE_FUNCTION();
+    const auto revision{snapshot->revision()};
     server.store.install(std::move(snapshot));
-    publish_pending_diagnostics(server.store);
+    publish_pending_diagnostics(server.store, revision);
 
     // Diagnostics go first, so a query waiting on this analysis sees the client already has them
     auto installed{server.store.snapshot()};
@@ -460,6 +461,7 @@ auto lsp_server::start_analysis(state& server) -> void {
     }
     server.worker.schedule(server.store.inputs());
     analyzing_revision_ = revision;
+    versions_analyzed_.insert_or_assign(revision, versions_);
 }
 
 auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_result<lsp::json> {
@@ -773,20 +775,36 @@ auto lsp_server::handle_formatting(lsp::json_view message, lsp::document_store& 
     return lsp::format(*text, opts);
 }
 
-auto lsp_server::publish_diagnostics(const std::filesystem::path& path, lsp::json_view diagnostics)
-    -> void {
-    lsp::write_message(std::cout,
-                       make_notification("textDocument/publishDiagnostics",
-                                         {
-                                             {"uri", path_utils::path_to_uri(path)},
-                                             {"diagnostics", diagnostics},
-                                         }));
-}
-
-auto lsp_server::publish_pending_diagnostics(lsp::document_store& store) -> void {
+auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 revision) -> void {
     PROFILE_FUNCTION();
-    for (const auto& [touched_path, diagnostics] : store.take_pending_diagnostics()) {
-        publish_diagnostics(touched_path, diagnostics);
+    // The versions the editor's documents had when the analysis read them
+    const auto analyzed{versions_analyzed_.find(revision)};
+    const auto versions{analyzed == versions_analyzed_.end() ? document_versions{}
+                                                             : std::move(analyzed->second)};
+    std::erase_if(versions_analyzed_,
+                  [revision](const auto& entry) { return entry.first <= revision; });
+
+    for (auto& [touched_path, diagnostics] : store.take_pending_diagnostics()) {
+        const auto key{document_key(touched_path)};
+        const auto version{versions.find(key)};
+        auto       params = lsp::json{{"diagnostics", std::move(diagnostics)}};
+        if (version != versions.end()) { params.set("version", version->second); }
+
+        // Republishes only if reported state changed; version bumps count to sync diagnostics
+        const auto published{published_.find(key)};
+        const auto unchanged{published == published_.end()
+                                 ? params["diagnostics"].empty() && version == versions.end()
+                                 : published->second == params};
+        if (unchanged) { continue; }
+        auto message = params;
+        message.set("uri", path_utils::path_to_uri(touched_path));
+        lsp::write_message(
+            std::cout, make_notification("textDocument/publishDiagnostics", std::move(message)));
+        if (params["diagnostics"].empty() && version == versions.end()) {
+            published_.erase(key);
+        } else {
+            published_.insert_or_assign(key, std::move(params));
+        }
     }
 }
 
