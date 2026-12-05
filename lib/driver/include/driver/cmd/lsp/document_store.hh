@@ -59,8 +59,7 @@ class document_store {
     // A copy of everything an analysis of the current revision reads
     [[nodiscard]] auto inputs() const -> analysis_inputs;
 
-    // Adopts `snapshot` unless a newer one is already installed, queueing its diagnostics. Returns
-    // the analysis it replaced or turned down, for the caller to let go of where it chooses
+    // Adopts `snapshot` unless a newer one is already installed, queueing its diagnostics
     auto install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot>;
 
     // The newest installed analysis, which may predate the current revision
