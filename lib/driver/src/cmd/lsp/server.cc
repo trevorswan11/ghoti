@@ -790,8 +790,7 @@ auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 rev
         auto       params = lsp::json{{"diagnostics", std::move(diagnostics)}};
         if (version != versions.end()) { params.set("version", version->second); }
 
-        // A file is published again only when what the client was last told changed. An open
-        // document's new version is a change, so its diagnostics always match its text
+        // Republishes only if reported state changed; version bumps count to sync diagnostics
         const auto published{published_.find(key)};
         const auto unchanged{published == published_.end()
                                  ? params["diagnostics"].empty() && version == versions.end()
