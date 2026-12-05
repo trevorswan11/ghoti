@@ -213,8 +213,9 @@ auto module_manager::add_library_module(std::string_view name, const std::filesy
 auto module_manager::find_loaded(const std::filesystem::path& path) const
     -> stdx::option<const module_t&> {
     if (const auto it{modules_.find(path)}; it != modules_.end()) { return *it->second; }
-    for (const auto* special : {builtin_module_.get(), start_module_.get()}) {
-        if (special && special->path == path) { return *special; }
+    // Either may not be loaded, and an empty box can't be read
+    for (const auto* special : {&builtin_module_, &start_module_}) {
+        if (*special && (*special)->path == path) { return **special; }
     }
     return stdx::none;
 }

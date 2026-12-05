@@ -67,6 +67,14 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     return median(std::move(samples));
 }
 
+// `text` with a comment at the end of line `line`
+[[nodiscard]] auto with_line_comment(std::string_view text, usize line, usize n) -> std::string {
+    usize at{0};
+    for (usize i{0}; i < line; ++i) { at = text.find('\n', at) + 1; }
+    const auto end{text.find('\n', at)};
+    return fmt::format("{} // edit {}{}", text.substr(0, end), n, text.substr(end));
+}
+
 // The position of the first declared name in `text`
 [[nodiscard]] auto first_declaration(std::string_view text) -> lsp::json {
     constexpr std::string_view DECL{"pub const "};
@@ -142,14 +150,29 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     INFO(fmt::format("{} diagnostics: {}", work.name, session.diagnostics(uri).dump()));
     REQUIRE(session.diagnostics(uri).empty());
 
-    // Each edit appends a comment, so nothing semantic changes and the target stays put
+    // Each edit adds a comment, so nothing semantic changes and the target stays put
     usize      edits{0};
     const auto edited{[&] { return fmt::format("{}// edit {}\n", text, ++edits); }};
-    record("edit to hover answer", timed([&](usize) {
-               session.send_change(uri, edited());
-               DISCARD(session.request("textDocument/hover", at()));
-               session.await_diagnostics(uri);
-           }));
+    const auto target_line{read<usize>(work.target["line"])};
+    const auto edited_at_target{[&] { return with_line_comment(text, target_line, ++edits); }};
+
+    // Timed until the hover is answered, then the edit's diagnostics are read so the next starts
+    // with nothing pending
+    const auto hover_after{[&](const auto& edit) {
+        std::vector<f64> samples;
+        for (usize i{0}; i < RUNS; ++i) {
+            session.send_change(uri, edit());
+            const auto start{clock::now()};
+            DISCARD(session.request("textDocument/hover", at()));
+            samples.emplace_back(elapsed_ms(start));
+            session.await_diagnostics(uri);
+        }
+        return median(std::move(samples));
+    }};
+    // On the edited line the hover waits for an analysis of the new text
+    record("edit to hover at the edit", hover_after(edited_at_target));
+    // Elsewhere the analysis from before the edit answers it
+    record("hover away from an edit", hover_after(edited));
     record("edit to diagnostics", timed([&](usize) { session.change(uri, edited()); }));
 
     record("hover", timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
@@ -199,7 +222,8 @@ struct budget {
 };
 
 constexpr std::array BUDGETS{
-    budget{"repo", "edit to hover answer", 400, 50},
+    budget{"repo", "edit to hover at the edit", 400, 50},
+    budget{"repo", "hover away from an edit", 5, 5},
     budget{"repo", "edit to diagnostics", 700, 200},
     budget{"repo", "cold start to diagnostics", 1'000, 300},
     budget{"big80k", "references", 50, 50},

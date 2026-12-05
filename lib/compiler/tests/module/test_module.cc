@@ -37,6 +37,13 @@ TEST_CASE("Fetching absolute file modules") {
     CHECK(missing.get_error() == mod::error::PATH_DOES_NOT_EXIST);
 }
 
+TEST_CASE("Looking up a module that isn't loaded finds none, with no builtin or start module") {
+    mod::memory_loader        loader;
+    const mod::module_manager manager{loader};
+    CHECK_FALSE(manager.has_builtin_module());
+    CHECK_FALSE(manager.find_loaded("never_loaded.gh"));
+}
+
 TEST_CASE("Fetching missing library modules") {
     mod::memory_loader  loader;
     mod::module_manager manager{loader};

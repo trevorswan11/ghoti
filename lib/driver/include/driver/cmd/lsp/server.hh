@@ -110,6 +110,12 @@ class lsp_server final : public command {
     auto answer_query(lsp::json_view                          message,
                       const stdx::rc<lsp::analysis_snapshot>& snap,
                       state&                                  server) -> lsp::reply;
+    // Answers a query from `snap`, an analysis older than the text it asks about, when the edits
+    // since stayed clear of its position and of any location in its answer. None leaves it to
+    // wait for an analysis of the text as it is now
+    auto answer_stale(lsp::json_view                          message,
+                      const stdx::rc<lsp::analysis_snapshot>& snap,
+                      state&                                  server) -> stdx::option<lsp::reply>;
     auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
