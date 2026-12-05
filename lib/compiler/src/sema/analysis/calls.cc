@@ -477,14 +477,9 @@ auto analyzer::borrow_argument(const sema::type& param,
 
     // A value with no type of its own can only mean a `T` of its kind, which lives for the call.
     // One of another kind is left to the conversion, which reports it against the `&T`
-    using sema::type_kind;
-    const auto kind{underlying.get_kind()};
-    const bool takes_init{kind == type_kind::STRUCT || kind == type_kind::UNION ||
-                          kind == type_kind::ARRAY || kind == type_kind::VECTOR};
-    const bool takes_literal{kind == type_kind::ENUM || kind == type_kind::UNION};
-    const bool untyped{
-        (given.is<anon_init>() && takes_init) || (given.is<enum_literal>() && takes_literal) ||
-        (sema::is_comptime_numeric(type_of(given).get_kind()) && sema::is_numeric(kind))};
+    const bool untyped{(awaits_type(given) && untyped_takes(given, underlying)) ||
+                       (sema::is_comptime_numeric(type_of(given).get_kind()) &&
+                        sema::is_numeric(underlying.get_kind()))};
     if (!untyped) { return stdx::option<operand>{}; }
     const auto written{TRY(resolve_value(arg, src))};
     return borrow_copy(TRY(coerce_to(written, underlying, src, site)));

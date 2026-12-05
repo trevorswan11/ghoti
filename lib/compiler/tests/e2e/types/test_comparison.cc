@@ -57,6 +57,30 @@ TEST_CASE("an untyped operand takes the other side's type") {
     )") == 42);
 }
 
+TEST_CASE("branches of untyped operands take the other side's type") {
+    CHECK(helpers::compile_and_run(std::string{POINT} + R"(
+        const E = enum { a, b, c };
+        const yes = fn(): bool { return true; };
+        const one = fn(): i32 { return 1; };
+        pub const main = fn(): i32 {
+            let o: builtin.Option(u8) = .of(2);
+            if (o != if (yes()) .of(2) else .empty) return 1;
+            if ((if (yes()) .of(2) else .empty) != o) return 2;
+            if (o != match (one()) { 1 => .of(2), _ => .empty }) return 3;
+            if (o != blk: { break :blk .of(2); }) return 4;
+            if (!(o < if (yes()) .of(3) else .empty)) return 5;
+            if (o != if (yes()) (if (yes()) .of(2) else .empty) else .none) return 6;
+            if (o != l: loop { break :l .of(2); }) return 7;
+            let e: E = .a;
+            if (e != if (yes()) .a else .b) return 8;
+            if ((match (one()) { 1 => .b, _ => .c }) == e) return 9;
+            let p = Point{ .x = 1, .y = 2 };
+            if (p != if (yes()) .{ .x = 1, .y = 2 } else .{ .x = 0, .y = 0 }) return 10;
+            return 42;
+        };
+    )") == 42);
+}
+
 TEST_CASE("struct comparisons fold at compile time") {
     CHECK(helpers::compile_and_run(std::string{POINT} + R"(
         const less = Point{ .x = 0, .y = 0 } < Point{ .x = 0, .y = 1 };

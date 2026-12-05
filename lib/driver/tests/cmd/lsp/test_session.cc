@@ -272,7 +272,7 @@ TEST_CASE("ghoti lsp publishes only diagnostics that changed, with the version t
 }
 
 TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {
-    lsp_session session;
+    lsp_session                session;
     constexpr std::string_view unformatted{"pub const f = fn(): i32 {\nreturn 1;\n};\n"};
     session.open(URI, unformatted);
 

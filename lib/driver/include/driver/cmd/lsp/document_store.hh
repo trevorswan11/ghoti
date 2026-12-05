@@ -113,11 +113,11 @@ class document_store {
     std::vector<std::filesystem::path> known_roots_;
     u64                                revision_{0};
     // Parses shared by the analyses built on this thread
-    mod::parse_cache                           parse_cache_;
-    stdx::rc<analysis_snapshot>                snapshot_;
+    mod::parse_cache            parse_cache_;
+    stdx::rc<analysis_snapshot> snapshot_;
     // Every module the last complete analysis reached
-    std::vector<std::filesystem::path>         reached_;
-    touched_modules                            pending_diagnostics_;
+    std::vector<std::filesystem::path> reached_;
+    touched_modules                    pending_diagnostics_;
 };
 
 } // namespace ghoti::lsp

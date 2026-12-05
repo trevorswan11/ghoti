@@ -100,10 +100,10 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, lsp::json> markers_;
     ankerl::unordered_dense::map<std::string, lsp::json> diagnostics_;
     // Responses read while awaiting another, and the ids of every response read
-    ankerl::unordered_dense::map<i64, lsp::json>         responses_;
-    ankerl::unordered_dense::set<i64>                    answered_;
-    std::vector<std::string>                             progress_;
-    ankerl::unordered_dense::map<std::string, i64>       published_versions_;
+    ankerl::unordered_dense::map<i64, lsp::json>   responses_;
+    ankerl::unordered_dense::set<i64>              answered_;
+    std::vector<std::string>                       progress_;
+    ankerl::unordered_dense::map<std::string, i64> published_versions_;
     // How many times each document's diagnostics were published
     ankerl::unordered_dense::map<std::string, usize> published_;
     // The count when each document's diagnostics' text last changed
