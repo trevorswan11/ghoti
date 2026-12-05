@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <mutex>
 #include <ostream>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -18,6 +17,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "compiler/sema/context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
@@ -67,8 +67,7 @@ class analysis_snapshot {
     // The analysis's types, which name the declared ones
     [[nodiscard]] auto ctx() -> const sema::context& { return session_->get_ctx(); }
 
-    // The source `path` had in this revision, which every location in it is measured against,
-    // if this analysis reached it
+    // The source `path` had in this revision, which every location in it is measured against
     [[nodiscard]] auto source_of(const std::filesystem::path& path)
         -> stdx::option<const source_file&>;
 
