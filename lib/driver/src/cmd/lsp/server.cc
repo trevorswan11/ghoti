@@ -39,6 +39,7 @@
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rename.hh"
+#include "driver/cmd/lsp/request_pool.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/snapshot.hh"
@@ -233,12 +234,12 @@ class location_writer {
 
 } // namespace
 
-// Everything one run of the server owns, torn down in reverse: the worker stops before the store
-// and the queue it reports into go away
+// Everything one run of the server owns (order important so resources freed correctly)
 struct lsp_server::state {
     lsp::event_queue<lsp::server_event> events;
     lsp::document_store                 store;
     lsp::analysis_worker                worker;
+    lsp::request_pool                   requests;
 
     explicit state(std::ostream& error_stream)
         : store{error_stream}, worker{error_stream, [this](stdx::box<lsp::analysis_snapshot> done) {
@@ -290,6 +291,10 @@ auto lsp_server::handle_batch(std::vector<lsp::server_event> batch, state& serve
     for (auto& event : batch) {
         if (auto snapshot{event.as_opt<stdx::box<lsp::analysis_snapshot>>()}) {
             handle_finished_analysis(std::move(*snapshot), server);
+            continue;
+        }
+        if (auto finished{event.as_opt<lsp::finished_request>()}) {
+            handle_finished_request(std::move(*finished));
             continue;
         }
 
@@ -381,11 +386,11 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         return stdx::none;
     }
     if (method == "textDocument/codeAction") { return handle_code_action(message, server); }
-    if (method == "textDocument/formatting") { return handle_formatting(message, server.store); }
+    if (method == "textDocument/formatting") { return handle_formatting(message, server); }
     if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
-        if (auto snapshot{server.store.snapshot()}; snapshot && server.store.is_current()) {
-            return answer_query(message, *snapshot);
+        if (auto snapshot{server.store.shared_snapshot()}; snapshot && server.store.is_current()) {
+            return answer_query(message, snapshot, server);
         }
         parked_queries_.emplace_back(message, server.store.revision());
         start_analysis(server);
@@ -395,14 +400,16 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     return refuse(lsp::error_code::METHOD_NOT_FOUND, "method not found");
 }
 
-auto lsp_server::answer_query(lsp::json_view message, lsp::analysis_snapshot& snap)
-    -> lsp::request_result<lsp::json> {
+auto lsp_server::answer_query(lsp::json_view                          message,
+                              const stdx::rc<lsp::analysis_snapshot>& shared,
+                              state&                                  server) -> lsp::reply {
+    auto&      snap{*shared};
     const auto method{message.value("method", "")};
     if (method == "textDocument/hover") { return handle_hover(message, snap); }
     if (method == "textDocument/definition") { return handle_definition(message, snap); }
     if (method == "textDocument/signatureHelp") { return handle_signature_help(message, snap); }
     if (method == "textDocument/documentSymbol") { return handle_document_symbol(message, snap); }
-    if (method == "workspace/symbol") { return handle_workspace_symbol(message, snap); }
+    if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
     if (method == "textDocument/completion") { return handle_completion(message, snap); }
     if (method == "textDocument/references") { return handle_references(message, snap); }
     if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
@@ -414,15 +421,17 @@ auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snap
     -> void {
     PROFILE_FUNCTION();
     const auto revision{snapshot->revision()};
-    server.store.install(std::move(snapshot));
+    if (auto replaced{server.store.install(std::move(snapshot))}) {
+        server.worker.retire(std::move(replaced));
+    }
     publish_pending_diagnostics(server.store, revision);
 
     // Diagnostics go first, so a query waiting on this analysis sees the client already has them
-    auto installed{server.store.snapshot()};
+    const auto installed{server.store.shared_snapshot()};
     if (!installed) { return; }
     std::erase_if(parked_queries_, [&](const parked_query& query) {
         if (query.revision > installed->revision()) { return false; }
-        guarded(query.message, [&] { return lsp::reply{answer_query(query.message, *installed)}; });
+        guarded(query.message, [&] { return answer_query(query.message, installed, server); });
         return true;
     });
     if (!parked_queries_.empty()) { start_analysis(server); }
@@ -438,6 +447,43 @@ auto lsp_server::handle_cancel_request(lsp::json_view message) -> void {
         write_cancelled(*id);
         return true;
     });
+
+    // One the request pool is still answering is answered now, and its late result dropped
+    if (const auto running{std::ranges::find_if(
+            running_, [&](const lsp::json& running_id) { return running_id == *id; })};
+        running != running_.end()) {
+        running_.erase(running);
+        write_cancelled(*id);
+    }
+}
+
+auto lsp_server::answer_later(lsp::json_view                                  message,
+                              state&                                          server,
+                              std::function<lsp::request_result<lsp::json>()> work) -> lsp::reply {
+    running_.emplace_back(message.member("id"));
+    server.requests.submit([&server, message = lsp::json{message}, work = std::move(work)] {
+        // The pool's own boundary, like the loop's in `guarded`, for code outside the server
+        auto result{[&]() -> lsp::request_result<lsp::json> {
+            try {
+                return work();
+            } catch (const std::exception&) {
+                return stdx::make_err<lsp::request_error>(lsp::error_code::INTERNAL_ERROR,
+                                                          "internal error");
+            }
+        }()};
+        server.events.push(lsp::finished_request{.message = message, .result = std::move(result)});
+    });
+    return stdx::none;
+}
+
+auto lsp_server::handle_finished_request(lsp::finished_request finished) -> void {
+    // A request cancelled while it ran was already answered
+    const auto id{finished.message.member("id")};
+    const auto running{std::ranges::find_if(
+        running_, [&](const lsp::json& running_id) { return running_id == id; })};
+    if (running == running_.end()) { return; }
+    running_.erase(running);
+    respond(finished.message, std::move(finished.result));
 }
 
 auto lsp_server::note_edit(state& server) -> void {
@@ -606,12 +652,16 @@ auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_sn
     return lsp::document_symbols(*module);
 }
 
-auto lsp_server::handle_workspace_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
-    -> lsp::request_result<lsp::json> {
+auto lsp_server::handle_workspace_symbol(lsp::json_view                          message,
+                                         const stdx::rc<lsp::analysis_snapshot>& snap,
+                                         state& server) -> lsp::reply {
     PROFILE_FUNCTION();
-    const auto query{message.member("params").member("query").get_as_opt<std::string>()};
-    if (!query) { return lsp::invalid_params("a workspace symbol query is a string"); }
-    return snap.workspace_symbols(*query);
+    auto query{message.member("params").member("query").get_as_opt<std::string>()};
+    if (!query) { return lsp::reply{lsp::invalid_params("a workspace symbol query is a string")}; }
+
+    return answer_later(message, server, [snap, query = std::move(*query)] {
+        return lsp::request_result<lsp::json>{snap->workspace_symbols(query)};
+    });
 }
 
 auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -757,13 +807,13 @@ auto lsp_server::is_editable(const std::filesystem::path& path) const -> bool {
                                [&](const auto& root) { return path_utils::is_within(path, root); });
 }
 
-auto lsp_server::handle_formatting(lsp::json_view message, lsp::document_store& store)
-    -> lsp::request_result<lsp::json> {
+auto lsp_server::handle_formatting(lsp::json_view message, state& server) -> lsp::reply {
     PROFILE_FUNCTION();
     const auto params{message.member("params")};
-    const auto path{TRY(document_path(params))};
-    const auto text{path ? store.text_of(*path) : stdx::none};
-    if (!text) { return lsp::json{}; }
+    const auto path{document_path(params)};
+    if (!path) { return lsp::reply{stdx::err{path.error()}}; }
+    auto text{*path ? server.store.text_of(**path) : stdx::none};
+    if (!text) { return lsp::reply{lsp::json{}}; }
 
     // A tab size outside these bounds is a client mistake, and zero would flatten every indent
     constexpr i64           MIN_TAB_SIZE{1};
@@ -772,7 +822,11 @@ auto lsp_server::handle_formatting(lsp::json_view message, lsp::document_store& 
     if (const auto tab_size{params.member("options").member("tabSize").get_as_opt<i64>()}) {
         opts.indent_spaces = static_cast<u16>(std::clamp(*tab_size, MIN_TAB_SIZE, MAX_TAB_SIZE));
     }
-    return lsp::format(*text, opts);
+
+    // Formatting a large file takes long enough to hold up every request behind it
+    return answer_later(message, server, [text = std::move(*text), opts] {
+        return lsp::request_result<lsp::json>{lsp::format(text, opts)};
+    });
 }
 
 auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 revision) -> void {

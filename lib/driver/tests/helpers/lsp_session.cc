@@ -113,10 +113,16 @@ auto lsp_session::at(std::string_view uri, std::string_view marker, lsp::json ex
 }
 
 auto lsp_session::request(std::string_view method, lsp::json params) -> lsp::json {
+    return await_response(send_request(method, std::move(params)));
+}
+
+auto lsp_session::send_request(std::string_view method, lsp::json params) -> i64 {
     const auto id{next_id_++};
     send({{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", std::move(params)}});
-    return await_response(id);
+    return id;
 }
+
+auto lsp_session::has_response(i64 id) const -> bool { return answered_.contains(id); }
 
 auto lsp_session::request(std::string_view method) -> lsp::json {
     const auto id{next_id_++};
@@ -157,9 +163,19 @@ auto lsp_session::send(const lsp::json& message) -> void {
 
 auto lsp_session::await_response(i64 id) -> lsp::json {
     while (true) {
+        if (const auto kept{responses_.find(id)}; kept != responses_.end()) {
+            auto response = std::move(kept->second);
+            responses_.erase(kept);
+            return response;
+        }
         auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
         REQUIRE(message);
-        if (message->member("id") == id) { return std::move(*message); }
+        if (const auto answered{(*message)["id"].get_as_opt<i64>()}) {
+            INFO("a second response to request " << *answered);
+            REQUIRE(answered_.insert(*answered).second);
+            responses_.insert_or_assign(*answered, std::move(*message));
+            continue;
+        }
         keep(*message);
     }
 }
