@@ -1016,9 +1016,17 @@ pub weak const require_handler = fn(_: []u8, _: SourceLocation): void {};
 
 pub weak const skip_handler = fn(_: []u8, _: SourceLocation): void {};
 
-/// Exact set of calling conventions ghoti supports, matching `ast::calling_convention` 1:1.
-/// `auto` is ghoti's own, which promises nothing and is the default for a function C never calls.
-pub const CallConv = enum { @"auto", c, sysv, win64, stdcall, fastcall, aapcs, winapi };
+/// Exact set of calling conventions ghoti supports.
+pub const CallConv = enum {
+    @"auto", /// ghoti's own, which promises nothing and is the default for a function C never calls 
+    c,
+    sysv,
+    win64,
+    stdcall,
+    fastcall,
+    aapcs,
+    winapi,
+};
 
 /// How likely a branch is to run, for `@branchHint`
 pub const BranchHint = enum { none, likely, unlikely, cold, unpredictable };

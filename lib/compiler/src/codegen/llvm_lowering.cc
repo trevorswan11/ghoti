@@ -2610,9 +2610,7 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
         with_integer_extensions(call_inst->getAttributes(), *ind_fn_data, first_param),
         *ind_fn_data,
         first_param));
-    // An indirect call's target may have a non-default calling convention now that it's part of
-    // `types::function`'s own identity
-    // An erased callable's code is a closure body or a trampoline, both ghoti's own
+    // An erased callable's code is a closure body or a trampoline
     call_inst->setCallingConv(
         to_llvm_callconv(is_erased ? ast::calling_convention::AUTO : ind_fn_data->conv,
                          llvm::Triple{llvm_module_->getTargetTriple()}));
