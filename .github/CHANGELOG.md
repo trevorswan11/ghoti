@@ -1494,6 +1494,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A defaulted argument left off is its default, read against each instance's own earlier arguments: `Vec(auto)` takes only `Vec(T, 4)` when `n` defaults to 4 (#869)
 - Fixed: the address of a type constructor instance's `let` member, as `^G(E).t`, was a stack slot rather than the member's global, so each read gave a different, dangling pointer (#872)
 - Fixed: a compile-time address of a static member, as `const k = P{ .p = ^S.t };`, pointed at a copy of its value rather than its global (#872)
+- Fixed: a compile-time `^*r` of a reference to a global pointed at a copy of the global's value, so `^*r == ^t` was false
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

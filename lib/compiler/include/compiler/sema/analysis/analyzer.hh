@@ -2167,8 +2167,8 @@ class analyzer {
     ankerl::unordered_dense::map<ip::index, place> entry_built_;
     // Compile-time string parameters built on entry, which spilling them reuses
     ankerl::unordered_dense::map<inst_id, gir::value> entry_strings_;
-    // The global a compile-time `T.member` read folded, which its address names
-    ankerl::unordered_dense::map<inst_id, std::string_view> member_globals_;
+    // The global a compile-time `T.member` or `*p` read folded to its value, which `^` names
+    ankerl::unordered_dense::map<inst_id, std::string_view> addressed_globals_;
     // The packed fields a nested packed field's place is reached through
     std::vector<place> packed_parents_;
     // The pattern each opaque pattern node was built from, by its AST node
