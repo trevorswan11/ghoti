@@ -269,16 +269,6 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
                                 fmt::format("`&.{{ ... }}` makes a slice, not a '{}'",
                                             comp_.ctx().type_display_name(target)));
         }
-
-        // The sugar only makes a slice of constant elements
-        if (!target.is_constant()) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("the elements of `&.{{ ... }}` are constant, so it "
-                                            "can't be a '{}'",
-                                            comp_.ctx().type_display_name(target)));
-        }
         return slice_literal_as(*lit, target, src);
     }
 
@@ -768,14 +758,24 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
                             "names");
     }
 
-    const auto  count{empty ? 0 : rec.refs_field().size()};
+    // The elements are constant, but an empty slice has none to write, unless a terminator backs it
     const auto& slice{target.get_data().as<sema::types::slice>()};
-    auto&       elem{slice.underlying};
-    auto&       array{comp_.ctx().get_array(target.is_constant() ? sema::types::mut::CONSTANT
-                                                                 : sema::types::mut::MUTABLE,
-                                            slice.null_terminated,
-                                            count,
-                                            elem)};
+    if (!target.is_constant() && (!empty || slice.null_terminated)) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("the elements of `&.{{ ... }}` are constant, so it "
+                                        "can't be a '{}'",
+                                        comp_.ctx().type_display_name(target)));
+    }
+
+    const auto count{empty ? 0 : rec.refs_field().size()};
+    auto&      elem{slice.underlying};
+    auto&      array{comp_.ctx().get_array(target.is_constant() ? sema::types::mut::CONSTANT
+                                                                : sema::types::mut::MUTABLE,
+                                           slice.null_terminated,
+                                           count,
+                                           elem)};
     if (empty) { return operand{comp_.constants().intern(ip::aggregate_value{}, target)}; }
 
     // At compile time the slice holds the elements themselves

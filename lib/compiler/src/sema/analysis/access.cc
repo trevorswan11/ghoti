@@ -1597,6 +1597,15 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
                 pointee.emplace_back(pool.intern(u64{static_cast<u8>(c)}, *elem));
             }
         } else if (const auto agg{value.data.as_opt<ip::aggregate_value>()}) {
+            // An empty sequence has nothing to point at, so its address is non-null and aligned
+            if (agg->elements.empty()) {
+                const bool sized{!sema::is_comptime_numeric(elem->get_kind()) &&
+                                 !sema::holds_type_values(*elem)};
+                const auto align{sized ? TRY(effective_alignment(*elem, stdx::none, src))
+                                       : sema::make_alignment(1)};
+                return pool.intern(u64{sema::to_bytes(align)}, ptr_type);
+            }
+
             for (const auto element : agg->elements) {
                 if (!element) {
                     pointee.emplace_back(pool.intern(ip::undefined_value{}, *elem));

@@ -1195,6 +1195,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The LSP shows a closure's captures, inferred or listed, as a capture clause on hover, treats a clause's entries as uses of what they name, completes enclosing locals inside the clause, and offers quick fixes that edit the clause for a stale copy or an escaping borrow
 - A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
     - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
+    - The empty `&.{}` can also be a `[]mut T`, since it has no elements to write; a `[:0]mut T` is still an error, since its terminator is constant
+    - A known empty slice's `.ptr` is a non-null address aligned for its element type
+- A `main` or `test_runner` whose body makes a parameter compile-time, as `const n = args.len;` does, says which read did it and to use `let`, instead of only that its signature is wrong
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
 - A pack spreads into a method's or a type function's arguments: `s.add(xs...)`, `S.sum(xs...)`
 - An `and` / `or` whose right side returns or traps, as in `a or unreachable`, keeps the short-circuit result

@@ -107,4 +107,31 @@ TEST_CASE("`&.{...}` reports a missing or non-slice destination") {
               .message_contains("the elements of `&.{ ... }` are constant"));
 }
 
+TEST_CASE("An empty `&.{}` is a mutable slice, but not a mutable sentinel slice") {
+    CHECK(helpers::compile_and_run(R"(
+        const none = fn(): []mut u32 { return &.{}; };
+        pub const main = fn(): i32 {
+            let mut s: []mut u32 = &.{};
+            s = none();
+            let r = none();
+            if (@intFromPtr(r.ptr) == 0uz or @intFromPtr(r.ptr) % 4uz != 0uz) { return -1; }
+            return @intCast(s.len + r.len);
+        };
+    )") == 0);
+    CHECK(helpers::type_check_diags("pub const main = fn(): i32 { const s: [:0]mut u8 = &.{}; "
+                                    "return @intCast(s.len); };")
+              .message_contains("the elements of `&.{ ... }` are constant"));
+}
+
+TEST_CASE("A known empty slice's `.ptr` is a non-null aligned address") {
+    CHECK(helpers::compile_and_run(R"(
+        const empty = fn(): []u64 { return &.{}; };
+        pub const main = fn(): i32 {
+            const p = empty().ptr;
+            if (@intFromPtr(p) == 0uz) { return -1; }
+            return @intCast(@intFromPtr(p) % 8uz);
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

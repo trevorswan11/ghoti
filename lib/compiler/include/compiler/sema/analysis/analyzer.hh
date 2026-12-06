@@ -1926,6 +1926,8 @@ class analyzer {
     [[nodiscard]] auto builtin_return_address(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_entry_main(const source& src) -> result<operand>;
+    // An entry point whose body made a parameter compile-time, reported with why
+    [[nodiscard]] auto entry_runtime_params(operand entry, std::string_view name) -> result<operand>;
     // The field name a `@field` argument holds, known at compile time
     [[nodiscard]] auto field_name_of(ref name_ref, const source& src) -> result<std::string_view>;
     [[nodiscard]] auto builtin_field(gsl::span<const ref> args, const source& src)
