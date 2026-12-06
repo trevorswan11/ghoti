@@ -1306,6 +1306,7 @@ auto analyzer::materialize_merge(merge_ref m, sema::type& type, const source& sr
                 TRY(coerce_to(arrival.value, type, arrival.src, {.what = use_site::kind::STORE}))};
             const auto value{TRY(as_runtime(stored, arrival.src))};
             builder_.emit_store(slot, value);
+            shift_merge_jump(arrival.seg);
         }
     }
 

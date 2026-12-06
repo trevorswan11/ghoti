@@ -678,7 +678,11 @@ auto analyzer::type_of(const operand& op) -> sema::type& {
         [&](const generic_ref&) -> sema::type& { return builtin(sema::type_kind::AUTO); },
         [](const place& p) -> sema::type& { return *p.pointee; },
         [&](merge_ref m) -> sema::type& {
-            return type_of(merges_[m.index].arrivals.front().value);
+            // An inferred cast has no type yet, so an untyped number beside it names the merge's
+            const auto& arrivals{merges_[m.index].arrivals};
+            const auto  typed{std::ranges::find_if(
+                arrivals, [](const incoming& arrival) { return !arrival.value.is<cast_ref>(); })};
+            return type_of((typed != arrivals.end() ? *typed : arrivals.front()).value);
         },
         [](const global_ref& g) -> sema::type& { return *g.type; },
         [&](const comptime_place& p) -> sema::type& {

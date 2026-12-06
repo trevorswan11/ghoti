@@ -1,11 +1,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/span>
 #include <gsl/util>
@@ -15,9 +18,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "ankerl/unordered_dense.h"
+#include "compiler/ast/expression.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -97,9 +101,21 @@ auto analyzer::arrive(target& t, const operand& value, const source& src) -> voi
 }
 
 auto analyzer::merge_holds_literals(merge_ref m) const -> bool {
-    const auto& first{merges_[m.index].arrivals.front().value};
-    if (const auto inner{first.as_opt<merge_ref>()}) { return merge_holds_literals(*inner); }
-    return is_untyped_literal(first);
+    return std::ranges::any_of(merges_[m.index].arrivals, [&](const incoming& arrival) {
+        const auto inner{arrival.value.as_opt<merge_ref>()};
+        return inner ? merge_holds_literals(*inner) : is_untyped_literal(arrival.value);
+    });
+}
+
+auto analyzer::merge_is_numeric(merge_ref m) -> bool {
+    return std::ranges::all_of(merges_[m.index].arrivals, [&](const incoming& arrival) {
+        if (const auto inner{arrival.value.as_opt<merge_ref>()}) {
+            return merge_is_numeric(*inner);
+        }
+        if (arrival.value.is<cast_ref>()) { return true; }
+        return !is_untyped_literal(arrival.value) && comptime_value(arrival.value) &&
+               sema::is_comptime_numeric(type_of(arrival.value).get_kind());
+    });
 }
 
 auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
@@ -129,6 +145,8 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
     bool all_void{true};
     bool all_untyped_constants{true};
     bool all_untyped_literals{true};
+    bool casts_and_numbers{true};
+    bool any_cast{false};
     for (const auto& arrival : arrivals) {
         values.emplace_back(arrival.value);
 
@@ -147,16 +165,21 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         const bool literal{is_untyped_literal(arrival.value)};
         all_untyped_literals = all_untyped_literals && literal;
         if (literal) {
+            const bool cast{arrival.value.is<cast_ref>()};
             all_void              = false;
             all_untyped_constants = false;
+            casts_and_numbers     = casts_and_numbers && cast;
+            any_cast              = any_cast || cast;
             continue;
         }
 
         auto& type{type_of(arrival.value)};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
+        const bool number{comptime_value(arrival.value) &&
+                          sema::is_comptime_numeric(type.get_kind())};
         all_void              = all_void && type.get_kind() == sema::type_kind::VOID_;
-        all_untyped_constants = all_untyped_constants && comptime_value(arrival.value) &&
-                                sema::is_comptime_numeric(type.get_kind());
+        all_untyped_constants = all_untyped_constants && number;
+        casts_and_numbers     = casts_and_numbers && number;
     }
 
     if (all_void) { return void_value(); }
@@ -170,7 +193,7 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
     }
 
     // The arms take a type where the merge is used
-    if (all_untyped_constants || all_untyped_literals) {
+    if (all_untyped_constants || all_untyped_literals || (any_cast && casts_and_numbers)) {
         merges_.emplace_back<pending_merge>(
             {.seg = merge, .arrivals = arrivals, .materialized = stdx::none});
         return merge_ref{static_cast<u32>(merges_.size() - 1)};
@@ -204,13 +227,7 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         if (value) { builder_.emit_store(slot, *value); }
         builder_.set_splice(false);
 
-        // Branching conversions shift the arm's merge jump to the check
-        auto& started{*gir_fn_->get_segment(arrival.seg)};
-        if (auto& ended{*builder_.get_segment()}; &ended != &started && started.has_terminator()) {
-            auto& from{started.get_instructions()};
-            ended.get_instructions().emplace_back(from.back());
-            from.pop_back();
-        }
+        shift_merge_jump(arrival.seg);
         if (!value) {
             switch_to(merge);
             return stdx::err{value.error()};
@@ -219,6 +236,15 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
 
     switch_to(merge);
     return gir::value{builder_.emit_load(slot, slot_type), slot_type};
+}
+
+auto analyzer::shift_merge_jump(gir::segment_id arm) -> void {
+    auto& started{*gir_fn_->get_segment(arm)};
+    auto& ended{*builder_.get_segment()};
+    if (&ended == &started || !started.has_terminator()) { return; }
+    auto& from{started.get_instructions()};
+    ended.get_instructions().emplace_back(from.back());
+    from.pop_back();
 }
 
 auto analyzer::arm_address(const incoming& arm, const source& src) -> result<gir::value> {
