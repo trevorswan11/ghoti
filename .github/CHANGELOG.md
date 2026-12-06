@@ -1210,6 +1210,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A `mut?` view in a type constructor's arguments takes the call's mutability too, so `fn(&mut? self): Option(&mut? T)` gives an `Option(&mut T)` on a mutable receiver and `list.last()? = x` writes through it
 - At compile time, a `[]mut` coercion of a `let mut` array views it, so writes through the slice reach the array
 - At compile time, assigning a reference field writes through it, as in `b.r = 20` for `b: Box` holding `r: &mut i32`, or `list.at(0).r = 1` on a call's result, instead of asking for a runtime value
+- A labeled block that breaks out untyped literals takes the type of its sibling `match` or `if` arms, so `0 => blk: { ...; break :blk .done; }` beside an arm returning `Result(void)` no longer reports `NO_PEER_TYPE`
 - At compile time, `@bitCast` converts packed structs and unions both ways and arrays of any size on any target, and reading another field of a packed union reinterprets its bits, as in Zig
 - `@fromBackingInt` makes a packed struct or union, and a compile-time `@memset` fills floats, bools, enums, packed values and every part of a struct or array element
 - A compile-time `for (a) |&x|` captures a known array's elements, and a compile-time `for` reads a slice of compile-time memory

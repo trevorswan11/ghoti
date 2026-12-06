@@ -245,7 +245,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
                 self.capacity => .done,
                 0 => blk: {
                     self.clear_and_free(allocator);
-                    break :blk Result(void).done; // TODO(tcs): context not forwarded here
+                    break :blk .done;
                 },
                 _ => |len| self.set_capacity(allocator, len),
             };

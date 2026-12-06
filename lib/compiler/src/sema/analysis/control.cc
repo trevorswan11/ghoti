@@ -176,8 +176,11 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         return merge_ref{static_cast<u32>(merges_.size() - 1)};
     }
 
-    // Untyped literals take the type the typed arms agree on
-    std::erase_if(values, [&](const operand& v) { return is_untyped_literal(v); });
+    // Untyped literals, alone or merged from an inner block, take the type the typed arms agree on
+    std::erase_if(values, [&](const operand& v) {
+        const auto inner{v.as_opt<merge_ref>()};
+        return is_untyped_literal(v) || (inner && merge_holds_literals(*inner));
+    });
     auto& peer{*TRY(peer_type(values, src))};
 
     // A runtime array arm meets a slice of it where it is stored
