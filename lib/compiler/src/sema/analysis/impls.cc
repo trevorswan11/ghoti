@@ -27,6 +27,7 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/syntax/builtins.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -52,6 +53,56 @@ struct impl_shape {
     -> stdx::option<inst_id> {
     if (body.empty() || m.tag_of(body.back()) != tag::yield) { return stdx::none; }
     return as_inst(m.data_of(body.back()).un.operand);
+}
+
+// The `builtin_t` a `builtin` instruction calls
+[[nodiscard]] auto builtin_called(const module_t& m, inst_id inst) -> syntax::builtin_t {
+    record_reader rec{m, m.data_of(inst).pl.extra};
+    return static_cast<syntax::builtin_t>(rec.u32_field());
+}
+
+// Whether a parameterized impl's target has a shape its parameters can be matched through
+[[nodiscard]] auto is_impl_shape(const module_t& m, inst_id inst) -> bool {
+    switch (m.tag_of(inst)) {
+    case tag::call:
+    case tag::field_call:
+    case tag::ptr_type:
+    case tag::ptr_type_aligned:
+    case tag::ref_type:
+    case tag::slice_type:
+    case tag::slice_type_aligned:
+    case tag::array_type:         return true;
+    case tag::builtin:            return builtin_called(m, inst) == syntax::builtin_t::INT;
+    default:                      return false;
+    }
+}
+
+// Whether an impl written for `built` applies to `target`: the same type, a `mut` view of a const
+// container, or a sentinel slice or array of a plain one, at every level
+[[nodiscard]] auto covers(const sema::type& built, const sema::type& target) -> bool {
+    if (&built == &target || sema::is_same_unqualified(built, target)) { return true; }
+    if (built.get_kind() != target.get_kind()) { return false; }
+    if (!built.is_constant() && target.is_constant()) { return false; }
+    if (built.is_volatile() != target.is_volatile()) { return false; }
+    const auto& b{built.get_data()};
+    const auto& t{target.get_data()};
+    if (const auto bs{b.as_opt<sema::types::slice>()}) {
+        const auto& ts{t.as<sema::types::slice>()};
+        return (!bs->null_terminated || ts.null_terminated) &&
+               covers(bs->underlying, ts.underlying);
+    }
+    if (const auto ba{b.as_opt<sema::types::array>()}) {
+        const auto& ta{t.as<sema::types::array>()};
+        return ba->len == ta.len && (!ba->null_terminated || ta.null_terminated) &&
+               covers(ba->underlying, ta.underlying);
+    }
+    if (const auto bp{b.as_opt<sema::types::pointer>()}) {
+        return covers(bp->underlying, t.as<sema::types::pointer>().underlying);
+    }
+    if (const auto br{b.as_opt<sema::types::reference>()}) {
+        return covers(br->underlying, t.as<sema::types::reference>().underlying);
+    }
+    return false;
 }
 
 } // namespace
@@ -255,27 +306,28 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
         return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
     }
 
-    // A parameterized impl matches the instances of the ctor it calls with its parameters
-    const auto n{nominal_of(target)};
-    if (!n || !n->creator) { return stdx::option<std::vector<ip::index>>{}; }
-    const auto call{yielded_inst(m, shape.target)};
-    if (!call || (m.tag_of(*call) != tag::call && m.tag_of(*call) != tag::field_call)) {
-        return report(*entry.owner,
-                      src,
-                      sema::error::TYPE_MISMATCH,
-                      "A parameterized impl's target calls a type constructor with its "
-                      "parameters, as in `impl(T: type) I for Box(T)`");
+    // A parameterized impl matches the instances of the ctor it calls with its parameters, or the
+    // slices, arrays, pointers, references and integers its target spells. A malformed target is
+    // reported once and matches nothing after
+    if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
+    const auto pattern{yielded_inst(m, shape.target)};
+    const auto broken{
+        [&](std::string_view message) -> result<stdx::option<std::vector<ip::index>>> {
+            broken_impls_.insert(&entry);
+            return report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message});
+        }};
+    if (!pattern || !is_impl_shape(m, *pattern)) {
+        return broken("A parameterized impl's target calls a type constructor with its "
+                      "parameters, as in `impl(T: type) I for Box(T)`, or spells a slice, array, "
+                      "pointer, reference or `@Int` over them");
     }
-
-    if (!TRY(called_ctor(entry, *call))) {
-        return report(*entry.owner,
-                      src,
-                      sema::error::TYPE_MISMATCH,
-                      "A parameterized impl's target calls a type constructor declared by name");
+    const bool calls{m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call};
+    if (calls && !TRY(called_ctor(entry, *pattern))) {
+        return broken("A parameterized impl's target calls a type constructor declared by name");
     }
 
     impl_unification unified{.bound = std::vector<stdx::option<ip::index>>(shape.params.size())};
-    if (!TRY(unify_impl_target(entry, shape.params, *call, target, unified))) {
+    if (!TRY(unify_impl_shape(entry, shape.params, *pattern, target, unified))) {
         return stdx::option<std::vector<ip::index>>{};
     }
 
@@ -291,12 +343,12 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
         values.emplace_back(*value);
     }
 
-    // Fixed arguments match when the target, built from the bound parameters, is this instance
+    // Fixed arguments match when the target, built from the bound parameters, covers this type
     if (unified.fixed) {
         analyzer a{*this, *entry.owner};
         for (usize k{0}; k < shape.params.size(); ++k) { a.bind(shape.params[k], values[k]); }
         const auto built{TRY(a.eval_type(shape.target, src))};
-        if (built.get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
+        if (!covers(*built, target)) { return stdx::option<std::vector<ip::index>>{}; }
     }
 
     return stdx::option<std::vector<ip::index>>{std::move(values)};
@@ -389,6 +441,153 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
         unified.fixed = true;
     }
     return true;
+}
+
+auto compilation::impl_param_type(const impl_entry& entry, inst_id param)
+    -> result<gsl::not_null<sema::type*>> {
+    const auto&   m{*entry.owner->uir};
+    record_reader p{m, m.data_of(param).pl.extra};
+    p.skip_str();
+    analyzer a{*this, *entry.owner};
+    return a.signature_type(p.body_field(), m.src_of(param));
+}
+
+auto compilation::unify_impl_shape(const impl_entry&        entry,
+                                   gsl::span<const inst_id> params,
+                                   inst_id                  shape,
+                                   sema::type&              target,
+                                   impl_unification&        unified) -> result<bool> {
+    const auto&   m{*entry.owner->uir};
+    record_reader rec{m, m.data_of(shape).pl.extra};
+
+    // A parameter written alone takes the value in its place, and one named twice takes one value
+    const auto param_at{[&](ref arg) -> stdx::option<usize> {
+        const auto inst{as_inst(arg)};
+        const auto at{inst ? std::ranges::find(params, *inst) : params.end()};
+        if (at == params.end()) { return stdx::none; }
+        return static_cast<usize>(at - params.begin());
+    }};
+    const auto bind{[&](usize k, ip::index value) -> bool {
+        auto& slot{unified.bound[k]};
+        if (slot && *slot != value) { return false; }
+        slot.emplace(value);
+        return true;
+    }};
+
+    // An element is matched without the qualifiers its container gives it
+    const auto element{[&](ref elem_ref, sema::type& elem) -> result<bool> {
+        auto& value{*ctx_.pool.value_type(elem)};
+        if (const auto k{param_at(elem_ref)}) { return bind(*k, value.get_ip_index()); }
+        const auto inst{as_inst(elem_ref)};
+        if (!inst || !is_impl_shape(m, *inst)) {
+            unified.fixed = true;
+            return true;
+        }
+        return unify_impl_shape(entry, params, *inst, value, unified);
+    }};
+
+    // `mut` asks for a mutable container, `volatile`, `mut?` and `align` are checked when built
+    const auto container{[&](u32 bits, sema::type_kind kind) -> bool {
+        if (target.get_kind() != kind) { return false; }
+        if ((bits & flags::MUT) != 0 && target.is_constant()) { return false; }
+        if ((bits & (flags::VOLATILE | flags::POLY)) != 0) { unified.fixed = true; }
+        return true;
+    }};
+
+    switch (m.tag_of(shape)) {
+    case tag::call:
+    case tag::field_call: {
+        const auto n{nominal_of(target)};
+        if (!n || !n->creator) { return false; }
+        return unify_impl_target(entry, params, shape, *n->type, unified);
+    }
+    case tag::ptr_type:
+    case tag::ptr_type_aligned:
+    case tag::ref_type:
+    case tag::slice_type:
+    case tag::slice_type_aligned: {
+        const auto elem_ref{*rec.ref_field()};
+        const auto bits{rec.u32_field()};
+        const auto t{m.tag_of(shape)};
+        if (t == tag::ptr_type_aligned || t == tag::slice_type_aligned) { unified.fixed = true; }
+        const auto& data{target.get_data()};
+        if (t == tag::ref_type) {
+            if (!container(bits, sema::type_kind::REFERENCE)) { return false; }
+            return element(elem_ref, data.as<sema::types::reference>().underlying);
+        }
+        if (t == tag::ptr_type || t == tag::ptr_type_aligned) {
+            if (!container(bits, sema::type_kind::POINTER)) { return false; }
+            return element(elem_ref, data.as<sema::types::pointer>().underlying);
+        }
+        if (!container(bits, sema::type_kind::SLICE)) { return false; }
+        const auto& s{data.as<sema::types::slice>()};
+        if ((bits & flags::SENTINEL) != 0 && !s.null_terminated) { return false; }
+        return element(elem_ref, s.underlying);
+    }
+    case tag::array_type: {
+        const auto len_ref{rec.ref_field()};
+        const auto elem_ref{*rec.ref_field()};
+        const auto bits{rec.u32_field()};
+        if (!len_ref || !container(bits, sema::type_kind::ARRAY)) { return false; }
+        const auto& arr{target.get_data().as<sema::types::array>()};
+        if ((bits & flags::SENTINEL) != 0 && !arr.null_terminated) { return false; }
+        if (const auto k{param_at(*len_ref)}) {
+            auto& declared{*TRY(impl_param_type(entry, params[*k]))};
+            if (!bind(*k, intern_int(constants(), big_int{u128{arr.len}}, declared))) {
+                return false;
+            }
+        } else {
+            unified.fixed = true;
+        }
+        return element(elem_ref, arr.underlying);
+    }
+    case tag::builtin: {
+        // `@Int(.{ .signedness = s, .bits = n })` matches every integer of a width it can spell
+        rec.skip_u32();
+        const auto args{rec.refs_field()};
+        if (target.get_kind() != sema::type_kind::INT) { return false; }
+        const auto& info{target.get_data().as<sema::types::integer>()};
+        const auto  desc{args.size() == 1 ? as_inst(args[0]) : stdx::none};
+        if (!desc || m.tag_of(*desc) != tag::init_struct) {
+            unified.fixed = true;
+            return true;
+        }
+
+        record_reader fields{m, m.data_of(*desc).pl.extra};
+        fields.skip_ref();
+        const auto count{fields.count()};
+        for (u32 i{0}; i < count; ++i) {
+            const auto name{fields.str_field()};
+            const auto value{*fields.ref_field()};
+            const auto k{param_at(value)};
+            if (!k || (name != "bits" && name != "signedness")) {
+                unified.fixed = true;
+                continue;
+            }
+
+            auto& declared{*TRY(impl_param_type(entry, params[*k]))};
+            if (name == "bits") {
+                const auto width{intern_int(constants(), big_int{u128{info.bits}}, declared)};
+                if (!bind(*k, width)) { return false; }
+                continue;
+            }
+            // The parameter is a `Signedness`, whose variants are named for the two
+            TRY(require_fields(*entry.owner, m.src_of(*desc), declared));
+            const auto en{declared.get_data().as_opt<sema::types::enum_t>()};
+            const auto n{nominal_of(declared)};
+            if (!en || !n) { return false; }
+            const auto wanted{info.is_signed ? "signed" : "unsigned"};
+            const auto variant{std::ranges::find(en->variant_names, wanted)};
+            if (variant == en->variant_names.end()) { return false; }
+            const auto index{static_cast<usize>(variant - en->variant_names.begin())};
+            if (!bind(*k, intern_int(constants(), n->enum_values[index], declared))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    default: unified.fixed = true; return true;
+    }
 }
 
 auto compilation::impls_of(sema::type& target)
@@ -637,8 +836,39 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
                            iface_name,
                            n ? n->symbol_prefix : std::string{});
     }
-    if (shape.params.empty() || !n) { return {}; }
+    // An impl for a type with no declaration of its own, like `u32` or `[]T`, is named for the type
+    if (!n) {
+        return fmt::format("{}{}#{}",
+                           shape.params.empty() ? "impl" : "pimpl",
+                           std::to_underlying(entry.inst),
+                           structural_symbol(target));
+    }
+    if (shape.params.empty()) { return {}; }
     return fmt::format("pimpl{}#{}", std::to_underlying(entry.inst), n->symbol_prefix);
+}
+
+auto compilation::structural_symbol(const sema::type& t) -> std::string {
+    if (const auto n{nominal_of(t)}) { return n->symbol_prefix; }
+    const auto  mut{t.is_constant() ? "" : "m"};
+    const auto& data{t.get_data()};
+    if (const auto s{data.as_opt<sema::types::slice>()}) {
+        return fmt::format(
+            "S{}{}.{}", mut, s->null_terminated ? "z" : "", structural_symbol(s->underlying));
+    }
+    if (const auto a{data.as_opt<sema::types::array>()}) {
+        return fmt::format("A{}{}{}.{}",
+                           a->len,
+                           mut,
+                           a->null_terminated ? "z" : "",
+                           structural_symbol(a->underlying));
+    }
+    if (const auto p{data.as_opt<sema::types::pointer>()}) {
+        return fmt::format("P{}.{}", mut, structural_symbol(p->underlying));
+    }
+    if (const auto r{data.as_opt<sema::types::reference>()}) {
+        return fmt::format("R{}.{}", mut, structural_symbol(r->underlying));
+    }
+    return ctx_.type_display_name(t);
 }
 
 auto compilation::enter_impl(impl_instance& applied, analyzer& a) -> void {
