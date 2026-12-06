@@ -1,11 +1,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/span>
 #include <gsl/util>
@@ -15,9 +18,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "ankerl/unordered_dense.h"
+#include "compiler/ast/expression.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/gir/segment.hh"
+#include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
@@ -188,8 +192,7 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
         return arrivals.front().value;
     }
 
-    // The arms take a type where the merge is used, as a cast inferring its target does beside
-    // untyped numbers
+    // The arms take a type where the merge is used
     if (all_untyped_constants || all_untyped_literals || (any_cast && casts_and_numbers)) {
         merges_.emplace_back<pending_merge>(
             {.seg = merge, .arrivals = arrivals, .materialized = stdx::none});
