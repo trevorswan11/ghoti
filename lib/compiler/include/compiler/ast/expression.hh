@@ -265,7 +265,7 @@ struct function_expr {
     bool                         is_move{false};
     bool                         is_type_expr{false};
     bool                         params_force_break{false};
-    calling_convention           conv{calling_convention::C};
+    calling_convention           conv{calling_convention::AUTO};
     bool                         has_explicit_conv{false};
     bool                         is_extern{false}; // `extern fn(...): R` bodyless type value
     std::vector<impl_bound>      impl_bounds{};

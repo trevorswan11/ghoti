@@ -125,6 +125,19 @@ constexpr auto TYPE_KIND_NAMES{[] {
     return map;
 }()};
 
+[[nodiscard]] auto same_signature(const types::function& a,
+                                  const types::function& b,
+                                  bool                   with_conv) noexcept -> bool {
+    if ((with_conv && a.conv != b.conv) || a.is_variadic != b.is_variadic ||
+        a.params.size() != b.params.size()) {
+        return false;
+    }
+    for (const auto& [param_a, param_b] : std::views::zip(a.params, b.params)) {
+        if (!is_same_unqualified(*param_a, *param_b)) { return false; }
+    }
+    return is_same_unqualified(a.return_type, b.return_type);
+}
+
 } // namespace
 
 auto type_kind_display_name(type_kind kind) noexcept -> std::string_view {
@@ -428,6 +441,21 @@ auto cast_rejection_reason(const type&                        from,
                            stdx::option<const type_name_map&> names) -> stdx::option<std::string> {
     if (is_same_unqualified(from, to) || is_implicit_widenable(from, to)) { return stdx::none; }
 
+    // The same signature called another way, which only a trampoline into an erased `fn` bridges
+    const auto f_from{from.get_data().as_opt<types::function>()};
+    const auto f_to{to.get_data().as_opt<types::function>()};
+    if (f_from && f_to && !f_from->erased && !f_to->erased && f_from->conv != f_to->conv &&
+        same_signature(*f_from, *f_to, false)) {
+        return fmt::format(
+            "it uses calling convention '.{}', not '.{}'{}",
+            ast::calling_convention_name(f_from->conv),
+            ast::calling_convention_name(f_to->conv),
+            f_from->conv == ast::calling_convention::AUTO
+                ? fmt::format("; declare the function with `callconv(.{})` to hand it to C",
+                              ast::calling_convention_name(f_to->conv))
+                : std::string{});
+    }
+
     const auto from_kind{from.get_kind()};
     const auto to_kind{to.get_kind()};
 
@@ -637,7 +665,17 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
                           }),
                           ", "))};
             if (fn.is_variadic) { params_str += params_str.empty() ? "..." : ", ..."; }
-            return fmt::format("fn({}): {}", params_str, fn.return_type.to_string(names));
+            // A thin pointer to code of another convention is written `extern fn`
+            const bool foreign{!fn.erased && fn.conv != ast::calling_convention::AUTO};
+            const auto conv{
+                foreign && fn.conv != ast::calling_convention::C
+                    ? fmt::format(" callconv(.{})", ast::calling_convention_name(fn.conv))
+                    : std::string{}};
+            return fmt::format("{}fn({}){}: {}",
+                               foreign ? "extern " : "",
+                               params_str,
+                               conv,
+                               fn.return_type.to_string(names));
         },
         [names](types::closure_t c) {
             return fmt::format("closure {}", c.signature.to_string(names));
@@ -943,14 +981,7 @@ auto is_same_fn_signature(const type& a, const type& b) noexcept -> bool {
     const auto f_a{a.get_data().as_opt<types::function>()};
     const auto f_b{b.get_data().as_opt<types::function>()};
     if (!f_a || !f_b) { return a == b; }
-    if (f_a->conv != f_b->conv || f_a->is_variadic != f_b->is_variadic ||
-        f_a->params.size() != f_b->params.size()) {
-        return false;
-    }
-    for (const auto& [param_a, param_b] : std::views::zip(f_a->params, f_b->params)) {
-        if (!is_same_unqualified(*param_a, *param_b)) { return false; }
-    }
-    return is_same_unqualified(f_a->return_type, f_b->return_type);
+    return same_signature(*f_a, *f_b, true);
 }
 
 auto is_fn_assignable(const type& src, const type& dest) noexcept -> bool {
@@ -958,9 +989,9 @@ auto is_fn_assignable(const type& src, const type& dest) noexcept -> bool {
     const auto f_dest{dest.get_data().as_opt<types::function>()};
     if (!f_src || !f_dest) { return false; }
     if (f_src->erased && !f_dest->erased) { return false; }
-    // A trampoline cannot forward C varargs
+    // A trampoline cannot forward C varargs, but it calls code of any convention
     if (f_dest->erased && f_src->is_variadic) { return false; }
-    return is_same_fn_signature(src, dest);
+    return same_signature(*f_src, *f_dest, !f_dest->erased);
 }
 
 auto is_erased_fn(const type& t) noexcept -> bool {

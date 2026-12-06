@@ -131,10 +131,10 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
                             "exists at compile time");
     }
 
-    TRY(check_c_abi_model(*fn.type, target_src));
     const auto& owner{*fn.owner->uir};
     const auto& d{owner.decl_at(fn.decl)};
     const auto  fn_name{owner.string(d.name)};
+    TRY(check_c_abi_model(*fn.type, target_src));
     if (d.has(decl_flags::EXPORT)) {
         return comp_.report(u_,
                             target_src,
@@ -217,6 +217,17 @@ auto analyzer::builtin_export(gsl::span<const ref> args, const source& src) -> r
         }
 
         comp_.ctx().user_main_name = std::string{fn_name};
+    }
+
+    // A program's own `main` is called by the entry code, any other export by C
+    const auto sig{fn.type->get_data().as_opt<sema::types::function>()};
+    if (sig && sig->conv == ast::calling_convention::AUTO && (*name != "main" || from_start)) {
+        return comp_.report(u_,
+                            target_src,
+                            sema::error::CALLCONV_MISMATCH,
+                            fmt::format("'@export' can't export '{}', which uses ghoti's own "
+                                        "calling convention; declare it with `callconv(.c)`",
+                                        fn_name));
     }
 
     TRY(comp_.add_export(

@@ -132,7 +132,7 @@ ExpressionStatement
                 │           └─ IdentifierExpression: B
                 ├─ Variadic: false
                 ├─ Move: false
-                ├─ CallConv: c
+                ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: C
                 └─ Body: BlockStatement
@@ -320,7 +320,7 @@ ExpressionStatement
     │           └─ IdentifierExpression: B
     ├─ Variadic: false
     ├─ Move: false
-    ├─ CallConv: c
+    ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
     └─ Body: BlockStatement
@@ -508,7 +508,7 @@ ExpressionStatement
                 │           └─ IdentifierExpression: A
                 ├─ Variadic: false
                 ├─ Move: false
-                ├─ CallConv: c
+                ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: C
                 └─ Body: BlockStatement
@@ -536,7 +536,7 @@ ExpressionStatement
                 │           └─ IdentifierExpression: A
                 ├─ Variadic: false
                 ├─ Move: false
-                ├─ CallConv: c
+                ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: C
                 └─ Body: BlockStatement
@@ -613,7 +613,7 @@ ExpressionStatement
     ├─ Self: self (modifier: VALUE)
     ├─ Variadic: false
     ├─ Move: false
-    ├─ CallConv: c
+    ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
     └─ Body: BlockStatement
@@ -694,7 +694,7 @@ DeclStatement
     │           └─ IdentifierExpression: i32 (primitive)
     ├─ Variadic: false
     ├─ Move: false
-    ├─ CallConv: c
+    ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
     └─ Body: BlockStatement
@@ -721,7 +721,7 @@ DeclStatement
 └─ Value: FunctionExpression
     ├─ Variadic: false
     ├─ Move: true
-    ├─ CallConv: c
+    ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: i32 (primitive)
     └─ Body: BlockStatement
@@ -736,7 +736,7 @@ DeclStatement
     │   └─ Attribute: naked
     ├─ Variadic: false
     ├─ Move: false
-    ├─ CallConv: c
+    ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: void (primitive)
     └─ Body: BlockStatement
@@ -921,7 +921,7 @@ DeclStatement
         │       │                   └─ IdentifierExpression: u8 (primitive)
         │       ├─ Variadic: false
         │       ├─ Move: false
-        │       ├─ CallConv: c
+        │       ├─ CallConv: auto
         │       ├─ Returns: ExplicitType (modifier: VALUE)
         │       │   └─ IdentifierExpression: E
         ├─ Method (kind: required, visibility: sealed)
@@ -930,7 +930,7 @@ DeclStatement
         │       ├─ Self: self (modifier: REF)
         │       ├─ Variadic: false
         │       ├─ Move: false
-        │       ├─ CallConv: c
+        │       ├─ CallConv: auto
         │       ├─ Returns: ExplicitType (modifier: VALUE)
         │       │   └─ ArrayType
         │       │       ├─ Dimensions: (slice)
@@ -952,7 +952,7 @@ DeclStatement
                 │                   └─ IdentifierExpression: u8 (primitive)
                 ├─ Variadic: false
                 ├─ Move: false
-                ├─ CallConv: c
+                ├─ CallConv: auto
                 ├─ Returns: ExplicitType (modifier: VALUE)
                 │   └─ IdentifierExpression: E
                 └─ Body: BlockStatement
@@ -980,7 +980,7 @@ ImplStatement
             │           └─ IdentifierExpression: i32 (primitive)
             ├─ Variadic: false
             ├─ Move: false
-            ├─ CallConv: c
+            ├─ CallConv: auto
             ├─ Returns: ExplicitType (modifier: VALUE)
             │   └─ CallExpression
             │       └─ Callee: IdentifierExpression: @This (builtin)
@@ -1017,7 +1017,7 @@ ImplStatement
             │                   └─ IdentifierExpression: u8 (primitive)
             ├─ Variadic: false
             ├─ Move: false
-            ├─ CallConv: c
+            ├─ CallConv: auto
             ├─ Returns: ExplicitType (modifier: VALUE)
             │   └─ IdentifierExpression: E
             └─ Body: BlockStatement
@@ -1048,7 +1048,7 @@ ImplStatement
             │           └─ IdentifierExpression: H
             ├─ Variadic: false
             ├─ Move: false
-            ├─ CallConv: c
+            ├─ CallConv: auto
             ├─ Returns: ExplicitType (modifier: VALUE)
             │   └─ CallExpression
             │       └─ Callee: IdentifierExpression: @This (builtin)
@@ -1088,7 +1088,7 @@ DeclStatement
     │                   └─ IdentifierExpression: IW
     ├─ Variadic: false
     ├─ Move: false
-    ├─ CallConv: c
+    ├─ CallConv: auto
     ├─ Returns: ExplicitType (modifier: VALUE)
     │   └─ IdentifierExpression: void (primitive)
     └─ Body: BlockStatement

@@ -170,7 +170,7 @@ TEST_CASE("A library can leave its panic_handler out") {
     )"};
     constexpr std::string_view triple{"x86_64-w64-windows-gnu"};
     const auto                 kept{emit_for(source, triple, codegen::opt_level::O2, false)};
-    CHECK(kept.contains("define weak void @panic_handler"));
+    CHECK(kept.contains("define weak fastcc void @panic_handler"));
     CHECK(kept.contains("GetStdHandle"));
 
     const auto dropped{emit_for(source, triple, codegen::opt_level::O2, false, false)};

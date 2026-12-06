@@ -34,6 +34,26 @@ namespace {
     return decl && decl->attributes && decl->attributes->find(ast::attribute_kind::TESTING);
 }
 
+// A function C may call keeps C's convention unless it names one, and any other is ghoti's own
+[[nodiscard]] auto conv_of(const ast::function_expr& fn, stdx::option<const ast::decl_stmt&> decl)
+    -> ast::calling_convention {
+    if (fn.has_explicit_conv) { return fn.conv; }
+    const auto has_attr{[&](ast::attribute_kind kind) {
+        return (fn.attributes && fn.attributes->find(kind)) ||
+               (decl && decl->attributes && decl->attributes->find(kind));
+    }};
+    const bool for_c{fn.is_extern || fn.variadic || has_attr(ast::attribute_kind::NAKED) ||
+                     (decl && (decl->has_modifier(ast::decl_modifiers::EXPORT) ||
+                               decl->has_modifier(ast::decl_modifiers::EXTERN)))};
+    return for_c ? ast::calling_convention::C : ast::calling_convention::AUTO;
+}
+
+// A thin `extern fn(...)` points at C code unless it names a convention
+[[nodiscard]] auto conv_of(const ast::explicit_function_type& fn) -> ast::calling_convention {
+    if (fn.has_explicit_conv) { return fn.conv; }
+    return fn.is_extern ? ast::calling_convention::C : ast::calling_convention::AUTO;
+}
+
 [[nodiscard]] auto pointer_flags(ast::type_modifier modifier) -> u32 {
     u32 out{0};
     if (modifier.is_mutable_ref() || modifier.is_mutable_ptr()) { out |= flags::MUT; }
@@ -159,7 +179,7 @@ auto generator::fn_type(ast::explicit_type_id id, const ast::explicit_function_t
     auto record{writer()};
     record.refs_field(params).count(fn.parameter_names.size());
     for (const auto name : fn.parameter_names) { record.str_field(name_of(name)); }
-    record.ref_field(ret).u32_field(static_cast<u32>(fn.conv)).u32_field(bits);
+    record.ref_field(ret).u32_field(static_cast<u32>(conv_of(fn))).u32_field(bits);
     return add_pl(tag::fn_type, record, id);
 }
 
@@ -734,7 +754,7 @@ auto generator::lower_function(ast::node_id                        id,
     record.body_field(params)
         .body_field(ret)
         .body_field(body)
-        .u32_field(static_cast<u32>(fn.conv))
+        .u32_field(static_cast<u32>(conv_of(fn, decl)))
         .u32_field(bits)
         .body_field(attrs)
         .count(impl_bounds.size());

@@ -41,7 +41,7 @@ struct explicit_function_type {
     bool                           variadic;
     bool                           params_force_break{false}; // trailing comma before `)`
     explicit_type_id               explicit_return_type;
-    calling_convention             conv{calling_convention::C};
+    calling_convention             conv{calling_convention::AUTO};
     bool                           has_explicit_conv{false};
     bool                           is_extern{false}; // thin C-ABI code pointer, never erased
     bool                           is_dyn_fn{false}; // spelled `dyn Fn(...)`, sugar for `fn(...)`

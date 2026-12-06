@@ -15,7 +15,7 @@ TEST_CASE("`@Fn` constructs a function type from an `FnInfo` descriptor") {
                 .return_type = i32,
                 .variadic = false,
                 .has_self = false,
-                .@"callconv" = .c,
+                .@"callconv" = .auto,
             });
             let mut fp: T = undefined;
             const add = fn(a: i32, b: i32): i32 { return a + b; };
@@ -70,7 +70,6 @@ TEST_CASE("`@Fn` round-trips erased and thin function types and defaults to eras
                 .return_type = i32,
                 .variadic = false,
                 .has_self = false,
-                .@"callconv" = .c,
             });
             if (Default == Erased) { score += 4; }
             let mut base: i32 = 10;
@@ -80,7 +79,7 @@ TEST_CASE("`@Fn` round-trips erased and thin function types and defaults to eras
     )") == 7 + 13);
 }
 
-TEST_CASE("`@Fn` rejects an erased descriptor with a non-C calling convention") {
+TEST_CASE("`@Fn` rejects an erased descriptor with a calling convention other than `.auto`") {
     CHECK(helpers::raised(R"(
         const F = @Fn(builtin.FnInfo{
             .params = [0]type{},

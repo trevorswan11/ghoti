@@ -170,7 +170,7 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
         };
     )";
     constexpr auto builtins = R"(
-        const abs = fn(x: c_int): c_int {
+        const abs = fn(x: c_int) callconv(.c): c_int {
             _ = x;
             return 42;
         };

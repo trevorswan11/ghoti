@@ -770,7 +770,8 @@ auto llvm_lowering::emit_context_handler_call(const gir::instruction& inst,
     loc_arg = builder_.CreateInsertValue(loc_arg, col_v, {2U});
     loc_arg = with_function(loc_arg, loc_ty);
 
-    builder_.CreateCall(handler_fn, {msg_arg, loc_arg});
+    builder_.CreateCall(handler_fn, {msg_arg, loc_arg})
+        ->setCallingConv(handler_fn->getCallingConv());
 }
 
 auto llvm_lowering::text_slice(std::string_view text, llvm::Type* slice_ty) -> llvm::Value* {
@@ -856,7 +857,8 @@ auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::inst
         builder_.CreateInsertValue(loc_arg, builder_.getInt32(static_cast<u32>(loc.column)), {2U});
     loc_arg = with_function(loc_arg, loc_ty);
 
-    builder_.CreateCall(panic_fn, {make_slice(message, msg_ty), loc_arg});
+    builder_.CreateCall(panic_fn, {make_slice(message, msg_ty), loc_arg})
+        ->setCallingConv(panic_fn->getCallingConv());
 }
 
 auto llvm_lowering::guard_panic_of(llvm::Function& fn) -> stdx::option<guard_panic&> {
@@ -887,7 +889,7 @@ auto llvm_lowering::guard_panic_of(llvm::Function& fn) -> stdx::option<guard_pan
     loc_arg = builder_.CreateInsertValue(loc_arg, line, {1U});
     loc_arg = builder_.CreateInsertValue(loc_arg, column, {2U});
     loc_arg = with_function(loc_arg, loc_ty);
-    builder_.CreateCall(panic_fn, {msg_arg, loc_arg});
+    builder_.CreateCall(panic_fn, {msg_arg, loc_arg})->setCallingConv(panic_fn->getCallingConv());
     builder_.CreateUnreachable();
     return guard_panics_.emplace(&fn, guard_panic{block, message, length, line, column})
         .first->second;
@@ -2608,12 +2610,10 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
         with_integer_extensions(call_inst->getAttributes(), *ind_fn_data, first_param),
         *ind_fn_data,
         first_param));
-    // An indirect call's target may have a non-default calling convention now that it's part of
-    // `types::function`'s own identity
+    // An erased callable's code is a closure body or a trampoline
     call_inst->setCallingConv(
-        is_erased
-            ? llvm::CallingConv::C
-            : to_llvm_callconv(ind_fn_data->conv, llvm::Triple{llvm_module_->getTargetTriple()}));
+        to_llvm_callconv(is_erased ? ast::calling_convention::AUTO : ind_fn_data->conv,
+                         llvm::Triple{llvm_module_->getTargetTriple()}));
     if (inst.result && !is_void) { set_local(*inst.result, call_inst); }
     return call_inst;
 }
@@ -2713,7 +2713,8 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs
     // A reference is never null and its referent sits at its natural alignment
     const auto attributes{[&](const sema::type& type) -> stdx::option<llvm::AttrBuilder> {
         const auto reference{type.get_data().as_opt<sema::types::reference>()};
-        if (!reference) { return stdx::none; }
+        // A `&dyn I` is a fat value, not a pointer
+        if (!reference || !types_.translate(type)->isPointerTy()) { return stdx::none; }
         llvm::AttrBuilder builder{context};
         builder.addAttribute(llvm::Attribute::NonNull);
         auto* referent{types_.translate(reference->underlying)};
@@ -2755,6 +2756,8 @@ auto llvm_lowering::get_or_create_fn_trampoline(const sema::types::function& fn)
                                             llvm::GlobalValue::InternalLinkage,
                                             private_symbol_name("fn_trampoline"),
                                             llvm_module_.get())};
+    trampoline->setCallingConv(to_llvm_callconv(ast::calling_convention::AUTO,
+                                                llvm::Triple{llvm_module_->getTargetTriple()}));
     fn_trampolines_.emplace(thin_ty, trampoline);
 
     const llvm::IRBuilderBase::InsertPointGuard guard{builder_};

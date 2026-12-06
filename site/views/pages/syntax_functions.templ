@@ -102,6 +102,41 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 			</ul>
 		</li>
 	</ul>
+	<h2>Calling conventions</h2>
+	<ul>
+		<li>
+			A function's convention is written between its parameters and its return type: <code>{ "fn(x: i32) callconv(.c): i32" }</code>
+			<ul>
+				<li><code>.auto</code> is ghoti's own. It promises nothing about registers or layout and can change between compiler versions, which leaves the compiler free to pass values however is fastest</li>
+				<li><code>.c</code> is the target's C convention, and <code>.sysv</code>, <code>.win64</code>, <code>.stdcall</code>, <code>.fastcall</code>, <code>.aapcs</code> and <code>.winapi</code> name specific ones</li>
+			</ul>
+		</li>
+		<li>
+			A function that names none is <code>.auto</code>, unless C may call it, in which case it's <code>.c</code>:
+			<ul>
+				<li>An <code>extern</code> or <code>export</code> declaration</li>
+				<li>A <code>{ "@[naked]" }</code> function, whose body assumes C's registers</li>
+				<li>A C-variadic function (<code>{ "..." }</code>)</li>
+				<li>A thin <code>{ "extern fn(...)" }</code> pointer type</li>
+			</ul>
+		</li>
+		<li>
+			The convention is part of a function's type, so an <code>.auto</code> function doesn't fit an <code>{ "extern fn(...)" }</code> pointer, and <code>{ "@export" }</code> rejects one. Declare a function C calls back, or one you export, with <code>{ "callconv(.c)" }</code>
+		</li>
+		<li>An erased <code>{ "fn(...)" }</code> callable takes a function of any convention, since the call goes through a trampoline</li>
+		<li>A library's <code>pub</code> functions keep <code>.auto</code>, so only code built by the same compiler should call them. Its C interface is its <code>export</code> declarations</li>
+		<li><code>{ "@typeInfo(f).function.callconv" }</code> reports the convention, and <code>{ "@Fn" }</code> builds a type with one (<code>.auto</code> unless given)</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const cmp = fn(a: ^u8, b: ^u8) callconv(.c): c_int { ... };
+extern const qsort: fn(base: ^mut u8, n: usize, size: usize, cmp: extern fn(^u8, ^u8): c_int): void;
+qsort(buf.ptr, n, 1, cmp);   // Allowed, cmp uses C's convention
+
+const less = fn(a: ^u8, b: ^u8): c_int { ... };
+qsort(buf.ptr, n, 1, less);  // Illegal, less uses ghoti's own` }
+		</code>
+	</pre>
 	<h2>Semantics</h2>
 	<ul>
 		<li>

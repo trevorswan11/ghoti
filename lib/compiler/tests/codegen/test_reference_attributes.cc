@@ -73,4 +73,34 @@ TEST_CASE("a large by-value aggregate arrives as its caller's private copy") {
     CHECK(define_of(windows, "take_c").contains("ptr noalias nonnull align 8 dereferenceable(24)"));
 }
 
+TEST_CASE("a `&dyn I` parameter is a fat value with no pointer attributes") {
+    const auto ir{ir_for(R"(
+        const Named = interface { const name = fn(&self): i32; };
+        pub const size = fn(xs: &[]i32): usize { return xs.len; };
+        pub const call = fn(n: &dyn Named): i32 { return n.name(); };
+    )",
+                         "x86_64-unknown-linux-gnu")};
+    // A reference to a slice still points at it
+    CHECK(define_of(ir, "size").contains("nonnull"));
+    CHECK_FALSE(define_of(ir, "call").contains("nonnull"));
+}
+
+TEST_CASE("a function C never calls uses fastcc, and one C may call keeps C's convention") {
+    const auto ir{ir_for(R"(
+        const P = struct { a: i64, b: i64, c: i64 };
+        pub const own = fn(p: P): i64 { return p.a + p.c; };
+        pub const for_c = fn(p: P) callconv(.c): i64 { return p.b; };
+        export const exported = fn(x: i64): i64 { return x; };
+        pub const run = fn(p: P): i64 { return own(p) + for_c(p); };
+    )",
+                         "x86_64-unknown-linux-gnu")};
+
+    // Its aggregate is passed whole, not split the way the SysV C ABI would
+    CHECK(define_of(ir, "own").contains("fastcc i64 @own(%"));
+    CHECK_FALSE(define_of(ir, "for_c").contains("fastcc"));
+    CHECK_FALSE(define_of(ir, "exported").contains("fastcc"));
+    CHECK(ir.contains("call fastcc i64 @own("));
+    CHECK_FALSE(ir.contains("call fastcc i64 @for_c("));
+}
+
 } // namespace ghoti::tests

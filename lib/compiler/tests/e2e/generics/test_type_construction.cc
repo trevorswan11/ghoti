@@ -88,7 +88,7 @@ TEST_CASE("`@Array` constructs an array type from its length and element") {
 
 TEST_CASE("a type-building call in a function type names the type it builds") {
     CHECK(helpers::compile_and_run(R"(
-        const g = fn(x: i32): i32 { return x + 1; };
+        const g = fn(x: i32) callconv(.c): i32 { return x + 1; };
         pub const main = fn(): i32 {
             const f: extern fn(x: @Int(.signed, 32)): @Int(.signed, 32) = g;
             return f(41);

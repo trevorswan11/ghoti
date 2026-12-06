@@ -65,7 +65,7 @@ TEST_CASE("A top-level type first reached in a compile-time call isn't that call
         const symbol = fn(comptime func: auto, comptime name: [:0]u8): void {
             @export(func, .{ .name = name, .linkage = .weak, .visibility = .hidden });
         };
-        const ge = fn(a: i32, b: i32): Order { return if (a < b) .lt else .gt; };
+        const ge = fn(a: i32, b: i32) callconv(.c): Order { return if (a < b) .lt else .gt; };
         comptime {
             symbol(ge, "gt");
             symbol(ge, "ge");
@@ -130,7 +130,7 @@ TEST_CASE("A string spelling a function's symbol is still a string") {
         const symbol = fn(comptime func: auto, comptime name: [:0]u8): void {
             @export(func, .{ .name = name, .linkage = .weak, .visibility = .hidden });
         };
-        const g = fn(x: u32): u32 { return x; };
+        const g = fn(x: u32) callconv(.c): u32 { return x; };
         comptime { symbol(g, "g"); }
     )"));
 }

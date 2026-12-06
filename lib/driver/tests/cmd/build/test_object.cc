@@ -289,7 +289,7 @@ TEST_CASE("build_obj command execution") {
         {
             std::ofstream out{src_file.path};
             fmt::print(out, R"(
-                pub const add = fn(a: i64, b: i64): i64 {{
+                pub const add = fn(a: i64, b: i64) callconv(.c): i64 {{
                     return a + b;
                 }};
                 @export(add, .{{ .name = "add" }});
@@ -357,7 +357,7 @@ TEST_CASE("build_obj reports an assembler error in inline asm instead of exiting
     {
         std::ofstream out{src_file.path};
         fmt::print(out, R"(
-            const f = fn(): void {{
+            const f = fn() callconv(.c): void {{
                 asm {{ template: "definitely_not_an_instruction", options: (volatile) }};
             }};
             @export(f, .{{ .name = "f" }});

@@ -104,7 +104,7 @@ TEST_CASE("A top-level statement is checked but never run") {
 
 TEST_CASE("`@export` gives a function its symbol, and each later one an alias") {
     const auto  run{helpers::analyze_accepted(R"(
-        const twice = fn(x: i32): i32 { return x * 2; };
+        const twice = fn(x: i32) callconv(.c): i32 { return x * 2; };
         @export(twice, .{ .name = "rt_twice", .linkage = .weak });
         comptime { @export(twice, .{ .name = "rt_twice2" }); }
     )")};
@@ -122,8 +122,8 @@ TEST_CASE("`@export` gives a function its symbol, and each later one an alias") 
 TEST_CASE("`@export` rejects a symbol exported twice and what isn't a function") {
     SECTION("twice") {
         const auto run{helpers::analyze_rejected(R"(
-            const a = fn(): i32 { return 1; };
-            const b = fn(): i32 { return 2; };
+            const a = fn() callconv(.c): i32 { return 1; };
+            const b = fn() callconv(.c): i32 { return 2; };
             @export(a, .{ .name = "same" });
             @export(b, .{ .name = "same" });
         )")};
