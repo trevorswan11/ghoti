@@ -312,7 +312,7 @@ pub const Allocator = struct {
     ///
     /// This function only fails on out-of-memory conditions.
     pub const realloc = fn(self, mem: []mut auto, new_len: usize): std.Result(
-        []mut @TypeOf(mem[0]),
+        []mut std.meta.Elem(@TypeOf(mem)),
         AllocError
     ) {
         return self.realloc_with_ret_addr(mem, new_len, @returnAddress());
