@@ -519,6 +519,8 @@ struct ctor_pattern {
     u32                  owner;   // the ctor's unit and declaration
     u32                  decl;
     gsl::span<ip::index> args;
+    // The ctor's `param` instructions, whose defaults stand for the arguments left off
+    gsl::span<u32> params;
 };
 
 struct deferred_call {

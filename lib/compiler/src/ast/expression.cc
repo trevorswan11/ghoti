@@ -3394,8 +3394,10 @@ auto build_default_wrappers(syntax::parser&        parser,
             parser.add_stmt<return_stmt>(name_token, stdx::option<expr_handle>{call}));
 
         // A declaration's wrapper infers its result, since a defaulted parameter it no longer
-        // takes may name it (`fn(comptime T: type = i64): T`)
-        if (!keep_return_type) {
+        // takes may name it (`fn(comptime T: type = i64): T`). A type constructor's `type`
+        // names none, and an inferred result can't be a type
+        const bool makes_type{fn.explicit_return_type.get_token_type() == tt::TYPE_TYPE};
+        if (!keep_return_type && !makes_type) {
             const syntax::token_t auto_token{
                 tt::AUTO_TYPE, "auto", name_token.line, name_token.column};
             return_type = parser.add_type<identifier_expr>(

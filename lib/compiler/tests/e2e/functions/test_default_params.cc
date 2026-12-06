@@ -232,6 +232,21 @@ TEST_CASE("Too few arguments for the parameters without defaults is still an err
     )");
 }
 
+TEST_CASE("A type constructor may leave its defaulted arguments off (#869)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Vec = fn(comptime T: type, comptime n: usize = 4): type { return struct { xs: [n]T }; };
+        const Buf = fn(comptime T: type, comptime n: usize = @sizeOf(T)): type {
+            return struct { xs: [n]T };
+        };
+        pub const main = fn(): i32 {
+            comptime @assert(Vec(u8) == Vec(u8, 4));
+            comptime @assert(Buf(u32) == Buf(u32, 4));
+            const v = Vec(i16){ .xs = .{ 1, 2, 3, 4 } };
+            return @intCast(v.xs.len + Buf(u16){ .xs = .{ 1, 2 } }.xs.len);
+        };
+    )") == 4 + 2);
+}
+
 TEST_CASE("A default of the wrong type is an error even with no call leaving it off") {
     helpers::expect_compile_error(R"(
         const add = fn(a: i32, b: i32 = true): i32 { return a + b; };

@@ -133,6 +133,41 @@ TEST_CASE("A constructor pattern's mismatch names the constructor or the argumen
     CHECK(found.message_contains(message));
 }
 
+TEST_CASE("A constructor pattern's argument left off is its default for each instance (#869)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Vec = fn(comptime T: type, comptime n: usize = 4): type { return struct { xs: [n]T }; };
+        const Buf = fn(comptime T: type, comptime n: usize = @sizeOf(T)): type {
+            return struct { xs: [n]T };
+        };
+        const four = fn(v: Vec(auto)): usize { return v.xs.len; };
+        const any = fn(v: Vec(auto, auto)): usize { return v.xs.len; };
+        const own_size = fn(b: Buf(auto)): usize { return b.xs.len; };
+        pub const main = fn(): i32 {
+            const a = Vec(u8){ .xs = .{ 1, 2, 3, 4 } };
+            const b = Vec(u8, 7){ .xs = .{ 1, 2, 3, 4, 5, 6, 7 } };
+            const c = Buf(u16){ .xs = .{ 1, 2 } };
+            return @intCast(four(a) + any(b) * 10 + own_size(c));
+        };
+    )") == 4 + 70 + 2);
+
+    const auto [source, message]{GENERATE(
+        std::pair<std::string_view, std::string_view>{
+            "const f = fn(v: Vec(auto)): void { _ = v; }; "
+            "const g = fn(): void { f(Vec(u8, 7){ .xs = .{ 1, 2, 3, 4, 5, 6, 7 } }); };",
+            "(its argument 2 is '7', not its default '4')"},
+        std::pair<std::string_view, std::string_view>{
+            "const f = fn(b: Buf(auto)): void { _ = b; }; "
+            "const g = fn(): void { f(Buf(u8, 3){ .xs = .{ 1, 2, 3 } }); };",
+            "(its argument 2 is '3', not its default '1')"})};
+    const auto found{helpers::type_check_diags(std::string{R"(
+        const Vec = fn(comptime T: type, comptime n: usize = 4): type { return struct { xs: [n]T }; };
+        const Buf = fn(comptime T: type, comptime n: usize = @sizeOf(T)): type {
+            return struct { xs: [n]T };
+        };
+    )"} + std::string{source})};
+    CHECK(found.message_contains(message));
+}
+
 TEST_CASE("A constructor pattern is a parameter's or a return's type only") {
     CHECK(helpers::raised(with_ctors(R"(
         const f = fn(): void { let b: Box(auto) = Box(i32){ .v = 1 }; _ = b; };

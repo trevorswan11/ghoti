@@ -1079,6 +1079,7 @@ auto analyzer::ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
     if (!fn || fn->return_type.get_kind() != sema::type_kind::TYPE) {
         return stdx::option<sema::type&>{};
     }
+
     return stdx::option<sema::type&>{comp_.make_ctor_pattern(g, values)};
 }
 
@@ -1515,12 +1516,31 @@ auto compilation::make_ctor_pattern(const generic_fn& g, gsl::span<const ip::ind
     }
     auto held{make_uninit_span<ip::index>(ctx_.arena, args.size())};
     std::ranges::copy(args, held.begin());
+
+    // An argument left off is its parameter's default, read against each instance's own
+    const auto&   m{*g.owner->uir};
+    record_reader rec{m, m.data_of(g.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    auto          param_ids{make_uninit_span<u32>(ctx_.arena, params.size())};
+    std::ranges::transform(
+        params, param_ids.begin(), [](inst_id p) { return std::to_underlying(p); });
     type.resolve<sema::types::ctor_pattern>(
         lasting_name(fmt::format("{}({})", g.name, fmt::join(shown, ", "))),
         g.owner->index,
         std::to_underlying(g.decl),
-        held);
+        held,
+        param_ids);
     return type;
+}
+
+auto compilation::same_argument(ip::index a, ip::index b) -> bool {
+    if (a == b) { return true; }
+    if (constants().is_type(a) && constants().is_type(b)) {
+        return sema::is_same_unqualified(constants().type_at(a), constants().type_at(b));
+    }
+    const auto x{int_of(constants(), a)};
+    const auto y{int_of(constants(), b)};
+    return x && y && *x == *y;
 }
 
 auto compilation::ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern, sema::type& given)
@@ -1551,23 +1571,48 @@ auto compilation::ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern
             continue;
         }
 
-        // A type argument holding `auto` takes any type it fits, another must be the same type
-        bool fits{false};
-        if (constants().is_type(want) && constants().is_type(*have)) {
-            auto& wanted{constants().type_at(want)};
-            auto& held{constants().type_at(*have)};
-            fits = holds_auto(wanted) ? match_auto(*this, wanted, held).has_value()
-                                      : sema::is_same_unqualified(wanted, held);
-        } else if (!constants().is_type(want) && !constants().is_type(*have)) {
-            // A value argument is written untyped, so it's compared by its value
-            const auto a{int_of(constants(), want)};
-            const auto b{int_of(constants(), *have)};
-            fits = a && b && *a == *b;
-        }
+        // A type argument holding `auto` takes any type it fits, and a value argument is written
+        // untyped, so it's compared by its value
+        const bool pattern_arg{constants().is_type(want) && constants().is_type(*have) &&
+                               holds_auto(constants().type_at(want))};
+        const bool fits{
+            pattern_arg ? match_auto(*this, constants().type_at(want), constants().type_at(*have))
+                              .has_value()
+                        : same_argument(want, *have)};
         if (!fits) {
             return fmt::format(
                 "its argument {} is '{}', not '{}'", j + 1, shown(*have), shown(want));
         }
+    }
+
+    // A defaulted argument the pattern leaves off must be its default for this instance's own
+    // earlier arguments, as the call `Ctor(args...)` would make it
+    if (pattern.args.size() >= creator->bindings.size()) { return stdx::none; }
+    const auto& u{*units_[pattern.owner]};
+    const auto& m{*u.uir};
+    analyzer    defaults{*this, u};
+    for (usize j{0}; j < creator->bindings.size() && j < pattern.params.size(); ++j) {
+        const inst_id param{pattern.params[j]};
+        const auto    have{creator->bindings[j].value};
+        if (!have) { return stdx::none; }
+        if (j >= pattern.args.size()) {
+            record_reader p{m, m.data_of(param).pl.extra};
+            p.skip_str().skip_body();
+            const auto fallback{p.body_field()};
+            if (fallback.empty()) { break; }
+
+            const auto before{speculate()};
+            const auto value{defaults.eval_comptime(fallback)};
+            const auto known{value ? defaults.comptime_value(*value) : stdx::none};
+            abandon(before);
+            if (known && !same_argument(*known, *have)) {
+                return fmt::format("its argument {} is '{}', not its default '{}'",
+                                   j + 1,
+                                   shown(*have),
+                                   shown(*known));
+            }
+        }
+        defaults.bind(param, operand{*have});
     }
     return stdx::none;
 }
