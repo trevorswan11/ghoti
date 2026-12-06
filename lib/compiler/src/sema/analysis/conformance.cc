@@ -498,8 +498,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                 continue;
             }
 
-            // The language's own types meet the comparison interfaces with no impl to find, and a
-            // failed lookup already reported its error
+            // The language's own types meet the comparison interfaces with no impl to find
             if (const auto met{implements(*applied.target, *required.type)}; !met || *met) {
                 continue;
             }
