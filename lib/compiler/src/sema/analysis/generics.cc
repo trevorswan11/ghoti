@@ -1174,7 +1174,7 @@ auto analyzer::call_following_poly(instance&            target,
     const auto result{TRY(call_with(target, std::move(values), src, through_member))};
     const auto value{result.as_opt<gir::value>()};
     if (!value) { return result; }
-    return gir::value{value->data, with_mutability(*value->type, mut)};
+    return gir::value{value->data, TRY(with_mutability(*value->type, mut, src)).get()};
 }
 
 auto analyzer::matched_type(sema::type& declared, const operand& arg, const source& src)

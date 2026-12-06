@@ -614,8 +614,12 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
     }
 
     // A field of a compile-time value is known so reading it needs no storage
-    if (const auto known{comptime_value(object)}; known && !assigned) {
-        return comptime_field(*known, name, src);
+    if (const auto known{comptime_value(object)}) {
+        if (!assigned) { return comptime_field(*known, name, src); }
+        if (const auto field{TRY(comptime_field(*known, name, src))};
+            type_of(field).get_kind() == sema::type_kind::REFERENCE) {
+            return field;
+        }
     }
 
     if (const auto g{object.as_opt<global_const>()};

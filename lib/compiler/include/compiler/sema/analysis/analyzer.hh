@@ -537,9 +537,11 @@ class analyzer {
         -> stdx::option<ast::type_modifier::modifier>;
     // The type whose methods an object's calls reach, through one pointer or reference
     [[nodiscard]] auto receiver_type(const operand& object) -> stdx::option<sema::type&>;
-    // A `mut?` pointer or reference type resolved to one call's mutability
-    [[nodiscard]] auto with_mutability(sema::type& type, sema::types::mut::mutability_modifiers mut)
-        -> sema::type&;
+    // A type's `mut?` views resolved to one call's mutability
+    [[nodiscard]] auto with_mutability(sema::type&                            type,
+                                       sema::types::mut::mutability_modifiers mut,
+                                       const source&                          src,
+                                       u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
     // The mutability of an object a method reaches through a pointer or reference
     [[nodiscard]] static auto place_mutability(const place& base, const place& object)
         -> sema::types::mut::mutability_modifiers;

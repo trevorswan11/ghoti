@@ -470,7 +470,7 @@ auto analyzer::call_method(sema::type&          owner,
     if (how != modifier::POLY_REF && how != modifier::POLY_PTR) { return result; }
     const auto value{result.as_opt<gir::value>()};
     if (!value) { return result; }
-    return gir::value{value->data, with_mutability(*value->type, self.mut)};
+    return gir::value{value->data, TRY(with_mutability(*value->type, self.mut, src)).get()};
 }
 
 auto analyzer::place_mutability(const place& base, const place& object)
@@ -480,17 +480,73 @@ auto analyzer::place_mutability(const place& base, const place& object)
     return base.is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT;
 }
 
-auto analyzer::with_mutability(sema::type& type, sema::types::mut::mutability_modifiers mut)
-    -> sema::type& {
+auto analyzer::with_mutability(sema::type&                            type,
+                               sema::types::mut::mutability_modifiers mut,
+                               const source&                          src,
+                               u32 depth) -> result<gsl::not_null<sema::type*>> {
     // Called on a `mut?` object, the result stays `mut?`
-    if (!type.is_poly() || (mut & sema::types::mut::POLY) == sema::types::mut::POLY) {
-        return type;
+    constexpr u32 DEPTH_LIMIT{8};
+    if ((mut & sema::types::mut::POLY) == sema::types::mut::POLY || depth > DEPTH_LIMIT) {
+        return &type;
     }
-    const auto pointee{sema::pointee_of(type)};
-    if (!pointee) { return type; }
-    auto& ctx{comp_.ctx()};
-    return type.get_kind() == sema::type_kind::POINTER ? ctx.get_pointer(mut, *pointee)
-                                                       : ctx.get_reference(mut, *pointee);
+
+    auto&       ctx{comp_.ctx()};
+    const auto& data{type.get_data()};
+    const auto  own{type.is_poly() ? mut : type.get_key().get_mut()};
+    if (const auto pointee{sema::pointee_of(type)}) {
+        auto& inner{*TRY(with_mutability(*pointee, mut, src, depth + 1))};
+        if (!type.is_poly() && &inner == pointee.get()) { return &type; }
+        if (const auto ptr{data.as_opt<sema::types::pointer>()}) {
+            return &ctx.get_pointer(own, inner, ptr->alignment);
+        }
+        return &ctx.get_reference(own, inner);
+    }
+
+    if (const auto slice{data.as_opt<sema::types::slice>()}) {
+        auto& inner{*TRY(with_mutability(slice->underlying, mut, src, depth + 1))};
+        if (!type.is_poly() && &inner == &slice->underlying) { return &type; }
+        return &ctx.get_slice(own, slice->null_terminated, inner, slice->alignment);
+    }
+
+    if (const auto array{data.as_opt<sema::types::array>()}) {
+        auto& inner{*TRY(with_mutability(array->underlying, mut, src, depth + 1))};
+        if (&inner == &array->underlying) { return &type; }
+        return &ctx.get_array(type.get_key().get_mut(), array->null_terminated, array->len, inner);
+    }
+
+    // A ctor instance is made again from its arguments, each resolved the same way
+    const auto n{comp_.nominal_of(type)};
+    if (!n || !n->creator || !n->creator->from_generic) { return &type; }
+    const auto&           creator{*n->creator};
+    std::vector<call_arg> args;
+    bool                  changed{false};
+    const auto            add{[&](ip::index value) -> result<void> {
+        if (!comp_.constants().is_type(value)) {
+            args.emplace_back(call_arg{.value = operand{value}});
+            return {};
+        }
+        auto& bound{comp_.constants().type_at(value)};
+        auto& resolved{*TRY(with_mutability(bound, mut, src, depth + 1))};
+        changed = changed || &resolved != &bound;
+        args.emplace_back(call_arg{.value = operand{resolved.get_ip_index()}});
+        return {};
+    }};
+    for (const auto& b : creator.bindings) {
+        if (b.pack_size) {
+            for (const auto value : b.pack_values) { TRY(add(value)); }
+        } else if (b.value) {
+            TRY(add(*b.value));
+        } else {
+            return &type;
+        }
+    }
+    if (!changed) { return &type; }
+
+    const auto made{
+        TRY(call_generic(*creator.from_generic, std::move(args), src, src, stdx::none))};
+    const auto value{comptime_value(made)};
+    if (!value || !comp_.constants().is_type(*value)) { return &type; }
+    return &comp_.constants().type_at(*value);
 }
 
 } // namespace ghoti::sema::analysis
