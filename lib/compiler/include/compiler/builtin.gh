@@ -1185,6 +1185,9 @@ pub const EnumInfo = struct {
     pub tag_type: type,
     pub fields: []EnumFieldInfo,
     pub exhaustive: bool = true,
+    /// The enums a `||` merge was built from, its left side first, empty for any other enum.
+    /// `@Enum` ignores it.
+    pub merged_from: []type = &.{},
 };
 
 /// `@Fn(params, return_type, ...)`'s shape

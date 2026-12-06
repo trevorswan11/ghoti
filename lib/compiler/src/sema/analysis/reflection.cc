@@ -274,10 +274,17 @@ auto analyzer::enum_info(sema::type& type, const source& src) -> result<ip::inde
         fields.emplace_back(TRY(info_struct("EnumFieldInfo", field, src)));
     }
 
+    std::vector<stdx::option<ip::index>> sources;
+    for (const auto source : en.merged_from) { sources.emplace_back(interned_type(*source)); }
+    auto& types_type{
+        comp_.ctx().get_slice(sema::types::mut::CONSTANT, false, builtin(sema::type_kind::TYPE))};
+
     const std::array info{
         info_field{"tag_type", interned_type(en.underlying)},
         info_field{"fields", TRY(info_slice("EnumFieldInfo", std::move(fields), src))},
         info_field{"exhaustive", info_bool(!en.non_exhaustive)},
+        info_field{"merged_from",
+                   comp_.constants().intern(ip::aggregate_value{std::move(sources)}, types_type)},
     };
     return info_union("enum", TRY(info_struct("EnumInfo", info, src)), src);
 }
