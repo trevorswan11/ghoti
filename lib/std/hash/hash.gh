@@ -5,6 +5,15 @@
 //! stable within one target but not across targets or releases.
 import std;
 
+import "fnv.gh" as fnv;
+
+pub const Fnv1a_32 = fnv.Fnv1a_32;
+pub const Fnv1a_64 = fnv.Fnv1a_64;
+
+test {
+    import "fnv.gh";
+}
+
 /// An algorithm that turns bytes into a `u64`
 pub const Hasher = interface {
     /// Feeds bytes in. Writing `a` then `b` must hash the same as writing `a ++ b`.
