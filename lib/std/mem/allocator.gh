@@ -259,7 +259,8 @@ pub const Allocator = struct {
         return self.raw_resize(raw, .of(T), new_size, ret_addr);
     };
 
-    /// Attempt to expand or shrink memory, allowing relocation.
+    /// Attempt to expand or shrink memory, allowing the allocator to move it
+    /// without copying bytes (for example by remapping pages).
     ///
     /// A non-`none` return value indicates the resize was successful. The
     /// allocation may have same address, or may have been relocated. In either
