@@ -1,8 +1,4 @@
 //! A dynamic array, backed by an unmanged allocator.
-//!
-//! Based on:
-//! - https://github.com/trevorswan11/ghoti/blob/4577f3279f5ab09e32a13b8cacb044da686e64bd/include/util/containers/array_list.h
-//! - https://github.com/trevorswan11/ghoti/blob/4577f3279f5ab09e32a13b8cacb044da686e64bd/src/util/containers/array_list.c
 import std;
 
 const mem = std.mem;
