@@ -579,7 +579,7 @@ const __fixunstfei = fn(r: ^mut u8, bits: usize, a: f128) callconv(.c): void {
     const F = @TypeOf(a);
     const float_bits = @typeInfo(F).float.bits;
     const int_bits = @typeInfo(I).int.bits;
-    const rep_t = @Int(.{ .signedness = .unsigned, .bits = float_bits });
+    const rep_t = @Int(.unsigned, float_bits);
     const sig_bits = math.float_mantissa_bits(F);
     const exp_bits = math.float_exponent_bits(F);
     const fractional_bits = math.float_fractional_bits(F);
@@ -631,14 +631,14 @@ const __fixunstfei = fn(r: ^mut u8, bits: usize, a: f128) callconv(.c): void {
 const big_int_from_float = fn(comptime is_signed: bool, r: ^mut u8, bits: usize, a: auto): void {
     const F = @TypeOf(a);
     const float_bits = @typeInfo(F).float.bits;
-    const rep_t = @Int(.{ .signedness = .unsigned, .bits = float_bits });
+    const rep_t = @Int(.unsigned, float_bits);
     const sig_bits = math.float_mantissa_bits(F);
     const exp_bits = math.float_exponent_bits(F);
     const fractional_bits = math.float_fractional_bits(F);
 
     // The significand with its integer bit, and room to shift it within a byte
-    const Sig = @Int(.{ .signedness = .unsigned, .bits = fractional_bits + 1 });
-    const Window = @Int(.{ .signedness = .unsigned, .bits = fractional_bits + 1 + 8 });
+    const Sig = @Int(.unsigned, fractional_bits + 1);
+    const Window = @Int(.unsigned, fractional_bits + 1 + 8);
 
     const implicit_bit = if comptime (F != f80) @as(rep_t, 1) << sig_bits else 0;
     const exp_bias = (1 << (exp_bits - 1)) - 1;

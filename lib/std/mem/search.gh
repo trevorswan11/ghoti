@@ -155,7 +155,7 @@ const Block = fn(comptime T: type): type {
 
 /// One bit per lane of an `n`-lane block, lane `i` in bit `i`
 const Hits = fn(comptime n: comptime_int): type {
-    return @Int(.{ .signedness = .unsigned, .bits = n });
+    return @Int(.unsigned, n);
 };
 
 const Shift = fn(comptime n: comptime_int): type {

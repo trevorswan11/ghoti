@@ -94,9 +94,9 @@ const require_field = fn(comptime T: type, comptime name: []u8, comptime F: type
 
 // Every integer width. A value is zero-extended to the next of 8, 16, 32, 64 or 128 bits, or to
 // a multiple of 64 past that, so padding bits never reach the hasher.
-impl(s: std.meta.Signedness, n: u16) Hashable for @Int(.{ .signedness = s, .bits = n }) {
+impl(s: std.meta.Signedness, n: u16) Hashable for @Int(s, n) {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
-        const Bits = @Int(.{ .signedness = .unsigned, .bits = n });
+        const Bits = @Int(.unsigned, n);
         let bits: Bits = @bitCast(*self);
         if comptime (n == 0) {
             return;
@@ -111,7 +111,7 @@ impl(s: std.meta.Signedness, n: u16) Hashable for @Int(.{ .signedness = s, .bits
         } else if comptime (n <= 128) {
             hasher.write_u128(bits);
         } else {
-            const Wide = @Int(.{ .signedness = .unsigned, .bits = (n + 63) / 64 * 64 });
+            const Wide = @Int(.unsigned, (n + 63) / 64 * 64);
             let bytes: [@sizeOf(Wide)]u8 = @bitCast(@as(Wide, bits));
             hasher.write(bytes[0..]);
         }

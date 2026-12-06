@@ -66,15 +66,10 @@ TEST_CASE("`@Struct` constructs a struct type from a `StructInfo` descriptor") {
 TEST_CASE("`@Struct` accepts a `&.{...}` slice literal for its `fields` descriptor") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            const T = @Struct(.{
-                .fields = &.{
-                    .{ .name = "x", .@"type" = i32 },
-                    .{ .name = "y", .@"type" = i32 },
-                    .{ .name = "z", .@"type" = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
-                },
-                .is_extern = false,
-                .is_packed = false,
-                .backing_bits = .empty,
+            const T = @Struct(&.{
+                .{ .name = "x", .@"type" = i32 },
+                .{ .name = "y", .@"type" = i32 },
+                .{ .name = "z", .@"type" = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
             });
             let mut v: T = .{ .x = 2, .y = 9 };
             return v.x + v.y + v.z;
@@ -144,15 +139,10 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<comptime parameter>` inside a 
           "`fn(...): type` constructor") {
     CHECK(helpers::compile_and_run(R"(
         const Point = fn(comptime T: type, comptime default_z: T): type {
-            return @Struct(.{
-                .fields = &.{
-                    .{ .name = "x", .@"type" = T },
-                    .{ .name = "y", .@"type" = T },
-                    .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
-                },
-                .is_extern = false,
-                .is_packed = false,
-                .backing_bits = .empty,
+            return @Struct(&.{
+                .{ .name = "x", .@"type" = T },
+                .{ .name = "y", .@"type" = T },
+                .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
             });
         };
 
@@ -360,14 +350,9 @@ TEST_CASE("`@Union` constructs a tagged union type from a `UnionInfo` descriptor
 namespace {
 
 constexpr std::string_view SYNTHESIZED_SHAPES{R"(
-    pub const Shape = @Struct(.{
-        .fields = &.{
-            .{ .name = "hidden", .type = i32 },
-            .{ .name = "shown", .type = i32, .is_pub = true },
-        },
-        .is_extern = false,
-        .is_packed = false,
-        .backing_bits = .empty,
+    pub const Shape = @Struct(&.{
+        .{ .name = "hidden", .type = i32 },
+        .{ .name = "shown", .type = i32, .is_pub = true },
     });
 
     pub const Written = struct { hidden: i32, pub shown: i32 };

@@ -110,7 +110,7 @@ TEST_CASE("`@This()` and `@Int(...)` aliases bind types") {
         };
 
         pub const main = fn(): i32 {
-            const U7 = @Int(.{ .signedness = .unsigned, .bits = 7 });
+            const U7 = @Int(.unsigned, 7);
             let x: U7 = 40;
             let c = Counter.bump(.{ .n = 1 });
             return @intCast(i32, x) + c.n;

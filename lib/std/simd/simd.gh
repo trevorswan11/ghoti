@@ -104,9 +104,9 @@ pub const iota = fn(comptime V: type): V {
 };
 
 /// Lane `i` of a `bool` vector as bit `i` of an integer
-pub const bitmask = fn(v: auto): @Int(
-    .{ .signedness = .unsigned, .bits = lanes_of(@TypeOf(v)) }
-) where (Lane(@TypeOf(v)) == bool) {
+pub const bitmask = fn(
+    v: auto,
+): @Int(.unsigned, lanes_of(@TypeOf(v))) where (Lane(@TypeOf(v)) == bool) {
     return @bitCast(v);
 };
 

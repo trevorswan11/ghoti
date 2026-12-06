@@ -23,7 +23,7 @@ pub const ilogb = fn(x: auto): i32 {
     const significand_bits = float.float_mantissa_bits(T);
     const exponent_bits = float.float_exponent_bits(T);
 
-    const Z = @Int(.{ .signedness = .unsigned, .bits = type_width });
+    const Z = @Int(.unsigned, type_width);
 
     const sign_bit = @as(Z, 1) << (significand_bits + exponent_bits);
     const max_exponent = (1 << exponent_bits) - 1;

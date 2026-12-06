@@ -1499,6 +1499,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The calls go to compiler_rt's own names (`__ghoti_sin_f64`, ...) on every target, macOS and glibc ones included, so a linked libc never replaces the routine a fold ran
     - Only the routine's own file is loaded for a fold, which doesn't need std
 - A compile-time call through a known struct's function field, like `ops.f(x)` with `comptime ops`, runs at compile time
+- Type builtins take their descriptor's fields as arguments, in the order the descriptor declares them, with trailing defaulted fields left out: `@Int(.unsigned, 32)`, `@Float(64)`, `@Pointer(u8, true)`, `@Slice(u8, true)`, `@Array(4, u16)`, `@Vector(4, f32)`, `@Fn(&.{i32}, bool)`, `@Struct(fields)`, `@Union(fields, true)` and `@Enum(u8, fields)`
+    - One `.{ ... }` literal or descriptor value is still taken whole, so `@Int(@typeInfo(T).int)` rebuilds a type read with `@typeInfo`
+    - A parameterized impl can target `@Int(s, n)` as well as `@Int(.{ .signedness = s, .bits = n })`
+    - **Breaking:** `IntInfo` declares `signedness` before `bits`, and `ArrayInfo` and `VectorInfo` declare `len` before `child`, to match. `UnionInfo` declares `tagged` and `tag_type` before `is_extern` and `is_packed`
+    - The flags of `PointerInfo`, `SliceInfo`, `ArrayInfo`, `StructInfo` and `UnionInfo` default to `false`, `EnumInfo.exhaustive` to `true`, and `FnInfo`'s `variadic`, `has_self` and `callconv` to `false`, `false` and `.c`, so a descriptor names only what differs
+    - std, compiler_rt and the examples use the positional form
 - **Breaking:** reflection fields that used a sentinel for "none" are `Option`s (#806)
     - `StructFieldInfo.alignment` and `FnInfo.alignment` are `Option(usize)`, empty for a natural alignment where they were 0, so a descriptor writes `.alignment = .of(16)`
     - `UnionInfo.tag_type` is an `Option(type)`, empty for `union(enum)` and untagged unions where it was `void`, so `@Union` takes `.tag_type = .of(MyEnum)`

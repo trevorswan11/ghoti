@@ -304,7 +304,7 @@ const Rng = struct {
 
 /// A value of `T` with a random number of significant bits, so every division path runs
 @[testing] const random_operand = fn(comptime T: type, rng: ^mut Rng): T {
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const U = @Int(.unsigned, @bitSizeOf(T));
     let mut x: U = 0;
     for (0..(@bitSizeOf(T) + 63) / 64) |_| {
         x = (x << 32 << 32) | @as(U, Rng.next(rng));

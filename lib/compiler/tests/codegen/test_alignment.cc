@@ -107,8 +107,8 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
         const Bytes = []align(1) u32;
         const Exact = [:0]align(2) mut u16;
         const Loose = ^align(1) u32;
-        const Built = @Pointer(.{ .child = u32, .is_mut = true, .is_volatile = false, .alignment = .of(2) });
-        const Plain = @Slice(.{ .child = u8, .sentinel = false, .is_mut = false, .is_volatile = false });
+        const Built = @Pointer(u32, true, false, .of(2));
+        const Plain = @Slice(u8);
         pub const main = fn(): i32 {
             if (@typeInfo(Bytes).slice.alignment.unwrap() != 1) { return 1; }
             if (@typeInfo(Exact).slice.alignment.unwrap() != 2 or !@typeInfo(Exact).slice.sentinel) {
@@ -124,11 +124,11 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
         };
     )") == 0);
     helpers::expect_compile_error(R"(
-        const Bad = @Pointer(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = .of(3) });
+        const Bad = @Pointer(u32, false, false, .of(3));
         pub const main = fn(): i32 { let p: Bad = @ptrFromInt(Bad, 4); return 0; };
     )");
     helpers::expect_compile_error(R"(
-        const Bad = @Reference(.{ .child = u32, .is_mut = false, .is_volatile = false, .alignment = .of(4) });
+        const Bad = @Reference(u32, false, false, .of(4));
         pub const main = fn(): i32 { let x: u32 = 1; let r: Bad = &x; return 0; };
     )");
 }

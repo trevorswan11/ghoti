@@ -468,14 +468,14 @@ test ends_with {
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
 pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): T {
     const bits = @typeInfo(T).int.bits;
-    const U = @Int(.{ .signedness = .unsigned, .bits = bits });
+    const U = @Int(.unsigned, bits);
     const byte_count = (bits + 7) / 8;
     @assert(bytes.len >= byte_count);
 
     if comptime (bits == 0) return 0;
 
     // The bytes load whole into an integer of their own width, swapped when the order differs
-    const Load = @Int(.{ .signedness = .unsigned, .bits = byte_count * 8 });
+    const Load = @Int(.unsigned, byte_count * 8);
     let mut raw: Load = 0;
     @memcpy(@sliceFromPtr(@ptrCast(^mut u8, ^mut raw), byte_count), bytes[0..byte_count]);
     let native = if (endian == native_endian) raw else @byteSwap(raw);
@@ -509,12 +509,12 @@ pub const read_packed_int = fn(
     endian: builtin.Endian,
 ): T {
     const bit_count = @typeInfo(T).int.bits;
-    const UN = @Int(.{ .signedness = .unsigned, .bits = bit_count });
+    const UN = @Int(.unsigned, bit_count);
     const Log2N = std.math.Log2Int(UN);
 
     const load_size = (bit_count + 7) / 8;
     const load_tail_bits = load_size * 8 - bit_count;
-    const LoadInt = @Int(.{ .signedness = .unsigned, .bits = load_size * 8 });
+    const LoadInt = @Int(.unsigned, load_size * 8);
 
     if comptime (bit_count == 0) return 0;
 

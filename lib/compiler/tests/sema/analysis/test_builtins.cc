@@ -42,6 +42,21 @@ TEST_CASE("Builtin function arity mismatch") {
                                                  std::pair{0UZ, 12UZ}});
 }
 
+TEST_CASE("A type builtin's arguments are checked against its descriptor's fields") {
+    helpers::expect_diagnostics(
+        "const T = @Int(.unsigned);",
+        sema::diagnostic{"'@Int' takes a descriptor or its 2 fields (signedness, bits) as "
+                         "arguments, not 1",
+                         sema::error::ARITY_MISMATCH,
+                         std::pair{0UZ, 14UZ}});
+    helpers::expect_diagnostics(
+        "const T = @Pointer(u8, false, false, .empty, 1);",
+        sema::diagnostic{"'@Pointer' takes a descriptor or its 1 to 4 fields (child, is_mut, "
+                         "is_volatile, alignment) as arguments, not 5",
+                         sema::error::ARITY_MISMATCH,
+                         std::pair{0UZ, 18UZ}});
+}
+
 TEST_CASE("Const cast quick type checking") {
     helpers::expect_diagnostics(
         "const foo = @constCast(1);",

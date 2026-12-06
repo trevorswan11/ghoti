@@ -548,23 +548,31 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
         return element(elem_ref, arr.underlying);
     }
     case tag::builtin: {
-        // `@Int(.{ .signedness = s, .bits = n })` matches every integer of a width it can spell
+        // `@Int(s, n)` or `@Int(.{ .signedness = s, .bits = n })` matches every integer of a
+        // width it can spell
         rec.skip_u32();
         const auto args{rec.refs_field()};
         if (target.get_kind() != sema::type_kind::INT) { return false; }
         const auto& info{target.get_data().as<sema::types::integer>()};
         const auto  desc{args.size() == 1 ? as_inst(args[0]) : stdx::none};
-        if (!desc || m.tag_of(*desc) != tag::init_struct) {
+        std::vector<std::pair<std::string_view, ref>> given;
+        if (args.size() == 2) {
+            given = {{"signedness", args[0]}, {"bits", args[1]}};
+        } else if (desc && m.tag_of(*desc) == tag::init_struct) {
+            record_reader fields{m, m.data_of(*desc).pl.extra};
+            fields.skip_ref();
+            const auto count{fields.count()};
+            for (u32 i{0}; i < count; ++i) {
+                const auto name{fields.str_field()};
+                given.emplace_back(name, *fields.ref_field());
+            }
+        } else {
             unified.fixed = true;
             return true;
         }
 
-        record_reader fields{m, m.data_of(*desc).pl.extra};
-        fields.skip_ref();
-        const auto count{fields.count()};
-        for (u32 i{0}; i < count; ++i) {
-            const auto name{fields.str_field()};
-            const auto value{*fields.ref_field()};
+        const auto at{m.src_of(shape)};
+        for (const auto& [name, value] : given) {
             const auto k{param_at(value)};
             if (!k || (name != "bits" && name != "signedness")) {
                 unified.fixed = true;
@@ -578,7 +586,7 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
                 continue;
             }
             // The parameter is a `Signedness`, whose variants are named for the two
-            TRY(require_fields(*entry.owner, m.src_of(*desc), declared));
+            TRY(require_fields(*entry.owner, at, declared));
             const auto en{declared.get_data().as_opt<sema::types::enum_t>()};
             const auto n{nominal_of(declared)};
             if (!en || !n) { return false; }

@@ -307,11 +307,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
     )") == 1);
     // `@Struct` takes a descriptor that leaves `backing_bits` out
     CHECK(helpers::compile_and_run(R"(
-        const B = @Struct(.{
-            .fields = &.{ .{ .name = "x", .type = i32 } },
-            .is_extern = false,
-            .is_packed = false,
-        });
+        const B = @Struct(&.{ .{ .name = "x", .type = i32 } });
         pub const main = fn(): i32 { let b: B = .{ .x = 5 }; return b.x; };
     )") == 5);
 }

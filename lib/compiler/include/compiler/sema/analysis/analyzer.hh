@@ -1743,6 +1743,12 @@ class analyzer {
                                   std::string_view     builtin_name,
                                   std::string_view     info_name,
                                   const source&        src) -> result<ip::index>;
+    // A descriptor built from its fields given in order, the trailing defaulted ones optional
+    [[nodiscard]] auto positional_descriptor(gsl::span<const ref>  args,
+                                             stdx::option<operand> first,
+                                             std::string_view      builtin_name,
+                                             sema::type&           info,
+                                             const source&         src) -> result<ip::index>;
     [[nodiscard]] auto builtin_int_type(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_float_type(gsl::span<const ref> args, const source& src)

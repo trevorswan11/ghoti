@@ -495,8 +495,8 @@ test f80_float_cast_f128 {
 }
 
 @[inline(.always)] const truncf = fn(comptime Dst: type, comptime Src: type, a: Src): Dst {
-    const SrcRep = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(Src).float.bits });
-    const DstRep = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(Dst).float.bits });
+    const SrcRep = @Int(.unsigned, @typeInfo(Src).float.bits);
+    const DstRep = @Int(.unsigned, @typeInfo(Dst).float.bits);
     const src_sig_bits = math.float_mantissa_bits(Src);
     const dst_sig_bits = math.float_mantissa_bits(Dst);
 
@@ -593,7 +593,7 @@ test f80_float_cast_f128 {
 };
 
 @[inline(.always)] const trunc_f80 = fn(comptime Dst: type, a: f80): Dst {
-    const DstRep = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(Dst).float.bits });
+    const DstRep = @Int(.unsigned, @typeInfo(Dst).float.bits);
     const src_sig_bits = math.float_mantissa_bits(f80) - 1; // -1 for the integer bit
     const dst_sig_bits = math.float_mantissa_bits(Dst);
 

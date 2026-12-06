@@ -87,7 +87,7 @@ const accumulate = fn(
 ): Result(T, ParseIntError) {
     const info = @typeInfo(T).int;
     // At least 8 bits so that `base` itself fits, as in `u1` or `i3`. The result is narrowed last
-    const Acc = @Int(.{ .signedness = info.signedness, .bits = @max(info.bits, 8u16) });
+    const Acc = @Int(info.signedness, @max(info.bits, 8u16));
     const signed = info.signedness == .signed;
     const magnitude_bits: usize = @bitSizeOf(Acc) - @as(usize, @intFromBool(signed));
 

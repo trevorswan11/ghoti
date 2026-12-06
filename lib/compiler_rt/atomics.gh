@@ -333,7 +333,7 @@ const wide_update = fn(
     ptr: ^mut T,
     val: T,
 ): T {
-    const Wide = @Int(.{ .signedness = .unsigned, .bits = wide_size * 8 });
+    const Wide = @Int(.unsigned, wide_size * 8);
     const Shift = math.Log2Int(Wide);
 
     let addr = @intFromPtr(ptr);

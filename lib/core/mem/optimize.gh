@@ -15,7 +15,7 @@ pub const do_not_optimize_away = fn(val: auto): void {
                     17..=32 => 32,
                     _ => 64,
                 };
-                let widened = @intCast(@Int(.{ .signedness = int.signedness, .bits = bits }), val);
+                let widened = @intCast(@Int(int.signedness, bits), val);
                 asm { template: "", inputs: ("r" = widened), options: (volatile) };
             } else {
                 do_not_optimize_away(^val);

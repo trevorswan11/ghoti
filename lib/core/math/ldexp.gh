@@ -10,7 +10,7 @@ const Log2Int = log2.Log2Int;
 /// Returns x * 2^n.
 pub const ldexp = fn(x: auto, n: i32): @TypeOf(x) {
     const T = @TypeOf(x);
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+    const TBits = @Int(.unsigned, @typeInfo(T).float.bits);
 
     const exponent_bits = float.float_exponent_bits(T);
     const mantissa_bits = float.float_mantissa_bits(T);
@@ -111,7 +111,7 @@ test "ldexp" {
 
         // Multiplications might flush the denormals to zero, esp. at
         // runtime, so we manually construct the constants here instead.
-        const Z = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+        const Z = @Int(.unsigned, @bitSizeOf(T));
         const eight_times_true_min = @bitCast(T, @as(Z, 8));
         const two_times_true_min = @bitCast(T, @as(Z, 2));
 

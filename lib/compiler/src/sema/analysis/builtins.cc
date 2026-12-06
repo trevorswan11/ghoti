@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <gsl/util>
@@ -1511,14 +1512,20 @@ auto analyzer::descriptor(gsl::span<const ref> args,
                           std::string_view     builtin_name,
                           std::string_view     info_name,
                           const source&        src) -> result<ip::index> {
-    TRY(expect_arity(args, 1, src));
     auto&      info{*TRY(comp_.prelude_type(info_name, u_, src))};
-    const auto arg{TRY(resolve_value(args.front(), src))};
+    const auto first{args.empty() ? stdx::option<operand>{}
+                                  : stdx::option<operand>{TRY(resolve(args.front(), src))}};
+
+    // One `.{ ... }` or descriptor value is the whole descriptor, anything else its fields in order
+    const bool whole{
+        args.size() == 1 && first &&
+        (first->as_opt<anon_init>() || sema::is_same_unqualified(type_of(*first), info))};
+    if (!whole) { return positional_descriptor(args, first, builtin_name, info, src); }
 
     // An untyped `.{ ... }` descriptor is built at compile time, even in a runtime body
     const auto typed{[&] {
         const auto scope{comptime_scope()};
-        return coerce_to(arg, info, src, {.what = use_site::kind::STORE});
+        return coerce_to(*first, info, src, {.what = use_site::kind::STORE});
     }()};
     if (!typed && typed.error() != stop::RUNTIME) { return stdx::err{typed.error()}; }
     const auto known{typed ? comptime_value(*typed) : stdx::option<ip::index>{}};
@@ -1531,6 +1538,60 @@ auto analyzer::descriptor(gsl::span<const ref> args,
     }
 
     return *known;
+}
+
+auto analyzer::positional_descriptor(gsl::span<const ref>  args,
+                                     stdx::option<operand> first,
+                                     std::string_view      builtin_name,
+                                     sema::type&           info,
+                                     const source&         src) -> result<ip::index> {
+    TRY(comp_.require_fields(u_, src, info));
+    const auto& st{info.get_data().as<sema::types::struct_t>()};
+    const auto  defaults{TRY(field_defaults(info))};
+    const auto  fields{st.field_names.size()};
+
+    // Trailing fields with defaults may be left out
+    usize least{fields};
+    while (least > 0 && defaults[least - 1].present()) { --least; }
+    if (args.size() < least || args.size() > fields) {
+        const auto count{least == fields ? fmt::format("{}", fields)
+                                         : fmt::format("{} to {}", least, fields)};
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            fmt::format("'{}' takes a descriptor or its {} fields ({}) as "
+                                        "arguments, not {}",
+                                        builtin_name,
+                                        count,
+                                        fmt::join(st.field_names, ", "),
+                                        args.size()));
+    }
+
+    std::vector<stdx::option<ip::index>> elements(fields);
+    for (usize i{0}; i < fields; ++i) {
+        const auto arg_src{
+            i < args.size()
+                ? as_inst(args[i]).transform([&](inst_id a) { return src_of(a); }).value_or(src)
+                : src};
+        const auto typed{[&] -> result<operand> {
+            const auto scope{comptime_scope()};
+            if (i >= args.size()) { return field_default(info, i, defaults[i], src); }
+            const auto value{i == 0 ? *first : TRY(resolve(args[i], arg_src))};
+            return coerce_to(value, st.type_at(i), arg_src, {.what = use_site::kind::STORE});
+        }()};
+        if (!typed && typed.error() != stop::RUNTIME) { return stdx::err{typed.error()}; }
+        elements[i] = typed ? comptime_value(*typed) : stdx::none;
+        if (!elements[i]) {
+            return comp_.report(u_,
+                                arg_src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("'{}' expects a compile-time-known '{}'",
+                                            builtin_name,
+                                            st.field_names[i]));
+        }
+    }
+
+    return comp_.constants().intern(ip::aggregate_value{std::move(elements)}, info);
 }
 
 auto analyzer::builtin_int_type(gsl::span<const ref> args, const source& src) -> result<operand> {
@@ -1790,22 +1851,13 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
 
     stdx::option<big_int>     len;
     stdx::option<sema::type&> lane;
-    TRY(expect_arity(args, 1, 2, src));
-    if (args.size() == 1) {
-        const auto desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
-        const auto len_index{TRY(known_field(desc, "len", src))};
-        const auto child_index{TRY(known_field(desc, "child", src))};
-        if (len_index) { len = int_of(pool, *len_index); }
-        if (!len) { return unknown(0, "'len' field"); }
-        if (!child_index || !pool.is_type(*child_index)) { return unknown(0, "'child' field"); }
-        lane.emplace(pool.type_at(*child_index));
-    } else {
-        const auto count{TRY(resolve_value(args[0], src))};
-        const auto count_index{comptime_value(count)};
-        if (count_index) { len = int_of(pool, *count_index); }
-        if (!len) { return unknown(0, "lane count"); }
-        lane.emplace(*TRY(resolve_type(args[1], arg_src(1))));
-    }
+    const auto                desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
+    const auto                len_index{TRY(known_field(desc, "len", src))};
+    const auto                child_index{TRY(known_field(desc, "child", src))};
+    if (len_index) { len = int_of(pool, *len_index); }
+    if (!len) { return unknown(0, "lane count"); }
+    if (!child_index || !pool.is_type(*child_index)) { return unknown(1, "lane type"); }
+    lane.emplace(pool.type_at(*child_index));
 
     const auto count{len->to_i128()};
     if (!count || *count < 1 || *count > i128{sema::MAX_VECTOR_LEN}) {

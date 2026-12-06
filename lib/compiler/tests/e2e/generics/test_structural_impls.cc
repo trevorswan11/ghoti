@@ -13,7 +13,7 @@ namespace {
 
 constexpr std::string_view size_interface{R"(
     const Size = interface { pub const size = fn(&self): usize; };
-    impl(s: builtin.Signedness, n: u16) Size for @Int(.{ .signedness = s, .bits = n }) {
+    impl(s: builtin.Signedness, n: u16) Size for @Int(s, n) {
         pub const size = fn(&self): usize { return n; };
     }
     impl(T: type) Size for []T where T: Size {
@@ -41,6 +41,20 @@ TEST_CASE("an `@Int` impl target covers every integer width") {
     CHECK(run_size("const a: u7 = 1; return @intCast(total(a));") == 7);
     CHECK(run_size("return @intCast(total(@as(i200, 3)));") == 200);
     CHECK(run_size("const a: u1 = 0; return @intCast(a.size());") == 1);
+}
+
+TEST_CASE("an `@Int` impl target can name its descriptor whole") {
+    CHECK(helpers::compile_and_run(R"(
+        const Width = interface { pub const width = fn(&self): usize; };
+        impl(s: builtin.Signedness, n: u16) Width for @Int(.{ .signedness = s, .bits = n }) {
+            pub const width = fn(&self): usize { return if (s == .signed) n + 100 else n; };
+        }
+        pub const main = fn(): i32 {
+            const a: i9 = 0;
+            const b: u3 = 0;
+            return @intCast(a.width() + b.width());
+        };
+    )") == 112);
 }
 
 TEST_CASE("a slice impl target binds the element type") {

@@ -79,16 +79,16 @@ TEST_CASE("An impl for a builtin type dispatches through `impl` bounds and `dyn`
 
 TEST_CASE("`@Struct` checks its fields like a written struct (#580)") {
     CHECK(helpers::raised(R"(
-        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = .empty });
+        const P = @Struct(&.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = i32 } });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )",
                           sema::error::DUPLICATE_FIELD));
     helpers::expect_compile_error(R"(
-        const P = @Struct(.{ .fields = &.{ .{ .name = "", .type = i32 } }, .is_extern = false, .is_packed = false, .backing_bits = .empty });
+        const P = @Struct(&.{ .{ .name = "", .type = i32 } });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )");
     helpers::expect_compile_error(R"(
-        const P = @Struct(.{ .fields = &.{ .{ .name = "x", .type = noreturn } }, .is_extern = false, .is_packed = false, .backing_bits = .empty });
+        const P = @Struct(&.{ .{ .name = "x", .type = noreturn } });
         pub const main = fn(): i32 { return @intCast(@typeInfo(P).@"struct".fields.len); };
     )");
 }
@@ -158,14 +158,10 @@ TEST_CASE("An impl of a declaration whose initializer looks up members isn't a c
 
     // `@Struct`'s field descriptors default through `Option`, so a built type takes an impl
     CHECK(helpers::compile_and_run(R"(
-        const Point = @Struct(.{
-            .fields = &.{
-                .{ .name = "x", .type = i32 },
-                .{ .name = "y", .type = i32 },
-                .{ .name = "z", .type = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
-            },
-            .is_extern = false,
-            .is_packed = false,
+        const Point = @Struct(&.{
+            .{ .name = "x", .type = i32 },
+            .{ .name = "y", .type = i32 },
+            .{ .name = "z", .type = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
         });
         impl Point { pub const sum = fn(self): i32 { return self.x + self.y + self.z; }; }
         pub const main = fn(): i32 { let p: Point = .{ .x = 2, .y = 9 }; return p.sum(); };

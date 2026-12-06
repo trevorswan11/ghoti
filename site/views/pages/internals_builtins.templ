@@ -104,6 +104,25 @@ templ InternalsBuiltinsPage() {
 	<p>
 		Whether a call of the type constructor <code>Ctor</code> made the type: <code>{ "@instanceOf(Box(i32), Box)" }</code> is <code>true</code>, and so is it through an alias of <code>Box</code>. As with <code>{ "@implements" }</code>, a value stands for its type. <code>Ctor</code> must be a function of <code>comptime</code> parameters returning <code>type</code>. It folds at compile time, so it works in <code>{ "if comptime" }</code> and in a <code>where</code> condition: <code>{ "where (@instanceOf(B, Box))" }</code>.
 	</p>
+	<h2>Type Construction</h2>
+	<p>
+		Each of these builds a type from the fields of its descriptor struct in the <code>{ "builtin" }</code> module, the same struct <code>{ "@typeInfo" }</code> returns. The fields can be given as arguments, in the order the descriptor declares them, and the trailing ones with defaults left out. One <code>{ ".{ ... }" }</code> literal or descriptor value is taken whole instead, which is how a type read with <code>{ "@typeInfo" }</code> is rebuilt. Every argument must be known at compile time.
+	</p>
+	<pre><code class="language-ghoti">{ `@Int(signedness: Signedness, bits: u16)                    // IntInfo
+@Float(bits: u16)                                          // FloatInfo
+@Pointer(child: type, is_mut = false, is_volatile = false, alignment = .empty)
+@Reference(child: type, is_mut = false, is_volatile = false, alignment = .empty)
+@Slice(child: type, sentinel = false, is_mut = false, is_volatile = false, alignment = .empty)
+@Array(len: usize, child: type, sentinel = false, is_mut = false, is_volatile = false)
+@Vector(len: usize, child: type)                           // VectorInfo
+@Fn(params: []type, return_type: type, variadic = false, has_self = false, ...)
+@Struct(fields: []StructFieldInfo, is_extern = false, is_packed = false, backing_bits = .empty)
+@Union(fields: []UnionFieldInfo, tagged: bool, tag_type = .empty, is_extern = false, is_packed = false)
+@Enum(tag_type: type, fields: []EnumFieldInfo, exhaustive = true)` }</code></pre>
+	<pre><code class="language-ghoti">{ `const U12 = @Int(.unsigned, 12);
+const Bytes = @Slice(u8, true);                            // [:0]u8
+const Same = @Int(@typeInfo(i7).int);                      // a descriptor value, whole
+const Wide = @Int(.{ .signedness = .signed, .bits = 40 }); // a literal, whole` }</code></pre>
 	<h2>Target Information</h2>
 	<h3>{ "@targetOs" }</h3>
 	<pre><code class="language-ghoti">{ `@targetOs(): [:0]u8` }</code></pre>
@@ -182,7 +201,7 @@ templ InternalsBuiltinsPage() {
 	<p>Integer-only. The operands are converted to their peer type <code>T</code>, which is what <code>result</code> must point at; a shift's count keeps its own type. Writes the wrapped result through <code>result</code> and returns whether the operation overflowed. For the same wrapped value without the overflow flag, use the wrapping operators <code>+% -% *% &lt;&lt;%</code> (see the <a href="/doc/syntax/types">types</a> page). Unlike the plain operators, they never trap under <code>--runtime-safety</code>. To clamp to the type's range on overflow instead, use the saturating operators <code>+| -| *| &lt;&lt;|</code>.</p>
 	<h2>Atomics</h2>
 	<p>
-		The order and (for <code>{ "@atomicRmw" }</code>) op arguments below are <code>{ "MemoryOrder" }</code> / <code>{ "AtomicRmwOp" }</code> members, both compiler-provided enums in the <code>{ "builtin" }</code> module. The argument already has that type, so a bare variant names it: <code>{ ".seq_cst" }</code> and <code>{ ".add" }</code> mean <code>{ "builtin.MemoryOrder.seq_cst" }</code> and <code>{ "builtin.AtomicRmwOp.add" }</code>, the same way <code>{ "@Int(.{ ... })" }</code> takes an implicit <code>{ "IntInfo" }</code>. Either way the argument must be a compile-time constant; a runtime value is a compile error.
+		The order and (for <code>{ "@atomicRmw" }</code>) op arguments below are <code>{ "MemoryOrder" }</code> / <code>{ "AtomicRmwOp" }</code> members, both compiler-provided enums in the <code>{ "builtin" }</code> module. The argument already has that type, so a bare variant names it: <code>{ ".seq_cst" }</code> and <code>{ ".add" }</code> mean <code>{ "builtin.MemoryOrder.seq_cst" }</code> and <code>{ "builtin.AtomicRmwOp.add" }</code>, the same way <code>{ "@Int(.unsigned, 8)" }</code> takes an implicit <code>{ "Signedness" }</code>. Either way the argument must be a compile-time constant; a runtime value is a compile error.
 	</p>
 	<pre>
 		<code class="language-ghoti">

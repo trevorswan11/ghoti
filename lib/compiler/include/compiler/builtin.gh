@@ -1070,38 +1070,43 @@ pub const ExportOptions = struct {
 
 pub const Signedness = enum : u1 { signed, unsigned };
 
+/// `@Int(signedness, bits)`'s shape
 pub const IntInfo = struct {
-    pub bits: u16,
     pub signedness: Signedness,
+    pub bits: u16,
 };
 
+/// `@Float(bits)`'s shape
 pub const FloatInfo = struct {
     pub bits: u16,
 };
 
+/// `@Pointer(child, is_mut, is_volatile, alignment)`'s and `@Reference(...)`'s shape
 pub const PointerInfo = struct {
     pub child: type,
-    pub is_mut: bool,
-    pub is_volatile: bool,
+    pub is_mut: bool = false,
+    pub is_volatile: bool = false,
     /// The pointer's `align(n)`, empty for references or when it keeps the pointee's natural alignment.
     pub alignment: Option(usize) = .empty,
 };
 
+/// `@Slice(child, sentinel, is_mut, is_volatile, alignment)`'s shape
 pub const SliceInfo = struct {
     pub child: type,
-    pub sentinel: bool,
-    pub is_mut: bool,
-    pub is_volatile: bool,
+    pub sentinel: bool = false,
+    pub is_mut: bool = false,
+    pub is_volatile: bool = false,
     /// The slice's `align(n)`, empty when it keeps the element's natural alignment.
     pub alignment: Option(usize) = .empty,
 };
 
+/// `@Array(len, child, sentinel, is_mut, is_volatile)`'s shape
 pub const ArrayInfo = struct {
-    pub child: type,
     pub len: usize,
-    pub sentinel: bool,
-    pub is_mut: bool,
-    pub is_volatile: bool,
+    pub child: type,
+    pub sentinel: bool = false,
+    pub is_mut: bool = false,
+    pub is_volatile: bool = false,
 };
 
 /// How `@reduce(op, v)` folds a vector's lanes into one value
@@ -1117,8 +1122,8 @@ pub const ReduceOp = enum {
 
 /// `@Vector(len, child)`'s shape
 pub const VectorInfo = struct {
-    pub child: type,
     pub len: usize,
+    pub child: type,
 };
 
 pub const StructFieldInfo = struct {
@@ -1134,10 +1139,11 @@ pub const StructFieldInfo = struct {
     pub markers: []type = &.{},
 };
 
+/// `@Struct(fields, is_extern, is_packed, backing_bits)`'s shape
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
-    pub is_extern: bool,
-    pub is_packed: bool,
+    pub is_extern: bool = false,
+    pub is_packed: bool = false,
     /// A packed struct's backing integer width in bits, empty when it isn't packed.
     pub backing_bits: Option(u32) = .empty,
 };
@@ -1149,13 +1155,14 @@ pub const UnionFieldInfo = struct {
     pub markers: []type = &.{},
 };
 
+/// `@Union(fields, tagged, tag_type, is_extern, is_packed)`'s shape
 pub const UnionInfo = struct {
     pub fields: []UnionFieldInfo,
-    pub is_extern: bool,
-    pub is_packed: bool,
     pub tagged: bool,
     /// The enum a `union(MyEnum)` is tagged by. Empty for anonymous tags and untagged unions
     pub tag_type: Option(type) = .empty,
+    pub is_extern: bool = false,
+    pub is_packed: bool = false,
 };
 
 pub const EnumFieldInfo = struct {
@@ -1163,18 +1170,20 @@ pub const EnumFieldInfo = struct {
     pub value: comptime_int,
 };
 
+/// `@Enum(tag_type, fields, exhaustive)`'s shape
 pub const EnumInfo = struct {
     pub tag_type: type,
     pub fields: []EnumFieldInfo,
-    pub exhaustive: bool,
+    pub exhaustive: bool = true,
 };
 
+/// `@Fn(params, return_type, ...)`'s shape
 pub const FnInfo = struct {
     pub params: []type,
     pub return_type: type,
-    pub variadic: bool,
-    pub has_self: bool,
-    pub @"callconv": CallConv,
+    pub variadic: bool = false,
+    pub has_self: bool = false,
+    pub @"callconv": CallConv = .c,
     /// `true` for a `{ctx, code}` callable
     pub erased: bool = true,
     /// The function's `@[inline(...)]`, or default

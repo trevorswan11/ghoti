@@ -468,7 +468,7 @@ TEST_CASE("a generic's body-local annotated decl is re-typed for each instantiat
             const f = fn(value: auto, base: u8): u8 {
                 const info = @typeInfo(@TypeOf(value)).int;
                 const bits = @max(info.bits, 8u16);
-                const MinInt = @Int(.{ .signedness = .unsigned, .bits = bits });
+                const MinInt = @Int(.unsigned, bits);
                 let mut a: MinInt = value;
                 let d = a % @intCast(MinInt, base);
                 return @intCast(d);
@@ -694,10 +694,7 @@ TEST_CASE("A comptime_int generic another module instantiated first still folds 
 
 TEST_CASE("A parameter type may reflect on an earlier type parameter") {
     CHECK(helpers::compile_and_run(R"(
-        const shift = fn(comptime T: type, bits: ^mut @Int(.{
-            .signedness = .unsigned,
-            .bits = @typeInfo(T).float.bits,
-        })): i32 {
+        const shift = fn(comptime T: type, bits: ^mut @Int(.unsigned, @typeInfo(T).float.bits)): i32 {
             *bits = *bits << 1;
             return @typeInfo(T).float.bits;
         };
@@ -713,10 +710,7 @@ TEST_CASE("A parameter type may reflect on an earlier type parameter") {
         };
     )") == 32 + 64 + 16 + 5);
     helpers::expect_compile_error(R"(
-        const shift = fn(comptime T: type, bits: ^mut @Int(.{
-            .signedness = .unsigned,
-            .bits = @typeInfo(T).float.bits,
-        })): void { _ = bits; };
+        const shift = fn(comptime T: type, bits: ^mut @Int(.unsigned, @typeInfo(T).float.bits)): void { _ = bits; };
         pub const main = fn(): i32 {
             let mut s: u32 = 3;
             shift(f64, ^mut s);
@@ -756,7 +750,7 @@ TEST_CASE("A pointer or reference to an earlier type parameter binds through it"
 TEST_CASE("Folding a generic call uses that instance's typing, not the last one checked") {
     CHECK(helpers::compile_and_run(R"(
         const recon = fn(comptime T: type, comptime m: comptime_int): T {
-            const U = @Int(.{ .bits = @bitSizeOf(T), .signedness = .unsigned });
+            const U = @Int(.unsigned, @bitSizeOf(T));
             return @bitCast(T, @intCast(U, m));
         };
         pub const main = fn(): i32 {
@@ -771,7 +765,7 @@ TEST_CASE("Folding a generic call uses that instance's typing, not the last one 
             return match comptime (@bitSizeOf(T)) { 64 => 52, 128 => 112, _ => 0 };
         };
         const recon = fn(comptime T: type, comptime m: comptime_int): T {
-            const U = @Int(.{ .bits = @bitSizeOf(T), .signedness = .unsigned });
+            const U = @Int(.unsigned, @bitSizeOf(T));
             return @bitCast(T, @intCast(U, m));
         };
         const quiet = fn(comptime T: type): T { return recon(T, 1 << (fbits(T) - 1)); };

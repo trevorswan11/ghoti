@@ -168,7 +168,7 @@ TEST_CASE("An untyped merge stays untyped through arithmetic on a known value") 
 TEST_CASE("`@TypeOf` of a generic in its own body is the instance's function type") {
     const auto outcome{built_source(R"(
         const ret_of = fn(comptime F: type): type { return @typeInfo(F).function.return_type; };
-        const widen = fn(comptime T: type, v: T): @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits + 1 }) {
+        const widen = fn(comptime T: type, v: T): @Int(.unsigned, @typeInfo(T).int.bits + 1) {
             const W = ret_of(@TypeOf(widen));
             return @as(W, v);
         };
@@ -293,16 +293,11 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
     const auto outcome{built_source(R"(
         const DEFAULT_Y: i32 = 99;
         const Point = fn(comptime T: type, comptime default_z: T): type {
-            return @Struct(.{
-                .fields = &.{
-                    .{ .name = "x", .@"type" = T },
-                    .{ .name = "y", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^DEFAULT_Y)) },
-                    .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
-                    .{ .name = "w", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^7)) },
-                },
-                .is_extern = false,
-                .is_packed = false,
-                .backing_bits = .empty,
+            return @Struct(&.{
+                .{ .name = "x", .@"type" = T },
+                .{ .name = "y", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^DEFAULT_Y)) },
+                .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
+                .{ .name = "w", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^7)) },
             });
         };
         pub const sum = fn(x: i32): i32 {
@@ -382,7 +377,7 @@ TEST_CASE("`unroll for` walks a literal array of types") {
         pub const use = fn(): u32 {
             let mut bits: u32 = 0;
             unroll for ([_]type{ f32, f64 }) |T| {
-                const Int = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+                const Int = @Int(.unsigned, @typeInfo(T).float.bits);
                 bits += @bitSizeOf(Int);
             }
             return bits;

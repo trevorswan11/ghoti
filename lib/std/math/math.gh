@@ -313,12 +313,10 @@ pub const total_order = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool {
 
 /// A float's bits as a signed integer that orders as `total_cmp` does: a negative float's bits,
 /// besides the sign, count down, so they're flipped
-const total_key = fn(x: auto): @Int(
-    .{ .signedness = .signed, .bits = @typeInfo(@TypeOf(x)).float.bits }
-) {
+const total_key = fn(x: auto): @Int(.signed, @typeInfo(@TypeOf(x)).float.bits) {
     const bits = @typeInfo(@TypeOf(x)).float.bits;
-    const S = @Int(.{ .signedness = .signed, .bits = bits });
-    const U = @Int(.{ .signedness = .unsigned, .bits = bits });
+    const S = @Int(.signed, bits);
+    const U = @Int(.unsigned, bits);
     let key = @bitCast(S, x);
     let flip = @bitCast(S, @bitCast(U, key >> (bits - 1)) >> 1);
     return key ^ flip;
@@ -458,14 +456,14 @@ pub const numeric_eq = fn(payload: auto, val: auto): bool {
 pub const IntFittingRange = fn(comptime from: comptime_int, comptime to: comptime_int): type {
     @assert(from <= to);
     const signedness: builtin.Signedness = if comptime (from < 0) .signed else .unsigned;
-    return @Int(.{
-        .signedness = signedness,
-        .bits = @intFromBool(u16, signedness == .signed) +
+    return @Int(
+        signedness,
+        @intFromBool(u16, signedness == .signed) +
             match comptime (if (from < 0) @max(@abs(from) - 1, to) else to) {
                 0 => 0,
                 _ => |pos_int| 1 + log2(pos_int),
             },
-    });
+    );
 };
 
 test IntFittingRange {
@@ -519,7 +517,7 @@ test IntFittingRange {
 pub const ceil_power_of_two_promote = fn(
     comptime T: type,
     value: T,
-): @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits + 1 }) {
+): @Int(.unsigned, @typeInfo(T).int.bits + 1) {
     const info = @typeInfo(T);
     comptime @assert(info.int.signedness == .unsigned);
     @assert(value != 0);
@@ -555,7 +553,7 @@ pub const ceil_power_of_two = fn(comptime T: type, value: T): std.Option(T) {
         @assert(info.int.signedness == .unsigned);
     }
 
-    const PromotedType = @Int(.{ .signedness = .unsigned, .bits = info.int.bits + 1 });
+    const PromotedType = @Int(.unsigned, info.int.bits + 1);
     const overflow_bit = @as(PromotedType, 1) << info.int.bits;
     let x = ceil_power_of_two_promote(T, value);
     if (overflow_bit & x != 0) return .empty;
