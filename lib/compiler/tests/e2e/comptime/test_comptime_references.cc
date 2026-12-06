@@ -179,6 +179,38 @@ TEST_CASE("compile-time pointers step through array elements") {
                28);
 }
 
+TEST_CASE("assigning a reference field writes through it at compile time") {
+    check_both(R"(
+        const Box = struct { pub r: &mut i32 };
+        const t = fn(): i32 { let mut x: i32 = 1; let b = Box{ .r = &mut x }; b.r = 20; return x; };
+    )",
+               20);
+
+    // A field of a call's result, and a field of a field
+    check_both(R"(
+        const Box = fn(comptime T: type): type { return struct { pub r: T }; };
+        const Vec = struct {
+            items: [2]mut i32,
+            pub const at = fn(&mut self, i: usize): Box(&mut i32) { return .{ .r = &mut self.items[i] }; };
+        };
+        const t = fn(): i32 {
+            let mut v: Vec = .{ .items = .{ 1, 2 } };
+            v.at(0).r = 10;
+            let nested = Box(Box(&mut i32)){ .r = v.at(1) };
+            nested.r.r += 5;
+            return v.items[0] + v.items[1];
+        };
+    )",
+               17);
+
+    CHECK(helpers::raised(R"(
+        const Box = struct { pub r: &i32 };
+        const t = fn(): i32 { let x: i32 = 1; let b = Box{ .r = &x }; b.r = 2; return x; };
+        const v = t();
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+}
+
 TEST_CASE("A reference to a reference is an error at compile time too") {
     CHECK(helpers::raised(R"(
         const S = struct { a: i32 };

@@ -117,7 +117,7 @@ struct instance {
     // The local generic an instance's own name reads as, rather than the instance
     stdx::option<generic_fn&> self_generic{};
     // The generic it is an instance of
-    stdx::option<const generic_fn&> from_generic{};
+    stdx::option<generic_fn&> from_generic{};
     // Packs captured only for their length, by slot, as `undefined` values of their types
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs{};
     // A `test` block's body, which may call `@[testing]` functions

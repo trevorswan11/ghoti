@@ -164,6 +164,54 @@ TEST_CASE("a generic function's `mut?` result takes the call's mutability") {
                2);
 }
 
+TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mutability") {
+    constexpr std::string_view BOXED{R"(
+        const Box = fn(comptime T: type): type { return struct { pub r: T }; };
+        const Vec = struct {
+            items: [3]mut i32,
+            pub const at = fn(&mut? self, i: usize): Box(&mut? i32) { return .{ .r = &mut? self.items[i] }; };
+            pub const nested = fn(&mut? self): Box(Box(&mut? i32)) { return .{ .r = self.at(0) }; };
+            pub const opt = fn(&mut? self): builtin.Option(&mut? i32) { return .of(&mut? self.items[2]); };
+        };
+        const head = fn(s: []mut? i32): Box([]mut? i32) { return .{ .r = s[0..1] }; };
+    )"};
+
+    check_both(fmt::format(R"({}
+        const t = fn(): i32 {{
+            let mut v: Vec = .{{ .items = .{{1, 2, 3}} }};
+            v.at(1).r = 20;
+            v.nested().r.r = 10;
+            v.opt()! = 30;
+            let a = [_]mut i32{{4, 5}};
+            head(a).r[0] = 40;
+            return v.items[0] + v.items[1] + v.items[2] + a[0];
+        }};
+    )",
+                           BOXED),
+               100);
+
+    // A constant receiver or argument still reads through the instance
+    check_both(fmt::format(R"({}
+        const t = fn(): i32 {{
+            let v: Vec = .{{ .items = .{{1, 2, 3}} }};
+            const a = [_]i32{{4, 5}};
+            return v.at(1).r + v.nested().r.r + v.opt()! + head(a).r[0];
+        }};
+    )",
+                           BOXED),
+               10);
+
+    expect_error(fmt::format(R"({}
+        pub const main = fn(): i32 {{
+            let v: Vec = .{{ .items = .{{1, 2, 3}} }};
+            v.at(1).r = 20;
+            return 0;
+        }};
+    )",
+                             BOXED),
+                 sema::error::ASSIGNMENT_TO_CONST);
+}
+
 TEST_CASE("A `mut?` array takes its mutability from the argument, like a `mut?` slice") {
     CHECK(helpers::compile_and_run(R"(
         const first = fn(a: &mut? [2]mut? i32): &mut? i32 { return &mut? a[0]; };

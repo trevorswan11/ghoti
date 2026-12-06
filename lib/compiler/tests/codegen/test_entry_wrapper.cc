@@ -284,6 +284,33 @@ TEST_CASE("std/start.gh rejects a test_runner it can't call") {
         "'test_runner' must have signature 'fn(args: [][:0]u8, tests: []Test): i32'"));
 }
 
+TEST_CASE("An entry point whose body makes a parameter compile-time says why") {
+    const auto main_error{entry_error(R"(
+        pub const main = fn(args: [][:0]u8): i32 {
+            const n = args.len;
+            return @intCast(n);
+        };
+    )")};
+    CHECK(main_error.line == 1);
+    CHECK(main_error.message.starts_with("'main' takes its parameters at runtime; 'args' is "
+                                         "compile-time because the function reads it"));
+    CHECK(main_error.message.ends_with("in a `const` initializer (use `let` to read it at "
+                                       "runtime)"));
+
+    const auto runner_errors{entry_errors(R"(
+        test "a" { @expect(true); }
+        pub const test_runner = fn(args: [][:0]u8, tests: []builtin.Test): i32 {
+            const n = tests.len;
+            _ = args;
+            return @intCast(n);
+        };
+    )",
+                                          true)};
+    REQUIRE(runner_errors.size() == 1);
+    CHECK(runner_errors.front().message.starts_with(
+        "'test_runner' takes its parameters at runtime; 'tests' is compile-time"));
+}
+
 TEST_CASE("An executable enters through std/start.gh, which calls main") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;

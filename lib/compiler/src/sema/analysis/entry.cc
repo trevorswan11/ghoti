@@ -612,7 +612,8 @@ auto analyzer::builtin_entry_main(const source& src) -> result<operand> {
     }
 
     if (auto main{comp_.named_decl(comp_.root_unit(), ctx.user_main_name, src)}) {
-        return std::move(*main);
+        if (!*main) { return std::move(*main); }
+        return entry_runtime_params(**main, ctx.user_main_name);
     }
 
     return comp_.report(
@@ -622,12 +623,35 @@ auto analyzer::builtin_entry_main(const source& src) -> result<operand> {
         fmt::format("'@entryMain()': the program has no '{}' function", ctx.user_main_name));
 }
 
+auto analyzer::entry_runtime_params(operand entry, std::string_view name) -> result<operand> {
+    const auto generic{entry.as_opt<generic_ref>()};
+    if (!generic) { return entry; }
+
+    // The start code takes the arguments at runtime, so none can be compile-time
+    const auto&   g{*generic->fn};
+    const auto&   m{*g.owner->uir};
+    record_reader rec{m, m.data_of(g.func).pl.extra};
+    for (const auto param : params_of(m, rec.body_field())) {
+        if (const auto reason{inferred_comptime_reason(*g.owner, g.func, param)}) {
+            return comp_.report(
+                *g.owner,
+                m.src_of(param),
+                sema::error::TYPE_MISMATCH,
+                fmt::format("'{}' takes its parameters at runtime{}", name, *reason));
+        }
+    }
+    return entry;
+}
+
 auto analyzer::builtin_entry_test_runner(const source& src) -> result<operand> {
     TRY(require_start("@entryTestRunner", src));
 
     // The program's own runner, then `std.testing`'s, then `builtin`'s
     constexpr std::string_view RUNNER{"test_runner"};
-    if (auto own{comp_.named_decl(comp_.root_unit(), RUNNER, src)}) { return std::move(*own); }
+    if (auto own{comp_.named_decl(comp_.root_unit(), RUNNER, src)}) {
+        if (!*own) { return std::move(*own); }
+        return entry_runtime_params(**own, RUNNER);
+    }
     if (const auto std_mod{comp_.ctx().modules.find_loaded_library_module("std")}) {
         // Found before analyzing, since an analysis can add units
         const auto all{comp_.units()};

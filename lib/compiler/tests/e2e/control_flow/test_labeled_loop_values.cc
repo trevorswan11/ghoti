@@ -1,4 +1,7 @@
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 
@@ -186,6 +189,51 @@ TEST_CASE("labeled loops with an `else` value are match arms and arguments") {
             return n + hits + 1;
         };
     )") == 42);
+}
+
+TEST_CASE("a labeled block breaking untyped literals takes the type of its sibling match arms") {
+    constexpr std::string_view defs{R"(
+        const E = enum { a, b, c };
+        const P = struct { x: i32, y: i32 };
+        const pick = fn(n: i32): E { return if (n > 0) .c else .a; };
+        const make = fn(n: i32): P { return .{ .x = n, .y = n }; };
+        const lit = fn(x: i32): E {
+            return match (x) {
+                1 => blk: {
+                    let mut unused: i32 = 0;
+                    unused += 1;
+                    break :blk .b;
+                },
+                _ => |n| pick(n),
+            };
+        };
+        const nested = fn(x: i32): E {
+            return match (x) {
+                1 => outer: { break :outer inner: { break :inner .b; }; },
+                _ => pick(x),
+            };
+        };
+        const anon = fn(x: i32): P {
+            return match (x) {
+                1 => blk: { break :blk .{ .x = 3, .y = 4 }; },
+                _ => make(x),
+            };
+        };
+        const via_if = fn(x: i32): E { return if (x == 1) blk: { break :blk .b; } else pick(x); };
+        const t = fn(): i32 {
+            let mut n: i32 = 0;
+            if (lit(1) == .b) { n += 1; }
+            if (nested(1) == .b) { n += 2; }
+            const p = anon(1);
+            n += p.x * p.y;
+            if (via_if(1) == .b) { n += 20; }
+            return n;
+        };
+    )"};
+    CHECK(helpers::compile_and_run(
+              fmt::format("{}\npub const main = fn(): i32 {{ return t(); }};", defs)) == 35);
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}\npub const main = fn(): i32 {{ return comptime t(); }};", defs)) == 35);
 }
 
 } // namespace ghoti::tests

@@ -12,7 +12,8 @@ const Alignment = mem.Alignment;
 ///
 /// Apple's allocator and the UCRT both hand out 16-byte aligned blocks on
 /// 64-bit targets, and 8-byte aligned blocks on 32-bit x86 Windows.
-const malloc_alignment: Alignment = if (@cfgValue(os == .windows and arch == .x86)) .@"8" else .@"16";
+const malloc_alignment: Alignment =
+    if (@cfgValue(os == .windows and arch == .x86)) .@"8" else .@"16";
 const max_len = std.math.max_int(isize);
 
 const to_option = fn(p: ^mut u8): std.Option(^mut u8) {

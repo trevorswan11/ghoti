@@ -1195,6 +1195,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The LSP shows a closure's captures, inferred or listed, as a capture clause on hover, treats a clause's entries as uses of what they name, completes enclosing locals inside the clause, and offers quick fixes that edit the clause for a stale copy or an escaping borrow
 - A slice literal is written `&.{ a, b, c }` instead of `^.{ a, b, c }`, since a reference to an array is what coerces to a slice; `^.{ ... }` is an error that says so, as is `&mut .{ ... }`, whose elements are constant
     - Without a slice type to take, as in `const s = &.{ 1, 2 };`, or with a type that isn't a constant slice, it says what it needs instead of comparing `undefined` types
+    - The empty `&.{}` can also be a `[]mut T`, since it has no elements to write; a `[:0]mut T` is still an error, since its terminator is constant
+    - A known empty slice's `.ptr` is a non-null address aligned for its element type
+- A `main` or `test_runner` whose body makes a parameter compile-time, as `const n = args.len;` does, says which read did it and to use `let`, instead of only that its signature is wrong
 - `@field(x, name) = v` stores through any field name known at compile time, not only a literal
 - A pack spreads into a method's or a type function's arguments: `s.add(xs...)`, `S.sum(xs...)`
 - An `and` / `or` whose right side returns or traps, as in `a or unreachable`, keeps the short-circuit result
@@ -1204,7 +1207,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A `dyn` made at compile time calls its impl's methods directly, and a module-level `const d: &dyn I = &s` works at runtime
 - An impl target can fix some of its constructor's arguments, as in `impl(T: type) I for Pair(T, i32)`, which covers only the instances whose fixed arguments match; two impls covering one instance are `DUPLICATE_IMPL`
 - `[n]mut? T` arrays work wherever `[]mut? T` slices do, as in `fn(a: &mut? [2]mut? i32): &mut? i32`
+- A `mut?` view in a type constructor's arguments takes the call's mutability too, so `fn(&mut? self): Option(&mut? T)` gives an `Option(&mut T)` on a mutable receiver and `list.last()? = x` writes through it
 - At compile time, a `[]mut` coercion of a `let mut` array views it, so writes through the slice reach the array
+- At compile time, assigning a reference field writes through it, as in `b.r = 20` for `b: Box` holding `r: &mut i32`, or `list.at(0).r = 1` on a call's result, instead of asking for a runtime value
+- A labeled block that breaks out untyped literals takes the type of its sibling `match` or `if` arms, so `0 => blk: { ...; break :blk .done; }` beside an arm returning `Result(void)` no longer reports `NO_PEER_TYPE`
 - At compile time, `@bitCast` converts packed structs and unions both ways and arrays of any size on any target, and reading another field of a packed union reinterprets its bits, as in Zig
 - `@fromBackingInt` makes a packed struct or union, and a compile-time `@memset` fills floats, bools, enums, packed values and every part of a struct or array element
 - A compile-time `for (a) |&x|` captures a known array's elements, and a compile-time `for` reads a slice of compile-time memory
@@ -1513,6 +1519,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `trim`, `trim_start` and `trim_end` strip matches from the ends: `trim(u8, .any, line, " \t\r\n")`, `trim_start(u8, .scalar, digits, '0')`. A `.sequence` is stripped as many whole times as it repeats
     - Integer and float slices are scanned a vector register at a time. A sub-slice is found by comparing its first and last items across a block before the rest, and a set of more than two bytes is looked up in a 256-bit table with `tbl` / `pshufb`, so its size doesn't matter
 - `std.mem.ends_with` pairs with `starts_with`
+- `std.ArrayList(T)` is a growable list over an allocator passed to each call, with a Rust `Vec`-style API: `push`, `insert`, `extend_from_slice`, `pop`, `remove`, `swap_remove`, `truncate`, `resize`, `reserve`, `reserve_exact`, `shrink_to_fit`, `into_owned_slice` and others (#291)
+    - Capacity grows by half again plus about a cache line of elements, and a failed allocation leaves the list as it was
 - `std.mem.eql` compares integer and `bool` slices by their bytes, as Zig's `eqlBytes` does: up to 16 bytes in a few overlapping loads, and longer slices a vector register at a time, the last block overlapping the one before. Floats still compare with `==`, so NaN and -0.0 keep their meaning, and compile-time calls compare item by item
 - `Comparable.max`, `min` and `clamp`, `Option.unwrap_or` and `Result.unwrap_or` take their arguments as `&T`, so a large one isn't copied; calls are written as before
 - Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
