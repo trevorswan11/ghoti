@@ -44,6 +44,7 @@ namespace {
 
 // How many instances of itself a generic may make for each level of the recursion limit
 constexpr usize SELF_MADE_PER_DEPTH{16};
+constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` pattern's key
 
 // The name a generic's instances are written with, `Type.name` for a member of a type
 [[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
@@ -106,16 +107,22 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
 }
 
 // The type an `auto` pattern takes from an argument's type, none when they don't fit
-[[nodiscard]] auto match_auto(sema::context& ctx, sema::type& declared, sema::type& given)
+[[nodiscard]] auto match_auto(compilation& comp, sema::type& declared, sema::type& given)
     -> stdx::option<sema::type&> {
+    // `Ctor(auto, ...)` takes an instance of the ctor, whole
+    if (const auto pattern{declared.get_data().as_opt<sema::types::ctor_pattern>()}) {
+        if (!comp.fits_ctor_pattern(*pattern, given)) { return stdx::none; }
+        return given;
+    }
     if (declared.get_kind() == sema::type_kind::AUTO) { return given; }
+    auto& ctx{comp.ctx()};
     if (!holds_auto(declared)) { return declared; }
 
     // `[n]auto` takes the argument's element type, its length still checked by the coercion
     const auto given_array{given.get_data().as_opt<sema::types::array>()};
     if (const auto arr{declared.get_data().as_opt<sema::types::array>()}) {
         if (!given_array) { return declared; }
-        const auto elem{match_auto(ctx, arr->underlying, given_array->underlying)};
+        const auto elem{match_auto(comp, arr->underlying, given_array->underlying)};
         if (!elem) { return stdx::none; }
         return ctx.get_array(
             declared.get_key().get_mut(), given_array->null_terminated, arr->len, *elem);
@@ -133,7 +140,7 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
         const auto given_slice{given.get_data().as_opt<sema::types::slice>()};
         auto* held{given_slice ? &given_slice->underlying : array ? &array->underlying : nullptr};
         if (!held) { return stdx::none; }
-        const auto elem{match_auto(ctx, leaf, *held)};
+        const auto elem{match_auto(comp, leaf, *held)};
         if (!elem) { return stdx::none; }
 
         // The pattern takes the argument's sentinel too
@@ -145,7 +152,7 @@ constexpr usize SELF_MADE_PER_DEPTH{16};
 
     const auto given_leaf{element_of(given)};
     if (!given_leaf || given.get_kind() != declared.get_kind()) { return stdx::none; }
-    const auto inner{match_auto(ctx, leaf, *given_leaf)};
+    const auto inner{match_auto(comp, leaf, *given_leaf)};
     if (!inner) { return stdx::none; }
     if (const auto ptr{declared.get_data().as_opt<sema::types::pointer>()}) {
         return ctx.get_pointer(mut, *inner, ptr->alignment);
@@ -179,22 +186,40 @@ auto written_type(const module_t& m, gsl::span<const inst_id> body) -> stdx::opt
     return as_well_known(m.data_of(body.front()).un.operand);
 }
 
-auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool {
-    if (body.empty() || m.tag_of(body.back()) != tag::yield) { return false; }
-    auto at{m.data_of(body.back()).un.operand};
+namespace {
+
+// Whether `at` spells `auto`, behind views or as an argument of a type constructor's call
+[[nodiscard]] auto spells_auto(const module_t& m, ref at) -> bool {
     while (const auto inst{as_inst(at)}) {
-        const auto t{m.tag_of(*inst)};
+        const auto    t{m.tag_of(*inst)};
+        record_reader rec{m, m.data_of(*inst).pl.extra};
+        if (t == tag::call || t == tag::field_call) {
+            rec.skip_ref();
+            if (t == tag::call) {
+                rec.skip_ref();
+            } else {
+                rec.skip_str().skip_u32().skip_ref();
+            }
+            const auto args{rec.refs_field()};
+            return std::ranges::any_of(args, [&](ref arg) { return spells_auto(m, arg); });
+        }
         if (t != tag::ptr_type && t != tag::ref_type && t != tag::slice_type &&
             t != tag::array_type && t != tag::ptr_type_aligned && t != tag::slice_type_aligned) {
             return false;
         }
 
-        record_reader rec{m, m.data_of(*inst).pl.extra};
         if (t == tag::array_type) { rec.skip_ref(); }
         at = *rec.ref_field();
     }
 
     return as_well_known(at) == well_known::auto_type;
+}
+
+} // namespace
+
+auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    if (body.empty() || m.tag_of(body.back()) != tag::yield) { return false; }
+    return spells_auto(m, m.data_of(body.back()).un.operand);
 }
 
 auto instance_key_hash::operator()(const instance_key& key) const noexcept -> u64 {
@@ -901,7 +926,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         return binding;
     }
 
-    binding.return_type.emplace(*TRY(sig.signature_type(ret, m.src_of(g.func))));
+    // A `Ctor(auto)` return is inferred, and the result is checked against it
+    auto& returned{*TRY(sig.signature_type(ret, m.src_of(g.func)))};
+    binding.infers_return = returned.get_data().is<sema::types::ctor_pattern>();
+    binding.return_type.emplace(returned);
     return binding;
 }
 
@@ -1033,12 +1061,36 @@ auto analyzer::written_arg(usize i) const -> usize {
 
 namespace {} // namespace
 
+auto analyzer::ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
+    -> result<stdx::option<sema::type&>> {
+    std::vector<ip::index> values;
+    bool                   patterned{false};
+    for (const auto& arg : args) {
+        const auto known{comptime_value(arg.value)};
+        if (!known) { return stdx::option<sema::type&>{}; }
+        values.emplace_back(*known);
+        patterned = patterned || (comp_.constants().is_type(*known) &&
+                                  holds_auto(comp_.constants().type_at(*known)));
+    }
+    if (!patterned) { return stdx::option<sema::type&>{}; }
+
+    const auto& signature{TRY(comp_.generic_value_type(g))->get_data()};
+    const auto  fn{signature.as_opt<sema::types::function>()};
+    if (!fn || fn->return_type.get_kind() != sema::type_kind::TYPE) {
+        return stdx::option<sema::type&>{};
+    }
+    return stdx::option<sema::type&>{comp_.make_ctor_pattern(g, values)};
+}
+
 auto analyzer::call_generic(generic_fn&              g,
                             std::vector<call_arg>    args,
                             const source&            src,
                             const source&            callee_src,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
+    // A type constructor called with an `auto` among its arguments is the pattern of its instances
+    if (const auto pattern{TRY(ctor_pattern(g, args))}) { return operand{pattern->get_ip_index()}; }
+
     // A call over a stand-in checks the callee's bounds but never makes its body
     const bool over_stand_ins{comp_.checking_bounds() &&
                               std::ranges::any_of(args, [&](const call_arg& arg) {
@@ -1184,7 +1236,8 @@ auto analyzer::call_following_poly(instance&            target,
 
 auto analyzer::matched_type(sema::type& declared, const operand& arg, const source& src)
     -> result<gsl::not_null<sema::type*>> {
-    if (declared.get_kind() == sema::type_kind::AUTO) { return &inferred_type(arg); }
+    const bool pattern{declared.get_data().is<sema::types::ctor_pattern>()};
+    if (declared.get_kind() == sema::type_kind::AUTO && !pattern) { return &inferred_type(arg); }
     if (!holds_auto(declared)) { return &declared; }
 
     // A read-only `&auto` given a value takes a reference to the value's type
@@ -1194,19 +1247,35 @@ auto analyzer::matched_type(sema::type& declared, const operand& arg, const sour
         given.get_kind() != sema::type_kind::REFERENCE &&
         given.get_kind() != sema::type_kind::POINTER &&
         !sema::is_comptime_numeric(given.get_kind())) {
-        if (const auto inner{match_auto(comp_.ctx(), reference->underlying, given)}) {
+        if (const auto inner{match_auto(comp_, reference->underlying, given)}) {
             return &comp_.ctx().get_reference(sema::types::mut::CONSTANT, *inner);
         }
     }
 
-    const auto matched{match_auto(comp_.ctx(), declared, given)};
+    const auto matched{match_auto(comp_, declared, given)};
     if (!matched) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            fmt::format("Argument of type '{}' does not match parameter type '{}'",
-                                        comp_.ctx().type_display_name(type_of(arg)),
-                                        comp_.ctx().type_display_name(declared)));
+        // A pattern at the same depth of views says why the instance there doesn't fit
+        std::string               why;
+        stdx::option<sema::type&> want{declared};
+        stdx::option<sema::type&> have{given};
+        while (want && have) {
+            if (const auto spelled{want->get_data().as_opt<sema::types::ctor_pattern>()}) {
+                if (const auto reason{comp_.ctor_pattern_mismatch(*spelled, *have)}) {
+                    why = fmt::format(" ({})", *reason);
+                }
+                break;
+            }
+            want = element_of(*want);
+            have = element_of(*have);
+        }
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("Argument of type '{}' does not match parameter type '{}'{}",
+                        comp_.ctx().type_display_name(type_of(arg)),
+                        comp_.ctx().type_display_name(declared),
+                        why));
     }
 
     return &*matched;
@@ -1421,6 +1490,91 @@ auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention {
     record_reader rec{m, m.data_of(func).pl.extra};
     rec.skip_body().skip_body().skip_body();
     return static_cast<ast::calling_convention>(rec.u32_field());
+}
+
+auto compilation::make_ctor_pattern(const generic_fn& g, gsl::span<const ip::index> args)
+    -> sema::type& {
+    sema::types::key_t key{sema::type_kind::AUTO,
+                           sema::types::mut::CONSTANT,
+                           CTOR_PATTERN_MARKER,
+                           g.owner->index,
+                           std::to_underlying(g.decl)};
+    for (const auto arg : args) { key.imprint(std::to_underlying(arg)); }
+    auto& type{*ctx_.pool[key]};
+    if (type.get_data().is<sema::types::ctor_pattern>()) { return type; }
+
+    std::vector<std::string> shown;
+    for (const auto arg : args) {
+        if (constants().is_type(arg)) {
+            shown.emplace_back(ctx_.type_display_name(constants().type_at(arg)));
+        } else if (const auto n{int_of(constants(), arg)}) {
+            shown.emplace_back(n->to_string());
+        } else {
+            shown.emplace_back(mangle_value(arg));
+        }
+    }
+    auto held{make_uninit_span<ip::index>(ctx_.arena, args.size())};
+    std::ranges::copy(args, held.begin());
+    type.resolve<sema::types::ctor_pattern>(
+        lasting_name(fmt::format("{}({})", g.name, fmt::join(shown, ", "))),
+        g.owner->index,
+        std::to_underlying(g.decl),
+        held);
+    return type;
+}
+
+auto compilation::ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern, sema::type& given)
+    -> stdx::option<std::string> {
+    const auto ctor_name{pattern.display.substr(0, pattern.display.find('('))};
+    const auto n{nominal_of(given)};
+    const auto creator{n ? n->creator : stdx::none};
+    if (!creator || creator->owner->index != pattern.owner ||
+        std::to_underlying(creator->decl) != pattern.decl ||
+        creator->bindings.size() < pattern.args.size()) {
+        return fmt::format("it isn't an instance of '{}'", ctor_name);
+    }
+
+    const auto shown{[&](ip::index at) {
+        if (constants().is_type(at)) { return ctx_.type_display_name(constants().type_at(at)); }
+        const auto n{int_of(constants(), at)};
+        return n ? n->to_string() : mangle_value(at);
+    }};
+    for (usize j{0}; j < pattern.args.size(); ++j) {
+        const auto want{pattern.args[j]};
+        const auto have{creator->bindings[j].value};
+        if (!have || want == *have) { continue; }
+
+        // A bare `auto` takes any argument, a value as well as a type
+        if (constants().is_type(want) &&
+            constants().type_at(want).get_kind() == sema::type_kind::AUTO &&
+            !constants().type_at(want).get_data().is<sema::types::ctor_pattern>()) {
+            continue;
+        }
+
+        // A type argument holding `auto` takes any type it fits, another must be the same type
+        bool fits{false};
+        if (constants().is_type(want) && constants().is_type(*have)) {
+            auto& wanted{constants().type_at(want)};
+            auto& held{constants().type_at(*have)};
+            fits = holds_auto(wanted) ? match_auto(*this, wanted, held).has_value()
+                                      : sema::is_same_unqualified(wanted, held);
+        } else if (!constants().is_type(want) && !constants().is_type(*have)) {
+            // A value argument is written untyped, so it's compared by its value
+            const auto a{int_of(constants(), want)};
+            const auto b{int_of(constants(), *have)};
+            fits = a && b && *a == *b;
+        }
+        if (!fits) {
+            return fmt::format(
+                "its argument {} is '{}', not '{}'", j + 1, shown(*have), shown(want));
+        }
+    }
+    return stdx::none;
+}
+
+auto compilation::fits_ctor_pattern(const sema::types::ctor_pattern& pattern, sema::type& given)
+    -> bool {
+    return !ctor_pattern_mismatch(pattern, given);
 }
 
 auto analyzer::prepare(inst_id inst) -> result<void> {

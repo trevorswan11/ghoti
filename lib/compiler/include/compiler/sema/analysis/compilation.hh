@@ -165,6 +165,15 @@ class compilation {
     [[nodiscard]] auto generic_value(generic_fn& g) -> result<ip::index>;
     // The generic a compile-time value from `generic_value` names
     [[nodiscard]] auto known_generic(ip::index value) -> stdx::option<generic_fn&>;
+    // `g(args...)` as a pattern, for a type constructor called with an `auto` among `args`
+    [[nodiscard]] auto make_ctor_pattern(const generic_fn& g, gsl::span<const ip::index> args)
+        -> sema::type&;
+    // Why `given` isn't an instance of the ctor `pattern` names with arguments that fit it
+    [[nodiscard]] auto ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern,
+                                             sema::type& given) -> stdx::option<std::string>;
+    // Whether `given` is an instance of the ctor `pattern` names with arguments that fit it
+    [[nodiscard]] auto fits_ctor_pattern(const sema::types::ctor_pattern& pattern,
+                                         sema::type&                      given) -> bool;
     // A fresh function type of `signature` that `g`'s values have
     [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
     // `signature` taking an environment of `env_type` by `&mut` first

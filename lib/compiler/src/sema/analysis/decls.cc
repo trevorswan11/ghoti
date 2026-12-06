@@ -647,9 +647,12 @@ auto compilation::declare_function(const unit&           u,
         param_types.emplace_back(&type);
     }
 
+    // A `Ctor(auto)` return is inferred like `auto`, then checked against the pattern
     auto& return_type{*TRY(sig.signature_type(ret, src))};
-    TRY(sig.check_storable(return_type, src));
-    TRY(sig.check_passable(return_type, src));
+    if (!return_type.get_data().is<sema::types::ctor_pattern>()) {
+        TRY(sig.check_storable(return_type, src));
+        TRY(sig.check_passable(return_type, src));
+    }
 
     // With no parameter to bind, a `where` clause is checked once, where the function is
     if (const auto wheres{func_where(m, func)}; !wheres.empty()) {

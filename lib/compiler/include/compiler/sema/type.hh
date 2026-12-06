@@ -515,6 +515,15 @@ struct stand_in {
     u32              id;
 };
 
+// `Ctor(auto, ...)`, an `auto` that only takes an instance of one type constructor whose
+// arguments fit: an `auto` argument takes anything, any other must match the instance's own
+struct ctor_pattern {
+    std::string_view     display; // as written, as in `Option(auto)`
+    u32                  owner;   // the ctor's unit and declaration
+    u32                  decl;
+    gsl::span<ip::index> args;
+};
+
 struct deferred_call {
     const ast::call_expr& call;
     mod::module_t&        enclosing; // owns `call`'s nodes
@@ -654,6 +663,7 @@ class type {
                                  types::builtin_function,
                                  types::meta_type,
                                  types::stand_in,
+                                 types::ctor_pattern,
                                  types::deferred_call,
                                  types::deferred_array>;
 
