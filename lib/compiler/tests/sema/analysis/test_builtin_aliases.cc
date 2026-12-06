@@ -24,8 +24,7 @@ namespace ghoti::tests {
 
 namespace {
 
-// What follows both names in the check that they are one declaration: arguments for a type
-// constructor or generic function, a field path for a value
+// What follows both names in the check that they are one declaration
 struct probe {
     std::string_view name;
     std::string_view suffix;
