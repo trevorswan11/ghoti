@@ -7,6 +7,7 @@ import std;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
+const AllocError = mem.AllocError;
 const math = std.math;
 
 /// A contiguous, growable list of items in memory.
@@ -14,14 +15,14 @@ const math = std.math;
 pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
     return struct {
         /// The backing stoarge of the array list. Intended to be accessed directly.
-        pub items: []mut T = undefined,
+        pub items: []mut T = &.{},
         /// The total number of elements `items` has been allocated to hold
         pub capacity: usize = 0,
 
         const Self = @This();
 
         const Result = fn(comptime Ok: type): type {
-            return std.Result(Ok, mem.AllocError);
+            return std.Result(Ok, AllocError);
         };
 
         pub const empty: Self = .{};
@@ -29,7 +30,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Release all allocated memory.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             allocator.free(self.allocated());
-            self = undefined;
+            self = .{};
         };
 
         /// Safely retrieves the total allocation slice owned by the array list.
@@ -93,8 +94,9 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         };
 
         /// Append an item to the end of the list, asserting there is space for the item
-        pub const push_assume_capacity = fn(&mut self, item: T): Result(void) {
-            unreachable;
+        pub const push_assume_capacity = fn(&mut self, item: T): void {
+            @assert(self.items.len < self.capacity);
+            self.items[self.items.len++] = item;
         };
 
         /// Insert `item` at index `index`.
@@ -161,14 +163,15 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Shortens the length of the list to the provided `len`
         /// - If `len` is 0, this is equivalent to calling `clear`
         /// - Invalidates element pointers at and past the provided index `len`
-        /// - Asserts that the index is in bounds of the list
-        pub const truncate = fn(&mut self, len: usize): void {
-            unreachable;
+        /// - This is a no-op if new_len is greater than the current len
+        pub const truncate = fn(&mut self, new_len: usize): void {
+            if (new_len > self.items.len) return;
+            self.itens.len = new_len;
         };
 
         /// Invalidates all element pointers while retaining capacity
         pub const clear = fn(&mut self): void {
-            unreachable;
+            self.items.len = 0;
         };
 
         /// Releases the allocated slice and invalidates all element pointers.
@@ -194,8 +197,12 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
 
         /// Shortens the length of the list to the provided `len`
         /// - If `len` is 0, this is equivalent to calling `clear_and_free`
+        /// - This is a no-op if the current `len` exceeds the current `capacity`
         pub const shrink_to_fit = fn(&mut self, allocator: Allocator): Result(void) {
-            unreachable;
+            if (self.items.len < self.capacity) {
+                return self.resize(allocator, self.items.len);
+            }
+            return .done;
         };
 
         /// Resizes the list in place so that `items.len` is equal to `new_len`
@@ -206,6 +213,11 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
             void
         ) {
             unreachable;
+        };
+
+        /// Computes the overflow-checked addition of a and b, returned OOM if overflowed
+        const checked_add = fn(a: usize, b: usize): Result(usize) {
+            return math.add(a, b).ok_or(AllocError.out_of_memory);
         };
     };
 };
