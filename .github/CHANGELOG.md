@@ -1491,6 +1491,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It folds at compile time, and compiler_rt's `trunc` routines back it where the target has no instruction
 - `@splat` fills an array as well as a vector, and takes its type as a first argument too: `@splat([4]u8, 0)` (#458)
     - A known value folds to a constant array, and a runtime one is stored into each element
+    - Its operand takes the element type of the result, so a nested `@splat` or an inferred cast needs no type of its own: `let grid: [256][256]u8 = @splat(@splat(0))`, `let bytes: [3]u8 = @splat(@intCast(n))`
 - **Breaking:** a compile-time float past its type's range rounds to an infinity or to zero, as in Zig, instead of being an error (#432)
     - This covers literals (`let x: f32 = 1e39`, `1e39f32`, `1e5000`, `1e-50`), named constants, folded math builtins, `@as`, `@floatCast`, and `@floatFromInt`
     - An integer literal that doesn't fit a float type, like `let h: f16 = 70000`, is still an error

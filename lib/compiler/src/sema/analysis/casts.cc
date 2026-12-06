@@ -226,7 +226,18 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
     -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  name{syntax::builtin_name(which)};
-    const auto  value{TRY(cast_operand(operand_ref, src))};
+    auto        value{TRY(cast_operand(operand_ref, src))};
+
+    // `@splat`'s operand takes the element type of its result, so an inferred cast there has one
+    if (which == builtin_t::SPLAT && value.is<cast_ref>()) {
+        const auto arr{target.get_data().as_opt<sema::types::array>()};
+        if (arr || sema::is_vector(target)) {
+            auto& elem{arr ? arr->underlying : sema::lane_type_of(target)};
+            value = TRY(coerce_to(
+                value, elem, cast_operand_src(inst, operand_ref), {.what = use_site::kind::STORE}));
+        }
+    }
+
     if (value.is<cast_ref>()) {
         return comp_.report(u_,
                             src,
