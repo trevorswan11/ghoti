@@ -717,6 +717,16 @@ pub const main = fn(): i32 { return (P{ .id = 1 }).greet(); };
         )");
     }
 
+    SECTION("A primitive with the impl satisfies a bound on the interface") {
+        helpers::expect_accepted(R"(
+            const Hashy = interface : builtin.Equatable { pub const h = fn(&self): u64; };
+            impl Hashy for u32 { pub const h = fn(&self): u64 { return *self; }; }
+            const twice = fn(x: auto): u64 where @TypeOf(x): Hashy { return x.h() * 2; };
+            comptime { @assert(@implements(u32, Hashy)); }
+            pub const main = fn(): i32 { return @intCast(twice(5u32)); };
+        )");
+    }
+
     SECTION("A float still lacks `Equatable`") {
         CHECK(checker_raised(R"(
             const Hashy = interface : builtin.Equatable { pub const h = fn(&self): u64; };
