@@ -50,7 +50,7 @@ TEST_CASE("visibility lowers onto functions and globals") {
     )",
                          "x86_64-unknown-linux-gnu")};
     CHECK(ir.contains("define hidden i32 @hidden_fn("));
-    CHECK(ir.contains("define protected i32 @"));
+    CHECK(ir.contains("define protected fastcc i32 @"));
     CHECK(ir.contains("define i32 @default_fn("));
     CHECK(ir.contains("@hidden_var = hidden global i32 1"));
     CHECK(ir.contains("protected global i32 2"));
