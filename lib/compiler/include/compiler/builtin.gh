@@ -985,6 +985,144 @@ impl ExitCode for usize {
     };
 }
 
+/// What an `AnyError` knows about the error enum its value came from. Each enum has one table,
+/// so two errors come from the same enum exactly when they point at the same table.
+pub const ErrorInfo = struct {
+    /// The enum's name, as `@typeName` gives it
+    pub type_name: []u8,
+    /// The tables of the enums a `||` merge was built from, empty for any other enum
+    pub sources: []^ErrorInfo,
+    tag_name: fn(value: u64): Option([]u8),
+
+    /// The name of the variant whose tag is `value`, empty for an unnamed value
+    pub const name_of = fn(&self, value: u64): Option([]u8) {
+        return self.tag_name(value);
+    };
+
+    /// Whether `part` is the enum `whole` names or one that merge was built from, at any depth
+    pub const contains = fn(whole: ^ErrorInfo, part: ^ErrorInfo): bool {
+        if (whole == part) return true;
+        for (whole.sources) |source| {
+            if (ErrorInfo.contains(source, part)) return true;
+        }
+        return false;
+    };
+};
+
+/// `value` of the error enum `E` as the 64 bits an `AnyError` holds, sign-extended when the
+/// tag is signed
+const error_bits = fn(comptime E: type, value: comptime_int): u64 {
+    if comptime (value < 0) return @bitCast(u64, @as(i64, value));
+    return @as(u64, value);
+};
+
+/// The `ErrorInfo` table of the error enum `E`
+const ErrorTable = fn(comptime E: type): type {
+    return struct {
+        const info = @typeInfo(E).enum;
+
+        const tag_name = fn(value: u64): Option([]u8) {
+            unroll for (info.fields) |field| {
+                if (value == error_bits(E, field.value)) return .of(field.name);
+            }
+            return .empty;
+        };
+
+        const merged = info.merged_from.len != 0;
+        let sources: [info.merged_from.len]^ErrorInfo = sources_of();
+        const sources_of = fn(): [info.merged_from.len]^ErrorInfo {
+            let mut out: [info.merged_from.len]mut ^ErrorInfo = undefined;
+            unroll for (info.merged_from, 0..) |source, i| {
+                out[i] = ^ErrorTable(source).table;
+            }
+            return out;
+        };
+
+        pub let table: ErrorInfo = .{
+            .type_name = @typeName(E),
+            .sources = if comptime (merged) sources[0..] else &.{},
+            .tag_name = tag_name,
+        };
+    };
+};
+
+/// Any error enum's value, with the enum it came from. Every error enum converts to it
+/// implicitly, so `?` passes any error up through a function returning `Result(T, AnyError)`.
+/// It holds no memory: its enum is named by a static table and its value by the tag's bits.
+pub const AnyError = struct {
+    info: ^ErrorInfo,
+    value: u64,
+
+    /// `e` as an `AnyError`, which the compiler does for every implicit conversion
+    pub const from = fn(comptime E: type, e: E): AnyError {
+        const tag = @typeInfo(E).enum.tag_type;
+        if comptime (@bitSizeOf(tag) > 64) {
+            @compileError(
+                "'" ++ @typeName(E) ++ "' has a tag wider than 64 bits, which an " ++
+                    "'AnyError' can't hold",
+            );
+        }
+
+        const signed = @typeInfo(tag).int.signedness == .signed;
+        let bits: u64 = if comptime (signed) @bitCast(u64, @as(i64, @backingInt(e)))
+            else @as(u64, @backingInt(e));
+        return .{ .info = ^ErrorTable(E).table, .value = bits };
+    };
+
+    /// The name of the enum the error came from
+    pub const type_name = fn(self): []u8 {
+        return self.info.type_name;
+    };
+
+    /// The name of the error's variant, `_` for an unnamed value of a non-exhaustive enum
+    pub const name = fn(self): []u8 {
+        return match (self.info.name_of(self.value)) {
+            .some => |tag| tag,
+            .none => "_",
+        };
+    };
+
+    /// The error as a value of `E`, when it came from `E`, from an enum `E` was merged from, or
+    /// from a merge `E` is part of, and `E` has its variant
+    pub const downcast = fn(self, comptime E: type): Option(E) {
+        let target = ^ErrorTable(E).table;
+        if (!ErrorInfo.contains(self.info, target) and !ErrorInfo.contains(target, self.info)) {
+            return .empty;
+        }
+
+        let tag = self.info.name_of(self.value);
+        if (tag.is_none()) {
+            if (self.info != target) return .empty;
+            return .of(@fromBackingInt(E, @truncate(@typeInfo(E).enum.tag_type, self.value)));
+        }
+        unroll for (@typeInfo(E).enum.fields) |field| {
+            if (tag.unwrap() == field.name) return .of(@fromBackingInt(E, field.value));
+        }
+        return .empty;
+    };
+
+    /// Whether the error is one `downcast(E)` gives back
+    pub const is = fn(self, comptime E: type): bool {
+        return self.downcast(E).is_some();
+    };
+};
+
+// Two errors are equal when they come from the same enum and have the same value
+impl PartialEquatable for AnyError {}
+
+impl Equatable for AnyError {}
+
+impl ExitCode for AnyError {
+    pub const to_exit_code = fn(&self): i32 {
+        return @truncate(i32, self.value);
+    };
+}
+
+/// The conversion of an error enum's value to `AnyError` that the compiler inserts
+const __ghoti_any_error = fn(comptime E: type, e: E): AnyError {
+    return AnyError.from(E, e);
+};
+
 extern const __ghoti_test_take_skipped: fn(): bool;
 
 pub weak const test_runner = fn(_: [][:0]u8, tests: []Test): i32 {
