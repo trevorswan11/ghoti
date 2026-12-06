@@ -1252,6 +1252,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@This()` in an impl body names the impl's target outside a method too, as in `const Out = @This();`, and in a parameterized impl names each instance it applies to; in an interface body it stays an error (#534)
 - An interface can require others, as `const Greeter = interface : Named + Debug { ... };`, so implementing it means implementing those too (#770)
     - An impl of `Greeter` without one of `Named` is `MISSING_REQUIRED_IMPL`, with a note at the requirement
+    - A requirement the language meets for its own types needs no impl, so `impl Hashable for u32` works where `Hashable` requires `std.cmp.Equatable` (#860)
     - Default methods may call the required interfaces' methods, and an `impl Greeter` parameter may too
     - `@implements(T, Greeter)` and `impl Greeter` bounds hold only when the requirements are implemented as well
     - A requirement that isn't an interface is an error, and so is an interface that reaches itself through its requirements
@@ -1469,6 +1470,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: indexing a slice through a reference at compile time, as `xs[0]` for `xs: &[]i32`, gave the slice itself instead of its element
 - Fixed: an `if` whose arm is an inferred cast failed GIR verification when the cast's range check ran after an earlier branch, as `return if (true) @intCast(s.len) else 0;` after slicing (#861)
 - Fixed: an inferred cast beside an untyped number in an `if`'s arms took `i32` from the number instead of the type the `if` is used as, so `let x: u8 = if (c) @intCast(n) else 0;` was rejected (#861)
+- A parameterized impl can target a slice, array, pointer or integer type, not just a type constructor's instances, so one impl covers every type of that shape (#860)
+    - `impl(T: type) I for []T`, `impl(T: type, n: usize) I for [n]T` and `impl(T: type) I for ^T` bind the element, length or pointee, and nest, as `[][]T` or `[]Box(T)`
+    - `impl(s: std.meta.Signedness, n: u16) I for @Int(.{ .signedness = s, .bits = n })` covers every integer width, `u7` and `i200` included
+    - An impl written for the const form also covers the `mut` and sentinel forms: `[]T` covers `[]mut T` and `[:0]T`. One written for `[]mut T` covers only that
+    - Two impls of one interface that both cover a type are `DUPLICATE_IMPL` where the type uses them, and an impl for `[]T` belongs in the module that declares the interface
+- A reference has its referent's impls, so `&T` meets every bound `T` does and calls `T`'s methods. `impl I for &T` is rejected, since the impl for `T` already covers it (#860)
+- Fixed: two plain impls of one interface for builtin types in one module, as `impl Size for u8` and `impl Size for bool`, gave their methods the same symbol
+- Fixed: calling a method of an impl for a pointer type, as `p.addr()` for `impl Addr for ^T`, passed the pointer as `self` instead of its address
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
@@ -1526,3 +1535,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.mem.eql` compares integer and `bool` slices by their bytes, as Zig's `eqlBytes` does: up to 16 bytes in a few overlapping loads, and longer slices a vector register at a time, the last block overlapping the one before. Floats still compare with `==`, so NaN and -0.0 keep their meaning, and compile-time calls compare item by item
 - `Comparable.max`, `min` and `clamp`, `Option.unwrap_or` and `Result.unwrap_or` take their arguments as `&T`, so a large one isn't copied; calls are written as before
 - Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
+- `std.hash` holds the hashing interfaces, as a base for hash algorithms and hash maps (#860)
+    - `Hasher` takes bytes through `write` and gives a `u64` from `finish`; `write_u8` through `write_u128`, `write_usize` and `write_len` default to `write` and can be overridden for speed
+    - `Hashable` requires `std.cmp.Equatable`. Integers of every width, `bool`, `void`, pointers (by address), and slices and arrays of `Hashable` types implement it, as do `Option`, `Result` and `std.cmp.Order`
+    - Structs, tagged unions and enums take `@[derive(std.hash.Hashable)]`, which hashes each field, leaving out `@[mark(std.cmp.Skip)]` fields as equality does
