@@ -1768,7 +1768,7 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
                     "`.erased = false`");
     }
 
-    if (erased && *conv != ast::calling_convention::C) {
+    if (erased && *conv != ast::calling_convention::AUTO) {
         return fail(sema::error::CALLCONV_REQUIRES_EXTERN_FN,
                     "`callconv(...)` only applies to a thin `extern fn(...)` type; an erased "
                     "`fn(...)` callable has no C calling convention");

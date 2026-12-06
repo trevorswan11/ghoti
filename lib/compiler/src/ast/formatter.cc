@@ -520,7 +520,7 @@ auto formatter::format() -> void {
 }
 
 auto formatter::format_callconv(calling_convention conv, bool is_explicit) -> syntax::doc_id {
-    if (!is_explicit && conv == calling_convention::C) { return doc_manager_.nil(); }
+    if (!is_explicit) { return doc_manager_.nil(); }
     return doc_manager_.owned(fmt::format(" callconv(.{})", calling_convention_name(conv)));
 }
 

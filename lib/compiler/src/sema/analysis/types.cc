@@ -523,7 +523,7 @@ auto passes_aggregate_by_value(const sema::type& t) -> bool {
 auto unmodeled_c_abi(const sema::context& ctx, const sema::type& fn_type)
     -> stdx::option<std::string> {
     const auto fn{fn_type.get_data().as_opt<sema::types::function>()};
-    if (!fn) { return stdx::none; }
+    if (!fn || fn->conv == ast::calling_convention::AUTO) { return stdx::none; }
     const auto triple{codegen::resolve_target_triple(ctx.target_opts.triple_str)};
     if (codegen::has_c_abi_model(triple, codegen::to_llvm_callconv(fn->conv, triple))) {
         return stdx::none;

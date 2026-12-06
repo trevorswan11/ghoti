@@ -225,7 +225,7 @@ TEST_CASE("a function literal spells a `fn(...)` return type directly before its
             if (twice) { return fn(n: i32): i32 { return n * 2; }; }
             return inc;
         };
-        const pick_thin = fn(): extern fn(n: i32): i32 { return inc; };
+        const pick_thin = fn(): extern fn(n: i32) callconv(.auto): i32 { return inc; };
         const pick_sugar = fn(): dyn Fn(n: i32): i32 { return inc; };
         pub const main = fn(): i32 {
             let a = pick(true);

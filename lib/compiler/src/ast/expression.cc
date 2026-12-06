@@ -1046,10 +1046,16 @@ auto parse_attributed_function_expr(syntax::parser& parser)
 // Optional `callconv(.ident)` between the parameter list and the return-type colon.
 [[nodiscard]] auto try_parse_callconv(syntax::parser& parser)
     -> stdx::result<calling_convention, syntax::diagnostic> {
-    if (!parser.peek_token_is(syntax::token_type_t::CALLCONV)) { return calling_convention::C; }
+    if (!parser.peek_token_is(syntax::token_type_t::CALLCONV)) { return calling_convention::AUTO; }
     parser.advance();
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
     TRY(parser.expect_peek(syntax::token_type_t::DOT));
+    // `auto` is a keyword, but `.auto` still names the convention
+    if (parser.peek_token_is(syntax::token_type_t::AUTO_TYPE)) {
+        parser.advance();
+        TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
+        return calling_convention::AUTO;
+    }
     TRY(parser.expect_peek(syntax::token_type_t::IDENT));
     const auto name_token{parser.get_current_token()};
     const auto conv{calling_convention_from_name(name_token.slice)};
@@ -3405,7 +3411,7 @@ auto build_default_wrappers(syntax::parser&        parser,
             false,
             false,
             false,
-            calling_convention::C,
+            calling_convention::AUTO,
             false,
             false,
             std::move(header.impl_bounds))};

@@ -550,8 +550,8 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     if (fn.infers_return) {
         auto span{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { span[i] = fn.params[i]; }
-        fn.type =
-            &ctx_.get_function(span, *fn.return_type, false, ast::calling_convention::C, false);
+        const auto conv{fn.type->get_data().as<sema::types::function>().conv};
+        fn.type = &ctx_.get_function(span, *fn.return_type, false, conv, false);
         if (fn.env) { fn.type = &with_environment(*fn.type, *fn.env->type); }
         gir_fn.set_type(*fn.type);
     }

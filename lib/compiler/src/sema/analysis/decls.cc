@@ -902,7 +902,7 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     if (d.has(decl_flags::EXTERN) && !d.value_body && d.type_body) {
         const auto unhandled{d.flags &
                              ~(HANDLED_FLAGS | decl_flags::EXTERN | decl_flags::THREADLOCAL)};
-        auto&      type{*TRY(eval_type(mod().body(*d.type_body), src))};
+        auto&      type{comp_.c_side(*TRY(eval_type(mod().body(*d.type_body), src)))};
         TRY(check_extern_scalars(type, src));
         TRY(check_extern_type(type, src));
         TRY(check_c_abi_model(type, src));

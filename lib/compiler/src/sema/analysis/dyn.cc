@@ -635,7 +635,7 @@ auto analyzer::call_dyn(inst_id              call,
     auto& ctx{comp_.ctx()};
     auto  span{ctx.pool.get_many_unsafe(param_types.size())};
     std::ranges::copy(param_types, span.begin());
-    auto&      fn_type{ctx.get_function(span, ret_type, false, ast::calling_convention::C, false)};
+    auto&      fn_type{ctx.get_function(span, ret_type, false, conv_of(m, slot->func), false)};
     const auto result{builder_.emit_indirect_call(
         gir::value{loaded->entry.data, fn_type}, std::move(values), ret_type)};
     if (!result) { return stdx::option<operand>{void_value()}; }

@@ -108,13 +108,13 @@ TEST_CASE("Unmodeled targets reject aggregates passed by value to or from C") {
     check_unmodeled_rejection("extern const write: fn(bytes: []u8): void;",
                               unmodeled_message("fn([]u8): void", "[]u8"));
     check_unmodeled_rejection("export const take = fn(s: S): i32 { return s.a; };",
-                              unmodeled_message("fn(S): i32", "S"));
-    check_unmodeled_rejection("const take = fn(s: S): i32 { return s.a; };\n"
+                              unmodeled_message("extern fn(S): i32", "S"));
+    check_unmodeled_rejection("const take = fn(s: S) callconv(.c): i32 { return s.a; };\n"
                               "@export(take, .{ .name = \"take\" });",
-                              unmodeled_message("fn(S): i32", "S"));
+                              unmodeled_message("extern fn(S): i32", "S"));
     check_unmodeled_rejection(
         "const apply = fn(cb: extern fn(s: S): i32): i32 { _ = cb; return 0; };",
-        unmodeled_message("fn(S): i32", "S"));
+        unmodeled_message("extern fn(S): i32", "S"));
 }
 
 } // namespace ghoti::tests

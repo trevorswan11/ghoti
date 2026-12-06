@@ -18,7 +18,7 @@ namespace {
 
 // compiler_rt's shape: one body, several weak hidden names, picked per target
 constexpr std::string_view RUNTIME_STYLE{R"(
-    const add = fn(a: i32, b: i32): i32 { return a + b; };
+    const add = fn(a: i32, b: i32) callconv(.c): i32 { return a + b; };
     @export(add, .{ .name = "__ghoti_add", .linkage = .weak, .visibility = .hidden });
     @export(add, .{ .name = "ghoti_add_alias" });
     pub const use = fn(): i32 { return add(1, 2); };
@@ -63,7 +63,7 @@ TEST_CASE("an exported function in an imported module survives pruning") {
         pub const main = fn(): i32 { return 0; };
     )",
                                                    {{"rt.gh", R"(
-        const twice = fn(x: i32): i32 { return x * 2; };
+        const twice = fn(x: i32) callconv(.c): i32 { return x * 2; };
         @export(twice, .{ .name = "rt_twice", .linkage = .weak });
         export("rt_triple") const triple = fn(x: i32): i32 { return x * 3; };
     )"}})};
@@ -85,7 +85,7 @@ TEST_CASE("a helper like Zig's `symbol` exports whatever function it's handed") 
     )"},
                                                     {"add.gh", R"(
         import "common.gh" as common;
-        const addtf3 = fn(a: i32, b: i32): i32 { return a + b; };
+        const addtf3 = fn(a: i32, b: i32) callconv(.c): i32 { return a + b; };
         comptime {
             common.symbol(addtf3, "__ghoti_addtf3");
             common.symbol(addtf3, "__aeabi_ghoti_addtf3");
@@ -123,7 +123,7 @@ TEST_CASE("@export as 'main' makes a function the entry point") {
     )") == 42);
     // Exported alongside other names it still runs
     CHECK(helpers::compile_and_run(R"(
-        const entry = fn(): i32 { return 7; };
+        const entry = fn() callconv(.c): i32 { return 7; };
         @export(entry, .{ .name = "main" });
         @export(entry, .{ .name = "also_entry" });
     )") == 7);
@@ -136,8 +136,8 @@ TEST_CASE("@export reports what it can't do") {
     )");
     // One name for two functions (the same export written twice is harmless)
     helpers::expect_compile_error(R"(
-        const f = fn(): i32 { return 1; };
-        const g = fn(): i32 { return 2; };
+        const f = fn() callconv(.c): i32 { return 1; };
+        const g = fn() callconv(.c): i32 { return 2; };
         @export(f, .{ .name = "x" });
         @export(g, .{ .name = "x" });
     )");

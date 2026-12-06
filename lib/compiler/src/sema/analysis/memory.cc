@@ -1198,14 +1198,18 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         if (!type_ref || names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
             return yielded;
         }
-        if (TRY(resolve_type(*type_ref, src))->get_kind() != sema::type_kind::POINTER) {
+        auto& declared{*TRY(resolve_type(*type_ref, src))};
+        if (declared.get_kind() != sema::type_kind::POINTER) {
+            const auto reason{sema::cast_rejection_reason(
+                *fn->fn->type, declared, comp_.ptr_bits(), comp_.ctx().user_type_names)};
             return comp_.report(
                 u_,
                 src,
                 sema::error::TYPE_MISMATCH,
-                fmt::format("A local function's type is its signature '{}', not '{}'",
+                fmt::format("A local function's type is its signature '{}', not '{}'{}",
                             comp_.ctx().type_display_name(*fn->fn->type),
-                            comp_.ctx().type_display_name(*TRY(resolve_type(*type_ref, src)))));
+                            comp_.ctx().type_display_name(declared),
+                            reason ? fmt::format(" ({})", *reason) : std::string{}));
         }
     }
 

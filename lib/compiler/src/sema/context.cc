@@ -111,7 +111,9 @@ auto context::get_function_like(type_span               params,
 auto context::with_erasure(type& fn, bool erased) -> type& {
     const auto data{fn.get_data().as_opt<types::function>()};
     if (!data || data->erased == erased || data->has_self) { return fn; }
-    return get_function(data->params, data->return_type, data->is_variadic, data->conv, erased);
+    // An erased callable's code is always ghoti's own, a trampoline when the function isn't
+    const auto conv{erased ? ast::calling_convention::AUTO : data->conv};
+    return get_function(data->params, data->return_type, data->is_variadic, conv, erased);
 }
 
 auto context::get_array(types::mut::mutability_modifiers mutability,

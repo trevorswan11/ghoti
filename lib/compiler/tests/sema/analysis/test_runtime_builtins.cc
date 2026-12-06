@@ -153,7 +153,7 @@ TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types") 
         const S = @Slice(u8);
         const A = @Array(3, u16);
         const F = @Fn(builtin.FnInfo{ .params = [2]type{ i32, i32 }, .return_type = i32,
-                                      .variadic = false, .has_self = false, .@"callconv" = .c });
+                                      .variadic = false, .has_self = false, .@"callconv" = .auto });
         const add = fn(a: i32, b: i32): i32 { return a + b; };
         pub const f = fn(p: P, s: S): i32 {
             const a: A = .{ 1, 2, 3 };

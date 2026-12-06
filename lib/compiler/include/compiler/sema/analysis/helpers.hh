@@ -8,6 +8,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/ast/attributes.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -71,6 +72,9 @@ namespace ghoti::sema::analysis {
 // bounds name
 [[nodiscard]] auto params_of(const module_t& m, gsl::span<const inst_id> body)
     -> std::vector<inst_id>;
+
+// The calling convention a `func` record settled on
+[[nodiscard]] auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention;
 
 // Whether a binding's value lives on past one use, so its spill is reused
 [[nodiscard]] constexpr auto is_binding(tag t) noexcept -> bool {

@@ -19,6 +19,8 @@ namespace ghoti::ast {
 
 // C is the default and  means "whatever the target ABI dictates"
 enum class calling_convention : u8 {
+    // ghoti's own, unspecified and free to change: the default for a function C never calls
+    AUTO,
     C,
     SYSV,
     WIN64,

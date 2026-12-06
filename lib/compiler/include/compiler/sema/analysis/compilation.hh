@@ -169,6 +169,8 @@ class compilation {
     [[nodiscard]] auto new_generic_value(generic_fn& g, sema::type& signature) -> sema::type&;
     // `signature` taking an environment of `env_type` by `&mut` first
     [[nodiscard]] auto with_environment(sema::type& signature, sema::type& env_type) -> sema::type&;
+    // `fn_type` called the C way when it names no convention of its own, as a C symbol is
+    [[nodiscard]] auto c_side(sema::type& fn_type) -> sema::type&;
 
     auto note_literal_digits(ip::index value, stdx::option<std::array<f128, 4>> narrowed) -> void {
         if (!narrowed) {

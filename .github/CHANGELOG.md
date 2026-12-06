@@ -1478,6 +1478,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A reference has its referent's impls, so `&T` meets every bound `T` does and calls `T`'s methods. `impl I for &T` is rejected, since the impl for `T` already covers it (#860)
 - Fixed: two plain impls of one interface for builtin types in one module, as `impl Size for u8` and `impl Size for bool`, gave their methods the same symbol
 - Fixed: calling a method of an impl for a pointer type, as `p.addr()` for `impl Addr for ^T`, passed the pointer as `self` instead of its address
+- **Breaking:** functions use ghoti's own calling convention, `callconv(.auto)`, unless C may call them (#864)
+    - `.auto` promises nothing and lowers to LLVM's `fastcc`; its functions skip C's argument classification and pass aggregates whole
+    - `extern` and `export` declarations, `@[naked]` and C-variadic functions, and `extern fn(...)` types still default to `.c`
+    - An `.auto` function no longer fits an `extern fn(...)` pointer: the mismatch says which conventions differ and suggests `callconv(.c)`. `@export` of an `.auto` function is `CALLCONV_MISMATCH`
+    - An erased `fn(...)` takes a function of any convention, through its trampoline
+    - `@typeInfo(f).function.callconv` reports `.auto`, `builtin.FnInfo.callconv` defaults to it, and a type mismatch writes a C function type as `extern fn(...)`
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

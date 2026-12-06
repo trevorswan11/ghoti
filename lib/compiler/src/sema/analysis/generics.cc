@@ -349,10 +349,15 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
             return fmt::format("gfn{}", g->value_id);
         }
 
+        // The convention is part of the type, so `extern fn` and a ghoti function differ
         const auto& fn{data.as<sema::types::function>()};
+        const auto  conv{fn.conv == ast::calling_convention::AUTO
+                             ? std::string_view{}
+                             : ast::calling_convention_name(fn.conv)};
         return fmt::format(
-            "{}_{}__{}",
+            "{}{}_{}__{}",
             fn.erased ? "fn" : "xfn",
+            conv,
             fmt::join(fn.params | std::views::transform([&](auto p) { return mangle_type(*p); }),
                       "_"),
             mangle_type(fn.return_type));
@@ -456,7 +461,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
     auto& ret{*binding.return_type};
     auto  span{ctx_.pool.get_many_unsafe(binding.slots.size())};
     for (usize i{0}; i < binding.slots.size(); ++i) { span[i] = binding.slots[i]; }
-    auto& fn_type{ctx_.get_function(span, ret, false, ast::calling_convention::C, false)};
+    auto& fn_type{ctx_.get_function(span, ret, false, conv_of(*g.owner->uir, g.func), false)};
 
     auto symbol{fmt::format("{}__{}{}",
                             versioned_name(g),
@@ -1410,6 +1415,12 @@ auto params_of(const module_t& m, gsl::span<const inst_id> body) -> std::vector<
     }
 
     return params;
+}
+
+auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    rec.skip_body().skip_body().skip_body();
+    return static_cast<ast::calling_convention>(rec.u32_field());
 }
 
 auto analyzer::prepare(inst_id inst) -> result<void> {

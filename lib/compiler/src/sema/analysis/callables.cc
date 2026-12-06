@@ -188,8 +188,8 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
         TRY(infer_return(fn, u, src));
         auto params{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { params[i] = fn.params[i]; }
-        auto& inferred{
-            ctx_.get_function(params, *fn.return_type, false, ast::calling_convention::C, false)};
+        const auto conv{signature.get_data().as<sema::types::function>().conv};
+        auto&      inferred{ctx_.get_function(params, *fn.return_type, false, conv, false)};
         env_type.resolve<sema::types::closure_t>(captures, inferred, *fn.type);
     }
     return declared;
@@ -238,6 +238,13 @@ auto compilation::with_environment(sema::type& signature, sema::type& env_type) 
     params[0] = &ctx_.get_reference(sema::types::mut::MUTABLE, env_type);
     for (usize i{0}; i < sig.params.size(); ++i) { params[i + 1] = sig.params[i]; }
     return ctx_.get_function(params, sig.return_type, false, sig.conv, false);
+}
+
+auto compilation::c_side(sema::type& fn_type) -> sema::type& {
+    const auto sig{fn_type.get_data().as_opt<sema::types::function>()};
+    if (!sig || sig->conv != ast::calling_convention::AUTO) { return fn_type; }
+    return ctx_.get_function(
+        sig->params, sig->return_type, sig->is_variadic, ast::calling_convention::C, sig->erased);
 }
 
 auto compilation::comptime_function(const instance& fn, gsl::span<const named_capture> captures)
@@ -470,7 +477,7 @@ auto analyzer::local_generic_signature(inst_id func, gsl::span<const ref> captur
     }
 
     auto& return_type{*TRY(written(ret))};
-    return &ctx.get_function(types, return_type, false, ast::calling_convention::C, false);
+    return &ctx.get_function(types, return_type, false, conv_of(m, func), false);
 }
 
 auto analyzer::names_itself(stdx::option<inst_id> from) const -> bool {
@@ -1216,7 +1223,12 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
     }};
     if (const auto body{comp_.closure_body(from)}) {
         const auto& closure{from.get_data().as<sema::types::closure_t>()};
-        if (&ctx.with_erasure(closure.signature, true) != &signature) { return stdx::none; }
+        // Its body is called as the erased code itself, so it must be ghoti's own
+        const auto conv{closure.signature.get_data().as<sema::types::function>().conv};
+        if (conv != ast::calling_convention::AUTO ||
+            &ctx.with_erasure(closure.signature, true) != &signature) {
+            return stdx::none;
+        }
         TRY(require_runtime(src));
         const auto env{TRY(environment())};
         comp_.request_body(*body);
@@ -1230,7 +1242,10 @@ auto analyzer::as_erased_callable(const operand& op, sema::type& target, const s
         auto        params{ctx.pool.get_many_unsafe(impl.params.size() - 1)};
         for (usize i{1}; i < impl.params.size(); ++i) { params[i - 1] = impl.params[i]; }
         auto& visible{ctx.get_function(params, impl.return_type, false, impl.conv, false)};
-        if (&ctx.with_erasure(visible, true) != &signature) { return misfit(visible); }
+        if (impl.conv != ast::calling_convention::AUTO ||
+            &ctx.with_erasure(visible, true) != &signature) {
+            return misfit(visible);
+        }
         TRY(require_runtime(src));
         const auto env{TRY(environment())};
         comp_.request_body(target_fn);

@@ -46,6 +46,8 @@ enum class abi_model : u8 {
 };
 
 [[nodiscard]] auto model_for(const llvm::Triple& triple, llvm::CallingConv::ID conv) -> abi_model {
+    // ghoti's own convention is never seen by C, so it keeps LLVM's own lowering
+    if (conv == llvm::CallingConv::Fast) { return abi_model::NONE; }
     if (triple.getArch() == llvm::Triple::x86_64) {
         if (conv == llvm::CallingConv::Win64) { return abi_model::WIN64; }
         if (conv == llvm::CallingConv::X86_64_SysV) { return abi_model::SYSV_X86_64; }
@@ -1358,6 +1360,7 @@ auto to_llvm_callconv(ast::calling_convention conv, const llvm::Triple& triple) 
     case ast::calling_convention::X86_WINAPI:
         return triple.getArch() == llvm::Triple::x86 ? llvm::CallingConv::X86_StdCall
                                                      : llvm::CallingConv::C;
+    case ast::calling_convention::AUTO:         return llvm::CallingConv::Fast;
     case ast::calling_convention::C:            return llvm::CallingConv::C;
     case ast::calling_convention::SYSV:         return llvm::CallingConv::X86_64_SysV;
     case ast::calling_convention::WIN64:        return llvm::CallingConv::Win64;
