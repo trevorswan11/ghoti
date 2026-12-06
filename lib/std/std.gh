@@ -3,10 +3,13 @@ pub const version = "0.4.0-alpha.3";
 import "types/result.gh" as result;
 import "types/option.gh" as option;
 import "types/array_list.gh" as array_list;
+import "types/any_error.gh" as any_error;
 
 pub const Result = result.Result;
 pub const Option = option.Option;
 pub const ArrayList = array_list.ArrayList;
+pub const AnyError = any_error.AnyError;
+pub const ErrorInfo = any_error.ErrorInfo;
 
 /// Where code is: its file, line, column and function, as `@src()` gives it
 pub const SourceLocation = builtin.SourceLocation;
@@ -15,6 +18,7 @@ test {
     import "types/result.gh";
     import "types/option.gh";
     import "types/array_list.gh";
+    import "types/any_error.gh";
 }
 
 pub import "os/os.gh" as os;

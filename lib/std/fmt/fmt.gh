@@ -195,6 +195,15 @@ impl(T: type, E: type) Format for Result(T, E) {
     };
 }
 
+impl Format for std.AnyError {
+    const format = fn(&self, _: Spec, w: &mut dyn Writer): Result(void, Error) {
+        w.write_all(self.type_name())?;
+        w.write_byte('.')?;
+        w.write_all(self.name())?;
+        return .done;
+    };
+}
+
 const format_wrapped = fn(
     w: &mut dyn Writer,
     open: []u8,
