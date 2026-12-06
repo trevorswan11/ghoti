@@ -236,6 +236,7 @@ const closure = move fn(): i32 { return val; };` }
 				<li>It nests in the other patterns and in itself: <code>{ "[]std.Option(auto)" }</code>, <code>{ "&Box(auto)" }</code>, <code>{ "Box(Box(auto))" }</code>, <code>{ "Box([]auto)" }</code></li>
 				<li>The parameter takes the instance whole, so <code>{ "@TypeOf(o)" }</code> is the argument's type, as in <code>{ "std.Option(i32)" }</code>, and the body reaches its arguments through it</li>
 				<li>It names the constructor through an alias too (<code>{ "const Opt = std.Option;" }</code>), as <code>{ "@instanceOf" }</code> does</li>
+				<li>A defaulted argument left off is its default, as in a call: with <code>{ "n: usize = 4" }</code>, <code>{ "Vec(auto)" }</code> takes only <code>{ "Vec(T, 4)" }</code>, and <code>{ "Vec(auto, auto)" }</code> takes any length. A default that reads an earlier parameter is read against each instance's own, so with <code>{ "n: usize = @sizeOf(T)" }</code>, <code>{ "Buf(auto)" }</code> takes <code>{ "Buf(u16, 2)" }</code> but not <code>{ "Buf(u8, 3)" }</code></li>
 				<li>As a return type, it's inferred like <code>auto</code>, and the result must be such an instance</li>
 				<li>A mismatch says which: <code>{ "(it isn't an instance of 'Option')" }</code> or <code>{ "(its argument 2 is 'F', not 'E')" }</code></li>
 				<li>It only matches what it's given, so it can't be a field's or a binding's type</li>

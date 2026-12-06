@@ -797,6 +797,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A default is any expression, evaluated by each call that leaves its argument off, and can read the parameters before it (other defaults included)
     - Defaults are trailing: every parameter after a defaulted one needs a default too, except a closing `rest...` pack, which gets the arguments past the parameters
     - `comptime` parameters can have defaults: `fn(x: i32, comptime T: type = i64): T`
+    - A type constructor's too, so `Vec(u8)` is `Vec(u8, 4)` for `fn(comptime T: type, comptime n: usize = 4): type` (#869)
     - Defaults belong to the declaration: a direct call, a method call, `Type.method(obj)`, a call through another module, and a `const` alias of the function (`const g = f;`) see them, while a function value (`let p = f;`, `^fn`, closures, `dyn Fn`) does not, and a function type cannot declare them
     - Calls that leave defaults off fold at compile time like any other call
     - An interface method can declare defaults (`pub const read = fn(&mut self, buf: []u8, n: usize = buf.len): usize;`), which every call sees: on an implementing type, through `&dyn I`, and through an `impl I` bound
@@ -1490,6 +1491,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The parameter takes the instance whole, so `@TypeOf(o)` is the argument's type
     - As a return type it's inferred, then checked against the pattern
     - A mismatch says whether the argument isn't an instance or which of its arguments differs, and a pattern as a field's or binding's type is `ILLEGAL_AUTO_USAGE`
+    - A defaulted argument left off is its default, read against each instance's own earlier arguments: `Vec(auto)` takes only `Vec(T, 4)` when `n` defaults to 4 (#869)
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

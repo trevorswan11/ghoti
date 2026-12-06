@@ -168,6 +168,8 @@ class compilation {
     // `g(args...)` as a pattern, for a type constructor called with an `auto` among `args`
     [[nodiscard]] auto make_ctor_pattern(const generic_fn& g, gsl::span<const ip::index> args)
         -> sema::type&;
+    // Whether two compile-time arguments of a type constructor make the same instance
+    [[nodiscard]] auto same_argument(ip::index a, ip::index b) -> bool;
     // Why `given` isn't an instance of the ctor `pattern` names with arguments that fit it
     [[nodiscard]] auto ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern,
                                              sema::type& given) -> stdx::option<std::string>;
