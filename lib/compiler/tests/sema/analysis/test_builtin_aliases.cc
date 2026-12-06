@@ -75,7 +75,8 @@ TEST_CASE("Every public builtin declaration has a std home") {
         INFO(fmt::format("`builtin.{}` has no std alias: add one where users would look for it, "
                          "and list it in sema::STD_NAMES",
                          name));
-        CHECK(std::ranges::contains(sema::STD_REEXPORTED_TYPE_NAMES, name, &sema::std_name::builtin));
+        CHECK(
+            std::ranges::contains(sema::STD_REEXPORTED_TYPE_NAMES, name, &sema::std_name::builtin));
     }
     CHECK(seen == sema::STD_REEXPORTED_TYPE_NAMES.size());
 }

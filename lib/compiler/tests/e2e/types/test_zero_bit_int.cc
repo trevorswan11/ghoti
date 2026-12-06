@@ -42,10 +42,8 @@ TEST_CASE("@Int builds u0 but no zero-bit signed integer") {
         const T = @Int(.unsigned, 0);
         pub const main = fn(): i32 { return if comptime (T == u0) 0 else 1; };
     )") == 0);
-    CHECK(helpers::raised("const T = @Int(.signed, 0);",
-                          sema::error::LITERAL_OUT_OF_RANGE));
-    CHECK(helpers::raised("const T = @Int(.unsigned, 65536);",
-                          sema::error::LITERAL_OUT_OF_RANGE));
+    CHECK(helpers::raised("const T = @Int(.signed, 0);", sema::error::LITERAL_OUT_OF_RANGE));
+    CHECK(helpers::raised("const T = @Int(.unsigned, 65536);", sema::error::LITERAL_OUT_OF_RANGE));
     helpers::expect_compile_error("pub const main = fn(): i32 { let a: i0 = 0; return 0; };");
 }
 

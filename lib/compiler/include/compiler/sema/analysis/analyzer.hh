@@ -1265,7 +1265,7 @@ class analyzer {
     // An enum literal as a compile-time value of `@EnumLiteral()`
     [[nodiscard]] auto literal_value(const enum_literal& literal) -> ip::index;
     // Whether a merge waiting for its type holds untyped literals, not untyped numbers
-    [[nodiscard]] auto        merge_holds_literals(merge_ref m) const -> bool;
+    [[nodiscard]] auto merge_holds_literals(merge_ref m) const -> bool;
     // Whether every arm of a merge waiting for its type is an untyped number or an inferred cast
     [[nodiscard]] auto        merge_is_numeric(merge_ref m) -> bool;
     [[nodiscard]] static auto is_untyped_literal(const operand& op) -> bool {
@@ -1939,7 +1939,8 @@ class analyzer {
         -> result<operand>;
     [[nodiscard]] auto builtin_entry_main(const source& src) -> result<operand>;
     // An entry point whose body made a parameter compile-time, reported with why
-    [[nodiscard]] auto entry_runtime_params(operand entry, std::string_view name) -> result<operand>;
+    [[nodiscard]] auto entry_runtime_params(operand entry, std::string_view name)
+        -> result<operand>;
     // The field name a `@field` argument holds, known at compile time
     [[nodiscard]] auto field_name_of(ref name_ref, const source& src) -> result<std::string_view>;
     [[nodiscard]] auto builtin_field(gsl::span<const ref> args, const source& src)

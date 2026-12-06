@@ -108,7 +108,9 @@ templ InternalsBuiltinsPage() {
 	<p>
 		Each of these builds a type from the fields of its descriptor struct in the <code>{ "builtin" }</code> module, the same struct <code>{ "@typeInfo" }</code> returns. The fields can be given as arguments, in the order the descriptor declares them, and the trailing ones with defaults left out. One <code>{ ".{ ... }" }</code> literal or descriptor value is taken whole instead, which is how a type read with <code>{ "@typeInfo" }</code> is rebuilt. Every argument must be known at compile time.
 	</p>
-	<pre><code class="language-ghoti">{ `@Int(signedness: Signedness, bits: u16)                    // IntInfo
+	<pre>
+		<code class="language-ghoti">
+			{ `@Int(signedness: Signedness, bits: u16)                    // IntInfo
 @Float(bits: u16)                                          // FloatInfo
 @Pointer(child: type, is_mut = false, is_volatile = false, alignment = .empty)
 @Reference(child: type, is_mut = false, is_volatile = false, alignment = .empty)
@@ -118,11 +120,17 @@ templ InternalsBuiltinsPage() {
 @Fn(params: []type, return_type: type, variadic = false, has_self = false, ...)
 @Struct(fields: []StructFieldInfo, is_extern = false, is_packed = false, backing_bits = .empty)
 @Union(fields: []UnionFieldInfo, tagged: bool, tag_type = .empty, is_extern = false, is_packed = false)
-@Enum(tag_type: type, fields: []EnumFieldInfo, exhaustive = true)` }</code></pre>
-	<pre><code class="language-ghoti">{ `const U12 = @Int(.unsigned, 12);
+@Enum(tag_type: type, fields: []EnumFieldInfo, exhaustive = true)` }
+		</code>
+	</pre>
+	<pre>
+		<code class="language-ghoti">
+			{ `const U12 = @Int(.unsigned, 12);
 const Bytes = @Slice(u8, true);                            // [:0]u8
 const Same = @Int(@typeInfo(i7).int);                      // a descriptor value, whole
-const Wide = @Int(.{ .signedness = .signed, .bits = 40 }); // a literal, whole` }</code></pre>
+const Wide = @Int(.{ .signedness = .signed, .bits = 40 }); // a literal, whole` }
+		</code>
+	</pre>
 	<h2>Target Information</h2>
 	<h3>{ "@targetOs" }</h3>
 	<pre><code class="language-ghoti">{ `@targetOs(): [:0]u8` }</code></pre>
