@@ -10,6 +10,8 @@
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
+#include <stdx/assert.hh>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -17,6 +19,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/arena.hh"
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -28,6 +31,7 @@
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
+#include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
@@ -1585,8 +1589,7 @@ auto compilation::ctor_pattern_mismatch(const sema::types::ctor_pattern& pattern
         }
     }
 
-    // A defaulted argument the pattern leaves off must be its default for this instance's own
-    // earlier arguments, as the call `Ctor(args...)` would make it
+    // A defaulted arg the pattern leaves off must be its default for this instance
     if (pattern.args.size() >= creator->bindings.size()) { return stdx::none; }
     const auto& u{*units_[pattern.owner]};
     const auto& m{*u.uir};
