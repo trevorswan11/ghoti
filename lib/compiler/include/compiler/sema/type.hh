@@ -32,7 +32,6 @@
 #include "compiler/sema/instance_id.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
-#include "support/float_math.hh"
 #include "support/int128.hh"
 
 namespace ghoti::ip { class pool; } // namespace ghoti::ip
