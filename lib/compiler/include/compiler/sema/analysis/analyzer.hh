@@ -1544,10 +1544,10 @@ class analyzer {
     // Generic calls (generics.cc)
     // The position a generic call writes its argument `i` at, from 1, past a method's receiver
     [[nodiscard]] auto written_arg(usize i) const -> usize;
-    // A local generic's call passes the address of the environment it was called through
     // The pattern `g(args...)` spells when `g` makes a type and an argument holds `auto`
     [[nodiscard]] auto ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
         -> result<stdx::option<sema::type&>>;
+    // A local generic's call passes the address of the environment it was called through
     [[nodiscard]] auto call_generic(generic_fn&              g,
                                     std::vector<call_arg>    args,
                                     const source&            src,
