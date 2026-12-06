@@ -1569,21 +1569,18 @@ auto analyzer::positional_descriptor(gsl::span<const ref>  args,
 
     std::vector<stdx::option<ip::index>> elements(fields);
     for (usize i{0}; i < fields; ++i) {
-        const auto arg_src{
-            i < args.size()
-                ? as_inst(args[i]).transform([&](inst_id a) { return src_of(a); }).value_or(src)
-                : src};
+        const auto at{i < args.size() ? arg_src(src, i).value_or(src) : src};
         const auto typed{[&] -> result<operand> {
             const auto scope{comptime_scope()};
             if (i >= args.size()) { return field_default(info, i, defaults[i], src); }
-            const auto value{i == 0 ? *first : TRY(resolve(args[i], arg_src))};
-            return coerce_to(value, st.type_at(i), arg_src, {.what = use_site::kind::STORE});
+            const auto value{i == 0 ? *first : TRY(resolve(args[i], at))};
+            return coerce_to(value, st.type_at(i), at, {.what = use_site::kind::STORE});
         }()};
         if (!typed && typed.error() != stop::RUNTIME) { return stdx::err{typed.error()}; }
         elements[i] = typed ? comptime_value(*typed) : stdx::none;
         if (!elements[i]) {
             return comp_.report(u_,
-                                arg_src,
+                                at,
                                 sema::error::COMPTIME_EVALUATION_FAILED,
                                 fmt::format("'{}' expects a compile-time-known '{}'",
                                             builtin_name,
