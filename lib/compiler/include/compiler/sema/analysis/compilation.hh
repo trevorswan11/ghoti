@@ -644,8 +644,7 @@ class compilation {
                                          inst_id                  call,
                                          sema::type&              target,
                                          impl_unification&        unified) -> result<bool>;
-    // Matches an impl target written as a ctor call, `[]T`, `[n]T`, `^T`, `&T` or `@Int(...)`
-    // against `target`, binding the parameters it names
+    // Matches an impl target written as a constructor or indirect type
     [[nodiscard]] auto unify_impl_shape(const impl_entry&        entry,
                                         gsl::span<const inst_id> params,
                                         inst_id                  shape,
