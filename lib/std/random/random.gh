@@ -61,7 +61,7 @@ pub const Xorshift64 = struct {
     pub const int = fn(&mut self, comptime T: type): T where
         (@typeInfo(T) == .int and @typeInfo(T).int.bits <= 64) {
         const info = @typeInfo(T).int;
-        const Bits = @Int(.{ .signedness = .unsigned, .bits = info.bits });
+        const Bits = @Int(.unsigned, info.bits);
         // The high bits are the better mixed ones
         let bits = @truncate(Bits, self.next() >> @intCast(u6, 64 - info.bits));
         return @bitCast(T, bits);

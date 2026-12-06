@@ -294,7 +294,7 @@ const mul_f128 = fn(a: f128, b: f128): f128 {
     const fractional_bits = math.float_fractional_bits(T);
     const exponent_bits = math.float_exponent_bits(T);
 
-    const Z = @Int(.{ .signedness = .unsigned, .bits = type_width });
+    const Z = @Int(.unsigned, type_width);
     const ZSignificand = PowerOfTwoSignificandZ(T); // Large enough to contain the significand, including an explicit integer bit
     const ZSignificandBits = @typeInfo(ZSignificand).int.bits;
     const ZExp = if comptime (type_width >= 32) u32 else Z;
@@ -483,5 +483,5 @@ const normalize = fn(comptime T: type, significand: &mut PowerOfTwoSignificandZ(
 
 const PowerOfTwoSignificandZ = fn(comptime T: type): type {
     const bits = math.ceil_power_of_two(u16, math.float_fractional_bits(T) + 1)!;
-    return @Int(.{ .signedness = .unsigned, .bits = bits });
+    return @Int(.unsigned, bits);
 };

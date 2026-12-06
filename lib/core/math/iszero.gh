@@ -9,7 +9,7 @@ import "float.gh" as float;
     comptime @assert(@typeInfo(T) == .float);
 
     const bit_count = @typeInfo(T).float.bits;
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = bit_count });
+    const TBits = @Int(.unsigned, bit_count);
     return @bitCast(TBits, x) == @as(TBits, 0);
 };
 
@@ -30,7 +30,7 @@ test "is_positive_zero" {
     comptime @assert(@typeInfo(T) == .float);
 
     const bit_count = @typeInfo(T).float.bits;
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = bit_count });
+    const TBits = @Int(.unsigned, bit_count);
     return @bitCast(TBits, x) == @as(TBits, 1) << bit_count - 1;
 };
 

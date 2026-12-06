@@ -109,6 +109,9 @@ impl Greeter for Dog {}` }
 				<li>The parenthesized list uses the generic-parameter grammar (<code>P: type</code>, <code>comptime n: usize</code>, …) and its parameters are in scope throughout the block</li>
 				<li>The block is re-instantiated per monomorphization of <code>Ctor</code>; its methods are added to every concrete instantiation</li>
 				<li>Coherence is checked against the <em>base</em> constructor and the interface (with a trait impl): an impl parameter is not "local", so a fully-foreign inherent <code>impl(T: type) foreign.Ctor(T)</code> is rejected</li>
+				<li>The target can also be a slice, array, pointer or integer shape over the parameters: <code>[]T</code>, <code>[n]T</code>, <code>^T</code>, or <code>{ "@Int(s, n)" }</code>, which covers every integer width. These nest, as <code>[][]T</code> or <code>[]Box(T)</code>, and such an impl belongs in the module that declares the interface</li>
+				<li>An impl written on the const form covers the <code>mut</code> and sentinel forms too (<code>[]T</code> covers <code>[]mut T</code> and <code>[:0]T</code>), while one written on <code>[]mut T</code> covers only that. Two impls of one interface that both cover a type are a <code>DUPLICATE_IMPL</code></li>
+				<li>A reference has its referent's impls, so no impl targets <code>&amp;T</code></li>
 			</ul>
 		</li>
 	</ul>
@@ -132,6 +135,14 @@ impl File {                           // inherent: unrelated helpers
 const Box = fn(comptime T: type): type { return struct { val: T }; };
 impl(T: type) Box(T) {               // one method per Box(...) instantiation
     pub const get = fn(&self): T { return self.val; };
+}
+
+const Size = interface { pub const size = fn(&self): usize; };
+impl(s: std.meta.Signedness, n: u16) Size for @Int(s, n) {
+    pub const size = fn(&self): usize { return n; };   // u7, i32, u200, ...
+}
+impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8, ...
+    pub const size = fn(&self): usize { return self.len; };
 }` }
 		</code>
 	</pre>

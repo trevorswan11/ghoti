@@ -23,16 +23,16 @@ pub const frexp = fn(x: auto): Frexp(@TypeOf(x)) {
     const T = @TypeOf(x);
 
     const bits = @typeInfo(T).float.bits;
-    const Int = @Int(.{ .signedness = .unsigned, .bits = bits });
+    const Int = @Int(.unsigned, bits);
 
     const exp_bits = math.float_exponent_bits(T);
     const mant_bits = math.float_mantissa_bits(T);
     const frac_bits = math.float_fractional_bits(T);
     const exp_min = math.float_exponent_min(T);
 
-    const ExpInt = @Int(.{ .signedness = .unsigned, .bits = exp_bits });
-    const MantInt = @Int(.{ .signedness = .unsigned, .bits = mant_bits });
-    const FracInt = @Int(.{ .signedness = .unsigned, .bits = frac_bits });
+    const ExpInt = @Int(.unsigned, exp_bits);
+    const MantInt = @Int(.unsigned, mant_bits);
+    const FracInt = @Int(.unsigned, frac_bits);
 
     const unreal_exponent = (1 << exp_bits) - 1;
     const bias = (1 << (exp_bits - 1)) - 2;

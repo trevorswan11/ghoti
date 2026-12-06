@@ -79,7 +79,7 @@ pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
-    pub function: Option([:0]u8) = .empty, /// The function it's in, as `module.Type.name`
+    pub function: Option([:0]u8) = .empty, /// The function it's in formatted as `module.Type.name`
 };
 
 pub const Test = struct {
@@ -113,7 +113,7 @@ pub const Rewrappable = interface {
     pub const from_residual = fn(r: From): @This();
 };
 
-/// A value of type `T`, or none. `std.Option` is this type.
+/// A value of type `T`, or none.
 pub const Option = fn(comptime T: type): type {
     return union(enum) {
         some: T,
@@ -136,17 +136,17 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Whether it holds a value that `pred` accepts
-        pub const is_some_and = fn(&self, pred: impl Fn(val: T): bool): bool {
+        pub const is_some_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .some => |s| pred(s),
+                .some => |&s| pred(s),
                 .none => false,
             };
         };
 
         /// Whether it holds nothing, or a value that `pred` accepts
-        pub const is_none_or = fn(&self, pred: impl Fn(val: T): bool): bool {
+        pub const is_none_or = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .some => |s| pred(s),
+                .some => |&s| pred(s),
                 .none => true,
             };
         };
@@ -216,9 +216,9 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Calls `func` with the value, if any, and returns the option unchanged
-        pub const inspect = fn(&self, func: impl Fn(val: T): void): @This() {
+        pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
-                .some => |s| func(s),
+                .some => |&s| func(s),
                 .none => {},
             }
             return *self;
@@ -241,9 +241,9 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// The value if `pred` accepts it, else none
-        pub const filter = fn(&self, pred: impl Fn(val: T): bool): @This() {
+        pub const filter = fn(&self, pred: impl Fn(val: &T): bool): @This() {
             return match (self) {
-                .some => |s| if (pred(s)) *self else .empty,
+                .some => |&s| if (pred(s)) *self else .empty,
                 .none => .empty,
             };
         };
@@ -371,7 +371,7 @@ impl(T: type) Rewrappable for Option(T) {
     };
 }
 
-/// A success value of type `T` or an error of type `E`. `std.Result` is this type.
+/// A success value of type `T` or an error of type `E`.
 pub const Result = fn(comptime T: type, comptime E: type): type {
     return union(enum) {
         ok: T,
@@ -399,18 +399,18 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// Whether it holds a success value that `pred` accepts
-        pub const is_ok_and = fn(&self, pred: impl Fn(val: T): bool): bool {
+        pub const is_ok_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .ok => |v| pred(v),
+                .ok => |&v| pred(v),
                 .err => false,
             };
         };
 
         /// Whether it holds an error that `pred` accepts
-        pub const is_err_and = fn(&self, pred: impl Fn(err: E): bool): bool {
+        pub const is_err_and = fn(&self, pred: impl Fn(err: &E): bool): bool {
             return match (self) {
                 .ok => false,
-                .err => |e| pred(e),
+                .err => |&e| pred(e),
             };
         };
 
@@ -503,19 +503,19 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// Calls `func` with the success value, if any, and returns the result unchanged
-        pub const inspect = fn(&self, func: impl Fn(val: T): void): @This() {
+        pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
-                .ok => |v| func(v),
+                .ok => |&v| func(v),
                 .err => {},
             }
             return *self;
         };
 
         /// Calls `func` with the error, if any, and returns the result unchanged
-        pub const inspect_err = fn(&self, func: impl Fn(err: E): void): @This() {
+        pub const inspect_err = fn(&self, func: impl Fn(err: &E): void): @This() {
             match (self) {
                 .ok => {},
-                .err => |e| func(e),
+                .err => |&e| func(e),
             }
             return *self;
         };
@@ -655,12 +655,13 @@ pub const Order = enum {
     };
 };
 
-/// `==` and `!=`, which must be symmetric and transitive. Floats implement it, NaN equal to
-/// nothing. `std.cmp.PartialEquatable` is this interface.
+/// `==` and `!=`, which must be symmetric and transitive.
+/// Floats implement this, where NaN is equal to nothing.
 pub const PartialEquatable = interface {
-    /// Whether the two are equal. The default compares a struct field by field, and a tagged
-    /// union by its tag, then its payload, so an empty impl derives it. Fields marked
-    /// `@[mark(Skip)]` are left out.
+    /// Whether the two are equal.
+    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Structs are compared in field declration order
+    /// - Union must be tagged and are compared by their tag, then their payload
     pub const eq = fn(&self, other: &@This()): bool {
         const T = @This();
         const info = @typeInfo(T);
@@ -690,16 +691,16 @@ pub const PartialEquatable = interface {
     };
 };
 
-/// `a == a` for every `a`, so the type is safe as a hash map key or in a sort.
-/// `std.cmp.Equatable` is this interface.
+/// `a == a` for every `a`, so the type is safe in a hash or a sort.
 pub const Equatable = interface : PartialEquatable {};
 
-/// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered, like a NaN. It must
-/// agree with `eq`. `std.cmp.PartialComparable` is this interface.
+/// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered.
+/// It must agree with `eq`.
 pub const PartialComparable = interface : PartialEquatable {
-    /// How the two order, if they do. A totally ordered type answers through `cmp`, so the two
-    /// can't disagree. Otherwise the default orders a struct field by field and a tagged union by
-    /// its tag, in declaration order, then its payload.
+    /// How the two order if they do. A totally ordered type answers through `cmp`
+    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Structs are compared in field declration order
+    /// - Union must be tagged and are compared by their tag, then their payload
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         const T = @This();
         if comptime (@implements(T, Comparable)) return .of(self.cmp(other));
@@ -737,10 +738,12 @@ pub const PartialComparable = interface : PartialEquatable {
     };
 };
 
-/// A total order. `std.cmp.Comparable` is this interface.
+/// A total order, agreeing with `eq`
 pub const Comparable = interface : PartialComparable + Equatable {
-    /// How the two order. The default orders a struct field by field and a tagged union by its
-    /// tag, in declaration order, then its payload.
+    /// How the two order
+    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Structs are compared in field declration order
+    /// - Union must be tagged and are compared by their tag, then their payload
     pub const cmp = fn(&self, other: &@This()): Order {
         const T = @This();
         const info = @typeInfo(T);
@@ -789,12 +792,11 @@ pub const Comparable = interface : PartialComparable + Equatable {
     };
 };
 
-/// Marks a field, `@[mark(Skip)]`, for the derived comparisons to leave out. A skipped union
-/// variant's payload always compares equal. `std.cmp.Skip` is this type.
+/// Marks a field for the derived comparisons to leave out
 pub const Skip = struct {};
 
 /// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`
-const has_marker = fn(comptime field: auto, comptime M: type): bool {
+pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
     unroll for (field.markers) |marker| {
         if comptime (marker == M) return true;
     }
@@ -816,7 +818,7 @@ const require_field = fn(
 };
 
 /// Reports an untagged union, whose active field the default `method` can't tell
-const require_tagged = fn(comptime T: type, comptime method: []u8): void {
+pub const require_tagged = fn(comptime T: type, comptime method: []u8): void {
     if comptime (!@typeInfo(T).union.tagged) {
         @compileError(@typeName(T) ++ " is an untagged union, so `" ++ method ++
             "` can't tell which field is active; write `" ++ method ++ "` yourself");
@@ -824,7 +826,7 @@ const require_tagged = fn(comptime T: type, comptime method: []u8): void {
 };
 
 /// The position of the variant named `tag` in the union `T`'s declaration
-const tag_index = fn(comptime T: type, tag: []u8): usize {
+pub const tag_index = fn(comptime T: type, tag: []u8): usize {
     unroll for (@typeInfo(T).union.fields, 0..) |field, i| {
         if (tag == field.name) return i;
     }
@@ -848,8 +850,7 @@ const field_partial_order = fn(a: &auto, b: &auto): Option(Order) {
     return .empty;
 };
 
-// The operators the compiler lowers to `__ghoti_compare` for a type that isn't a primitive, in
-// `op`'s numbering
+// The operators the compiler lowers to `__ghoti_compare` for a type that isn't a primitive
 const CMP_EQ = 0;
 const CMP_NE = 1;
 const CMP_LT = 2;
@@ -1024,19 +1025,25 @@ pub const BranchHint = enum { none, likely, unlikely, cold, unpredictable };
 /// The build mode `--mode` selected
 pub const OptimizeMode = enum { debug, release_safe, release_fast, release_small };
 
-/// How an `@[inline(...)]` function is inlined; `default` leaves
-/// the choice to the optimizer, as if no `inline` were written.
-pub const Inline = enum { always, never, hint, default };
+/// How an `@[inline(...)]` function is inlined
+pub const Inline = enum {
+    always,
+    never,
+    hint,
+    default, /// Leaves the choice to the optimizer
+};
 
-/// Who outside the linked image can see a symbol, for `@[visibility(...)]`;
-/// `protected` exists only in ELF.
-pub const Visibility = enum { default, hidden, protected };
+/// Who outside the linked image can see a symbol, for `@[visibility(...)]`
+pub const Visibility = enum {
+    default,
+    hidden,
+    protected, /// Exists only in ELF
+};
 
 /// Whether another definition of an `@export`ed symbol may replace it at link time.
 pub const Linkage = enum { strong, @"weak" };
 
-/// How `@call(modifier, f, args...)` makes its call; an `always_*` that can't be honored, or a
-/// `compile_time` call that can't be folded, is a compile error
+/// How `@call(modifier, f, args...)` makes its call
 pub const CallModifier = enum {
     /// An ordinary call, as `f(args...)`
     @"auto",
@@ -1044,10 +1051,12 @@ pub const CallModifier = enum {
     never_tail,
     /// Never inlined
     never_inline,
-    /// Always a tail call: the call must be returned directly, and `f`'s signature must match the
-    /// caller's
+    /// Always a tail call. Requires:
+    /// - The call to be returned directly
+    /// - `f`'s signature to match the caller's
+    /// Otherwise a compiler error is raised
     always_tail,
-    /// Always inlined at this call site
+    /// Always inlined at this call site. Otherwise a compiler error is raised
     always_inline,
     /// Evaluated at compile time
     compile_time,
@@ -1062,49 +1071,60 @@ pub const ExportOptions = struct {
 
 pub const Signedness = enum : u1 { signed, unsigned };
 
+/// `@Int(signedness, bits)`'s shape
 pub const IntInfo = struct {
-    pub bits: u16,
     pub signedness: Signedness,
+    pub bits: u16,
 };
 
+/// `@Float(bits)`'s shape
 pub const FloatInfo = struct {
     pub bits: u16,
 };
 
+/// `@Pointer(child, is_mut, is_volatile, alignment)`'s and `@Reference(...)`'s shape
 pub const PointerInfo = struct {
     pub child: type,
-    pub is_mut: bool,
-    pub is_volatile: bool,
-    /// The pointer's `align(n)`, empty when it keeps the pointee's natural alignment.
-    /// A reference's is always empty.
+    pub is_mut: bool = false,
+    pub is_volatile: bool = false,
+    /// The pointer's `align(n)`, empty for references or when it keeps the pointee's natural alignment.
     pub alignment: Option(usize) = .empty,
 };
 
+/// `@Slice(child, sentinel, is_mut, is_volatile, alignment)`'s shape
 pub const SliceInfo = struct {
     pub child: type,
-    pub sentinel: bool,
-    pub is_mut: bool,
-    pub is_volatile: bool,
+    pub sentinel: bool = false,
+    pub is_mut: bool = false,
+    pub is_volatile: bool = false,
     /// The slice's `align(n)`, empty when it keeps the element's natural alignment.
     pub alignment: Option(usize) = .empty,
 };
 
+/// `@Array(len, child, sentinel, is_mut, is_volatile)`'s shape
 pub const ArrayInfo = struct {
-    pub child: type,
     pub len: usize,
-    pub sentinel: bool,
-    pub is_mut: bool,
-    pub is_volatile: bool,
+    pub child: type,
+    pub sentinel: bool = false,
+    pub is_mut: bool = false,
+    pub is_volatile: bool = false,
 };
 
-/// How `@reduce(op, v)` folds a vector's lanes into one value. A float `.add` or `.mul` combines
-/// the lanes in any order, and `.min` / `.max` skip a NaN lane
-pub const ReduceOp = enum { add, mul, @"and", @"or", xor, min, max };
+/// How `@reduce(op, v)` folds a vector's lanes into one value
+pub const ReduceOp = enum {
+    add, /// This operation over float guarantees no order
+    mul, /// This operation over float guarantees no order
+    @"and",
+    @"or",
+    xor,
+    min, /// Skips NaN lanes
+    max, /// Skips NaN lanes
+};
 
 /// `@Vector(len, child)`'s shape
 pub const VectorInfo = struct {
-    pub child: type,
     pub len: usize,
+    pub child: type,
 };
 
 pub const StructFieldInfo = struct {
@@ -1120,10 +1140,11 @@ pub const StructFieldInfo = struct {
     pub markers: []type = &.{},
 };
 
+/// `@Struct(fields, is_extern, is_packed, backing_bits)`'s shape
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
-    pub is_extern: bool,
-    pub is_packed: bool,
+    pub is_extern: bool = false,
+    pub is_packed: bool = false,
     /// A packed struct's backing integer width in bits, empty when it isn't packed.
     pub backing_bits: Option(u32) = .empty,
 };
@@ -1135,13 +1156,14 @@ pub const UnionFieldInfo = struct {
     pub markers: []type = &.{},
 };
 
+/// `@Union(fields, tagged, tag_type, is_extern, is_packed)`'s shape
 pub const UnionInfo = struct {
     pub fields: []UnionFieldInfo,
-    pub is_extern: bool,
-    pub is_packed: bool,
     pub tagged: bool,
-    /// The enum a `union(MyEnum)` is tagged by; empty for `union(enum)` and untagged unions
+    /// The enum a `union(MyEnum)` is tagged by. Empty for anonymous tags and untagged unions
     pub tag_type: Option(type) = .empty,
+    pub is_extern: bool = false,
+    pub is_packed: bool = false,
 };
 
 pub const EnumFieldInfo = struct {
@@ -1149,27 +1171,29 @@ pub const EnumFieldInfo = struct {
     pub value: comptime_int,
 };
 
+/// `@Enum(tag_type, fields, exhaustive)`'s shape
 pub const EnumInfo = struct {
     pub tag_type: type,
     pub fields: []EnumFieldInfo,
-    pub exhaustive: bool,
+    pub exhaustive: bool = true,
 };
 
+/// `@Fn(params, return_type, ...)`'s shape
 pub const FnInfo = struct {
     pub params: []type,
     pub return_type: type,
-    pub variadic: bool,
-    pub has_self: bool,
-    pub @"callconv": CallConv,
-    /// `true` for a `{ctx, code}` callable (`fn(...)`), `false` for a thin code pointer
-    /// (`extern fn(...)` or a function's own type)
+    pub variadic: bool = false,
+    pub has_self: bool = false,
+    pub @"callconv": CallConv = .c,
+    /// `true` for a `{ctx, code}` callable
     pub erased: bool = true,
-    /// The rest reflect the `@[...]` attributes of a function *declaration* passed to
-    /// `@typeInfo`; a bare function type reports these defaults.
+    /// The function's `@[inline(...)]`, or default
     pub inline_mode: Inline = .default,
+    /// The function is marked `@[naked]`
     pub naked: bool = false,
-    /// The function's `@[no_builtins]`.
+    /// The function has `@[no_builtins]`
     pub no_builtins: bool = false,
+    /// The function's result can be discarded
     pub discardable: bool = false,
     /// Opened by `@branchHint(.cold)`.
     pub cold: bool = false,
@@ -1179,7 +1203,7 @@ pub const FnInfo = struct {
     pub visibility: Visibility = .default,
 };
 
-/// The keystone reflection value: `@typeInfo(T)` returns one of these.
+/// The compiler's type information as returned by `@typeInfo(T)`
 pub const TypeInfo = union(enum) {
     int: IntInfo,
     float: FloatInfo,

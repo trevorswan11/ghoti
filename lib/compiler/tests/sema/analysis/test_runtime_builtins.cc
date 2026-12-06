@@ -149,10 +149,9 @@ TEST_CASE("Target queries fold to the target's facts") {
 
 TEST_CASE("`@Pointer`, `@Slice`, `@Array`, `@Reference` and `@Fn` build types") {
     const auto outcome{built_source(R"(
-        const P = @Pointer(.{ .child = i32, .is_mut = true, .is_volatile = false });
-        const S = @Slice(.{ .child = u8, .sentinel = false, .is_mut = false, .is_volatile = false });
-        const A = @Array(.{ .child = u16, .len = 3, .sentinel = false, .is_mut = false,
-                            .is_volatile = false });
+        const P = @Pointer(i32, true);
+        const S = @Slice(u8);
+        const A = @Array(3, u16);
         const F = @Fn(builtin.FnInfo{ .params = [2]type{ i32, i32 }, .return_type = i32,
                                       .variadic = false, .has_self = false, .@"callconv" = .c });
         const add = fn(a: i32, b: i32): i32 { return a + b; };

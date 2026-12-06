@@ -621,8 +621,7 @@ class compilation {
                                      std::vector<ip::index>         captures,
                                      sema::type&                    type,
                                      gsl::span<const named_capture> named) -> result<ip::index>;
-    // A declaration's value, its analysis state reached through `state_of`
-    // `setup` prepares the analyzer, binding what the declaration's namespace provides
+    // A declaration's value; `state_of` gets its analysis state after `setup` binds its namespace
     template <typename State, typename Setup>
     [[nodiscard]] auto
     resolve_decl(const unit& u, decl_id decl, const source& use, State&& state_of, Setup&& setup)
@@ -637,16 +636,26 @@ class compilation {
     // The ctor an impl target's call names, with the arguments written
     [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
         -> result<stdx::option<ctor_call>>;
-    // Matches `call` against `target`'s ctor instance at any depth, binding the parameters it
-    // names, false when it doesn't match
+    // Matches `call` to `target`'s ctor instance at any depth, binding named params
     [[nodiscard]] auto unify_impl_target(const impl_entry&        entry,
                                          gsl::span<const inst_id> params,
                                          inst_id                  call,
                                          sema::type&              target,
                                          impl_unification&        unified) -> result<bool>;
+    // Matches an impl target written as a constructor or indirect type
+    [[nodiscard]] auto unify_impl_shape(const impl_entry&        entry,
+                                        gsl::span<const inst_id> params,
+                                        inst_id                  shape,
+                                        sema::type&              target,
+                                        impl_unification&        unified) -> result<bool>;
+    // The type an impl's value parameter declares
+    [[nodiscard]] auto impl_param_type(const impl_entry& entry, inst_id param)
+        -> result<gsl::not_null<sema::type*>>;
     [[nodiscard]] auto impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>>;
     [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
         -> std::string;
+    // A symbol-safe spelling of a type with no declaration, its nominal parts by their prefixes
+    [[nodiscard]] auto structural_symbol(const sema::type& t) -> std::string;
     // Binds an impl's parameters and target in the analyzer of one of its members
     auto enter_impl(impl_instance& applied, analyzer& a) -> void;
     // What an impl's member functions see of their target

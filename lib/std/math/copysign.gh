@@ -8,7 +8,7 @@ const math = std.math;
 /// Returns a value with the magnitude of `magnitude` and the sign of `sign`.
 pub const copysign = fn(magnitude: auto, sign: @TypeOf(magnitude)): @TypeOf(magnitude) {
     const T = @TypeOf(magnitude);
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+    const TBits = @Int(.unsigned, @typeInfo(T).float.bits);
     const sign_bit_mask = @as(TBits, 1) << (@typeInfo(T).float.bits - 1);
     let mag = @bitCast(TBits, magnitude) & ~sign_bit_mask;
     let sgn = @bitCast(TBits, sign) & sign_bit_mask;

@@ -347,7 +347,7 @@ test __divxf3 {
 @[inline(.always)] const divf3 = fn(comptime T: type, a: T, b: T): T {
     const type_width = @typeInfo(T).float.bits;
     const half_width = type_width / 2;
-    const Z = @Int(.{ .signedness = .unsigned, .bits = type_width });
+    const Z = @Int(.unsigned, type_width);
     const ShiftZ = math.Log2Int(Z);
 
     const half_iterations = match comptime (type_width) {
@@ -461,7 +461,7 @@ test __divxf3 {
     // minimax approximation x0 = 3/4 + 1/sqrt(2) - b/2, which is accurate to about 4.5 bits.
     let mut x_uq0: Z = undefined;
     if comptime (half_iterations > 0) {
-        const HalfZ = @Int(.{ .signedness = .unsigned, .bits = half_width });
+        const HalfZ = @Int(.unsigned, half_width);
         const lo_mask = math.max_int(Z) >> half_width;
 
         // (3/4 + 1/sqrt(2)) - 1 as UQ0.HW. The b/2 subtraction wraps it back into range.
@@ -495,7 +495,7 @@ test __divxf3 {
         x_uq0 = (x_hw * corr_hi << 1) +% (x_hw * corr_lo >> (half_width - 1)) -% 2;
         x_uq0 -%= 1;
     } else {
-        const TwiceZ = @Int(.{ .signedness = .unsigned, .bits = type_width * 2 });
+        const TwiceZ = @Int(.unsigned, type_width * 2);
 
         // (3/4 + 1/sqrt(2)) - 1 as UQ0.W
         const c = @as(Z, 0x7504F333) << (type_width - 32);

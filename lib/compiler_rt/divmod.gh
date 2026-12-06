@@ -112,7 +112,7 @@ comptime {
 @[inline(.always)]
 const pack_divmod = fn(comptime T: type, quotient: auto, remainder: @TypeOf(quotient)): T {
     const half_bits = @bitSizeOf(T) / 2;
-    const Half = @Int(.{ .signedness = .unsigned, .bits = half_bits });
+    const Half = @Int(.unsigned, half_bits);
     let q = @as(T, @bitCast(Half, quotient));
     let r = @as(T, @bitCast(Half, remainder));
     @cfg (endian == .big) {
@@ -123,7 +123,7 @@ const pack_divmod = fn(comptime T: type, quotient: auto, remainder: @TypeOf(quot
 
 /// Splits a packed divmod result back into its quotient and remainder
 @[testing] const unpack_divmod = fn(comptime H: type, pair: auto): [2]H {
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(H) });
+    const U = @Int(.unsigned, @bitSizeOf(H));
     let low = @bitCast(H, @truncate(U, pair));
     let high = @bitCast(H, @truncate(U, pair >> @bitSizeOf(H)));
     @cfg (endian == .big) {

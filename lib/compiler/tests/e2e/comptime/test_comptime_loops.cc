@@ -371,7 +371,7 @@ TEST_CASE("`continue` and labeled jumps fold like their runtime counterparts") {
 TEST_CASE("unrolled loops in a generic fn retype every iteration per instantiation") {
     CHECK(helpers::compile_and_run(R"(
         const by_for = fn(comptime T: type, x: T): T {
-            const Wide = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits * 2 });
+            const Wide = @Int(.unsigned, @typeInfo(T).int.bits * 2);
             let mut y = x;
             unroll for (0..3) |_| {
                 y = @truncate(@as(Wide, y) * 2);
@@ -380,7 +380,7 @@ TEST_CASE("unrolled loops in a generic fn retype every iteration per instantiati
         };
 
         const by_while = fn(comptime T: type, x: T): T {
-            const Wide = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits * 2 });
+            const Wide = @Int(.unsigned, @typeInfo(T).int.bits * 2);
             let mut y = x;
             comptime let mut U: type = T;
             comptime let mut k = 0;
@@ -393,7 +393,7 @@ TEST_CASE("unrolled loops in a generic fn retype every iteration per instantiati
         };
 
         const by_do_while = fn(comptime T: type, x: T): T {
-            const Wide = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits * 2 });
+            const Wide = @Int(.unsigned, @typeInfo(T).int.bits * 2);
             let mut y = x;
             comptime let mut k = 0;
             unroll do {
@@ -404,7 +404,7 @@ TEST_CASE("unrolled loops in a generic fn retype every iteration per instantiati
         };
 
         const by_loop = fn(comptime T: type, x: T): T {
-            const Wide = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).int.bits * 2 });
+            const Wide = @Int(.unsigned, @typeInfo(T).int.bits * 2);
             let mut y = x;
             comptime let mut k = 0;
             unroll loop {

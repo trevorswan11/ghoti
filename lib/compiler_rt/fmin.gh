@@ -105,7 +105,7 @@ test generic_fmin {
 
 test generic_fmin "unrolled over every float type" {
     unroll for ([_]type{ f16, f32, f64, f80, f128 }) |T| {
-        const Int = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+        const Int = @Int(.unsigned, @typeInfo(T).float.bits);
         @expect(
             @bitCast(Int, generic_fmin(T, @as(T, 0.0), @as(T, -0.0))) ==
                 @bitCast(Int, @as(T, -0.0)),

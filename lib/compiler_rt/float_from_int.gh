@@ -785,11 +785,11 @@ const __floatuneitf = fn(a: ^u8, bits: usize) callconv(.c): f128 {
     const I = @TypeOf(x);
     const int_bits = @bitSizeOf(I);
     const float_bits = @bitSizeOf(T);
-    const Z = @Int(.{ .signedness = .unsigned, .bits = int_bits });
-    const UT = @Int(.{ .signedness = .unsigned, .bits = float_bits });
+    const Z = @Int(.unsigned, int_bits);
+    const UT = @Int(.unsigned, float_bits);
     const exp_bits = math.float_exponent_bits(T);
     const fractional_bits = math.float_fractional_bits(T);
-    const exp_bias = math.max_int(@Int(.{ .signedness = .unsigned, .bits = exp_bits - 1 }));
+    const exp_bias = math.max_int(@Int(.unsigned, exp_bits - 1));
     const implicit_bit = if comptime (T != f80) @as(UT, 1) << fractional_bits else 0;
     const max_exp = exp_bias;
 
@@ -861,10 +861,10 @@ const float_from_big_int = fn(comptime T: type, comptime is_signed: bool, a: ^u8
     }
 
     // sign implicit fraction round sticky
-    const I = @Int(.{
-        .signedness = if comptime (is_signed) .signed else .unsigned,
-        .bits = @intFromBool(is_signed) + 1 + math.float_fractional_bits(T) + 1 + 1,
-    });
+    const I = @Int(
+        if comptime (is_signed) .signed else .unsigned,
+        @intFromBool(is_signed) + 1 + math.float_fractional_bits(T) + 1 + 1,
+    );
 
     let mut clsb: usize = 0;
     let mut i = len;

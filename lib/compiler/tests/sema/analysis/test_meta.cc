@@ -215,9 +215,9 @@ TEST_CASE("A runtime `@assert` and `@verify` call their handlers") {
 
 TEST_CASE("`@Int` and `@Float` build the types their descriptors name") {
     const auto outcome{built_source(R"(
-        const U12 = @Int(.{ .bits = 12, .signedness = .unsigned });
-        const I7 = @Int(.{ .bits = 7, .signedness = .signed });
-        const F = @Float(.{ .bits = 64 });
+        const U12 = @Int(.unsigned, 12);
+        const I7 = @Int(.signed, 7);
+        const F = @Float(64);
         pub const widen = fn(x: U12, y: I7, z: F): F {
             return z + @floatFromInt(x) + @floatFromInt(y);
         };
@@ -227,7 +227,7 @@ TEST_CASE("`@Int` and `@Float` build the types their descriptors name") {
 
 TEST_CASE("`@Int` with a width it has no type for is reported") {
     const auto run{helpers::analyze_rejected(R"(
-        const T = @Int(.{ .bits = 0, .signedness = .signed });
+        const T = @Int(.signed, 0);
         pub const f = fn(x: T): T { return x; };
     )")};
     CHECK(run.codes() == std::vector{error::LITERAL_OUT_OF_RANGE});
@@ -435,12 +435,7 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
         }
     )");
     CHECK(helpers::raised(R"(
-        const Bad = @Struct(.{
-            .fields = &.{ .{ .name = "a", .@"type" = u8, .alignment = .of(3) } },
-            .is_extern = false,
-            .is_packed = false,
-            .backing_bits = .empty,
-        });
+        const Bad = @Struct(&.{ .{ .name = "a", .@"type" = u8, .alignment = .of(3) } });
     )",
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }

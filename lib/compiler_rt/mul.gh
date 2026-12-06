@@ -74,7 +74,7 @@ test __multi3 {
 
 /// Shift-and-add multiplication, for targets with no multiply instruction at all
 @[inline(.always)] const mul_shift_add = fn(comptime T: type, a: T, b: T): T {
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const U = @Int(.unsigned, @bitSizeOf(T));
     let mut ua = @bitCast(U, a);
     let mut ub = @bitCast(U, b);
     let mut r: U = 0;
@@ -92,7 +92,7 @@ test __multi3 {
 /// cross products, whose high halves fall off the top
 @[inline(.always)] const mul_x = fn(comptime T: type, a: T, b: T): T {
     const Half = compiler_rt.HalveInt(T, false).HalfT;
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const U = @Int(.unsigned, @bitSizeOf(T));
     const half_bits = @bitSizeOf(Half);
 
     let x: U = @bitCast(a);
@@ -138,7 +138,7 @@ const mulo_xi4_generic_small = fn(comptime ST: type, a: ST, b: ST, overflow: ^mu
 @[inline(.always)]
 const mulo_xi4_generic_fast = fn(comptime ST: type, a: ST, b: ST, overflow: ^mut c_int): ST {
     *overflow = 0;
-    const EST = @Int(.{ .signedness = .signed, .bits = 2 * @bitSizeOf(ST) });
+    const EST = @Int(.signed, 2 * @bitSizeOf(ST));
     const min = math.min_int(ST);
     const max = math.max_int(ST);
     let res = @as(EST, a) * @as(EST, b);

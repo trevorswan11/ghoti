@@ -70,7 +70,7 @@ TEST_CASE("A generic's comptime bindings do not leak into the generics it instan
             return if comptime (T == i64) 1 else 2;
         };
         const Ctor = fn(comptime n: comptime_int): type {
-            return @Int(.{ .signedness = .unsigned, .bits = inner(@as(i64, n)) * 8 });
+            return @Int(.unsigned, inner(@as(i64, n)) * 8);
         };
         const g = fn(comptime T: type): i32 {
             _ = T;

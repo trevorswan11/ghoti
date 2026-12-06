@@ -254,7 +254,10 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         auto& pointee{*sema::pointee_of(self_type)};
         auto& ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
                                : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
-        const auto held{comptime_referent(object).value_or(*known)};
+        // A method of the pointer type itself refers to the pointer, not to what it points at
+        const bool of_pointer{sema::pointee_of(type_of(object)) &&
+                              sema::is_same_unqualified(pointee, type_of(object))};
+        const auto held{of_pointer ? *known : comptime_referent(object).value_or(*known)};
         return receiver_arg{.value = comp_.constants().intern(
                                 ip::address_value{.symbol = {}, .pointee = {held}}, ref_type),
                             .mut = sema::types::mut::CONSTANT};
@@ -268,14 +271,19 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         if (const auto s{object.as_opt<slot_value>()}) { return s->origin; }
         return stdx::none;
     }()};
-    if (direct && sema::pointee_of(type_of(object))) {
+    // except to a method of the pointer type itself, as an impl for `^T` writes, which takes the
+    // pointer's own address
+    const auto object_pointee{sema::pointee_of(type_of(object))};
+    const bool of_pointer{object_pointee &&
+                          sema::is_same_unqualified(*sema::pointee_of(self_type), type_of(object))};
+    if (direct && object_pointee && !of_pointer) {
         return receiver_arg{.value = gir::value{direct->data, self_type},
                             .mut   = type_of(object).get_key().get_mut()};
     }
 
     // A receiver reached through a pointer is passed without checking it for null
     const auto object_place{TRY(address_of(object_ref, src))};
-    const auto base{TRY(through_pointer(object_place, src, false))};
+    const auto base{of_pointer ? object_place : TRY(through_pointer(object_place, src, false))};
 
     // An object reached through a pointer or reference already has the address the method takes
     if (base.address.data != object_place.address.data) {

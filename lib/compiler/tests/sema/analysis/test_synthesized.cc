@@ -68,13 +68,9 @@ TEST_CASE("`||` on something that isn't an enum is reported") {
 
 TEST_CASE("`@Enum` builds an enum from its descriptor") {
     const auto outcome{built_source(R"(
-        const Color = @Enum(.{
-            .tag_type = u8,
-            .fields = [2]builtin.EnumFieldInfo{
-                .{ .name = "red", .value = 1 },
-                .{ .name = "green", .value = 4 },
-            },
-            .exhaustive = true,
+        const Color = @Enum(u8, [2]builtin.EnumFieldInfo{
+            .{ .name = "red", .value = 1 },
+            .{ .name = "green", .value = 4 },
         });
         pub const code = fn(c: Color): i32 {
             return match (c) { .red => 10, .green => 20 };
@@ -86,24 +82,14 @@ TEST_CASE("`@Enum` builds an enum from its descriptor") {
 
 TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
     const auto outcome{built_source(R"(
-        const Pair = @Struct(.{
-            .fields = [2]builtin.StructFieldInfo{
-                .{ .name = "a", .@"type" = i32, .is_pub = true },
-                .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = .of(8) },
-            },
-            .is_extern = false,
-            .is_packed = false,
-            .backing_bits = .empty,
+        const Pair = @Struct([2]builtin.StructFieldInfo{
+            .{ .name = "a", .@"type" = i32, .is_pub = true },
+            .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = .of(8) },
         });
-        const Either = @Union(.{
-            .fields = [2]builtin.UnionFieldInfo{
-                .{ .name = "int", .@"type" = i64 },
-                .{ .name = "flag", .@"type" = bool },
-            },
-            .is_extern = false,
-            .is_packed = false,
-            .tagged = true,
-        });
+        const Either = @Union([2]builtin.UnionFieldInfo{
+            .{ .name = "int", .@"type" = i64 },
+            .{ .name = "flag", .@"type" = bool },
+        }, true);
         pub const sum = fn(p: Pair): i32 { return p.a + p.b; };
         pub const make = fn(): Pair { return .{ .a = 1, .b = 2 }; };
         pub const read = fn(e: Either): i64 {
@@ -237,26 +223,15 @@ TEST_CASE("A typed local `const` takes a `.name(args)` call's value") {
 
 TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
     const auto outcome{built_source(R"(
-        const Bits = @Struct(.{
-            .fields = [2]builtin.StructFieldInfo{
-                .{ .name = "lo", .@"type" = u3, .is_pub = true },
-                .{ .name = "hi", .@"type" = u5, .is_pub = true },
-            },
-            .is_extern = false,
-            .is_packed = true,
-            .backing_bits = .of(8),
-        });
+        const Bits = @Struct([2]builtin.StructFieldInfo{
+            .{ .name = "lo", .@"type" = u3, .is_pub = true },
+            .{ .name = "hi", .@"type" = u5, .is_pub = true },
+        }, false, true, .of(8));
         const K = enum { a, b };
-        const U = @Union(.{
-            .fields = [2]builtin.UnionFieldInfo{
-                .{ .name = "b", .@"type" = u8 },
-                .{ .name = "a", .@"type" = i32 },
-            },
-            .is_extern = false,
-            .is_packed = false,
-            .tagged = true,
-            .tag_type = .of(K),
-        });
+        const U = @Union([2]builtin.UnionFieldInfo{
+            .{ .name = "b", .@"type" = u8 },
+            .{ .name = "a", .@"type" = i32 },
+        }, true, .of(K));
         pub const hi = fn(b: Bits): u5 { return b.hi; };
         pub const tag = fn(u: U): K { let k: K = u; return k; };
     )")};
@@ -269,13 +244,7 @@ TEST_CASE("`@Union` checks the enum its tag comes from") {
                               ".{ .name = \"a\", .@\"type\" = u8 }")};
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const K = enum {{ a, b }};
-        const U = @Union(.{{
-            .fields = [1]builtin.UnionFieldInfo{{ {} }},
-            .is_extern = false,
-            .is_packed = false,
-            .tagged = true,
-            .tag_type = .of(K),
-        }});
+        const U = @Union([1]builtin.UnionFieldInfo{{ {} }}, true, .of(K));
         pub const f = fn(u: U): void {{ _ = u; }};
     )",
                                                          field))};

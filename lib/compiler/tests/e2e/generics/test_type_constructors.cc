@@ -610,15 +610,10 @@ TEST_CASE("A parameterized `impl` targeting a `@Struct`-built generic type const
           "attaches its members") {
     CHECK(helpers::compile_and_run(R"(
         const Point = fn(comptime T: type, comptime default_z: T): type {
-            return @Struct(.{
-                .fields = &.{
-                    .{ .name = "x", .@"type" = T },
-                    .{ .name = "y", .@"type" = T },
-                    .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
-                },
-                .is_extern = false,
-                .is_packed = false,
-                .backing_bits = .empty,
+            return @Struct(&.{
+                .{ .name = "x", .@"type" = T },
+                .{ .name = "y", .@"type" = T },
+                .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
             });
         };
 
@@ -825,7 +820,7 @@ constexpr std::string_view REJECTING_CTOR{R"(
                 .int => |info| blk: {
                     const bits: u16 = @typeInfo(T).int.bits;
                     const log2_bits = if (bits <= 1) 1 else 16 - @clz(bits - 1);
-                    break :blk @Int(.{ .bits = log2_bits, .signedness = .unsigned });
+                    break :blk @Int(.unsigned, log2_bits);
                 },
                 _ => @compileError("Log2Int requires an integer argument type, got " ++ @typeName(T)),
             };

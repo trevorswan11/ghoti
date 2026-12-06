@@ -1,7 +1,7 @@
 import std;
 
-const Point = @Struct(.{
-    .fields = &.{
+const Point = @Struct(
+    &.{
         .{ .name = "x", .type = i32 },
         .{ .name = "y", .type = i32 },
         .{
@@ -10,10 +10,7 @@ const Point = @Struct(.{
             .default_value = .of(@ptrCast(^opaque, ^1)),
         },
     },
-    .is_extern = false,
-    .is_packed = false,
-    .backing_bits = .empty,
-});
+);
 
 impl Point {
     pub const sum = fn(self): i32 {

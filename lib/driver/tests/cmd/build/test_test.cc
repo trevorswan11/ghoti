@@ -493,10 +493,7 @@ TEST_CASE("test command execution") {
             fmt::print(out, R"(
                 import std;
 
-                const widen = fn(comptime T: type, v: T): @Int(.{{
-                    .signedness = .unsigned,
-                    .bits = @typeInfo(T).int.bits + 1,
-                }}) {{
+                const widen = fn(comptime T: type, v: T): @Int(.unsigned, @typeInfo(T).int.bits + 1) {{
                     const R = std.meta.return_type(@TypeOf(widen));
                     return @as(R, v);
                 }};
@@ -527,7 +524,7 @@ TEST_CASE("test command execution") {
 
                 const Significand = fn(comptime T: type): type {{
                     const bits = math.ceil_power_of_two(u16, math.float_fractional_bits(T) + 1)!;
-                    return @Int(.{{ .signedness = .unsigned, .bits = bits }});
+                    return @Int(.unsigned, bits);
                 }};
 
                 test "significand" {{

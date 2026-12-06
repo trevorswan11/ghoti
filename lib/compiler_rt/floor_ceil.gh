@@ -282,8 +282,8 @@ const floor_ceil = fn(comptime T: type, comptime op: enum { floor, ceil }, x: T)
     const bias = (1 << exponent - 1) - 1;
 
     const bits = @bitSizeOf(T);
-    const U = @Int(.{ .signedness = .unsigned, .bits = bits });
-    const SU = @Int(.{ .signedness = .signed, .bits = bits });
+    const U = @Int(.unsigned, bits);
+    const SU = @Int(.signed, bits);
     let mut u: U = @bitCast(x);
     match comptime (T) {
         f16, f32 => {

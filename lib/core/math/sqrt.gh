@@ -75,7 +75,7 @@ test "sqrt_int" {
 /// Returns the return type `sqrt` will return given an operand of type `T`.
 pub const Sqrt = fn(comptime T: type): type {
     return match comptime (@typeInfo(T)) {
-        .int => |int| @Int(.{ .signedness = .unsigned, .bits = (int.bits + 1) / 2 }),
+        .int => |int| @Int(.unsigned, (int.bits + 1) / 2),
         _ => T,
     };
 };

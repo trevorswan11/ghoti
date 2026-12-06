@@ -31,7 +31,7 @@ pub const to_decimal = fn(
     comptime T: type,
     value: T,
 ): FloatDecimal(DecimalInt(T)) where (@typeInfo(T) == .float) {
-    const Bits = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const Bits = @Int(.unsigned, @bitSizeOf(T));
     const mantissa_bits = std.math.float_mantissa_bits(T);
     const explicit_leading_bit = mantissa_bits != std.math.float_fractional_bits(T);
 

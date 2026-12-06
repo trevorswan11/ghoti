@@ -130,7 +130,7 @@ TEST_CASE("labeled block values are re-typed per generic instantiation") {
         };
         const magnitude = fn(value: auto): u64 {
             const info = @typeInfo(@TypeOf(value)).int;
-            const Unsigned = @Int(.{ .signedness = .unsigned, .bits = info.bits });
+            const Unsigned = @Int(.unsigned, info.bits);
             let a: Unsigned = blk: {
                 if comptime (info.signedness == .signed) {
                     let bits = @bitCast(Unsigned, value);

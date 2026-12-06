@@ -22,7 +22,7 @@ TEST_CASE("@Vector lays out as LLVM's vector type") {
                 @assert(@sizeOf(@Vector(4, u64)) == 32);
                 @assert(@typeInfo(V).vector.len == 4);
                 @assert(@typeInfo(V).vector.child == f32);
-                @assert(@Vector(.{ .len = 4, .child = f32 }) == V);
+                @assert(@Vector(4, f32) == V);
                 @assert(@Vector(2 + 2, f32) == V);
             }
             return 42;
@@ -347,7 +347,7 @@ TEST_CASE("A signature's vector length can come from a compile-time parameter") 
     CHECK(helpers::compile_and_run(R"(
         const sum = fn(comptime n: usize, v: @Vector(n, i32)): i32 { return v[0] + v[n - 1]; };
         const twice = fn(n: usize, v: @Vector(n, i32)): @Vector(n, i32) { return v * 2; };
-        const widen = fn(comptime w: u16, x: u8): @Int(.{ .signedness = .unsigned, .bits = w }) {
+        const widen = fn(comptime w: u16, x: u8): @Int(.unsigned, w) {
             return x;
         };
         pub const main = fn(): i32 {
@@ -409,6 +409,28 @@ TEST_CASE("@splat fills an array, with an explicit type or the one it is used as
             if (structs[1].a != 4 or !structs[0].b) { return 3; }
             if (typed.len != 4 or typed[3] != 9) { return 4; }
             if (@reduce(.add, vec) != 24) { return 5; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("@splat's operand takes the element type, so a nested @splat needs no type") {
+    CHECK(helpers::compile_and_run(R"(
+        const map_size = 256;
+        const known: [2][2]u8 = @splat(@splat(9));
+        pub const main = fn(): i32 {
+            let mut map: [map_size]mut [map_size]mut u8 = @splat(@splat(0));
+            map[3][4] = 7;
+            let typed: [2][3]u8 = @splat(@splat([3]u8, 1));
+            let cube: [2][3][4]i16 = @splat(@splat(@splat(-2)));
+            let n: u64 = 5;
+            let casts: [3]u8 = @splat(@intCast(n));
+            let lanes: [2]@Vector(4, f32) = @splat(@splat(1.5));
+            let outer = @splat([2][2]i32, @splat(4));
+            comptime @assert(known[1][1] == 9);
+            if (map[3][4] != 7 or map[255][255] != 0 or typed[1][2] != 1) { return 1; }
+            if (cube[1][2][3] != -2 or casts[2] != 5 or outer[1][0] != 4) { return 2; }
+            if (lanes[1][3] != 1.5) { return 3; }
             return 0;
         };
     )") == 0);
@@ -615,7 +637,7 @@ TEST_CASE("Compile-time code writes the lanes of an undefined vector") {
 TEST_CASE("A signature type built from an `auto` parameter's type waits for the instantiation") {
     CHECK(helpers::compile_and_run(R"(
         const Lanes = fn(comptime V: type): comptime_int { return @typeInfo(V).vector.len; };
-        const bitmask = fn(v: auto): @Int(.{ .signedness = .unsigned, .bits = Lanes(@TypeOf(v)) }) {
+        const bitmask = fn(v: auto): @Int(.unsigned, Lanes(@TypeOf(v))) {
             return @bitCast(v);
         };
         pub const main = fn(): i32 {

@@ -41,7 +41,7 @@ comptime {
 // - ffs_xi2 for unoptimized little and big endian
 
 @[inline(.always)] const clz_xi2 = fn(comptime T: type, a: T): i32 {
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const U = @Int(.unsigned, @bitSizeOf(T));
     let mut x = @bitCast(U, a);
     let mut n: U = @bitSizeOf(T);
 
@@ -175,7 +175,7 @@ test __clzti2 {
 }
 
 @[inline(.always)] const ctz_xi2 = fn(comptime T: type, a: T): i32 {
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const U = @Int(.unsigned, @bitSizeOf(T));
     let mut x = @bitCast(U, a);
     let mut n: U = 1;
 
@@ -228,7 +228,7 @@ test __ctzti2 {
 }
 
 @[inline(.always)] const ffs_xi2 = fn(comptime T: type, a: T): i32 {
-    const U = @Int(.{ .signedness = .unsigned, .bits = @bitSizeOf(T) });
+    const U = @Int(.unsigned, @bitSizeOf(T));
     let mut x = @bitCast(U, a);
     let mut n: U = 1;
 

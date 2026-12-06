@@ -10,10 +10,7 @@ import "sqrt.gh" as sqrt;
     comptime exponent: comptime_int,
     comptime mantissa: comptime_int,
 ): T {
-    const TBits = @Int(.{
-        .bits = @bitSizeOf(T),
-        .signedness = .unsigned,
-    });
+    const TBits = @Int(.unsigned, @bitSizeOf(T));
     let biased_exponent = @intCast(TBits, exponent + float_exponent_max(T));
     return @bitCast(T, (biased_exponent << float_mantissa_bits(T)) | @intCast(TBits, mantissa));
 };
@@ -293,7 +290,7 @@ test "approx_eq_rel" {
 @[inline(.always)] pub const is_finite = fn(x: auto): bool {
     const T = @TypeOf(x);
     comptime @assert(@typeInfo(T) == .float);
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+    const TBits = @Int(.unsigned, @typeInfo(T).float.bits);
     const remove_sign = ~@as(TBits, 0) >> 1;
     return @bitCast(TBits, x) & remove_sign < @bitCast(TBits, inf(T));
 };
@@ -335,7 +332,7 @@ test "is_unnormal" {
 @[inline(.always)] pub const is_snan = fn(x: auto): bool {
     const T = @TypeOf(x);
     comptime @assert(@typeInfo(T) == .float);
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+    const TBits = @Int(.unsigned, @typeInfo(T).float.bits);
     const quiet_signal_bit_mask = 1 << (float_fractional_bits(T) - 1);
     return is_nan(x) and (@bitCast(TBits, x) & quiet_signal_bit_mask == 0);
 };
@@ -354,8 +351,7 @@ test "is_snan" {
     const T = @TypeOf(x);
     return match comptime (@typeInfo(T)) {
         .int, .comptime_int => x < 0,
-        .float => |float| @as(@Int(.{ .signedness = .signed, .bits = float.bits }), @bitCast(x)) <
-            0,
+        .float => |float| @as(@Int(.signed, float.bits), @bitCast(x)) < 0,
         .comptime_float => @as(i128, @bitCast(@as(f128, x))) < 0,
         _ => @compileError("unsupported type " ++ @typeName(T)),
     };

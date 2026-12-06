@@ -110,7 +110,7 @@ pub const want_windows_x86_msvc_abi =
 
 pub const normalize = fn(
     comptime T: type,
-    significand: &mut @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits }),
+    significand: &mut @Int(.unsigned, @typeInfo(T).float.bits),
 ): i32 {
     const Z = @typeInfo(@TypeOf(significand)).reference.child;
     const integer_bit = @as(Z, 1) << std.math.float_fractional_bits(T);
@@ -146,7 +146,7 @@ pub const wide_multiply = fn(comptime Z: type, a: Z, b: Z, hi: &mut Z, lo: &mut 
     const T = @TypeOf(a);
     comptime @assert(@typeInfo(T) == .float);
     const bits = @typeInfo(T).float.bits;
-    const U = @Int(.{ .signedness = .unsigned, .bits = bits });
+    const U = @Int(.unsigned, bits);
     const sign_bit_mask = @as(U, 1) << (bits - 1);
     let negated = @bitCast(U, a) ^ sign_bit_mask;
     return @bitCast(negated);
@@ -170,8 +170,8 @@ pub const HalveInt = fn(comptime T: type, comptime signed_half: bool): type {
         }
 
         pub const bits = @typeInfo(T).int.bits / 2;
-        pub const HalfTU = @Int(.{ .signedness = .unsigned, .bits = bits });
-        pub const HalfTS = @Int(.{ .signedness = .signed, .bits = bits });
+        pub const HalfTU = @Int(.unsigned, bits);
+        pub const HalfTS = @Int(.signed, bits);
         pub const HalfT = if comptime (signed_half) HalfTS else HalfTU;
     };
 };

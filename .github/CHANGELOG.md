@@ -1252,6 +1252,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@This()` in an impl body names the impl's target outside a method too, as in `const Out = @This();`, and in a parameterized impl names each instance it applies to; in an interface body it stays an error (#534)
 - An interface can require others, as `const Greeter = interface : Named + Debug { ... };`, so implementing it means implementing those too (#770)
     - An impl of `Greeter` without one of `Named` is `MISSING_REQUIRED_IMPL`, with a note at the requirement
+    - A requirement the language meets for its own types needs no impl, so `impl Hashable for u32` works where `Hashable` requires `std.cmp.Equatable` (#860)
     - Default methods may call the required interfaces' methods, and an `impl Greeter` parameter may too
     - `@implements(T, Greeter)` and `impl Greeter` bounds hold only when the requirements are implemented as well
     - A requirement that isn't an interface is an error, and so is an interface that reaches itself through its requirements
@@ -1469,6 +1470,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: indexing a slice through a reference at compile time, as `xs[0]` for `xs: &[]i32`, gave the slice itself instead of its element
 - Fixed: an `if` whose arm is an inferred cast failed GIR verification when the cast's range check ran after an earlier branch, as `return if (true) @intCast(s.len) else 0;` after slicing (#861)
 - Fixed: an inferred cast beside an untyped number in an `if`'s arms took `i32` from the number instead of the type the `if` is used as, so `let x: u8 = if (c) @intCast(n) else 0;` was rejected (#861)
+- A parameterized impl can target a slice, array, pointer or integer type, not just a type constructor's instances, so one impl covers every type of that shape (#860)
+    - `impl(T: type) I for []T`, `impl(T: type, n: usize) I for [n]T` and `impl(T: type) I for ^T` bind the element, length or pointee, and nest, as `[][]T` or `[]Box(T)`
+    - `impl(s: std.meta.Signedness, n: u16) I for @Int(.{ .signedness = s, .bits = n })` covers every integer width, `u7` and `i200` included
+    - An impl written for the const form also covers the `mut` and sentinel forms: `[]T` covers `[]mut T` and `[:0]T`. One written for `[]mut T` covers only that
+    - Two impls of one interface that both cover a type are `DUPLICATE_IMPL` where the type uses them, and an impl for `[]T` belongs in the module that declares the interface
+- A reference has its referent's impls, so `&T` meets every bound `T` does and calls `T`'s methods. `impl I for &T` is rejected, since the impl for `T` already covers it (#860)
+- Fixed: two plain impls of one interface for builtin types in one module, as `impl Size for u8` and `impl Size for bool`, gave their methods the same symbol
+- Fixed: calling a method of an impl for a pointer type, as `p.addr()` for `impl Addr for ^T`, passed the pointer as `self` instead of its address
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
@@ -1482,6 +1491,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It folds at compile time, and compiler_rt's `trunc` routines back it where the target has no instruction
 - `@splat` fills an array as well as a vector, and takes its type as a first argument too: `@splat([4]u8, 0)` (#458)
     - A known value folds to a constant array, and a runtime one is stored into each element
+    - Its operand takes the element type of the result, so a nested `@splat` or an inferred cast needs no type of its own: `let grid: [256][256]u8 = @splat(@splat(0))`, `let bytes: [3]u8 = @splat(@intCast(n))`
 - **Breaking:** a compile-time float past its type's range rounds to an infinity or to zero, as in Zig, instead of being an error (#432)
     - This covers literals (`let x: f32 = 1e39`, `1e39f32`, `1e5000`, `1e-50`), named constants, folded math builtins, `@as`, `@floatCast`, and `@floatFromInt`
     - An integer literal that doesn't fit a float type, like `let h: f16 = 70000`, is still an error
@@ -1490,6 +1500,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The calls go to compiler_rt's own names (`__ghoti_sin_f64`, ...) on every target, macOS and glibc ones included, so a linked libc never replaces the routine a fold ran
     - Only the routine's own file is loaded for a fold, which doesn't need std
 - A compile-time call through a known struct's function field, like `ops.f(x)` with `comptime ops`, runs at compile time
+- Type builtins take their descriptor's fields as arguments, in the order the descriptor declares them, with trailing defaulted fields left out: `@Int(.unsigned, 32)`, `@Float(64)`, `@Pointer(u8, true)`, `@Slice(u8, true)`, `@Array(4, u16)`, `@Vector(4, f32)`, `@Fn(&.{i32}, bool)`, `@Struct(fields)`, `@Union(fields, true)` and `@Enum(u8, fields)`
+    - One `.{ ... }` literal or descriptor value is still taken whole, so `@Int(@typeInfo(T).int)` rebuilds a type read with `@typeInfo`
+    - A parameterized impl can target `@Int(s, n)` as well as `@Int(.{ .signedness = s, .bits = n })`
+    - **Breaking:** `IntInfo` declares `signedness` before `bits`, and `ArrayInfo` and `VectorInfo` declare `len` before `child`, to match. `UnionInfo` declares `tagged` and `tag_type` before `is_extern` and `is_packed`
+    - The flags of `PointerInfo`, `SliceInfo`, `ArrayInfo`, `StructInfo` and `UnionInfo` default to `false`, `EnumInfo.exhaustive` to `true`, and `FnInfo`'s `variadic`, `has_self` and `callconv` to `false`, `false` and `.c`, so a descriptor names only what differs
+    - std, compiler_rt and the examples use the positional form
 - **Breaking:** reflection fields that used a sentinel for "none" are `Option`s (#806)
     - `StructFieldInfo.alignment` and `FnInfo.alignment` are `Option(usize)`, empty for a natural alignment where they were 0, so a descriptor writes `.alignment = .of(16)`
     - `UnionInfo.tag_type` is an `Option(type)`, empty for `union(enum)` and untagged unions where it was `void`, so `@Union` takes `.tag_type = .of(MyEnum)`
@@ -1525,4 +1541,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Capacity grows by half again plus about a cache line of elements, and a failed allocation leaves the list as it was
 - `std.mem.eql` compares integer and `bool` slices by their bytes, as Zig's `eqlBytes` does: up to 16 bytes in a few overlapping loads, and longer slices a vector register at a time, the last block overlapping the one before. Floats still compare with `==`, so NaN and -0.0 keep their meaning, and compile-time calls compare item by item
 - `Comparable.max`, `min` and `clamp`, `Option.unwrap_or` and `Result.unwrap_or` take their arguments as `&T`, so a large one isn't copied; calls are written as before
+- **Breaking:** the `Option` and `Result` callbacks that only look at the value take it by reference: `is_some_and`, `is_none_or`, `filter` and `inspect` take `impl Fn(val: &T)`, and `is_ok_and`, `is_err_and`, `inspect` and `inspect_err` take `&T` or `&E`, so a large payload isn't copied for each call. A callback reads the value with `*v`
+    - Callbacks that build a new value from it, as `map`, `and_then` and `map_or` do, still take it by value; `opt.as_ref().map(f)` hands `f` a reference instead
 - Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
+- `std.hash` holds the hashing interfaces, as a base for hash algorithms and hash maps (#860)
+    - `Hasher` takes bytes through `write` and gives a `u64` from `finish`; `write_u8` through `write_u128`, `write_usize` and `write_len` default to `write` and can be overridden for speed
+    - `Hashable` requires `std.cmp.Equatable`. Integers of every width, `bool`, `void`, pointers (by address), and slices and arrays of `Hashable` types implement it, as do `Option`, `Result` and `std.cmp.Order`
+    - Structs, tagged unions and enums take `@[derive(std.hash.Hashable)]`, which hashes each field, leaving out `@[mark(std.cmp.Skip)]` fields as equality does

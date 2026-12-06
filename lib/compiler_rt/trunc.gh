@@ -152,7 +152,7 @@ const truncl = fn(x: c_longdouble) callconv(.c): c_longdouble {
     const bias = (1 << exponent - 1) - 1;
 
     const bits = @bitSizeOf(T);
-    const U = @Int(.{ .signedness = .unsigned, .bits = bits });
+    const U = @Int(.unsigned, bits);
     const shift = bits - mantissa;
 
     let u: U = @bitCast(x);

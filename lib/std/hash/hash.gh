@@ -1,0 +1,316 @@
+//! Hashing based on a `Hashable` interface whose value feeds itself to a `Hasher`,
+//! which turns the bytes into a `u64`.
+//!
+//! Values that are `==` hash the same. Integers are written in native byte order, so a hash is
+//! stable within one target but not across targets or releases.
+import std;
+
+/// An algorithm that turns bytes into a `u64`
+pub const Hasher = interface {
+    /// Feeds bytes in. Writing `a` then `b` must hash the same as writing `a ++ b`.
+    pub const write = fn(&mut self, bytes: []u8): void;
+
+    /// The hash of everything written so far, preserving state.
+    pub const finish = fn(&self): u64;
+    pub const write_u8 = fn(&mut self, x: u8): void {
+        let bytes: [1]u8 = .{ x };
+        self.write(bytes[0..]);
+    };
+    pub const write_u16 = fn(&mut self, x: u16): void {
+        let bytes: [2]u8 = @bitCast(x);
+        self.write(bytes[0..]);
+    };
+    pub const write_u32 = fn(&mut self, x: u32): void {
+        let bytes: [4]u8 = @bitCast(x);
+        self.write(bytes[0..]);
+    };
+    pub const write_u64 = fn(&mut self, x: u64): void {
+        let bytes: [8]u8 = @bitCast(x);
+        self.write(bytes[0..]);
+    };
+    pub const write_u128 = fn(&mut self, x: u128): void {
+        let bytes: [16]u8 = @bitCast(x);
+        self.write(bytes[0..]);
+    };
+    pub const write_usize = fn(&mut self, x: usize): void {
+        let bytes: [@sizeOf(usize)]u8 = @bitCast(x);
+        self.write(bytes[0..]);
+    };
+
+    /// A length written before a variable number of items.
+    /// Meant to result in `("ab", "c")` and `("a", "bc")` hashing differently
+    pub const write_len = fn(&mut self, n: usize): void {
+        self.write_usize(n);
+    };
+};
+
+/// A value that can feed itself to a `Hasher`. Values that are `==` must hash the same, so a
+/// type that writes `eq` by hand writes `hash` to match.
+/// - Integers, `bool`, `void`, pointers, and the slices and arrays of `Hashable` types implement it.
+/// - References are transparent and do not implement this, and floats don't as they aren't Equatable.
+pub const Hashable = interface : std.cmp.Equatable {
+    /// The default hashes a struct field by field.
+    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Structs are compared in field declration order
+    /// - Union must be tagged and are compared by their tag, then their payload
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        const T = @This();
+        const info = @typeInfo(T);
+        if comptime (info == .struct) {
+            unroll for (info.struct.fields) |field| {
+                if comptime (!std.meta.has_marker(field, std.meta.Skip)) {
+                    require_field(T, field.name, field.type);
+                    @field(self, field.name).hash(hasher);
+                }
+            }
+        } else if comptime (info == .union) {
+            std.meta.require_tagged(T, "hash");
+
+            let tag = @tagName(*self);
+            unroll for (info.union.fields, 0..) |field, i| {
+                if (tag == field.name) {
+                    hasher.write_usize(i);
+                    if comptime (!std.meta.has_marker(field, std.meta.Skip)) {
+                        require_field(T, field.name, field.type);
+                        @field(self, field.name).hash(hasher);
+                    }
+                    return;
+                }
+            }
+            unreachable;
+        } else if comptime (info == .enum) {
+            @backingInt(*self).hash(hasher);
+        } else @compileError(@typeName(T) ++ " can't take the default `hash`; write it");
+    };
+};
+
+/// Reports a field the default `hash` can't hash, naming it
+const require_field = fn(comptime T: type, comptime name: []u8, comptime F: type): void {
+    if comptime (!@implements(F, Hashable)) {
+        @compileError(@typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++
+            "', which isn't `std.hash.Hashable`; write `hash` yourself");
+    }
+};
+
+// Every integer width. A value is zero-extended to the next of 8, 16, 32, 64 or 128 bits, or to
+// a multiple of 64 past that, so padding bits never reach the hasher.
+impl(s: std.meta.Signedness, n: u16) Hashable for @Int(s, n) {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        const Bits = @Int(.unsigned, n);
+        let bits: Bits = @bitCast(*self);
+        if comptime (n == 0) {
+            return;
+        } else if comptime (n <= 8) {
+            hasher.write_u8(bits);
+        } else if comptime (n <= 16) {
+            hasher.write_u16(bits);
+        } else if comptime (n <= 32) {
+            hasher.write_u32(bits);
+        } else if comptime (n <= 64) {
+            hasher.write_u64(bits);
+        } else if comptime (n <= 128) {
+            hasher.write_u128(bits);
+        } else {
+            const Wide = @Int(.unsigned, (n + 63) / 64 * 64);
+            let bytes: [@sizeOf(Wide)]u8 = @bitCast(@as(Wide, bits));
+            hasher.write(bytes[0..]);
+        }
+    };
+}
+
+impl Hashable for usize {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_usize(*self);
+    };
+}
+
+impl Hashable for isize {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_usize(@bitCast(*self));
+    };
+}
+
+impl Hashable for bool {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_u8(if (*self) 1 else 0);
+    };
+}
+
+// `void` has one value, so it writes nothing
+impl Hashable for void {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        _ = self;
+        _ = hasher;
+    };
+}
+
+// The length is runtime known so it is written.
+impl(T: type) Hashable for []T where T: Hashable {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_len(self.len);
+        if comptime (T == u8) {
+            hasher.write(*self);
+        } else {
+            for (*self) |item| {
+                item.hash(hasher);
+            }
+        }
+    };
+}
+
+// The length is part of the type so it isn't written.
+impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        if comptime (T == u8) {
+            hasher.write(self[0..]);
+        } else {
+            for (*self) |item| {
+                item.hash(hasher);
+            }
+        }
+    };
+}
+
+// Hashes the address to stay consistent with `==`
+impl(T: type) Hashable for ^T {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        hasher.write_usize(@intFromPtr(*self));
+    };
+}
+
+impl(T: type) Hashable for std.Option(T) where T: Hashable {}
+
+impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hashable {}
+
+impl Hashable for std.cmp.Order {}
+
+/// TODO(tcs): Use the FNV1a hash algorithm once it lands
+const TestHasher = struct {
+    state: u64 = 0xCBF29CE484222325u64,
+};
+
+impl Hasher for TestHasher {
+    pub const write = fn(&mut self, bytes: []u8): void {
+        for (bytes) |b| {
+            self.state ^= b;
+            self.state *%= 0x100000001B3u64;
+        }
+    };
+
+    pub const finish = fn(&self): u64 {
+        return self.state;
+    };
+}
+
+const hash_of = fn(value: &auto): u64 where @TypeOf(*value): Hashable {
+    let mut h: TestHasher = .{};
+    value.hash(&mut h);
+    return h.finish();
+};
+
+const bytes_hash = fn(bytes: []u8): u64 {
+    let mut h: TestHasher = .{};
+    h.write(bytes);
+    return h.finish();
+};
+
+test Hashable "integers hash their zero-extended bits" {
+    @expect(hash_of(&@as(u8, 5)) == bytes_hash(&[_]u8{ 5 }));
+    @expect(hash_of(&@as(u7, 5)) == hash_of(&@as(u8, 5)));
+    @expect(hash_of(&@as(i8, -1)) == hash_of(&@as(u8, 0xFF)));
+    @expect(hash_of(&@as(u32, 7)) == hash_of(&@as(u32, 7)));
+    @expect(hash_of(&@as(u32, 7)) != hash_of(&@as(u32, 8)));
+    @expect(hash_of(&@as(u200, 1)) == hash_of(&@as(u256, 1)));
+    @expect(hash_of(&true) != hash_of(&false));
+}
+
+test Hashable "a slice writes its length, then its items" {
+    const ab: []u8 = "ab";
+    const c: []u8 = "c";
+    const a: []u8 = "a";
+    const bc: []u8 = "bc";
+    @expect(hash_of(&Pair{ .first = ab, .second = c }) !=
+        hash_of(&Pair{ .first = a, .second = bc }));
+    @expect(hash_of(&[_]u16{ 1, 2 }) == hash_of(&[_]u16{ 1, 2 }));
+    let mut buf: [2]mut u8 = .{ 'a', 'b' };
+    let view: []mut u8 = buf[0..];
+    @expect(hash_of(&view) == hash_of(&ab));
+}
+
+@[derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
+
+@[derive(std.cmp.Equatable, Hashable)] const Entry = struct {
+    key: u32,
+    @[mark(std.meta.Skip)] hits: u32,
+};
+
+@[derive(std.cmp.Equatable, Hashable)] const Shape = union(enum) {
+    circle: u32,
+    square: u32,
+    none: void,
+};
+
+@[derive(std.cmp.Equatable, Hashable)] const Color = enum { red, green, blue };
+
+test Hashable "derived hashes agree with `==`" {
+    const a = Entry{ .key = 1, .hits = 5 };
+    const b = Entry{ .key = 1, .hits = 9 };
+    @expect(a == b and hash_of(&a) == hash_of(&b));
+    @expect(hash_of(&a) != hash_of(&Entry{ .key = 2, .hits = 5 }));
+
+    const circle: Shape = .{ .circle = 3 };
+    const square: Shape = .{ .square = 3 };
+    @expect(hash_of(&circle) != hash_of(&square));
+    @expect(hash_of(&circle) == hash_of(&Shape{ .circle = 3 }));
+
+    @expect(hash_of(&Color.red) != hash_of(&Color.green));
+    @expect(hash_of(&Color.blue) == hash_of(&Color.blue));
+}
+
+test Hashable "Option, Result and Order hash their contents" {
+    const some: std.Option(u32) = .of(3);
+    const none: std.Option(u32) = .empty;
+    @expect(hash_of(&some) == hash_of(&std.Option(u32).of(3)) and hash_of(&some) != hash_of(&none));
+    const ok: std.Result(u32, u8) = .{ .ok = 1 };
+    const err: std.Result(u32, u8) = .{ .err = 1 };
+    @expect(hash_of(&ok) != hash_of(&err));
+    @expect(hash_of(&std.cmp.Order.lt) != hash_of(&std.cmp.Order.gt));
+}
+
+test Hashable "pointers hash their address and references hash as what they refer to" {
+    let pair = [_]u32{ 1, 1 };
+    let first = ^pair[0];
+    let second = ^pair[1];
+    @expect(hash_of(&first) != hash_of(&second));
+    let mut direct: TestHasher = .{};
+    first.hash(&mut direct);
+    @expect(direct.finish() == hash_of(&first));
+    const x: u32 = 1;
+    const y: u32 = 1;
+    const r: &u32 = &x;
+    let mut h: TestHasher = .{};
+    r.hash(&mut h);
+    @expect(h.finish() == hash_of(&y));
+}
+
+test Hashable "only `Equatable` types are `Hashable`" {
+    @expect(@implements(u7, Hashable) and @implements(i200, Hashable));
+    @expect(@implements([]u8, Hashable) and @implements([]mut u8, Hashable));
+    @expect(@implements([4][]u8, Hashable) and @implements(&[]u8, Hashable));
+    @expect(@implements(^f32, Hashable));
+    @expect(!@implements(f32, Hashable) and !@implements([]f64, Hashable));
+    @expect(!@implements(struct { a: u8 }, Hashable));
+}
+
+const pair_hash = fn(first: []u8): u64 {
+    let mut h: TestHasher = .{};
+    const pair = Pair{ .first = first, .second = "c" };
+    pair.hash(&mut h);
+    return h.finish();
+};
+
+test Hashable "hashing folds at compile time" {
+    const folded = pair_hash("ab");
+    let first: []u8 = "ab";
+    @expect(folded == pair_hash(first));
+}

@@ -179,7 +179,7 @@ TEST_CASE("A type where a compile-time integer belongs is a diagnostic (#649)") 
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised("const f = fn(p: ^align(u32) u32): u32 { return 0; };",
                           sema::error::TYPE_MISMATCH));
-    CHECK(helpers::raised("const V = @Vector(u32, 0);", sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised("const V = @Vector(u32, 0);", sema::error::TYPE_USED_AS_VALUE));
 }
 
 TEST_CASE("Compile-time patterns before a runtime-valued one keep their order (#650)") {

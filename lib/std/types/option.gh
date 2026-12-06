@@ -117,8 +117,8 @@ test Option "is_some, is_none and their predicate forms" {
     @expect(some.is_some() and !some.is_none());
     @expect(none.is_none() and !none.is_some());
 
-    const even = fn(v: i32): bool {
-        return v % 2 == 0;
+    const even = fn(v: &i32): bool {
+        return *v % 2 == 0;
     };
 
     @expect(some.is_some_and(even));
@@ -167,8 +167,8 @@ test Option "map_or and map_or_else" {
 test Option "inspect sees the value and returns the option" {
     let mut seen: i32 = 0;
     let o: Option(i32) = .of(3);
-    let back = o.inspect(fn(v: i32): void |&mut seen| {
-        seen = v;
+    let back = o.inspect(fn(v: &i32): void |&mut seen| {
+        seen = *v;
     });
     @expect(seen == 3);
     @expect(back.unwrap() == 3);
@@ -193,8 +193,8 @@ test Option "and_then, or_else and filter" {
         return .of(1);
     }).unwrap() == 8);
 
-    const big = fn(v: i32): bool {
-        return v > 5;
+    const big = fn(v: &i32): bool {
+        return *v > 5;
     };
 
     @expect(eight.filter(big).unwrap() == 8);

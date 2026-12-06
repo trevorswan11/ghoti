@@ -452,7 +452,14 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
 
         const bool direct{std::ranges::any_of(
             impls, [&](const auto applied) { return applied->interface == wanted; })};
-        if (!direct) { return false; }
+
+        // A required comparison interface may hold with no impl, as `Equatable` does for `u8`
+        if (!direct) {
+            const bool computed{&wanted != &iface && comparison_of(wanted) &&
+                                TRY(implements(target, wanted))};
+            if (!computed) { return false; }
+            continue;
+        }
         if (const auto n{nominal_of(wanted)}) {
             for (const auto& required : interface_requirements(*n)) {
                 pending.emplace_back(required.type);
@@ -488,6 +495,11 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         for (const auto& required : interface_requirements(*iface)) {
             if (std::ranges::any_of(
                     *impls, [&](const auto other) { return other->interface == *required.type; })) {
+                continue;
+            }
+
+            // The language's own types meet the comparison interfaces with no impl to find
+            if (const auto met{implements(*applied.target, *required.type)}; !met || *met) {
                 continue;
             }
             const auto required_name{ctx_.type_display_name(*required.type)};

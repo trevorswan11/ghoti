@@ -13,8 +13,8 @@
 namespace ghoti::sema {
 
 auto std_path_of(std::string_view name) noexcept -> stdx::option<std::string_view> {
-    const auto found{std::ranges::find(STD_NAMES, name, &std_name::builtin)};
-    if (found == STD_NAMES.end()) { return stdx::none; }
+    const auto found{std::ranges::find(STD_REEXPORTED_TYPE_NAMES, name, &std_name::builtin)};
+    if (found == STD_REEXPORTED_TYPE_NAMES.end()) { return stdx::none; }
     return found->std_path;
 }
 

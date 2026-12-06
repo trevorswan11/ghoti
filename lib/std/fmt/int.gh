@@ -74,7 +74,7 @@ pub const format_radix = fn(
 
     // The type must have the same size as `base` or be wider in order for the division to work
     const min_int_bits = @max(value_info.bits, 8u16);
-    const MinInt = @Int(.{ .signedness = .unsigned, .bits = min_int_bits });
+    const MinInt = @Int(.unsigned, min_int_bits);
 
     // The worst case in terms of space needed is base 2, plus 1 for the sign and 2 for the alt prefix
     let mut buf: [1 + 2 + @max(value_info.bits, 1u16)]mut u8 = undefined;
@@ -82,7 +82,7 @@ pub const format_radix = fn(
     let mut is_negative = false;
     let mut a: MinInt = blk: {
         if comptime (value_info.signedness == .signed) {
-            const SameUnsigned = @Int(.{ .signedness = .unsigned, .bits = value_info.bits });
+            const SameUnsigned = @Int(.unsigned, value_info.bits);
             let bits = @bitCast(SameUnsigned, value);
             is_negative = value < 0;
             break :blk if (is_negative) 0 -% bits else bits;

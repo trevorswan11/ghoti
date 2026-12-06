@@ -8,7 +8,7 @@ import "float.gh" as float;
     const T = @TypeOf(x);
     comptime @assert(@typeInfo(T) == .float);
 
-    const TBits = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+    const TBits = @Int(.unsigned, @typeInfo(T).float.bits);
     const remove_sign = ~@as(TBits, 0) >> 1;
     return @bitCast(TBits, x) & remove_sign == @bitCast(TBits, float.inf(T));
 };

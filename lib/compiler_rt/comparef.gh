@@ -319,8 +319,8 @@ const __unordtf2 = fn(a: f128, b: f128) callconv(.c): Unordered {
 
 @[inline(.always)] const cmpf2 = fn(comptime T: type, a: T, b: T): std.Option(Order) {
     const bits = @typeInfo(T).float.bits;
-    const SRep = @Int(.{ .signedness = .signed, .bits = bits });
-    const Rep = @Int(.{ .signedness = .unsigned, .bits = bits });
+    const SRep = @Int(.signed, bits);
+    const Rep = @Int(.unsigned, bits);
 
     const significand_bits = std.math.float_mantissa_bits(T);
     const exponent_bits = std.math.float_exponent_bits(T);
@@ -355,7 +355,7 @@ const __unordtf2 = fn(a: f128, b: f128) callconv(.c): Unordered {
 };
 
 @[inline(.always)] const unord = fn(comptime T: type, a: T, b: T): bool {
-    const Rep = @Int(.{ .signedness = .unsigned, .bits = @typeInfo(T).float.bits });
+    const Rep = @Int(.unsigned, @typeInfo(T).float.bits);
 
     const significand_bits = std.math.float_mantissa_bits(T);
     const exponent_bits = std.math.float_exponent_bits(T);

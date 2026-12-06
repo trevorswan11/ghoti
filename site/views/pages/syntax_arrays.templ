@@ -23,6 +23,18 @@ templ SyntaxArraysPage() {
 		</code>
 	</pre>
 	<ul>
+		<li>
+			<code>{ "@splat(x)" }</code> fills an array (or vector) with copies of <code>x</code>, taking its type from where it's used, or from a first argument as in <code>{ "@splat([4]u8, 0)" }</code>. Its operand has the element type, so an inner <code>{ "@splat" }</code> or inferred cast needs no type of its own:
+		</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `let mut grid: [256]mut [256]mut u8 = @splat(@splat(0));
+let lanes: [2]@Vector(4, f32) = @splat(@splat(1.0));
+let bytes: [3]u8 = @splat(@intCast(n));` }
+		</code>
+	</pre>
+	<ul>
 		<li>Arrays do not decay to pointers implicitly as they do in C</li>
 		<li>
 			To call a C function that takes in a pointer that is actually an array, pass the array's <code>.ptr</code>, a pointer to its first element (<code>[N]mut T</code> gives <code>^mut T</code>)
