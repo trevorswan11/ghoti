@@ -243,9 +243,11 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
                             sema::error::ILLEGAL_VOLATILE_QUALIFIER,
                             "A reference can't be volatile; read through a `^volatile T` instead");
     }
-    // A slice's elements are stored by value, which a pointer or reference's pointee isn't. A
-    // `Ctor(auto)` element is checked where the whole type is used, as `auto` is
+
+    // A `Ctor(auto)` element is checked where the whole type is used
     const bool pattern{elem.get_data().is<sema::types::ctor_pattern>()};
+
+    // A slice's elements are stored by value, which a pointer or reference's pointee isn't
     if ((t == tag::slice_type && !pattern) || elem.get_kind() == sema::type_kind::INTERFACE) {
         TRY(check_storable(elem, src));
     }
