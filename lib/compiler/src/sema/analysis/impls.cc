@@ -81,8 +81,7 @@ constexpr std::string_view REFERENCE_TARGET{
     }
 }
 
-// Whether an impl written for `built` applies to `target`: the same type, a `mut` view of a const
-// container, or a sentinel slice or array of a plain one, at every level
+// Whether an impl written for `built` applies to `target`
 [[nodiscard]] auto covers(const sema::type& built, const sema::type& target) -> bool {
     if (&built == &target || sema::is_same_unqualified(built, target)) { return true; }
     if (built.get_kind() != target.get_kind()) { return false; }
@@ -297,8 +296,7 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
 
     // A plain impl names its target outright
     if (shape.params.empty()) {
-        // A target that failed to evaluate reported its error where the impl is written, and it
-        // matches no type rather than failing every type's impl lookup
+        // A target that failed to evaluate reported its error where the impl is written
         if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
         analyzer   a{*this, *entry.owner};
         const auto named{a.eval_type(shape.target, src)};
@@ -315,9 +313,7 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
         return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
     }
 
-    // A parameterized impl matches the instances of the ctor it calls with its parameters, or the
-    // slices, arrays, pointers, references and integers its target spells. A malformed target is
-    // reported once and matches nothing after
+    // A parameterized impl matches the instances of the ctor it calls with its parameters
     if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
     const auto pattern{yielded_inst(m, shape.target)};
     const auto broken{
