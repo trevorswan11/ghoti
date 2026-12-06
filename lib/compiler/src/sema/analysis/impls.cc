@@ -17,6 +17,7 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/compilation.hh"
 #include "compiler/sema/analysis/helpers.hh"
@@ -28,6 +29,9 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
+#include "stdx/assert.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -548,8 +552,7 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
         return element(elem_ref, arr.underlying);
     }
     case tag::builtin: {
-        // `@Int(s, n)` or `@Int(.{ .signedness = s, .bits = n })` matches every integer of a
-        // width it can spell
+        // `@Int(...)` matches every integer of a width it can spell
         rec.skip_u32();
         const auto args{rec.refs_field()};
         if (target.get_kind() != sema::type_kind::INT) { return false; }
