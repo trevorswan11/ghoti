@@ -738,6 +738,7 @@ pub const PartialComparable = interface : PartialEquatable {
     };
 };
 
+/// A total order, agreeing with `eq`
 pub const Comparable = interface : PartialComparable + Equatable {
     /// How the two order
     /// - Fields marked with `std.meta.Skip` are skipped

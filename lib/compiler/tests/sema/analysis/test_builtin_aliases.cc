@@ -25,7 +25,7 @@ namespace ghoti::tests {
 namespace {
 
 // What follows both names in the check that they are one declaration: arguments for a type
-// constructor, a field path for a value
+// constructor or generic function, a field path for a value
 struct probe {
     std::string_view name;
     std::string_view suffix;
@@ -36,6 +36,9 @@ constexpr std::array PROBES{
     probe{"Result", "(i32, bool)"},
     probe{"Flow", "(i32, bool)"},
     probe{"cpu", ".model.len"},
+    probe{"has_marker", R"((@typeInfo(struct { x: i32 }).@"struct".fields[0], i32))"},
+    probe{"require_tagged", R"((std.Option(i32), "x"))"},
+    probe{"tag_index", R"((std.Option(i32), "none"))"},
 };
 
 [[nodiscard]] auto probe_of(std::string_view name) -> std::string_view {
