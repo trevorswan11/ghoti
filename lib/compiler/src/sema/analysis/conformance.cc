@@ -490,6 +490,12 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                     *impls, [&](const auto other) { return other->interface == *required.type; })) {
                 continue;
             }
+
+            // The language's own types meet the comparison interfaces with no impl to find, and a
+            // failed lookup already reported its error
+            if (const auto met{implements(*applied.target, *required.type)}; !met || *met) {
+                continue;
+            }
             const auto required_name{ctx_.type_display_name(*required.type)};
             DISCARD(report(
                 u,

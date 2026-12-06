@@ -709,6 +709,23 @@ pub const main = fn(): i32 { return (P{ .id = 1 }).greet(); };
         CHECK(at->get_notes()[0].at->span.start.line == 2);
     }
 
+    SECTION("A primitive meets a comparison requirement without an impl") {
+        helpers::expect_accepted(R"(
+            const Hashy = interface : builtin.Equatable { pub const h = fn(&self): u64; };
+            impl Hashy for u32 { pub const h = fn(&self): u64 { return *self; }; }
+            pub const main = fn(): i32 { return @intCast((5u32).h()); };
+        )");
+    }
+
+    SECTION("A float still lacks `Equatable`") {
+        CHECK(checker_raised(R"(
+            const Hashy = interface : builtin.Equatable { pub const h = fn(&self): u64; };
+            impl Hashy for f64 { pub const h = fn(&self): u64 { return 0; }; }
+            pub const main = fn(): i32 { return 0; };
+        )",
+                             sema::error::MISSING_REQUIRED_IMPL));
+    }
+
     SECTION("Every interface in `A + B` is required") {
         CHECK(checker_raised(R"(
             const A = interface { pub const a = fn(&self): i32; };
