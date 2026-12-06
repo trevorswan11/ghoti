@@ -21,6 +21,9 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
 
         const Self = @This();
 
+        /// The capacity of the fist allocation, sized to fit roughly one cache line
+        const init_capacity = @max(1uz, std.cpu.cache_line_size / @sizeOf(T));
+
         const Result = fn(comptime Ok: type): type {
             return std.Result(Ok, AllocError);
         };
@@ -41,15 +44,15 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Safely retrieves the remaining caappcity of the list as a slice.
         /// The returned slice can be used to fill the list with data, but
         /// `len` must be updated to validate the element pointers.
-        pub const unused_capacity_slice = fn(self): []mut T {
+        pub const unused_capacity_slice = fn(&mut self): []mut T {
             if (self.items.len == self.capacity) return &.{};
-            return self.allocated()[self.len..];
+            return self.allocated()[self.items.len..];
         };
 
         /// Retrieve a reference to the last element of the list, if present.
         pub const last = fn(&mut? self): std.Option(&mut? T) {
             if (self.items.len == 0) return .empty;
-            return .of(self.items[self.items.len - 1]);
+            return .of(&mut? self.items[self.items.len - 1]);
         };
 
         /// Creates a new list with the requested capacity backed by the user-managed allocator.
@@ -90,13 +93,16 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - This operation is amortized O(1)
         /// - Invalidates element pointers if an allocation is needed
         pub const push = fn(&mut self, allocator: Allocator, item: T): Result(void) {
-            unreachable;
+            self.reserve(allocator, 1)?;
+            self.push_assume_capacity(item);
+            return .done;
         };
 
         /// Append an item to the end of the list, asserting there is space for the item
         pub const push_assume_capacity = fn(&mut self, item: T): void {
             @assert(self.items.len < self.capacity);
-            self.items[self.items.len++] = item;
+            self.items.len += 1;
+            self.items[self.items.len - 1] = item;
         };
 
         /// Insert `item` at index `index`.
@@ -104,10 +110,16 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - This operation is O(n), shifting all elements past the index over
         /// - Invalidates element pointers if an allocation is needed or for those past the index
         /// - Asserts that the index is in bounds or equal to the length
-        pub const insert = fn(&mut self, allocator: Allocator, index: usize, item: T): Result(
-            void
-        ) {
-            unreachable;
+        pub const insert = fn(
+            &mut self,
+            allocator: Allocator,
+            index: usize,
+            item: T,
+        ): Result(void) {
+            @assert(index <= self.items.len);
+            self.reserve(allocator, 1)?;
+            self.insert_assume_capacity(index, item);
+            return .done;
         };
 
         /// Insert `item` at index `index`.  Moves `list[index .. list.len]` to higher indices
@@ -115,22 +127,33 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - This operation is O(n)
         /// - Invalidates element pointers for those past the index
         /// - Asserts that the index is in bounds or equal to the length
-        pub const insert_assume_capacity = fn(&mut self, index: usize, item: T): Result(void) {
-            unreachable;
+        pub const insert_assume_capacity = fn(&mut self, index: usize, item: T): void {
+            @assert(index <= self.items.len);
+            let old_len = self.items.len++;
+            @assert(old_len < self.capacity);
+            @memmove(self.items[index + 1..], self.items[index..old_len]);
+            self.items[index] = item;
         };
 
         /// Append the slice `items` to the end of the list.
         /// - Invalidates element pointers if an allocation is needed
-        pub const extend_from_slice = fn(&mut self, allocator: Allocator, items: []T): Result(
-            void
-        ) {
-            unreachable;
+        pub const extend_from_slice = fn(
+            &mut self,
+            allocator: Allocator,
+            items: []T,
+        ): Result(void) {
+            self.reserve(allocator, items.len)?;
+            self.extend_from_slice_assume_capacity(items);
+            return .done;
         };
 
         /// Append the slice `items` to the end of the list.
         /// - Asserts that the list can hold all of the additional items
-        pub const extend_from_slice_assume_capacity = fn(&mut self, items: []T): Result(void) {
-            unreachable;
+        pub const extend_from_slice_assume_capacity = fn(&mut self, items: []T): void {
+            @assert(self.capacity - self.items.len >= items.len);
+            let old_len = self.items.len;
+            self.items.len += items.len;
+            @memcpy(self.items[old_len..], items);
         };
 
         /// Remove and return the last element of the list if present.
@@ -138,8 +161,8 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         pub const pop = fn(&mut self): std.Option(T) {
             if (self.items.len == 0) return .empty;
             let item = self.items[self.items.len - 1];
-            self.items[self.items.len--] = undefined;
-            return item;
+            self.items.len -= 1;
+            return .of(item);
         };
 
         /// Remove and return the element at the specied location, preserving order.
@@ -147,8 +170,12 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - If `index` is the end of the list, this is equivalent to `pop`
         /// - Invalidates pointers to the element and all elements after it
         /// - Asserts that the index is in bounds of the list
-        pub const remove = fn(&mut self, index: usize): std.Option(T) {
-            unreachable;
+        pub const remove = fn(&mut self, index: usize): T {
+            @assert(index < self.items.len);
+            let item = self.items[index];
+            @memmove(self.items[index..self.items.len - 1], self.items[index + 1..]);
+            self.items.len--;
+            return item;
         };
 
         /// Remove and return the element at the specied location, invalidating order.
@@ -156,8 +183,12 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - If `index` is the end of the list, this is equivalent to `pop`
         /// - Invalidates pointers to the removed element as well as the last element
         /// - Asserts that the index is in bounds of the list
-        pub const swap_remove = fn(&mut self, index: usize): std.Option(T) {
-            unreachable;
+        pub const swap_remove = fn(&mut self, index: usize): T {
+            @assert(index < self.items.len);
+            let item = self.items[index];
+            self.items[index] = self.items[self.items.len - 1];
+            self.items.len -= 1;
+            return item;
         };
 
         /// Shortens the length of the list to the provided `len`
@@ -166,7 +197,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// - This is a no-op if new_len is greater than the current len
         pub const truncate = fn(&mut self, new_len: usize): void {
             if (new_len > self.items.len) return;
-            self.itens.len = new_len;
+            self.items.len = new_len;
         };
 
         /// Invalidates all element pointers while retaining capacity
@@ -177,42 +208,102 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         /// Releases the allocated slice and invalidates all element pointers.
         pub const clear_and_free = fn(&mut self, allocator: Allocator): void {
             allocator.free(self.allocated());
-            self.items.len = 0;
-            self.capacity = 0;
+            self = .empty;
         };
 
         /// Reserves capacity for at least `additional` more elements to be inserted in the list.
-        /// After calling reserve, capacity will be greater than or equal to `items.len + additional`
-        pub const reserve = fn(&mut self, allocator: Allocator, additional: usize): Result(void) {
-            unreachable;
+        /// - After calling reserve, capacity will be greater than or equal to `items.len + additional`
+        /// - Invalidates element pointers if an allocation is needed
+        pub const reserve = fn(
+            &mut self,
+            allocator: Allocator,
+            additional: usize,
+        ): Result(void) {
+            let minimum = checked_add(self.items.len, additional)?;
+            if (minimum <= self.capacity) return .done;
+            return self.set_capacity(allocator, self.calculate_grow(minimum));
         };
 
         /// Reserves capacity for exactly `additional` more elements to be inserted in the list.
-        /// After calling reserve, capacity will be equal to `items.len + additional`
-        pub const reserve_exact = fn(&mut self, allocator: Allocator, additional: usize): Result(
-            void
-        ) {
-            unreachable;
+        /// - After calling reserve, capacity will be equal to `items.len + additional`
+        /// - Invalidates element pointers if an allocation is needed
+        pub const reserve_exact = fn(
+            &mut self,
+            allocator: Allocator,
+            additional: usize,
+        ): Result(void) {
+            let minimum = checked_add(self.items.len, additional)?;
+            if (minimum <= self.capacity) return .done;
+            return self.set_capacity(allocator, minimum);
         };
 
         /// Shortens the length of the list to the provided `len`
         /// - If `len` is 0, this is equivalent to calling `clear_and_free`
         /// - This is a no-op if the current `len` exceeds the current `capacity`
         pub const shrink_to_fit = fn(&mut self, allocator: Allocator): Result(void) {
-            if (self.items.len < self.capacity) {
-                return self.resize(allocator, self.items.len);
-            }
-            return .done;
+            return match (self.items.len) {
+                self.capacity => .done,
+                0 => blk: {
+                    self.clear_and_free(allocator);
+                    break :blk Result(void).done; // TODO(tcs): context not forwarded here
+                },
+                _ => |len| self.set_capacity(allocator, len),
+            };
         };
 
         /// Resizes the list in place so that `items.len` is equal to `new_len`
         /// - If new_len is greater than len, the list is extended by the difference,
         ///   with each additional slot filled with value
         /// - If new_len is less than len, the list is simply truncated (see `truncate`)
-        pub const resize = fn(&mut self, allocator: Allocator, new_len: usize, value: T): Result(
-            void
-        ) {
-            unreachable;
+        pub const resize = fn(
+            &mut self,
+            allocator: Allocator,
+            new_len: usize,
+            value: T,
+        ): Result(void) {
+            if (new_len <= self.items.len) {
+                self.truncate(new_len);
+                return .done;
+            }
+
+            let old_len = self.items.len;
+            self.reserve(allocator, new_len - old_len)?;
+            self.items.len = new_len;
+            @memset(self.items[old_len..], value);
+            return .done;
+        };
+
+        /// Moves `items` into an allocation of exactly `new_capacity` elements.
+        /// Asserts that `new_capacity` is not zero
+        const set_capacity = fn(
+            &mut self,
+            allocator: Allocator,
+            new_capacity: usize,
+        ): Result(void) {
+            @assert(new_capacity > 0 and new_capacity >= self.items.len);
+            let len = self.items.len;
+            let old_mem = self.allocated();
+            if (allocator.remap(old_mem, new_capacity)) |new_mem| {
+                self.items = new_mem[..len];
+                self.capacity = new_capacity;
+                return .done;
+            }
+
+            // Only copy elements that are live
+            let new_mem = allocator.alloc(T, new_capacity)?;
+            @memcpy(new_mem[..len], self.items);
+            allocator.free(old_mem);
+            self.items = new_mem[..len];
+            self.capacity = new_capacity;
+            return .done;
+        };
+
+        /// Calculates the grow capacity based on half of `capacity` plus `init_capacity`
+        /// until it reaches the `minimum`
+        const calculate_grow = fn(self, minimum: usize): usize {
+            let mut new = self.capacity;
+            while (new < minimum) : (new +|= new / 2 + init_capacity) {}
+            return new;
         };
 
         /// Computes the overflow-checked addition of a and b, returned OOM if overflowed
@@ -466,18 +557,16 @@ test ArrayList "nested lists" {
     @expect(outer.items[3].items.len == 3);
 }
 
-@cfg (std.os.HAS_BACKEND) {
-    test ArrayList "allocation failure leaves the list intact" {
-        let mut failing: std.testing.FailingAllocator(.{ .fail_index = .of(1uz) }) =
-            .new(std.testing.allocator);
-        let allocator = failing.allocator();
-        let mut a: ArrayList(u8) = .empty;
-        defer a.deinit(allocator);
+test ArrayList "allocation failure leaves the list intact" {
+    let mut failing: std.testing.FailingAllocator(.{ .fail_index = .of(1uz) }) =
+        .new(std.testing.allocator);
+    let allocator = failing.allocator();
+    let mut a: ArrayList(u8) = .empty;
+    defer a.deinit(allocator);
 
-        a.reserve_exact(allocator, 2)?;
-        a.extend_from_slice(allocator, "ab")?;
-        @expect(a.push(allocator, 'c') == .fail(AllocError.out_of_memory));
-        @expect(mem.eql(u8, a.items, "ab"));
-        @expect(a.capacity == 2);
-    }
+    a.reserve_exact(allocator, 2)?;
+    a.extend_from_slice(allocator, "ab")?;
+    @expect(a.push(allocator, 'c') == .fail(AllocError.out_of_memory));
+    @expect(mem.eql(u8, a.items, "ab"));
+    @expect(a.capacity == 2);
 }
