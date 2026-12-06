@@ -1,11 +1,17 @@
 //! A dynamic array, backed by an unmanged allocator.
+//!
+//! Based on:
+//! - https://github.com/trevorswan11/ghoti/blob/4577f3279f5ab09e32a13b8cacb044da686e64bd/include/util/containers/array_list.h
+//! - https://github.com/trevorswan11/ghoti/blob/4577f3279f5ab09e32a13b8cacb044da686e64bd/src/util/containers/array_list.c
 import std;
 
 const mem = std.mem;
 const Allocator = mem.Allocator;
+const math = std.math;
 
 /// A contiguous, growable list of items in memory.
-pub const ArrayList = fn(comptime T: type): type {
+// TODO(tcs): Support void?
+pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
     return struct {
         /// The backing stoarge of the array list. Intended to be accessed directly.
         pub items: []mut T = undefined,
@@ -20,15 +26,29 @@ pub const ArrayList = fn(comptime T: type): type {
 
         pub const empty: Self = .{};
 
-        /// Safely retrieves the total allocation slice owned by the array list.
-        pub const allocated = fn(self): []mut T {
-            return @sliceFromPtr(self.items.ptr, self.capacity);
-        };
-
         /// Release all allocated memory.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             allocator.free(self.allocated());
             self = undefined;
+        };
+
+        /// Safely retrieves the total allocation slice owned by the array list.
+        pub const allocated = fn(&mut self): []mut T {
+            return @sliceFromPtr(self.items.ptr, self.capacity);
+        };
+
+        /// Safely retrieves the remaining caappcity of the list as a slice.
+        /// The returned slice can be used to fill the list with data, but
+        /// `len` must be updated to validate the element pointers.
+        pub const unused_capacity_slice = fn(self): []mut T {
+            if (self.items.len == self.capacity) return &.{};
+            return self.allocated()[self.len..];
+        };
+
+        /// Retrieve a reference to the last element of the list, if present.
+        pub const last = fn(&mut? self): std.Option(&mut? T) {
+            if (self.items.len == 0) return .empty;
+            return .of(self.items[self.items.len - 1]);
         };
 
         /// Creates a new list with the requested capacity backed by the user-managed allocator.
@@ -50,15 +70,8 @@ pub const ArrayList = fn(comptime T: type): type {
             };
         };
 
-        /// Releases the allocated slice and invalidates all item pointers.
-        pub const clear_and_free = fn(&mut self, allocator: Allocator): void {
-            allocator.free(self.allocated());
-            self.items.len = 0;
-            self.capacity = 0;
-        };
-
         /// Transfers ownership to the caller, emptying the array list.
-        /// Potentially invalidates item pointers, and makes deinitialization of this array list unneccessary
+        /// Potentially invalidates element pointers, and makes deinitialization of this array list unneccessary
         pub const into_owned_slice = fn(&mut self, allocator: Allocator): Result([]mut T) {
             let old_memory = self.allocated();
             if (allocator.remap(old_memory, self.items.len)) |new_items| {
@@ -71,13 +84,136 @@ pub const ArrayList = fn(comptime T: type): type {
             self.clear_and_free(allocator);
             return .of(new_memory);
         };
+
+        /// Append `item` to the end of the list.
+        /// - This operation is amortized O(1)
+        /// - Invalidates element pointers if an allocation is needed
+        pub const push = fn(&mut self, allocator: Allocator, item: T): Result(void) {
+            unreachable;
+        };
+
+        /// Append an item to the end of the list, asserting there is space for the item
+        pub const push_assume_capacity = fn(&mut self, item: T): Result(void) {
+            unreachable;
+        };
+
+        /// Insert `item` at index `index`.
+        /// - An index equal to the lists length being equivalent to `push`.
+        /// - This operation is O(n), shifting all elements past the index over
+        /// - Invalidates element pointers if an allocation is needed or for those past the index
+        /// - Asserts that the index is in bounds or equal to the length
+        pub const insert = fn(&mut self, allocator: Allocator, index: usize, item: T): Result(
+            void
+        ) {
+            unreachable;
+        };
+
+        /// Insert `item` at index `index`.  Moves `list[index .. list.len]` to higher indices
+        /// to make room, with an index equal to the lists length being equivalent to `push_assume_capacity`.
+        /// - This operation is O(n)
+        /// - Invalidates element pointers for those past the index
+        /// - Asserts that the index is in bounds or equal to the length
+        pub const insert_assume_capacity = fn(&mut self, index: usize, item: T): Result(void) {
+            unreachable;
+        };
+
+        /// Append the slice `items` to the end of the list.
+        /// - Invalidates element pointers if an allocation is needed
+        pub const extend_from_slice = fn(&mut self, allocator: Allocator, items: []T): Result(
+            void
+        ) {
+            unreachable;
+        };
+
+        /// Append the slice `items` to the end of the list.
+        /// - Asserts that the list can hold all of the additional items
+        pub const extend_from_slice_assume_capacity = fn(&mut self, items: []T): Result(void) {
+            unreachable;
+        };
+
+        /// Remove and return the last element of the list if present.
+        /// - Invalidates pointers to the last element
+        pub const pop = fn(&mut self): std.Option(T) {
+            if (self.items.len == 0) return .empty;
+            let item = self.items[self.items.len - 1];
+            self.items[self.items.len--] = undefined;
+            return item;
+        };
+
+        /// Remove and return the element at the specied location, preserving order.
+        /// - This operation is O(n), shifting all elements past the index over
+        /// - If `index` is the end of the list, this is equivalent to `pop`
+        /// - Invalidates pointers to the element and all elements after it
+        /// - Asserts that the index is in bounds of the list
+        pub const remove = fn(&mut self, index: usize): std.Option(T) {
+            unreachable;
+        };
+
+        /// Remove and return the element at the specied location, invalidating order.
+        /// - This operation is O(1), swapping the data at `index` with that at the end of the list
+        /// - If `index` is the end of the list, this is equivalent to `pop`
+        /// - Invalidates pointers to the removed element as well as the last element
+        /// - Asserts that the index is in bounds of the list
+        pub const swap_remove = fn(&mut self, index: usize): std.Option(T) {
+            unreachable;
+        };
+
+        /// Shortens the length of the list to the provided `len`
+        /// - If `len` is 0, this is equivalent to calling `clear`
+        /// - Invalidates element pointers at and past the provided index `len`
+        /// - Asserts that the index is in bounds of the list
+        pub const truncate = fn(&mut self, len: usize): void {
+            unreachable;
+        };
+
+        /// Invalidates all element pointers while retaining capacity
+        pub const clear = fn(&mut self): void {
+            unreachable;
+        };
+
+        /// Releases the allocated slice and invalidates all element pointers.
+        pub const clear_and_free = fn(&mut self, allocator: Allocator): void {
+            allocator.free(self.allocated());
+            self.items.len = 0;
+            self.capacity = 0;
+        };
+
+        /// Reserves capacity for at least `additional` more elements to be inserted in the list.
+        /// After calling reserve, capacity will be greater than or equal to `items.len + additional`
+        pub const reserve = fn(&mut self, allocator: Allocator, additional: usize): Result(void) {
+            unreachable;
+        };
+
+        /// Reserves capacity for exactly `additional` more elements to be inserted in the list.
+        /// After calling reserve, capacity will be equal to `items.len + additional`
+        pub const reserve_exact = fn(&mut self, allocator: Allocator, additional: usize): Result(
+            void
+        ) {
+            unreachable;
+        };
+
+        /// Shortens the length of the list to the provided `len`
+        /// - If `len` is 0, this is equivalent to calling `clear_and_free`
+        pub const shrink_to_fit = fn(&mut self, allocator: Allocator): Result(void) {
+            unreachable;
+        };
+
+        /// Resizes the list in place so that `items.len` is equal to `new_len`
+        /// - If new_len is greater than len, the list is extended by the difference,
+        ///   with each additional slot filled with value
+        /// - If new_len is less than len, the list is simply truncated (see `truncate`)
+        pub const resize = fn(&mut self, allocator: Allocator, new_len: usize, value: T): Result(
+            void
+        ) {
+            unreachable;
+        };
     };
 };
 
 test ArrayList "empty initialization" {
     let a1: ArrayList(u8) = .empty;
     @expect(a1.capacity == 0);
-    let mut a2: ArrayList(ArrayList([]u8)) = .empty;
+    let mut a2: ArrayList(ArrayList(u8)) = .empty;
     @expect(a2.capacity == 0);
 }
 
