@@ -92,13 +92,13 @@ test Result "is_ok, is_err and their predicate forms" {
     let err: Result(i32, u8) = .fail(2);
     @expect(ok.is_ok() and !ok.is_err());
     @expect(err.is_err() and !err.is_ok());
-    @expect(ok.is_ok_and(fn(v: i32): bool {
-        return v == 4;
+    @expect(ok.is_ok_and(fn(v: &i32): bool {
+        return *v == 4;
     }));
-    @expect(err.is_err_and(fn(e: u8): bool {
-        return e == 2;
+    @expect(err.is_err_and(fn(e: &u8): bool {
+        return *e == 2;
     }));
-    @expect(!err.is_ok_and(fn(v: i32): bool {
+    @expect(!err.is_ok_and(fn(v: &i32): bool {
         return true;
     }));
 }
@@ -150,13 +150,13 @@ test Result "inspect and inspect_err" {
     let mut seen_err: u8 = 0;
     let ok: Result(i32, u8) = .of(4);
     let err: Result(i32, u8) = .fail(2);
-    _ = ok.inspect(fn(v: i32): void |&mut seen| {
-        seen = v;
+    _ = ok.inspect(fn(v: &i32): void |&mut seen| {
+        seen = *v;
     });
-    _ = err.inspect_err(fn(e: u8): void |&mut seen_err| {
-        seen_err = e;
+    _ = err.inspect_err(fn(e: &u8): void |&mut seen_err| {
+        seen_err = *e;
     });
-    _ = err.inspect(fn(v: i32): void |&mut seen| {
+    _ = err.inspect(fn(v: &i32): void |&mut seen| {
         seen = 100;
     });
     @expect(seen == 4 and seen_err == 2);

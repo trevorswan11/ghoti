@@ -136,17 +136,17 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Whether it holds a value that `pred` accepts
-        pub const is_some_and = fn(&self, pred: impl Fn(val: T): bool): bool {
+        pub const is_some_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .some => |s| pred(s),
+                .some => |&s| pred(s),
                 .none => false,
             };
         };
 
         /// Whether it holds nothing, or a value that `pred` accepts
-        pub const is_none_or = fn(&self, pred: impl Fn(val: T): bool): bool {
+        pub const is_none_or = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .some => |s| pred(s),
+                .some => |&s| pred(s),
                 .none => true,
             };
         };
@@ -216,9 +216,9 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Calls `func` with the value, if any, and returns the option unchanged
-        pub const inspect = fn(&self, func: impl Fn(val: T): void): @This() {
+        pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
-                .some => |s| func(s),
+                .some => |&s| func(s),
                 .none => {},
             }
             return *self;
@@ -241,9 +241,9 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// The value if `pred` accepts it, else none
-        pub const filter = fn(&self, pred: impl Fn(val: T): bool): @This() {
+        pub const filter = fn(&self, pred: impl Fn(val: &T): bool): @This() {
             return match (self) {
-                .some => |s| if (pred(s)) *self else .empty,
+                .some => |&s| if (pred(s)) *self else .empty,
                 .none => .empty,
             };
         };
@@ -399,18 +399,18 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// Whether it holds a success value that `pred` accepts
-        pub const is_ok_and = fn(&self, pred: impl Fn(val: T): bool): bool {
+        pub const is_ok_and = fn(&self, pred: impl Fn(val: &T): bool): bool {
             return match (self) {
-                .ok => |v| pred(v),
+                .ok => |&v| pred(v),
                 .err => false,
             };
         };
 
         /// Whether it holds an error that `pred` accepts
-        pub const is_err_and = fn(&self, pred: impl Fn(err: E): bool): bool {
+        pub const is_err_and = fn(&self, pred: impl Fn(err: &E): bool): bool {
             return match (self) {
                 .ok => false,
-                .err => |e| pred(e),
+                .err => |&e| pred(e),
             };
         };
 
@@ -503,19 +503,19 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// Calls `func` with the success value, if any, and returns the result unchanged
-        pub const inspect = fn(&self, func: impl Fn(val: T): void): @This() {
+        pub const inspect = fn(&self, func: impl Fn(val: &T): void): @This() {
             match (self) {
-                .ok => |v| func(v),
+                .ok => |&v| func(v),
                 .err => {},
             }
             return *self;
         };
 
         /// Calls `func` with the error, if any, and returns the result unchanged
-        pub const inspect_err = fn(&self, func: impl Fn(err: E): void): @This() {
+        pub const inspect_err = fn(&self, func: impl Fn(err: &E): void): @This() {
             match (self) {
                 .ok => {},
-                .err => |e| func(e),
+                .err => |&e| func(e),
             }
             return *self;
         };

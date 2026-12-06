@@ -1534,6 +1534,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Capacity grows by half again plus about a cache line of elements, and a failed allocation leaves the list as it was
 - `std.mem.eql` compares integer and `bool` slices by their bytes, as Zig's `eqlBytes` does: up to 16 bytes in a few overlapping loads, and longer slices a vector register at a time, the last block overlapping the one before. Floats still compare with `==`, so NaN and -0.0 keep their meaning, and compile-time calls compare item by item
 - `Comparable.max`, `min` and `clamp`, `Option.unwrap_or` and `Result.unwrap_or` take their arguments as `&T`, so a large one isn't copied; calls are written as before
+- **Breaking:** the `Option` and `Result` callbacks that only look at the value take it by reference: `is_some_and`, `is_none_or`, `filter` and `inspect` take `impl Fn(val: &T)`, and `is_ok_and`, `is_err_and`, `inspect` and `inspect_err` take `&T` or `&E`, so a large payload isn't copied for each call. A callback reads the value with `*v`
+    - Callbacks that build a new value from it, as `map`, `and_then` and `map_or` do, still take it by value; `opt.as_ref().map(f)` hands `f` a reference instead
 - Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
 - `std.hash` holds the hashing interfaces, as a base for hash algorithms and hash maps (#860)
     - `Hasher` takes bytes through `write` and gives a `u64` from `finish`; `write_u8` through `write_u128`, `write_usize` and `write_len` default to `write` and can be overridden for speed
