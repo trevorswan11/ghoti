@@ -7,7 +7,6 @@
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
-// Parameterized impls whose target is a slice, array, pointer or `@Int` (#860)
 namespace ghoti::tests {
 
 namespace {
