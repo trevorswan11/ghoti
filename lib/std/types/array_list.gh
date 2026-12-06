@@ -255,3 +255,229 @@ test ArrayList "owned slice conversions" {
     @expect(into_buf == owned_buf);
     allocator.free(into_buf);
 }
+
+test ArrayList "push and pop" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u32) = .empty;
+    defer a.deinit(allocator);
+
+    for (0u32..100u32) |i| {
+        a.push(allocator, i)?;
+    }
+    @expect(a.items.len == 100);
+    @expect(a.capacity >= 100);
+    for (a.items, 0u32..) |item, i| {
+        @expect(item == i);
+    }
+    @expect(a.last()? == 99u32);
+
+    @expect(a.pop() == .of(99u32));
+    @expect(a.pop() == .of(98u32));
+    @expect(a.items.len == 98);
+
+    a.clear();
+    @expect(a.pop() == .none);
+    @expect(a.last() == .none);
+    @expect(a.capacity >= 100);
+}
+
+test ArrayList "last is a mutable reference" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(i32) = .empty;
+    defer a.deinit(allocator);
+
+    a.push(allocator, 1)?;
+    a.push(allocator, 2)?;
+    a.last()? = 7;
+    @expect(a.items[1] == 7);
+}
+
+test ArrayList "insert" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .empty;
+    defer a.deinit(allocator);
+
+    a.insert(allocator, 0, 'b')?;
+    a.insert(allocator, 0, 'a')?;
+    a.insert(allocator, 2, 'd')?;
+    a.insert(allocator, 2, 'c')?;
+    @expect(mem.eql(u8, a.items, "abcd"));
+}
+
+test ArrayList "remove and swap_remove" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .empty;
+    defer a.deinit(allocator);
+
+    a.extend_from_slice(allocator, "abcdef")?;
+    @expect(a.remove(1) == 'b');
+    @expect(mem.eql(u8, a.items, "acdef"));
+    @expect(a.remove(4) == 'f');
+    @expect(mem.eql(u8, a.items, "acde"));
+
+    @expect(a.swap_remove(0) == 'a');
+    @expect(mem.eql(u8, a.items, "ecd"));
+    @expect(a.swap_remove(2) == 'd');
+    @expect(mem.eql(u8, a.items, "ec"));
+}
+
+test ArrayList "extend from slice" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .empty;
+    defer a.deinit(allocator);
+
+    a.extend_from_slice(allocator, "hello")?;
+    a.extend_from_slice(allocator, "")?;
+    a.extend_from_slice(allocator, ", world")?;
+    @expect(mem.eql(u8, a.items, "hello, world"));
+
+    a.reserve_exact(allocator, 3)?;
+    a.extend_from_slice_assume_capacity("!!!");
+    @expect(mem.eql(u8, a.items, "hello, world!!!"));
+}
+
+test ArrayList "reserve" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u64) = .empty;
+    defer a.deinit(allocator);
+
+    a.reserve_exact(allocator, 10)?;
+    @expect(a.capacity == 10);
+    @expect(a.items.len == 0);
+
+    // Already satisfied requests keep the allocation
+    let ptr = a.items.ptr;
+    a.reserve(allocator, 10)?;
+    a.reserve_exact(allocator, 4)?;
+    @expect(a.capacity == 10);
+    @expect(a.items.ptr == ptr);
+
+    a.reserve(allocator, 11)?;
+    @expect(a.capacity >= 11);
+
+    for (0u64..11u64) |i| {
+        a.push_assume_capacity(i);
+    }
+    @expect(a.items[10] == 10u64);
+
+    @expect(a.reserve(allocator, math.max_int(usize)) == .fail(AllocError.out_of_memory));
+    @expect(a.items.len == 11);
+}
+
+test ArrayList "unused capacity" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .empty;
+    defer a.deinit(allocator);
+
+    @expect(a.unused_capacity_slice().len == 0);
+    a.reserve_exact(allocator, 8)?;
+    a.push_assume_capacity('x');
+
+    let unused = a.unused_capacity_slice();
+    @expect(unused.len == 7);
+    unused[0] = 'y';
+    a.items.len += 1;
+    @expect(mem.eql(u8, a.items, "xy"));
+    @expect(a.allocated().len == 8);
+}
+
+test ArrayList "truncate and resize" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .empty;
+    defer a.deinit(allocator);
+
+    a.resize(allocator, 4, 'z')?;
+    @expect(mem.eql(u8, a.items, "zzzz"));
+    a.resize(allocator, 6, 'y')?;
+    @expect(mem.eql(u8, a.items, "zzzzyy"));
+    a.resize(allocator, 2, 'x')?;
+    @expect(mem.eql(u8, a.items, "zz"));
+
+    a.truncate(10);
+    @expect(a.items.len == 2);
+    a.truncate(1);
+    @expect(mem.eql(u8, a.items, "z"));
+}
+
+test ArrayList "shrink to fit" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u16) = .empty;
+    defer a.deinit(allocator);
+
+    a.reserve_exact(allocator, 32)?;
+    a.extend_from_slice(allocator, &.{ 1u16, 2u16, 3u16 })?;
+    a.shrink_to_fit(allocator)?;
+    @expect(a.capacity == 3);
+    @expect(a.items[0] == 1u16 and a.items[2] == 3u16);
+
+    a.clear();
+    a.shrink_to_fit(allocator)?;
+    @expect(a.capacity == 0);
+    @expect(a.items.len == 0);
+}
+
+test ArrayList "clear and free" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(u8) = .empty;
+
+    a.extend_from_slice(allocator, "abc")?;
+    a.clear_and_free(allocator);
+    @expect(a.capacity == 0);
+    @expect(a.items.len == 0);
+
+    // The list is still usable afterwards
+    a.push(allocator, 'q')?;
+    @expect(a.items[0] == 'q');
+    a.deinit(allocator);
+}
+
+test ArrayList "into owned slice after growth" {
+    let allocator = std.testing.allocator;
+    let mut a: ArrayList(i64) = .empty;
+
+    a.reserve_exact(allocator, 16)?;
+    a.push(allocator, -1)?;
+    a.push(allocator, -2)?;
+
+    let owned = a.into_owned_slice(allocator)?;
+    defer allocator.free(owned);
+    @expect(owned.len == 2);
+    @expect(owned[0] == -1 and owned[1] == -2);
+    @expect(a.capacity == 0);
+    @expect(a.items.len == 0);
+}
+
+test ArrayList "nested lists" {
+    let allocator = std.testing.allocator;
+    let mut outer: ArrayList(ArrayList(u8)) = .empty;
+    defer {
+        for (outer.items) |&mut inner| {
+            inner.deinit(allocator);
+        }
+        outer.deinit(allocator);
+    }
+
+    for (0uz..4uz) |i| {
+        let mut inner: ArrayList(u8) = .empty;
+        inner.resize(allocator, i, 'n')?;
+        outer.push(allocator, inner)?;
+    }
+    @expect(outer.items.len == 4);
+    @expect(outer.items[3].items.len == 3);
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    test ArrayList "allocation failure leaves the list intact" {
+        let mut failing: std.testing.FailingAllocator(.{ .fail_index = .of(1uz) }) =
+            .new(std.testing.allocator);
+        let allocator = failing.allocator();
+        let mut a: ArrayList(u8) = .empty;
+        defer a.deinit(allocator);
+
+        a.reserve_exact(allocator, 2)?;
+        a.extend_from_slice(allocator, "ab")?;
+        @expect(a.push(allocator, 'c') == .fail(AllocError.out_of_memory));
+        @expect(mem.eql(u8, a.items, "ab"));
+        @expect(a.capacity == 2);
+    }
+}
