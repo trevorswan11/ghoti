@@ -55,6 +55,10 @@ struct impl_shape {
     return as_inst(m.data_of(body.back()).un.operand);
 }
 
+constexpr std::string_view REFERENCE_TARGET{
+    "An impl can't target a reference: references are transparent, so the impl for `T` already "
+    "covers `&T`"};
+
 // The `builtin_t` a `builtin` instruction calls
 [[nodiscard]] auto builtin_called(const module_t& m, inst_id inst) -> syntax::builtin_t {
     record_reader rec{m, m.data_of(inst).pl.extra};
@@ -302,7 +306,12 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
             broken_impls_.insert(&entry);
             return stdx::option<std::vector<ip::index>>{};
         }
-        if (TRY(named).get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
+        if (TRY(named)->get_kind() == sema::type_kind::REFERENCE) {
+            broken_impls_.insert(&entry);
+            return report(
+                *entry.owner, src, sema::error::TYPE_MISMATCH, std::string{REFERENCE_TARGET});
+        }
+        if (named->get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
         return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
     }
 
@@ -316,6 +325,7 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
             broken_impls_.insert(&entry);
             return report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message});
         }};
+    if (pattern && m.tag_of(*pattern) == tag::ref_type) { return broken(REFERENCE_TARGET); }
     if (!pattern || !is_impl_shape(m, *pattern)) {
         return broken("A parameterized impl's target calls a type constructor with its "
                       "parameters, as in `impl(T: type) I for Box(T)`, or spells a slice, array, "
@@ -595,6 +605,11 @@ auto compilation::impls_of(sema::type& target)
     // A `mut` view of a nominal type, like an element of a `[]mut T`, has the type's impls
     if (const auto n{nominal_of(target)}; n && n->type.get() != &target) {
         return impls_of(*n->type);
+    }
+
+    // A reference is transparent, so `&T` has exactly `T`'s impls
+    if (target.get_kind() == sema::type_kind::REFERENCE) {
+        if (const auto pointee{sema::pointee_of(target)}) { return impls_of(*pointee); }
     }
 
     std::vector<gsl::not_null<impl_instance*>> found;

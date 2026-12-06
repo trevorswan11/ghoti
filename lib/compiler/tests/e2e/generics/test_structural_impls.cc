@@ -7,7 +7,7 @@
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
-// Parameterized impls whose target is a slice, array, pointer, reference or `@Int` (#860)
+// Parameterized impls whose target is a slice, array, pointer or `@Int` (#860)
 namespace ghoti::tests {
 
 namespace {
@@ -28,9 +28,6 @@ constexpr std::string_view size_interface{R"(
         pub const size = fn(&self): usize { return n * 10; };
     }
     impl(T: type) Size for ^T where T: Size { pub const size = fn(&self): usize { return 7; }; }
-    impl(T: type) Size for &T where T: Size {
-        pub const size = fn(&self): usize { return (**self).size(); };
-    }
     const total = fn(x: auto): usize where @TypeOf(x): Size { return x.size(); };
 )"};
 
@@ -63,7 +60,7 @@ TEST_CASE("an array impl target binds its length") {
     CHECK(run_size("return @intCast(total([_]u32{ 1, 2, 3 }));") == 30);
 }
 
-TEST_CASE("pointer and reference impl targets bind what they point to") {
+TEST_CASE("a pointer impl target binds its pointee, and a reference has its referent's impls") {
     CHECK(run_size("const b: u8 = 4; const p: ^u8 = ^b; return @intCast(p.size());") == 7);
     CHECK(run_size("const b: u16 = 4; return @intCast(total(&b));") == 16);
     CHECK(run_size("return if (@implements(^mut u8, Size) and !@implements(f32, Size) and "
@@ -112,6 +109,50 @@ TEST_CASE("a parameterized impl target of another shape is reported") {
         pub const main = fn(): i32 { return if (@implements(u8, Size)) 1 else 0; };
     )",
                           sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("an impl can't target a reference") {
+    CHECK(helpers::raised(R"(
+        const Size = interface { pub const size = fn(&self): usize; };
+        impl Size for u8 { pub const size = fn(&self): usize { return 1; }; }
+        impl(T: type) Size for &T where T: Size { pub const size = fn(&self): usize { return 2; }; }
+        pub const main = fn(): i32 { return if (@implements(&u8, Size)) 1 else 0; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const Size = interface { pub const size = fn(&self): usize; };
+        impl Size for &u8 { pub const size = fn(&self): usize { return 2; }; }
+        pub const main = fn(): i32 { return if (@implements(&u8, Size)) 1 else 0; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("a reference passed through a generic parameter uses its referent's impl") {
+    CHECK(helpers::compile_and_run(R"(
+        const Size = interface { pub const size = fn(&self): u64; };
+        impl Size for bool { pub const size = fn(&self): u64 { return 3; }; }
+        const by_ref = fn(v: &auto): u64 where @TypeOf(*v): Size { return v.size(); };
+        const by_value = fn(x: auto): u64 where @TypeOf(x): Size { return x.size(); };
+        pub const main = fn(): i32 {
+            const b = true;
+            const r: &bool = &b;
+            return @intCast(by_ref(&b) * 10 + by_value(r));
+        };
+    )") == 33);
+}
+
+TEST_CASE("a method of a pointer type takes the pointer's own address") {
+    CHECK(helpers::compile_and_run(R"(
+        const Addr = interface { pub const addr = fn(&self): usize; };
+        impl(T: type) Addr for ^T {
+            pub const addr = fn(&self): usize { return @intFromPtr(*self); };
+        }
+        pub const main = fn(): i32 {
+            let x: u32 = 1;
+            let p: ^u32 = ^x;
+            return if (p.addr() == @intFromPtr(p)) 1 else 2;
+        };
+    )") == 1);
 }
 
 TEST_CASE("plain impls on two primitives in one module get their own symbols") {
