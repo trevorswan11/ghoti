@@ -1467,6 +1467,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A large by-value parameter uses the copy its caller made for the call as its own storage instead of copying it again, and is marked `noalias`, `nonnull`, aligned and `dereferenceable` for LLVM
 - Fixed: a function taking an aggregate over 256 bytes, or returning one, lost its other parameters' attributes, as a `u8`'s `zeroext`, when its signature was rewritten
 - Fixed: indexing a slice through a reference at compile time, as `xs[0]` for `xs: &[]i32`, gave the slice itself instead of its element
+- Fixed: an `if` whose arm is an inferred cast failed GIR verification when the cast's range check ran after an earlier branch, as `return if (true) @intCast(s.len) else 0;` after slicing (#861)
+- Fixed: an inferred cast beside an untyped number in an `if`'s arms took `i32` from the number instead of the type the `if` is used as, so `let x: u8 = if (c) @intCast(n) else 0;` was rejected (#861)
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

@@ -755,7 +755,7 @@ auto analyzer::fold_into_merge(const binary_info& info,
     }
 
     auto pending{merges_[m->index]};
-    if (is_untyped_literal(pending.arrivals.front().value)) { return stdx::none; }
+    if (!merge_is_numeric(*m)) { return stdx::none; }
     TRY(require_runtime(src));
     pending.materialized.reset();
     pending.ops.emplace_back<merge_op>({.info = info, .other = other, .merge_left = merge_left});

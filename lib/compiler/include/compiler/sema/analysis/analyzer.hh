@@ -1266,6 +1266,9 @@ class analyzer {
     [[nodiscard]] auto literal_value(const enum_literal& literal) -> ip::index;
     // Whether a merge waiting for its type holds untyped literals, not untyped numbers
     [[nodiscard]] auto        merge_holds_literals(merge_ref m) const -> bool;
+    // Whether every arm of a merge waiting for its type is an untyped number or an inferred cast,
+    // so an operator on it can wait for the type too
+    [[nodiscard]] auto        merge_is_numeric(merge_ref m) -> bool;
     [[nodiscard]] static auto is_untyped_literal(const operand& op) -> bool {
         return op.is<anon_init>() || op.is<enum_literal>() || op.is<cast_ref>() ||
                op.is<implicit_call>() || op.is<implicit_unwrap>() || op.is<slice_literal>();
@@ -1485,6 +1488,9 @@ class analyzer {
     [[nodiscard]] auto finish_merge(const std::vector<incoming>& arrivals,
                                     gir::segment_id              merge,
                                     const source&                src) -> result<operand>;
+    // After a conversion spliced into an arm branched, as a range check does, moves the arm's jump
+    // to the merge from the arm's first segment to the one the conversion ended in
+    auto               shift_merge_jump(gir::segment_id arm) -> void;
     [[nodiscard]] auto target_of(ref r) -> target&;
     // Whether `r` is a loop being unrolled at runtime, which its jumps leave per iteration
     [[nodiscard]] auto unrolls(ref r) const -> bool;
