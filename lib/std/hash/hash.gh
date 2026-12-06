@@ -1,17 +1,16 @@
-//! Hashing: a `Hashable` value feeds itself to a `Hasher`, which turns the bytes into a `u64`.
+//! Hashing based on a `Hashable` interface whose value feeds itself to a `Hasher`,
+//! which turns the bytes into a `u64`.
 //!
 //! Values that are `==` hash the same. Integers are written in native byte order, so a hash is
 //! stable within one target but not across targets or releases.
 import std;
 
-/// An algorithm that turns bytes into a `u64`. Only `write` and `finish` are required. The typed
-/// writes default to `write` of the value's native-endian bytes, and a hasher can override them
-/// to go faster on integers.
+/// An algorithm that turns bytes into a `u64`
 pub const Hasher = interface {
     /// Feeds bytes in. Writing `a` then `b` must hash the same as writing `a ++ b`.
     pub const write = fn(&mut self, bytes: []u8): void;
 
-    /// The hash of everything written so far. It doesn't reset the hasher.
+    /// The hash of everything written so far, preserving state.
     pub const finish = fn(&self): u64;
     pub const write_u8 = fn(&mut self, x: u8): void {
         let bytes: [1]u8 = .{ x };
@@ -38,8 +37,8 @@ pub const Hasher = interface {
         self.write(bytes[0..]);
     };
 
-    /// A length written before a variable number of items, so `("ab", "c")` and `("a", "bc")`
-    /// hash differently
+    /// A length written before a variable number of items.
+    /// Meant to result in `("ab", "c")` and `("a", "bc")` hashing differently
     pub const write_len = fn(&mut self, n: usize): void {
         self.write_usize(n);
     };
@@ -47,34 +46,31 @@ pub const Hasher = interface {
 
 /// A value that can feed itself to a `Hasher`. Values that are `==` must hash the same, so a
 /// type that writes `eq` by hand writes `hash` to match.
-///
-/// Integers, `bool`, `void`, pointers, and the slices and arrays of `Hashable` types implement
-/// it. A reference `&T` is transparent, so it hashes as `T`. Structs, tagged unions and enums take
-/// `@[derive(std.hash.Hashable)]`. Floats don't implement it, since they aren't `Equatable`.
+/// - Integers, `bool`, `void`, pointers, and the slices and arrays of `Hashable` types implement it.
+/// - References are transparent and do not implement this, and floats don't as they aren't Equatable.
 pub const Hashable = interface : std.cmp.Equatable {
-    /// The default hashes a struct field by field, leaving out fields marked
-    /// `@[mark(std.cmp.Skip)]`, a tagged union by its tag and then its payload, and an enum by
-    /// its backing integer
+    /// The default hashes a struct field by field.
+    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Structs are compared in field declration order
+    /// - Union must be tagged and are compared by their tag, then their payload
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         const T = @This();
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
-                if comptime (!has_marker(field, std.cmp.Skip)) {
+                if comptime (!std.meta.has_marker(field, std.meta.Skip)) {
                     require_field(T, field.name, field.type);
                     @field(self, field.name).hash(hasher);
                 }
             }
         } else if comptime (info == .union) {
-            if comptime (!info.union.tagged) {
-                @compileError(@typeName(T) ++ " is an untagged union, so `hash` can't tell " ++
-                    "which field is active; write `hash` yourself");
-            }
+            std.meta.require_tagged(T, "hash");
+
             let tag = @tagName(*self);
             unroll for (info.union.fields, 0..) |field, i| {
                 if (tag == field.name) {
                     hasher.write_usize(i);
-                    if comptime (!has_marker(field, std.cmp.Skip)) {
+                    if comptime (!std.meta.has_marker(field, std.meta.Skip)) {
                         require_field(T, field.name, field.type);
                         @field(self, field.name).hash(hasher);
                     }
@@ -86,14 +82,6 @@ pub const Hashable = interface : std.cmp.Equatable {
             @backingInt(*self).hash(hasher);
         } else @compileError(@typeName(T) ++ " can't take the default `hash`; write it");
     };
-};
-
-/// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`
-const has_marker = fn(comptime field: auto, comptime M: type): bool {
-    unroll for (field.markers) |marker| {
-        if comptime (marker == M) return true;
-    }
-    return false;
 };
 
 /// Reports a field the default `hash` can't hash, naming it
@@ -156,7 +144,7 @@ impl Hashable for void {
     };
 }
 
-// The length, then each element. Bytes go to the hasher in one write.
+// The length is runtime known so it is written.
 impl(T: type) Hashable for []T where T: Hashable {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         hasher.write_len(self.len);
@@ -170,7 +158,7 @@ impl(T: type) Hashable for []T where T: Hashable {
     };
 }
 
-// Each element. The length is part of the type, so it isn't written.
+// The length is part of the type so it isn't written.
 impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         if comptime (T == u8) {
@@ -183,7 +171,7 @@ impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
     };
 }
 
-// The address, as `==` compares pointers
+// Hashes the address to stay consistent with `==`
 impl(T: type) Hashable for ^T {
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
         hasher.write_usize(@intFromPtr(*self));
@@ -196,7 +184,7 @@ impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hasha
 
 impl Hashable for std.cmp.Order {}
 
-/// FNV-1a, only for the tests here
+/// TODO(tcs): Use the FNV1a hash algorithm once it lands
 const TestHasher = struct {
     state: u64 = 0xCBF29CE484222325u64,
 };
@@ -253,7 +241,7 @@ test Hashable "a slice writes its length, then its items" {
 
 @[derive(std.cmp.Equatable, Hashable)] const Entry = struct {
     key: u32,
-    @[mark(std.cmp.Skip)] hits: u32,
+    @[mark(std.meta.Skip)] hits: u32,
 };
 
 @[derive(std.cmp.Equatable, Hashable)] const Shape = union(enum) {

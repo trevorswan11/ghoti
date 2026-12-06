@@ -1,6 +1,5 @@
 import std;
 
-/// What `@typeInfo` returns: a type described by its kind
 pub const TypeInfo = builtin.TypeInfo;
 pub const IntInfo = builtin.IntInfo;
 pub const FloatInfo = builtin.FloatInfo;
@@ -17,7 +16,6 @@ pub const EnumFieldInfo = builtin.EnumFieldInfo;
 pub const FnInfo = builtin.FnInfo;
 pub const Signedness = builtin.Signedness;
 
-// What builtins and attributes take to describe code to the compiler
 pub const CallConv = builtin.CallConv;
 pub const CallModifier = builtin.CallModifier;
 pub const Inline = builtin.Inline;
@@ -25,6 +23,82 @@ pub const BranchHint = builtin.BranchHint;
 pub const Visibility = builtin.Visibility;
 pub const Linkage = builtin.Linkage;
 pub const ExportOptions = builtin.ExportOptions;
+
+pub const Skip = builtin.Skip;
+
+@[derive(std.cmp.Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
+
+test Skip "a skipped field is left out of derived comparisons" {
+    const a = Entry{ .key = 1, .hits = 5 };
+    const b = Entry{ .key = 1, .hits = 9 };
+    @expect(a == b and !(a < b));
+    @expect(a < Entry{ .key = 2, .hits = 0 });
+}
+
+pub const has_marker = builtin.has_marker;
+
+const Units = struct {};
+
+const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
+
+test has_marker "finds a field's markers" {
+    const fields = @typeInfo(Reading).struct.fields;
+    @expect(comptime has_marker(fields[0], Units));
+    @expect(comptime !has_marker(fields[1], Units));
+}
+
+pub const require_tagged = builtin.require_tagged;
+pub const tag_index = builtin.tag_index;
+
+/// The first of a field info's markers that the type constructor `Ctor` made
+pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
+    unroll for (field.markers) |m| {
+        if comptime (@instanceOf(m, Ctor)) return .of(m);
+    }
+    return .empty;
+};
+
+const TimeUnit = enum { ms, us };
+
+const Timing = fn(comptime u: TimeUnit): type {
+    return struct {
+        pub const unit = u;
+    };
+};
+
+const Plain = struct {};
+
+const Timed = struct {
+    @[mark(Plain), mark(Timing(.ms)), mark(Timing(.us))] latency: u64,
+    plain: u64,
+};
+
+test marker "finds the first marker a type constructor made" {
+    const fields = @typeInfo(Timed).struct.fields;
+    if comptime (marker(fields[0], Timing)) |M| {
+        @expect(M.unit == .ms);
+    } else {
+        @compileError("expected a Timing marker");
+    }
+    @expect(marker(fields[1], Timing).is_none());
+}
+
+/// The element type of a slice or array type
+pub const Elem = fn(
+    comptime T: type,
+): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array) {
+    const info = @typeInfo(T);
+    if comptime (info == .slice) {
+        return info.slice.child;
+    }
+    return info.array.child;
+};
+
+test Elem "of slices and arrays" {
+    @expect(Elem([]u8) == u8);
+    @expect(Elem([]mut i32) == i32);
+    @expect(Elem([4uz]u64) == u64);
+}
 
 /// The return type of a callable type: a function, a closure, or an erased `fn`, directly or
 /// through a `^` / `&`
@@ -39,73 +113,6 @@ pub const return_type = fn(comptime T: type): type {
     @assert(info == .function, "return_type expects a callable type");
     return info.function.return_type;
 };
-
-/// Whether a `StructFieldInfo` or `UnionFieldInfo` carries the marker `M`, from `@[mark(M)]`
-pub const has_marker = fn(comptime field: auto, comptime M: type): bool {
-    unroll for (field.markers) |m| {
-        if comptime (m == M) return true;
-    }
-    return false;
-};
-
-/// The first of a field info's markers that the type constructor `Ctor` made, read as
-/// `if comptime (marker(field, Units)) |M| { ... }`
-pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
-    unroll for (field.markers) |m| {
-        if comptime (@instanceOf(m, Ctor)) return .of(m);
-    }
-    return .empty;
-};
-
-/// The element type of a slice or array type
-pub const Elem = fn(
-    comptime T: type,
-): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array) {
-    const info = @typeInfo(T);
-    if comptime (info == .slice) {
-        return info.slice.child;
-    }
-    return info.array.child;
-};
-
-const Units = struct {};
-
-const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
-
-const TimeUnit = enum { ms, us };
-
-const Timing = fn(comptime u: TimeUnit): type {
-    return struct {
-        pub const unit = u;
-    };
-};
-
-const Plain = struct {};
-
-const Timed =
-    struct { @[mark(Plain), mark(Timing(.ms)), mark(Timing(.us))] latency: u64, plain: u64 };
-
-test marker "finds the first marker a type constructor made" {
-    const fields = @typeInfo(Timed).struct.fields;
-    if comptime (marker(fields[0], Timing)) |M| {
-        @expect(M.unit == .ms);
-    } else {
-        @compileError("expected a Timing marker");
-    }
-    @expect(marker(fields[1], Timing).is_none());
-}
-
-test has_marker "finds a field's markers" {
-    const fields = @typeInfo(Reading).struct.fields;
-    @expect(comptime has_marker(fields[0], Units));
-    @expect(comptime !has_marker(fields[1], Units));
-}
-
-test Elem "of slices and arrays" {
-    @expect(Elem([]u8) == u8);
-    @expect(Elem([]mut i32) == i32);
-    @expect(Elem([4uz]u64) == u64);
-}
 
 test return_type "of global functions" {
     @expect(return_type(@TypeOf(return_type)) == type);
@@ -134,6 +141,7 @@ test return_type "of function types" {
     @expect(return_type(extern fn(x: i32): i64) == i64);
     @expect(return_type(^fn(): []u8) == []u8);
     @expect(return_type(&fn(): void) == void);
+    comptime @expect(return_type(fn(): bool) == bool);
 }
 
 test return_type "through erased values and pointers" {
@@ -182,10 +190,4 @@ test return_type "names a dependent return type" {
     let got = apply(seven);
     @expect(@TypeOf(got) == u16);
     @expect(got == 7);
-}
-
-test return_type "folds at compile time" {
-    comptime {
-        @expect(return_type(fn(): bool) == bool);
-    }
 }

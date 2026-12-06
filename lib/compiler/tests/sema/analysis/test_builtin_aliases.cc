@@ -73,14 +73,14 @@ TEST_CASE("Every public builtin declaration has a std home") {
         INFO(fmt::format("`builtin.{}` has no std alias: add one where users would look for it, "
                          "and list it in sema::STD_NAMES",
                          name));
-        CHECK(std::ranges::contains(sema::STD_NAMES, name, &sema::std_name::builtin));
+        CHECK(std::ranges::contains(sema::STD_REEXPORTED_TYPE_NAMES, name, &sema::std_name::builtin));
     }
-    CHECK(seen == sema::STD_NAMES.size());
+    CHECK(seen == sema::STD_REEXPORTED_TYPE_NAMES.size());
 }
 
 TEST_CASE("Each std alias is its builtin declaration") {
     std::string checks;
-    for (const auto& alias : sema::STD_NAMES) {
+    for (const auto& alias : sema::STD_REEXPORTED_TYPE_NAMES) {
         checks += fmt::format("    if comptime (builtin.{0}{2} != {1}{2}) "
                               "@compileError(\"{1} is not builtin.{0}\");\n",
                               alias.builtin,
@@ -144,7 +144,7 @@ TEST_CASE("A diagnostic names a builtin declaration by its std path where std is
 }
 
 TEST_CASE("Every std name in the table is a std path") {
-    for (const auto& name : sema::STD_NAMES) {
+    for (const auto& name : sema::STD_REEXPORTED_TYPE_NAMES) {
         INFO(name.builtin);
         CHECK(name.std_path.starts_with("std."));
         CHECK(sema::std_path_of(name.builtin) == stdx::option<std::string_view>{name.std_path});

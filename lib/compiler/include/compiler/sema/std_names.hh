@@ -17,7 +17,7 @@ struct std_name {
 };
 
 // Every public `builtin` declaration's std path, which a test keeps complete
-inline constexpr std::array STD_NAMES{
+inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Option", "std.Option"},
     std_name{"Result", "std.Result"},
     std_name{"SourceLocation", "std.SourceLocation"},
@@ -26,7 +26,6 @@ inline constexpr std::array STD_NAMES{
     std_name{"Equatable", "std.cmp.Equatable"},
     std_name{"PartialComparable", "std.cmp.PartialComparable"},
     std_name{"Comparable", "std.cmp.Comparable"},
-    std_name{"Skip", "std.cmp.Skip"},
     std_name{"Flow", "std.ops.Flow"},
     std_name{"Unwrappable", "std.ops.Unwrappable"},
     std_name{"Rewrappable", "std.ops.Rewrappable"},
@@ -52,6 +51,7 @@ inline constexpr std::array STD_NAMES{
     std_name{"Visibility", "std.meta.Visibility"},
     std_name{"Linkage", "std.meta.Linkage"},
     std_name{"ExportOptions", "std.meta.ExportOptions"},
+    std_name{"Skip", "std.meta.Skip"},
     std_name{"Os", "std.target.Os"},
     std_name{"Arch", "std.target.Arch"},
     std_name{"Abi", "std.target.Abi"},
