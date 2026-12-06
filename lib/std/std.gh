@@ -31,6 +31,7 @@ pub import "process/process.gh" as process;
 pub import "sort/sort.gh" as sort;
 pub import "random/random.gh" as random;
 pub import "cmp/cmp.gh" as cmp;
+pub import "hash/hash.gh" as hash;
 pub import "ops/ops.gh" as ops;
 pub import "target/target.gh" as target;
 pub import "atomic/atomic.gh" as atomic;
@@ -48,6 +49,7 @@ test {
     import "simd/simd.gh";
     import "process/process.gh";
     import "cmp/cmp.gh";
+    import "hash/hash.gh";
     import "ops/ops.gh";
     import "target/target.gh";
     import "atomic/atomic.gh";
