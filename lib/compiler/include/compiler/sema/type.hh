@@ -508,15 +508,13 @@ struct meta_type {
     type& instance;
 };
 
-// What a bounded-body check knows of a stand-in: its parameter's name; its bounds live with
-// the compilation
+// What a bounded-body check knows of a stand-in: its parameter's name
 struct stand_in {
     std::string_view name;
     u32              id;
 };
 
-// `Ctor(auto, ...)`, an `auto` that only takes an instance of one type constructor whose
-// arguments fit: an `auto` argument takes anything, any other must match the instance's own
+// `Ctor(auto, ...)`, an `auto` that only takes an instance of one type ctor whose args fit
 struct ctor_pattern {
     std::string_view     display; // as written, as in `Option(auto)`
     u32                  owner;   // the ctor's unit and declaration
