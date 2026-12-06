@@ -545,8 +545,21 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     }
     if (!fn.source_name.empty()) { gir_fn.set_source_name(fn.source_name); }
     gir_fn.set_qualified_name(qualified_name(fn));
+    const auto pattern{fn.return_type->get_data().as_opt<sema::types::ctor_pattern>()};
     analyzer   a{*this, *fn.owner, fn, gir_fn};
     const auto analyzed{a.analyze_function()};
+    if (pattern && analyzed && fn.return_type->get_kind() != sema::type_kind::AUTO) {
+        if (const auto why{ctor_pattern_mismatch(*pattern, *fn.return_type)}) {
+            return report(*fn.owner,
+                          fn.owner->uir->src_of(fn.func),
+                          sema::error::RETURN_TYPE_MISMATCH,
+                          fmt::format("'{}' returns '{}', which doesn't match '{}' ({})",
+                                      fn.source_name.empty() ? fn.symbol : fn.source_name,
+                                      ctx_.type_display_name(*fn.return_type),
+                                      pattern->display,
+                                      *why));
+        }
+    }
     if (fn.infers_return) {
         auto span{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { span[i] = fn.params[i]; }

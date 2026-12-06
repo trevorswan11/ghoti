@@ -1,0 +1,148 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include "compiler/sema/error.hh"
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+constexpr std::string_view CTORS{R"(
+    const Option = builtin.Option;
+    const Result = builtin.Result;
+    const Vec = fn(comptime T: type, comptime n: usize): type { return struct { xs: [n]T }; };
+    const Box = fn(comptime T: type): type { return struct { v: T }; };
+    const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+    const E = enum { bad };
+    const F = enum { worse };
+)"};
+
+[[nodiscard]] auto with_ctors(std::string_view source) -> std::string {
+    return std::string{CTORS} + std::string{source};
+}
+
+} // namespace
+
+TEST_CASE("A type constructor called with `auto` takes any of its instances") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const or_else = fn(o: Option(auto), d: i32): i32 {
+            if (o) |v| { return @intCast(v); }
+            return d;
+        };
+        const width = fn(b: Box(auto)): i32 { return @intCast(@sizeOf(@TypeOf(b.v))); };
+        pub const main = fn(): i32 {
+            const a: Option(i64) = .of(5);
+            const b: Option(u8) = .empty;
+            return or_else(a, 0) + or_else(b, 10) + width(Box(u16){ .v = 1 }) +
+                   width(Box(u64){ .v = 1 });
+        };
+    )")) == 5 + 10 + 2 + 8);
+}
+
+TEST_CASE("A constructor pattern mixes `auto` with fixed types and values") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const ok_or = fn(r: Result(auto, E), d: i32): i32 { return if (r.is_ok()) 1 else d; };
+        const four = fn(v: Vec(auto, 4)): usize { return v.xs.len; };
+        const any_len = fn(v: Vec(auto, auto)): usize { return v.xs.len; };
+        const left = fn(p: Pair(auto, bool)): i32 { return if (p.b) @intCast(p.a) else 0; };
+        pub const main = fn(): i32 {
+            const r: Result(f32, E) = .of(1.0);
+            const v4 = Vec(u8, 4){ .xs = .{ 1, 2, 3, 4 } };
+            const v6 = Vec(i16, 6){ .xs = .{ 1, 2, 3, 4, 5, 6 } };
+            const p = Pair(u8, bool){ .a = 9, .b = true };
+            return ok_or(r, 0) + @as(i32, @intCast(four(v4) + any_len(v6))) + left(p);
+        };
+    )")) == 1 + 4 + 6 + 9);
+}
+
+TEST_CASE("Constructor patterns nest in each other and under views") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const count = fn(xs: []Option(auto)): usize {
+            let mut n: usize = 0;
+            for (xs) |x| { if (x.is_some()) { n += 1; } }
+            return n;
+        };
+        const deep = fn(b: Box(Box(auto))): i32 { return @intCast(b.v.v); };
+        const some = fn(o: &Option(auto)): bool { return o.is_some(); };
+        const boxes = fn(b: Box([]auto)): usize { return b.v.len; };
+        pub const main = fn(): i32 {
+            const small = [_]Option(u8){ .of(1), .empty, .of(3), .of(4) };
+            const wide = [_]Option(u64){ .empty, .of(7) };
+            const bb = Box(Box(i64)){ .v = .{ .v = 9 } };
+            const o: Option(i32) = .of(1);
+            const xs = [_]u32{ 1, 2 };
+            const bs = Box([]u32){ .v = &xs };
+            const n = count(&small) * 10 + count(&wide) + boxes(bs);
+            return @as(i32, @intCast(n)) + deep(bb) + @as(i32, if (some(&o)) 1 else 0);
+        };
+    )")) == 3 * 10 + 1 + 2 + 9 + 1);
+}
+
+TEST_CASE("A constructor pattern names the constructor through an alias, and binds the instance") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const Opt = builtin.Option;
+        const inner = fn(o: Opt(auto)): usize { return @sizeOf(@TypeOf(o.unwrap())); };
+        pub const main = fn(): i32 {
+            const o: Option(u32) = .of(1);
+            return @intCast(inner(o));
+        };
+    )")) == 4);
+}
+
+TEST_CASE("A constructor pattern as a return type infers the result and checks it") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const wrap = fn(x: auto): Option(auto) { return Option(@TypeOf(x)).of(x); };
+        const make = fn(x: i32): Box(auto) { return Box(i32){ .v = x }; };
+        pub const main = fn(): i32 {
+            const w = wrap(@as(u8, 7));
+            comptime @assert(@TypeOf(w) == Option(u8));
+            return @as(i32, w.unwrap()) + make(3).v;
+        };
+    )")) == 10);
+
+    const auto found{helpers::type_check_diags(with_ctors(R"(
+        const bad = fn(x: i32): Box(auto) { return x; };
+        const use = fn(): void { _ = bad(1); };
+    )"))};
+    CHECK(found.message_contains(
+        "'bad' returns 'i32', which doesn't match 'Box(auto)' (it isn't an instance of 'Box')"));
+}
+
+TEST_CASE("A constructor pattern's mismatch names the constructor or the argument") {
+    const auto [source, message]{GENERATE(
+        std::pair<std::string_view, std::string_view>{
+            "const f = fn(b: Box(auto)): void { _ = b; }; const g = fn(): void { f(3); };",
+            "Argument of type 'comptime_int' does not match parameter type 'Box(auto)' (it isn't "
+            "an "
+            "instance of 'Box')"},
+        std::pair<std::string_view, std::string_view>{
+            "const f = fn(p: Pair(auto, E)): void { _ = p; }; "
+            "const g = fn(): void { f(Pair(i32, F){ .a = 1, .b = .worse }); };",
+            "does not match parameter type 'Pair(auto, E)' (its argument 2 is 'F', not 'E')"},
+        std::pair<std::string_view, std::string_view>{
+            "const f = fn(v: Vec(auto, 4)): void { _ = v; }; "
+            "const g = fn(): void { f(Vec(u8, 3){ .xs = .{ 1, 2, 3 } }); };",
+            "does not match parameter type 'Vec(auto, 4)' (its argument 2 is '3', not '4')"},
+        std::pair<std::string_view, std::string_view>{
+            "const f = fn(xs: []Box(auto)): void { _ = xs; }; const g = fn(): void { "
+            "const bs = [_]Pair(i32, i32){ .{ .a = 1, .b = 2 } }; f(&bs); };",
+            "(it isn't an instance of 'Box')"})};
+    const auto found{helpers::type_check_diags(with_ctors(source))};
+    CHECK(found.message_contains(message));
+}
+
+TEST_CASE("A constructor pattern is a parameter's or a return's type only") {
+    CHECK(helpers::raised(with_ctors(R"(
+        const f = fn(): void { let b: Box(auto) = Box(i32){ .v = 1 }; _ = b; };
+    )"),
+                          sema::error::ILLEGAL_AUTO_USAGE));
+    CHECK(helpers::raised(with_ctors(R"(
+        const S = struct { b: []Box(auto) };
+        const f = fn(s: S): void { _ = s; };
+    )"),
+                          sema::error::ILLEGAL_AUTO_USAGE));
+}
+
+} // namespace ghoti::tests

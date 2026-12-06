@@ -32,7 +32,6 @@
 #include "compiler/sema/instance_id.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
-#include "support/float_math.hh"
 #include "support/int128.hh"
 
 namespace ghoti::ip { class pool; } // namespace ghoti::ip
@@ -508,11 +507,18 @@ struct meta_type {
     type& instance;
 };
 
-// What a bounded-body check knows of a stand-in: its parameter's name; its bounds live with
-// the compilation
+// What a bounded-body check knows of a stand-in: its parameter's name
 struct stand_in {
     std::string_view name;
     u32              id;
+};
+
+// `Ctor(auto, ...)`, an `auto` that only takes an instance of one type ctor whose args fit
+struct ctor_pattern {
+    std::string_view     display; // as written, as in `Option(auto)`
+    u32                  owner;   // the ctor's unit and declaration
+    u32                  decl;
+    gsl::span<ip::index> args;
 };
 
 struct deferred_call {
@@ -654,6 +660,7 @@ class type {
                                  types::builtin_function,
                                  types::meta_type,
                                  types::stand_in,
+                                 types::ctor_pattern,
                                  types::deferred_call,
                                  types::deferred_array>;
 

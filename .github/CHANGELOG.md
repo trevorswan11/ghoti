@@ -1484,6 +1484,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An `.auto` function no longer fits an `extern fn(...)` pointer: the mismatch says which conventions differ and suggests `callconv(.c)`. `@export` of an `.auto` function is `CALLCONV_MISMATCH`
     - An erased `fn(...)` takes a function of any convention, through its trampoline
     - `@typeInfo(f).function.callconv` reports `.auto`, `builtin.FnInfo.callconv` defaults to it, and a type mismatch writes a C function type as `extern fn(...)`
+- A type constructor called with `auto` is a pattern that takes any of its instances: `fn(o: std.Option(auto))`, `fn(r: std.Result(auto, Error))`, `fn(v: Vec(auto, 4))` (#865)
+    - An `auto` argument takes anything at that position, a value included, and any other must be the instance's own
+    - It nests in the `auto` patterns and in itself, as `[]std.Option(auto)`, `&Box(auto)` or `Box(Box(auto))`, and names the constructor through an alias
+    - The parameter takes the instance whole, so `@TypeOf(o)` is the argument's type
+    - As a return type it's inferred, then checked against the pattern
+    - A mismatch says whether the argument isn't an instance or which of its arguments differs, and a pattern as a field's or binding's type is `ILLEGAL_AUTO_USAGE`
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

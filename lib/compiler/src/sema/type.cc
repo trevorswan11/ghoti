@@ -699,6 +699,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
         [](types::stand_in s) { return std::string{s.name}; },
+        [](types::ctor_pattern p) { return std::string{p.display}; },
         [this](const auto&) {
             return fmt::format("{}{}", leaf_qualifier(*this), type_kind_display_name(get_kind()));
         });

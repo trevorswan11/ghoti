@@ -243,8 +243,12 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
                             sema::error::ILLEGAL_VOLATILE_QUALIFIER,
                             "A reference can't be volatile; read through a `^volatile T` instead");
     }
+
+    // A `Ctor(auto)` element is checked where the whole type is used
+    const bool pattern{elem.get_data().is<sema::types::ctor_pattern>()};
+
     // A slice's elements are stored by value, which a pointer or reference's pointee isn't
-    if (t == tag::slice_type || elem.get_kind() == sema::type_kind::INTERFACE) {
+    if ((t == tag::slice_type && !pattern) || elem.get_kind() == sema::type_kind::INTERFACE) {
         TRY(check_storable(elem, src));
     }
     if (t == tag::slice_type && writes_reference(*record(inst).ref_field())) {
@@ -375,8 +379,10 @@ auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
     }
     const auto len{TRY(array_length(*len_ref, src))};
     TRY(resolve_anonymous_element(elem, src));
-    TRY(check_storable(elem, src));
-    TRY(check_inhabited(elem, src));
+    if (!elem.get_data().is<sema::types::ctor_pattern>()) {
+        TRY(check_storable(elem, src));
+        TRY(check_inhabited(elem, src));
+    }
     if (writes_reference(elem_ref)) { TRY(check_element(elem, src)); }
 
     // Past 2^48 bytes no target can address the array, and sizes start overflowing
@@ -637,6 +643,26 @@ auto analyzer::check_storable(const sema::type& type, const source& src) -> resu
                             src,
                             sema::error::ILLEGAL_UNSIZED_TYPE,
                             fmt::format("`{}` is unsized; use `&{}` or `^{}`", name, name, name));
+    }
+
+    // A `Ctor(auto)` pattern is a parameter's alone, behind views or not
+    for (stdx::option<const sema::type&> at{type}; at;) {
+        if (const auto pattern{at->get_data().as_opt<sema::types::ctor_pattern>()}) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_AUTO_USAGE,
+                fmt::format("'{}' only matches an argument, so it can only be a function "
+                            "parameter's type",
+                            pattern->display));
+        }
+        if (const auto arr{at->get_data().as_opt<sema::types::array>()}) {
+            at = arr->underlying;
+        } else if (const auto s{at->get_data().as_opt<sema::types::slice>()}) {
+            at = s->underlying;
+        } else {
+            at = sema::pointee_of(*at);
+        }
     }
 
     // Only a parameter infers its elements' type from what it is given

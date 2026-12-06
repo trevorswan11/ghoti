@@ -229,13 +229,27 @@ const closure = move fn(): i32 { return val; };` }
 				<li>A mismatch is an error at the call, naming the parameter that differs, rather than somewhere inside the generic's body</li>
 			</ul>
 		</li>
+		<li>
+			A type constructor called with <code>auto</code> among its arguments, as <code>{ "std.Option(auto)" }</code>, takes any instance of that constructor whose other arguments match
+			<ul>
+				<li>An <code>auto</code> argument takes anything the constructor does at that position, a value included (<code>{ "Vec(auto, 4)" }</code>, <code>{ "Matrix(f32, auto, auto)" }</code>); any other must be the instance's own</li>
+				<li>It nests in the other patterns and in itself: <code>{ "[]std.Option(auto)" }</code>, <code>{ "&Box(auto)" }</code>, <code>{ "Box(Box(auto))" }</code>, <code>{ "Box([]auto)" }</code></li>
+				<li>The parameter takes the instance whole, so <code>{ "@TypeOf(o)" }</code> is the argument's type, as in <code>{ "std.Option(i32)" }</code>, and the body reaches its arguments through it</li>
+				<li>It names the constructor through an alias too (<code>{ "const Opt = std.Option;" }</code>), as <code>{ "@instanceOf" }</code> does</li>
+				<li>As a return type, it's inferred like <code>auto</code>, and the result must be such an instance</li>
+				<li>A mismatch says which: <code>{ "(it isn't an instance of 'Option')" }</code> or <code>{ "(its argument 2 is 'F', not 'E')" }</code></li>
+				<li>It only matches what it's given, so it can't be a field's or a binding's type</li>
+			</ul>
+		</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
 			{ `const sum = fn(xs: []auto): i64 { ... };      // any slice, read-only
 const fill = fn(xs: []mut auto, v: auto): void { ... };
 const map = fn(&self, f: impl Fn(v: T): auto): auto { ... }; // f(v) gives the new type
-const count = fn(xs: []auto, keep: impl Fn(x: auto): bool): usize { ... };` }
+const count = fn(xs: []auto, keep: impl Fn(x: auto): bool): usize { ... };
+const or_zero = fn(o: std.Option(auto)): auto { ... };               // any Option
+const ok_count = fn(rs: []std.Result(auto, Error)): usize { ... };   // Results of one error type` }
 		</code>
 	</pre>
 	<ul>
