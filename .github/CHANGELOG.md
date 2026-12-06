@@ -1495,6 +1495,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the address of a type constructor instance's `let` member, as `^G(E).t`, was a stack slot rather than the member's global, so each read gave a different, dangling pointer (#872)
 - Fixed: a compile-time address of a static member, as `const k = P{ .p = ^S.t };`, pointed at a copy of its value rather than its global (#872)
 - Fixed: a compile-time `^*r` of a reference to a global pointed at a copy of the global's value, so `^*r == ^t` was false
+- `std.AnyError` (`builtin.AnyError`) holds any error enum's value along with the enum it came from (#866)
+    - Every enum converts to it implicitly, so `?` passes any enum error up through a function returning `Result(T, AnyError)`, and `@as(AnyError, e)` and compile-time constants work too
+    - It holds no memory: a pointer to a static `ErrorInfo` table per enum plus the tag's 64 bits. An enum whose tag is wider than 64 bits doesn't convert
+    - `downcast(E)` and `is(E)` succeed when the error came from `E`, from an enum merged into `E`, or from a merge `E` is part of, matching the variant by name
+    - `name()` and `type_name()` name the variant and enum, `std.fmt` prints it as `IoError.denied`, two are equal when of the same enum and value, and `main` returning one exits with its tag value
+- `@typeInfo(E).@"enum".merged_from` lists the enums a `||` merge was built from, its left side first (#866)
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

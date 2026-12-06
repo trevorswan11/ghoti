@@ -241,4 +241,46 @@ const load = fn(ok: bool, log: &mut u32): std.Result(u32, u8) {
 	<ul>
 		<li><code>load(false, &amp;mut log)</code> adds 31 to <code>log</code>, while <code>load(true, &amp;mut log)</code> adds 1</li>
 	</ul>
+	<h2>Errors</h2>
+	<ul>
+		<li>An error is a value of an enum, and a function that can fail returns <code>std.Result(T, E)</code></li>
+		<li>
+			<code>A || B</code> merges two enums into one holding every variant of both
+			<ul>
+				<li>A value of <code>A</code> or <code>B</code> converts to the merge implicitly, keeping its variant by name, so <code>?</code> passes either error up through a function returning the merge</li>
+				<li><code>{ "@typeInfo(A || B).@\"enum\".merged_from" }</code> lists the enums a merge was built from</li>
+			</ul>
+		</li>
+		<li>
+			<code>std.AnyError</code> holds a value of any error enum, along with which enum it came from
+			<ul>
+				<li>Every enum converts to it implicitly, so a function returning <code>std.Result(T, std.AnyError)</code> can use <code>?</code> on any <code>Result</code> whose error is an enum</li>
+				<li>It holds no memory: a static table per enum and the tag's 64 bits, so it works without an allocator. An enum whose tag is wider than 64 bits doesn't convert</li>
+				<li><code>e.is(E)</code> and <code>e.downcast(E)</code> ask for the error as an <code>E</code>, which succeeds when it came from <code>E</code>, from an enum merged into <code>E</code>, or from a merge <code>E</code> is part of, and <code>E</code> has its variant</li>
+				<li><code>e.name()</code> and <code>e.type_name()</code> name its variant and enum, and it formats as both, as in <code>IoError.denied</code></li>
+				<li>Two are equal when they come from the same enum and hold the same value, and a <code>main</code> returning one exits with its tag value</li>
+			</ul>
+		</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `import std;
+
+const ParseError = enum { empty, bad_digit };
+const parse_digit = fn(file: &std.io.File): std.Result(u32, ParseError) { ... };
+
+const load = fn(path: [:0]u8): std.Result(u32, std.AnyError) {
+    let file = std.io.File.open(path, .{})?;   // a std.io.Error
+    defer file.close();
+    let digit = parse_digit(&file)?;           // a ParseError
+    return .of(digit);
+};
+
+const report = fn(path: [:0]u8): void {
+    if (load(path)) |_| {} else |e| {
+        if (e.downcast(ParseError)) |p| { ... } else { _ = std.io.println("{}", e); }
+    }
+};` }
+		</code>
+	</pre>
 }
