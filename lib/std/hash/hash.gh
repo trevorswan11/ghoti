@@ -193,32 +193,14 @@ impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hasha
 
 impl Hashable for std.cmp.Order {}
 
-/// TODO(tcs): Use the FNV1a hash algorithm once it lands
-const TestHasher = struct {
-    state: u64 = 0xCBF29CE484222325u64,
-};
-
-impl Hasher for TestHasher {
-    pub const write = fn(&mut self, bytes: []u8): void {
-        for (bytes) |b| {
-            self.state ^= b;
-            self.state *%= 0x100000001B3u64;
-        }
-    };
-
-    pub const finish = fn(&self): u64 {
-        return self.state;
-    };
-}
-
 const hash_of = fn(value: &auto): u64 where @TypeOf(*value): Hashable {
-    let mut h: TestHasher = .{};
+    let mut h: Fnv1a_64 = .new();
     value.hash(&mut h);
     return h.finish();
 };
 
 const bytes_hash = fn(bytes: []u8): u64 {
-    let mut h: TestHasher = .{};
+    let mut h: Fnv1a_64 = .new();
     h.write(bytes);
     return h.finish();
 };
@@ -291,13 +273,13 @@ test Hashable "pointers hash their address and references hash as what they refe
     let first = ^pair[0];
     let second = ^pair[1];
     @expect(hash_of(&first) != hash_of(&second));
-    let mut direct: TestHasher = .{};
+    let mut direct: Fnv1a_64 = .new();
     first.hash(&mut direct);
     @expect(direct.finish() == hash_of(&first));
     const x: u32 = 1;
     const y: u32 = 1;
     const r: &u32 = &x;
-    let mut h: TestHasher = .{};
+    let mut h: Fnv1a_64 = .new();
     r.hash(&mut h);
     @expect(h.finish() == hash_of(&y));
 }
@@ -312,7 +294,7 @@ test Hashable "only `Equatable` types are `Hashable`" {
 }
 
 const pair_hash = fn(first: []u8): u64 {
-    let mut h: TestHasher = .{};
+    let mut h: Fnv1a_64 = .new();
     const pair = Pair{ .first = first, .second = "c" };
     pair.hash(&mut h);
     return h.finish();
