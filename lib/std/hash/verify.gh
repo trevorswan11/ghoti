@@ -4,38 +4,24 @@
 //! - https://codeberg.org/ziglang/zig/src/branch/master/lib/std/hash/crc.zig
 import std;
 
-/// Creates a new instance of a `Hasher` `T`
-/// `new` can take a single parameter for a seed or none
-@[testing] pub const init_hash = fn(
-    comptime T: type,
-    seed: std.Option(auto) = .empty,
-): T where T: std.hash.Hasher {
-    const NewFn = @typeInfo(@TypeOf(T.new)).function;
-    if comptime (NewFn.params.len == 1) {
-        return T.new(seed.expect("Expected a seed parameter"));
-    } else {
-        return T.new();
-    }
-};
-
-/// Computes the hash of `value`, assuming T has a `new()` function
+/// The hash of `value` from a fresh `T`
 @[testing] pub const hash_of = fn(
     comptime T: type,
     value: &auto,
-    seed: std.Option(auto) = .empty,
+    seed: u64 = 0,
 ): u64 where T: std.hash.Hasher, @TypeOf(*value): std.hash.Hashable {
-    let mut h = init_hash(T, seed);
+    let mut h = T.new(seed);
     value.hash(&mut h);
     return h.finish();
 };
 
-/// The hash of `bytes` from a fresh `T` seeded with `seed` when `T.new` takes one
+/// The hash of `bytes` from a fresh `T`
 @[testing] pub const hash_bytes = fn(
     comptime T: type,
-    seed: std.Option(u64),
+    seed: u64,
     bytes: []u8,
 ): u64 where T: std.hash.Hasher {
-    let mut h = init_hash(T, seed);
+    let mut h = T.new(seed);
     h.write(bytes);
     return h.finish();
 };
@@ -49,23 +35,24 @@ import std;
     let mut all: [256 * 8]mut u8 = @splat(0);
     for (0uz..256uz) |i| {
         buf[i] = @truncate(i);
-        let h = hash_bytes(T, .of(@as(u64, 256 - i)), buf[0..i]);
+        let h = hash_bytes(T, @as(u64, 256 - i), buf[0..i]);
         for (0uz..8uz) |k| {
             all[i * 8 + k] = @truncate(h >> @intCast(u6, k * 8));
         }
     }
-    return @truncate(hash_bytes(T, .of(0), all[0..]));
+    return @truncate(hash_bytes(T, 0, all[0..]));
 };
 
 /// Asserts that writing input in pieces hashes the same as writing it whole, and that `finish`
-/// doesn't disturb the state
+/// doesn't disturb the state. `Hasher` doesn't require the first, so this is only for hashers
+/// that stream their bytes, like `Crc32`.
 @[testing] pub const iterative_api = fn(comptime T: type): void where T: std.hash.Hasher {
     // Sum(1..32) = 528
     let buf: [528]u8 = @splat(0);
     let mut len: usize = 0;
-    let mut h = init_hash(T, .of(0u64));
+    let mut h = T.new(0);
     for (1uz..32uz) |i| {
-        let direct = hash_bytes(T, .of(0), buf[0..len + i]);
+        let direct = hash_bytes(T, 0, buf[0..len + i]);
         h.write(buf[len..][0..i]);
         let f1 = h.finish();
         let f2 = h.finish();
@@ -73,4 +60,27 @@ import std;
         @expect(f1 == direct);
         len += i;
     }
+};
+
+/// Asserts that consecutive integer keys spread over both ends of the hash so that a
+/// Swiss table can use the top 7 bits as a tag and the low bits as the bucket index
+@[testing] pub const int_distribution = fn(comptime T: type): void where T: std.hash.Hasher {
+    let mut tags: [128]mut bool = @splat(false);
+    let mut buckets: [1024]mut bool = @splat(false);
+    for (0uz..1024uz) |i| {
+        let h = hash_of(T, &@as(u64, i));
+        tags[h >> 57] = true;
+        buckets[h & 1023] = true;
+    }
+    let mut tag_count: usize = 0;
+    for (tags) |hit| {
+        if (hit) tag_count += 1;
+    }
+    let mut bucket_count: usize = 0;
+    for (buckets) |hit| {
+        if (hit) bucket_count += 1;
+    }
+    // Uniform hashing fills every tag, and 1024 keys over 1024 buckets fill about 647
+    @expect(tag_count == 128);
+    @expect(bucket_count > 600);
 };
