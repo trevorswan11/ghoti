@@ -1515,7 +1515,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An assertion's message is computed only when the check fails, so `@assert(x.is_some(), x.unwrap().name)` is safe, and with runtime safety off `@assert` computes neither
     - `@expect` and `@require` compute their message only when the check fails too
     - A failed compile-time assertion and a `@panic` reached at compile time print a message folded at compile time, not just a literal one
-    - A message that isn't a `[]u8` is an error with its own code
+    - A message that isn't a `[]u8` is an error with its own code, for `@skip` and `@fail` too, which already took a runtime message
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
     - The message is a string literal or any string known at compile time, as `"T is " ++ @typeName(T)` or `std.fmt.comptime_print("{} bytes", @sizeOf(T))`
     - A call reached again with the same text logs once, and a speculative compile-time evaluation the compiler abandons logs nothing

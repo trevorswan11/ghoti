@@ -1451,7 +1451,7 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
                             known_message.value_or("Compile-time test failure"));
     }
 
-    if (given) { message = TRY(as_runtime(*given, src)); }
+    if (given) { message = TRY(message_text(*given, "@fail", src)); }
     TRY(fail_test(message, src));
     return void_value();
 }
