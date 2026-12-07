@@ -101,6 +101,7 @@ test Crc32 {
     c.write("1234");
     c.write("56789");
     @expect(c.finish() == 0xcbf43926u32);
+    verify.iterative_api(Crc32);
 }
 
 pub const Crc64 = Crc(
@@ -119,4 +120,5 @@ test Crc64 {
     c.write("1234");
     c.write("56789");
     @expect(c.finish() == 0x6c40df5f0b497347u64);
+    verify.iterative_api(Crc64);
 }

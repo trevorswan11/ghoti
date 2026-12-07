@@ -1,15 +1,18 @@
+//! Hash testing helpers.
+//!
+//! Based on MIT licensed implementations:
+//! - https://codeberg.org/ziglang/zig/src/branch/master/lib/std/hash/crc.zig
 import std;
 
 /// Creates a new instance of a `Hasher` `T`
 /// `new` can take a single parameter for a seed or none
-// TODO(tcs): Default seed and use this in `hash_of`
 @[testing] pub const init_hash = fn(
     comptime T: type,
-    seed: std.Option(auto),
+    seed: std.Option(auto) = .empty,
 ): T where T: std.hash.Hasher {
     const NewFn = @typeInfo(@TypeOf(T.new)).function;
     if comptime (NewFn.params.len == 1) {
-        return T.new(seed.unwrap_or(0));
+        return T.new(seed.expect("Expected a seed parameter"));
     } else {
         return T.new();
     }
@@ -19,8 +22,55 @@ import std;
 @[testing] pub const hash_of = fn(
     comptime T: type,
     value: &auto,
+    seed: std.Option(auto) = .empty,
 ): u64 where T: std.hash.Hasher, @TypeOf(*value): std.hash.Hashable {
-    let mut h: T = .new();
+    let mut h = init_hash(T, seed);
     value.hash(&mut h);
     return h.finish();
+};
+
+/// The hash of `bytes` from a fresh `T` seeded with `seed` when `T.new` takes one
+@[testing] pub const hash_bytes = fn(
+    comptime T: type,
+    seed: std.Option(u64),
+    bytes: []u8,
+): u64 where T: std.hash.Hasher {
+    let mut h = init_hash(T, seed);
+    h.write(bytes);
+    return h.finish();
+};
+
+/// Returns a verification code, the same as used by SMHasher.
+///
+/// Hashes keys of the form {0}, {0,1}, {0,1,2}... up to N=255, using 256-N as seed. The hashes
+/// are concatenated little-endian and hashed with seed 0, and the low 32 bits are the code.
+@[testing] pub const smhasher = fn(comptime T: type): u32 where T: std.hash.Hasher {
+    let mut buf: [256]mut u8 = @splat(0);
+    let mut all: [256 * 8]mut u8 = @splat(0);
+    for (0uz..256uz) |i| {
+        buf[i] = @truncate(i);
+        let h = hash_bytes(T, .of(@as(u64, 256 - i)), buf[0..i]);
+        for (0uz..8uz) |k| {
+            all[i * 8 + k] = @truncate(h >> @intCast(u6, k * 8));
+        }
+    }
+    return @truncate(hash_bytes(T, .of(0), all[0..]));
+};
+
+/// Asserts that writing input in pieces hashes the same as writing it whole, and that `finish`
+/// doesn't disturb the state
+@[testing] pub const iterative_api = fn(comptime T: type): void where T: std.hash.Hasher {
+    // Sum(1..32) = 528
+    let buf: [528]u8 = @splat(0);
+    let mut len: usize = 0;
+    let mut h = init_hash(T, .of(0u64));
+    for (1uz..32uz) |i| {
+        let direct = hash_bytes(T, .of(0), buf[0..len + i]);
+        h.write(buf[len..][0..i]);
+        let f1 = h.finish();
+        let f2 = h.finish();
+        @expect(f1 == f2);
+        @expect(f1 == direct);
+        len += i;
+    }
 };

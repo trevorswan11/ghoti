@@ -38,6 +38,7 @@ test Fnv1a_32 {
     @expect(verify.hash_of(Fnv1a_32, "") == 0x811c9dc5);
     @expect(verify.hash_of(Fnv1a_32, "a") == 0xe40c292c);
     @expect(verify.hash_of(Fnv1a_32, "foobar") == 0xbf9cf968);
+    verify.iterative_api(Fnv1a_32);
 }
 
 /// FNV1a is a fast, non-cryptographic hash function with fairly good distribution properties.
@@ -47,4 +48,5 @@ test Fnv1a_64 {
     @expect(verify.hash_of(Fnv1a_64, "") == 0xcbf29ce484222325);
     @expect(verify.hash_of(Fnv1a_64, "a") == 0xaf63dc4c8601ec8c);
     @expect(verify.hash_of(Fnv1a_64, "foobar") == 0x85944171f73967e8);
+    verify.iterative_api(Fnv1a_64);
 }
