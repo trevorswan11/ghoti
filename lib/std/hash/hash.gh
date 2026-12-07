@@ -41,9 +41,17 @@ test {
     import "rapidhash.gh";
 }
 
-/// An algorithm that turns bytes into a `u64`
+/// An algorithm that turns a sequence of writes into a `u64`
+///
+/// The same sequence of writes must give the same hash. Nothing more is promised: writing `a`
+/// then `b` may hash differently from writing `a ++ b`, and a hasher may override the integer
+/// writes to mix a value directly instead of feeding its bytes to `write`.
 pub const Hasher = interface {
-    /// Feeds bytes in. Writing `a` then `b` must hash the same as writing `a ++ b`.
+    /// A fresh hasher. A hasher that has no use for a seed may ignore it.
+    /// A seed of 0 must give the algorithm's reference output.
+    pub const new = fn(seed: u64): @This();
+
+    /// Feeds bytes in
     pub const write = fn(&mut self, bytes: []u8): void;
 
     /// The hash of everything written so far, preserving state.
@@ -227,7 +235,7 @@ import "verify.gh" as verify;
 };
 
 test Hashable "integers hash their zero-extended bits" {
-    @expect(hash_of(&@as(u8, 5)) == verify.hash_bytes(Fnv1a_64, .empty, &[_]u8{ 5 }));
+    @expect(hash_of(&@as(u8, 5)) == verify.hash_bytes(Fnv1a_64, 0, &[_]u8{ 5 }));
     @expect(hash_of(&@as(u7, 5)) == hash_of(&@as(u8, 5)));
     @expect(hash_of(&@as(i8, -1)) == hash_of(&@as(u8, 0xFF)));
     @expect(hash_of(&@as(u32, 7)) == hash_of(&@as(u32, 7)));
@@ -294,13 +302,13 @@ test Hashable "pointers hash their address and references hash as what they refe
     let first = ^pair[0];
     let second = ^pair[1];
     @expect(hash_of(&first) != hash_of(&second));
-    let mut direct: Fnv1a_64 = .new();
+    let mut direct: Fnv1a_64 = .new(0);
     first.hash(&mut direct);
     @expect(direct.finish() == hash_of(&first));
     const x: u32 = 1;
     const y: u32 = 1;
     const r: &u32 = &x;
-    let mut h: Fnv1a_64 = .new();
+    let mut h: Fnv1a_64 = .new(0);
     r.hash(&mut h);
     @expect(h.finish() == hash_of(&y));
 }
@@ -315,7 +323,7 @@ test Hashable "only `Equatable` types are `Hashable`" {
 }
 
 const pair_hash = fn(first: []u8): u64 {
-    let mut h: Fnv1a_64 = .new();
+    let mut h: Fnv1a_64 = .new(0);
     const pair = Pair{ .first = first, .second = "c" };
     pair.hash(&mut h);
     return h.finish();

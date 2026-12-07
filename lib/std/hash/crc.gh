@@ -47,11 +47,6 @@ const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
             break :blk table;
         };
 
-        pub const new = fn(): Self {
-            const initial = reflect(algorithm.initial);
-            return .{ .state = initial };
-        };
-
         @[inline(.always)] const table_entry = fn(index: W): W {
             let short: u8 = @truncate(index);
             return lut[short];
@@ -64,8 +59,14 @@ const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
 };
 
 impl(W: type, algorithm: Algorithm(W)) std.hash.Hasher for Crc(W, algorithm) {
+    /// The seed is folded into the initial register, so a seed of 0 gives the reference CRC
+    pub const new = fn(seed: u64): @This() {
+        const initial = @This().reflect(algorithm.initial);
+        return .{ .state = initial ^ @truncate(W, seed) };
+    };
+
     pub const write = fn(&mut self, bytes: []u8): void {
-        const Self = Crc(W, algorithm);
+        const Self = @This();
         let mut i: usize = 0;
         if comptime (algorithm.reflect_input) {
             while (i < bytes.len) : (i += 1) {
@@ -97,7 +98,8 @@ pub const Crc32 = Crc(
 
 test Crc32 {
     @expect(verify.hash_of(Crc32, "123456789") == 0xcbf43926u32);
-    let mut c: Crc32 = .new();
+    @expect(verify.hash_of(Crc32, "123456789", 1) != verify.hash_of(Crc32, "123456789"));
+    let mut c: Crc32 = .new(0);
     c.write("1234");
     c.write("56789");
     @expect(c.finish() == 0xcbf43926u32);
@@ -116,7 +118,8 @@ pub const Crc64 = Crc(
 
 test Crc64 {
     @expect(verify.hash_of(Crc64, "123456789") == 0x6c40df5f0b497347u64);
-    let mut c: Crc64 = .new();
+    @expect(verify.hash_of(Crc64, "123456789", 1) != verify.hash_of(Crc64, "123456789"));
+    let mut c: Crc64 = .new(0);
     c.write("1234");
     c.write("56789");
     @expect(c.finish() == 0x6c40df5f0b497347u64);
