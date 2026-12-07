@@ -170,8 +170,7 @@ auto analyzer::declare_further_literal(inst_id func, member_context member) -> r
     const auto name{mod().string(mod().decl_at(*declared_).name)};
     member.symbol = comp_.lasting_name(fmt::format("{}.literal{}", name, std::to_underlying(func)));
 
-    // The declaration's value may be analyzed again, which finds the literal already declared,
-    // or declares it anew with other captures under a symbol of its own
+    // Re-analyzing the value finds the declared literal or declares its own symbol/captures
     const auto base{member.symbol};
     for (usize again{1};; ++again) {
         const auto existing{comp_.function_named(member.symbol)};
@@ -410,8 +409,8 @@ auto analyzer::call_through_interface(sema::type&          iface,
 
     const auto object{TRY(resolve(args.front(), src))};
     const auto rest{args.subspan(1)};
-    // A `dyn` of the interface calls through its vtable, and one of an interface requiring it
-    // is first upcast, so a same-named method of the requiring interface isn't the one called
+
+    // Upcasts sub-interfaces to this interface's vtable first so shadowed names aren't called
     if (const auto erased{dyn_interface(type_of(object))}) {
         const auto erased_n{comp_.nominal_of(*erased)};
         const auto path{&*erased == &iface || !erased_n
