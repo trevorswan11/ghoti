@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <string>
@@ -2810,7 +2811,32 @@ auto llvm_lowering::scalarize(
     return result;
 }
 
+auto llvm_lowering::reload_as_vector(llvm::Value* from, llvm::Type* to) -> llvm::Value* {
+    auto* load{llvm::dyn_cast<llvm::LoadInst>(from)};
+    if (!load || !load->isSimple() || !to->isVectorTy() ||
+        load->getParent() != builder_.GetInsertBlock()) {
+        return nullptr;
+    }
+
+    // A lane with padding, like `bool`'s `i1`, isn't laid out as its array element is
+    auto*       lane{to->getScalarType()};
+    const auto& layout{llvm_module_->getDataLayout()};
+    if (from->getType()->getArrayElementType() != lane ||
+        layout.getTypeSizeInBits(lane) != layout.getTypeAllocSizeInBits(lane)) {
+        return nullptr;
+    }
+
+    // Nothing since the load may have written the array
+    for (auto it{std::next(load->getIterator())}; it != builder_.GetInsertPoint(); ++it) {
+        if (it->mayWriteToMemory()) { return nullptr; }
+    }
+    return builder_.CreateAlignedLoad(to, load->getPointerOperand(), load->getAlign());
+}
+
 auto llvm_lowering::emit_repack(llvm::Value* from, llvm::Type* to) -> llvm::Value* {
+    // One vector load instead of a load and an insert per lane, which not every target folds
+    if (auto* reloaded{reload_as_vector(from, to)}) { return reloaded; }
+
     const bool   to_vector{to->isVectorTy()};
     const auto   lanes{to_vector ? llvm::cast<llvm::FixedVectorType>(to)->getNumElements()
                                  : static_cast<u32>(to->getArrayNumElements())};

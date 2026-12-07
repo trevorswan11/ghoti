@@ -152,6 +152,8 @@ class llvm_lowering {
     // `SPLAT`, `EXTRACT_LANE`, ... `REDUCE`
     auto emit_vector_op(const gir::instruction& inst) -> llvm::Value*;
     auto emit_repack(llvm::Value* from, llvm::Type* to) -> llvm::Value*;
+    // The array `from` just loaded, loaded again as the vector `to` when their layouts agree
+    auto reload_as_vector(llvm::Value* from, llvm::Type* to) -> llvm::Value*;
     auto emit_reduce(const gir::instruction& inst, llvm::Value* vec) -> llvm::Value*;
     // `scalar_op` applied to each lane of `operands` (all vectors of one length) in turn, for an
     // operation LLVM has no vector form of on this target
