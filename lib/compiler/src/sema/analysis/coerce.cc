@@ -366,6 +366,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         sema::is_enum_widenable(from, target)) {
         return operand{TRY(widen_enum(op, target, src))};
     }
+    // Every error enum's value converts to `AnyError`, with the enum it came from
+    if (from.get_kind() == sema::type_kind::ENUM && is_any_error(target)) {
+        return TRY(to_any_error(op, src));
+    }
 
     // An array of references is an array of pointers to the same values
     if (const auto value{op.as_opt<gir::value>()}; value && decays_to(from, target)) {

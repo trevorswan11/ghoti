@@ -318,6 +318,34 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
         gir::value{builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, dst_int, target), target}};
 }
 
+auto analyzer::is_any_error(const sema::type& type) -> bool {
+    if (type.get_kind() != sema::type_kind::STRUCT) { return false; }
+    const auto n{comp_.nominal_of(type)};
+    return n && !n->in_call && comp_.is_prelude(*n->owner) && n->name == "AnyError";
+}
+
+auto analyzer::to_any_error(const operand& op, const source& src) -> result<operand> {
+    auto&       from{type_of(op)};
+    const auto& tag{from.get_data().as<sema::types::enum_t>().underlying};
+    if (domain_of(tag).bits > 64) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'{}' has a tag wider than 64 bits, which an 'AnyError' "
+                                        "can't hold",
+                                        comp_.ctx().type_display_name(from)));
+    }
+
+    const auto convert{TRY(comp_.prelude_decl("__ghoti_any_error", u_, src))};
+    const auto generic{convert.as_opt<generic_ref>()};
+    ASSERT(generic, "`builtin.__ghoti_any_error` is a generic function");
+
+    std::vector<call_arg> args;
+    args.emplace_back(call_arg{.value = operand{interned_type(from)}});
+    args.emplace_back(call_arg{.value = op});
+    return call_generic(*generic->fn, std::move(args), src, src);
+}
+
 auto analyzer::known_field(ip::index object, std::string_view name, const source& src)
     -> result<stdx::option<ip::index>> {
     const auto field{TRY(comptime_field(object, name, src))};

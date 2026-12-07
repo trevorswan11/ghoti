@@ -346,4 +346,17 @@ TEST_CASE("a compile-time address of a static member names its global") {
     )") == 0);
 }
 
+TEST_CASE("a compile-time `^*r` of a reference to a global is the global's address") {
+    CHECK(helpers::compile_and_run(R"(
+        const T = struct { pub v: i32 };
+        let t: T = .{ .v = 1 };
+        const same = fn(r: &T, p: ^T): bool { return ^*r == p; };
+        pub const main = fn(): i32 {
+            const at_compile_time = same(&t, ^t);
+            let at_run_time = same(&t, ^t);
+            return (if (at_compile_time) 0 else 1) + (if (at_run_time) 0 else 2);
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

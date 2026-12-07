@@ -588,7 +588,7 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
                                 : member_of(comp_.constants().type_at(*index), name, src))};
         if (is_comptime()) {
             if (const auto g{member.as_opt<global_const>()}) {
-                member_globals_.insert_or_assign(inst, g->symbol);
+                addressed_globals_.insert_or_assign(inst, g->symbol);
                 return g->value;
             }
             return member;
@@ -1158,8 +1158,9 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         if (const auto decl{declared_global(operand_ref)}) {
             symbol = TRY(global_symbol(*decl, src));
         } else if (const auto inst{as_inst(operand_ref)}) {
-            if (const auto member{member_globals_.find(*inst)}; member != member_globals_.end()) {
-                symbol = member->second;
+            if (const auto found{addressed_globals_.find(*inst)};
+                found != addressed_globals_.end()) {
+                symbol = found->second;
             }
         }
 
@@ -1343,6 +1344,14 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     // A known address holds a value nothing writes through, so its place reads as the value
     if (const auto referent{comptime_referent(ptr)}; referent && is_comptime()) {
+        // The value of a global is still addressed at it, so `^*p` is `p`
+        const auto index{comptime_value(ptr)};
+        const auto address{index
+                               ? comp_.constants().value_at(*index).data.as_opt<ip::address_value>()
+                               : stdx::none};
+        if (address && !address->symbol.empty() && address->path.empty() && !address->len) {
+            addressed_globals_.insert_or_assign(inst, comp_.lasting_name(address->symbol));
+        }
         return *referent;
     }
 
