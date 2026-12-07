@@ -1180,9 +1180,6 @@ auto analyzer::analyze_global(decl_id                          decl,
 
     // An aggregate has no operand form, so the global holds it apart
     const bool is_aggregate{data.is<ip::aggregate_value>() || data.is<ip::union_value>()};
-
-    // One holding types or untyped numbers, or a comptime slice, only exists at compile time and
-    // has no storage
     if (is_aggregate && !is_mutable &&
         (holds_types(type) || sema::only_at_comptime(type) ||
          type.get_kind() == sema::type_kind::SLICE)) {
@@ -1201,12 +1198,12 @@ auto analyzer::analyze_global(decl_id                          decl,
     const bool text_array{data.is<std::string>() && type.get_kind() == sema::type_kind::ARRAY};
     auto&      init_type{callable_init_type(pool.value_at(index), type)};
     auto       symbol_name{TRY(global_symbol(decl, src))};
-    auto& global{comp_.gir().add_global(std::move(symbol_name),
+    auto&      global{comp_.gir().add_global(std::move(symbol_name),
                                         type,
                                         !is_mutable,
                                         is_undefined || is_aggregate
-                                            ? stdx::none
-                                            : stdx::option<gir::value>{constant(index, init_type)},
+                                                 ? stdx::none
+                                                 : stdx::option<gir::value>{constant(index, init_type)},
                                         compilation::linkage_of(d))};
     if (is_aggregate) { global.const_init.emplace(index); }
     if (d.link_name.len != 0) { global.link_name = std::string{mod().string(d.link_name)}; }
