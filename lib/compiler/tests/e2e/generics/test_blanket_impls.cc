@@ -134,4 +134,46 @@ TEST_CASE("A blanket impl targets one `type` parameter and implements an interfa
                           sema::error::TYPE_MISMATCH));
 }
 
+    // A bare call needs a result type, and one no impl returns is reported
+    CHECK(helpers::raised(std::string{conversions} + R"(
+        pub const main = fn(): i32 { let x: u8 = 5; let c = x.into(); _ = c; return 0; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(std::string{conversions} + R"(
+        pub const main = fn(): i32 { let x: u8 = 5; let d: u16 = x.into(); return d; };
+    )",
+                          sema::error::NON_CALLABLE_EXPRESSION));
+    // A parameter neither the target nor the interface names is still an error
+    CHECK(helpers::raised(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        impl(T: type, U: type) Show for T { pub const show = fn(&self): i32 { return 1; }; }
+        pub const main = fn(): i32 { let x: u8 = 0; return x.show(); };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("Overlapping impls are reported where they're written, with no use needed") {
+    CHECK(helpers::raised(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        impl(T: type) Show for T where T: builtin.Equatable { pub const show = fn(&self): i32 { return 1; }; }
+        impl(T: type) Show for T where T: builtin.Comparable { pub const show = fn(&self): i32 { return 2; }; }
+    )",
+                          sema::error::DUPLICATE_IMPL));
+    // An impl the interface fixes gives way to one naming the type and interface outright
+    CHECK(helpers::compile_and_run(R"(
+        const From = fn(comptime T: type): type {
+            return interface { pub const from = fn(v: T): @This(); };
+        };
+        const Into = fn(comptime U: type): type {
+            return interface { pub const into = fn(self): U; };
+        };
+        impl(T: type, U: type) Into(U) for T where U: From(T) {
+            pub const into = fn(self): U { return U.from(self); };
+        }
+        impl From(u8) for u64 { pub const from = fn(v: u8): u64 { return @as(u64, v); }; }
+        impl Into(u64) for u8 { pub const into = fn(self): u64 { return 40; }; }
+        pub const main = fn(): i32 { let x: u8 = 1; let y: u64 = x.into(); return @intCast(i32, y); };
+    )") == 40);
+}
+
 } // namespace ghoti::tests

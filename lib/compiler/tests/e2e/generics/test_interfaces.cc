@@ -1134,7 +1134,7 @@ TEST_CASE("An impl target's fixed arguments pick the instances it covers") {
     )"};
     CHECK(helpers::compile_and_run(fmt::format(R"({}
         impl(T: type) I for Pair(T, i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
-        impl(U: type) I for Pair(u8, U) {{ pub const f = fn(&self): i32 {{ return 2; }}; }}
+        impl I for Pair(u8, i64) {{ pub const f = fn(&self): i32 {{ return 2; }}; }}
         impl(T: type) I for Pair(T, []u8) {{ pub const f = fn(&self): i32 {{ return 3; }}; }}
         pub const main = fn(): i32 {{
             const p: Pair(u16, i32) = .{{ .a = 1, .b = 2 }};
@@ -1144,6 +1144,14 @@ TEST_CASE("An impl target's fixed arguments pick the instances it covers") {
         }};
     )",
                                                PAIR)) == 141);
+
+    // Two that meet at `Pair(u8, i32)` with neither inside the other are reported where written
+    CHECK(helpers::raised(fmt::format(R"({}
+        impl(T: type) I for Pair(T, i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+        impl(U: type) I for Pair(u8, U) {{ pub const f = fn(&self): i32 {{ return 2; }}; }}
+    )",
+                                      PAIR),
+                          sema::error::DUPLICATE_IMPL));
 
     CHECK(helpers::raised(fmt::format(R"({}
         impl(T: type) I for Pair(T, i32) {{ pub const f = fn(&self): i32 {{ return self.b; }}; }}
@@ -1218,19 +1226,19 @@ TEST_CASE("A parameter named twice in an impl target takes one value") {
     CHECK(result.message_contains("has no field named 'show'"));
 }
 
-TEST_CASE("Nested impl targets that cover one instance are `DUPLICATE_IMPL`") {
-    CHECK(helpers::raised(R"(
+TEST_CASE("A nested impl target wins over one covering it") {
+    CHECK(helpers::compile_and_run(R"(
         const Show = interface { pub const show = fn(&self): i32; };
         const Box = fn(comptime T: type): type { return struct { v: T }; };
         const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
         impl(T: type) Show for Pair(Box(T), i32) { pub const show = fn(&self): i32 { return 1; }; }
         impl(T: type) Show for Pair(T, i32) { pub const show = fn(&self): i32 { return 2; }; }
-        const f = fn(): i32 {
+        pub const main = fn(): i32 {
             const p = Pair(Box(u8), i32){ .a = .{ .v = 1 }, .b = 3 };
-            return p.show();
+            const q = Pair(u8, i32){ .a = 1, .b = 3 };
+            return p.show() * 10 + q.show();
         };
-    )",
-                          sema::error::DUPLICATE_IMPL));
+    )") == 12);
 }
 
 TEST_CASE("A parameterized impl's method is analyzed only for a target that uses it") {

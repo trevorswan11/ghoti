@@ -387,11 +387,9 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
     }
 
     auto&      iface{dyn->get_data().as<sema::types::dyn_t>().interface};
-    const auto impls{TRY(comp_.impls_of(*concrete))};
-    const auto applied{
-        std::ranges::find_if(impls, [&](const auto impl) { return impl->interface == iface; })};
+    const auto applied{TRY(comp_.impl_for(*concrete, iface))};
     // A pointer's type alone admits any aggregate, so the missing impl is reported here
-    if (applied == impls.end()) {
+    if (!applied) {
         auto& ctx{comp_.ctx()};
         return comp_.report(u_,
                             src,
@@ -409,7 +407,7 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
         const auto iface_nominal{comp_.nominal_of(iface)};
         ASSERT(iface_nominal, "Sema declares every nominal type it reaches");
         for (usize i{0}; i < bound.size() && i < names.size(); ++i) {
-            const auto given{TRY(comp_.associated_value(*iface_nominal, **applied, names[i], src))};
+            const auto given{TRY(comp_.associated_value(*iface_nominal, *applied, names[i], src))};
             if (given == bound[i]->get_ip_index()) { continue; }
             auto& ctx{comp_.ctx()};
             return comp_.report(u_,
@@ -432,7 +430,7 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
         if (!memory && !address) { return comp_.needs_runtime(u_, src); }
 
         // A value with no symbol of its own is kept whole, its calls dispatched to the impl
-        const auto  vtable{TRY(comp_.vtable_for(**applied))};
+        const auto  vtable{TRY(comp_.vtable_for(*applied))};
         const bool  symbolic{address && !address->symbol.empty()};
         std::string data_symbol{symbolic ? address->symbol : std::string{}};
         return stdx::option<operand>{comp_.constants().intern(
@@ -442,7 +440,7 @@ auto analyzer::coerce_to_dyn(const operand& op, sema::type& target, const source
             target)};
     }
 
-    const auto vtable{TRY(comp_.vtable_for(**applied))};
+    const auto vtable{TRY(comp_.vtable_for(*applied))};
     TRY(require_runtime(src));
     return stdx::option<operand>{operand{fat_dyn(TRY(as_runtime(op, src)), vtable, target)}};
 }
@@ -506,15 +504,12 @@ auto analyzer::call_dyn(inst_id              call,
     if (const auto held{comptime_dyn_object(object)}) {
         auto&      pool{comp_.constants()};
         auto&      concrete{*sema::pointee_of(*pool.value_at(*held).type)};
-        const auto impls{TRY(comp_.impls_of(concrete))};
-        const auto applied{std::ranges::find_if(
-            impls, [&](const auto impl) { return impl->interface == iface_type; })};
-        ASSERT(applied != impls.end(), "a compile-time `dyn` was built from its impl");
+        const auto applied{TRY(comp_.impl_for(concrete, iface_type))};
+        ASSERT(applied, "a compile-time `dyn` was built from its impl");
         std::vector<operand> values;
         values.emplace_back(*held);
         for (const auto arg : args) { values.emplace_back(TRY(resolve_value(arg, src))); }
-        return stdx::option<operand>{
-            TRY(call_impl_method(**applied, name, std::move(values), src))};
+        return stdx::option<operand>{TRY(call_impl_method(*applied, name, std::move(values), src))};
     }
 
     // The method's parameter and return types come from the interface's own signature

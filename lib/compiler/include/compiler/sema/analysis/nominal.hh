@@ -191,6 +191,8 @@ struct body_method {
 struct impl_key {
     gsl::not_null<const impl_entry*> entry;
     gsl::not_null<const sema::type*> target;
+    // The interface asked for, when the impl has parameters only the interface fixes
+    const sema::type* interface{nullptr};
 
     [[nodiscard]] auto operator==(const impl_key&) const noexcept -> bool = default;
 };

@@ -93,10 +93,6 @@ constexpr std::string_view REFERENCE_TARGET{
     return pattern;
 }
 
-[[nodiscard]] auto is_blanket(const impl_entry& entry) -> bool {
-    return blanket_param(*entry.owner->uir, entry.inst).has_value();
-}
-
 // Whether an impl written for `built` applies to `target`
 [[nodiscard]] auto covers(const sema::type& built, const sema::type& target) -> bool {
     if (&built == &target || sema::is_same_unqualified(built, target)) { return true; }
@@ -129,6 +125,7 @@ constexpr std::string_view REFERENCE_TARGET{
 auto impl_key_hash::operator()(const impl_key& key) const noexcept -> u64 {
     stdx::hasher h{static_cast<u64>(std::bit_cast<uptr>(key.entry.get()))};
     h.combine(static_cast<u64>(std::bit_cast<uptr>(key.target.get())));
+    h.combine(static_cast<u64>(std::bit_cast<uptr>(key.interface)));
     return h.finalize();
 }
 
@@ -306,7 +303,24 @@ auto compilation::resolving_target(const impl_entry& entry) const -> bool {
     return is_resolving(*entry.owner, decl_id{m.data_of(*named).un.aux});
 }
 
-auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
+auto compilation::pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
+    -> result<bool> {
+    const auto& m{*entry.owner->uir};
+    if (m.tag_of(call) != tag::call && m.tag_of(call) != tag::field_call) { return false; }
+    const auto ctor{TRY(called_ctor(entry, call))};
+    if (!ctor) { return false; }
+    for (const auto arg : ctor->args) {
+        const auto inst{as_inst(arg)};
+        if (!inst) { continue; }
+        if (*inst == param || TRY(pattern_mentions(entry, *inst, param))) { return true; }
+    }
+    return false;
+}
+
+auto compilation::impl_params_for(const impl_entry&                     entry,
+                                  sema::type&                           target,
+                                  stdx::option<sema::type&>             wanted,
+                                  std::vector<stdx::option<ip::index>>* partial)
     -> result<stdx::option<std::vector<ip::index>>> {
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
@@ -341,49 +355,70 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
         }};
     if (pattern && m.tag_of(*pattern) == tag::ref_type) { return broken(REFERENCE_TARGET); }
 
+    impl_unification unified{.bound = std::vector<stdx::option<ip::index>>(shape.params.size())};
+
     // A blanket impl applies to every type, as far as its `where` clause lets it
-    if (const auto param{blanket_param(m, entry.inst)}) {
-        record_reader p{m, m.data_of(*param).pl.extra};
+    const auto blanket{blanket_param(m, entry.inst)};
+    if (blanket) {
+        record_reader p{m, m.data_of(*blanket).pl.extra};
         p.skip_str();
-        if (written_type(m, p.body_field()) != well_known::type_type || shape.params.size() != 1) {
-            return broken("A blanket impl has one parameter, the `type` it targets, as in "
+        if (written_type(m, p.body_field()) != well_known::type_type) {
+            return broken("A blanket impl targets a `type` parameter, as in "
                           "`impl(T: type) I for T`");
         }
         if (shape.interface.empty()) {
             return broken("A blanket impl implements an interface; `impl(T: type) T` would give "
                           "every type its members");
         }
-        return stdx::option<std::vector<ip::index>>{std::vector{target.get_ip_index()}};
-    }
-    if (!pattern || !is_impl_shape(m, *pattern)) {
+        const auto at{std::ranges::find(shape.params, *blanket) - shape.params.begin()};
+        unified.bound[static_cast<usize>(at)].emplace(target.get_ip_index());
+    } else if (!pattern || !is_impl_shape(m, *pattern)) {
         return broken("A parameterized impl's target calls a type constructor with its "
                       "parameters, as in `impl(T: type) I for Box(T)`, or spells a slice, array, "
                       "pointer, reference or `@Int` over them");
     }
-    const bool calls{m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call};
-    if (calls && !TRY(called_ctor(entry, *pattern))) {
-        return broken("A parameterized impl's target calls a type constructor declared by name");
+    if (!blanket) {
+        const bool calls{m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call};
+        if (calls && !TRY(called_ctor(entry, *pattern))) {
+            return broken(
+                "A parameterized impl's target calls a type constructor declared by name");
+        }
+        if (!TRY(unify_impl_shape(entry, shape.params, *pattern, target, unified))) {
+            return stdx::option<std::vector<ip::index>>{};
+        }
     }
 
-    impl_unification unified{.bound = std::vector<stdx::option<ip::index>>(shape.params.size())};
-    if (!TRY(unify_impl_shape(entry, shape.params, *pattern, target, unified))) {
-        return stdx::option<std::vector<ip::index>>{};
+    // A parameter the target leaves open comes from the interface asked for, as `U` in
+    // `impl(T: type, U: type) Into(U) for T`; the impl applies only once one is asked for
+    if (std::ranges::any_of(unified.bound, [](const auto& v) { return !v.has_value(); })) {
+        const auto iface_pattern{yielded_inst(m, shape.interface)};
+        for (usize k{0}; k < shape.params.size(); ++k) {
+            if (unified.bound[k]) { continue; }
+            if (!iface_pattern || !TRY(pattern_mentions(entry, *iface_pattern, shape.params[k]))) {
+                return broken("Each impl parameter must be an argument of a type constructor the "
+                              "target or the interface calls, as in `Pair(Box(T), i32)` or "
+                              "`Into(U)`");
+            }
+        }
+        if (!wanted) {
+            interface_bound_.insert(impl_key{.entry = &entry, .target = &target});
+            if (partial) { *partial = unified.bound; }
+            return stdx::option<std::vector<ip::index>>{};
+        }
+        const bool fixed_before{unified.fixed};
+        if (!TRY(unify_impl_target(entry, shape.params, *iface_pattern, *wanted, unified)) ||
+            std::ranges::any_of(unified.bound, [](const auto& v) { return !v.has_value(); })) {
+            return stdx::option<std::vector<ip::index>>{};
+        }
+        // Fixed interface arguments are checked against the interface the impl builds
+        unified.fixed = fixed_before;
     }
 
     std::vector<ip::index> values;
-    for (const auto value : unified.bound) {
-        if (!value) {
-            return report(*entry.owner,
-                          src,
-                          sema::error::TYPE_MISMATCH,
-                          "Each impl parameter must be an argument of a type constructor the "
-                          "target calls, as in `Pair(Box(T), i32)`");
-        }
-        values.emplace_back(*value);
-    }
+    for (const auto value : unified.bound) { values.emplace_back(*value); }
 
     // Fixed arguments match when the target, built from the bound parameters, covers this type
-    if (unified.fixed) {
+    if (unified.fixed && !blanket) {
         analyzer a{*this, *entry.owner};
         for (usize k{0}; k < shape.params.size(); ++k) { a.bind(shape.params[k], values[k]); }
         const auto built{TRY(a.eval_type(shape.target, src))};
@@ -701,12 +736,14 @@ auto compilation::impls_of(sema::type& target)
         return true;
     });
 
-    // A blanket impl gives way to one written for the type, as a derive does to a hand-written one
+    // An impl gives way to one of its interface covering fewer types, as a blanket does to one
+    // written for the type, and as a derive does to a hand-written one
     std::erase_if(found, [&](const auto applied) {
-        if (!applied->interface || !is_blanket(*applied->entry)) { return false; }
+        if (!applied->interface) { return false; }
         const bool specific{std::ranges::any_of(found, [&](const auto other) {
-            return other != applied && !is_blanket(*other->entry) && other->interface &&
-                   &*other->interface == &*applied->interface;
+            return other != applied && other->interface &&
+                   &*other->interface == &*applied->interface &&
+                   more_specific(*other->entry, *applied->entry);
         })};
         if (!specific) { return false; }
         impl_instances_.insert_or_assign(impl_key{.entry = applied->entry, .target = &target},
@@ -718,10 +755,284 @@ auto compilation::impls_of(sema::type& target)
     return found;
 }
 
+auto compilation::impl_for(sema::type& target, sema::type& iface)
+    -> result<stdx::option<impl_instance&>> {
+    // As `impls_of` does, a `mut` view and a reference have their type's impls
+    if (const auto n{nominal_of(target)}; n && n->type.get() != &target) {
+        return impl_for(*n->type, iface);
+    }
+    if (target.get_kind() == sema::type_kind::REFERENCE) {
+        if (const auto pointee{sema::pointee_of(target)}) { return impl_for(*pointee, iface); }
+    }
+
+    for (const auto applied : TRY(impls_of(target))) {
+        if (applied->interface && &*applied->interface == &iface) {
+            return stdx::option<impl_instance&>{*applied};
+        }
+    }
+
+    // An impl the target alone doesn't fix is applied for this interface, the most specific first
+    std::vector<gsl::not_null<impl_instance*>> found;
+    for (const auto entry : impls_) {
+        if (!interface_bound_.contains(impl_key{.entry = entry, .target = &target})) { continue; }
+        TRY(apply_impl(*entry, target, found, iface));
+    }
+    for (const auto applied : found) {
+        const bool beaten{std::ranges::any_of(found, [&](const auto other) {
+            return other != applied && more_specific(*other->entry, *applied->entry);
+        })};
+        if (!beaten) { return stdx::option<impl_instance&>{*applied}; }
+    }
+    return stdx::option<impl_instance&>{};
+}
+
+auto compilation::unify_patterns(sema::type&                                             a,
+                                 sema::type&                                             b,
+                                 const ankerl::unordered_dense::set<const sema::type*>&  vars,
+                                 std::vector<std::pair<const sema::type*, sema::type*>>& bound,
+                                 u32 depth) -> bool {
+    constexpr u32 MAX_DEPTH{64};
+    if (depth > MAX_DEPTH) { return true; }
+    const auto resolved{[&](sema::type* t) {
+        for (u32 hops{0}; hops < MAX_DEPTH && t->get_kind() == sema::type_kind::STAND_IN; ++hops) {
+            const auto at{std::ranges::find(bound, t, [](const auto& b) { return b.first; })};
+            if (at == bound.end()) { break; }
+            t = at->second;
+        }
+        return t;
+    }};
+    auto*      x{resolved(&a)};
+    auto*      y{resolved(&b)};
+    if (x == y) { return true; }
+    if (vars.contains(x)) {
+        bound.emplace_back(x, y);
+        return true;
+    }
+    if (vars.contains(y)) {
+        bound.emplace_back(y, x);
+        return true;
+    }
+    if (x->get_kind() != y->get_kind()) { return false; }
+
+    // Two instances of one ctor meet where each argument does; an unknown value meets any
+    const auto nx{nominal_of(*x)};
+    const auto ny{nominal_of(*y)};
+    if (nx || ny) {
+        if (!nx || !ny || !nx->creator || !ny->creator) { return false; }
+        const auto& cx{*nx->creator};
+        const auto& cy{*ny->creator};
+        if (cx.owner.get() != cy.owner.get() || cx.decl != cy.decl ||
+            cx.bindings.size() != cy.bindings.size()) {
+            return false;
+        }
+        for (usize j{0}; j < cx.bindings.size(); ++j) {
+            const auto vx{cx.bindings[j].value};
+            const auto vy{cy.bindings[j].value};
+            if (!vx || !vy || *vx == *vy) { continue; }
+            auto& pool{constants()};
+            if (pool.is_type(*vx) && pool.is_type(*vy)) {
+                if (!unify_patterns(pool.type_at(*vx), pool.type_at(*vy), vars, bound, depth + 1)) {
+                    return false;
+                }
+                continue;
+            }
+            if (known_is<ip::undefined_value>(pool, *vx) ||
+                known_is<ip::undefined_value>(pool, *vy)) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    // Pointers, slices, arrays and vectors meet where their element types do
+    if (x->get_key().get_mut() != y->get_key().get_mut()) { return false; }
+    const auto& dx{x->get_data()};
+    const auto& dy{y->get_data()};
+    if (const auto px{dx.as_opt<sema::types::pointer>()}) {
+        return unify_patterns(
+            px->underlying, dy.as<sema::types::pointer>().underlying, vars, bound, depth + 1);
+    }
+    if (const auto rx{dx.as_opt<sema::types::reference>()}) {
+        return unify_patterns(
+            rx->underlying, dy.as<sema::types::reference>().underlying, vars, bound, depth + 1);
+    }
+    if (const auto sx{dx.as_opt<sema::types::slice>()}) {
+        const auto& sy{dy.as<sema::types::slice>()};
+        return sx->null_terminated == sy.null_terminated &&
+               unify_patterns(sx->underlying, sy.underlying, vars, bound, depth + 1);
+    }
+    if (const auto ax{dx.as_opt<sema::types::array>()}) {
+        const auto& ay{dy.as<sema::types::array>()};
+        return ax->len == ay.len && ax->null_terminated == ay.null_terminated &&
+               unify_patterns(ax->underlying, ay.underlying, vars, bound, depth + 1);
+    }
+    if (const auto vx{dx.as_opt<sema::types::vector>()}) {
+        const auto& vy{dy.as<sema::types::vector>()};
+        return vx->len == vy.len &&
+               unify_patterns(vx->underlying, vy.underlying, vars, bound, depth + 1);
+    }
+    return false;
+}
+
+auto compilation::check_impl_coherence() -> void {
+    // Each impl's target and interface, built with a stand-in for each type parameter
+    struct pattern {
+        gsl::not_null<const impl_entry*>                entry;
+        gsl::not_null<sema::type*>                      target;
+        gsl::not_null<sema::type*>                      iface;
+        ankerl::unordered_dense::set<const sema::type*> vars;
+    };
+    struct conflict {
+        gsl::not_null<const impl_entry*> later;
+        gsl::not_null<const impl_entry*> earlier;
+        bool                             same;
+    };
+    std::vector<conflict> conflicts;
+
+    run_bounded_check([&] {
+        std::vector<pattern> patterns;
+        for (const auto entry : impls_) {
+            if (is_derived(*entry) || broken_impls_.contains(entry)) { continue; }
+            const auto& u{*entry->owner};
+            const auto& m{*u.uir};
+            const auto  shape{shape_of(m, entry->inst)};
+            if (shape.interface.empty()) { continue; }
+            const auto& src{m.src_of(entry->inst)};
+
+            analyzer                                        a{*this, u};
+            ankerl::unordered_dense::set<const sema::type*> vars;
+            bool                                            usable{true};
+            for (const auto param : shape.params) {
+                record_reader p{m, m.data_of(param).pl.extra};
+                const auto    name{p.str_field()};
+                const auto    type_body{p.body_field()};
+                const auto    written{written_type(m, type_body)};
+                if (written == well_known::type_type) {
+                    auto& stand_in{make_stand_in(u, name, "impl")};
+                    a.bind(param, operand{stand_in.get_ip_index()});
+                    vars.insert(&stand_in);
+                    continue;
+                }
+                if (type_body.empty() || written == well_known::auto_type) {
+                    usable = false;
+                    break;
+                }
+                const auto declared{a.signature_type(type_body, m.src_of(param))};
+                if (!declared) {
+                    usable = false;
+                    break;
+                }
+                a.bind(param, operand{constants().intern(ip::undefined_value{}, **declared)});
+            }
+            if (!usable) { continue; }
+            const auto target{a.eval_type(shape.target, src)};
+            const auto iface{a.eval_type(shape.interface, src)};
+            if (!target || !iface || (*iface)->get_kind() != sema::type_kind::INTERFACE) {
+                continue;
+            }
+            patterns.emplace_back(pattern{
+                .entry = entry, .target = *target, .iface = *iface, .vars = std::move(vars)});
+        }
+
+        // Only impls of one interface, or of one interface ctor's instances, can overlap
+        const auto interface_key{[&](const pattern& p) -> std::pair<const void*, u64> {
+            const auto n{nominal_of(*p.iface)};
+            if (n && n->creator) {
+                return {n->creator->owner.get(), u64{std::to_underlying(n->creator->decl)}};
+            }
+            return {p.iface.get(), ~u64{0}};
+        }};
+        std::ranges::stable_sort(patterns, std::less{}, interface_key);
+
+        // Two impls overlap when one type and interface fits both; the one covering fewer wins
+        for (usize i{0}; i < patterns.size(); ++i) {
+            for (usize j{i + 1};
+                 j < patterns.size() && interface_key(patterns[j]) == interface_key(patterns[i]);
+                 ++j) {
+                const auto& first{patterns[i]};
+                const auto& second{patterns[j]};
+                const auto  meets{[&](const pattern& rigid, const pattern& open, bool both) {
+                    auto vars{open.vars};
+                    if (both) { vars.insert(rigid.vars.begin(), rigid.vars.end()); }
+                    std::vector<std::pair<const sema::type*, sema::type*>> bound;
+                    return unify_patterns(*rigid.target, *open.target, vars, bound) &&
+                           unify_patterns(*rigid.iface, *open.iface, vars, bound);
+                }};
+                if (!meets(first, second, true)) { continue; }
+                const bool first_within{meets(first, second, false)};
+                const bool second_within{meets(second, first, false)};
+                if (first_within && !second_within) {
+                    specific_over_.insert({first.entry.get(), second.entry.get()});
+                } else if (second_within && !first_within) {
+                    specific_over_.insert({second.entry.get(), first.entry.get()});
+                } else {
+                    conflicts.emplace_back(conflict{
+                        .later = second.entry, .earlier = first.entry, .same = first_within});
+                }
+            }
+        }
+    });
+
+    for (const auto& c : conflicts) {
+        overlapping_.insert({c.earlier.get(), c.later.get()});
+        overlapping_.insert({c.later.get(), c.earlier.get()});
+        const auto& u{*c.later->owner};
+        const auto& first{*c.earlier->owner};
+        DISCARD(report(
+            u,
+            u.uir->src_of(c.later->inst),
+            sema::error::DUPLICATE_IMPL,
+            c.same ? std::string{"this impl covers the same types as another of its "
+                                 "interface, so one of them must go"}
+                   : std::string{"this impl and another of its interface both cover "
+                                 "some types, and neither covers only types the other "
+                                 "does; narrow one so they don't meet, or so one lies "
+                                 "within the other"},
+            located_note(first, first.uir->src_of(c.earlier->inst), "the first impl is here")));
+    }
+}
+
+        // Exactly one parameter must be open, a `type` the result can stand for
+        std::vector<stdx::option<ip::index>> partial;
+        DISCARD(TRY(impl_params_for(*entry, owner, stdx::none, &partial)));
+        if (partial.size() != shape.params.size()) { continue; }
+        const auto open{std::ranges::count_if(partial, [](const auto& v) { return !v; })};
+        if (open != 1) { continue; }
+        std::vector<ip::index> params;
+        bool                   typed{true};
+        for (usize k{0}; k < partial.size(); ++k) {
+            if (partial[k]) {
+                params.emplace_back(*partial[k]);
+                continue;
+            }
+            record_reader p{m, m.data_of(shape.params[k]).pl.extra};
+            p.skip_str();
+            typed = written_type(m, p.body_field()) == well_known::type_type;
+            params.emplace_back(wanted.get_ip_index());
+        }
+        if (!typed) { continue; }
+
+        const auto iface{impl_interface(*entry, params)};
+        if (!iface || !*iface) { continue; }
+        const auto applied{TRY(impl_for(owner, **iface))};
+        if (!applied || applied->entry.get() != entry) { continue; }
+        const auto member{TRY(impl_member(*applied, name, use))};
+        const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
+        if (!fn) { continue; }
+        auto& returned{fn->fn->type->get_data().as<sema::types::function>().return_type};
+        if (!sema::is_same_unqualified(returned, wanted)) { continue; }
+        found.emplace_back(&*applied);
+    }
+    return found;
+}
+
 auto compilation::apply_impl(const impl_entry&                           entry,
                              sema::type&                                 target,
-                             std::vector<gsl::not_null<impl_instance*>>& found) -> result<void> {
-    const impl_key key{.entry = &entry, .target = &target};
+                             std::vector<gsl::not_null<impl_instance*>>& found,
+                             stdx::option<sema::type&>                   wanted) -> result<void> {
+    const impl_key key{
+        .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
     if (const auto known{impl_instances_.find(key)}; known != impl_instances_.end()) {
         if (known->second) { found.emplace_back(known->second.get()); }
         return {};
@@ -734,7 +1045,7 @@ auto compilation::apply_impl(const impl_entry&                           entry,
     // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
     // inside `C`, which doesn't count the impl still being matched
     impl_instances_.emplace(key, stdx::none);
-    const auto params{TRY(impl_params_for(entry, target))};
+    const auto params{TRY(impl_params_for(entry, target, wanted))};
     if (!params) { return {}; }
 
     // A derive written for this target brings its requirements along, whatever its fields hold
@@ -747,6 +1058,14 @@ auto compilation::apply_impl(const impl_entry&                           entry,
         .interface = TRY(impl_interface(entry, *params)),
         .prefix    = impl_symbol_prefix(entry, target),
     })};
+
+    // Parameters taken from the interface asked for must build exactly that interface
+    if (wanted && (!applied.interface || &*applied.interface != &*wanted)) { return {}; }
+    if (wanted) {
+        for (const auto value : applied.params) {
+            applied.prefix += fmt::format(".{}", std::to_underlying(value));
+        }
+    }
 
     // An instance the impl's `where` clause doesn't hold for isn't given the impl
     if (const auto wheres{impl_where(*entry.owner->uir, entry.inst)}; !wheres.empty()) {

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -300,10 +301,22 @@ class compilation {
     [[nodiscard]] auto interface_requirements(nominal& iface)
         -> gsl::span<const interface_requirement>;
     // Applies `entry` to `target` if it holds there, adding the instance to `found`
+    // `wanted` is the interface asked for, which fixes parameters the target doesn't
     [[nodiscard]] auto apply_impl(const impl_entry&                           entry,
                                   sema::type&                                 target,
-                                  std::vector<gsl::not_null<impl_instance*>>& found)
-        -> result<void>;
+                                  std::vector<gsl::not_null<impl_instance*>>& found,
+                                  stdx::option<sema::type&> wanted = {}) -> result<void>;
+    // `target`'s impl of the interface `iface`, including one whose parameters only `iface` fixes,
+    // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
+    [[nodiscard]] auto impl_for(sema::type& target, sema::type& iface)
+        -> result<stdx::option<impl_instance&>>;
+    // Compares the impls of each interface once all are registered: one whose pattern another's
+    // covers wins for the types it names, and any other overlap is reported where it's written
+    auto check_impl_coherence() -> void;
+    // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
+    [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
+        return specific_over_.contains({&more, &less});
+    }
     // The impl of `required` that a derive of `entry`'s interface brings along
     [[nodiscard]] auto derived_requirement(const impl_entry& entry, sema::type& required)
         -> const impl_entry&;
@@ -654,8 +667,15 @@ class compilation {
     // Whether a plain impl names a declaration whose value is still resolving
     [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
-    [[nodiscard]] auto impl_params_for(const impl_entry& entry, sema::type& target)
+    // `partial`, when given, takes what the target binds of an impl that needs an interface
+    [[nodiscard]] auto impl_params_for(const impl_entry&                     entry,
+                                       sema::type&                           target,
+                                       stdx::option<sema::type&>             wanted  = {},
+                                       std::vector<stdx::option<ip::index>>* partial = nullptr)
         -> result<stdx::option<std::vector<ip::index>>>;
+    // Whether the interface `call` of an impl names `param`, directly or in a ctor call inside
+    [[nodiscard]] auto pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
+        -> result<bool>;
     // The ctor an impl target's call names, with the arguments written
     [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
         -> result<stdx::option<ctor_call>>;
@@ -756,6 +776,19 @@ class compilation {
     std::vector<gsl::not_null<impl_entry*>>                impls_;
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_instances_;
+    // Impls whose parameters a target leaves to the interface asked for, by target
+    ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
+    // Pairs of impls of one interface where the first covers a subset of the second's types
+    std::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
+    // Pairs of impls already reported as overlapping, which a use doesn't report again
+    std::set<std::pair<const impl_entry*, const impl_entry*>> overlapping_;
+    // Whether `a` and `b`, built from stand-ins, name a common type, binding the stand-ins in
+    // `vars` as they go; one outside `vars` is a type of its own
+    [[nodiscard]] auto unify_patterns(sema::type&                                             a,
+                                      sema::type&                                             b,
+                                      const ankerl::unordered_dense::set<const sema::type*>&  vars,
+                                      std::vector<std::pair<const sema::type*, sema::type*>>& bound,
+                                      u32 depth = 0) -> bool;
     ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;

@@ -96,13 +96,19 @@ TEST_CASE("a `mut` impl target applies only to the `mut` form") {
     )") == 9);
 }
 
-TEST_CASE("overlapping structural impls are reported") {
-    CHECK(helpers::raised(R"(
+TEST_CASE("a structural impl for one type wins over one for every slice") {
+    CHECK(helpers::compile_and_run(R"(
         const Size = interface { pub const size = fn(&self): usize; };
         impl Size for u8 { pub const size = fn(&self): usize { return 1; }; }
         impl(T: type) Size for []T where T: Size { pub const size = fn(&self): usize { return 1; }; }
         impl Size for []u8 { pub const size = fn(&self): usize { return 2; }; }
         pub const main = fn(): i32 { const xs: []u8 = &[_]u8{ 1 }; return @intCast(xs.size()); };
+    )") == 2);
+    // Two that cover the same types are reported where they're written
+    CHECK(helpers::raised(R"(
+        const Size = interface { pub const size = fn(&self): usize; };
+        impl(T: type) Size for []T { pub const size = fn(&self): usize { return 1; }; }
+        impl(U: type) Size for []U { pub const size = fn(&self): usize { return 2; }; }
     )",
                           sema::error::DUPLICATE_IMPL));
 }

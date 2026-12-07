@@ -373,8 +373,7 @@ auto analyzer::interface_member_of(sema::type&      owner,
                                    sema::type&      iface,
                                    std::string_view name,
                                    const source&    src) -> result<operand> {
-    for (const auto applied : TRY(comp_.impls_of(owner))) {
-        if (!applied->interface || &*applied->interface != &iface) { continue; }
+    if (const auto applied{TRY(comp_.impl_for(owner, iface))}) {
         if (const auto member{TRY(comp_.impl_member(*applied, name, src))}) { return *member; }
     }
     return comp_.report(u_,
