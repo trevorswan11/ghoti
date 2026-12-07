@@ -230,7 +230,7 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     // An impl without a `From` type is reported by its conformance check
     if (!from) { return stdx::err{stop::POISON}; }
 
-    auto& residual{*shape.residual};
+    auto&      residual{*shape.residual};
     const bool to_any_error{residual.get_kind() == sema::type_kind::ENUM && is_any_error(*from)};
     if (!sema::is_same_unqualified(residual, *from) && !sema::is_assignable(residual, *from) &&
         !sema::is_implicit_widenable(residual, *from) && !to_any_error) {

@@ -622,6 +622,30 @@ auto analyzer::reject_type_holding(const sema::type& type, const source& src) ->
                                     comp_.ctx().type_display_name(type)));
 }
 
+auto analyzer::reject_pattern(const sema::type& type, const source& src) -> result<void> {
+    // A `Ctor(auto)` pattern types what it's given, behind views or not
+    for (stdx::option<const sema::type&> at{type}; at;) {
+        if (const auto pattern{at->get_data().as_opt<sema::types::ctor_pattern>()}) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_AUTO_USAGE,
+                fmt::format("'{}' only matches a value it's given, so it can type a parameter, "
+                            "a return or an immutable binding, but not a field, a `let mut`, "
+                            "or a view's elements",
+                            pattern->display));
+        }
+        if (const auto arr{at->get_data().as_opt<sema::types::array>()}) {
+            at = arr->underlying;
+        } else if (const auto s{at->get_data().as_opt<sema::types::slice>()}) {
+            at = s->underlying;
+        } else {
+            at = sema::pointee_of(*at);
+        }
+    }
+    return {};
+}
+
 auto analyzer::check_storable(const sema::type& type, const source& src) -> result<void> {
     auto& ctx{comp_.ctx()};
     if (type.get_kind() == sema::type_kind::INTERFACE) {
@@ -645,25 +669,7 @@ auto analyzer::check_storable(const sema::type& type, const source& src) -> resu
                             fmt::format("`{}` is unsized; use `&{}` or `^{}`", name, name, name));
     }
 
-    // A `Ctor(auto)` pattern is a parameter's alone, behind views or not
-    for (stdx::option<const sema::type&> at{type}; at;) {
-        if (const auto pattern{at->get_data().as_opt<sema::types::ctor_pattern>()}) {
-            return comp_.report(
-                u_,
-                src,
-                sema::error::ILLEGAL_AUTO_USAGE,
-                fmt::format("'{}' only matches an argument, so it can only be a function "
-                            "parameter's type",
-                            pattern->display));
-        }
-        if (const auto arr{at->get_data().as_opt<sema::types::array>()}) {
-            at = arr->underlying;
-        } else if (const auto s{at->get_data().as_opt<sema::types::slice>()}) {
-            at = s->underlying;
-        } else {
-            at = sema::pointee_of(*at);
-        }
-    }
+    TRY(reject_pattern(type, src));
 
     // Only a parameter infers its elements' type from what it is given
     const auto element{[](const sema::type& t) -> stdx::option<const sema::type&> {

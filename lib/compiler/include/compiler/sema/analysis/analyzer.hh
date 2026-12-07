@@ -138,7 +138,8 @@ class analyzer {
     [[nodiscard]] auto check_bounded_body(generic_fn& g) -> result<void>;
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
-    // Reports what an `extern` aggregate's field holds that has no C ABI
+    // Reports a `Ctor(auto)` pattern in a type that stores a value, behind views or not
+    [[nodiscard]] auto reject_pattern(const sema::type& type, const source& src) -> result<void>;
     // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
     [[nodiscard]] auto reject_type_holding(const sema::type& type, const source& src)
         -> result<void>;
@@ -1551,9 +1552,13 @@ class analyzer {
     // The pattern `g(args...)` spells when `g` makes a type and an argument holds `auto`
     [[nodiscard]] auto ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
         -> result<stdx::option<sema::type&>>;
-    // The instance an untyped literal given to `pattern` takes, such as `.empty`
-    [[nodiscard]] auto settled_instance(const sema::types::ctor_pattern& pattern, const source& src)
+    // The type a binding written as `Ctor(auto)` holds. Any other declared type is itself
+    [[nodiscard]] auto bound_type(sema::type& declared, const operand& value, const source& src)
         -> result<gsl::not_null<sema::type*>>;
+    // The instance an untyped literal given to `pattern` takes, such as `.empty`
+    [[nodiscard]] auto settled_instance(const sema::types::ctor_pattern& pattern,
+                                        stdx::option<const operand&>     literal,
+                                        const source& src) -> result<gsl::not_null<sema::type*>>;
     // A local generic's call passes the address of the environment it was called through
     [[nodiscard]] auto call_generic(generic_fn&              g,
                                     std::vector<call_arg>    args,

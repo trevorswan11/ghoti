@@ -714,6 +714,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@[testing]` marks a test helper: it may use `@expect`, `@require`, and `@skip`, so a check that takes more than one expression can live in a function instead of returning a `bool`
     - A `@require` or `@skip` in a helper stops the test that called it, through any helpers in between
     - A helper is only called directly, from a test or another `@[testing]` function
+        - A call leaving a helper's defaulted arguments off is one too
 - `@expect`, `@require`, and `@skip` work at compile time, so a test checks a `comptime` value with the testing builtins instead of `@assert`: `comptime { @expect(max(1, 2) == 2); }`
     - A failing `@expect` is a compile error and the rest of the evaluation still runs and reports; a failing `@require` stops it
     - A compile-time `@skip`, directly or through a `@[testing]` helper (`comptime skip_unless(ready)`), skips the test it was evaluated in
@@ -1494,7 +1495,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A mismatch says whether the argument isn't an instance or which of its arguments differs, and a pattern as a field's or binding's type is `ILLEGAL_AUTO_USAGE`
     - A defaulted argument left off is its default, read against each instance's own earlier arguments: `Vec(auto)` takes only `Vec(T, 4)` when `n` defaults to 4 (#869)
     - An untyped literal settles the pattern on an instance: each `auto` is the constructor parameter's default, or `comptime_int` for a type, so `.empty` passed or returned as a `std.Option(auto)` is an `Option(comptime_int)`, and `.{ .v = 1 }` is a `Box(comptime_int)`
-    - The parameter takes a default too: `seed: std.Option(auto) = .empty`
+    - The parameter takes a default too, which a later default may read: `seed: std.Option(auto) = .empty, n: u64 = seed.unwrap_or(4)`
+    - A member call says what it can: `.of(x)` for an `x: u16` is an `Option(u16)`, while `.fail(.bad)` leaves a `Result(auto, E)`'s `T` to the fallback
+    - An immutable binding takes one as its type: `const o: std.Option(auto) = .of(x)` binds the instance its value is, or the one a literal settles on, and a value of another constructor is a `TYPE_MISMATCH`; a field, a `let mut` or a view's elements still can't
     - An instance's method taking or returning an untyped number, as an `Option(comptime_int)`'s do, runs at compile time, and a compile-time parameter of such a type stays a value in a runtime body
 - Fixed: the address of a type constructor instance's `let` member, as `^G(E).t`, was a stack slot rather than the member's global, so each read gave a different, dangling pointer (#872)
 - Fixed: a compile-time address of a static member, as `const k = P{ .p = ^S.t };`, pointed at a copy of its value rather than its global (#872)

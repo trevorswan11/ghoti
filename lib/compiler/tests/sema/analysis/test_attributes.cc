@@ -90,6 +90,23 @@ TEST_CASE("A `@[testing]` function is called directly, by a test or another one"
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
+TEST_CASE("A `@[testing]` function's defaults are left off from a test or another one") {
+    constexpr std::string_view HELPER{
+        "@[testing] const helper = fn(a: i32, b: i32 = 2): i32 { return a + b; };\n"};
+    const auto errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(test { @expect(helper(1) == 3); })").empty());
+    CHECK(errors(R"(
+        @[testing] const outer = fn(): i32 { return helper(1); };
+        test { @expect(outer() == 3); }
+    )")
+              .empty());
+    CHECK(errors(R"(
+        const plain = fn(): i32 { return helper(1); };
+        test { _ = plain(); }
+    )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
 TEST_CASE("A test may name a `@[testing]` function as its subject (#729)") {
     constexpr std::string_view HELPER{"@[testing] const helper = fn(): i32 { return 1; };\n"};
     const auto                 errors{

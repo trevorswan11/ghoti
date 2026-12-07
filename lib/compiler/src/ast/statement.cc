@@ -396,7 +396,21 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
                                                        decl_name_token,
                                                        ast.get_as<identifier_expr>(decl_name).name,
                                                        false))};
+
+        // A `@[testing]` function's wrappers call it, so they're `@[testing]` as well
+        const auto testing_of{[](const stdx::option<attribute_list>& list) {
+            return list ? list->find(attribute_kind::TESTING) : stdx::none;
+        }};
+        const auto testing{
+            testing_of(ast.get_as<decl_stmt>(*decl).attributes)
+                .or_else(
+                    [&] { return testing_of(ast.get_as<function_expr>(**decl_value).attributes); })
+                .transform([](const attribute& a) { return a; })};
         for (const auto& wrapper : wrappers) {
+            if (testing) {
+                ast.get_as_mut<function_expr>(*wrapper.fn)
+                    .attributes.emplace(attribute_list{.items = {*testing}});
+            }
             const auto wrapper_decl{parser.add_node<stmt_handle, decl_stmt>(
                 decl_name_token,
                 wrapper.name,

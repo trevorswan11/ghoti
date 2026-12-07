@@ -388,7 +388,7 @@ auto compilation::interface_requirements(nominal& iface) -> gsl::span<const inte
 
 auto compilation::comparison_of(const sema::type& iface) -> stdx::option<comparison> {
     const auto n{nominal_of(iface)};
-    if (!n || !is_prelude(*n->owner) || !n->declaring_decl) { return stdx::none; }
+    if (!n || !is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  name{m.string(m.decl_at(*n->declaring_decl).name)};
     if (name == "PartialEquatable") { return comparison::PARTIAL_EQUATABLE; }

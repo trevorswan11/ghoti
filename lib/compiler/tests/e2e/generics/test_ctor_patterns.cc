@@ -228,9 +228,63 @@ TEST_CASE("A method of an `Option(comptime_int)` runs at compile time from runti
     )")) == 97);
 }
 
-TEST_CASE("A constructor pattern is a parameter's or a return's type only") {
+TEST_CASE("An immutable binding typed by a constructor pattern takes its value's instance") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const G: Option(auto) = .of(@as(u16, 3));
+        const NONE: Option(auto) = .empty;
+        pub const main = fn(): i32 {
+            const a: Option(auto) = .empty;
+            let b: Option(auto) = .empty;
+            const x: u8 = 4;
+            let c: Option(auto) = Option(u8).of(x);
+            let d: Box(auto) = Box(i32){ .v = 7 };
+            comptime @assert(@TypeOf(G) == Option(u16) and @TypeOf(c) == Option(u8));
+            comptime @assert(@TypeOf(a) == Option(comptime_int));
+            return @as(i32, a.unwrap_or(1)) + b.unwrap_or(10) + c.unwrap_or(0) + d.v + G.unwrap_or(0) +
+                   @as(i32, NONE.unwrap_or(100));
+        };
+    )")) == 1 + 10 + 4 + 7 + 3 + 100);
+
+    const auto found{helpers::type_check_diags(with_ctors(R"(
+        const f = fn(): void { const p: Box(auto) = Pair(i32, i32){ .a = 1, .b = 2 }; _ = p; };
+    )"))};
+    CHECK(found.message_contains(
+        "a value of type 'Pair(i32, i32)' doesn't match 'Box(auto)' (it isn't an instance of "
+        "'Box')"));
+}
+
+TEST_CASE("A defaulted argument reads an earlier constructor pattern parameter") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const g = fn(a: Option(auto) = .empty, b: i32 = a.unwrap_or(4)): i32 {
+            return a.unwrap_or(1) * 10 + b;
+        };
+        pub const main = fn(): i32 { return g() + g(.of(2)) * 2; };
+    )")) == 14 + 22 * 2);
+}
+
+TEST_CASE("A member call settles a constructor pattern on its arguments' types") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const width = fn(o: Option(auto)): usize { return @sizeOf(@TypeOf(o.unwrap_or(0))); };
+        const ok = fn(r: Result(auto, E)): i32 { return if (r.is_ok()) 1 else 2; };
+        const run = fn(x: u16): usize { return width(.of(x)); };
+        const back = fn(x: u32): Option(auto) { return .of(x); };
+        pub const main = fn(): i32 {
+            comptime @assert(@TypeOf(back(1)) == Option(u32));
+            const o: Option(auto) = .of(@as(u8, 3));
+            comptime @assert(@TypeOf(o) == Option(u8));
+            // `.fail(.bad)` says nothing of `T`, which stays the fallback
+            return @as(i32, @intCast(run(5) + width(.of(@as(u64, 1))) * 10)) + ok(.fail(.bad)) * 50;
+        };
+    )")) == 2 + 80 + 100);
+}
+
+TEST_CASE("A constructor pattern is no field's, `let mut`'s or view's element type") {
     CHECK(helpers::raised(with_ctors(R"(
-        const f = fn(): void { let b: Box(auto) = Box(i32){ .v = 1 }; _ = b; };
+        const f = fn(): void { let mut b: Box(auto) = Box(i32){ .v = 1 }; b.v = 2; };
+    )"),
+                          sema::error::ILLEGAL_AUTO_USAGE));
+    CHECK(helpers::raised(with_ctors(R"(
+        const f = fn(): void { const bs: []Box(auto) = &.{}; _ = bs; };
     )"),
                           sema::error::ILLEGAL_AUTO_USAGE));
     CHECK(helpers::raised(with_ctors(R"(

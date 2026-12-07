@@ -951,16 +951,22 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
     if (comptime_mut) { return comptime_global(d, src); }
 
     stdx::option<sema::type&> declared;
+    // An immutable `Ctor(auto)` binding takes the instance its value turns out to be
+    stdx::option<sema::type&> pattern;
     bool                      infers{false};
     if (d.type_body) {
         auto& type{*TRY(eval_type(mod().body(d.type_body), src))};
-        // A `const` may name a compile-time-only type, which it folds into its readers
-        TRY(check_unpolymorphic(type, src));
-        if (type.get_kind() != sema::type_kind::UNDEFINED || !d.has(decl_flags::CONSTANT)) {
-            TRY(check_storable(type, src));
+        if (type.get_data().is<sema::types::ctor_pattern>() && !d.has(decl_flags::MUT)) {
+            pattern.emplace(type);
+        } else {
+            // A `const` may name a compile-time-only type, which it folds into its readers
+            TRY(check_unpolymorphic(type, src));
+            if (type.get_kind() != sema::type_kind::UNDEFINED || !d.has(decl_flags::CONSTANT)) {
+                TRY(check_storable(type, src));
+            }
+            infers = type.get_kind() == sema::type_kind::AUTO;
+            if (!infers) { declared.emplace(type); }
         }
-        infers = type.get_kind() == sema::type_kind::AUTO;
-        if (!infers) { declared.emplace(type); }
     }
 
     // A `const` naming a `@[testing]` function is an alias, which keeps its restriction
@@ -977,6 +983,7 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
 
     if (!value) { return stdx::err{value.error()}; }
     note_break_origin(decl, value_body);
+    if (pattern) { declared.emplace(*TRY(bound_type(*pattern, *value, src))); }
 
     // `auto` takes its type from the value, which `undefined` doesn't have
     if (infers && type_of(*value).get_kind() == sema::type_kind::UNDEFINED) {
@@ -1173,10 +1180,9 @@ auto analyzer::analyze_global(decl_id                          decl,
 
     // An aggregate has no operand form, so the global holds it apart
     const bool is_aggregate{data.is<ip::aggregate_value>() || data.is<ip::union_value>()};
-
-    // One holding types or is a comptime slice only exists at compile time and has no storage
     if (is_aggregate && !is_mutable &&
-        (holds_types(type) || type.get_kind() == sema::type_kind::SLICE)) {
+        (holds_types(type) || sema::only_at_comptime(type) ||
+         type.get_kind() == sema::type_kind::SLICE)) {
         return stored;
     }
 
