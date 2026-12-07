@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <concepts>
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +17,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/fixed/vector.hh>
@@ -1074,11 +1077,22 @@ auto index_names(lowered_module& item) -> void {
 }
 
 auto lower_reachable(mod::module_t& root, const settings& cx) -> std::vector<lowered_module> {
+    const std::array roots{gsl::not_null{&root}};
+    return lower_reachable(roots, cx);
+}
+
+auto lower_reachable(gsl::span<const gsl::not_null<mod::module_t*>> roots, const settings& cx)
+    -> std::vector<lowered_module> {
     PROFILE_FUNCTION();
     std::vector<lowered_module>                                       out;
-    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> seen{&root};
-    std::vector<gsl::not_null<mod::module_t*>>                        pending{&root};
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> seen;
+    std::vector<gsl::not_null<mod::module_t*>>                        pending;
+    // The first root is lowered first, as the stack pops from the back
+    for (const auto root : roots | std::views::reverse) {
+        if (seen.insert(root).second) { pending.emplace_back(root); }
+    }
     while (!pending.empty()) {
+        if (cx.cancel && cx.cancel->load(std::memory_order_relaxed)) { break; }
         const auto next{pending.back()};
         pending.pop_back();
         if (next->is_errored() && !cx.lenient) { continue; }

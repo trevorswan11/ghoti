@@ -672,6 +672,17 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
     }
 }
 
+auto compilation::impls_seen_from(const unit& user, sema::type& target)
+    -> result<std::vector<gsl::not_null<impl_instance*>>> {
+    auto found{TRY(impls_of(target))};
+    if (prog_.roots.size() > 1) {
+        std::erase_if(found, [&](const auto applied) {
+            return !share_program(user, *applied->entry->owner);
+        });
+    }
+    return found;
+}
+
 auto compilation::impls_of(sema::type& target)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     // A `mut` view of a nominal type, like an element of a `[]mut T`, has the type's impls

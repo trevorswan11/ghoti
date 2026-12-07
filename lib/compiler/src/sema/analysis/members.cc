@@ -341,7 +341,7 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&>
 
     // A builtin type's methods come from the impls for it, through a pointer to it too
     const auto has_impls{[&](sema::type& t) {
-        const auto impls{comp_.impls_of(t)};
+        const auto impls{comp_.impls_seen_from(u_, t)};
         return impls && !impls->empty();
     }};
     if (has_impls(type)) { return type; }
@@ -357,7 +357,7 @@ auto analyzer::interface_wrapper(sema::type&               owner,
                                  const source&             src,
                                  stdx::option<sema::type&> through)
     -> result<stdx::option<instance&>> {
-    for (const auto applied : TRY(comp_.impls_of(owner))) {
+    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner))) {
         if (through && (!applied->interface || &*applied->interface != &*through)) { continue; }
         const auto iface{applied->interface ? comp_.nominal_of(*applied->interface) : stdx::none};
         if (!iface) { continue; }
@@ -448,7 +448,7 @@ auto analyzer::has_direct_member(sema::type& owner, std::string_view name) -> re
             return true;
         }
     }
-    for (const auto applied : TRY(comp_.impls_of(owner))) {
+    for (const auto applied : TRY(comp_.impls_seen_from(u_, owner))) {
         if (applied->interface) {
             if (const auto iface{comp_.nominal_of(*applied->interface)};
                 iface && std::ranges::contains(

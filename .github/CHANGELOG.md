@@ -1173,6 +1173,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - References, rename and workspace symbols wait for the whole workspace, so they still find every use
 - LSP formatting edits only the lines that changed instead of replacing the whole document, and skips the second parse `ghoti fmt` checks its output with, so formatting 16,000 changed lines takes 160 ms instead of 230 ms, and the answer to a small change is small (#826)
 - LSP workspace symbols match a query's characters in order rather than as one substring, so `arli` finds `ArrayList`, and answer with the best 1,000 matches, exact names first and then matches at the start of a name or a word in it, which makes an empty query over 10,000 symbols take 6 ms instead of 65 ms (#826)
+- The language server analyzes every file of the workspace in one pass per edit instead of one pass per file that nothing else imports, so the whole of this repository is ready 1.6 s after an edit instead of 2.8 s, with a sixth less memory (#827)
+    - Each file is still a program of its own: two files exporting the same symbol, or giving a type a method of the same name through their own interfaces, don't meet unless a file imports both
+    - `zig build bench-lsp` measures an edit until the whole workspace is analyzed, and the server's peak memory
+- Fixed: a method of a struct declared inside a function or `test` was reported as defining a symbol twice when a module-level struct had a method of the same name
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language

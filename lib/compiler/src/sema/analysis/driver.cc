@@ -624,6 +624,50 @@ auto compilation::is_root(const unit& u) const noexcept -> bool {
     return u.source.get() == prog_.root.get();
 }
 
+auto compilation::share_program(const unit& a, const unit& b) -> bool {
+    if (prog_.roots.size() < 2 || a.index == b.index) { return true; }
+    if (!root_reach_) {
+        ankerl::unordered_dense::map<const mod::module_t*, u32> by_source;
+        for (const auto& u : units()) { by_source.emplace(u.source.get(), u.index); }
+
+        auto& reach{root_reach_.emplace(units_.size())};
+        for (u32 root{0}; root < prog_.roots.size(); ++root) {
+            const auto start{by_source.find(prog_.roots[root].get())};
+            if (start == by_source.end()) { continue; }
+            std::vector<u32> pending{start->second};
+            reach[start->second].emplace_back(root);
+            while (!pending.empty()) {
+                const auto& u{*units_[pending.back()]};
+                pending.pop_back();
+                for (const auto& import : u.uir->imports()) {
+                    if (!import.path) { continue; }
+                    const auto loaded{ctx_.modules.find_file_module(*import.path)};
+                    const auto next{loaded ? by_source.find(loaded.get()) : by_source.end()};
+                    if (next == by_source.end() || next->second >= reach.size()) { continue; }
+                    auto& roots{reach[next->second]};
+                    if (!roots.empty() && roots.back() == root) { continue; }
+                    roots.emplace_back(root);
+                    pending.emplace_back(next->second);
+                }
+            }
+        }
+    }
+
+    // A unit no root imports, like the `builtin` module or a math kernel, is in every program
+    const auto& reach{*root_reach_};
+    if (a.index >= reach.size() || b.index >= reach.size()) { return true; }
+    const auto& first{reach[a.index]};
+    const auto& second{reach[b.index]};
+    if (first.empty() || second.empty()) { return true; }
+    usize i{0};
+    usize j{0};
+    while (i < first.size() && j < second.size()) {
+        if (first[i] == second[j]) { return true; }
+        first[i] < second[j] ? ++i : ++j;
+    }
+    return false;
+}
+
 auto compilation::mark_root_items() -> void {
     ankerl::unordered_dense::set<std::string_view> root_fns;
     for (const auto fn : instances_) {

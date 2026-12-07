@@ -47,7 +47,11 @@ constexpr std::string_view NOT_A_FUNCTION{
 
 auto compilation::add_export(const unit& u, function_export exported, const source& src)
     -> result<void> {
-    const auto earlier{std::ranges::find(exports_, exported.name, &function_export::name)};
+    exported.unit = u.index;
+    // An export of the name in another program analyzed alongside is no conflict
+    const auto earlier{std::ranges::find_if(exports_, [&](const function_export& e) {
+        return e.name == exported.name && share_program(u, *units_[e.unit]);
+    })};
     if (earlier != exports_.end()) {
         // Analyzing the same `@export` again is no conflict
         if (earlier->fn.get() == exported.fn.get()) { return {}; }

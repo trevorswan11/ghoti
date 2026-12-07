@@ -107,6 +107,9 @@ class piped_process {
     // Closes the child's stdin, then blocks until it exits, returning its exit code
     [[nodiscard]] auto close_stdin_and_wait() -> stdx::option<u32>;
 
+    // The most physical memory the running child has held at once, in bytes
+    [[nodiscard]] auto peak_memory_bytes() const -> stdx::option<u64>;
+
   private:
     struct impl;
 

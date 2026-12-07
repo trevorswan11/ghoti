@@ -341,6 +341,95 @@ TEST_CASE("Known roots sharing a session don't get each other's declared types")
     CHECK(UNWRAP(find(touched, b)).empty());
 }
 
+TEST_CASE("Known roots analyzed together keep their errors apart") {
+    tempdir dir{"errors_apart"};
+    dir.write("shared.gh", "pub const one = fn(): i32 { return 1; };\n");
+    dir.write("a.gh", R"(
+        import "shared.gh" as shared;
+        pub const a: bool = shared.one();
+    )");
+    dir.write("b.gh", R"(
+        import "shared.gh" as shared;
+        pub const first: i32 = shared.one();
+        pub const b: i32 = "text";
+        test "t" { const c: u8 = true; }
+    )");
+    dir.write("c.gh", "pub const fine = 1;\n");
+    const auto a{dir.path / "a.gh"};
+    const auto b{dir.path / "b.gh"};
+
+    lsp::document_store store{std::cerr};
+    const auto          touched{store.seed_known_roots({a, b, dir.path / "c.gh"})};
+    CHECK(UNWRAP(find(touched, a)).size() == 1);
+    CHECK(UNWRAP(find(touched, b)).size() == 2);
+    CHECK(UNWRAP(find(touched, dir.path / "c.gh")).empty());
+    CHECK(UNWRAP(find(touched, dir.path / "shared.gh")).empty());
+}
+
+TEST_CASE("Known roots analyzed together are programs of their own to the linker") {
+    tempdir dir{"own_programs"};
+    // Each file is a whole program: its own `main`, exports and C declarations
+    constexpr std::string_view PROGRAM{R"(
+        extern const abs: extern fn(v: i32): i32;
+        export("entry_point") const start = fn() callconv(.c): i32 {{ return {0}; }};
+        pub export const shared = fn() callconv(.c): i32 {{ return {0}; }};
+        const hidden = fn() callconv(.c): i32 {{ return {0}; }};
+        @export(hidden, .{{ .name = "by_builtin" }});
+        pub const main = fn(): i32 {{ return start() + shared(); }};
+    )"};
+    dir.write("a.gh", fmt::format(PROGRAM, 1));
+    dir.write("b.gh", fmt::format(PROGRAM, 2));
+    const auto a{dir.path / "a.gh"};
+    const auto b{dir.path / "b.gh"};
+
+    SECTION("apart, their names never meet") {
+        lsp::document_store store{std::cerr};
+        const auto          touched{store.seed_known_roots({a, b})};
+        INFO(UNWRAP(find(touched, a)).dump());
+        INFO(UNWRAP(find(touched, b)).dump());
+        CHECK(UNWRAP(find(touched, a)).empty());
+        CHECK(UNWRAP(find(touched, b)).empty());
+    }
+
+    SECTION("a file importing both is one program holding both") {
+        dir.write("both.gh", R"(
+            import "a.gh" as a;
+            import "b.gh" as b;
+            pub const sum = fn(): i32 { return a.shared() + b.shared(); };
+        )");
+        lsp::document_store store{std::cerr};
+        const auto          touched{store.seed_known_roots({a, b, dir.path / "both.gh"})};
+        const auto reported{UNWRAP(find(touched, a)).size() + UNWRAP(find(touched, b)).size()};
+        CHECK(reported > 0);
+    }
+}
+
+TEST_CASE("Known roots analyzed together don't get each other's impls") {
+    tempdir dir{"own_impls"};
+    // Each gives `i32` a `doubled` through an interface of its own
+    constexpr std::string_view PROGRAM{R"(
+        const Doubles = interface {{ pub const doubled = fn(&self): i32; }};
+        impl Doubles for i32 {{
+            pub const doubled = fn(&self): i32 {{ return *self * {}; }};
+        }}
+        pub const run = fn(): i32 {{
+            let n: i32 = 2;
+            return n.doubled();
+        }};
+    )"};
+    dir.write("a.gh", fmt::format(PROGRAM, 2));
+    dir.write("b.gh", fmt::format(PROGRAM, 4));
+    const auto a{dir.path / "a.gh"};
+    const auto b{dir.path / "b.gh"};
+
+    lsp::document_store store{std::cerr};
+    const auto          touched{store.seed_known_roots({a, b})};
+    INFO(UNWRAP(find(touched, a)).dump());
+    INFO(UNWRAP(find(touched, b)).dump());
+    CHECK(UNWRAP(find(touched, a)).empty());
+    CHECK(UNWRAP(find(touched, b)).empty());
+}
+
 } // namespace ghoti::tests
 
 namespace ghoti::tests {

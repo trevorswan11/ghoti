@@ -56,6 +56,8 @@ struct function_export {
     located_span             site;
     // Exported by the program's entry code, whose C `main` stands in for the program's
     bool from_start{false};
+    // The unit whose `@export` this is, set when it is added
+    u32 unit{0};
 };
 
 // A call `@call` gave a modifier, checked once every function it can name is analyzed
@@ -281,6 +283,10 @@ class compilation {
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // `impls_of` for a lookup by member name written in `user`, which an impl in another of the
+    // programs analyzed together gives nothing
+    [[nodiscard]] auto impls_seen_from(const unit& user, sema::type& target)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // Applies `target`'s impls once so type-only member reads report impl conflicts too
     [[nodiscard]] auto scan_impls(sema::type& target) -> result<void>;
     // The member an applied impl gives its target, a default method or associated item included
@@ -465,6 +471,8 @@ class compilation {
     }
     // Whether `u` is the program's root module, whose own items are kept whatever reaches them
     [[nodiscard]] auto is_root(const unit& u) const noexcept -> bool;
+    // Whether one of the programs analyzed together holds both units, so their names can meet
+    [[nodiscard]] auto share_program(const unit& a, const unit& b) -> bool;
     auto note_root_global(std::string name) -> void { root_globals_.emplace(std::move(name)); }
     auto note_modified_call(modified_call call) -> void { modified_calls_.emplace_back(call); }
     // Moves the root module's functions and globals first so pruning keeps them
@@ -860,6 +868,8 @@ class compilation {
     ankerl::unordered_dense::map<std::string, std::vector<std::pair<u32, inst_id>>>
                                  generic_versions_;
     std::vector<function_export> exports_;
+    // Per unit, the `program::roots` that reach it in ascending order, built on first use
+    stdx::option<std::vector<std::vector<u32>>> root_reach_;
     std::vector<modified_call>   modified_calls_;
     // Each type whose impls were checked
     type_set_t checked_impls_;
