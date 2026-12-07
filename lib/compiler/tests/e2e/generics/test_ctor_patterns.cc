@@ -169,7 +169,6 @@ TEST_CASE("A constructor pattern's argument left off is its default for each ins
 }
 
 TEST_CASE("An untyped literal given to a constructor pattern takes the instance it settles on") {
-    // `auto` left open is `comptime_int`, or the ctor parameter's default when it has one
     CHECK(helpers::compile_and_run(with_ctors(R"(
         const Cell = fn(comptime T: type = u32): type { return struct { v: T }; };
         const or9 = fn(o: Option(auto)): i32 { return o.unwrap_or(9); };
