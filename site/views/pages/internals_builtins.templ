@@ -291,12 +291,12 @@ symbol(addtf3, "__addtf3");` }
 	<p>Exporting a function as <code>main</code> makes it the program's entry point instead of <code>{ `pub const main` }</code>; it needn't be <code>pub</code>. Only the root module can do this, and not while it also declares <code>main</code>.</p>
 	<h2>Control Flow</h2>
 	<h3>{ "@panic" }</h3>
-	<pre><code class="language-ghoti">{ `@panic(message: [:0]u8): noreturn` }</code></pre>
-	<p>Immediately terminates execution and panics with the provided message.</p>
+	<pre><code class="language-ghoti">{ `@panic(message: []u8 = "panic"): noreturn` }</code></pre>
+	<p>Immediately terminates execution, calling the weak <code>{ "builtin.panic_handler" }</code> hook with the message and source location. The message may be built at runtime; one known at compile time is passed as a constant.</p>
 	<h3>{ "@assert" }</h3>
 	<pre><code class="language-ghoti">{ `@assert(cond: bool, msg: []u8 = "assertion failed"): void` }</code></pre>
 	<p>
-		An advisory assertion. A comptime-known-false <code>cond</code> is a compile error; a comptime-known-true one emits nothing. Otherwise it emits a runtime check that, on failure, calls the weak <code>{ "builtin.assert_handler" }</code> hook with source location and the message. <code>{ "@assert" }</code> is stripped by <code>--unsafe</code> and its false path carries no semantic guarantee.
+		An advisory assertion. A comptime-known-false <code>cond</code> is a compile error; a comptime-known-true one emits nothing. Otherwise it emits a runtime check that, on failure, calls the weak <code>{ "builtin.assert_handler" }</code> hook with source location and the message. The message may be any <code>[]u8</code>, built at runtime or not, and is computed only when the check fails. <code>{ "@assert" }</code> is stripped by <code>--unsafe</code> and its false path carries no semantic guarantee.
 	</p>
 	<h3>{ "@verify" }</h3>
 	<pre><code class="language-ghoti">{ `@verify(cond: bool, msg: []u8 = "verification failed"): void` }</code></pre>

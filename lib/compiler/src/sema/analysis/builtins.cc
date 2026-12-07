@@ -1043,7 +1043,7 @@ auto analyzer::builtin_trap(const source& src) -> result<operand> {
 
 auto analyzer::static_assert_failed(gsl::span<const ref> args, const source& src, bool verify)
     -> result<operand> {
-    const auto text{string_literal(mod(), args, 1)};
+    const auto text{known_message(args, 1, src)};
     return comp_.report(u_,
                         src,
                         sema::error::STATIC_ASSERTION_FAILED,
@@ -1068,11 +1068,10 @@ auto analyzer::builtin_assert(gsl::span<const ref> args, const source& src, bool
     // Outside a call the condition is folded where it is written, which makes it static
     if (!comp_.in_comptime_call()) { return static_assert_failed(args, src, verify); }
 
-    return comp_.report(
-        u_,
-        src,
-        sema::error::COMPTIME_EVALUATION_FAILED,
-        std::string{string_literal(mod(), args, 1).value_or(DEFAULT_ASSERT_FAILURE)});
+    return comp_.report(u_,
+                        src,
+                        sema::error::COMPTIME_EVALUATION_FAILED,
+                        known_message(args, 1, src).value_or(std::string{DEFAULT_ASSERT_FAILURE}));
 }
 
 auto analyzer::builtin_llvm_intrinsic(gsl::span<const ref> args, const source& src)
@@ -1480,12 +1479,7 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
 
     if (!verify && !runtime_safety()) { return void_value(); }
     const auto text{string_literal(mod(), args, 1)};
-    if (args.size() > 1 && !text) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ASSERT_NON_LITERAL_MESSAGE,
-                            "An assertion's message must be a string literal");
-    }
+    if (args.size() > 1 && !text) { return assert_with_message(cond, args[1], src, verify); }
 
     // The handler is emitted for the call codegen lowers the builtin to
     DISCARD(TRY(comp_.prelude_function(verify ? PANIC_HANDLER : "assert_handler", u_, src)));
@@ -1506,6 +1500,81 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     DISCARD(builder_.emit_builtin_call(
         verify ? "@verify" : "@assert", std::move(call_args), builtin(sema::type_kind::VOID_)));
     return void_value();
+}
+
+auto analyzer::assert_with_message(const operand& cond, ref message, const source& src, bool verify)
+    -> result<operand> {
+    const auto checked{TRY(condition(cond, src))};
+    const auto pass{new_segment()};
+    const auto fail{new_segment()};
+    builder_.emit_cond_goto(checked, pass, fail);
+
+    switch_to(fail);
+    {
+        const auto branch{runtime_branch()};
+        const auto given{TRY(message_operand(message, src))};
+        if (given && !terminated()) {
+            const auto text{TRY(message_text(*given, verify ? "@verify" : "@assert", src))};
+            const auto at{builtin_name_location(src)};
+            if (verify) {
+                TRY(emit_panic(text, at, src));
+            } else {
+                TRY(call_handler("assert_handler", text, at, src));
+                emit_goto(pass);
+            }
+        }
+    }
+
+    switch_to(pass);
+    return void_value();
+}
+
+auto analyzer::message_operand(ref r, const source& src) -> result<stdx::option<operand>> {
+    const auto inst{as_inst(r)};
+    if (!inst || mod().tag_of(*inst) != tag::deferred) {
+        return stdx::option<operand>{TRY(resolve_value(r, src))};
+    }
+
+    auto       rec{record(*inst)};
+    const auto out{TRY(analyze_body(rec.body_field()))};
+    if (jump_) { return stdx::option<operand>{}; }
+    return out.yielded;
+}
+
+auto analyzer::message_text(const operand& op, std::string_view builtin_name, const source& src)
+    -> result<gir::value> {
+    auto&      ctx{comp_.ctx()};
+    auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    const auto text{TRY(coerce(op, text_type, src))};
+    if (!text) {
+        auto& found{type_of(op)};
+        if (found.is_poison()) { return stdx::err{stop::POISON}; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::MESSAGE_NOT_TEXT,
+                            fmt::format("'{}' expects a '[]u8' message; found '{}'",
+                                        builtin_name,
+                                        ctx.type_display_name(found)));
+    }
+    return as_runtime(*text, src);
+}
+
+auto analyzer::known_message(gsl::span<const ref> args, usize index, const source& src)
+    -> stdx::option<std::string> {
+    if (const auto literal{string_literal(mod(), args, index)}) { return std::string{*literal}; }
+    if (args.size() <= index) { return stdx::none; }
+
+    // A message that can't be folded is left out, so nothing folding it records is kept
+    const auto before{comp_.speculate()};
+    const auto folded{[&] {
+        const auto scope{comptime_scope()};
+        return message_operand(args[index], src);
+    }()};
+    comp_.abandon(before);
+    jump_.reset();
+    if (!folded || !*folded) { return stdx::none; }
+    const auto known{comptime_value(**folded)};
+    return known ? known_text(*known) : stdx::none;
 }
 
 auto analyzer::descriptor(gsl::span<const ref> args,
@@ -1883,32 +1952,35 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
 }
 
 auto analyzer::builtin_panic(gsl::span<const ref> args, const source& src) -> result<operand> {
+    TRY(expect_arity(args, 0, 1, src));
     if (is_comptime()) {
+        const auto text{known_message(args, 0, src)};
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
-                            "Reached `@panic` while evaluating at compile time");
+                            fmt::format("Reached `@panic` while evaluating at compile time{}",
+                                        text ? fmt::format(": {}", *text) : std::string{}));
     }
 
-    // The message is a string known at compile time, a literal or a value
-    std::string message{"panic"};
+    if (args.empty()) {
+        TRY(emit_panic("panic", src));
+        return void_value();
+    }
     if (const auto text{string_literal(mod(), args, 0)}) {
-        message = std::string{*text};
-    } else if (!args.empty()) {
-        const auto value{TRY(resolve_value(args.front(), src))};
-        const auto known{comptime_value(value)};
-        const auto text_value{known ? known_as<std::string>(comp_.constants(), *known)
-                                    : stdx::none};
-        if (!text_value) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                "@panic message must be a compile-time-constant string");
-        }
-        message = *text_value;
+        TRY(emit_panic(*text, src));
+        return void_value();
     }
 
-    TRY(emit_panic(message, src));
+    // A message known at compile time is a constant, any other is passed on as it is
+    const auto given{TRY(resolve_value(args.front(), src))};
+    const auto known{comptime_value(given)};
+    if (const auto text{known ? known_text(*known) : stdx::none}) {
+        TRY(emit_panic(*text, src));
+        return void_value();
+    }
+
+    const auto message{TRY(message_text(given, "@panic", src))};
+    TRY(emit_panic(message, comp_.location_of(u_, src).one_based(), src));
     return void_value();
 }
 

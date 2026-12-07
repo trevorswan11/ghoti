@@ -1510,6 +1510,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@typeInfo(E).@"enum".merged_from` lists the enums a `||` merge was built from, its left side first (#866)
 
 ## Builtins
+- `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
+    - A message known at compile time is still a constant; any other is passed to `panic_handler` or `assert_handler` as it is
+    - An assertion's message is computed only when the check fails, so `@assert(x.is_some(), x.unwrap().name)` is safe, and with runtime safety off `@assert` computes neither
+    - A failed compile-time assertion and a `@panic` reached at compile time print a message folded at compile time, not just a literal one
+    - A message that isn't a `[]u8` is an error with its own code
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)
     - The message is a string literal or any string known at compile time, as `"T is " ++ @typeName(T)` or `std.fmt.comptime_print("{} bytes", @sizeOf(T))`
     - A call reached again with the same text logs once, and a speculative compile-time evaluation the compiler abandons logs nothing
@@ -1545,7 +1550,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `Option` and `Result` are declared in `builtin`, beside the `?` protocols they implement; `std.Option` and `std.Result` name the same types (#771)
     - `Option` gains Rust's helpers: `is_some`, `is_none`, `is_some_and`, `is_none_or`, `unwrap`, `expect`, `unwrap_or_else`, `map_or`, `map_or_else`, `inspect`, `and_then`, `or_else`, `filter`, `ok_or`, `ok_or_else`, `as_ref`, `as_mut`, `take`, `replace`, `get_or_insert`, `get_or_insert_with` and `flatten`
     - `Result` gains `is_ok`, `is_err`, `is_ok_and`, `is_err_and`, `ok_value`, `err_value`, `unwrap`, `expect`, `unwrap_err`, `expect_err`, `unwrap_or`, `unwrap_or_else`, `map_or`, `map_or_else`, `inspect`, `inspect_err`, `and_then`, `or_else`, `as_ref`, `as_mut` and `flatten`
-    - `unwrap`, `expect` and `unwrap_err` panic on the wrong case; `expect`'s message is a compile-time string, as `@panic`'s is
+    - `unwrap`, `expect` and `unwrap_err` panic on the wrong case; `expect` and `expect_err` take their message as any `[]u8`, one built at runtime included
 - `std.cmp.Order` (also `std.math.Order`) has `reverse`, `then`, `then_with` and `is_lt`/`is_le`/`is_gt`/`is_ge`, for ordering by one key, then the next (#771)
 - Every public `builtin` declaration has a home in std, so code outside the compiler doesn't need to name `builtin` (#771)
     - `std.meta`: `TypeInfo` and every `...Info` type, `Signedness`, `CallConv`, `CallModifier`, `Inline`, `BranchHint`, `Visibility`, `Linkage`, `ExportOptions`

@@ -708,6 +708,24 @@ auto generator::builtin_call(source                src,
             tag::builtin, writer().u32_field(static_cast<u32>(builtin)).refs_field(viewed), src);
     }
 
+    // An assertion's message is computed only when the check fails
+    const bool asserts{builtin == builtin_t::ASSERT || builtin == builtin_t::VERIFY};
+    if (asserts && node.arguments.size() == 2) {
+        const auto message{node.arguments[1].as_opt<ast::expr_handle>()};
+        if (message && !ast_.get_as_opt<ast::string_expr>(*message)) {
+            const auto cond{
+                node.arguments[0].visit([this](ast::expr_handle e) { return expr(e); },
+                                        [this](ast::explicit_type_id t) { return type(t); })};
+            const auto deferred{
+                add_pl(tag::deferred, writer().body_field(value_body(*message)), source{*message})};
+            return add_pl(tag::builtin,
+                          writer()
+                              .u32_field(static_cast<u32>(builtin))
+                              .refs_field(std::array{cond, deferred}),
+                          src);
+        }
+    }
+
     auto [args, mask]{call_args(node)};
 
     return add_pl(

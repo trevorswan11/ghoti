@@ -1,5 +1,6 @@
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -7,6 +8,7 @@
 #include <fmt/ostream.h>
 
 #include "compiler/sema/error.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
 
 namespace ghoti::tests {
@@ -27,12 +29,54 @@ TEST_CASE("@memcpy rejects a non-contiguous or immutable destination") {
                          std::pair{0UZ, 55UZ}});
 }
 
-TEST_CASE("@panic requires a compile-time-constant message") {
-    helpers::expect_diagnostics(
-        R"(const f = fn(m: []u8): void { @panic(m); };)",
-        sema::diagnostic{"@panic message must be a compile-time-constant string",
-                         sema::error::COMPTIME_EVALUATION_FAILED,
-                         std::pair{0UZ, 37UZ}});
+TEST_CASE("@panic, @assert and @verify take a runtime message") {
+    const auto run{helpers::analyze_accepted(R"(
+        pub const f = fn(m: []u8, c: bool): void {
+            @assert(c, m);
+            @verify(c, m);
+            @panic(m);
+        };
+        pub const g = fn(comptime m: []u8, c: bool): void { @assert(c, m); };
+    )")};
+    CHECK(run.out().succeeded());
+}
+
+TEST_CASE("A builtin's message must be a []u8") {
+    struct message_case {
+        std::string_view source;
+        std::string_view builtin_name;
+    };
+    const auto c{GENERATE(values<message_case>({
+        {"pub const f = fn(m: i32): void { @panic(m); };", "@panic"},
+        {"pub const f = fn(c: bool, m: i32): void { @assert(c, m); };", "@assert"},
+        {"pub const f = fn(c: bool, m: i32): void { @verify(c, m); };", "@verify"},
+    }))};
+    CAPTURE(c.source);
+
+    const auto run{helpers::analyze_rejected(c.source)};
+    CHECK(run.codes() == std::vector{sema::error::MESSAGE_NOT_TEXT});
+    CHECK(run.messages().front() ==
+          fmt::format("'{}' expects a '[]u8' message; found 'i32'", c.builtin_name));
+}
+
+TEST_CASE("A failed compile-time assertion names a message folded at compile time") {
+    const auto run{helpers::analyze_rejected(R"(
+        const why = "N must be 4";
+        const N = 3;
+        comptime { @assert(N == 4, why); }
+    )")};
+    CHECK(run.codes() == std::vector{sema::error::STATIC_ASSERTION_FAILED});
+    CHECK(run.messages().front() == "@assert failed at compile time: N must be 4");
+}
+
+TEST_CASE("@panic reached at compile time names its message") {
+    const auto run{helpers::analyze_rejected(R"(
+        const boom = fn(comptime why: []u8): i32 { @panic(why); };
+        comptime { _ = boom("out of range"); }
+    )")};
+    REQUIRE_FALSE(run.messages().empty());
+    CHECK(run.messages().front() ==
+          "Reached `@panic` while evaluating at compile time: out of range");
 }
 
 TEST_CASE("Builtin function arity mismatch") {

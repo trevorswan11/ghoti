@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/CallingConv.h>
+#include <llvm/IR/Constant.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
 #include <llvm/IR/GlobalVariable.h>
@@ -198,6 +200,30 @@ TEST_CASE("A weak panic_handler in the program's root overrides the builtin defa
     auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
     CHECK(handler.hasWeakAnyLinkage());
     CHECK(helpers::ir_text(*llvm_mod).contains("store i32 1, ptr @hits"));
+}
+
+TEST_CASE("@panic hands a runtime message to panic_handler as it is") {
+    llvm::LLVMContext context;
+
+    auto ctx{helpers::checked_program(R"(
+        const fail = fn(m: []u8): void { @panic(m); };
+        pub const main = fn(args: [][:0]u8): void {
+            let why: []u8 = "unreachable";
+            if (args.len > 9) { fail(why); }
+        };
+    )")};
+
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    CHECK_FALSE(llvm::verifyModule(*llvm_mod));
+
+    // The handler's message is the parameter, not a constant baked in at the call
+    auto&      handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
+    const auto runtime_message{std::ranges::any_of(handler.users(), [](const llvm::User* user) {
+        const auto* call{llvm::dyn_cast<llvm::CallBase>(user)};
+        return call && call->getFunction()->getName().contains("fail") &&
+               !llvm::isa<llvm::Constant>(call->getArgOperand(0));
+    })};
+    CHECK(runtime_message);
 }
 
 TEST_CASE("Naked function carries the naked attribute and no synthesized return") {
