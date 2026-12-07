@@ -425,8 +425,7 @@ auto compilation::request_body(instance& fn) -> void {
 auto compilation::settle_comptime_only(instance& fn, const unit& u, const source& use)
     -> result<bool> {
     if (fn.comptime_only) { return true; }
-    // An instance a ctor made for an untyped number, as `Option(comptime_int)`, has no runtime
-    // form. A declared struct with an untyped field keeps one, holding it as an `i32` or `f64`
+    // An instance a ctor made for an untyped number has no runtime form
     const auto untyped_instance{[&](const nominal& n) {
         return n.creator && std::ranges::any_of(n.creator->bindings, [&](const param_binding& b) {
                    return b.value && constants().is_type(*b.value) &&
