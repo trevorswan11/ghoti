@@ -1051,6 +1051,10 @@ class analyzer {
     // An enum value as the enum merged from it, its tag rewritten where the merge moved it
     [[nodiscard]] auto widen_enum(const operand& op, sema::type& target, const source& src)
         -> result<operand>;
+    // Whether `type` is `builtin.AnyError`, which every error enum converts to implicitly
+    [[nodiscard]] auto is_any_error(const sema::type& type) -> bool;
+    // An enum value as an `AnyError`, built by `builtin.__ghoti_any_error`
+    [[nodiscard]] auto to_any_error(const operand& op, const source& src) -> result<operand>;
 
     // `a ++ b` of two compile-time arrays or slices (concat.cc)
     [[nodiscard]] auto analyze_concat(inst_id inst) -> result<operand>;
@@ -2170,6 +2174,8 @@ class analyzer {
     ankerl::unordered_dense::map<ip::index, place> entry_built_;
     // Compile-time string parameters built on entry, which spilling them reuses
     ankerl::unordered_dense::map<inst_id, gir::value> entry_strings_;
+    // The global a compile-time `T.member` or `*p` read folded to its value, which `^` names
+    ankerl::unordered_dense::map<inst_id, std::string_view> addressed_globals_;
     // The packed fields a nested packed field's place is reached through
     std::vector<place> packed_parents_;
     // The pattern each opaque pattern node was built from, by its AST node

@@ -304,4 +304,59 @@ TEST_CASE("A global's `.{}` can't fill a field default that reads a `let mut` gl
     )") == 42);
 }
 
+TEST_CASE("a type constructor instance's `let` member has one address") {
+    CHECK(helpers::compile_and_run(R"(
+        const T = struct { pub a: i32, pub b: i32 };
+        const G = fn(comptime E: type): type {
+            return struct {
+                pub let s: i32 = @sizeOf(E);
+                pub let t: T = .{ .a = @sizeOf(E), .b = 2 };
+                const own = fn(): ^i32 { return ^s; };
+            };
+        };
+        const gs = fn(comptime E: type): ^i32 { return ^G(E).s; };
+        const gt = fn(comptime E: type): ^T { return ^G(E).t; };
+        pub const main = fn(): i32 {
+            if (@intFromPtr(gs(u8)) != @intFromPtr(gs(u8))) { return 1; }
+            if (@intFromPtr(gs(u8)) == @intFromPtr(gs(u16))) { return 2; }
+            if (@intFromPtr(gt(u8)) != @intFromPtr(gt(u8))) { return 3; }
+            if (@intFromPtr(G(u8).own()) != @intFromPtr(gs(u8))) { return 4; }
+            return *gs(u16) + gt(u32).a + G(u8).s;
+        };
+    )") == 7);
+}
+
+TEST_CASE("a compile-time address of a static member names its global") {
+    CHECK(helpers::compile_and_run(R"(
+        const T = struct { pub a: i32, pub b: i32 };
+        const S = struct { pub let t: T = .{ .a = 1, .b = 2 }; };
+        const G = fn(comptime E: type): type {
+            return struct { pub let t: T = .{ .a = @sizeOf(E), .b = 2 }; };
+        };
+        const P = struct { pub p: ^T };
+        const K1 = P{ .p = ^S.t };
+        const K2 = P{ .p = ^G(u8).t };
+        let k3: P = .{ .p = ^G(u16).t };
+        pub const main = fn(): i32 {
+            if (K1.p != ^S.t) { return 1; }
+            if (K2.p != ^G(u8).t) { return 2; }
+            if (k3.p != ^G(u16).t) { return 3; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("a compile-time `^*r` of a reference to a global is the global's address") {
+    CHECK(helpers::compile_and_run(R"(
+        const T = struct { pub v: i32 };
+        let t: T = .{ .v = 1 };
+        const same = fn(r: &T, p: ^T): bool { return ^*r == p; };
+        pub const main = fn(): i32 {
+            const at_compile_time = same(&t, ^t);
+            let at_run_time = same(&t, ^t);
+            return (if (at_compile_time) 0 else 1) + (if (at_run_time) 0 else 2);
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

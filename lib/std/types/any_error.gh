@@ -1,0 +1,86 @@
+import std;
+
+/// Any error enum's value, with the enum it came from. Every error enum converts to it
+/// implicitly, so `?` passes any error up through a function returning `Result(T, AnyError)`.
+pub const AnyError = builtin.AnyError;
+
+/// The static table naming the enum an `AnyError` came from.
+pub const ErrorInfo = builtin.ErrorInfo;
+
+const IoError = enum : u8 { not_found = 1, denied };
+
+const ParseError = enum { empty, bad_digit };
+
+const Signed = enum : i8 { low = -3, high = 4 };
+
+const ConfigError = ParseError || enum { missing };
+
+const read = fn(n: i32): std.Result(i32, IoError) {
+    if (n == 0) return .fail(.denied);
+    return .of(n);
+};
+
+const parse = fn(n: i32): std.Result(i32, ParseError) {
+    if (n == 1) return .fail(.bad_digit);
+    return .of(n * 2);
+};
+
+const load = fn(n: i32): std.Result(i32, AnyError) {
+    let raw = read(n)?;
+    return .of(parse(raw)?);
+};
+
+test AnyError "? passes errors of different enums up" {
+    @expect(load(3).unwrap() == 6);
+
+    let io = load(0).unwrap_err();
+    @expect(io.is(IoError) and !io.is(ParseError));
+    @expect(io.downcast(IoError).unwrap() == .denied);
+
+    let parse_error = load(1).unwrap_err();
+    @expect(parse_error.downcast(ParseError).unwrap() == .bad_digit);
+    @expect(parse_error.downcast(IoError).is_none());
+}
+
+test AnyError "names its variant and enum" {
+    let e: AnyError = IoError.not_found;
+    @expect(e.name() == "not_found");
+    @expect(e.type_name() == "IoError");
+
+    let s: AnyError = Signed.low;
+    @expect(s.name() == "low" and s.downcast(Signed).unwrap() == .low);
+}
+
+test AnyError "downcasts through a merge by variant name" {
+    let leaf: AnyError = ParseError.empty;
+    @expect(leaf.downcast(ConfigError).unwrap() == ConfigError.empty);
+
+    let merged: AnyError = ConfigError.bad_digit;
+    @expect(merged.downcast(ParseError).unwrap() == .bad_digit);
+
+    let missing: AnyError = ConfigError.missing;
+    @expect(!missing.is(ParseError) and missing.is(ConfigError));
+}
+
+test AnyError "equal when of the same enum and value" {
+    let a: AnyError = IoError.denied;
+    let b: AnyError = IoError.denied;
+    let c: AnyError = IoError.not_found;
+    @expect(a == b and a != c);
+
+    // The same tag value in another enum is another error
+    let d: AnyError = ParseError.bad_digit;
+    let e: AnyError = Signed.high;
+    @expect(a != d and d != e);
+}
+
+test AnyError "a constant converts at compile time" {
+    const k: AnyError = IoError.denied;
+    @expect(k.is(IoError) and k.name() == "denied");
+}
+
+test AnyError "formats as its enum and variant" {
+    let mut buf: [32]mut u8 = undefined;
+    let e: AnyError = IoError.denied;
+    @expect(std.fmt.buf_print(buf[..], "{}", e).unwrap() == "IoError.denied");
+}

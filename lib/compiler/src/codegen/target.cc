@@ -447,7 +447,7 @@ struct machine_baseline {
     }};
     switch (triple.getArch()) {
     // Every x86-64 OS ghoti targets requires `cmpxchg16b`, so 128-bit atomics are native
-    case llvm::Triple::x86_64:  base.features = with_defaults("+cx16"); break;
+    case llvm::Triple::x86_64: base.features = with_defaults("+cx16"); break;
     // RISC-V Linux is RV64GC/RV32GC with the hard-float ABI that its libc is built for
     case llvm::Triple::riscv64:
     case llvm::Triple::riscv32:
@@ -708,6 +708,11 @@ auto create_target_machine(const target_options& options)
             fmt::format("Failed to create target machine for triple '{}'", triple.str()),
             error::TARGET_MACHINE_CREATION_FAILED);
     }
+
+    // TODO: This is an LLVM bug for AArch64 at -O0 (global isel turned on by default there).
+    // This disagrees with SelectionDAG  on where a call's small stack arguments go on Darwin,
+    // resulting in illegal instructions being emitted during codegen
+    target_machine->setGlobalISel(false);
 
     return stdx::box<llvm::TargetMachine>{target_machine};
 }

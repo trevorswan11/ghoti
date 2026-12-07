@@ -200,4 +200,30 @@ TEST_CASE("negating a constant past 128 bits folds to its exact value") {
     )");
 }
 
+TEST_CASE("a function dividing an i65 passes a struct's small fields on the stack intact") {
+    CHECK(helpers::compile_and_run(R"(
+        const Flags = struct {
+            a: u32, b: u64, c: u8, d: u32, e: u8, f: u8, g: u8, h: u8, i: bool, j: bool, k: u64,
+        };
+
+        const check = fn(x: u64, y: u64, flags: Flags, tail: []u8): i32 {
+            if (x != 1 or y != 2) { return 1; }
+            if (flags.g != 7 or flags.h != 8 or !flags.i or flags.j or flags.k != 11) { return 2; }
+            if (tail.len != 3 or tail[2] != 'c') { return 3; }
+            return 0;
+        };
+
+        const wide = fn(n: i65): i32 {
+            if (@divTrunc(n, 10) != 4) { return 4; }
+            const flags: Flags = .{
+                .a = 1, .b = 2, .c = 3, .d = 4, .e = 5, .f = 6, .g = 7, .h = 8,
+                .i = true, .j = false, .k = 11,
+            };
+            return check(1, 2, flags, "abc");
+        };
+
+        pub const main = fn(): i32 { return wide(42); };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

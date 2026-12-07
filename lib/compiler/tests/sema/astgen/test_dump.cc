@@ -28,7 +28,7 @@ TEST_CASE("Locals are values, places, or comptime bodies") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %18 = func conv=C
+        %18 = func conv=AUTO
             params {
                 %1 = param name="a", modifier=VALUE
                     type {
@@ -73,7 +73,7 @@ TEST_CASE("A labeled loop is the target of break and continue") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %25 = func conv=C
+        %25 = func conv=AUTO
             params {
                 %1 = param name="n", modifier=VALUE
                     type {
@@ -141,7 +141,7 @@ const f = fn(): void {
 };)",
               R"(decl#0 VALUE a CONSTANT
     value {
-        %1 = func conv=C
+        %1 = func conv=AUTO
             ret {
                 yield @void_type
             }
@@ -149,7 +149,7 @@ const f = fn(): void {
     }
 decl#1 VALUE b CONSTANT
     value {
-        %4 = func conv=C
+        %4 = func conv=AUTO
             ret {
                 yield @void_type
             }
@@ -157,7 +157,7 @@ decl#1 VALUE b CONSTANT
     }
 decl#2 VALUE c CONSTANT
     value {
-        %8 = func conv=C
+        %8 = func conv=AUTO
             ret {
                 yield @bool_type
             }
@@ -168,7 +168,7 @@ decl#2 VALUE c CONSTANT
     }
 decl#3 VALUE f CONSTANT
     value {
-        %36 = func conv=C
+        %36 = func conv=AUTO
             ret {
                 yield @void_type
             }
@@ -223,7 +223,7 @@ const f = fn(x: u8): u8 {
 };)",
               R"(decl#0 VALUE log CONSTANT
     value {
-        %3 = func conv=C
+        %3 = func conv=AUTO
             params {
                 %1 = param name="e", modifier=VALUE
                     type {
@@ -237,7 +237,7 @@ const f = fn(x: u8): u8 {
     }
 decl#1 VALUE f CONSTANT
     value {
-        %26 = func conv=C, flags=has_errdefer
+        %26 = func conv=AUTO, flags=has_errdefer
             params {
                 %6 = param name="x", flags=comptime, modifier=VALUE
                     type {
@@ -291,7 +291,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %31 = func conv=C
+        %31 = func conv=AUTO
             ret {
                 yield @i32_type
             }
@@ -301,7 +301,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
                 store %1, %2
                 %4 = int_value 1
                 %5 = let_value name="seen", type=@i32_type, init=%4
-                %13 = func conv=C
+                %13 = func conv=AUTO
                     ret {
                         yield @void_type
                     }
@@ -314,7 +314,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
                     }
                 %14 = closure func=%13, captures=[value=%1, by_ref=1, name="counted"; value=%5, by_ref=0, name="seen"]
                 %6 = let_value name="bump", init=%14
-                %22 = func conv=C, flags=move
+                %22 = func conv=AUTO, flags=move
                     ret {
                         yield @i32_type
                     }
@@ -349,7 +349,7 @@ TEST_CASE("A type constructor's members capture its comptime parameter") {
 };)",
               R"(decl#0 VALUE Box CONSTANT
     value {
-        %16 = func conv=C
+        %16 = func conv=AUTO
             params {
                 %1 = param name="T", flags=comptime|comptime_written, modifier=VALUE
                     type {
@@ -371,7 +371,7 @@ TEST_CASE("A type constructor's members capture its comptime parameter") {
     }
 decl#1 VALUE get PUBLIC CONSTANT in %3
     value {
-        %9 = func conv=C
+        %9 = func conv=AUTO
             params {
                 %4 = param name="self", flags=self, modifier=VALUE
             }
@@ -411,7 +411,7 @@ const area = fn(s: Shape): i32 {
     }
 decl#1 VALUE area CONSTANT
     value {
-        %27 = func conv=C
+        %27 = func conv=AUTO
             params {
                 %6 = param name="s", modifier=VALUE
                     type {
@@ -468,7 +468,7 @@ TEST_CASE("An unwrap capture splits into a payload and a residual body") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %10 = func conv=C
+        %10 = func conv=AUTO
             params {
                 %1 = param name="x", modifier=VALUE
                     type {
@@ -499,7 +499,7 @@ TEST_CASE("An unwrap capture splits into a payload and a residual body") {
 TEST_CASE("A bodyless function type is a func flagged type_expr") {
     check_uir("const n = @typeName(fn(x: i32): bool);", R"(decl#0 VALUE n CONSTANT
     value {
-        %3 = func conv=C, flags=type_expr|bodyless
+        %3 = func conv=AUTO, flags=type_expr|bodyless
             params {
                 %1 = param name="x", modifier=VALUE
                     type {

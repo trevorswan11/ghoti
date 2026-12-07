@@ -231,12 +231,15 @@ auto analyzer::propagation_for(const operand& op, const unwrap_shape& shape, con
     if (!from) { return stdx::err{stop::POISON}; }
 
     auto& residual{*shape.residual};
+    const bool to_any_error{residual.get_kind() == sema::type_kind::ENUM && is_any_error(*from)};
     if (!sema::is_same_unqualified(residual, *from) && !sema::is_assignable(residual, *from) &&
-        !sema::is_implicit_widenable(residual, *from)) {
+        !sema::is_implicit_widenable(residual, *from) && !to_any_error) {
         std::string reason;
         if (const auto why{sema::cast_rejection_reason(
                 residual, *from, comp_.ptr_bits(), ctx.user_type_names)}) {
             reason = fmt::format(" ({})", *why);
+        } else if (is_any_error(*from)) {
+            reason = " (only an enum's value converts to 'AnyError')";
         }
 
         return comp_.report(
