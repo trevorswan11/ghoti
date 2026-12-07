@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -8,6 +9,7 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <gsl/util>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -611,9 +613,9 @@ class generator {
     std::vector<step_frame> step_frames_;
     // the next `if` or `match` is a statement, whose arms have no value
     bool  statement_arms_{false};
-    usize prunable_depth_{0};       // inside arms `comptime` may prune
-    usize interface_impl_depth_{0}; // inside an `impl I for T`, whose interface's items Sema finds
-    bool  reading_len_{false};      // lowering the object of a `.len`
+    usize prunable_depth_{0};  // inside arms `comptime` may prune
+    usize impl_depth_{0};      // inside an `impl`
+    bool  reading_len_{false}; // lowering the object of a `.len`
     // The scope depth a `@TypeOf` operand starts at, whose names outside it are only typed
     stdx::option<usize> typing_depth_;
     u32                 param_reads_{0}; // reads of the current function's own parameters

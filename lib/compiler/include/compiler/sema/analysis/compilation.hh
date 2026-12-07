@@ -280,6 +280,9 @@ class compilation {
     // The member an applied impl gives its target, a default method or associated item included
     [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
         -> result<stdx::option<operand>>;
+    // The target's own function named for one of the interface's methods, which meets it
+    [[nodiscard]] auto body_method_for(const impl_instance& applied, std::string_view name)
+        -> stdx::option<body_method>;
     // The interface's default for an associated type or constant `name` the impl leaves out
     [[nodiscard]] auto default_associated(impl_instance&   applied,
                                           std::string_view name,

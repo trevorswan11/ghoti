@@ -320,7 +320,7 @@ auto analyzer::analyze_block(inst_id inst) -> result<operand> {
     ++block_depth_;
     const auto out{analyze_body(body)};
     --block_depth_;
-    auto       t{std::move(targets_.back())};
+    auto t{std::move(targets_.back())};
     targets_.pop_back();
     const auto flowed{TRY(out)};
     if (!t.exit) { return flowed.yielded.value_or(void_value()); }

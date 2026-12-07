@@ -16,6 +16,10 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/ast/kind.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
 #include "compiler/ip/index.hh"
@@ -535,12 +539,15 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
 
     case tag::implicit_access:    return enum_literal{inst};
     case tag::undeclared:         {
-        // In an impl's method, a name it doesn't declare may be its interface's associated item
+        // Undeclared names in impl methods resolve to interface associated items or target members
         const auto name{mod().string(mod().data_of(inst).str)};
-        if (fn_ && fn_->impl) {
-            if (const auto item{TRY(comp_.default_associated(*fn_->impl, name, src_of(inst)))}) {
+        // A signature is read before its function's instance exists, so the impl is the analyzer's
+        const auto impl{fn_ && fn_->impl ? fn_->impl : impl_};
+        if (impl) {
+            if (const auto item{TRY(comp_.default_associated(*impl, name, src_of(inst)))}) {
                 return *item;
             }
+            if (const auto own{TRY(impl_target_member(*impl, name, src_of(inst)))}) { return *own; }
         }
         return comp_.report(u_,
                             src_of(inst),

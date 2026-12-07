@@ -620,19 +620,19 @@ auto analyzer::math_lane(syntax::builtin_t        which,
     switch (which) {
     case builtin_t::CLZ:
     case builtin_t::CTZ:
-    case builtin_t::POPCOUNT:  return bit_count_of(which, lanes[0], src);
+    case builtin_t::POPCOUNT:    return bit_count_of(which, lanes[0], src);
     case builtin_t::BYTE_SWAP:
     case builtin_t::BIT_REVERSE: return reverse_of(which, lanes[0], src);
-    case builtin_t::ABS:       return abs_of(lanes[0], src);
-    case builtin_t::MUL_ADD:   return mul_add_of(lane, lanes, src);
+    case builtin_t::ABS:         return abs_of(lanes[0], src);
+    case builtin_t::MUL_ADD:     return mul_add_of(lane, lanes, src);
     case builtin_t::MIN:
     case builtin_t::MAX:
     case builtin_t::DIV_TRUNC:
     case builtin_t::DIV_FLOOR:
     case builtin_t::DIV_EXACT:
     case builtin_t::REM:
-    case builtin_t::MOD:       return binary_math_of(which, lanes[0], lanes[1], src);
-    default:                   return float_math_of(which, lanes[0], src);
+    case builtin_t::MOD:         return binary_math_of(which, lanes[0], lanes[1], src);
+    default:                     return float_math_of(which, lanes[0], src);
     }
 }
 
@@ -698,13 +698,13 @@ auto analyzer::vector_math(syntax::builtin_t         which,
     case builtin_t::ABS:
     case builtin_t::MIN:
     case builtin_t::MAX:
-    case builtin_t::MUL_ADD:   TRY(lanes_must_be(is_int || is_float, "integer or float")); break;
+    case builtin_t::MUL_ADD:     TRY(lanes_must_be(is_int || is_float, "integer or float")); break;
     case builtin_t::DIV_TRUNC:
     case builtin_t::DIV_FLOOR:
     case builtin_t::DIV_EXACT:
     case builtin_t::REM:
-    case builtin_t::MOD:       TRY(lanes_must_be(is_int, "integer")); break;
-    default:                   TRY(lanes_must_be(is_float, "float")); break;
+    case builtin_t::MOD:         TRY(lanes_must_be(is_int, "integer")); break;
+    default:                     TRY(lanes_must_be(is_float, "float")); break;
     }
 
     // Every operand is the vector itself, a scalar operand splat into its lanes

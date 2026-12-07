@@ -926,6 +926,11 @@ auto compilation::impl_member(impl_instance& applied, std::string_view name, con
         }
     }
 
+    // A function the target declares itself meets the method, ahead of the interface's default
+    if (const auto own{body_method_for(applied, name)}) {
+        const auto& d{own->owner->owner->uir->decl_at(own->decl)};
+        return stdx::option<operand>{TRY(analyze_member(*own->owner, own->decl, source{*d.node}))};
+    }
     if (const auto method{TRY(default_method(applied, name))}) { return method; }
     return default_associated(applied, name, use);
 }

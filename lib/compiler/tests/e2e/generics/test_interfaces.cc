@@ -160,6 +160,119 @@ TEST_CASE("one parameterized-impl method set serves repeated uses of the same in
     )") == 42);
 }
 
+TEST_CASE("a function in the type's body meets an interface requirement (#882)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Shape = interface {
+            pub const area = fn(&self): i32;
+            pub const unit = fn(): i32;
+            pub const doubled = fn(&self): i32 { return self.area() * 2; };
+        };
+        const Sq = struct {
+            side: i32,
+            pub const area = fn(&self): i32 { return self.side * self.side; };
+            pub const unit = fn(): i32 { return 1; };
+        };
+        impl Shape for Sq {}
+
+        const by_bound = fn(s: impl Shape): i32 { return s.area(); };
+        const by_dyn = fn(s: &dyn Shape): i32 { return s.area(); };
+        pub const main = fn(): i32 {
+            const s = Sq{ .side = 3 };
+            // 9 + 9 + 18 + 1 + 5
+            return by_bound(s) + by_dyn(&s) + s.doubled() + Sq.unit() + 5;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a function in the type's body takes the place of an interface default (#882)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Counter = interface {
+            pub const count = fn(&self): i32;
+            pub const bonus = fn(&self): i32 { return 0; };
+        };
+        const C = struct {
+            n: i32,
+            pub const count = fn(&self): i32 { return self.n; };
+            pub const bonus = fn(&self): i32 { return 2; };
+        };
+        impl Counter for C {}
+
+        // The bound reaches the body's `bonus`, as a direct call does
+        const total = fn(c: impl Counter): i32 { return c.count() + c.bonus(); };
+        pub const main = fn(): i32 {
+            const c = C{ .n = 20 };
+            return total(c) + c.bonus() + 18;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a type constructor's body function meets a parameterized impl's requirement (#882)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Show = interface { pub const show = fn(&self): i32; };
+        const Box = fn(comptime T: type): type {
+            return struct {
+                val: T,
+                pub const show = fn(&self): i32 { return @intCast(i32, self.val); };
+            };
+        };
+        impl(T: type) Show for Box(T) {}
+
+        const shown = fn(s: impl Show): i32 { return s.show(); };
+        pub const main = fn(): i32 {
+            const a: Box(i32) = .{ .val = 40 };
+            const b: Box(u8) = .{ .val = 2 };
+            return shown(a) + shown(b);
+        };
+    )") == 42);
+}
+
+TEST_CASE("an impl's methods read the target's own members by bare name") {
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface { pub const f = fn(&self): i32; };
+        const S = struct {
+            x: i32,
+            const Num = i32;
+            const base: i32 = 2;
+            const twice = fn(v: i32): i32 { return v * 2; };
+            const get = fn(&self): i32 { return self.x; };
+        };
+        impl I for S { pub const f = fn(&self): i32 { return twice(self.get()) + base; }; }
+        impl S {
+            pub const conv = fn(&self, n: Num): Num { return n + self.x; };
+            pub const later = fn(&self): i32 {
+                const add = fn(v: i32): i32 { return twice(v); };
+                return add(self.x);
+            };
+        }
+        pub const main = fn(): i32 {
+            const s = S{ .x = 5 };
+            // 12 + 6 + 10
+            return s.f() + s.conv(1) + s.later() + 14;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a parameterized impl's methods read the ctor body's members by bare name") {
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface { pub const f = fn(&self): i32; };
+        const Box = fn(comptime T: type): type {
+            return struct {
+                v: T,
+                const twice = fn(n: T): T { return n * 2; };
+            };
+        };
+        impl(T: type) I for Box(T) {
+            pub const f = fn(&self): i32 { return @intCast(i32, twice(self.v)); };
+        }
+        impl(T: type) Box(T) { pub const g = fn(&self): T { return twice(self.v); }; }
+        pub const main = fn(): i32 {
+            const a: Box(i32) = .{ .v = 10 };
+            const b: Box(u8) = .{ .v = 1 };
+            return a.f() + @intCast(i32, b.g()) + 20;
+        };
+    )") == 42);
+}
+
 TEST_CASE("a parameterized trait impl over a local ctor dispatches statically") {
     CHECK(helpers::compile_and_run(R"(
         const Show = interface { pub const show = fn(&self): i32; };

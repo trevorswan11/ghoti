@@ -175,6 +175,13 @@ struct interface_method {
     bool is_public{true};
 };
 
+// A function an impl's target declares in its own body, which meets the interface's method
+struct body_method {
+    gsl::not_null<nominal*> owner;
+    decl_id                 decl;
+    inst_id                 func;
+};
+
 struct impl_key {
     gsl::not_null<const impl_entry*> entry;
     gsl::not_null<const sema::type*> target;
