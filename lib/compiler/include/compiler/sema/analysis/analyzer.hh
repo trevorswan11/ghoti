@@ -138,10 +138,9 @@ class analyzer {
     [[nodiscard]] auto check_bounded_body(generic_fn& g) -> result<void>;
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
-    // Reports what an `extern` aggregate's field holds that has no C ABI
-    // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
     // Reports a `Ctor(auto)` pattern in a type that stores a value, behind views or not
     [[nodiscard]] auto reject_pattern(const sema::type& type, const source& src) -> result<void>;
+    // Reports a `let` of a type whose values hold `type`s, which only exist at compile time
     [[nodiscard]] auto reject_type_holding(const sema::type& type, const source& src)
         -> result<void>;
     // Reports a compile-time value that is a type where a loop iterates or reads its items
