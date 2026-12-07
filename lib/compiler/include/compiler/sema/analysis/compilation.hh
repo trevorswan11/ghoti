@@ -273,6 +273,8 @@ class compilation {
     auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
     // A plain impl applied to its one target
     [[nodiscard]] auto plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>>;
+    // The generic `I.f` is as a value, one per interface method
+    [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;

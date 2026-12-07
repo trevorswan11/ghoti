@@ -385,8 +385,9 @@ auto analyzer::field_call_unmodified(inst_id              inst,
     if (const auto iface{owner.get_kind() == sema::type_kind::INTERFACE ? comp_.nominal_of(owner)
                                                                         : stdx::none};
         iface && !args.empty() &&
-        std::ranges::any_of(comp_.interface_methods(*iface),
-                            [&](const auto& m) { return m.name == name; })) {
+        std::ranges::any_of(comp_.interface_methods(*iface), [&](const auto& m) {
+            return m.name == name && shape_of_signature(*iface->owner->uir, m.func).has_self;
+        })) {
         return call_through_interface(owner, inst, name, args, pack_mask, src);
     }
 

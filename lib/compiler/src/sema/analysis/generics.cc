@@ -1250,6 +1250,8 @@ auto analyzer::call_generic(generic_fn&              g,
                             const source&            callee_src,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
+    if (g.dispatch) { return call_dispatched(g, std::move(args), src); }
+
     // A type constructor called with an `auto` among its arguments is the pattern of its instances
     if (const auto pattern{TRY(ctor_pattern(g, args))}) { return operand{pattern->get_ip_index()}; }
 

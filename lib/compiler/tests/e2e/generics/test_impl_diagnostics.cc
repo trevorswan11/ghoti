@@ -67,6 +67,53 @@ TEST_CASE("`I.f(x)` calls the `f` of `x`'s impl of the interface `I`") {
                           sema::error::NON_CALLABLE_EXPRESSION));
 }
 
+TEST_CASE("`I.f` picks its interface's method through `dyn`, defaults, bounds and as a value") {
+    CHECK(helpers::compile_and_run(R"(
+        const I1 = interface { pub const f = fn(&self, k: i32 = 3): i32; };
+        const I2 = interface { pub const f = fn(&self, k: i32 = 5): i32; };
+        const J = interface : I1 { pub const g = fn(&self): i32; };
+        const A = struct { a: i32 };
+        impl I1 for A { pub const f = fn(&self, k: i32): i32 { return self.a + k; }; }
+        impl I2 for A { pub const f = fn(&self, k: i32): i32 { return 100 * k; }; }
+        impl J for A { pub const g = fn(&self): i32 { return 0; }; }
+
+        const both = fn(x: &impl (I1 + I2)): i32 { return I1.f(x, 1) + I2.f(x, 1); };
+        const apply = fn(h: impl Fn(x: &A, k: i32): i32, a: &A): i32 { return h(a, 2); };
+        pub const main = fn(): i32 {
+            let a = A{ .a = 1 };
+            let d: &dyn I1 = &a;
+            let e: &dyn J = &a;
+            let h = I2.f;
+            let total = I1.f(d, 1) + I1.f(e, 2)  // 2 + 3
+                + I1.f(&a) + I2.f(&a) * 0           // 4 (I1's default, not I2's)
+                + both(&a) % 100                    // 2
+                + apply(I1.f, &a)                   // 3
+                + h(&a, 0);                         // 0
+            return total;
+        };
+    )") == 2 + 3 + 4 + 2 + 3);
+    // Defaults come from the named interface even where another gives a different one
+    CHECK(helpers::compile_and_run(R"(
+        const I1 = interface { pub const f = fn(&self, k: i32 = 3): i32; };
+        const I2 = interface { pub const f = fn(&self, k: i32 = 5): i32; };
+        const A = struct { a: i32 };
+        impl I1 for A { pub const f = fn(&self, k: i32): i32 { return k; }; }
+        impl I2 for A { pub const f = fn(&self, k: i32): i32 { return 10 * k; }; }
+        pub const main = fn(): i32 { let a = A{ .a = 1 }; return I1.f(&a) + I2.f(&a); };
+    )") == 3 + 50);
+    // A bound that doesn't give the interface is reported in the generic's check
+    CHECK(helpers::raised(R"(
+        const I1 = interface { pub const f = fn(&self): i32; };
+        const I2 = interface { pub const f = fn(&self): i32; };
+        const A = struct { a: i32 };
+        impl I1 for A { pub const f = fn(&self): i32 { return 1; }; }
+        impl I2 for A { pub const f = fn(&self): i32 { return 2; }; }
+        const only = fn(comptime T: type, x: &T): i32 where T: I2 { return I1.f(x); };
+        pub const main = fn(): i32 { let a = A{ .a = 0 }; return only(A, &a); };
+    )",
+                          sema::error::BODY_EXCEEDS_BOUNDS));
+}
+
 TEST_CASE("An impl names its interface's defaulted associated constant (#578)") {
     CHECK(helpers::compile_and_run(R"(
         const It = interface { const N: usize = 4; pub const next = fn(&self): usize; };

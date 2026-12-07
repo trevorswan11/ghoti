@@ -567,6 +567,9 @@ class analyzer {
                                               gsl::span<const ref> args,
                                               gsl::span<const u32> pack_mask,
                                               const source&        src) -> result<operand>;
+    // A call of `I.f` as a value, which goes to the `f` of the receiver's impl of `I`
+    [[nodiscard]] auto call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)
+        -> result<operand>;
     // Whether `owner` has `name` itself or from an impl the type alone picks
     [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
     // `object.name(args)`, the field call `inst`, through the impl whose interface its expected
@@ -583,8 +586,11 @@ class analyzer {
                                      gsl::span<const u32> pack_mask,
                                      const source&        src) -> result<std::vector<call_arg>>;
     // The interface wrapper an impl inherits for a call of `name` leaving defaults off
-    [[nodiscard]] auto
-    interface_wrapper(sema::type& owner, std::string_view name, usize written, const source& src)
+    [[nodiscard]] auto interface_wrapper(sema::type&               owner,
+                                         std::string_view          name,
+                                         usize                     written,
+                                         const source&             src,
+                                         stdx::option<sema::type&> through = {})
         -> result<stdx::option<instance&>>;
     // `^T`, `&T` and `[]T`
     [[nodiscard]] auto analyze_elem_type(inst_id inst, tag t) -> result<operand>;
@@ -677,10 +683,12 @@ class analyzer {
                                 gsl::span<const ref> args,
                                 const source&        src) -> result<stdx::option<operand>>;
     // A method call on a stand-in, through its bounds' signatures; none when it isn't one
-    [[nodiscard]] auto call_stand_in(const operand&       object,
-                                     std::string_view     name,
-                                     gsl::span<const ref> args,
-                                     const source&        src) -> result<stdx::option<operand>>;
+    [[nodiscard]] auto call_stand_in(const operand&            object,
+                                     std::string_view          name,
+                                     gsl::span<const ref>      args,
+                                     const source&             src,
+                                     stdx::option<sema::type&> through = {})
+        -> result<stdx::option<operand>>;
     // Reports a field read on a stand-in, which its bounds never give
     [[nodiscard]] auto stand_in_field(sema::type& object, std::string_view name, const source& src)
         -> result<void>;

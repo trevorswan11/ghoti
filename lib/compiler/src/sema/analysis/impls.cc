@@ -1234,6 +1234,31 @@ auto compilation::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     return stdx::option<sema::type&>{interface};
 }
 
+auto compilation::interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn& {
+    for (const auto g : generics_) {
+        if (g->dispatch && &*g->dispatch == iface.type.get() && g->dispatch_name == name) {
+            return *g;
+        }
+    }
+
+    const auto& m{*iface.owner->uir};
+    const auto  methods{interface_methods(iface)};
+    const auto  method{std::ranges::find(methods, name, &interface_method::name)};
+    ASSERT(method != methods.end(), "a dispatcher is made for one of the interface's methods");
+    // It's reported under the interface's declaration, as its methods aren't declarations
+    const auto decl{iface.declaring_decl.value_or(m.root_namespace().decls.front())};
+
+    auto& fn{*generics_.emplace_back(arena_.make<generic_fn>(generic_fn{
+        .owner = iface.owner,
+        .decl  = decl,
+        .func  = method->func,
+        .name  = fmt::format("{}.{}", ctx_.type_display_name(*iface.type), name),
+    }))};
+    fn.dispatch.emplace(*iface.type);
+    fn.dispatch_name = method->name;
+    return fn;
+}
+
 auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target) -> std::string {
     // A parameterized impl's methods are named for the instance they serve
     const auto n{nominal_of(target)};

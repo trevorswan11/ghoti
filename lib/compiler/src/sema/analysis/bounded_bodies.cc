@@ -386,10 +386,11 @@ auto analyzer::opaque_value(sema::type& type) -> operand {
     return operand{gir::value{builder_.emit_load(slot, type), type}};
 }
 
-auto analyzer::call_stand_in(const operand&       object,
-                             std::string_view     name,
-                             gsl::span<const ref> args,
-                             const source&        src) -> result<stdx::option<operand>> {
+auto analyzer::call_stand_in(const operand&            object,
+                             std::string_view          name,
+                             gsl::span<const ref>      args,
+                             const source&             src,
+                             stdx::option<sema::type&> through) -> result<stdx::option<operand>> {
     const auto behind{stand_in_behind(type_of(object))};
     if (!behind) { return stdx::option<operand>{}; }
     auto&      stand_in{*behind};
@@ -402,6 +403,8 @@ auto analyzer::call_stand_in(const operand&       object,
     stdx::option<inst_id>  func;
     stdx::option<inst_id>  closure;
     for (const auto bound : info->bounds) {
+        // `I.f(x)` takes `f` from `I` alone
+        if (through && bound.get() != &*through) { continue; }
         const auto n{comp_.nominal_of(*bound)};
         if (!n) { continue; }
         const auto methods{comp_.interface_methods(*n)};

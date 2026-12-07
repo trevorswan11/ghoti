@@ -352,11 +352,14 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&>
     return stdx::none;
 }
 
-auto analyzer::interface_wrapper(sema::type&      owner,
-                                 std::string_view name,
-                                 usize            written,
-                                 const source&    src) -> result<stdx::option<instance&>> {
+auto analyzer::interface_wrapper(sema::type&               owner,
+                                 std::string_view          name,
+                                 usize                     written,
+                                 const source&             src,
+                                 stdx::option<sema::type&> through)
+    -> result<stdx::option<instance&>> {
     for (const auto applied : TRY(comp_.impls_of(owner))) {
+        if (through && (!applied->interface || &*applied->interface != &*through)) { continue; }
         const auto iface{applied->interface ? comp_.nominal_of(*applied->interface) : stdx::none};
         if (!iface) { continue; }
         const auto wrapper{comp_.defaulted_method(*iface, name, written)};
@@ -385,8 +388,8 @@ auto analyzer::interface_member_of(sema::type&      owner,
                                     name));
 }
 
-auto analyzer::call_through_interface(sema::type& iface,
-                                      inst_id /*inst*/,
+auto analyzer::call_through_interface(sema::type&          iface,
+                                      inst_id              inst,
                                       std::string_view     name,
                                       gsl::span<const ref> args,
                                       gsl::span<const u32> pack_mask,
@@ -493,6 +496,16 @@ auto analyzer::call_by_result(inst_id inst, sema::type& wanted, const source& sr
     return call_method(
         *owner, object_ref, name, args, pack_mask, call_src, *found.front()->interface);
 }
+
+auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)
+    -> result<operand> {
+    auto& iface{*g.dispatch};
+    if (args.empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            fmt::format("`{}` takes its receiver as its first argument", g.name));
+    }
 
     // A bounded check over a stand-in has no impl to choose yet
     auto&      given{type_of(args.front().value)};
@@ -604,7 +617,9 @@ auto analyzer::call_method(sema::type&               owner,
 
     // An impl's method takes its defaults from the interface, whose wrapper the impl inherits
     if (count + 1 < chosen->params.size()) {
-        if (const auto other{TRY(interface_wrapper(owner, name, count, src))}) { chosen = &*other; }
+        if (const auto other{TRY(interface_wrapper(owner, name, count, src, through))}) {
+            chosen = &*other;
+        }
     }
 
     auto& method{*chosen};

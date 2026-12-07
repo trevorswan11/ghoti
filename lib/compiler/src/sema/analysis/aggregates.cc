@@ -771,6 +771,15 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     // A builtin type has only the members impls add to it
     const auto n{comp_.nominal_of(owner)};
 
+    // `I.f` as a value is the `f` of whichever impl of `I` its receiver has
+    if (owner.get_kind() == sema::type_kind::INTERFACE && n) {
+        const auto methods{comp_.interface_methods(*n)};
+        const auto method{std::ranges::find(methods, name, &interface_method::name)};
+        if (method != methods.end() && shape_of_signature(*n->owner->uir, method->func).has_self) {
+            return operand{generic_ref{&comp_.interface_dispatcher(*n, name)}};
+        }
+    }
+
     // A use from another module is located at what it reaches in that module
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
     if (ns) {
