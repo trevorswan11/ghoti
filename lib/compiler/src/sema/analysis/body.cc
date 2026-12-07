@@ -264,9 +264,6 @@ auto analyzer::analyze_function() -> result<void> {
     gir_fn_->set_attributes(*fn_->attributes);
     if (fn_->attributes->naked) { TRY(check_naked_body()); }
 
-    // `@setEval*Limit` in the body scopes over the rest of it
-    const auto saved{comp_.limits()};
-    const auto restore{gsl::finally([&] { comp_.limits() = saved; })};
     const auto reported{comp_.report_count()};
     const auto out{analyze_body(body)};
     if (terminated()) { return {}; }
@@ -311,9 +308,12 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     const bool hintless{std::exchange(hintless_body_, false)};
     body_hints_.emplace_back(hintless ? stdx::none : hint_inst_of(body));
     safety_scopes_.emplace_back();
+    // `@setEval*Limit` scopes over the rest of the body it is written in
+    const auto saved_limits{comp_.limits()};
     const auto pop_scope{gsl::finally([&] {
         body_hints_.pop_back();
         safety_scopes_.pop_back();
+        comp_.limits() = saved_limits;
     })};
 
     if (!gir_fn_) { note_addressed_decls(body); }

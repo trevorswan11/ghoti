@@ -558,13 +558,13 @@ auto analyzer::builtin_message(std::string_view name, gsl::span<const ref> args,
 
 auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)
     -> result<operand> {
-    // A limit is a property of a function's compile-time evaluation
-    if (!fn_) {
+    // A limit scopes over the rest of a block, so a bare declaration has nowhere to hold it
+    if (!fn_ && block_depth_ == 0) {
         return comp_.report(
             u_,
             src,
             sema::error::TYPE_MISMATCH,
-            fmt::format("{} can only be used within a function scope",
+            fmt::format("{} can only be used within a block or function scope",
                         recursion ? "@setEvalRecursionLimit" : "@setEvalUnrollLimit"));
     }
 
