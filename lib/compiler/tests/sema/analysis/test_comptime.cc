@@ -803,10 +803,10 @@ TEST_CASE("Comptime loops are bounded by the unroll limit") {
     }
 
     SECTION("A limit set in a function doesn't outlive its call") {
-        const auto run{rejected(fmt::format(
-            "const raise = fn(): void {{ @setEvalUnrollLimit(1000); }};\n"
-            "const s = fn(): i32 {{ raise(); {}",
-            LOOP))};
+        const auto run{
+            rejected(fmt::format("const raise = fn(): void {{ @setEvalUnrollLimit(1000); }};\n"
+                                 "const s = fn(): i32 {{ raise(); {}",
+                                 LOOP))};
         CHECK(run.codes() == std::vector{error::UNROLLED_LOOP_LIMIT});
     }
 }
