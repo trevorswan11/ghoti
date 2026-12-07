@@ -440,13 +440,11 @@ class analyzer {
     // `{ data, table }` with a vtable address already loaded
     [[nodiscard]] auto
     fat_dyn_with(const gir::value& data, const gir::value& table, sema::type& target) -> gir::value;
-    // `object`, a `dyn` of an interface requiring others, as a `dyn` of the one `path` reaches,
-    // each step reading the next interface's vtable from the slot after the current's methods
+    // Upcasts `object` along `path`, reading each next vtable from the slot past its methods
     [[nodiscard]] auto upcast_dyn(const operand&         object,
                                   gsl::span<const usize> path,
                                   const source&          src) -> result<operand>;
-    // The `dyn` reference or pointer of `iface` that a `dyn` of `from` like `object_type` upcasts
-    // to
+    // The `dyn` ref or ptr of `iface` that a `dyn` of `from` like `object_type` upcasts to
     [[nodiscard]] auto
     super_dyn_type(sema::type& object_type, sema::type& from, sema::type& iface, const source& src)
         -> result<gsl::not_null<sema::type*>>;
@@ -587,8 +585,7 @@ class analyzer {
     [[nodiscard]] auto dyn_interface(sema::type& t) -> stdx::option<sema::type&>;
     // Whether `owner` has `name` itself or from an impl the type alone picks
     [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
-    // `object.name(args)`, the field call `inst`, through the impl whose interface its expected
-    // result type `wanted` fixes
+    // The field call `inst` through the impl whose interface its expected type `wanted` fixes
     [[nodiscard]] auto call_by_result(inst_id inst, sema::type& wanted, const source& src)
         -> result<operand>;
     // The `name` member of `owner`'s impl of `iface`
