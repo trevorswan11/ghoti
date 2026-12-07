@@ -567,6 +567,12 @@ class analyzer {
                                               gsl::span<const ref> args,
                                               gsl::span<const u32> pack_mask,
                                               const source&        src) -> result<operand>;
+    // Whether `owner` has `name` itself or from an impl the type alone picks
+    [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
+    // `object.name(args)`, the field call `inst`, through the impl whose interface its expected
+    // result type `wanted` fixes
+    [[nodiscard]] auto call_by_result(inst_id inst, sema::type& wanted, const source& src)
+        -> result<operand>;
     // The `name` member of `owner`'s impl of `iface`
     [[nodiscard]] auto interface_member_of(sema::type&      owner,
                                            sema::type&      iface,

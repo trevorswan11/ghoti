@@ -134,6 +134,34 @@ TEST_CASE("A blanket impl targets one `type` parameter and implements an interfa
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("An impl's parameters may come from the interface it implements") {
+    constexpr std::string_view conversions{R"(
+        const From = fn(comptime T: type): type {
+            return interface { pub const from = fn(v: T): @This(); };
+        };
+        const Into = fn(comptime U: type): type {
+            return interface { pub const into = fn(self): U; };
+        };
+        impl(T: type, U: type) Into(U) for T where U: From(T) {
+            pub const into = fn(self): U { return U.from(self); };
+        }
+        impl From(u8) for u32 { pub const from = fn(v: u8): u32 { return @as(u32, v) * 2; }; }
+        impl From(u8) for u64 { pub const from = fn(v: u8): u64 { return @as(u64, v) * 3; }; }
+    )"};
+    CHECK(helpers::compile_and_run(std::string{conversions} + R"(
+        comptime {
+            if (!@implements(u8, Into(u32))) @compileError("missing Into u32");
+            if (@implements(u8, Into(u16))) @compileError("Into u16 without a From");
+        }
+        const widen = fn(comptime U: type, x: u8): U where u8: Into(U) { return Into(U).into(x); };
+        const twice = fn(x: u8): u32 { return x.into(); };
+        pub const main = fn(): i32 {
+            let x: u8 = 5;
+            let a: u32 = x.into();
+            let b: u64 = Into(u64).into(x);
+            return @intCast(i32, a + @as(u32, @intCast(b)) + widen(u32, 1) + twice(1));
+        };
+    )") == 10 + 15 + 2 + 2);
     // A bare call needs a result type, and one no impl returns is reported
     CHECK(helpers::raised(std::string{conversions} + R"(
         pub const main = fn(): i32 { let x: u8 = 5; let c = x.into(); _ = c; return 0; };

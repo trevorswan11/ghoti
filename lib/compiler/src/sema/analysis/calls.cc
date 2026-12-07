@@ -345,7 +345,31 @@ auto analyzer::field_call_unmodified(inst_id              inst,
             return call_through_field(object_ref, name, args, src);
         }
 
-        return call_method(*owner, object_ref, name, args, pack_mask, src);
+        // A method only an impl the interface fixes gives waits for the type it must return
+        if (!TRY(has_direct_member(*owner, name)) &&
+            TRY(comp_.has_interface_bound_method(*owner, name))) {
+            return implicit_call{inst};
+        }
+
+        // In an interface's own methods, as its defaults and their wrappers, `self.f()` is the
+        // interface's `f` unless the type declares one itself
+        stdx::option<sema::type&> through;
+        if (impl_ && impl_->interface && impl_->target.get() == &*owner) {
+            const auto iface{comp_.nominal_of(*impl_->interface)};
+            const auto own{comp_.nominal_of(*owner)};
+            const auto ns{own ? own->owner->uir->namespace_of(own->inst)
+                              : stdx::option<const namespace_info&>{}};
+            const bool declared{ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
+                                    return own->owner->uir->string(
+                                               own->owner->uir->decl_at(d).name) == name;
+                                })};
+            if (iface && !declared &&
+                std::ranges::contains(
+                    comp_.interface_methods(*iface), name, &interface_method::name)) {
+                through.emplace(*impl_->interface);
+            }
+        }
+        return call_method(*owner, object_ref, name, args, pack_mask, src, through);
     }
 
     // A type's own function is called like any other, packs spread into its arguments

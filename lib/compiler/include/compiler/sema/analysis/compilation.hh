@@ -317,6 +317,14 @@ class compilation {
     [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
         return specific_over_.contains({&more, &less});
     }
+    // Whether an impl the interface fixes, as `Into(U)`, declares `name` for `owner`
+    [[nodiscard]] auto has_interface_bound_method(sema::type& owner, std::string_view name)
+        -> result<bool>;
+    // The impls giving `owner` a method `name` that returns `wanted`, each with its one open
+    // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
+    [[nodiscard]] auto
+    impls_by_result(sema::type& owner, std::string_view name, sema::type& wanted, const source& use)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // The impl of `required` that a derive of `entry`'s interface brings along
     [[nodiscard]] auto derived_requirement(const impl_entry& entry, sema::type& required)
         -> const impl_entry&;

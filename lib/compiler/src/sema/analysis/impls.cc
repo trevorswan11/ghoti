@@ -993,6 +993,34 @@ auto compilation::check_impl_coherence() -> void {
     }
 }
 
+auto compilation::has_interface_bound_method(sema::type& owner, std::string_view name)
+    -> result<bool> {
+    DISCARD(TRY(impls_of(owner)));
+    for (const auto entry : impls_) {
+        if (!interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
+        const auto& m{*entry->owner->uir};
+        const auto  ns{m.namespace_of(entry->inst)};
+        if (ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
+                return m.string(m.decl_at(d).name) == name;
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+auto compilation::impls_by_result(sema::type&      owner,
+                                  std::string_view name,
+                                  sema::type&      wanted,
+                                  const source&    use)
+    -> result<std::vector<gsl::not_null<impl_instance*>>> {
+    DISCARD(TRY(impls_of(owner)));
+    std::vector<gsl::not_null<impl_instance*>> found;
+    for (const auto entry : impls_) {
+        if (!interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
+        const auto& m{*entry->owner->uir};
+        const auto  shape{shape_of(m, entry->inst)};
+
         // Exactly one parameter must be open, a `type` the result can stand for
         std::vector<stdx::option<ip::index>> partial;
         DISCARD(TRY(impl_params_for(*entry, owner, stdx::none, &partial)));

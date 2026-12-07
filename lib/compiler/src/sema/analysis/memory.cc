@@ -935,6 +935,17 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
                             "'rest...', or an `unroll for` iterable");
     }
 
+    // A method its result type picks has nothing to pick it with in an untyped binding
+    if (const auto call{init.as_opt<implicit_call>()};
+        call && !type_ref && mod().tag_of(call->inst) == tag::field_call) {
+        return comp_.report(u_,
+                            src_of(call->inst),
+                            sema::error::TYPE_MISMATCH,
+                            "This method comes from an impl its result type picks, so the "
+                            "binding needs a type, as in `let y: T = x.f();`, or name the "
+                            "interface, as in `I(T).f(x)`");
+    }
+
     // A runtime choice between untyped integers is stored in their default type
     if (const auto m{init.as_opt<merge_ref>()}; m && !type_ref && !is_comptime()) {
         auto& stored_as{comp_.ctx().default_concrete(builtin(sema::type_kind::COMPTIME_INT))};
