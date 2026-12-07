@@ -91,7 +91,7 @@ impl Greeter for Dog {}` }
 				<li>Binds each associated type with <code>const Name = ...</code> and overrides associated const defaults with <code>const N = ...</code></li>
 				<li>Supplies every required method; omitting a defaulted method inherits the interface's body</li>
 				<li>A function <code>T</code> declares in its own body meets the method of its name, so the impl can leave it out: <code>{ "impl I for T {}" }</code> is enough when <code>T</code>'s body already has every method. Its signature is checked like an impl method's, and it takes the place of the interface's default too, so a bound or <code>dyn</code> call reaches the same function a direct call does. Writing the method in both places is a <code>DUPLICATE_MEMBER</code></li>
-				<li>Inside the block <code>self</code> has type <code>T</code>; bare sibling names resolve against <code>T</code>, the interface's associated items, and the other methods in the block</li>
+				<li>Inside the block <code>self</code> has type <code>T</code>. A bare name resolves to the other members of the block, then the interface's associated items, then a member <code>T</code> declares in its own body, so a method calls <code>T</code>'s <code>helper(x)</code> or names its <code>Item</code> type without <code>{ "@This()." }</code>. A member without <code>pub</code> is still only reached from the module declaring <code>T</code></li>
 				<li>After the impl, both <code>t.method(x)</code> and <code>T.method(&amp;t, x)</code> resolve</li>
 				<li>A trait impl satisfies a contract and nothing more: a <code>const</code> whose name is not an associated item of <code>I</code> is rejected. A static <code>let mut</code> is the one exception (it lowers to an <code>(I, T)</code>-keyed global)</li>
 			</ul>
@@ -100,6 +100,7 @@ impl Greeter for Dog {}` }
 			<strong>Inherent impl</strong>: <code>impl T { "{ ... }" }</code>
 			<ul>
 				<li>No interface: attaches free-standing methods, statics, and aliases to a type declared elsewhere</li>
+				<li>Its methods read <code>T</code>'s own members by bare name too, as a trait impl's do</li>
 				<li>Legal only when <code>T</code> is locally anchored (canonically declared in this module, or a local alias / instantiation with at least one local type argument)</li>
 				<li>Multiple inherent <code>impl T</code> blocks coexist as long as no two declare the same member name and none collides with a name in <code>T</code>'s original body</li>
 			</ul>

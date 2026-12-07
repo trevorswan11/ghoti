@@ -716,6 +716,20 @@ auto compilation::variant_name(ip::index value) -> stdx::option<std::string_view
     return names[static_cast<usize>(at - n->enum_values.begin())];
 }
 
+auto analyzer::impl_target_member(impl_instance& applied, std::string_view name, const source& src)
+    -> result<stdx::option<operand>> {
+    auto&      target{*applied.target};
+    const auto n{comp_.nominal_of(target)};
+    const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
+    if (!ns) { return stdx::option<operand>{}; }
+    const auto& m{*n->owner->uir};
+    if (std::ranges::none_of(
+            ns->decls, [&](decl_id decl) { return m.string(m.decl_at(decl).name) == name; })) {
+        return stdx::option<operand>{};
+    }
+    return stdx::option<operand>{TRY(member_of(target, name, src))};
+}
+
 auto analyzer::member_of(sema::type& owner, std::string_view name, const source& src)
     -> result<operand> {
     if (owner.get_kind() == sema::type_kind::ENUM) {

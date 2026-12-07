@@ -535,12 +535,16 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
 
     case tag::implicit_access:    return enum_literal{inst};
     case tag::undeclared:         {
-        // In an impl's method, a name it doesn't declare may be its interface's associated item
+        // In an impl's method, a name it doesn't declare may be its interface's associated item,
+        // or a member its target declares in its own body
         const auto name{mod().string(mod().data_of(inst).str)};
-        if (fn_ && fn_->impl) {
-            if (const auto item{TRY(comp_.default_associated(*fn_->impl, name, src_of(inst)))}) {
+        // A signature is read before its function's instance exists, so the impl is the analyzer's
+        const auto impl{fn_ && fn_->impl ? fn_->impl : impl_};
+        if (impl) {
+            if (const auto item{TRY(comp_.default_associated(*impl, name, src_of(inst)))}) {
                 return *item;
             }
+            if (const auto own{TRY(impl_target_member(*impl, name, src_of(inst)))}) { return *own; }
         }
         return comp_.report(u_,
                             src_of(inst),

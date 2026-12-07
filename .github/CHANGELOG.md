@@ -1256,6 +1256,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It's checked against the requirement like an impl method, and takes the place of the interface's default, so direct, bound and `dyn` calls all reach the same function
     - It also works for a type constructor's body under a parameterized impl
     - Writing the method both in the body and in a trait impl is a `DUPLICATE_MEMBER`: the impl's copy was only reachable through `dyn`
+- An impl's methods, inherent or trait, plain or parameterized, read the members their target declares in its own body by bare name, as `helper(x)` or a parameter typed `Item`, instead of through `@This()` or the type's name (#882)
+    - The impl's own members and the interface's associated items come first, and a member without `pub` is still only reached from the module declaring the type
 - An interface can require others, as `const Greeter = interface : Named + Debug { ... };`, so implementing it means implementing those too (#770)
     - An impl of `Greeter` without one of `Named` is `MISSING_REQUIRED_IMPL`, with a note at the requirement
     - A requirement the language meets for its own types needs no impl, so `impl Hashable for u32` works where `Hashable` requires `std.cmp.Equatable` (#860)

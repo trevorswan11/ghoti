@@ -716,6 +716,10 @@ class analyzer {
     // `T.name`: an enum variant, or a member declaration
     [[nodiscard]] auto member_of(sema::type& owner, std::string_view name, const source& src)
         -> result<operand>;
+    // A member the impl's target declares in its own body, which the impl's methods read bare
+    [[nodiscard]] auto impl_target_member(impl_instance&   applied,
+                                          std::string_view name,
+                                          const source&    src) -> result<stdx::option<operand>>;
 
     // Field and element access (access.cc)
     [[nodiscard]] auto analyze_field_val(inst_id inst) -> result<operand>;

@@ -226,6 +226,53 @@ TEST_CASE("a type constructor's body function meets a parameterized impl's requi
     )") == 42);
 }
 
+TEST_CASE("an impl's methods read the target's own members by bare name") {
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface { pub const f = fn(&self): i32; };
+        const S = struct {
+            x: i32,
+            const Num = i32;
+            const base: i32 = 2;
+            const twice = fn(v: i32): i32 { return v * 2; };
+            const get = fn(&self): i32 { return self.x; };
+        };
+        impl I for S { pub const f = fn(&self): i32 { return twice(self.get()) + base; }; }
+        impl S {
+            pub const conv = fn(&self, n: Num): Num { return n + self.x; };
+            pub const later = fn(&self): i32 {
+                const add = fn(v: i32): i32 { return twice(v); };
+                return add(self.x);
+            };
+        }
+        pub const main = fn(): i32 {
+            const s = S{ .x = 5 };
+            // 12 + 6 + 10
+            return s.f() + s.conv(1) + s.later() + 14;
+        };
+    )") == 42);
+}
+
+TEST_CASE("a parameterized impl's methods read the ctor body's members by bare name") {
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface { pub const f = fn(&self): i32; };
+        const Box = fn(comptime T: type): type {
+            return struct {
+                v: T,
+                const twice = fn(n: T): T { return n * 2; };
+            };
+        };
+        impl(T: type) I for Box(T) {
+            pub const f = fn(&self): i32 { return @intCast(i32, twice(self.v)); };
+        }
+        impl(T: type) Box(T) { pub const g = fn(&self): T { return twice(self.v); }; }
+        pub const main = fn(): i32 {
+            const a: Box(i32) = .{ .v = 10 };
+            const b: Box(u8) = .{ .v = 1 };
+            return a.f() + @intCast(i32, b.g()) + 20;
+        };
+    )") == 42);
+}
+
 TEST_CASE("a parameterized trait impl over a local ctor dispatches statically") {
     CHECK(helpers::compile_and_run(R"(
         const Show = interface { pub const show = fn(&self): i32; };

@@ -582,11 +582,9 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         const auto target{type_body(impl.target_type)};
         const auto where{where_bodies(impl.where_clause)};
 
-        // A name the impl doesn't declare may be one of its interface's associated items
-        if (impl.interface_type) { ++interface_impl_depth_; }
-        const auto leave{gsl::finally([&] {
-            if (impl.interface_type) { --interface_impl_depth_; }
-        })};
+        // A name the impl doesn't declare may be its target's member or its interface's item
+        ++impl_depth_;
+        const auto leave{gsl::finally([&] { --impl_depth_; })};
         const auto decls{namespace_members(inst, impl.members)};
 
         auto record{writer()};
