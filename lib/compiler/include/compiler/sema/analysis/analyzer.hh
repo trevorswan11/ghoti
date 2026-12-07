@@ -1552,8 +1552,7 @@ class analyzer {
     // The pattern `g(args...)` spells when `g` makes a type and an argument holds `auto`
     [[nodiscard]] auto ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
         -> result<stdx::option<sema::type&>>;
-    // The type a binding written as `Ctor(auto)` holds: its value's instance, or the one an untyped
-    // literal settles on. Any other declared type is itself
+    // The type a binding written as `Ctor(auto)` holds. Any other declared type is itself
     [[nodiscard]] auto bound_type(sema::type& declared, const operand& value, const source& src)
         -> result<gsl::not_null<sema::type*>>;
     // The instance an untyped literal given to `pattern` takes, such as `.empty`
