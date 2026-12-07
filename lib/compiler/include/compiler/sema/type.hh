@@ -199,6 +199,10 @@ using type_span = gsl::span<gsl::not_null<type*>>;
 // Declared names of user struct/enum/union types, which a type's `mut` and `volatile` copies share
 class type_name_map {
   public:
+    type_name_map() noexcept = default;
+    // Names `parent` holds are found through it, and it must outlive this map
+    explicit type_name_map(const type_name_map& parent) noexcept : parent_{parent} {}
+
     auto               insert_or_assign(const type& t, std::string_view name) -> void;
     [[nodiscard]] auto find(const type& t) const -> stdx::option<std::string_view>;
 
@@ -223,6 +227,7 @@ class type_name_map {
     ankerl::unordered_dense::map<identity, std::string_view, identity_hash> by_identity_;
     // A named type with no identity, keyed by itself
     ankerl::unordered_dense::map<gsl::not_null<const type*>, std::string_view> by_type_;
+    stdx::option<const type_name_map&>                                         parent_;
 };
 
 // What an `impl I` / `impl Fn(...)` parameter's argument must satisfy
@@ -691,8 +696,13 @@ class type {
     [[nodiscard]] auto to_string(stdx::option<const type_name_map&> names = stdx::none) const
         -> std::string;
 
+    // Set once its intern pool froze, after which nothing about the type may change. Layers over
+    // the pool and other threads read it as it is
+    [[nodiscard]] auto is_sealed() const noexcept -> bool { return sealed_; }
+
     // Intended for use on pass 1 only
     constexpr auto set_symbol_table_idx(usize idx) noexcept -> void {
+        ASSERT(!sealed_ || symbol_table_idx_ == stdx::opt_size{idx}, SEALED);
         symbol_table_idx_.emplace(idx);
     }
 
@@ -705,6 +715,7 @@ class type {
 
     // None for a type that is not a constructor instance (or is the ctor's own template)
     constexpr auto set_instance_id(stdx::option<instance_id> id) noexcept -> void {
+        ASSERT(!sealed_ || instance_id_ == id, SEALED);
         instance_id_ = id;
     }
     [[nodiscard]] auto get_instance_id() const noexcept -> stdx::option<instance_id> {
@@ -712,8 +723,14 @@ class type {
     }
 
     // A generic function's own type also types it as a value: whatever it captured, or nothing
-    constexpr auto     mark_generic_value() noexcept -> void { generic_value_ = true; }
-    constexpr auto     set_generic_env(type& env) noexcept -> void { generic_env_ = env; }
+    constexpr auto mark_generic_value() noexcept -> void {
+        ASSERT(!sealed_ || generic_value_, SEALED);
+        generic_value_ = true;
+    }
+    constexpr auto set_generic_env(type& env) noexcept -> void {
+        ASSERT(!sealed_ || generic_env_.get() == &env, SEALED);
+        generic_env_ = env;
+    }
     [[nodiscard]] auto is_generic_value() const noexcept -> bool { return generic_value_; }
     [[nodiscard]] auto get_generic_env() const noexcept -> stdx::option<const type&> {
         return generic_env_;
@@ -721,8 +738,8 @@ class type {
 
     // A modifier twin (`const`/`volatile`) denotes the same nominal type as `src`
     constexpr auto copy_identity_from(const type& src) noexcept -> void {
-        if (src.symbol_table_idx_) { symbol_table_idx_.emplace(*src.symbol_table_idx_); }
-        if (src.instance_id_) { instance_id_ = src.instance_id_; }
+        if (src.symbol_table_idx_) { set_symbol_table_idx(*src.symbol_table_idx_); }
+        if (src.instance_id_) { set_instance_id(src.instance_id_); }
     }
 
     [[nodiscard]] auto is_resolved() const noexcept -> bool {
@@ -730,6 +747,7 @@ class type {
     }
 
     template <typename Resolvee, typename... Args> auto resolve(Args&&... args) noexcept -> void {
+        ASSERT(!sealed_, SEALED);
         data_.emplace<Resolvee>(std::forward<Args>(args)...);
     }
 
@@ -773,6 +791,10 @@ class type {
     explicit type(types::key_t key) noexcept : key_{key} {}
 
   private:
+    static constexpr std::string_view SEALED{
+        "A type of a frozen intern pool was written, which a layer over the pool must never do"};
+
+  private:
     types::key_t              key_;
     ip::index                 ip_index_{};
     stdx::opt_size            symbol_table_idx_;
@@ -780,6 +802,7 @@ class type {
     data_t                    data_;
     stdx::option<type&>       generic_env_;
     bool                      generic_value_{false};
+    bool                      sealed_{false};
 
     // Initialization is restricted to the pool's arena exclusively
     friend ghoti::arena;
@@ -856,6 +879,9 @@ declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const 
 class type_pool {
   public:
     explicit type_pool(ghoti::arena& arena);
+    // A layer over `parent`, whose intern pool must be frozen and outlive it. A type the parent
+    // holds is found there, at the same address, and anything new is allocated in `arena`
+    type_pool(ghoti::arena& arena, const type_pool& parent);
     ~type_pool();
 
     MAKE_MOVE_CONSTRUCTABLE_ONLY(type_pool)

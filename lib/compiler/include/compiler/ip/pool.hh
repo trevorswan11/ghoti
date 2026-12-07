@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -121,17 +123,33 @@ struct value {
 
 // One per compilation: every type and every interned value, each named by its `index`.
 // A type's own index is also its value as a `type`
+//
+// A pool may be a layer over a frozen `parent`. It then finds what the parent holds instead of
+// creating it again, and numbers its own entries after the parent's, so a type's address and an
+// index mean the same in the parent and in every layer over it
 class pool {
   public:
     explicit pool(ghoti::arena& arena) noexcept : arena_{arena} {}
+    // `parent` must be frozen and outlive the layer
+    pool(ghoti::arena& arena, const pool& parent) noexcept;
     ~pool() = default;
     MAKE_MOVE_CONSTRUCTABLE_ONLY(pool)
 
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return arena_; }
-    [[nodiscard]] auto size() const noexcept -> usize { return entries_.size(); }
+    // Every entry an `index` can name here, the parent's included
+    [[nodiscard]] auto size() const noexcept -> usize { return base_size_ + entries_.size(); }
+    // How many entries are a parent's, which this pool numbers its own after
+    [[nodiscard]] auto base_size() const noexcept -> usize { return base_size_; }
+    [[nodiscard]] auto is_frozen() const noexcept -> bool { return frozen_; }
+
+    // Ends every change to the pool, so layers and other threads may read it. Its types are
+    // sealed, and one never resolved is forgotten, which leaves a layer to create its own
+    auto freeze() -> void;
 
     // The type `key` names, created unresolved the first time it is asked for
     [[nodiscard]] auto type_for(const sema::types::key_t& key) -> gsl::not_null<sema::type*>;
+    // The type `key` names if this pool or a parent has created it
+    [[nodiscard]] auto find_type(const sema::types::key_t& key) const -> stdx::option<sema::type&>;
     [[nodiscard]] auto type_at(index i) const noexcept -> sema::type&;
     [[nodiscard]] auto is_type(index i) const noexcept -> bool;
 
@@ -152,11 +170,22 @@ class pool {
 
   private:
     [[nodiscard]] auto next_index() const noexcept -> index {
-        return index{static_cast<u32>(entries_.size())};
+        return index{static_cast<u32>(size())};
     }
+    // The entry `i` names, which is this pool's own
+    [[nodiscard]] auto own(index i) const noexcept -> const entry& {
+        return entries_[std::to_underlying(i) - base_size_];
+    }
+    [[nodiscard]] auto in_parent(index i) const noexcept -> bool {
+        return std::to_underlying(i) < base_size_;
+    }
+    [[nodiscard]] auto find_value(std::string_view key) const -> stdx::option<index>;
 
   private:
-    ghoti::arena&      arena_;
+    ghoti::arena&             arena_;
+    stdx::option<const pool&> parent_;
+    usize                     base_size_{0};
+    bool                      frozen_{false};
     std::vector<entry> entries_;
     std::vector<value> values_;
     type_key_map_t     type_keys_;

@@ -98,7 +98,18 @@ struct context {
         : modules{modules}, arena{modules.arena()}, pool{arena}, diags{in_terminal},
           error_stream{error_stream}, target_opts{std::move(target_opts)},
           user_type_names{*arena.make<type_name_map>()} {}
+    // A layer over `parent`, which must be frozen (`freeze`) and outlive it. The layer finds the
+    // parent's types and interned values instead of creating them, takes its build settings, and
+    // continues its numbering, so what the parent declared means the same here. Warnings already
+    // reported and embedded files read start empty
+    context(mod::module_manager& modules,
+            std::ostream&        error_stream,
+            stdx::option<bool>   in_terminal,
+            const context&       parent) noexcept;
     ~context() = default;
+
+    // Ends every change to the pool, so layers and other threads may read this context
+    auto freeze() -> void;
 
     context(const context&)                          = delete;
     auto operator=(const context& other) -> context& = delete;

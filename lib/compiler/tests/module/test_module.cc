@@ -151,4 +151,48 @@ TEST_CASE("Without an error limit every error prints") {
     CHECK_FALSE(os.view().contains("not shown"));
 }
 
+TEST_CASE("A layered manager finds its parent's modules and loads only what the parent lacks") {
+#if GHOTI_WINDOWS
+    const std::filesystem::path root{"C:/fake"};
+#else
+    const std::filesystem::path root{"/fake"};
+#endif
+    mod::memory_loader loader;
+    loader.add(root / "lib" / "lib.gh", "pub const x = 1;");
+    loader.add(root / "shared.gh", "pub const y = 2;");
+    loader.add(root / "app.gh", "pub const z = 3;");
+
+    mod::module_manager base{loader};
+    REQUIRE(base.add_library_module("lib", root / "lib" / "lib.gh"));
+    const auto  lib{UNWRAP(base.try_get_library_module("lib"))};
+    const auto  shared{UNWRAP(base.try_get_file_module(root / "shared.gh"))};
+    const auto& builtin{base.get_or_create_builtin_module("pub const b = 0;")};
+
+    mod::module_manager layer{loader, base};
+    // By name, by path and through an importer's directory, the parent's module is the one found
+    CHECK(UNWRAP(layer.try_get_library_module("lib")).get() == lib.get());
+    CHECK(UNWRAP(layer.find_loaded_library_module("lib")).path == lib->path);
+    CHECK(UNWRAP(layer.try_get_file_module("shared.gh", root)).get() == shared.get());
+    CHECK(&UNWRAP(layer.find_file_module(root / "shared.gh")) == shared.get());
+    CHECK(&UNWRAP(std::as_const(layer).find_loaded(root / "shared.gh")) == shared.get());
+    CHECK(layer.has_builtin_module());
+    CHECK(&layer.builtin_module() == &builtin);
+    CHECK(&layer.get_or_create_builtin_module("pub const other = 1;") == &builtin);
+    CHECK(layer.begin() == layer.end());
+    CHECK_FALSE(layer.owns(*shared));
+    CHECK(base.owns(*shared));
+    CHECK(base.owns(builtin));
+
+    // Registering the parent's library again is fine, and at another path it is a duplicate
+    CHECK(layer.add_library_module("lib", root / "lib" / "lib.gh"));
+    CHECK(UNWRAP_ERR(layer.add_library_module("lib", root / "app.gh")).get_error() ==
+          mod::error::MODULE_ALREADY_EXISTS);
+
+    // A file the parent never loaded is the layer's own, and the parent doesn't learn of it
+    const auto app{UNWRAP(layer.try_get_file_module(root / "app.gh"))};
+    CHECK(layer.owns(*app));
+    CHECK_FALSE(base.find_file_module(root / "app.gh"));
+    CHECK(std::distance(layer.begin(), layer.end()) == 1);
+}
+
 } // namespace ghoti::tests

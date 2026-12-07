@@ -589,9 +589,10 @@ auto type_name_map::insert_or_assign(const type& t, std::string_view name) -> vo
 auto type_name_map::find(const type& t) const -> stdx::option<std::string_view> {
     if (const auto id{identity_of(t)}) {
         if (const auto it{by_identity_.find(*id)}; it != by_identity_.end()) { return it->second; }
-        return stdx::none;
+    } else if (const auto it{by_type_.find(&t)}; it != by_type_.end()) {
+        return it->second;
     }
-    if (const auto it{by_type_.find(&t)}; it != by_type_.end()) { return it->second; }
+    if (parent_) { return parent_->find(t); }
     return stdx::none;
 }
 
@@ -707,6 +708,9 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
 
 type_pool::type_pool(ghoti::arena& arena)
     : arena_{arena}, intern_{stdx::make_box<ip::pool>(arena)} {}
+
+type_pool::type_pool(ghoti::arena& arena, const type_pool& parent)
+    : arena_{arena}, intern_{stdx::make_box<ip::pool>(arena, parent.intern())} {}
 
 type_pool::~type_pool() = default;
 

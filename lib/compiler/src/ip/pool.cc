@@ -112,10 +112,40 @@ class key_writer {
 
 } // namespace
 
-auto pool::type_for(const sema::types::key_t& key) -> gsl::not_null<sema::type*> {
-    if (const auto it{type_keys_.find(key)}; it != type_keys_.end()) {
-        return &type_at(it->second);
+pool::pool(ghoti::arena& arena, const pool& parent) noexcept
+    : arena_{arena}, parent_{parent}, base_size_{parent.size()} {
+    ASSERT(parent.is_frozen(), "A pool is layered only over a frozen one");
+}
+
+auto pool::freeze() -> void {
+    if (frozen_) { return; }
+    frozen_ = true;
+    for (const auto& e : entries_) {
+        if (!e.type_entry) { continue; }
+        auto& type{*e.type_entry};
+        if (type.is_resolved()) {
+            type.sealed_ = true;
+        } else {
+            type_keys_.erase(type.get_key());
+        }
     }
+}
+
+auto pool::find_type(const sema::types::key_t& key) const -> stdx::option<sema::type&> {
+    if (const auto it{type_keys_.find(key)}; it != type_keys_.end()) { return type_at(it->second); }
+    if (parent_) { return parent_->find_type(key); }
+    return stdx::none;
+}
+
+auto pool::find_value(std::string_view key) const -> stdx::option<index> {
+    if (const auto it{value_keys_.find(key)}; it != value_keys_.end()) { return it->second; }
+    if (parent_) { return parent_->find_value(key); }
+    return stdx::none;
+}
+
+auto pool::type_for(const sema::types::key_t& key) -> gsl::not_null<sema::type*> {
+    if (const auto found{find_type(key)}) { return found.get(); }
+    ASSERT(!frozen_, "A frozen intern pool creates no type");
     const gsl::not_null<sema::type*> created{arena_.make<sema::type>(key).get()};
     const auto                       at{next_index()};
     created->ip_index_ = at;
@@ -125,18 +155,21 @@ auto pool::type_for(const sema::types::key_t& key) -> gsl::not_null<sema::type*>
 }
 
 auto pool::type_at(index i) const noexcept -> sema::type& {
-    const auto& e{entries_[std::to_underlying(i)]};
+    if (in_parent(i)) { return parent_->type_at(i); }
+    const auto& e{own(i)};
     ASSERT(e.type_entry, "The intern pool entry is a value, not a type");
     return *e.type_entry;
 }
 
 auto pool::is_type(index i) const noexcept -> bool {
-    return entries_[std::to_underlying(i)].type_entry.has_value();
+    if (in_parent(i)) { return parent_->is_type(i); }
+    return own(i).type_entry.has_value();
 }
 
 auto pool::intern(value_data data, stdx::option<sema::type&> type) -> index {
     auto key{key_writer{data, type}.take()};
-    if (const auto it{value_keys_.find(key)}; it != value_keys_.end()) { return it->second; }
+    if (const auto found{find_value(key)}) { return *found; }
+    ASSERT(!frozen_, "A frozen intern pool interns no value");
 
     const auto at{next_index()};
     entries_.emplace_back(stdx::none, static_cast<u32>(values_.size()));
@@ -146,7 +179,8 @@ auto pool::intern(value_data data, stdx::option<sema::type&> type) -> index {
 }
 
 auto pool::value_at(index i) const noexcept -> const value& {
-    const auto& e{entries_[std::to_underlying(i)]};
+    if (in_parent(i)) { return parent_->value_at(i); }
+    const auto& e{own(i)};
     ASSERT(!e.type_entry, "The intern pool entry is a type, not a value");
     return values_[e.value_slot];
 }

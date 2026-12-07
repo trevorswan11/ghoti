@@ -1176,6 +1176,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The language server analyzes every file of the workspace in one pass per edit instead of one pass per file that nothing else imports, so the whole of this repository is ready 1.6 s after an edit instead of 2.8 s, with a sixth less memory (#827)
     - Each file is still a program of its own: two files exporting the same symbol, or giving a type a method of the same name through their own interfaces, don't meet unless a file imports both
     - `zig build bench-lsp` measures an edit until the whole workspace is analyzed, and the server's peak memory
+- The compiler's type pool, analysis context and module manager can each be a layer over a frozen parent, finding the parent's types, interned values and modules instead of creating them again, and a frozen pool's types abort a debug build when written; nothing uses a layer yet, and this is the groundwork for the language server keeping its analysis of std between edits (#827)
 - Fixed: a method of a struct declared inside a function or `test` was reported as defining a symbol twice when a module-level struct had a method of the same name
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 

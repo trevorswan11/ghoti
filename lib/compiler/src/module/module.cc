@@ -151,50 +151,73 @@ auto module_manager::try_get_file_module(const std::filesystem::path& path,
 auto module_manager::try_get_library_module(std::string_view name)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     PROFILE_FUNCTION();
-    auto it{module_lut_.find(name)};
+    auto registered{library_path(name)};
 
     // `core` ships with the compiler, so every program can import it unregistered
-    if (it == module_lut_.end() && name == "core") {
+    if (!registered && name == "core") {
         if (const auto core{find_core()}) {
             TRY(add_library_module(name, *core));
-            it = module_lut_.find(name);
+            registered = library_path(name);
         }
     }
-    if (it == module_lut_.end()) {
+    if (!registered) {
         return make_mod_err(fmt::format("Unknown module '{}'", name), error::MODULE_DOES_NOT_EXIST);
     }
-    return try_get(it->second);
+    return try_get(*registered);
+}
+
+auto module_manager::library_path(std::string_view name) const
+    -> stdx::option<const std::filesystem::path&> {
+    if (const auto it{module_lut_.find(name)}; it != module_lut_.end()) { return it->second; }
+    if (parent_) { return parent_->library_path(name); }
+    return stdx::none;
+}
+
+auto module_manager::held(const std::filesystem::path& path,
+                          const std::filesystem::path& normalized) -> stdx::option<module_t&> {
+    const auto loaded{modules_.find(normalized)};
+    if (loaded != modules_.end()) { return *loaded->second; }
+
+    // `builtin` and the start module are kept apart, but their errors still need an owner
+    for (auto* special : {&builtin_module_, &start_module_}) {
+        if (*special && ((*special)->path == path || (*special)->path == normalized)) {
+            return **special;
+        }
+    }
+    if (parent_) { return parent_->held(path, normalized); }
+    return stdx::none;
+}
+
+auto module_manager::owns(const module_t& mod) const noexcept -> bool {
+    for (const auto* special : {&builtin_module_, &start_module_}) {
+        if (*special && special->get() == &mod) { return true; }
+    }
+    const auto loaded{modules_.find(mod.path)};
+    return loaded != modules_.end() && loaded->second.get() == &mod;
 }
 
 auto module_manager::find_file_module(const std::filesystem::path& path)
     -> stdx::option<module_t&> {
     const auto normalized{loader_.normalize(path)};
     if (!normalized) { return stdx::none; }
-    const auto loaded{modules_.find(*normalized)};
-    if (loaded != modules_.end()) { return *loaded->second; }
+    return held(path, *normalized);
+}
 
-    // `builtin` and the start module are kept apart, but their errors still need an owner
-    for (auto* special : {&builtin_module_, &start_module_}) {
-        if (*special && ((*special)->path == path || (*special)->path == *normalized)) {
-            return **special;
-        }
+auto module_manager::find_loaded_library_module(std::string_view name) -> stdx::option<module_t&> {
+    const auto path{library_path(name)};
+    if (!path) { return stdx::none; }
+    for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
+        const auto loaded{layer->modules_.find(*path)};
+        if (loaded != layer->modules_.end()) { return *loaded->second; }
     }
     return stdx::none;
 }
 
-auto module_manager::find_loaded_library_module(std::string_view name) -> stdx::option<module_t&> {
-    const auto path{module_lut_.find(name)};
-    if (path == module_lut_.end()) { return stdx::none; }
-    const auto loaded{modules_.find(path->second)};
-    if (loaded == modules_.end()) { return stdx::none; }
-    return *loaded->second;
-}
-
 auto module_manager::find_loaded_library_module(std::string_view name) const
     -> stdx::option<const module_t&> {
-    const auto path{module_lut_.find(name)};
-    if (path == module_lut_.end()) { return stdx::none; }
-    return find_loaded(path->second);
+    const auto path{library_path(name)};
+    if (!path) { return stdx::none; }
+    return find_loaded(*path);
 }
 
 auto module_manager::add_library_module(std::string_view name, const std::filesystem::path& path)
@@ -203,13 +226,13 @@ auto module_manager::add_library_module(std::string_view name, const std::filesy
     const auto normalized{loader_.normalize(path)};
     if (!normalized) { return make_mod_err(normalized.error()); }
 
-    if (auto it{module_lut_.find(name)}; it != module_lut_.end()) {
-        if (it->second == normalized) { return {}; }
+    if (const auto registered{library_path(name)}) {
+        if (*registered == *normalized) { return {}; }
         return make_mod_err(fmt::format("Attempt to add duplicate module '{}' from path '{}' "
                                         "which already exists at path '{}'",
                                         name,
                                         path.string(),
-                                        it->second.string()),
+                                        registered->string()),
                             error::MODULE_ALREADY_EXISTS);
     }
 
@@ -224,6 +247,7 @@ auto module_manager::find_loaded(const std::filesystem::path& path) const
     for (const auto* special : {&builtin_module_, &start_module_}) {
         if (*special && (*special)->path == path) { return **special; }
     }
+    if (parent_) { return std::as_const(*parent_).find_loaded(path); }
     return stdx::none;
 }
 
@@ -303,6 +327,10 @@ auto module_manager::try_get(const std::filesystem::path& path)
     // Prevent re-parsing by checking the map, safe as pointers are stable
     PROFILE_FUNCTION();
     if (auto it{modules_.find(path)}; it != modules_.end()) { return it->second.get(); }
+    // A parent's module is the one every layer over it uses
+    if (parent_) {
+        if (const auto above{parent_->held(path, path)}) { return above.get(); }
+    }
 
     // A disk file unchanged since it was parsed isn't read again
     const auto stamp{parse_cache_ ? loader_.stamp_of(path) : stdx::none};
@@ -339,7 +367,7 @@ auto module_manager::try_get(const std::filesystem::path& path)
 
 auto module_manager::get_or_create_builtin_module(std::string_view source) -> module_t& {
     PROFILE_FUNCTION();
-    if (builtin_module_) { return *builtin_module_; }
+    if (has_builtin_module()) { return builtin_module(); }
 
     builtin_module_ = stdx::make_box<module_t>(std::filesystem::path{"<builtin>"},
                                                std::filesystem::path{},
@@ -364,7 +392,9 @@ auto module_manager::is_start_path(const std::filesystem::path& path) -> bool {
 auto module_manager::get_or_create_start_module(const std::filesystem::path& path,
                                                 std::string_view             source) -> module_t& {
     PROFILE_FUNCTION();
-    if (start_module_) { return *start_module_; }
+    for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
+        if (layer->start_module_) { return *layer->start_module_; }
+    }
 
     start_module_ =
         stdx::make_box<module_t>(path, path.parent_path(), source_file{std::string{source}});

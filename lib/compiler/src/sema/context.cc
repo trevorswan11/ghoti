@@ -364,6 +364,22 @@ auto builtin_module_source(const codegen::target_options& target_opts) -> std::s
     return fmt::format("{}{}", BUILTIN_MODULE_SOURCE, cpu_builtin_source(target_opts));
 }
 
+context::context(mod::module_manager& modules,
+                 std::ostream&        error_stream,
+                 stdx::option<bool>   in_terminal,
+                 const context&       parent) noexcept
+    : modules{modules}, arena{modules.arena()}, pool{arena, parent.pool},
+      declared_types{parent.declared_types}, nominals_declared{parent.nominals_declared},
+      diags{in_terminal}, error_stream{error_stream}, target_opts{parent.target_opts},
+      user_main_name{parent.user_main_name}, runtime_safety{parent.runtime_safety},
+      entry_point{parent.entry_point}, testing{parent.testing}, build_mode{parent.build_mode},
+      deprecated_policy{parent.deprecated_policy},
+      user_type_names{*arena.make<type_name_map>(parent.user_type_names)},
+      eval_unroll_limit{parent.eval_unroll_limit}, c_types{parent.c_types},
+      prelude_injected{parent.prelude_injected} {}
+
+auto context::freeze() -> void { pool.intern().freeze(); }
+
 auto context::inject_prelude() -> void {
     PROFILE_FUNCTION();
     if (prelude_injected) { return; }
