@@ -2,7 +2,6 @@ import std;
 
 /// Any error enum's value, with the enum it came from. Every error enum converts to it
 /// implicitly, so `?` passes any error up through a function returning `Result(T, AnyError)`.
-/// Declared in `builtin`, where the compiler finds it.
 pub const AnyError = builtin.AnyError;
 
 /// The static table naming the enum an `AnyError` came from.

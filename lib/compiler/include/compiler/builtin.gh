@@ -943,14 +943,13 @@ impl ExitCode for i32 {
 
 impl ExitCode for i64 {
     pub const to_exit_code = fn(&self): i32 {
-        return @truncate(i32, *self);
+        return @truncate(*self);
     };
 }
 
 impl ExitCode for isize {
     pub const to_exit_code = fn(&self): i32 {
-        return if comptime (@bitSizeOf(isize) == 32) @bitCast(i32, *self)
-            else @truncate(i32, *self);
+        return if comptime (@bitSizeOf(isize) == 32) @bitCast(*self) else @truncate(*self);
     };
 }
 
@@ -968,27 +967,25 @@ impl ExitCode for u16 {
 
 impl ExitCode for u32 {
     pub const to_exit_code = fn(&self): i32 {
-        return @bitCast(i32, *self);
+        return @bitCast(*self);
     };
 }
 
 impl ExitCode for u64 {
     pub const to_exit_code = fn(&self): i32 {
-        return @truncate(i32, *self);
+        return @truncate(*self);
     };
 }
 
 impl ExitCode for usize {
     pub const to_exit_code = fn(&self): i32 {
-        return if comptime (@bitSizeOf(usize) == 32) @bitCast(i32, *self)
-            else @truncate(i32, *self);
+        return if comptime (@bitSizeOf(usize) == 32) @bitCast(*self) else @truncate(*self);
     };
 }
 
-/// What an `AnyError` knows about the error enum its value came from. Each enum has one table,
-/// so two errors come from the same enum exactly when they point at the same table.
+/// What an `AnyError` knows about the error enum its value came from.
 pub const ErrorInfo = struct {
-    /// The enum's name, as `@typeName` gives it
+    /// The enum's name from `@typeName`
     pub type_name: []u8,
     /// The tables of the enums a `||` merge was built from, empty for any other enum
     pub sources: []^ErrorInfo,
@@ -1009,11 +1006,10 @@ pub const ErrorInfo = struct {
     };
 };
 
-/// `value` of the error enum `E` as the 64 bits an `AnyError` holds, sign-extended when the
-/// tag is signed
+/// `value` of the error enum `E` as the 64 bits an `AnyError` holds
 const error_bits = fn(comptime E: type, value: comptime_int): u64 {
-    if comptime (value < 0) return @bitCast(u64, @as(i64, value));
-    return @as(u64, value);
+    if comptime (value < 0) return @bitCast(@as(i64, value));
+    return @as(value);
 };
 
 /// The `ErrorInfo` table of the error enum `E`
@@ -1048,10 +1044,9 @@ const ErrorTable = fn(comptime E: type): type {
 
 /// Any error enum's value, with the enum it came from. Every error enum converts to it
 /// implicitly, so `?` passes any error up through a function returning `Result(T, AnyError)`.
-/// It holds no memory: its enum is named by a static table and its value by the tag's bits.
-pub const AnyError = struct {
-    info: ^ErrorInfo,
-    value: u64,
+@[derive(PartialEquatable, Equatable)] pub const AnyError = struct {
+    info: ^ErrorInfo, // A pointer to static memory
+    value: u64, /// The enum tag's bits
 
     /// `e` as an `AnyError`, which the compiler does for every implicit conversion
     pub const from = fn(comptime E: type, e: E): AnyError {
@@ -1064,8 +1059,8 @@ pub const AnyError = struct {
         }
 
         const signed = @typeInfo(tag).int.signedness == .signed;
-        let bits: u64 = if comptime (signed) @bitCast(u64, @as(i64, @backingInt(e)))
-            else @as(u64, @backingInt(e));
+        let bits: u64 =
+            if comptime (signed) @bitCast(@as(i64, @backingInt(e))) else @as(@backingInt(e));
         return .{ .info = ^ErrorTable(E).table, .value = bits };
     };
 
@@ -1107,20 +1102,15 @@ pub const AnyError = struct {
     };
 };
 
-// Two errors are equal when they come from the same enum and have the same value
-impl PartialEquatable for AnyError {}
-
-impl Equatable for AnyError {}
-
 impl ExitCode for AnyError {
     pub const to_exit_code = fn(&self): i32 {
-        return @truncate(i32, self.value);
+        return @truncate(self.value);
     };
 }
 
 /// The conversion of an error enum's value to `AnyError` that the compiler inserts
 const __ghoti_any_error = fn(comptime E: type, e: E): AnyError {
-    return AnyError.from(E, e);
+    return .from(E, e);
 };
 
 extern const __ghoti_test_take_skipped: fn(): bool;
@@ -1156,7 +1146,7 @@ pub weak const skip_handler = fn(_: []u8, _: SourceLocation): void {};
 
 /// Exact set of calling conventions ghoti supports.
 pub const CallConv = enum {
-    @"auto", /// ghoti's own, which promises nothing and is the default for a function C never calls 
+    @"auto", /// ghoti's own, which promises nothing and is the default for a function C never calls
     c,
     sysv,
     win64,
