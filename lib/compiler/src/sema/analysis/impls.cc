@@ -390,8 +390,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
         }
     }
 
-    // A parameter the target leaves open comes from the interface asked for, as `U` in
-    // `impl(T: type, U: type) Into(U) for T`; the impl applies only once one is asked for
+    // A parameter the target leaves open comes from the interface asked for
     if (std::ranges::any_of(unified.bound, [](const auto& v) { return !v.has_value(); })) {
         const auto iface_pattern{yielded_inst(m, shape.interface)};
         for (usize k{0}; k < shape.params.size(); ++k) {
@@ -738,8 +737,7 @@ auto compilation::impls_of(sema::type& target)
         return true;
     });
 
-    // An impl gives way to one of its interface covering fewer types, as a blanket does to one
-    // written for the type, and as a derive does to a hand-written one
+    // An impl gives way to one of its interface covering fewer types
     std::erase_if(found, [&](const auto applied) {
         if (!applied->interface) { return false; }
         const bool specific{std::ranges::any_of(found, [&](const auto other) {
