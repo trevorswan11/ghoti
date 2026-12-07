@@ -733,7 +733,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
             fn_->return_type = &comp_.ctx().default_concrete(type_of(value));
         } else if (pattern && awaits_type(value)) {
             // `.empty` returned as an `Option(auto)` takes the instance the pattern settles on
-            fn_->return_type = TRY(settled_instance(*pattern, src));
+            fn_->return_type = TRY(settled_instance(*pattern, value, src));
         } else if (is_untyped_literal(value)) {
             return comp_.report(u_,
                                 src,

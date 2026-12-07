@@ -20,6 +20,7 @@ struct std_name {
 inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Option", "std.Option"},
     std_name{"Result", "std.Result"},
+    std_name{"ErrorInfo", "std.ErrorInfo"},
     std_name{"SourceLocation", "std.SourceLocation"},
     std_name{"Order", "std.cmp.Order"},
     std_name{"PartialEquatable", "std.cmp.PartialEquatable"},

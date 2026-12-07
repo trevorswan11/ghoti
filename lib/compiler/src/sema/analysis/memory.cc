@@ -1046,13 +1046,21 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     auto                      value{init};
     stdx::option<sema::type&> declared;
     if (type_ref) {
-        declared.emplace(*TRY(resolve_type(*type_ref, src)));
+        auto&      written{*TRY(resolve_type(*type_ref, src))};
+        const bool pattern{written.get_data().is<sema::types::ctor_pattern>()};
+        declared.emplace(*TRY(bound_type(written, init, src)));
         TRY(check_storable(*declared, src));
         value = TRY(coerce_to(
             init,
             *declared,
             src,
             {.what = use_site::kind::STORE, .from = init_ref, .computes_in_target = true}));
+
+        // A pattern settled on a compile-time instance, like `Option(comptime_int)`, binds its
+        // value
+        if (pattern && sema::only_at_comptime(*declared)) {
+            return operand{TRY(require_comptime(value, src))};
+        }
     } else if (init.is<cast_ref>()) {
         // An untyped binding gives a one-argument cast no target to take
         value = TRY(concrete(init, src));
@@ -1215,7 +1223,9 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
     // An untyped literal takes the declared type before it can be known
     if (type_ref && is_untyped_literal(yielded)) {
-        auto&      type{*TRY(resolve_type(*type_ref, src))};
+        auto& written{*TRY(resolve_type(*type_ref, src))};
+        auto& type{*TRY(bound_type(written, yielded, init_src))};
+        TRY(reject_pattern(type, src));
         const auto scope{comptime_scope()};
         auto       typed{coerce_to(yielded, type, init_src, {.what = use_site::kind::STORE})};
         if (!typed && typed.error() == stop::RUNTIME) {
@@ -1248,7 +1258,9 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
     // The declared type applies first, so `^f` becomes a known function pointer
     if (type_ref) {
-        auto&      type{*TRY(resolve_type(*type_ref, src))};
+        auto& written{*TRY(resolve_type(*type_ref, src))};
+        auto& type{*TRY(bound_type(written, yielded, init_src))};
+        TRY(reject_pattern(type, src));
         const auto yield_ref{!body.empty() && mod().tag_of(body.back()) == tag::yield
                                  ? stdx::option<ref>{mod().data_of(body.back()).un.operand}
                                  : stdx::none};

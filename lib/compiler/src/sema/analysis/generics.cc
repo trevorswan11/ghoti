@@ -769,9 +769,12 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on
         const auto pattern{declared ? declared->get_data().as_opt<sema::types::ctor_pattern>()
                                     : stdx::none};
-        const bool settled{pattern && awaits_type(arg)};
-        if (settled) { declared.emplace(*TRY(settled_instance(*pattern, src))); }
-        const bool settled_comptime{settled && sema::only_at_comptime(*declared)};
+        if (pattern && awaits_type(arg)) {
+            declared.emplace(*TRY(settled_instance(*pattern, arg, src)));
+        } else if (pattern && sema::only_at_comptime(type_of(arg))) {
+            declared.emplace(*TRY(matched_type(*declared, arg, src)));
+        }
+        const bool settled_comptime{pattern && sema::only_at_comptime(*declared)};
 
         // An untyped argument to `auto`, or a parameter whose type is untyped, binds its value
         const bool comptime_numeric_arg{
@@ -1097,8 +1100,28 @@ auto analyzer::ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
     return stdx::option<sema::type&>{comp_.make_ctor_pattern(g, values, ctor)};
 }
 
-auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern, const source& src)
+auto analyzer::bound_type(sema::type& declared, const operand& value, const source& src)
     -> result<gsl::not_null<sema::type*>> {
+    const auto pattern{declared.get_data().as_opt<sema::types::ctor_pattern>()};
+    if (!pattern) { return &declared; }
+    if (awaits_type(value)) { return settled_instance(*pattern, value, src); }
+
+    auto& given{type_of(value)};
+    if (const auto why{comp_.ctor_pattern_mismatch(*pattern, given)}) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("a value of type '{}' doesn't match '{}' ({})",
+                                        comp_.ctx().type_display_name(given),
+                                        pattern->display,
+                                        *why));
+    }
+    return &given;
+}
+
+auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
+                                stdx::option<const operand&>     literal,
+                                const source& src) -> result<gsl::not_null<sema::type*>> {
     const auto g{pattern.ctor.and_then([&](ip::index v) { return comp_.known_generic(v); })};
     const auto unsettled{[&](usize j) {
         return comp_.report(u_,
@@ -1111,48 +1134,117 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern, const 
     }};
     if (!g) { return unsettled(0); }
 
-    // Each argument the pattern fixes is kept, and each `auto`/`comptime_int is its default
-    const auto&           m{*g->owner->uir};
-    analyzer              defaults{comp_, *g->owner};
-    auto&                 constants{comp_.constants()};
-    std::vector<call_arg> args;
-    for (usize j{0}; j < pattern.params.size(); ++j) {
-        const inst_id param{pattern.params[j]};
-        record_reader p{m, m.data_of(param).pl.extra};
+    const auto& m{*g->owner->uir};
+    auto&       constants{comp_.constants()};
+    const auto  param_bodies{[&](usize j) {
+        record_reader p{m, m.data_of(inst_id{pattern.params[j]}).pl.extra};
         p.skip_str();
         const auto type_body{p.body_field()};
-        const auto fallback{p.body_field()};
+        return std::pair{type_body, p.body_field()};
+    }};
 
-        stdx::option<ip::index> value;
-        if (j < pattern.args.size()) {
-            const auto want{pattern.args[j]};
-            const auto spelled{constants.is_type(want)
-                                   ? stdx::option<sema::type&>{constants.type_at(want)}
-                                   : stdx::none};
-            if (!spelled || !holds_auto(*spelled)) {
-                value = want;
-            } else if (const auto nested{spelled->get_data().as_opt<sema::types::ctor_pattern>()}) {
-                value = TRY(settled_instance(*nested, src))->get_ip_index();
-            } else if (spelled->get_kind() != sema::type_kind::AUTO) {
-                return unsettled(j);
-            }
+    // A bare `auto` over a type parameter with no default is open, for the literal to fill
+    std::vector<usize> open;
+    for (usize j{0}; j < pattern.args.size() && j < pattern.params.size(); ++j) {
+        const auto want{pattern.args[j]};
+        const auto [type_body, fallback]{param_bodies(j)};
+        if (constants.is_type(want) &&
+            constants.type_at(want).get_kind() == sema::type_kind::AUTO &&
+            !constants.type_at(want).get_data().is<sema::types::ctor_pattern>() &&
+            fallback.empty() && written_type(m, type_body) == well_known::type_type) {
+            open.emplace_back(j);
         }
-        if (!value && !fallback.empty()) {
-            value = defaults.comptime_value(TRY(defaults.eval_comptime(fallback)));
-        }
-        if (!value && written_type(m, type_body) == well_known::type_type) {
-            value = builtin(sema::type_kind::COMPTIME_INT).get_ip_index();
-        }
-        if (!value) { return unsettled(j); }
-
-        defaults.bind(param, operand{*value});
-        args.emplace_back(call_arg{.value = operand{*value}});
     }
 
-    const auto made{TRY(call_generic(*g, std::move(args), src, src))};
-    const auto known{comptime_value(made)};
-    ASSERT(known && constants.is_type(*known), "a type constructor's instance is a type");
-    return &constants.type_at(*known);
+    // Each argument the pattern fixes is kept, and each other is chosen, its default, or
+    // `comptime_int` for a type, like an untyped number given to `auto`
+    const auto build{
+        [&](gsl::span<const stdx::option<ip::index>> chosen) -> result<gsl::not_null<sema::type*>> {
+            analyzer              defaults{comp_, *g->owner};
+            std::vector<call_arg> args;
+            for (usize j{0}; j < pattern.params.size(); ++j) {
+                const inst_id param{pattern.params[j]};
+                const auto [type_body, fallback]{param_bodies(j)};
+
+                stdx::option<ip::index> value{chosen[j]};
+                if (!value && j < pattern.args.size()) {
+                    const auto want{pattern.args[j]};
+                    const auto spelled{constants.is_type(want)
+                                           ? stdx::option<sema::type&>{constants.type_at(want)}
+                                           : stdx::none};
+                    if (!spelled || !holds_auto(*spelled)) {
+                        value = want;
+                    } else if (const auto nested{
+                                   spelled->get_data().as_opt<sema::types::ctor_pattern>()}) {
+                        value = TRY(settled_instance(*nested, stdx::none, src))->get_ip_index();
+                    } else if (spelled->get_kind() != sema::type_kind::AUTO) {
+                        return unsettled(j);
+                    }
+                }
+                if (!value && !fallback.empty()) {
+                    value = defaults.comptime_value(TRY(defaults.eval_comptime(fallback)));
+                }
+                if (!value && written_type(m, type_body) == well_known::type_type) {
+                    value = builtin(sema::type_kind::COMPTIME_INT).get_ip_index();
+                }
+                if (!value) { return unsettled(j); }
+
+                defaults.bind(param, operand{*value});
+                args.emplace_back(call_arg{.value = operand{*value}});
+            }
+
+            const auto made{TRY(call_generic(*g, std::move(args), src, src))};
+            const auto known{comptime_value(made)};
+            ASSERT(known && constants.is_type(*known), "a type constructor's instance is a type");
+            return &constants.type_at(*known);
+        }};
+
+    std::vector<stdx::option<ip::index>> chosen(pattern.params.size());
+    auto&                                base{*TRY(build(chosen))};
+    const auto call{literal ? literal->as_opt<implicit_call>() : stdx::none};
+    if (!call || open.empty()) { return &base; }
+
+    // `.name(args)` fills an open slot with an argument's type when the member's parameter there
+    // is that slot, as `.of(x)` says what an `Option(auto)` holds
+    auto       rec{record(call->inst)};
+    const auto named{as_inst(*rec.ref_field())};
+    rec.skip_ref();
+    const auto args{rec.refs_field()};
+    const auto name{mod().string(mod().data_of(*named).str)};
+    const auto params_of_member{[&](sema::type& owner) -> stdx::option<sema::type_span> {
+        const auto before{comp_.speculate()};
+        const auto member{member_of(owner, name, src)};
+        const auto fn{member ? type_of(*member).get_data().as_opt<sema::types::function>()
+                             : stdx::none};
+        if (!fn) {
+            comp_.abandon(before);
+            return stdx::none;
+        }
+        return fn->params;
+    }};
+    const auto base_params{params_of_member(base)};
+    if (!base_params) { return &base; }
+
+    for (const auto j : open) {
+        for (usize k{0}; k < args.size() && k < base_params->size(); ++k) {
+            auto& given{type_of(TRY(resolve(args[k], src)))};
+            if (sema::is_comptime_numeric(given.get_kind()) || sema::only_at_comptime(given)) {
+                continue;
+            }
+
+            chosen[j] = given.get_ip_index();
+            const auto before{comp_.speculate()};
+            const auto tried{build(chosen)};
+            const auto params{tried ? params_of_member(**tried) : stdx::none};
+            const bool fills{params && k < params->size() &&
+                             !sema::is_same_unqualified(*(*base_params)[k], *(*params)[k]) &&
+                             sema::is_same_unqualified(*(*params)[k], given)};
+            if (fills) { break; }
+            comp_.abandon(before);
+            chosen[j] = stdx::none;
+        }
+    }
+    return build(chosen);
 }
 
 auto analyzer::call_generic(generic_fn&              g,
