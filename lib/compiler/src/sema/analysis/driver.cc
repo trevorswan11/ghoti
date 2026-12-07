@@ -425,11 +425,19 @@ auto compilation::request_body(instance& fn) -> void {
 auto compilation::settle_comptime_only(instance& fn, const unit& u, const source& use)
     -> result<bool> {
     if (fn.comptime_only) { return true; }
+    // An instance a ctor made for an untyped number, as `Option(comptime_int)`, has no runtime
+    // form. A declared struct with an untyped field keeps one, holding it as an `i32` or `f64`
+    const auto untyped_instance{[&](const nominal& n) {
+        return n.creator && std::ranges::any_of(n.creator->bindings, [&](const param_binding& b) {
+                   return b.value && constants().is_type(*b.value) &&
+                          sema::is_comptime_numeric(constants().type_at(*b.value).get_kind());
+               });
+    }};
     const auto holding{[&](sema::type& type) -> result<bool> {
         const auto n{nominal_of(type)};
         if (n && n->state == nominal_state::DECLARED) { TRY(require_fields(u, use, type)); }
-        // Untyped numbers, as an `Option(comptime_int)` holds, have no runtime form either
-        return holds_types(type) || sema::only_at_comptime(type);
+        return holds_types(type) || sema::is_comptime_numeric(type.get_kind()) ||
+               (n && untyped_instance(*n));
     }};
     fn.comptime_only = TRY(holding(*fn.return_type));
     for (usize i{0}; i < fn.params.size() && !fn.comptime_only; ++i) {
