@@ -58,6 +58,7 @@ const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the 
     let NR_openat: usize = 257uz;
     let NR_mkdirat: usize = 258uz;
     let NR_statx: usize = 332uz;
+    let NR_getrandom: usize = 318uz;
 
     // System V AMD64 syscall ABI: nr in rax; args in rdi, rsi, rdx, r10, r8, r9;
     // result in rax; the `syscall` instruction clobbers rcx and r11.
@@ -181,6 +182,7 @@ const MS_ASYNC: usize = 0x1uz; /// schedule writeback without waiting; only the 
     let NR_openat: usize = 56uz;
     let NR_mkdirat: usize = 34uz;
     let NR_statx: usize = 291uz;
+    let NR_getrandom: usize = 278uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
     // `svc #0` clobbers no general registers beyond x0's result.
@@ -475,6 +477,22 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
         "ptr must be page-aligned",
     );
     return !failed(syscall3(NR_msync, @intFromPtr(ptr), len, MS_ASYNC));
+};
+
+/// Fill `buf` from the kernel's random source with `getrandom(2)` (Linux 3.17+). It blocks only
+/// until the source is first seeded at boot, and retries interrupted and partial reads.
+pub const random_bytes = fn(buf: []mut u8): R(void) {
+    let mut done: usize = 0uz;
+    while (done < buf.len) {
+        let ret = syscall3(NR_getrandom, @intFromPtr(buf.ptr) + done, buf.len - done, 0uz);
+        if (failed(ret)) {
+            let e = to_errno(ret);
+            if (e == .EINTR) continue;
+            return .fail(e);
+        }
+        done += ret;
+    }
+    return .done;
 };
 
 pub const AT_PAGESZ: u64 = 6u64;

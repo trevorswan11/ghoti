@@ -213,3 +213,23 @@ test Xorshift64 "boolean, fill and shuffle" {
     @expect(sum == 45u32, "a permutation");
     @expect(moved);
 }
+
+@cfg (std.os.HAS_BACKEND) {
+    /// A fresh seed from the OS's secure random source.
+    /// Panics if the OS fails, which the supported backends never do once booted.
+    pub const os_seed = fn(): u64 {
+        let mut bytes: [8]mut u8 = undefined;
+        if (std.os.random_bytes(bytes[0..]) == .err) {
+            @panic("std.random.os_seed: the OS gave no random bytes");
+        }
+        return @bitCast(bytes);
+    };
+
+    test os_seed "gives a different seed each call" {
+        // 64 random bits colliding three times running is not a real outcome
+        let a = os_seed();
+        let b = os_seed();
+        let c = os_seed();
+        @expect(a != b or b != c);
+    }
+}

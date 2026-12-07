@@ -1600,4 +1600,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each `write` is hashed in one go and folded into a single `u64` of state, and integers are mixed in with one multiply, so hashing a key does no buffering
     - `Wyhash.hash(seed, bytes)` and `Rapidhash.hash(seed, bytes)` give the reference hash of a byte string, and fold at compile time
 - `std.random.Wyrand` is the wyrand PRNG
+- `std.os.random_bytes(buf)` fills a buffer from the OS's secure random source: `getrandom` on Linux (3.17+), `arc4random_buf` on macOS and `ProcessPrng` on Windows (10+)
+- `std.random.os_seed()` gives a fresh `u64` seed from it, for a generator or a keyed hasher
 - `std.mem.read_int` folds at compile time
