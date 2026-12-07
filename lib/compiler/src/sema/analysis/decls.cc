@@ -632,8 +632,7 @@ auto compilation::declare_function(const unit&           u,
         auto& type{*TRY(sig.signature_type(type_body, param_src))};
         TRY(sig.check_storable(type, param_src));
         TRY(sig.check_passable(type, param_src));
-        // A ctor instance's method taking an untyped number, as an `Option(comptime_int)`'s does,
-        // runs only at compile time, since nothing written can mark it `comptime`
+        // A ctor instance's method taking an untyped number runs only at compile time
         const bool is_void{type.get_kind() == sema::type_kind::VOID_};
         const bool instance_member{!member.symbol_prefix.empty()};
         if (instance_member && sema::only_at_comptime(type)) {
