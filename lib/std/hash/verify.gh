@@ -8,7 +8,7 @@ import std;
     seed: std.Option(auto),
 ): T where T: std.hash.Hasher {
     const NewFn = @typeInfo(@TypeOf(T.new)).function;
-    if (comptime NewFn.params.len == 1) {
+    if comptime (NewFn.params.len == 1) {
         return T.new(seed.unwrap_or(0));
     } else {
         return T.new();

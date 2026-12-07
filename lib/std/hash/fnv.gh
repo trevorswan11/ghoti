@@ -3,6 +3,8 @@
 //! https://tools.ietf.org/html/draft-eastlake-fnv-14
 import std;
 
+import "verify.gh" as verify;
+
 const Fnv1a = fn(comptime T: type, comptime prime: T, comptime offset: T): type {
     return struct {
         /// Meant to be accessed directly if `final`'s truncation is undesirable
@@ -28,8 +30,6 @@ impl(T: type, prime: T, offset: T) std.hash.Hasher for Fnv1a(T, prime, offset) {
         return self.value;
     };
 }
-
-import "verify.gh" as verify;
 
 /// FNV1a is a fast, non-cryptographic hash function with fairly good distribution properties.
 pub const Fnv1a_32 = Fnv1a(u32, 0x01000193, 0x811c9dc5);
