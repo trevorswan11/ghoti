@@ -1054,6 +1054,43 @@ TEST_CASE("a type nested in a ctor instance reads the instance's members") {
     }
 }
 
+TEST_CASE("a type nested in a parameterized impl reads the impl's members") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime T: type): type { return struct { v: T }; };
+        impl(T: type) Box(T) {
+            const width = @sizeOf(T);
+            pub const Iter = struct {
+                pub const size = fn(): usize { return width; };
+                pub const Inner = struct {
+                    pub const twice = fn(): usize { return 2 * width; };
+                };
+            };
+        }
+        pub const main = fn(): i32 {
+            return @intCast(i32, Box(u8).Iter.size() + Box(u64).Iter.size() +
+                Box(u16).Iter.Inner.twice());
+        };
+    )") == 1 + 8 + 4);
+    // An impl over a structural target has no instance type, so the impl tells them apart
+    CHECK(helpers::compile_and_run(R"(
+        const Len = interface { pub const len_of = fn(&self): usize; };
+        impl(T: type) Len for []T {
+            pub const len_of = fn(&self): usize {
+                const Cursor = struct {
+                    pub const step = fn(): usize { return @sizeOf(T); };
+                };
+                return Cursor.step() * self.len;
+            };
+        }
+        pub const main = fn(): i32 {
+            let a: []u8 = "abc";
+            let w: [2]u32 = .{ 1, 2 };
+            let b: []u32 = w[0..];
+            return @intCast(i32, a.len_of() + b.len_of());
+        };
+    )") == 3 + 8);
+}
+
 TEST_CASE("a type nested in a ctor instance is one per instance") {
     helpers::expect_accepted(R"(
         const Outer = fn(comptime T: type): type {

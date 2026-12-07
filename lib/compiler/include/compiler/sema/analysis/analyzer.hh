@@ -765,6 +765,8 @@ class analyzer {
     [[nodiscard]] auto declared_global(ref r) const -> stdx::option<decl_id>;
     // The instance type in scope, or one enclosing it, whose member `decl` is
     [[nodiscard]] auto member_scope(decl_id decl) const -> stdx::option<nominal&>;
+    // The impl applied in scope, or one enclosing the type in scope, whose member `decl` is
+    [[nodiscard]] auto impl_scope(decl_id decl) const -> stdx::option<impl_instance&>;
     [[nodiscard]] auto analyze_deref(inst_id inst) -> result<operand>;
     // `*s[a..b]`, the array a range of known length spans
     [[nodiscard]] auto

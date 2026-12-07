@@ -301,6 +301,13 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
                              : stdx::option<nominal&>{}};
     if (enclosing) { identity.emplace_back(interned_type(*enclosing->type)); }
 
+    // As is one a parameterized impl's member declares, for each target the impl applies to
+    const auto in_impl{impl_ && !impl_->params.empty() ? impl_ : stdx::option<impl_instance&>{}};
+    if (in_impl) {
+        identity.emplace_back(interned_type(*in_impl->target));
+        identity.insert(identity.end(), in_impl->params.begin(), in_impl->params.end());
+    }
+
     auto& n{comp_.declare_nominal(u_, inst, kind, identity)};
     if (n.state == nominal_state::DECLARED && n.captures.empty()) {
         n.captures = std::move(captures);
@@ -310,6 +317,7 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
         }
     }
     if (enclosing && !n.enclosing) { n.enclosing.emplace(*enclosing); }
+    if (in_impl && !n.enclosing_impl) { n.enclosing_impl.emplace(*in_impl); }
 
     return interned_type(*n.type);
 }

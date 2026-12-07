@@ -28,6 +28,8 @@ enum class nominal_state : u8 {
     FAILED,
 };
 
+struct impl_instance;
+
 // A struct, union or enum type a `*_decl` instruction created
 struct nominal {
     gsl::not_null<const unit*> owner;
@@ -49,6 +51,8 @@ struct nominal {
     stdx::option<const instance&> creator{};
     // The instance type whose member declares it, whose members it reads by bare name
     stdx::option<nominal&> enclosing{};
+    // The parameterized impl instance whose member declares it, read the same way
+    stdx::option<impl_instance&> enclosing_impl{};
     // The declaration whose value it is, which an interface's default methods are declared under
     stdx::option<decl_id> declaring_decl{};
     // Built by `@Struct`, `@Union`, `@Enum` or `||`, so `inst` is no aggregate declaration
