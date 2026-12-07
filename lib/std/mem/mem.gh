@@ -468,27 +468,15 @@ test ends_with {
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
 pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): T {
     const bits = @typeInfo(T).int.bits;
+    if comptime (bits == 0) return 0;
     const U = @Int(.unsigned, bits);
     const byte_count = (bits + 7) / 8;
     @assert(bytes.len >= byte_count);
 
-    if comptime (bits == 0) return 0;
-
-    // The bytes load whole into an integer of their own width, swapped when the order differs
     const Load = @Int(.unsigned, byte_count * 8);
-
-    // Const evaluation can't load through a pointer cast, so it assembles the bytes by shifting
-    if comptime {
-        let mut value: Load = 0;
-        for (0uz..byte_count) |k| {
-            let byte = bytes[if comptime (endian == .little) k else byte_count - 1 - k];
-            value |= @as(Load, byte) << @intCast(std.math.Log2Int(Load), k * 8);
-        }
-        return @bitCast(T, @truncate(U, value));
-    }
-
-    let mut raw: Load = 0;
-    @memcpy(@sliceFromPtr(@ptrCast(^mut u8, ^mut raw), byte_count), bytes[0..byte_count]);
+    let mut buf: [byte_count]mut u8 = undefined;
+    @memcpy(buf[0..], bytes[0..byte_count]);
+    let raw = @bitCast(Load, buf);
     let native = if (endian == native_endian) raw else @byteSwap(raw);
     return @bitCast(T, @truncate(U, native));
 };
