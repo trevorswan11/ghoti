@@ -145,8 +145,7 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
         vtable.slots.emplace_back(fn->fn->symbol);
     }
 
-    // Then the vtable of each interface it requires, for the same type, which upcasts and calls
-    // of a requirement's methods read; an impl the language computes has none
+    // Then the vtable of each interface it requires
     for (const auto& required : interface_requirements(*iface)) {
         std::string table;
         if (const auto impl{TRY(impl_for(*applied.target, *required.type))}) {
