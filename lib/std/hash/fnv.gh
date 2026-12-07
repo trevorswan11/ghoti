@@ -6,12 +6,7 @@ import std;
 import "verify.gh" as verify;
 
 const Fnv1a = fn(comptime T: type, comptime prime: T, comptime offset: T): type {
-    return struct {
-        /// Meant to be accessed directly if `final`'s truncation is undesirable
-        pub value: T,
-
-        const Self = @This();
-    };
+    return struct { value: T };
 };
 
 impl(T: type, prime: T, offset: T) std.hash.Hasher for Fnv1a(T, prime, offset) {
