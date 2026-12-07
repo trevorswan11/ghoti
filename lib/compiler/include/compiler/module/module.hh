@@ -273,8 +273,7 @@ class module_manager {
     [[nodiscard]] auto try_get_library_module(std::string_view name)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
-    // The module already loaded for `path`, `builtin` and the start module included, without
-    // loading it if it isn't
+    // The module already loaded for `path`, `builtin` and the start module included
     [[nodiscard]] auto find_file_module(const std::filesystem::path& path)
         -> stdx::option<module_t&>;
 
