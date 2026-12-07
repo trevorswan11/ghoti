@@ -23,6 +23,24 @@ test {
     import "crc.gh";
 }
 
+import "wyhash.gh" as wyhash;
+
+pub const Wyhash = wyhash.Wyhash;
+
+test {
+    import "wyhash.gh";
+}
+
+import "rapidhash.gh" as rapidhash;
+
+pub const Rapidhash = rapidhash.Rapidhash;
+pub const RapidhashMicro = rapidhash.RapidhashMicro;
+pub const RapidhashNano = rapidhash.RapidhashNano;
+
+test {
+    import "rapidhash.gh";
+}
+
 /// An algorithm that turns bytes into a `u64`
 pub const Hasher = interface {
     /// Feeds bytes in. Writing `a` then `b` must hash the same as writing `a ++ b`.
@@ -208,14 +226,8 @@ import "verify.gh" as verify;
     return verify.hash_of(Fnv1a_64, value);
 };
 
-const bytes_hash = fn(bytes: []u8): u64 {
-    let mut h: Fnv1a_64 = .new();
-    h.write(bytes);
-    return h.finish();
-};
-
 test Hashable "integers hash their zero-extended bits" {
-    @expect(hash_of(&@as(u8, 5)) == bytes_hash(&[_]u8{ 5 }));
+    @expect(hash_of(&@as(u8, 5)) == verify.hash_bytes(Fnv1a_64, .empty, &[_]u8{ 5 }));
     @expect(hash_of(&@as(u7, 5)) == hash_of(&@as(u8, 5)));
     @expect(hash_of(&@as(i8, -1)) == hash_of(&@as(u8, 0xFF)));
     @expect(hash_of(&@as(u32, 7)) == hash_of(&@as(u32, 7)));

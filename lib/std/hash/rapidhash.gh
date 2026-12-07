@@ -1,11 +1,232 @@
 //! Family of three hash functions: rapidhash, rapidhash_micro and rapidhash_nano
-//! - Rapidhash: General purpose hash function, amazing performance across all sizes.
-//! - rapidhash_micro: Designed for HPC and server applications, where cache misses
-//!   make a noticeable performance detriment.
-//! - rapidhash_nano: Designed for Mobile and embedded applications, where keeping a
-//!   small code size is a top priority.
 //!
 //! This should be the default hashing function reached for in almost all scenarios.
 //!
 //! Ported from unlicensed implementation: https://github.com/Nicoshev/rapidhash
 import std;
+
+import "verify.gh" as verify;
+
+/// The default secret parameters
+const secret = [_]u64{
+    0x2d358dccaa6c78a5,
+    0x8bb84b93962eacc9,
+    0x4b33a62ed433d4a3,
+    0x4d5a2da51de1aa47,
+    0xa0761d6478bd642f,
+    0xe7037ed1a0b428db,
+    0x90ed1765281c388c,
+    0xaaaaaaaaaaaaaaaa,
+};
+
+/// The secret each 16-byte step of the tail mixes in order
+const tail_secret = [_]usize{ 2, 2, 1, 1, 2, 1 };
+
+/// 64*64 -> 128 bit multiply, returning the low and high halves
+@[inline(.always)] const mum = fn(a: u64, b: u64): [2]u64 {
+    let r = @as(u128, a) *% b;
+    return .{ @truncate(r), @truncate(r >> 64) };
+};
+
+/// Multiply and xor mix function
+@[inline(.always)] const mix = fn(a: u64, b: u64): u64 {
+    let r = mum(a, b);
+    return r[0] ^ r[1];
+};
+
+@[inline(.always)] const read8 = fn(bytes: []u8): u64 {
+    return std.mem.read_int(u64, bytes, .little);
+};
+
+@[inline(.always)] const read4 = fn(bytes: []u8): u64 {
+    return std.mem.read_int(u32, bytes, .little);
+};
+
+/// The variants differ only in how many 16-byte lanes a block mixes in parallel.
+/// The tail after the last block takes up to `lanes - 1` steps.
+const Lanes = enum : usize { general = 7, micro = 5, nano = 3 };
+
+const Rapid = fn(comptime lanes: Lanes): type {
+    return struct {
+        seed: u64,
+        /// One accumulator per lane past the first, which folds into `seed`
+        see: [lane_count - 1]mut u64,
+        total_len: usize,
+
+        /// `buf[0..16]` holds the last 16 bytes of the most recently mixed block, so the final
+        /// read of 16 bytes before the end of the input can reach back into it. `buf[16..]` holds
+        /// the pending bytes, of which there are `buf_len`.
+        buf: [16 + block_len]mut u8,
+        buf_len: usize,
+
+        const Self = @This();
+        const lane_count = @backingInt(lanes);
+        const block_len: usize = 16 * lane_count;
+
+        pub const new = fn(seed: u64): Self {
+            let s = seed ^ mix(seed ^ secret[2], secret[1]);
+            return .{
+                .seed = s,
+                .see = @splat(s),
+                .total_len = 0,
+                .buf = @splat(0),
+                .buf_len = 0,
+            };
+        };
+
+        /// Mixes the full block of pending bytes, keeping its last 16 bytes for `finish`
+        const round = fn(&mut self): void {
+            let block = self.buf[16..];
+            self.seed = mix(read8(block[0..]) ^ secret[0], read8(block[8..]) ^ self.seed);
+            unroll for (0..lane_count - 1) |j| {
+                const at = 16 * (j + 1);
+                self.see[j] =
+                    mix(read8(block[at..]) ^ secret[j + 1], read8(block[at + 8..]) ^ self.see[j]);
+            }
+            @memcpy(self.buf[0..16], self.buf[block_len..]);
+            self.buf_len = 0;
+        };
+    };
+};
+
+impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
+    pub const write = fn(&mut self, bytes: []u8): void {
+        const Self = Rapid(lanes);
+        self.total_len += bytes.len;
+        let mut i: usize = 0;
+        while (i < bytes.len) {
+            // A full block is only mixed once more input follows it as the last block of the
+            // input is always hashed as the tail
+            if (self.buf_len == Self.block_len) self.round();
+            let n = std.math.min(Self.block_len - self.buf_len, bytes.len - i);
+            @memcpy(self.buf[16 + self.buf_len..][0..n], bytes[i..][0..n]);
+            self.buf_len += n;
+            i += n;
+        }
+    };
+
+    pub const finish = fn(&self): u64 {
+        const Self = Rapid(lanes);
+        let len = self.total_len;
+        let mut seed = self.seed;
+        let mut a: u64 = 0;
+        let mut b: u64 = 0;
+        let mut i = len;
+        if (len <= 16) {
+            let p = self.buf[16..][0..len];
+            if (len >= 4) {
+                seed ^= @intCast(u64, len);
+                if (len >= 8) {
+                    a = read8(p);
+                    b = read8(p[len - 8..]);
+                } else {
+                    a = read4(p);
+                    b = read4(p[len - 4..]);
+                }
+            } else if (len > 0) {
+                a = (@as(u64, p[0]) << 45) | p[len - 1];
+                b = p[len >> 1];
+            }
+        } else {
+            if (len > Self.block_len) {
+                for (self.see) |s| {
+                    seed ^= s;
+                }
+            }
+            i = self.buf_len;
+            let mut step: usize = 0;
+            while (16 * (step + 1) < i) : (step += 1) {
+                let at = 16 + 16 * step;
+                seed = mix(
+                    read8(self.buf[at..]) ^ secret[tail_secret[step]],
+                    read8(self.buf[at + 8..]) ^ seed,
+                );
+            }
+            a = read8(self.buf[i..]) ^ @intCast(u64, i);
+            b = read8(self.buf[i + 8..]);
+        }
+        a ^= secret[1];
+        b ^= seed;
+        let r = mum(a, b);
+        return mix(r[0] ^ secret[7], r[1] ^ secret[1] ^ @intCast(u64, i));
+    };
+}
+
+const vector_inputs = [_][]u8{
+    "",
+    "a",
+    "abc",
+    "message digest",
+    "abcdefghijklmnopqrstuvwxyz",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+    "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+};
+
+/// Hashes the `i`th vector input with seed `i`
+@[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): void {
+    for (vector_inputs, 0..) |input, i| {
+        @expect(verify.hash_bytes(T, .of(@intCast(u64, i)), input) == expected[i]);
+    }
+};
+
+/// General purpose hash function, amazing performance across all sizes.
+pub const Rapidhash = Rapid(.general);
+
+test Rapidhash {
+    check_vectors(
+        Rapidhash,
+        .{
+            0x0338dc4be2cecdae,
+            0x33121345e29cfadd,
+            0x4a8e8b0c46d7434c,
+            0x105de616d78f6e20,
+            0x1ba66f1de4986621,
+            0xf908463572f43a44,
+            0xf76d2df4a5fe5fc6,
+        },
+    );
+    @expect(verify.smhasher(Rapidhash) == 0x1fdc65eeu32);
+    verify.iterative_api(Rapidhash);
+}
+
+/// Designed for HPC and server applications, where cache misses make a noticeable performance
+/// detriment. Faster for sizes up to 512 bytes, maginally slower for inputs above 1kb.
+pub const RapidhashMicro = Rapid(.micro);
+
+test RapidhashMicro {
+    check_vectors(
+        RapidhashMicro,
+        .{
+            0x0338dc4be2cecdae,
+            0x33121345e29cfadd,
+            0x4a8e8b0c46d7434c,
+            0x105de616d78f6e20,
+            0x1ba66f1de4986621,
+            0xf908463572f43a44,
+            0xf76d2df4a5fe5fc6,
+        },
+    );
+    @expect(verify.smhasher(RapidhashMicro) == 0x6f183d61u32);
+    verify.iterative_api(RapidhashMicro);
+}
+
+/// Designed for Mobile and embedded applications, where keeping a small code size is a top
+/// priority. The fastest for sizes up to 48 bytes, but may be considerably slower for larger inputs.
+pub const RapidhashNano = Rapid(.nano);
+
+test RapidhashNano {
+    check_vectors(
+        RapidhashNano,
+        .{
+            0x0338dc4be2cecdae,
+            0x33121345e29cfadd,
+            0x4a8e8b0c46d7434c,
+            0x105de616d78f6e20,
+            0x1ba66f1de4986621,
+            0x815f97ed496622f5,
+            0xdcb83341c01eea20,
+        },
+    );
+    @expect(verify.smhasher(RapidhashNano) == 0x2c200dc7u32);
+    verify.iterative_api(RapidhashNano);
+}
