@@ -211,6 +211,8 @@ class llvm_lowering {
     auto               lower_definitions(const gir::module_t& gir_mod) -> void;
     auto               finalize_runtime_support() -> void;
     auto               maybe_emit_mingw_main_stub() -> void;
+    // The TLS directory a Windows CRT's `tlssup` would give a module with thread-locals
+    auto maybe_emit_windows_tls_directory() -> void;
 
     auto get_or_create_test_failed_flag() -> llvm::GlobalVariable*;
     auto get_or_create_test_skipped_flag() -> llvm::GlobalVariable*;
