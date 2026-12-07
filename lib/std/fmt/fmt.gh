@@ -100,9 +100,7 @@ pub const alloc_print = fn(
     comptime fmt: []u8,
     args...,
 ): Result([]mut u8, AllocPrintError) {
-    let mut counter: std.io.CountingWriter = .{};
-    format(&mut counter, fmt, args...)?;
-    let buf = allocator.alloc(u8, counter.count)?;
+    let buf = allocator.alloc(u8, count(fmt, args...))?;
     match (buf_print(buf, fmt, args...)) {
         .ok => {},
         .err => |e| {
