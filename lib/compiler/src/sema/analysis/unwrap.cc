@@ -115,7 +115,9 @@ auto analyzer::emit_flow(ref                 operand_ref,
     auto& target{unref(operand_type)};
 
     // A value holding types, like `Option(type)`, only branches at compile time
-    if (is_comptime() || holds_types(target)) { return comptime_flow(operand_ref, op, shape, src); }
+    if (is_comptime() || holds_types(target) || sema::only_at_comptime(target)) {
+        return comptime_flow(operand_ref, op, shape, src);
+    }
 
     // `branch` only reads its operand, so a `mut?` reference to it is enough
     gir::value address;

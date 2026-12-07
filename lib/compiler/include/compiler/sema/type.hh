@@ -272,6 +272,9 @@ using param_bound_map = ankerl::unordered_dense::map<gsl::not_null<const ast::fu
 // representation
 [[nodiscard]] auto holds_type_values(const type& t) noexcept -> bool;
 
+// A value of `t` has no runtime form: it holds a `type`, or is an untyped number
+[[nodiscard]] auto only_at_comptime(const type& t) noexcept -> bool;
+
 namespace types {
 
 struct unresolved {};
@@ -521,6 +524,8 @@ struct ctor_pattern {
     gsl::span<ip::index> args;
     // The ctor's `param` instructions, whose defaults stand for the arguments left off
     gsl::span<u32> params;
+    // The ctor as a value, which builds the instance an untyped literal like `.empty` takes
+    stdx::option<ip::index> ctor;
 };
 
 struct deferred_call {

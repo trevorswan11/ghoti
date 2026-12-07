@@ -111,6 +111,24 @@ TEST_CASE("a `&mut T` parameter still takes only a written `&mut`") {
                  sema::error::TYPE_MISMATCH);
 }
 
+TEST_CASE("an array passed for a `&[]T` lends its slice") {
+    check_both(R"(
+        const len = fn(s: &[]u8): usize { return s.len; };
+        const sum = fn(xs: &[]i32): i32 {
+            let mut total: i32 = 0;
+            for (*xs) |x| { total += x; }
+            return total;
+        };
+        const t = fn(): i32 {
+            const xs = [_]i32{ 1, 2, 3 };
+            const empty: builtin.Option([]u8) = .empty;
+            const n = len("abcde") + empty.unwrap_or("what").len;
+            return @as(i32, @intCast(n)) + sum(xs);
+        };
+    )",
+               15);
+}
+
 TEST_CASE("a value of another type isn't borrowed for a `&T`") {
     expect_error(R"(
         const P = struct { x: i32 };

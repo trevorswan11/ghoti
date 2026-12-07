@@ -728,8 +728,12 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         }
 
         // An untyped number returns as its default type, which later returns must fit
+        const auto pattern{fn_->return_type->get_data().as_opt<sema::types::ctor_pattern>()};
         if (sema::is_comptime_numeric(type_of(value).get_kind())) {
             fn_->return_type = &comp_.ctx().default_concrete(type_of(value));
+        } else if (pattern && awaits_type(value)) {
+            // `.empty` returned as an `Option(auto)` takes the instance the pattern settles on
+            fn_->return_type = TRY(settled_instance(*pattern, src));
         } else if (is_untyped_literal(value)) {
             return comp_.report(u_,
                                 src,

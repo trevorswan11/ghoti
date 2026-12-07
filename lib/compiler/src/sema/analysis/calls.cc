@@ -418,7 +418,7 @@ auto analyzer::borrow_copy(const operand& value, sema::type& type, const source&
     -> result<operand> {
     // One only compile time has, as a type, is borrowed at compile time wherever the call is
     auto&      ref_type{comp_.ctx().get_reference(sema::types::mut::CONSTANT, type)};
-    const bool comptime_only{sema::holds_type_values(type)};
+    const bool comptime_only{sema::only_at_comptime(type)};
     if (const auto known{comptime_value(value)}; known && (is_comptime() || comptime_only)) {
         return operand{comp_.constants().intern(
             ip::address_value{.symbol = {}, .pointee = {*known}}, ref_type)};
@@ -453,7 +453,7 @@ auto analyzer::borrow_argument(const sema::type& param,
     }};
 
     if (sema::is_same_unqualified(type_of(given), underlying)) {
-        if (sema::holds_type_values(underlying)) {
+        if (sema::only_at_comptime(underlying)) {
             return borrow_copy(TRY(resolve_value(arg, src)));
         }
 
@@ -480,7 +480,10 @@ auto analyzer::borrow_argument(const sema::type& param,
     const bool untyped{(awaits_type(given) && untyped_takes(given, underlying)) ||
                        (sema::is_comptime_numeric(type_of(given).get_kind()) &&
                         sema::is_numeric(underlying.get_kind()))};
-    if (!untyped) { return stdx::option<operand>{}; }
+    // An array, like a string literal, lends the slice of it a `&[]T` reads
+    const bool sliced{type_of(given).get_kind() == sema::type_kind::ARRAY &&
+                      underlying.get_kind() == sema::type_kind::SLICE};
+    if (!untyped && !sliced) { return stdx::option<operand>{}; }
     const auto written{TRY(resolve_value(arg, src))};
     return borrow_copy(TRY(coerce_to(written, underlying, src, site)));
 }

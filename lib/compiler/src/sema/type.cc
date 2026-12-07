@@ -781,6 +781,10 @@ auto holds_type_values_at(const type& t, u32 depth) noexcept -> bool {
 
 auto holds_type_values(const type& t) noexcept -> bool { return holds_type_values_at(t, 0); }
 
+auto only_at_comptime(const type& t) noexcept -> bool {
+    return is_comptime_numeric(t.get_kind()) || holds_type_values(t);
+}
+
 auto is_generic_type(const type& t, bool unmodified) noexcept -> bool {
     const auto kind{t.get_kind()};
     if (kind == type_kind::AUTO) { return true; }

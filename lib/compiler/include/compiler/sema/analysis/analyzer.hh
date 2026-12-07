@@ -1551,6 +1551,9 @@ class analyzer {
     // The pattern `g(args...)` spells when `g` makes a type and an argument holds `auto`
     [[nodiscard]] auto ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
         -> result<stdx::option<sema::type&>>;
+    // The instance an untyped literal given to `pattern` takes, such as `.empty`
+    [[nodiscard]] auto settled_instance(const sema::types::ctor_pattern& pattern, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     // A local generic's call passes the address of the environment it was called through
     [[nodiscard]] auto call_generic(generic_fn&              g,
                                     std::vector<call_arg>    args,

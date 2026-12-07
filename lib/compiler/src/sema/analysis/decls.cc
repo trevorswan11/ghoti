@@ -601,6 +601,7 @@ auto compilation::declare_function(const unit&           u,
     sig.enter(member);
     std::vector<gsl::not_null<sema::type*>>    param_types;
     stdx::option<ast::type_modifier::modifier> self_modifier;
+    bool                                       takes_comptime{false};
     for (const auto param : params) {
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
@@ -631,9 +632,13 @@ auto compilation::declare_function(const unit&           u,
         auto& type{*TRY(sig.signature_type(type_body, param_src))};
         TRY(sig.check_storable(type, param_src));
         TRY(sig.check_passable(type, param_src));
+        // A ctor instance's method taking an untyped number runs only at compile time
         const bool is_void{type.get_kind() == sema::type_kind::VOID_};
-        if ((!sema::is_value_type(type.get_kind()) && !is_void) ||
-            sema::is_comptime_numeric(type.get_kind())) {
+        const bool instance_member{!member.symbol_prefix.empty()};
+        if (instance_member && sema::only_at_comptime(type)) {
+            takes_comptime = true;
+        } else if ((!sema::is_value_type(type.get_kind()) && !is_void) ||
+                   sema::is_comptime_numeric(type.get_kind())) {
             return report(u,
                           param_src,
                           sema::error::COMPILE_TIME_ONLY_VALUE,
@@ -696,11 +701,13 @@ auto compilation::declare_function(const unit&           u,
                       "A `mut?` result needs a `mut?` parameter to take its mutability from");
     }
 
-    const bool comptime_only{is_comptime_only(return_type)};
+    const bool returns_comptime{is_comptime_only(return_type)};
+    const bool comptime_only{returns_comptime || takes_comptime ||
+                             sema::holds_type_values(return_type)};
     const bool infers_return{return_type.get_kind() == sema::type_kind::AUTO};
 
     // A compile-time-only result never reaches the runtime check for a missing `return`
-    if (comptime_only && !writes_return(m, func)) {
+    if (returns_comptime && !writes_return(m, func)) {
         return report(u,
                       src,
                       sema::error::RETURN_TYPE_MISMATCH,

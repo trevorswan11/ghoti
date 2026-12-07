@@ -1463,6 +1463,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Direct, generic, method, closure and function-value calls all borrow; `&mut T` still takes only a written `&mut`, and a `let r: &T = x` still needs `&x`
     - An argument behind a `^align(1)` pointer or `[]align(1)` slice is borrowed as an aligned copy, since a reference assumes its referent's natural alignment
     - A read-only `&auto` parameter takes a value too, binding `&T` for the value's type: `size(p)` for `size = fn(v: &auto)`
+    - An array, a string literal included, lends its slice to a `&[]T`: `opt.unwrap_or("none")` for a `std.Option([]u8)`
 - Comparing structs, unions, arrays and slices passes each side to `builtin`'s comparison by reference, and derived `eq`, `cmp` and `partial_cmp` compare each field where it lives, so comparing large values copies nothing
     - `@field(x, name)` with a computed name reads an aggregate field where it lies, as a literal name already did, so `&@field(x, name)` refers to the field itself
 - `&T` and `&mut T` parameters and results are marked `nonnull` and aligned to their referent for LLVM, so a call that isn't inlined costs less. They aren't marked `dereferenceable`, which would let a load move above a call that frees the referent
@@ -1492,6 +1493,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - As a return type it's inferred, then checked against the pattern
     - A mismatch says whether the argument isn't an instance or which of its arguments differs, and a pattern as a field's or binding's type is `ILLEGAL_AUTO_USAGE`
     - A defaulted argument left off is its default, read against each instance's own earlier arguments: `Vec(auto)` takes only `Vec(T, 4)` when `n` defaults to 4 (#869)
+    - An untyped literal settles the pattern on an instance: each `auto` is the constructor parameter's default, or `comptime_int` for a type, so `.empty` passed or returned as a `std.Option(auto)` is an `Option(comptime_int)`, and `.{ .v = 1 }` is a `Box(comptime_int)`
+    - The parameter takes a default too: `seed: std.Option(auto) = .empty`
+    - An instance's method taking or returning an untyped number, as an `Option(comptime_int)`'s do, runs at compile time, and a compile-time parameter of such a type stays a value in a runtime body
 - Fixed: the address of a type constructor instance's `let` member, as `^G(E).t`, was a stack slot rather than the member's global, so each read gave a different, dangling pointer (#872)
 - Fixed: a compile-time address of a static member, as `const k = P{ .p = ^S.t };`, pointed at a copy of its value rather than its global (#872)
 - Fixed: a compile-time `^*r` of a reference to a global pointed at a copy of the global's value, so `^*r == ^t` was false
