@@ -193,10 +193,10 @@ impl(T: type, E: type) Hashable for std.Result(T, E) where T: Hashable, E: Hasha
 
 impl Hashable for std.cmp.Order {}
 
-const hash_of = fn(value: &auto): u64 where @TypeOf(*value): Hashable {
-    let mut h: Fnv1a_64 = .new();
-    value.hash(&mut h);
-    return h.finish();
+import "verify.gh" as verify;
+
+@[testing] const hash_of = fn(value: &auto): u64 where @TypeOf(*value): Hashable {
+    return verify.hash_of(Fnv1a_64, value);
 };
 
 const bytes_hash = fn(bytes: []u8): u64 {

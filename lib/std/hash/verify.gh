@@ -1,0 +1,26 @@
+import std;
+
+/// Creates a new instance of a `Hasher` `T`
+/// `new` can take a single parameter for a seed or none
+// TODO(tcs): Default seed and use this in `hash_of`
+@[testing] pub const init_hash = fn(
+    comptime T: type,
+    seed: std.Option(auto),
+): T where T: std.hash.Hasher {
+    const NewFn = @typeInfo(@TypeOf(T.new)).function;
+    if (comptime NewFn.params.len == 1) {
+        return T.new(seed.unwrap_or(0));
+    } else {
+        return T.new();
+    }
+};
+
+/// Computes the hash of `value`, assuming T has a `new()` function
+@[testing] pub const hash_of = fn(
+    comptime T: type,
+    value: &auto,
+): u64 where T: std.hash.Hasher, @TypeOf(*value): std.hash.Hashable {
+    let mut h: T = .new();
+    value.hash(&mut h);
+    return h.finish();
+};
