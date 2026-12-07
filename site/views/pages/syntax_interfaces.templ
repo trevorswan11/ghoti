@@ -112,8 +112,27 @@ impl Greeter for Dog {}` }
 				<li>The block is re-instantiated per monomorphization of <code>Ctor</code>; its methods are added to every concrete instantiation</li>
 				<li>Coherence is checked against the <em>base</em> constructor and the interface (with a trait impl): an impl parameter is not "local", so a fully-foreign inherent <code>impl(T: type) foreign.Ctor(T)</code> is rejected</li>
 				<li>The target can also be a slice, array, pointer or integer shape over the parameters: <code>[]T</code>, <code>[n]T</code>, <code>^T</code>, or <code>{ "@Int(s, n)" }</code>, which covers every integer width. These nest, as <code>[][]T</code> or <code>[]Box(T)</code>, and such an impl belongs in the module that declares the interface</li>
-				<li>An impl written on the const form covers the <code>mut</code> and sentinel forms too (<code>[]T</code> covers <code>[]mut T</code> and <code>[:0]T</code>), while one written on <code>[]mut T</code> covers only that. Two impls of one interface that both cover a type are a <code>DUPLICATE_IMPL</code></li>
+				<li>An impl written on the const form covers the <code>mut</code> and sentinel forms too (<code>[]T</code> covers <code>[]mut T</code> and <code>[:0]T</code>), while one written on <code>[]mut T</code> covers only that. Two impls of one interface that both cover a type follow the overlap rules under Coherence</li>
 				<li>A reference has its referent's impls, so no impl targets <code>&amp;T</code></li>
+				<li>The interface's arguments may name the impl's parameters: <code>{ "impl(T: type) Equivalent(T) for Box(T)" }</code> gives <code>Box(u32)</code> the interface <code>Equivalent(u32)</code> and nothing else</li>
+				<li>A type declared inside the block, as an iterator type, reads the block's members by bare name and is one type per instance the impl applies to</li>
+			</ul>
+		</li>
+		<li>
+			<strong>Blanket impl</strong>: <code>{ "impl(T: type) I for T where ..." }</code>
+			<ul>
+				<li>Gives <code>I</code> to every type its <code>where</code> clause admits, the language's own types included: <code>{ "impl(K: type) Equivalent(K) for K where K: Equatable" }</code></li>
+				<li>It implements an interface; an inherent <code>{ "impl(T: type) T" }</code> would give every type its members and is rejected</li>
+				<li>Like any impl with an interface it belongs in the module that declares the interface</li>
+			</ul>
+		</li>
+		<li>
+			<strong>Parameters the interface fixes</strong>: <code>{ "impl(T: type, U: type) Into(U) for T where U: From(T)" }</code>
+			<ul>
+				<li>A parameter the target leaves open is taken from the interface asked for, so the impl is a family with one member per <code>Into(U)</code></li>
+				<li>It's found wherever the interface is known: a <code>where</code> bound, <code>{ "@implements" }</code>, <code>{ "Into(u64).into(x)" }</code>, or a <code>&amp;dyn Into(u64)</code></li>
+				<li>A bare <code>x.into()</code> takes the interface from the result type its context expects, as in <code>{ "let y: u64 = x.into();" }</code>; with none it asks for one</li>
+				<li>A parameter neither the target nor the interface names is rejected</li>
 			</ul>
 		</li>
 	</ul>
@@ -216,10 +235,18 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 			<strong>Orphan rule</strong>: <code>{ "impl I for T" }</code> is accepted only while compiling the module that declares <code>I</code> or the module that declares the base type constructor of <code>T</code>
 		</li>
 		<li>
-			<strong>Uniqueness</strong>: at most one <code>{ "impl I for T" }</code> across the whole program. Identity is the canonical type, never the name, so <code>a.Writer</code> and <code>b.Writer</code> are independent interfaces and one type may implement both
+			<strong>Overlap</strong>: every impl of one interface is compared with the others where it's written, before anything uses them. Two overlap when some type and interface instance fit both, the <code>where</code> clauses aside
+			<ul>
+				<li>When one covers only types the other does, it's the more specific and wins for them: <code>impl Show for u8</code> over <code>{ "impl(T: type) Show for T" }</code>, <code>{ "Box(T)" }</code> over <code>T</code>, <code>[]u8</code> over <code>[]T</code></li>
+				<li>Any other overlap is a <code>DUPLICATE_IMPL</code> at the later impl, pointing at the other: two blankets of one interface, or <code>{ "Pair(T, i32)" }</code> beside <code>{ "Pair(u8, U)" }</code>, which meet at <code>{ "Pair(u8, i32)" }</code></li>
+				<li>Identity is the canonical type, never the name, so <code>a.Writer</code> and <code>b.Writer</code> are independent interfaces and one type may implement both</li>
+			</ul>
 		</li>
 		<li>
-			<strong>Method-name clash</strong>: when a type ends up with two same-named methods from two impls visible in one scope, then a bare call is a hard error; the qualified / <code>&amp;dyn</code>-coerced forms always resolve
+			<strong>Method-name clash</strong>: when a type ends up with two same-named methods from two impls, a bare <code>x.f()</code> is an <code>AMBIGUOUS_METHOD</code>. <code>{ "I.f(x, args...)" }</code> names the interface and calls its <code>f</code>, through a bound, a <code>dyn</code>, or the type's impl, with that interface's default arguments. Inside an interface's own methods, <code>self.f()</code> is the interface's <code>f</code> unless the type declares one itself
+		</li>
+		<li>
+			<code>I.f</code> without a call is a generic function whose first parameter is the receiver, so it passes where a function is taken: <code>{ "apply(I.f, &x)" }</code>
 		</li>
 	</ul>
 	<h2>Static dispatch</h2>
@@ -256,13 +283,13 @@ pub const main = fn(): i32 {
 			A <code>&amp;dyn I</code> / <code>^dyn I</code> is a <strong>two-word fat pointer</strong>: <code>{ "{ data: ^opaque, vtable: ^const <vtable-of-I> }" }</code>. The compiler emits one lazily-materialized private <code>const</code> vtable per <code>(I, T)</code> impl; a <code>dyn</code>-callable method loads its slot from the vtable and calls it indirectly with <code>data</code> in place of <code>self</code>. Non-overridden default methods occupy a slot too, monomorphized for <code>T</code>
 		</li>
 		<li>
-			<strong>Coercion</strong> is implicit: a <code>&amp;T</code> / <code>^T</code> (where <code>T</code> implements <code>I</code>) becomes a <code>&amp;dyn I</code> / <code>^dyn I</code> at call arguments, assignments, returns, and field initializers. <code>{ "@as(&mut dyn Writer, &mut file)" }</code> is the explicit form. <code>&amp;dyn A</code> never coerces to <code>&amp;dyn B</code> (no sub-interface hierarchy)
+			<strong>Coercion</strong> is implicit: a <code>&amp;T</code> / <code>^T</code> (where <code>T</code> implements <code>I</code>) becomes a <code>&amp;dyn I</code> / <code>^dyn I</code> at call arguments, assignments, returns, and field initializers. <code>{ "@as(&mut dyn Writer, &mut file)" }</code> is the explicit form. A <code>&amp;dyn B</code> coerces to a <code>&amp;dyn A</code> of any interface <code>B</code> requires, and calls <code>A</code>'s methods directly, as its vtable holds the vtables of the interfaces <code>B</code> requires
 		</li>
 		<li>
 			<strong>Associated-type binding</strong>: an interface with an unbound, undefaulted associated type must have it pinned at the use site with the call-like form: <code>&amp;dyn Iterator(Item = u8)</code>, <code>&amp;dyn Map(Key = []u8, Value = i32)</code>. The binding is substituted into the method signatures, so <code>it.next()</code> through <code>&amp;dyn Iterator(Item = u8)</code> is typed <code>u8</code>. An unbound associated type is an error
 		</li>
 		<li>
-			An interface is <strong><code>dyn</code>-safe</strong> only if every method takes <code>self</code> by <code>&amp;</code> / <code>^</code> and names <code>{ "@This()" }</code> only behind <code>&amp;</code> / <code>^</code>. A by-value <code>self</code> (or a bare <code>{ "@This()" }</code> parameter / return) makes the interface not <code>dyn</code>-safe; it is still usable for static dispatch
+			An interface is <strong><code>dyn</code>-safe</strong> only if every method, its required interfaces' included, takes <code>self</code> by <code>&amp;</code> / <code>^</code> and names <code>{ "@This()" }</code> only behind <code>&amp;</code> / <code>^</code>. A by-value <code>self</code> (or a bare <code>{ "@This()" }</code> parameter / return) makes the interface not <code>dyn</code>-safe; it is still usable for static dispatch
 		</li>
 		<li>
 			<code>{ "@dynCast(^T | &mut T, w)" }</code> recovers a concrete pointer/reference from a <code>&amp;dyn I</code> / <code>^dyn I</code>. It is <strong>unsafe and unchecked</strong>: it reinterprets <code>w</code>'s erased <code>data</code> pointer with no RTTI. If <code>w</code> does not actually point at a <code>T</code>, behavior is undefined
