@@ -277,10 +277,9 @@ const no_args = fn(): []Arg {
             return (x + alignment - 1) & ~(alignment - 1);
         };
 
-        /// Gives the main thread its static thread-local storage from the executable's `PT_TLS`
-        /// template, as a libc would. The environment and then the auxiliary vector follow
-        /// `argv`, and the auxiliary vector locates the program headers.
+        /// Gives the main thread its static thread-local storage from the executable's `PT_TLS` template.
         @[no_builtins] const init_tls = fn(argc: usize, argv: ^^u8): void {
+            // The environment and then the auxiliary vector follow `argv` to find program headers
             const word = @sizeOf(usize);
             let mut at = @intFromPtr(argv) + (argc + 1) * word;
             while (*@ptrFromInt(^usize, at) != 0) : (at += word) {}
@@ -312,7 +311,7 @@ const no_args = fn(): []Arg {
             let template = @intCast(usize, tls.p_vaddr) + bias;
 
             @cfg (arch == .x86_64) {
-                // Variant II: the block ends at the thread pointer, whose first word points at it
+                // The block ends at the thread pointer, whose first word points at it
                 let block_len = align_up(mem_len, alignment);
                 let base = map_zeroed(alignment + block_len + word);
                 let tp = align_up(base + block_len, alignment);
@@ -320,7 +319,7 @@ const no_args = fn(): []Arg {
                 *@ptrFromInt(^mut usize, tp) = tp;
                 set_thread_pointer(tp);
             } else @cfg (arch == .aarch64) {
-                // Variant I: a two-word control block at the thread pointer, then the block
+                // A two-word control block at the thread pointer, then the block
                 let tcb_len = align_up(2 * word, alignment);
                 let base = map_zeroed(alignment + tcb_len + mem_len);
                 let tp = align_up(base, alignment);
