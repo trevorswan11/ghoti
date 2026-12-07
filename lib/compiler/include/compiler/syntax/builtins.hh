@@ -63,6 +63,7 @@ enum class builtin_t : u8 {
     CLZ,
     CTZ,
     BYTE_SWAP,
+    BIT_REVERSE,
     POPCOUNT,
     ABS,
     SQRT,
@@ -207,6 +208,7 @@ constexpr builtin_def MUL_ADD{"@mulAdd", builtin_t::MUL_ADD};
 constexpr builtin_def CLZ{"@clz", builtin_t::CLZ};
 constexpr builtin_def CTZ{"@ctz", builtin_t::CTZ};
 constexpr builtin_def BYTE_SWAP{"@byteSwap", builtin_t::BYTE_SWAP};
+constexpr builtin_def BIT_REVERSE{"@bitReverse", builtin_t::BIT_REVERSE};
 constexpr builtin_def POPCOUNT{"@popCount", builtin_t::POPCOUNT};
 constexpr builtin_def ABS{"@abs", builtin_t::ABS};
 constexpr builtin_def SQRT{"@sqrt", builtin_t::SQRT};
@@ -354,6 +356,7 @@ constexpr std::array ALL_BUILTINS{
     builtins::CLZ,
     builtins::CTZ,
     builtins::BYTE_SWAP,
+    builtins::BIT_REVERSE,
     builtins::POPCOUNT,
     builtins::ABS,
     builtins::SQRT,

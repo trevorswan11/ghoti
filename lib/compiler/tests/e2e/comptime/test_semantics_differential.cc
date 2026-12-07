@@ -183,6 +183,7 @@ auto int_builtins() -> std::vector<diff::expr_template> {
         }
         // A byte swap needs whole bytes
         if (type.bits % 8 == 0) { templates.emplace_back(call("@byteSwap", type, 1)); }
+        templates.emplace_back(call("@bitReverse", type, 1));
         for (const std::string_view builtin : {"@clz", "@ctz", "@popCount"}) {
             templates.emplace_back<diff::expr_template>({
                 .text     = fmt::format("{}({{0}})", builtin),
