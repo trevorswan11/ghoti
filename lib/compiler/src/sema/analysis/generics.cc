@@ -766,8 +766,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
         }
 
-        // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on, and a
-        // compile-time one like `Option(comptime_int)` binds its value
+        // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on
         const auto pattern{declared ? declared->get_data().as_opt<sema::types::ctor_pattern>()
                                     : stdx::none};
         const bool settled{pattern && awaits_type(arg)};
@@ -1112,8 +1111,7 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern, const 
     }};
     if (!g) { return unsettled(0); }
 
-    // Each argument the pattern fixes is kept, and each `auto` is its default, or `comptime_int`
-    // for a type, like an untyped number given to `auto`
+    // Each argument the pattern fixes is kept, and each `auto`/`comptime_int is its default
     const auto&           m{*g->owner->uir};
     analyzer              defaults{comp_, *g->owner};
     auto&                 constants{comp_.constants()};
