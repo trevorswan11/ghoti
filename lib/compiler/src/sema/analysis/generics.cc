@@ -1156,8 +1156,6 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
         }
     }
 
-    // Each argument the pattern fixes is kept, and each other is chosen, its default, or
-    // `comptime_int` for a type, like an untyped number given to `auto`
     const auto build{
         [&](gsl::span<const stdx::option<ip::index>> chosen) -> result<gsl::not_null<sema::type*>> {
             analyzer              defaults{comp_, *g->owner};
@@ -1204,8 +1202,7 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
     const auto call{literal ? literal->as_opt<implicit_call>() : stdx::none};
     if (!call || open.empty()) { return &base; }
 
-    // `.name(args)` fills an open slot with an argument's type when the member's parameter there
-    // is that slot, as `.of(x)` says what an `Option(auto)` holds
+    // `.name(args)` fills an open slot with an argument's type if the slot is typed as such
     auto       rec{record(call->inst)};
     const auto named{as_inst(*rec.ref_field())};
     rec.skip_ref();

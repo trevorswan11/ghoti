@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <gsl/span>
 #include <gsl/util>
+#include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -20,6 +21,7 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/analysis/analyzer.hh"
+#include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/helpers.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/messages.hh"
@@ -30,6 +32,7 @@
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/big_int.hh"
+#include "support/diagnostic.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
@@ -1056,8 +1059,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
             src,
             {.what = use_site::kind::STORE, .from = init_ref, .computes_in_target = true}));
 
-        // A pattern settled on a compile-time instance, like `Option(comptime_int)`, binds its
-        // value
+        // A pattern settled on a compile-time instance binds its value
         if (pattern && sema::only_at_comptime(*declared)) {
             return operand{TRY(require_comptime(value, src))};
         }
