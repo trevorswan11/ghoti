@@ -1525,6 +1525,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A `&dyn B` reaches the methods of every interface `B` requires and coerces to a `&dyn A` of each, as its vtable holds theirs. A required interface's by-value `self` makes `B` unsafe for `dyn` too
 - Fixed: a type declared by a member of a type constructor instance, as `Iter` in `fn(comptime T: type): type { return struct { pub const Iter = struct { ... }; }; }`, was one type shared by every instance and couldn't read the instance's members, so `const Self = @This()` read from it named the nested type. Each instance now has its own, named `Outer(u32).Iter`, which reads the instance's members by bare name. A type declared in a parameterized impl reads the impl's members the same way
 - Fixed: hovering a method an impl gives a type showed no signature
+- Fixed: a `threadlocal` global crashed every Linux program that read it and read garbage on Windows, as nothing set up thread-local storage without a C runtime. Linux's entry now maps each executable's TLS block and sets the thread pointer, and a Windows module with thread-locals carries the TLS directory a CRT would supply
+- Fixed: an error in `std/start.gh` failed the build with no message
 - Fixed: `.{}` didn't initialize a zero-length array
 - An array read from memory as a vector, as `let v: @Vector(16, u8) = *p;`, is one vector load instead of a load and an insert per lane, which aarch64 didn't fold back together
 
