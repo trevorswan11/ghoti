@@ -843,7 +843,11 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                             name));
         }
     }
-    if (found) { return *found; }
+    if (found) {
+        // A method an impl gives hovers as its signature too
+        if (found->is<function_ref>()) { note_resolved_member(src, *found); }
+        return *found;
+    }
 
     // A field belongs to each value of the type, not to the type
     if (n) { TRY(comp_.require_fields(u_, src, owner)); }
