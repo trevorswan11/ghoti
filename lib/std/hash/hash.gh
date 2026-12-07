@@ -14,6 +14,15 @@ test {
     import "fnv.gh";
 }
 
+import "crc.gh" as crc;
+
+pub const Crc32 = crc.Crc32;
+pub const Crc64 = crc.Crc64;
+
+test {
+    import "crc.gh";
+}
+
 /// An algorithm that turns bytes into a `u64`
 pub const Hasher = interface {
     /// Feeds bytes in. Writing `a` then `b` must hash the same as writing `a ++ b`.
