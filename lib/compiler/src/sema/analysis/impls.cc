@@ -1,14 +1,17 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -29,7 +32,6 @@
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
-#include "stdx/assert.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 
@@ -786,11 +788,8 @@ auto compilation::impl_for(sema::type& target, sema::type& iface)
     return stdx::option<impl_instance&>{};
 }
 
-auto compilation::unify_patterns(sema::type&                                             a,
-                                 sema::type&                                             b,
-                                 const ankerl::unordered_dense::set<const sema::type*>&  vars,
-                                 std::vector<std::pair<const sema::type*, sema::type*>>& bound,
-                                 u32 depth) -> bool {
+auto compilation::unify_patterns(
+    sema::type& a, sema::type& b, const type_set_t& vars, var_vec_t& bound, u32 depth) -> bool {
     constexpr u32 MAX_DEPTH{64};
     if (depth > MAX_DEPTH) { return true; }
     const auto resolved{[&](sema::type* t) {
@@ -878,10 +877,10 @@ auto compilation::unify_patterns(sema::type&                                    
 auto compilation::check_impl_coherence() -> void {
     // Each impl's target and interface, built with a stand-in for each type parameter
     struct pattern {
-        gsl::not_null<const impl_entry*>                entry;
-        gsl::not_null<sema::type*>                      target;
-        gsl::not_null<sema::type*>                      iface;
-        ankerl::unordered_dense::set<const sema::type*> vars;
+        gsl::not_null<const impl_entry*> entry;
+        gsl::not_null<sema::type*>       target;
+        gsl::not_null<sema::type*>       iface;
+        type_set_t                       vars;
     };
     struct conflict {
         gsl::not_null<const impl_entry*> later;
@@ -900,9 +899,9 @@ auto compilation::check_impl_coherence() -> void {
             if (shape.interface.empty()) { continue; }
             const auto& src{m.src_of(entry->inst)};
 
-            analyzer                                        a{*this, u};
-            ankerl::unordered_dense::set<const sema::type*> vars;
-            bool                                            usable{true};
+            analyzer   a{*this, u};
+            type_set_t vars;
+            bool       usable{true};
             for (const auto param : shape.params) {
                 record_reader p{m, m.data_of(param).pl.extra};
                 const auto    name{p.str_field()};
@@ -936,12 +935,13 @@ auto compilation::check_impl_coherence() -> void {
         }
 
         // Only impls of one interface, or of one interface ctor's instances, can overlap
-        const auto interface_key{[&](const pattern& p) -> std::pair<const void*, u64> {
+        const auto interface_key{[&](const pattern& p) -> std::pair<uptr, u64> {
             const auto n{nominal_of(*p.iface)};
             if (n && n->creator) {
-                return {n->creator->owner.get(), u64{std::to_underlying(n->creator->decl)}};
+                return {reinterpret_cast<uptr>(n->creator->owner.get()),
+                        u64{std::to_underlying(n->creator->decl)}};
             }
-            return {p.iface.get(), ~u64{0}};
+            return {reinterpret_cast<uptr>(p.iface.get()), ~u64{0}};
         }};
         std::ranges::stable_sort(patterns, std::less{}, interface_key);
 
@@ -955,7 +955,7 @@ auto compilation::check_impl_coherence() -> void {
                 const auto  meets{[&](const pattern& rigid, const pattern& open, bool both) {
                     auto vars{open.vars};
                     if (both) { vars.insert(rigid.vars.begin(), rigid.vars.end()); }
-                    std::vector<std::pair<const sema::type*, sema::type*>> bound;
+                    var_vec_t bound;
                     return unify_patterns(*rigid.target, *open.target, vars, bound) &&
                            unify_patterns(*rigid.iface, *open.iface, vars, bound);
                 }};
@@ -967,8 +967,8 @@ auto compilation::check_impl_coherence() -> void {
                 } else if (second_within && !first_within) {
                     specific_over_.insert({second.entry.get(), first.entry.get()});
                 } else {
-                    conflicts.emplace_back(conflict{
-                        .later = second.entry, .earlier = first.entry, .same = first_within});
+                    conflicts.emplace_back<conflict>(
+                        {.later = second.entry, .earlier = first.entry, .same = first_within});
                 }
             }
         }

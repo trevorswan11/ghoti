@@ -4,7 +4,6 @@
 #include <atomic>
 #include <functional>
 #include <ranges>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -88,6 +87,10 @@ class compilation {
         gsl::not_null<const mod::module_t*> origin;
         source_span                         span;
     };
+
+    using type_set_t = ankerl::unordered_dense::set<gsl::not_null<const sema::type*>>;
+    using var_vec_t =
+        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<sema::type*>>>;
 
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
@@ -769,6 +772,12 @@ class compilation {
     auto add_call_notes(sema::diagnostic& d) const -> void;
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed
     auto add_unit(mod::module_t& source, const module_t& uir) -> const unit&;
+    // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
+    [[nodiscard]] auto unify_patterns(sema::type&       a,
+                                      sema::type&       b,
+                                      const type_set_t& vars,
+                                      var_vec_t&        bound,
+                                      u32               depth = 0) -> bool;
 
   private:
     ghoti::arena                            arena_;
@@ -797,16 +806,9 @@ class compilation {
     // Impls whose parameters a target leaves to the interface asked for, by target
     ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
     // Pairs of impls of one interface where the first covers a subset of the second's types
-    std::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
+    ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
     // Pairs of impls already reported as overlapping, which a use doesn't report again
-    std::set<std::pair<const impl_entry*, const impl_entry*>> overlapping_;
-    // Whether `a` and `b`, built from stand-ins, name a common type, binding the stand-ins in
-    // `vars` as they go; one outside `vars` is a type of its own
-    [[nodiscard]] auto unify_patterns(sema::type&                                             a,
-                                      sema::type&                                             b,
-                                      const ankerl::unordered_dense::set<const sema::type*>&  vars,
-                                      std::vector<std::pair<const sema::type*, sema::type*>>& bound,
-                                      u32 depth = 0) -> bool;
+    ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> overlapping_;
     ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;
@@ -860,7 +862,7 @@ class compilation {
     std::vector<function_export> exports_;
     std::vector<modified_call>   modified_calls_;
     // Each type whose impls were checked
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
+    type_set_t checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
         requirements_;
     struct derived_requirement_entry {
@@ -889,7 +891,7 @@ class compilation {
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
     // Each type whose impls were applied for a member lookup
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> scanned_impls_;
+    type_set_t scanned_impls_;
     // How many aggregates' fields are resolving inside one another
     usize fields_depth_{0};
     // Types declared while fields resolved, which may hold the resolving ones by value
