@@ -184,6 +184,9 @@ struct generic_fn {
     bool runaway{false};
     // How many of its instances were made by one of its own instances
     usize self_made{0};
+    // `I.f` used as a value: each call or signature takes the `f` of its receiver's impl of `I`
+    stdx::option<sema::type&> dispatch{};
+    std::string_view          dispatch_name{};
 };
 
 // What a function declared inside a type sees of it

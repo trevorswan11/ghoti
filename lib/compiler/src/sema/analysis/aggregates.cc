@@ -223,7 +223,8 @@ auto compilation::nominal_of(const sema::type& t) -> stdx::option<nominal&> {
 auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
     const auto n{nominal_of(t)};
     if (!n || n->name != default_name(t.get_kind())) { return; }
-    n->name = std::string{name};
+    // Each instance has its own, so the instance tells them apart
+    n->name = n->enclosing ? fmt::format("{}.{}", n->enclosing->name, name) : std::string{name};
     ctx_.user_type_names.insert_or_assign(*n->type, lasting_name(n->name));
 }
 
@@ -291,9 +292,23 @@ auto compilation::resolve_pending_fields() -> void {
 
 auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand> {
     // A type is distinct per captured value set, even when declared via a generic's `const`
-    auto       captures{TRY(captured_values(inst, kind))};
-    const auto identity{captures};
-    auto&      n{comp_.declare_nominal(u_, inst, kind, identity)};
+    auto captures{TRY(captured_values(inst, kind))};
+    auto identity{captures};
+
+    // One declared by a ctor instance's member is one per instance, as it may read the instance's
+    const auto enclosing{scope_ && (scope_->in_call || !scope_->symbol_prefix.empty())
+                             ? scope_
+                             : stdx::option<nominal&>{}};
+    if (enclosing) { identity.emplace_back(interned_type(*enclosing->type)); }
+
+    // As is one a parameterized impl's member declares, for each target the impl applies to
+    const auto in_impl{impl_ && !impl_->params.empty() ? impl_ : stdx::option<impl_instance&>{}};
+    if (in_impl) {
+        identity.emplace_back(interned_type(*in_impl->target));
+        identity.insert(identity.end(), in_impl->params.begin(), in_impl->params.end());
+    }
+
+    auto& n{comp_.declare_nominal(u_, inst, kind, identity)};
     if (n.state == nominal_state::DECLARED && n.captures.empty()) {
         n.captures = std::move(captures);
         // One type per set of captured values, so its members and its name are kept apart
@@ -301,6 +316,8 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
             n.symbol_prefix = fmt::format("cap{}", n.type->get_symbol_table_idx());
         }
     }
+    if (enclosing && !n.enclosing) { n.enclosing.emplace(*enclosing); }
+    if (in_impl && !n.enclosing_impl) { n.enclosing_impl.emplace(*in_impl); }
 
     return interned_type(*n.type);
 }
@@ -754,6 +771,15 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     // A builtin type has only the members impls add to it
     const auto n{comp_.nominal_of(owner)};
 
+    // `I.f` as a value is the `f` of whichever impl of `I` its receiver has
+    if (owner.get_kind() == sema::type_kind::INTERFACE && n) {
+        const auto methods{comp_.interface_methods(*n)};
+        const auto method{std::ranges::find(methods, name, &interface_method::name)};
+        if (method != methods.end() && shape_of_signature(*n->owner->uir, method->func).has_self) {
+            return operand{generic_ref{&comp_.interface_dispatcher(*n, name)}};
+        }
+    }
+
     // A use from another module is located at what it reaches in that module
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::option<const namespace_info&>{}};
     if (ns) {
@@ -817,7 +843,11 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                             name));
         }
     }
-    if (found) { return *found; }
+    if (found) {
+        // A method an impl gives hovers as its signature too
+        if (found->is<function_ref>()) { note_resolved_member(src, *found); }
+        return *found;
+    }
 
     // A field belongs to each value of the type, not to the type
     if (n) { TRY(comp_.require_fields(u_, src, owner)); }

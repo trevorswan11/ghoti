@@ -1200,7 +1200,7 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
     std::vector<stdx::option<ip::index>> chosen(pattern.params.size());
     auto&                                base{*TRY(build(chosen))};
     const auto call{literal ? literal->as_opt<implicit_call>() : stdx::none};
-    if (!call || open.empty()) { return &base; }
+    if (!call || open.empty() || mod().tag_of(call->inst) != tag::call) { return &base; }
 
     // `.name(args)` fills an open slot with an argument's type if the slot is typed as such
     auto       rec{record(call->inst)};
@@ -1250,6 +1250,8 @@ auto analyzer::call_generic(generic_fn&              g,
                             const source&            callee_src,
                             stdx::option<gir::value> env) -> result<operand> {
     PROFILE_FUNCTION();
+    if (g.dispatch) { return call_dispatched(g, std::move(args), src); }
+
     // A type constructor called with an `auto` among its arguments is the pattern of its instances
     if (const auto pattern{TRY(ctor_pattern(g, args))}) { return operand{pattern->get_ip_index()}; }
 

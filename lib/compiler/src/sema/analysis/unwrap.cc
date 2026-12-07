@@ -269,7 +269,8 @@ auto analyzer::analyze_unwrap(inst_id inst) -> result<operand> {
     const auto  op{TRY(resolve_value(operand_ref, src))};
 
     // `.name(args)?` waits for the payload type whose member it calls
-    if (const auto call{op.as_opt<implicit_call>()}) {
+    if (const auto call{op.as_opt<implicit_call>()};
+        call && mod().tag_of(call->inst) == tag::call) {
         return implicit_unwrap{.inst = inst, .call = call->inst};
     }
     return unwrap_value(inst, op);

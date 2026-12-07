@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/ostream.h>
+#include <gsl/util>
 
 #include "compiler/codegen/llvm_scope.hh"
 #include "compiler/codegen/opt_level.hh"
@@ -13,6 +14,7 @@
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/options.hh"
 #include "support/bin_utils.hh"
+#include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -322,6 +324,30 @@ TEST_CASE("build_exe reports an error in what main reaches") {
     cmd::build_exe     cmd{{.input_path = src_file, .output_path = exe_file}, errors};
     CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
     CHECK(errors.view().contains("TYPE_MISMATCH"));
+}
+
+TEST_CASE("build_exe reports an error in the start module rather than failing silently") {
+    codegen::llvm_scope scope;
+    tempfile            src_file{"test_exe_bad_start.gh"};
+    tempfile            start_file{"test_exe_bad_start_entry.gh"};
+    tempfile            exe_file{"test_exe_bad_start_out"};
+    {
+        std::ofstream out{src_file.path};
+        fmt::print(out, "pub const main = fn(): i32 {{ return 0; }};\n");
+    }
+    {
+        std::ofstream out{start_file.path};
+        fmt::print(out, "const entry = fn(): i32 {{ return not_declared_anywhere; }};\n");
+    }
+
+    const std::string previous{get_env("GHOTI_START").value_or("")};
+    const auto        restore{gsl::finally([&] { set_env("GHOTI_START", previous); })};
+    set_env("GHOTI_START", start_file.path.string());
+
+    std::ostringstream errors;
+    cmd::build_exe     cmd{{.input_path = src_file, .output_path = exe_file}, errors};
+    CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
+    CHECK(errors.view().contains("not_declared_anywhere"));
 }
 
 } // namespace ghoti::tests

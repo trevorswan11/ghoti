@@ -28,6 +28,8 @@ enum class nominal_state : u8 {
     FAILED,
 };
 
+struct impl_instance;
+
 // A struct, union or enum type a `*_decl` instruction created
 struct nominal {
     gsl::not_null<const unit*> owner;
@@ -47,6 +49,10 @@ struct nominal {
     ankerl::unordered_dense::map<decl_id, decl_state> members{};
     // The ctor instance whose call created it
     stdx::option<const instance&> creator{};
+    // The instance type whose member declares it, whose members it reads by bare name
+    stdx::option<nominal&> enclosing{};
+    // The parameterized impl instance whose member declares it, read the same way
+    stdx::option<impl_instance&> enclosing_impl{};
     // The declaration whose value it is, which an interface's default methods are declared under
     stdx::option<decl_id> declaring_decl{};
     // Built by `@Struct`, `@Union`, `@Enum` or `||`, so `inst` is no aggregate declaration
@@ -185,6 +191,8 @@ struct body_method {
 struct impl_key {
     gsl::not_null<const impl_entry*> entry;
     gsl::not_null<const sema::type*> target;
+    // The interface asked for, when the impl has parameters only the interface fixes
+    const sema::type* interface{nullptr};
 
     [[nodiscard]] auto operator==(const impl_key&) const noexcept -> bool = default;
 };

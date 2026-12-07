@@ -152,6 +152,8 @@ class llvm_lowering {
     // `SPLAT`, `EXTRACT_LANE`, ... `REDUCE`
     auto emit_vector_op(const gir::instruction& inst) -> llvm::Value*;
     auto emit_repack(llvm::Value* from, llvm::Type* to) -> llvm::Value*;
+    // The array `from` just loaded, loaded again as the vector `to` when their layouts agree
+    auto reload_as_vector(llvm::Value* from, llvm::Type* to) -> llvm::Value*;
     auto emit_reduce(const gir::instruction& inst, llvm::Value* vec) -> llvm::Value*;
     // `scalar_op` applied to each lane of `operands` (all vectors of one length) in turn, for an
     // operation LLVM has no vector form of on this target
@@ -209,6 +211,8 @@ class llvm_lowering {
     auto               lower_definitions(const gir::module_t& gir_mod) -> void;
     auto               finalize_runtime_support() -> void;
     auto               maybe_emit_mingw_main_stub() -> void;
+    // The TLS directory a Windows CRT's `tlssup` would give a module with thread-locals
+    auto maybe_emit_windows_tls_directory() -> void;
 
     auto get_or_create_test_failed_flag() -> llvm::GlobalVariable*;
     auto get_or_create_test_skipped_flag() -> llvm::GlobalVariable*;

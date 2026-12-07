@@ -345,7 +345,30 @@ auto analyzer::field_call_unmodified(inst_id              inst,
             return call_through_field(object_ref, name, args, src);
         }
 
-        return call_method(*owner, object_ref, name, args, pack_mask, src);
+        // A method only an impl the interface fixes gives waits for the type it must return
+        if (!TRY(has_direct_member(*owner, name)) &&
+            TRY(comp_.has_interface_bound_method(*owner, name))) {
+            return implicit_call{inst};
+        }
+
+        // In interface defaults/wrappers, `self.f()` calls the interface's `f` unless overridden
+        stdx::option<sema::type&> through;
+        if (impl_ && impl_->interface && impl_->target.get() == &*owner) {
+            const auto iface{comp_.nominal_of(*impl_->interface)};
+            const auto own{comp_.nominal_of(*owner)};
+            const auto ns{own ? own->owner->uir->namespace_of(own->inst)
+                              : stdx::option<const namespace_info&>{}};
+            const bool declared{ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
+                                    return own->owner->uir->string(
+                                               own->owner->uir->decl_at(d).name) == name;
+                                })};
+            if (iface && !declared &&
+                std::ranges::contains(
+                    comp_.interface_methods(*iface), name, &interface_method::name)) {
+                through.emplace(*impl_->interface);
+            }
+        }
+        return call_method(*owner, object_ref, name, args, pack_mask, src, through);
     }
 
     // A type's own function is called like any other, packs spread into its arguments
@@ -355,7 +378,18 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         return call_expanding(member, args, pack_mask, src, src);
     }
 
-    auto&      owner{comp_.constants().type_at(*index)};
+    auto& owner{comp_.constants().type_at(*index)};
+
+    // `I.f(x, ...)` is the `f` of `x`'s impl of `I`, which `x.f(...)` may not single out
+    if (const auto iface{owner.get_kind() == sema::type_kind::INTERFACE ? comp_.nominal_of(owner)
+                                                                        : stdx::none};
+        iface && !args.empty() &&
+        std::ranges::any_of(comp_.interface_methods(*iface), [&](const auto& m) {
+            return m.name == name && shape_of_signature(*iface->owner->uir, m.func).has_self;
+        })) {
+        return call_through_interface(owner, inst, name, args, pack_mask, src);
+    }
+
     const auto member{TRY(member_of(owner, name, src))};
     if (const auto generic{member.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;

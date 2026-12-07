@@ -334,3 +334,41 @@ test Hashable "hashing folds at compile time" {
     let first: []u8 = "ab";
     @expect(folded == pair_hash(first));
 }
+
+@cfg (std.os.HAS_BACKEND) {
+    let mut seed_key: u64 = 0; /// Provides by the OS
+    let mut seeds_given: u64 = 0; /// Number of seeds given from the key
+
+    /// A fresh seed for a keyed hasher.
+    /// - Each call gives a new seed on any thread.
+    /// - The OS is asked once per process
+    pub const random_seed = fn(): u64 {
+        let mut key = @atomicLoad(u64, ^mut seed_key, .acquire);
+        if (key == 0) {
+            let fresh = std.random.os_seed() | 1;
+            let mut actual: u64 = 0;
+            let won = @cmpxchgStrong(u64, ^mut seed_key, 0, fresh, .acq_rel, .acquire, ^mut actual);
+            key = if (won) fresh else actual;
+        }
+
+        // The `n`th output of a SplitMix64 stream over its key.
+        let n = @atomicRmw(u64, ^mut seeds_given, .add, 1, .relaxed);
+        let mut stream: std.random.SplitMix64 = .new(key +% n *% 0x9E3779B97F4A7C15u64);
+        return stream.next();
+    };
+
+    test random_seed "gives a new seed each call" {
+        let a = random_seed();
+        let b = random_seed();
+        let c = random_seed();
+        @expect(a != b and b != c and a != c);
+    }
+
+    test random_seed "seeds hashers that disagree" {
+        let mut h1 = Wyhash.new(random_seed());
+        let mut h2 = Wyhash.new(random_seed());
+        h1.write("key");
+        h2.write("key");
+        @expect(h1.finish() != h2.finish());
+    }
+}

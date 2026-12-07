@@ -122,6 +122,11 @@ auto analyzer::untyped_takes(const operand& op, const sema::type& target) const 
     }
     if (op.is<cast_ref>()) { return true; }
     if (op.is<slice_literal>()) { return kind == type_kind::SLICE; }
+    // A method call waiting for its result type takes any type that picks an impl
+    if (const auto call{op.as_opt<implicit_call>()};
+        call && mod().tag_of(call->inst) == tag::field_call) {
+        return kind != type_kind::AUTO && kind != type_kind::UNDEFINED;
+    }
     if (op.is<implicit_call>() || op.is<implicit_unwrap>()) {
         return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ENUM;
     }
@@ -154,6 +159,13 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     if (const auto m{op.as_opt<merge_ref>()}) {
         if (!untyped_takes(op, target)) { return stdx::none; }
         return operand{TRY(materialize_merge(*m, target, src))};
+    }
+
+    // `x.name(args)` waiting for its result type calls the impl that type picks
+    if (const auto by_result{op.as_opt<implicit_call>()};
+        by_result && mod().tag_of(by_result->inst) == tag::field_call) {
+        const auto made{TRY(call_by_result(by_result->inst, target, src))};
+        return operand{TRY(coerce_to(made, target, src, {.what = use_site::kind::STORE}))};
     }
 
     // `.name(args)` calls `target`'s member, and `.name(args)?` unwraps what that call returns
@@ -1249,6 +1261,15 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         return constant(*index, type_of(typed));
     }
 
+    if (const auto call{typed.as_opt<implicit_call>()};
+        call && mod().tag_of(call->inst) == tag::field_call) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "This method comes from an impl its result type picks, so it needs "
+                            "a type to return here, as in `let y: T = x.f();`, or name the "
+                            "interface, as in `I(T).f(x)`");
+    }
     if (typed.is<anon_init>() || typed.is<enum_literal>() || typed.is<implicit_call>() ||
         typed.is<implicit_unwrap>()) {
         return comp_.report(u_,

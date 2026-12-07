@@ -88,6 +88,10 @@ class compilation {
         source_span                         span;
     };
 
+    using type_set_t = ankerl::unordered_dense::set<gsl::not_null<const sema::type*>>;
+    using var_vec_t =
+        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<sema::type*>>>;
+
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
     ~compilation() = default;
@@ -272,6 +276,8 @@ class compilation {
     auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
     // A plain impl applied to its one target
     [[nodiscard]] auto plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>>;
+    // The generic `I.f` is as a value, one per interface method
+    [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
@@ -300,10 +306,30 @@ class compilation {
     [[nodiscard]] auto interface_requirements(nominal& iface)
         -> gsl::span<const interface_requirement>;
     // Applies `entry` to `target` if it holds there, adding the instance to `found`
+    // `wanted` is the interface asked for, which fixes parameters the target doesn't
     [[nodiscard]] auto apply_impl(const impl_entry&                           entry,
                                   sema::type&                                 target,
-                                  std::vector<gsl::not_null<impl_instance*>>& found)
-        -> result<void>;
+                                  std::vector<gsl::not_null<impl_instance*>>& found,
+                                  stdx::option<sema::type&> wanted = {}) -> result<void>;
+    // `target`'s impl of the interface `iface`, including one whose parameters only `iface` fixes,
+    // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
+    [[nodiscard]] auto impl_for(sema::type& target, sema::type& iface)
+        -> result<stdx::option<impl_instance&>>;
+    // Compares the impls of each interface once all are registered: one whose pattern another's
+    // covers wins for the types it names, and any other overlap is reported where it's written
+    auto check_impl_coherence() -> void;
+    // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
+    [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
+        return specific_over_.contains({&more, &less});
+    }
+    // Whether an impl the interface fixes, as `Into(U)`, declares `name` for `owner`
+    [[nodiscard]] auto has_interface_bound_method(sema::type& owner, std::string_view name)
+        -> result<bool>;
+    // The impls giving `owner` a method `name` that returns `wanted`, each with its one open
+    // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
+    [[nodiscard]] auto
+    impls_by_result(sema::type& owner, std::string_view name, sema::type& wanted, const source& use)
+        -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // The impl of `required` that a derive of `entry`'s interface brings along
     [[nodiscard]] auto derived_requirement(const impl_entry& entry, sema::type& required)
         -> const impl_entry&;
@@ -364,6 +390,14 @@ class compilation {
         -> std::string;
     // The vtable of an impl's interface for its target, made and its methods requested on first use
     [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
+    // Whether `u` is the `builtin` module, whose interfaces the language may compute
+    [[nodiscard]] auto is_builtin_unit(const unit& u) const -> bool;
+    // The requirement indices from `iface` to the nearest interface declaring the method `name`
+    [[nodiscard]] auto method_requirement_path(nominal& iface, std::string_view name)
+        -> stdx::option<std::vector<usize>>;
+    // The requirement indices from `iface` to the interface `wanted`
+    [[nodiscard]] auto interface_requirement_path(nominal& iface, const sema::type& wanted)
+        -> stdx::option<std::vector<usize>>;
     // Whether an interface declares associated types or constants
     [[nodiscard]] static auto declares_associated_items(const nominal& iface) -> bool;
     // Whether every associated item of an interface has a default
@@ -654,8 +688,15 @@ class compilation {
     // Whether a plain impl names a declaration whose value is still resolving
     [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
-    [[nodiscard]] auto impl_params_for(const impl_entry& entry, sema::type& target)
+    // `partial`, when given, takes what the target binds of an impl that needs an interface
+    [[nodiscard]] auto impl_params_for(const impl_entry&                     entry,
+                                       sema::type&                           target,
+                                       stdx::option<sema::type&>             wanted  = {},
+                                       std::vector<stdx::option<ip::index>>* partial = nullptr)
         -> result<stdx::option<std::vector<ip::index>>>;
+    // Whether the interface `call` of an impl names `param`, directly or in a ctor call inside
+    [[nodiscard]] auto pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
+        -> result<bool>;
     // The ctor an impl target's call names, with the arguments written
     [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
         -> result<stdx::option<ctor_call>>;
@@ -674,7 +715,10 @@ class compilation {
     // The type an impl's value parameter declares
     [[nodiscard]] auto impl_param_type(const impl_entry& entry, inst_id param)
         -> result<gsl::not_null<sema::type*>>;
-    [[nodiscard]] auto impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>>;
+    // The interface an impl implements, with its parameters bound to `params` when it has any
+    [[nodiscard]] auto impl_interface(const impl_entry&          entry,
+                                      gsl::span<const ip::index> params = {})
+        -> result<stdx::option<sema::type&>>;
     [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
         -> std::string;
     // A symbol-safe spelling of a type with no declaration, its nominal parts by their prefixes
@@ -728,6 +772,12 @@ class compilation {
     auto add_call_notes(sema::diagnostic& d) const -> void;
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed
     auto add_unit(mod::module_t& source, const module_t& uir) -> const unit&;
+    // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
+    [[nodiscard]] auto unify_patterns(sema::type&       a,
+                                      sema::type&       b,
+                                      const type_set_t& vars,
+                                      var_vec_t&        bound,
+                                      u32               depth = 0) -> bool;
 
   private:
     ghoti::arena                            arena_;
@@ -753,6 +803,12 @@ class compilation {
     std::vector<gsl::not_null<impl_entry*>>                impls_;
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_instances_;
+    // Impls whose parameters a target leaves to the interface asked for, by target
+    ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
+    // Pairs of impls of one interface where the first covers a subset of the second's types
+    ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
+    // Pairs of impls already reported as overlapping, which a use doesn't report again
+    ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> overlapping_;
     ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;
@@ -806,7 +862,7 @@ class compilation {
     std::vector<function_export> exports_;
     std::vector<modified_call>   modified_calls_;
     // Each type whose impls were checked
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> checked_impls_;
+    type_set_t checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
         requirements_;
     struct derived_requirement_entry {
@@ -835,7 +891,7 @@ class compilation {
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
     // Each type whose impls were applied for a member lookup
-    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> scanned_impls_;
+    type_set_t scanned_impls_;
     // How many aggregates' fields are resolving inside one another
     usize fields_depth_{0};
     // Types declared while fields resolved, which may hold the resolving ones by value

@@ -1514,6 +1514,21 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `downcast(E)` and `is(E)` succeed when the error came from `E`, from an enum merged into `E`, or from a merge `E` is part of, matching the variant by name
     - `name()` and `type_name()` name the variant and enum, `std.fmt` prints it as `IoError.denied`, two are equal when of the same enum and value, and `main` returning one exits with its tag value
 - `@typeInfo(E).@"enum".merged_from` lists the enums a `||` merge was built from, its left side first (#866)
+- Blanket impls: `impl(T: type) I for T where ...` gives `I` to every type its `where` clause admits, primitives included. A blanket impl implements an interface
+- An impl's parameters may come from its interface: `impl(T: type, U: type) Into(U) for T where U: From(T)` is found wherever the interface instance is known (a `where` bound, `@implements`, `Into(u64).into(x)`, a `&dyn Into(u64)`), and a bare `let y: u64 = x.into();` takes it from the result type the context expects
+- An impl's interface arguments may name its parameters, as in `impl(T: type) Equivalent(T) for Box(T)`, and each instance implements the interface its own arguments build
+- **Breaking:** overlapping impls are checked where they're written, before anything uses them. One covering only types another does wins for them (`u8` over `T`, `Box(T)` over `T`, `[]u8` over `[]T`), and any other overlap, as two blanket impls of one interface or `Pair(T, i32)` beside `Pair(u8, U)`, is a `DUPLICATE_IMPL` at the later impl. Before, an impl covering another's instances was a `DUPLICATE_IMPL` and an overlap no type reached went unreported
+- `I.f(x, args...)` calls the `f` of `x`'s impl of the interface `I`, which picks one when `x.f(args...)` is `AMBIGUOUS_METHOD` because two interfaces give `x` an `f`
+    - It works through `where` bounds and `dyn` receivers, and takes `I`'s default arguments
+    - `I.f` without a call is a generic function whose first parameter is the receiver, so it passes where a function is taken
+    - Inside an interface's own methods and their default-argument wrappers, `self.f()` is that interface's `f` unless the type declares one, so two interfaces with a defaulted `f` no longer clash on a type that implements both
+- A `&dyn B` reaches the methods of every interface `B` requires and coerces to a `&dyn A` of each, as its vtable holds theirs. A required interface's by-value `self` makes `B` unsafe for `dyn` too
+- Fixed: a type declared by a member of a type constructor instance, as `Iter` in `fn(comptime T: type): type { return struct { pub const Iter = struct { ... }; }; }`, was one type shared by every instance and couldn't read the instance's members, so `const Self = @This()` read from it named the nested type. Each instance now has its own, named `Outer(u32).Iter`, which reads the instance's members by bare name. A type declared in a parameterized impl reads the impl's members the same way
+- Fixed: hovering a method an impl gives a type showed no signature
+- Fixed: a `threadlocal` global crashed every Linux program that read it and read garbage on Windows, as nothing set up thread-local storage without a C runtime. Linux's entry now maps each executable's TLS block and sets the thread pointer, and a Windows module with thread-locals carries the TLS directory a CRT would supply
+- Fixed: an error in `std/start.gh` failed the build with no message
+- Fixed: `.{}` didn't initialize a zero-length array
+- An array read from memory as a vector, as `let v: @Vector(16, u8) = *p;`, is one vector load instead of a load and an insert per lane, which aarch64 didn't fold back together
 
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
@@ -1600,4 +1615,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each `write` is hashed in one go and folded into a single `u64` of state, and integers are mixed in with one multiply, so hashing a key does no buffering
     - `Wyhash.hash(seed, bytes)` and `Rapidhash.hash(seed, bytes)` give the reference hash of a byte string, and fold at compile time
 - `std.random.Wyrand` is the wyrand PRNG
+- `std.os.random_bytes(buf)` fills a buffer from the OS's secure random source: `getrandom` on Linux (3.17+), `arc4random_buf` on macOS and `ProcessPrng` on Windows (10+)
+- `std.random.os_seed()` gives a fresh `u64` seed from it, for a generator or a keyed hasher
+- `std.hash.random_seed()` gives a fresh seed on each call, from any thread, for a hash map's hasher: the OS is asked once per process and each seed is the next output of a SplitMix64 stream over its key
 - `std.mem.read_int` folds at compile time

@@ -247,8 +247,172 @@ const no_args = fn(): []Arg {
     };
 
     const linux_main = fn(argc: c_int, argv: ^^u8, slots: ^mut RawArg) callconv(.c): c_int {
+        // `threadlocal` needs the thread pointer set before anything reads one
+        @cfg (arch == .x86_64 or arch == .aarch64) {
+            init_tls(@intCast(usize, argc), argv);
+        }
         return run(args_from_argv(@intCast(usize, argc), argv, slots));
     };
+
+    @cfg (arch == .x86_64 or arch == .aarch64) {
+        // <elf.h>
+        const AT_NULL: usize = 0;
+        const AT_PHDR: usize = 3; /// where the program headers were loaded
+        const AT_PHNUM: usize = 5; /// how many program headers there are
+        const PT_PHDR: u32 = 6; /// the program header table itself
+        const PT_TLS: u32 = 7; /// the thread-local storage template
+
+        const ElfPhdr = extern struct {
+            p_type: u32,
+            p_flags: u32,
+            p_offset: u64,
+            p_vaddr: u64,
+            p_paddr: u64,
+            p_filesz: u64,
+            p_memsz: u64,
+            p_align: u64,
+        };
+
+        const align_up = fn(x: usize, alignment: usize): usize {
+            return (x + alignment - 1) & ~(alignment - 1);
+        };
+
+        /// Gives the main thread its static thread-local storage from the executable's `PT_TLS` template.
+        @[no_builtins] const init_tls = fn(argc: usize, argv: ^^u8): void {
+            // The environment and then the auxiliary vector follow `argv` to find program headers
+            const word = @sizeOf(usize);
+            let mut at = @intFromPtr(argv) + (argc + 1) * word;
+            while (*@ptrFromInt(^usize, at) != 0) : (at += word) {}
+            at += word;
+
+            let mut phdr_addr: usize = 0;
+            let mut phnum: usize = 0;
+            while (*@ptrFromInt(^usize, at) != AT_NULL) : (at += 2 * word) {
+                let key = *@ptrFromInt(^usize, at);
+                let value = *@ptrFromInt(^usize, at + word);
+                if (key == AT_PHDR) phdr_addr = value;
+                if (key == AT_PHNUM) phnum = value;
+            }
+            if (phdr_addr == 0) return;
+
+            // A position-independent executable runs away from the addresses it was linked at
+            let mut bias: usize = 0;
+            let mut tls_at: usize = phnum;
+            for (0..phnum) |i| {
+                let ph = @ptrFromInt(^ElfPhdr, phdr_addr + i * @sizeOf(ElfPhdr));
+                if (ph.p_type == PT_PHDR) bias = phdr_addr -% @intCast(usize, ph.p_vaddr);
+                if (ph.p_type == PT_TLS) tls_at = i;
+            }
+            if (tls_at == phnum) return;
+            let tls = @ptrFromInt(^ElfPhdr, phdr_addr + tls_at * @sizeOf(ElfPhdr));
+            let alignment = @max(@intCast(usize, tls.p_align), word);
+            let mem_len = @intCast(usize, tls.p_memsz);
+            let file_len = @intCast(usize, tls.p_filesz);
+            let template = @intCast(usize, tls.p_vaddr) + bias;
+
+            @cfg (arch == .x86_64) {
+                // The block ends at the thread pointer, whose first word points at it
+                let block_len = align_up(mem_len, alignment);
+                let base = map_zeroed(alignment + block_len + word);
+                let tp = align_up(base + block_len, alignment);
+                copy_bytes(tp - block_len, template, file_len);
+                *@ptrFromInt(^mut usize, tp) = tp;
+                set_thread_pointer(tp);
+            } else @cfg (arch == .aarch64) {
+                // A two-word control block at the thread pointer, then the block
+                let tcb_len = align_up(2 * word, alignment);
+                let base = map_zeroed(alignment + tcb_len + mem_len);
+                let tp = align_up(base, alignment);
+                copy_bytes(tp + tcb_len, template, file_len);
+                set_thread_pointer(tp);
+            }
+        };
+
+        // `.tdata`'s initial values; the rest of the block stays zeroed for `.tbss`
+        @[no_builtins] const copy_bytes = fn(dst: usize, src: usize, len: usize): void {
+            for (0..len) |i| {
+                *@ptrFromInt(^mut u8, dst + i) = *@ptrFromInt(^u8, src + i);
+            }
+        };
+
+        // Zeroed read-write pages, by raw `mmap` since the program may not import std
+        const map_zeroed = fn(len: usize): usize {
+            const prot: usize = 0x3; // PROT_READ | PROT_WRITE
+            const flags: usize = 0x22; // MAP_PRIVATE | MAP_ANONYMOUS
+            const no_fd: usize = @bitCast(usize, -1z);
+            @cfg (arch == .x86_64) {
+                let ret = asm usize {
+                    template: "syscall",
+                    outputs: (
+                        "={rax}" = _,
+                    ),
+                    inputs: (
+                        "{rax}" = 9uz,
+                        "{rdi}" = 0uz,
+                        "{rsi}" = len,
+                        "{rdx}" = prot,
+                        "{r10}" = flags,
+                        "{r8}" = no_fd,
+                        "{r9}" = 0uz,
+                    ),
+                    clobbers: (
+                        "rcx",
+                        "r11",
+                        "memory",
+                    ),
+                    options: (
+                        volatile,
+                    ),
+                };
+            } else {
+                let ret = asm usize {
+                    template: "svc #0",
+                    outputs: (
+                        "={x0}" = _,
+                    ),
+                    inputs: (
+                        "{x8}" = 222uz,
+                        "{x0}" = 0uz,
+                        "{x1}" = len,
+                        "{x2}" = prot,
+                        "{x3}" = flags,
+                        "{x4}" = no_fd,
+                        "{x5}" = 0uz,
+                    ),
+                    clobbers: (
+                        "memory",
+                    ),
+                    options: (
+                        volatile,
+                    ),
+                };
+            }
+            // A failed call returns a negated errno, and nothing works without the storage
+            if (ret > @bitCast(usize, -4096z)) @trap();
+            return ret;
+        };
+
+        const set_thread_pointer = fn(tp: usize): void {
+            @cfg (arch == .x86_64) {
+                // arch_prctl(ARCH_SET_FS, tp)
+                let ret = asm usize {
+                    template: "syscall",
+                    outputs: ("={rax}" = _),
+                    inputs: ("{rax}" = 158uz, "{rdi}" = 0x1002uz, "{rsi}" = tp),
+                    clobbers: ("rcx", "r11", "memory"),
+                    options: (volatile),
+                };
+                if (ret != 0) @trap();
+            } else {
+                asm {
+                    template: "msr tpidr_el0, x0",
+                    inputs: ("{x0}" = tp),
+                    clobbers: ("memory"),
+                    options: (volatile),
+                };
+            }
+        };
+    }
 } else @cfg (os == .windows) {
     extern("kernel32", "GetCommandLineW") const GetCommandLineW: extern fn() callconv(.winapi): ^u16;
     extern("kernel32", "WideCharToMultiByte") const WideCharToMultiByte: extern fn(

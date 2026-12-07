@@ -1149,6 +1149,29 @@ auto analyzer::comptime_callable(const operand& op, sema::type& target, const so
 auto analyzer::instance_for_signature(generic_fn&                  g,
                                       const sema::types::function& signature,
                                       const source& src) -> result<gsl::not_null<instance*>> {
+    // `I.f` for a signature is the `f` of the impl of `I` its first parameter names
+    if (g.dispatch) {
+        if (signature.params.empty()) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ARITY_MISMATCH,
+                fmt::format("`{}` takes its receiver as its first argument", g.name));
+        }
+        auto&      first{*signature.params.front()};
+        const auto pointee{sema::pointee_of(first)};
+        auto&      receiver{pointee ? *pointee : first};
+        const auto member{TRY(interface_member_of(receiver, *g.dispatch, g.dispatch_name, src))};
+        if (const auto generic{member.as_opt<generic_ref>()}) {
+            return instance_for_signature(*generic->fn, signature, src);
+        }
+        if (const auto fn{member.as_opt<function_ref>()}) { return fn->fn; }
+        return comp_.report(u_,
+                            src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("`{}` is not a function", g.name));
+    }
+
     std::vector<call_arg> args;
     for (const auto param : signature.params) {
         args.emplace_back(call_arg{.value = operand{gir::value{gir::local_id{}, *param}}});

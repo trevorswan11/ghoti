@@ -170,8 +170,7 @@ auto analyzer::declare_further_literal(inst_id func, member_context member) -> r
     const auto name{mod().string(mod().decl_at(*declared_).name)};
     member.symbol = comp_.lasting_name(fmt::format("{}.literal{}", name, std::to_underlying(func)));
 
-    // The declaration's value may be analyzed again, which finds the literal already declared,
-    // or declares it anew with other captures under a symbol of its own
+    // Re-analyzing the value finds the declared literal or declares its own symbol/captures
     const auto base{member.symbol};
     for (usize again{1};; ++again) {
         const auto existing{comp_.function_named(member.symbol)};
@@ -352,11 +351,14 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&>
     return stdx::none;
 }
 
-auto analyzer::interface_wrapper(sema::type&      owner,
-                                 std::string_view name,
-                                 usize            written,
-                                 const source&    src) -> result<stdx::option<instance&>> {
+auto analyzer::interface_wrapper(sema::type&               owner,
+                                 std::string_view          name,
+                                 usize                     written,
+                                 const source&             src,
+                                 stdx::option<sema::type&> through)
+    -> result<stdx::option<instance&>> {
     for (const auto applied : TRY(comp_.impls_of(owner))) {
+        if (through && (!applied->interface || &*applied->interface != &*through)) { continue; }
         const auto iface{applied->interface ? comp_.nominal_of(*applied->interface) : stdx::none};
         if (!iface) { continue; }
         const auto wrapper{comp_.defaulted_method(*iface, name, written)};
@@ -369,13 +371,206 @@ auto analyzer::interface_wrapper(sema::type&      owner,
     return stdx::option<instance&>{};
 }
 
-auto analyzer::call_method(sema::type&          owner,
-                           ref                  object_ref,
-                           std::string_view     name,
-                           gsl::span<const ref> args,
-                           gsl::span<const u32> pack_mask,
-                           const source&        src) -> result<operand> {
-    const auto member{TRY(member_of(owner, name, src))};
+auto analyzer::interface_member_of(sema::type&      owner,
+                                   sema::type&      iface,
+                                   std::string_view name,
+                                   const source&    src) -> result<operand> {
+    if (const auto applied{TRY(comp_.impl_for(owner, iface))}) {
+        if (const auto member{TRY(comp_.impl_member(*applied, name, src))}) { return *member; }
+    }
+    return comp_.report(u_,
+                        src,
+                        sema::error::NON_CALLABLE_EXPRESSION,
+                        fmt::format("`{}` does not implement `{}`, so it has no `{}` from it",
+                                    comp_.ctx().type_display_name(owner),
+                                    comp_.ctx().type_display_name(iface),
+                                    name));
+}
+
+auto analyzer::call_through_interface(sema::type&          iface,
+                                      inst_id              inst,
+                                      std::string_view     name,
+                                      gsl::span<const ref> args,
+                                      gsl::span<const u32> pack_mask,
+                                      const source&        src) -> result<operand> {
+    // The receiver's own bits move out of the mask, which then counts the arguments after it
+    std::vector<u32> rest_mask(pack_mask.begin(), pack_mask.end());
+    for (usize w{0}; w < rest_mask.size(); ++w) {
+        const auto carry{w + 1 < rest_mask.size() ? rest_mask[w + 1] & 1U : 0U};
+        rest_mask[w] = (rest_mask[w] >> 1U) | (carry << 31U);
+    }
+    if (!pack_mask.empty() && (pack_mask.front() & 1U) != 0) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::PACK_USE_OUT_OF_POSITION,
+                            "The receiver of an interface-qualified call is one value, not a "
+                            "spread pack");
+    }
+
+    const auto object{TRY(resolve(args.front(), src))};
+    const auto rest{args.subspan(1)};
+
+    // Upcasts sub-interfaces to this interface's vtable first so shadowed names aren't called
+    if (const auto erased{dyn_interface(type_of(object))}) {
+        const auto erased_n{comp_.nominal_of(*erased)};
+        const auto path{&*erased == &iface || !erased_n
+                            ? stdx::option<std::vector<usize>>{std::vector<usize>{}}
+                            : comp_.interface_requirement_path(*erased_n, iface)};
+        if (path) {
+            const auto viewed{path->empty() ? object : TRY(upcast_dyn(object, *path, src))};
+            if (const auto through_vtable{TRY(call_dyn(inst, viewed, name, rest, src))}) {
+                return *through_vtable;
+            }
+        }
+    }
+    if (const auto through_bounds{TRY(call_stand_in(object, name, rest, src, iface))}) {
+        return *through_bounds;
+    }
+    const auto owner{receiver_type(object)};
+    if (!owner) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("`{}` does not implement `{}`",
+                                        comp_.ctx().type_display_name(type_of(object)),
+                                        comp_.ctx().type_display_name(iface)));
+    }
+    return call_method(*owner, args.front(), name, rest, rest_mask, src, iface);
+}
+
+auto analyzer::has_direct_member(sema::type& owner, std::string_view name) -> result<bool> {
+    if (const auto n{comp_.nominal_of(owner)}) {
+        const auto& m{*n->owner->uir};
+        const auto  ns{m.namespace_of(n->inst)};
+        if (ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
+                return m.string(m.decl_at(d).name) == name;
+            })) {
+            return true;
+        }
+    }
+    for (const auto applied : TRY(comp_.impls_of(owner))) {
+        if (applied->interface) {
+            if (const auto iface{comp_.nominal_of(*applied->interface)};
+                iface && std::ranges::contains(
+                             comp_.interface_methods(*iface), name, &interface_method::name)) {
+                return true;
+            }
+        }
+        const auto& m{*applied->entry->owner->uir};
+        const auto  ns{m.namespace_of(applied->entry->inst)};
+        if (ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
+                return m.string(m.decl_at(d).name) == name;
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+auto analyzer::call_by_result(inst_id inst, sema::type& wanted, const source& src)
+    -> result<operand> {
+    auto       rec{record(inst)};
+    const auto object_ref{*rec.ref_field()};
+    const auto name{rec.str_field()};
+    rec.skip_u32();
+    DISCARD(rec.ref_field());
+    const auto  args{rec.refs_field()};
+    const auto  pack_mask{rec.words_field()};
+    const auto& call_src{src_of(inst)};
+    const auto  object{TRY(resolve(object_ref, call_src))};
+    const auto  owner{receiver_type(object)};
+    ASSERT(owner, "a call waits for its result type only with a receiver type");
+
+    const auto found{TRY(comp_.impls_by_result(*owner, name, wanted, call_src))};
+    auto&      ctx{comp_.ctx()};
+    if (found.empty()) {
+        return comp_.report(u_,
+                            call_src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("No impl gives '{}' a `{}` that returns '{}'",
+                                        ctx.type_display_name(*owner),
+                                        name,
+                                        ctx.type_display_name(wanted)));
+    }
+    if (found.size() > 1) {
+        return comp_.report(u_,
+                            call_src,
+                            sema::error::AMBIGUOUS_METHOD,
+                            fmt::format("`{}` returning '{}' comes from both `{}` and `{}`; name "
+                                        "the one meant, as in `{}.{}(...)`",
+                                        name,
+                                        ctx.type_display_name(wanted),
+                                        ctx.type_display_name(*found[0]->interface),
+                                        ctx.type_display_name(*found[1]->interface),
+                                        ctx.type_display_name(*found[0]->interface),
+                                        name));
+    }
+    DISCARD(src);
+    return call_method(
+        *owner, object_ref, name, args, pack_mask, call_src, *found.front()->interface);
+}
+
+auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)
+    -> result<operand> {
+    auto& iface{*g.dispatch};
+    if (args.empty()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            fmt::format("`{}` takes its receiver as its first argument", g.name));
+    }
+
+    // A bounded check over a stand-in has no impl to choose yet
+    auto&      given{type_of(args.front().value)};
+    const auto behind{sema::pointee_of(given)};
+    if (given.get_kind() == sema::type_kind::STAND_IN ||
+        (behind && behind->get_kind() == sema::type_kind::STAND_IN)) {
+        return stdx::err{stop::POISON};
+    }
+
+    const auto owner{receiver_type(args.front().value)};
+    if (!owner) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("`{}` does not implement `{}`",
+                                        comp_.ctx().type_display_name(given),
+                                        comp_.ctx().type_display_name(iface)));
+    }
+    const auto member{TRY(interface_member_of(*owner, iface, g.dispatch_name, src))};
+    if (const auto generic{member.as_opt<generic_ref>()}) {
+        receiver_first_ = true;
+        return call_generic(*generic->fn, std::move(args), src, src);
+    }
+
+    const auto fn{member.as_opt<function_ref>()};
+    if (!fn) { return not_a_method(*owner, g.dispatch_name, src); }
+    auto& method{*fn->fn};
+    if (args.size() != method.params.size()) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::ARITY_MISMATCH,
+            fmt::format("Expected {} arguments, found {}", method.params.size(), args.size()));
+    }
+    std::vector<operand> values;
+    for (usize i{0}; i < args.size(); ++i) {
+        const use_site site{
+            .what = use_site::kind::ARGUMENT, .arg_index = i, .callee = comp_.callee_name(method)};
+        values.emplace_back(TRY(coerce_to(args[i].value, *method.params[i], src, site)));
+    }
+    return call_with(method, std::move(values), src, false);
+}
+
+auto analyzer::call_method(sema::type&               owner,
+                           ref                       object_ref,
+                           std::string_view          name,
+                           gsl::span<const ref>      args,
+                           gsl::span<const u32>      pack_mask,
+                           const source&             src,
+                           stdx::option<sema::type&> through) -> result<operand> {
+    const auto member{through ? TRY(interface_member_of(owner, *through, name, src))
+                              : TRY(member_of(owner, name, src))};
     if (!member.is<generic_ref>() && !member.is<function_ref>()) {
         return comp_.report(
             u_,
@@ -435,7 +630,9 @@ auto analyzer::call_method(sema::type&          owner,
 
     // An impl's method takes its defaults from the interface, whose wrapper the impl inherits
     if (count + 1 < chosen->params.size()) {
-        if (const auto other{TRY(interface_wrapper(owner, name, count, src))}) { chosen = &*other; }
+        if (const auto other{TRY(interface_wrapper(owner, name, count, src, through))}) {
+            chosen = &*other;
+        }
     }
 
     auto& method{*chosen};

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <string>
@@ -457,8 +458,61 @@ auto llvm_lowering::finalize_runtime_support() -> void {
     lower_c_abi(*llvm_module_, types_.union_members(), types_.padded_structs());
     lower_large_aggregates(*llvm_module_);
     maybe_emit_mingw_main_stub();
+    maybe_emit_windows_tls_directory();
     // ghoti never unwinds; without this, ARM EHABI references libgcc's `__aeabi_unwind_cpp_pr*`
     for (auto& fn : *llvm_module_) { fn.addFnAttr(llvm::Attribute::NoUnwind); }
+}
+
+auto llvm_lowering::maybe_emit_windows_tls_directory() -> void {
+    // No CRT is linked on Windows, so nothing else declares `_tls_used`, without which the loader
+    // gives threads no storage for thread-locals and every access reads through a null pointer
+    const llvm::Triple triple{llvm_module_->getTargetTriple()};
+    if (!triple.isOSWindows() || llvm_module_->getNamedValue("_tls_used")) { return; }
+    const bool has_tls{std::ranges::any_of(llvm_module_->globals(), [](const auto& g) {
+        return g.isThreadLocal() && !g.isDeclaration();
+    })};
+    if (!has_tls) { return; }
+
+    // One copy per program however many objects carry it, as `tlssup.obj` is linked once
+    auto*      i8_ty{llvm::Type::getInt8Ty(context_)};
+    auto*      i32_ty{llvm::Type::getInt32Ty(context_)};
+    auto*      ptr_ty{types_.get_ptr_ty()};
+    const auto define{[&](std::string_view name,
+                          llvm::Type*      type,
+                          llvm::Constant*  init,
+                          bool             constant,
+                          std::string_view section) {
+        auto* g{new llvm::GlobalVariable(*llvm_module_,
+                                         type,
+                                         constant,
+                                         llvm::GlobalValue::LinkOnceODRLinkage,
+                                         init,
+                                         llvm::StringRef{name})};
+        g->setComdat(llvm_module_->getOrInsertComdat(g->getName()));
+        if (!section.empty()) { g->setSection(llvm::StringRef{section}); }
+        return g;
+    }};
+
+    // The loader writes this thread-local slot's index, which each access reads
+    auto* index{define("_tls_index", i32_ty, llvm::ConstantInt::get(i32_ty, 0), false, "")};
+    // `.tls` sorts before the `.tls$` data and `.tls$ZZZ` after it, so these bound the template
+    auto* start{define("_tls_start", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls")};
+    auto* end{define("_tls_end", i8_ty, llvm::ConstantInt::get(i8_ty, 0), false, ".tls$ZZZ")};
+
+    // IMAGE_TLS_DIRECTORY: the template's bounds, the index's address, no callbacks
+    auto* dir_ty{llvm::StructType::get(context_, {ptr_ty, ptr_ty, ptr_ty, ptr_ty, i32_ty, i32_ty})};
+    auto* directory{define("_tls_used",
+                           dir_ty,
+                           llvm::ConstantStruct::get(dir_ty,
+                                                     {start,
+                                                      end,
+                                                      index,
+                                                      llvm::ConstantPointerNull::get(ptr_ty),
+                                                      llvm::ConstantInt::get(i32_ty, 0),
+                                                      llvm::ConstantInt::get(i32_ty, 0)}),
+                           true,
+                           ".rdata$T")};
+    llvm::appendToUsed(*llvm_module_, {index, start, end, directory});
 }
 
 // MinGW codegen injects a `__main` (static-ctor hook) call into any function named `main`
@@ -479,23 +533,33 @@ auto llvm_lowering::maybe_emit_mingw_main_stub() -> void {
 auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
     PROFILE_FUNCTION();
     auto* ptr_ty{types_.get_ptr_ty()};
+    // Every table is declared first, as a slot past the methods holds another table's address
+    std::vector<std::pair<const mod::dyn_vtable*, llvm::GlobalVariable*>> declared;
     for (const auto& vt : gir_mod.get_ast_module().dyn_vtables) {
         if (llvm_module_->getNamedGlobal(vt.symbol)) { continue; }
+        auto* arr_ty{llvm::ArrayType::get(ptr_ty, vt.slots.size())};
+        declared.emplace_back(&vt,
+                              new llvm::GlobalVariable(*llvm_module_,
+                                                       arr_ty,
+                                                       true,
+                                                       llvm::GlobalValue::InternalLinkage,
+                                                       nullptr,
+                                                       vt.symbol));
+    }
+    for (const auto& [vt, global] : declared) {
         std::vector<llvm::Constant*> slots;
-        slots.reserve(vt.slots.size());
-        for (const auto& name : vt.slots) {
-            auto* fn{llvm_module_->getFunction(name)};
-            slots.emplace_back(fn ? llvm::cast<llvm::Constant>(fn)
-                                  : llvm::ConstantPointerNull::get(ptr_ty));
+        slots.reserve(vt->slots.size());
+        for (const auto& name : vt->slots) {
+            if (auto* fn{llvm_module_->getFunction(name)}) {
+                slots.emplace_back(fn);
+            } else if (auto* table{name.empty() ? nullptr : llvm_module_->getNamedGlobal(name)}) {
+                slots.emplace_back(table);
+            } else {
+                slots.emplace_back(llvm::ConstantPointerNull::get(ptr_ty));
+            }
         }
-
-        auto* arr_ty{llvm::ArrayType::get(ptr_ty, slots.size())};
-        new llvm::GlobalVariable(*llvm_module_,
-                                 arr_ty,
-                                 true,
-                                 llvm::GlobalValue::InternalLinkage,
-                                 llvm::ConstantArray::get(arr_ty, slots),
-                                 vt.symbol);
+        global->setInitializer(
+            llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(global->getValueType()), slots));
     }
 }
 
@@ -2810,7 +2874,32 @@ auto llvm_lowering::scalarize(
     return result;
 }
 
+auto llvm_lowering::reload_as_vector(llvm::Value* from, llvm::Type* to) -> llvm::Value* {
+    auto* load{llvm::dyn_cast<llvm::LoadInst>(from)};
+    if (!load || !load->isSimple() || !to->isVectorTy() ||
+        load->getParent() != builder_.GetInsertBlock()) {
+        return nullptr;
+    }
+
+    // A lane with padding, like `bool`'s `i1`, isn't laid out as its array element is
+    auto*       lane{to->getScalarType()};
+    const auto& layout{llvm_module_->getDataLayout()};
+    if (from->getType()->getArrayElementType() != lane ||
+        layout.getTypeSizeInBits(lane) != layout.getTypeAllocSizeInBits(lane)) {
+        return nullptr;
+    }
+
+    // Nothing since the load may have written the array
+    for (auto it{std::next(load->getIterator())}; it != builder_.GetInsertPoint(); ++it) {
+        if (it->mayWriteToMemory()) { return nullptr; }
+    }
+    return builder_.CreateAlignedLoad(to, load->getPointerOperand(), load->getAlign());
+}
+
 auto llvm_lowering::emit_repack(llvm::Value* from, llvm::Type* to) -> llvm::Value* {
+    // One vector load instead of a load and an insert per lane, which not every target folds
+    if (auto* reloaded{reload_as_vector(from, to)}) { return reloaded; }
+
     const bool   to_vector{to->isVectorTy()};
     const auto   lanes{to_vector ? llvm::cast<llvm::FixedVectorType>(to)->getNumElements()
                                  : static_cast<u32>(to->getArrayNumElements())};

@@ -189,6 +189,12 @@ pub const SystemInfo = extern struct {
 
 extern("kernel32") const GetSystemInfo: extern fn(info: ^mut SystemInfo) callconv(.winapi): void;
 
+// Available from Windows 10+
+extern("bcryptprimitives") const ProcessPrng: extern fn(
+    data: ^mut u8,
+    len: usize,
+) callconv(.winapi): BOOL;
+
 /// Treats the input as NUL-terminated and NUL-terminates the output
 extern("kernel32") const MultiByteToWideChar: extern fn(
     code_page: u32,
@@ -495,6 +501,14 @@ test alloc "gives zero-filled, writable memory that free releases" {
 }
 
 let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+
+/// Fill `buf` from the system's random source with `ProcessPrng`, which can't fail
+pub const random_bytes = fn(buf: []mut u8): R(void) {
+    if (buf.len > 0uz) {
+        _ = ProcessPrng(buf.ptr, buf.len);
+    }
+    return .done;
+};
 
 /// Query and return the OS page size in bytes.
 /// Queries `GetSystemInfo` once and caches the result.

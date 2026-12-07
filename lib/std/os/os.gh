@@ -46,6 +46,24 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const page_size = backend.page_size;
     pub const is_mapped = backend.is_mapped;
 
+    /// Fill `buf` from the OS's cryptographically secure random source
+    pub const random_bytes = backend.random_bytes;
+
+    test random_bytes "fills the whole buffer" {
+        let mut big: [4096]mut u8 = @splat(0);
+        @expect(random_bytes(big[0..]) == .ok);
+        // Every byte of a 512-byte window staying zero would be a 2^-4096 event
+        for (0uz..8uz) |w| {
+            let mut any = false;
+            for (big[w * 512uz..(w + 1uz) * 512uz]) |byte| {
+                if (byte != 0) any = true;
+            }
+            @expect(any, "a window was left unwritten");
+        }
+        let mut none: [0]mut u8 = undefined;
+        @expect(random_bytes(none[0..]) == .ok);
+    }
+
     pub const SEEK_SET = backend.SEEK_SET;
     pub const SEEK_CUR = backend.SEEK_CUR;
     pub const SEEK_END = backend.SEEK_END;
@@ -134,4 +152,23 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const FILE_SHARE_WRITE = backend.FILE_SHARE_WRITE;
     pub const FILE_SHARE_DELETE = backend.FILE_SHARE_DELETE;
     pub const FILE_ATTRIBUTE_NORMAL = backend.FILE_ATTRIBUTE_NORMAL;
+}
+
+@cfg (HAS_BACKEND) {
+    // The thread-local storage the entry sets up: initial values, zeroed storage, an aligned block
+    threadlocal let mut tls_counter: u64 = 41;
+    threadlocal let mut tls_zeroed: [4]mut u32 = @splat(0);
+    @[align(64)] threadlocal let mut tls_aligned: u8 = 9;
+
+    test "threadlocal storage starts from its initial values" {
+        tls_counter += 1;
+        @expect(tls_counter == 42);
+        for (tls_zeroed) |word| {
+            @expect(word == 0);
+        }
+        tls_zeroed[2] = 7;
+        @expect(tls_zeroed[2] == 7);
+        @expect(tls_aligned == 9);
+        @expect(@intFromPtr(^tls_aligned) % 64 == 0);
+    }
 }

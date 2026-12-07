@@ -189,7 +189,8 @@ auto compilation::check_impls(sema::type&                                    tar
         const auto& later{*applied[i]};
         if (!later.interface) { continue; }
         for (usize j{0}; j < i; ++j) {
-            if (!applied[j]->interface || &*applied[j]->interface != &*later.interface) {
+            if (!applied[j]->interface || &*applied[j]->interface != &*later.interface ||
+                overlapping_.contains({applied[j]->entry.get(), later.entry.get()})) {
                 continue;
             }
             const auto& u{*later.entry->owner};
@@ -465,15 +466,13 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
     // Each interface is asked once, so a cycle of requirements ends
     std::vector<gsl::not_null<sema::type*>> pending{&iface};
     std::vector<gsl::not_null<sema::type*>> seen;
-    const auto                              impls{TRY(impls_of(target))};
     while (!pending.empty()) {
         auto& wanted{*pending.back()};
         pending.pop_back();
         if (std::ranges::contains(seen, gsl::not_null{&wanted})) { continue; }
         seen.emplace_back(&wanted);
 
-        const bool direct{std::ranges::any_of(
-            impls, [&](const auto applied) { return applied->interface == wanted; })};
+        const bool direct{TRY(impl_for(target, wanted)).has_value()};
 
         // A required comparison interface may hold with no impl, as `Equatable` does for `u8`
         if (!direct) {

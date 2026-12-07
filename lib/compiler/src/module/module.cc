@@ -171,8 +171,15 @@ auto module_manager::find_file_module(const std::filesystem::path& path)
     const auto normalized{loader_.normalize(path)};
     if (!normalized) { return stdx::none; }
     const auto loaded{modules_.find(*normalized)};
-    if (loaded == modules_.end()) { return stdx::none; }
-    return *loaded->second;
+    if (loaded != modules_.end()) { return *loaded->second; }
+
+    // `builtin` and the start module are kept apart, but their errors still need an owner
+    for (auto* special : {&builtin_module_, &start_module_}) {
+        if (*special && ((*special)->path == path || (*special)->path == *normalized)) {
+            return **special;
+        }
+    }
+    return stdx::none;
 }
 
 auto module_manager::find_loaded_library_module(std::string_view name) -> stdx::option<module_t&> {

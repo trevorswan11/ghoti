@@ -20,7 +20,6 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/ast/attributes.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
@@ -254,6 +253,7 @@ auto compilation::analyze_roots() -> void {
             if (u.uir->decl_at(decl).kind == decl_kind::IMPL) { register_impl(u, decl); }
         }
     }
+    check_impl_coherence();
 
     // By index, since an analysis can add the math kernels' units, which are analyzed on demand
     const auto roots{units_.size()};

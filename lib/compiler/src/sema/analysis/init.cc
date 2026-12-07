@@ -441,7 +441,12 @@ auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> 
         switch (mod().tag_of(inst)) {
         case tag::init_array: rec.skip_ref(); return rec.refs_field();
         case tag::array_lit:  rec.skip_ref().skip_ref().skip_u32(); return rec.refs_field();
-        default:              return stdx::none;
+        // `.{}` names no fields, so it lists no values either
+        case tag::init_struct:
+            rec.skip_ref();
+            if (named_values(rec).empty()) { return gsl::span<const ref>{}; }
+            return stdx::none;
+        default: return stdx::none;
         }
     }()};
     if (!values) {

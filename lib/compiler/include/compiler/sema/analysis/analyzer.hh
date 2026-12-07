@@ -437,6 +437,17 @@ class analyzer {
     // `{ data, vtable }` as a value of the `dyn` reference or pointer `target`
     [[nodiscard]] auto fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
         -> gir::value;
+    // `{ data, table }` with a vtable address already loaded
+    [[nodiscard]] auto
+    fat_dyn_with(const gir::value& data, const gir::value& table, sema::type& target) -> gir::value;
+    // Upcasts `object` along `path`, reading each next vtable from the slot past its methods
+    [[nodiscard]] auto upcast_dyn(const operand&         object,
+                                  gsl::span<const usize> path,
+                                  const source&          src) -> result<operand>;
+    // The `dyn` ref or ptr of `iface` that a `dyn` of `from` like `object_type` upcasts to
+    [[nodiscard]] auto
+    super_dyn_type(sema::type& object_type, sema::type& from, sema::type& iface, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     // A compile-time `[]mut` view of the array in compile-time memory a coerced read came from
     [[nodiscard]] auto memory_array_slice(const operand&  op,
                                           sema::type&     target,
@@ -552,19 +563,46 @@ class analyzer {
     // The mutability of an object a method reaches through a pointer or reference
     [[nodiscard]] static auto place_mutability(const place& base, const place& object)
         -> sema::types::mut::mutability_modifiers;
-    [[nodiscard]] auto call_method(sema::type&          owner,
-                                   ref                  object_ref,
-                                   std::string_view     name,
-                                   gsl::span<const ref> args,
-                                   gsl::span<const u32> pack_mask,
-                                   const source&        src) -> result<operand>;
+    // `object.name(args)`, or only the `name` of `object`'s impl of `through` when given
+    [[nodiscard]] auto call_method(sema::type&               owner,
+                                   ref                       object_ref,
+                                   std::string_view          name,
+                                   gsl::span<const ref>      args,
+                                   gsl::span<const u32>      pack_mask,
+                                   const source&             src,
+                                   stdx::option<sema::type&> through = {}) -> result<operand>;
+    // `I.name(object, args)`, the `name` of `object`'s impl of the interface `I`
+    [[nodiscard]] auto call_through_interface(sema::type&          iface,
+                                              inst_id              inst,
+                                              std::string_view     name,
+                                              gsl::span<const ref> args,
+                                              gsl::span<const u32> pack_mask,
+                                              const source&        src) -> result<operand>;
+    // A call of `I.f` as a value, which goes to the `f` of the receiver's impl of `I`
+    [[nodiscard]] auto call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)
+        -> result<operand>;
+    // The interface a `dyn` object, or a pointer or reference to one, is erased to
+    [[nodiscard]] auto dyn_interface(sema::type& t) -> stdx::option<sema::type&>;
+    // Whether `owner` has `name` itself or from an impl the type alone picks
+    [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
+    // The field call `inst` through the impl whose interface its expected type `wanted` fixes
+    [[nodiscard]] auto call_by_result(inst_id inst, sema::type& wanted, const source& src)
+        -> result<operand>;
+    // The `name` member of `owner`'s impl of `iface`
+    [[nodiscard]] auto interface_member_of(sema::type&      owner,
+                                           sema::type&      iface,
+                                           std::string_view name,
+                                           const source&    src) -> result<operand>;
     // A call's arguments with each `rest...` spread into the pack's values
     [[nodiscard]] auto expanded_args(gsl::span<const ref> args,
                                      gsl::span<const u32> pack_mask,
                                      const source&        src) -> result<std::vector<call_arg>>;
     // The interface wrapper an impl inherits for a call of `name` leaving defaults off
-    [[nodiscard]] auto
-    interface_wrapper(sema::type& owner, std::string_view name, usize written, const source& src)
+    [[nodiscard]] auto interface_wrapper(sema::type&               owner,
+                                         std::string_view          name,
+                                         usize                     written,
+                                         const source&             src,
+                                         stdx::option<sema::type&> through = {})
         -> result<stdx::option<instance&>>;
     // `^T`, `&T` and `[]T`
     [[nodiscard]] auto analyze_elem_type(inst_id inst, tag t) -> result<operand>;
@@ -657,10 +695,12 @@ class analyzer {
                                 gsl::span<const ref> args,
                                 const source&        src) -> result<stdx::option<operand>>;
     // A method call on a stand-in, through its bounds' signatures; none when it isn't one
-    [[nodiscard]] auto call_stand_in(const operand&       object,
-                                     std::string_view     name,
-                                     gsl::span<const ref> args,
-                                     const source&        src) -> result<stdx::option<operand>>;
+    [[nodiscard]] auto call_stand_in(const operand&            object,
+                                     std::string_view          name,
+                                     gsl::span<const ref>      args,
+                                     const source&             src,
+                                     stdx::option<sema::type&> through = {})
+        -> result<stdx::option<operand>>;
     // Reports a field read on a stand-in, which its bounds never give
     [[nodiscard]] auto stand_in_field(sema::type& object, std::string_view name, const source& src)
         -> result<void>;
@@ -749,6 +789,10 @@ class analyzer {
         -> result<operand>;
     // The module-level declaration a `decl_val` names, when it has a GIR global
     [[nodiscard]] auto declared_global(ref r) const -> stdx::option<decl_id>;
+    // The instance type in scope, or one enclosing it, whose member `decl` is
+    [[nodiscard]] auto member_scope(decl_id decl) const -> stdx::option<nominal&>;
+    // The impl applied in scope, or one enclosing the type in scope, whose member `decl` is
+    [[nodiscard]] auto impl_scope(decl_id decl) const -> stdx::option<impl_instance&>;
     [[nodiscard]] auto analyze_deref(inst_id inst) -> result<operand>;
     // `*s[a..b]`, the array a range of known length spans
     [[nodiscard]] auto

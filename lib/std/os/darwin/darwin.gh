@@ -95,6 +95,7 @@ extern("System", "fstat") const sys_fstat: fn(file_desc: Handle, stat: ^mut Stat
 extern("System", "mkdir") const sys_mkdir: fn(path: ^u8, mode: mode_t): i32;
 extern("System", "stat") const sys_stat: fn(path: ^u8, stat: ^mut Stat): i32;
 extern("System", "sysconf") const sys_sysconf: fn(name: i32): isize;
+extern("System", "arc4random_buf") const sys_arc4random_buf: fn(buf: ^mut u8, len: usize): void;
 
 pub const _SC_PAGESIZE: i32 = 29;
 
@@ -213,6 +214,12 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
 };
 
 let mut cached_page_size: std.Option(usize) = .{ .none = {} };
+
+/// Fill `buf` from the kernel's random source with `arc4random_buf(3)`, which can't fail
+pub const random_bytes = fn(buf: []mut u8): R(void) {
+    if (buf.len > 0uz) sys_arc4random_buf(buf.ptr, buf.len);
+    return .done;
+};
 
 /// Query and return the OS page size in bytes.
 /// Queries `sysconf(_SC_PAGESIZE)` once and caches the result.

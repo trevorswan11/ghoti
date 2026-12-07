@@ -449,6 +449,69 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
     CHECK(bin_utils::check_elf_header(exe_file));
 }
 
+TEST_CASE("A Linux executable sets the thread pointer before main runs") {
+    codegen::llvm_scope scope;
+    llvm::LLVMContext   context;
+
+    struct arch_case {
+        std::string_view triple;
+        std::string_view sets_pointer;
+    };
+    const auto tc{GENERATE(arch_case{"x86_64-unknown-linux-gnu", "syscall"},
+                           arch_case{"aarch64-unknown-linux-gnu", "msr tpidr_el0, x0"})};
+
+    constexpr std::string_view source{R"(
+        threadlocal let mut counter: u64 = 5;
+        pub const main = fn(): i32 {
+            counter += 1;
+            return @intCast(i32, counter);
+        };
+    )"};
+    auto [ctx, llvm_mod]{lower_for_triple(source, context, tc.triple)};
+    const auto ir{helpers::ir_text(*llvm_mod)};
+    CHECK(ir.contains("thread_local"));
+
+    // `__ghoti_linux_main` calls the setup, which maps the block and sets the pointer
+    const auto& entry{UNWRAP(llvm_mod->getFunction("__ghoti_linux_main"))};
+    bool        calls_setup{false};
+    for (const auto& block : entry) {
+        for (const auto& inst : block) {
+            if (const auto* call{llvm::dyn_cast<llvm::CallInst>(&inst)};
+                call && call->getCalledFunction() &&
+                call->getCalledFunction()->getName().contains("init_tls")) {
+                calls_setup = true;
+            }
+        }
+    }
+    CHECK(calls_setup);
+    CHECK(ir.contains(tc.sets_pointer));
+}
+
+TEST_CASE("A Windows module with thread-locals carries its own TLS directory") {
+    codegen::llvm_scope scope;
+    llvm::LLVMContext   context;
+    const auto          triple{GENERATE(std::string_view{"x86_64-pc-windows-msvc"},
+                                        std::string_view{"x86_64-w64-windows-gnu"})};
+
+    auto [ctx, llvm_mod]{lower_for_triple(R"(
+        threadlocal let mut counter: u64 = 5;
+        pub const main = fn(): i32 { counter += 1; return @intCast(i32, counter); };
+    )",
+                                          context,
+                                          triple)};
+    auto& directory{UNWRAP(llvm_mod->getNamedGlobal("_tls_used"))};
+    CHECK(directory.getSection() == ".rdata$T");
+    CHECK(directory.hasComdat());
+    CHECK(UNWRAP(llvm_mod->getNamedGlobal("_tls_start")).getSection() == ".tls");
+    CHECK(UNWRAP(llvm_mod->getNamedGlobal("_tls_end")).getSection() == ".tls$ZZZ");
+    CHECK(llvm_mod->getNamedGlobal("_tls_index") != nullptr);
+
+    // A module with none needs no directory
+    auto [plain_ctx, plain_mod]{
+        lower_for_triple("pub const main = fn(): i32 { return 0; };", context, triple)};
+    CHECK(plain_mod->getNamedGlobal("_tls_used") == nullptr);
+}
+
 TEST_CASE("A Linux arch with no freestanding _start is rejected with a diagnostic") {
     codegen::llvm_scope scope;
     llvm::LLVMContext   context;
