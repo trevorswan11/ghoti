@@ -44,6 +44,29 @@ TEST_CASE("A bare call to a method two interfaces give a type is ambiguous (#577
     )") == 1);
 }
 
+TEST_CASE("`I.f(x)` calls the `f` of `x`'s impl of the interface `I`") {
+    constexpr std::string_view both{R"(
+        const I1 = interface { pub const f = fn(&self, k: i32): i32; };
+        const I2 = interface { pub const f = fn(&self, k: i32): i32; pub const g = fn(&self): i32 { return 5; }; };
+        const A = struct { a: i32 };
+        impl I2 for A { pub const f = fn(&self, k: i32): i32 { return 2 * k; }; }
+        impl I1 for A { pub const f = fn(&self, k: i32): i32 { return self.a + k; }; }
+        impl I1 for u8 { pub const f = fn(&self, k: i32): i32 { return @as(i32, *self) * k; }; }
+    )"};
+    CHECK(helpers::compile_and_run(std::string{both} + R"(
+        const call = fn(x: &auto): i32 where @TypeOf(*x): I1 { return I1.f(x, 3); };
+        pub const main = fn(): i32 {
+            let a = A{ .a = 1 };
+            let b: u8 = 4;
+            return I1.f(&a, 10) + I2.f(a, 20) + I2.g(&a) + call(&a) + call(&b);
+        };
+    )") == 11 + 40 + 5 + 4 + 12);
+    CHECK(helpers::raised(std::string{both} + R"(
+        pub const main = fn(): i32 { let b: u16 = 4; return I1.f(&b, 1); };
+    )",
+                          sema::error::NON_CALLABLE_EXPRESSION));
+}
+
 TEST_CASE("An impl names its interface's defaulted associated constant (#578)") {
     CHECK(helpers::compile_and_run(R"(
         const It = interface { const N: usize = 4; pub const next = fn(&self): usize; };

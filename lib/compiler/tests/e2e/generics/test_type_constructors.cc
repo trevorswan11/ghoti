@@ -1005,6 +1005,89 @@ TEST_CASE("a generic type constructor member is instantiated per enclosing insta
                                                        "other"}}) == 2 + 22);
 }
 
+TEST_CASE("a type nested in a ctor instance reads the instance's members") {
+    SECTION("`Self` names the instance, not the nested type that reads it") {
+        CHECK(helpers::compile_and_run(R"(
+        const Outer = fn(comptime T: type): type {
+            return struct {
+                x: T,
+                const Self = @This();
+                pub const Iter = struct {
+                    o: ^Self,
+                    pub const get = fn(&self): T { return self.o.x; };
+                };
+                pub const iter = fn(&self): Iter { return .{ .o = ^self }; };
+            };
+        };
+        pub const main = fn(): i32 {
+            let a: Outer(u32) = .{ .x = 5 };
+            let b: Outer(u8) = .{ .x = 7 };
+            return @intCast(i32, a.iter().get()) + @intCast(i32, b.iter().get());
+        };
+    )") == 12);
+    }
+
+    SECTION("A sibling constant, two levels down, and from a nested union's method") {
+        CHECK(helpers::compile_and_run(R"(
+        const Outer = fn(comptime T: type): type {
+            return struct {
+                v: T,
+                const Self = @This();
+                const width = @sizeOf(T);
+                pub const Mid = struct {
+                    pub const Inner = struct {
+                        pub const size = fn(): usize { return @sizeOf(Self) + width; };
+                    };
+                };
+                pub const Tag = union(enum) {
+                    a: u8,
+                    pub const width_of = fn(&self): usize { return width; };
+                };
+            };
+        };
+        pub const main = fn(): i32 {
+            let t: Outer(u16).Tag = .{ .a = 1 };
+            return @intCast(i32, Outer(u64).Mid.Inner.size() + Outer(u32).Mid.Inner.size() +
+                t.width_of());
+        };
+    )") == 16 + 8 + 2);
+    }
+}
+
+TEST_CASE("a type nested in a ctor instance is one per instance") {
+    helpers::expect_accepted(R"(
+        const Outer = fn(comptime T: type): type {
+            return struct {
+                x: T,
+                pub const Iter = struct { y: u8 };
+                pub const Uses = struct { y: T };
+            };
+        };
+        comptime {
+            if (Outer(u32).Iter == Outer(u64).Iter) @compileError("shared nested type");
+            if (Outer(u32).Iter != Outer(u32).Iter) @compileError("split nested type");
+            if (Outer(u32).Uses == Outer(u64).Uses) @compileError("shared capturing type");
+        }
+    )");
+    // Same-named methods of each instance's nested type get their own symbols
+    CHECK(helpers::compile_and_run(R"(
+        const Outer = fn(comptime T: type): type {
+            return struct {
+                pub const Iter = struct {
+                    pub const size = fn(): usize { return @sizeOf(T); };
+                };
+                pub const Drain = struct {
+                    pub const size = fn(): usize { return 2 * @sizeOf(T); };
+                };
+            };
+        };
+        pub const main = fn(): i32 {
+            return @intCast(i32, Outer(u8).Iter.size() + Outer(u32).Iter.size() +
+                Outer(u8).Drain.size());
+        };
+    )") == 1 + 4 + 2);
+}
+
 TEST_CASE("a folded generic member call sees its own instance's `@This()`") {
     // Instantiating `eq` for a second instance must not leak into a later folded call
     CHECK(helpers::compile_and_run(R"(

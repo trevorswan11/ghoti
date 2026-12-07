@@ -118,7 +118,7 @@ TEST_CASE("a structural impl target follows the orphan rule") {
 TEST_CASE("a parameterized impl target of another shape is reported") {
     CHECK(helpers::raised(R"(
         const Size = interface { pub const size = fn(&self): usize; };
-        impl(T: type) Size for T { pub const size = fn(&self): usize { return 1; }; }
+        impl(T: type) Size for @Vector(4, T) { pub const size = fn(&self): usize { return 1; }; }
         pub const main = fn(): i32 { return if (@implements(u8, Size)) 1 else 0; };
     )",
                           sema::error::TYPE_MISMATCH));

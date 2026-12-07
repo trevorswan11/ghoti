@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -139,6 +140,21 @@ TEST_CASE("A compile-time pointer to one value is indexed at zero") {
         const v = t();
         pub const main = fn(): i32 { return v; };
     )") == 11);
+}
+
+TEST_CASE("an empty `.{}` initializes a zero-length array") {
+    CHECK(helpers::compile_and_run(R"(
+        const count = fn(xs: []u8): i32 { return @intCast(i32, xs.len); };
+        pub const main = fn(): i32 {
+            let mut none: [0]mut u8 = .{};
+            let also: [0]u8 = .{};
+            return count(none[0..]) + count(also[0..]) + 3;
+        };
+    )") == 3);
+    CHECK(helpers::raised(R"(
+        const f = fn(): void { let one: [1]u8 = .{}; _ = one; };
+    )",
+                          sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests
