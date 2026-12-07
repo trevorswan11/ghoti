@@ -1,12 +1,17 @@
 import std;
 
-import "spec.gh" as spec;
+import "spec.gh" as spec_;
 
-pub const Spec = spec.Spec;
-pub const pad = spec.pad;
-pub const write_fill_n = spec.write_fill_n;
-pub const pad_number = spec.pad_number;
-pub const write_literal = spec.write_literal;
+pub const Spec = spec_.Spec;
+pub const pad = spec_.pad;
+pub const write_fill_n = spec_.write_fill_n;
+pub const pad_number = spec_.pad_number;
+pub const write_literal = spec_.write_literal;
+
+const validate = spec_.validate;
+const next_placeholder = spec_.next_placeholder;
+const Placeholder = spec_.Placeholder;
+const Kind = spec_.Kind;
 
 test {
     import "spec.gh";
@@ -59,20 +64,20 @@ pub const Case = enum : u1 { lower, upper };
 /// Writes `fmt` to `w`, replacing each placeholder with its formatted argument.
 /// The format string is checked against `args` at compile time
 pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(void, Error) {
-    comptime spec.validate(fmt, args.len);
+    comptime validate(fmt, args.len);
 
     let mut dyn_w: &mut dyn Writer = w;
     comptime let mut cursor: usize = 0;
     comptime let mut next_implicit: usize = 0;
 
     unroll while (cursor < fmt.len) {
-        const lit_end = spec.next_placeholder(fmt, cursor);
+        const lit_end = next_placeholder(fmt, cursor);
         if comptime (lit_end > cursor) {
             write_literal(dyn_w, fmt[cursor..lit_end])?;
         }
         if comptime (lit_end == fmt.len) break;
 
-        const parsed: spec.Placeholder = .parse(fmt, lit_end);
+        const parsed: Placeholder = .parse(fmt, lit_end);
         const arg_idx = parsed.spec.arg_idx.unwrap_or(next_implicit);
         if comptime (parsed.spec.arg_idx == .none) {
             next_implicit += 1;
@@ -133,41 +138,41 @@ pub const comptime_print = fn(comptime fmt: []u8, comptime args...): [count(fmt,
 
 /// Formats one value according to `spec`, dispatching on its type.
 /// Types that implement `Format` take precedence over the builtin formatting
-pub const format_value = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
+pub const format_value = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result(void, Error) {
     const T = @TypeOf(value);
     if comptime (@implements(T, Format)) {
-        return value.format(spec_, w);
+        return value.format(spec, w);
     }
 
     return match comptime (@typeInfo(T)) {
-        .int => int.format(w, value, spec_),
+        .int => int.format(w, value, spec),
         // Through the narrowest integer type that holds it
         .comptime_int => int.format(
             w,
             @as(std.math.IntFittingRange(@min(value, 0), @max(value, 1)), value),
-            spec_,
+            spec,
         ),
-        .float, .comptime_float => float.format(w, value, spec_),
-        .bool => format_str(w, if (value) "true" else "false", spec_),
-        .enum => format_str(w, @tagName(value), spec_),
-        .void => format_str(w, "void", spec_),
-        .array => |info| if comptime (info.child == u8) format_text(w, value[..], spec_)
-            else format_list(w, value[..], spec_),
-        .slice => |info| if comptime (info.child == u8) format_text(w, value, spec_)
-            else format_list(w, value, spec_),
+        .float, .comptime_float => float.format(w, value, spec),
+        .bool => format_str(w, if (value) "true" else "false", spec),
+        .enum => format_str(w, @tagName(value), spec),
+        .void => format_str(w, "void", spec),
+        .array => |info| if comptime (info.child == u8) format_text(w, value[..], spec)
+            else format_list(w, value[..], spec),
+        .slice => |info| if comptime (info.child == u8) format_text(w, value, spec)
+            else format_list(w, value, spec),
         // `{:p}` is where the reference points, anything else what it points at
-        .reference => if (has_kind(spec_, .p)) format_address(w, @intFromPtr(^*value), spec_)
-            else format_value(w, *value, spec_),
-        .pointer => format_address(w, @intFromPtr(value), spec_),
-        .struct => format_struct(w, value, spec_),
-        .union => format_union(w, value, spec_),
+        .reference => if (has_kind(spec, .p)) format_address(w, @intFromPtr(^*value), spec)
+            else format_value(w, *value, spec),
+        .pointer => format_address(w, @intFromPtr(value), spec),
+        .struct => format_struct(w, value, spec),
+        .union => format_union(w, value, spec),
         _ => @compileError("no formatter for " ++ @typeName(T)),
     };
 };
 
-/// Whether `spec_` names `kind` explicitly
-const has_kind = fn(spec_: Spec, kind: spec.Kind): bool {
-    return match (spec_.kind) {
+/// Whether `spec` names `kind` explicitly
+const has_kind = fn(spec: Spec, kind: Kind): bool {
+    return match (spec.kind) {
         .some => |k| k == kind,
         .none => false,
     };
@@ -175,20 +180,20 @@ const has_kind = fn(spec_: Spec, kind: spec.Kind): bool {
 
 // Formats `.some` as `some(value)` and `.none` as `none`
 impl(T: type) Format for std.Option(T) {
-    const format = fn(&self, spec_: Spec, w: &mut dyn Writer): Result(void, Error) {
+    const format = fn(&self, spec: Spec, w: &mut dyn Writer): Result(void, Error) {
         return match (self) {
-            .some => |inner| format_wrapped(w, "some(", inner, spec_),
-            .none => format_str(w, "none", spec_),
+            .some => |inner| format_wrapped(w, "some(", inner, spec),
+            .none => format_str(w, "none", spec),
         };
     };
 }
 
 // Formats `.ok` as `ok(value)` and `.err` as `err(error)`
 impl(T: type, E: type) Format for Result(T, E) {
-    const format = fn(&self, spec_: Spec, w: &mut dyn Writer): Result(void, Error) {
+    const format = fn(&self, spec: Spec, w: &mut dyn Writer): Result(void, Error) {
         return match (self) {
-            .ok => |inner| format_wrapped(w, "ok(", inner, spec_),
-            .err => |e| format_wrapped(w, "err(", e, spec_),
+            .ok => |inner| format_wrapped(w, "ok(", inner, spec),
+            .err => |e| format_wrapped(w, "err(", e, spec),
         };
     };
 }
@@ -206,19 +211,19 @@ const format_wrapped = fn(
     w: &mut dyn Writer,
     open: []u8,
     inner: auto,
-    spec_: Spec,
+    spec: Spec,
 ): Result(void, Error) {
     w.write_all(open)?;
-    format_value(w, inner, spec_)?;
+    format_value(w, inner, spec)?;
     w.write_byte(')')?;
     return .done;
 };
 
 /// Formats a string. `{:?}` quotes it and escapes what isn't printable
-const format_text = fn(w: &mut dyn Writer, text: []u8, spec_: Spec): Result(void, Error) {
-    if (!has_kind(spec_, .@"?")) return format_str(w, text, spec_);
+const format_text = fn(w: &mut dyn Writer, text: []u8, spec: Spec): Result(void, Error) {
+    if (!has_kind(spec, .@"?")) return format_str(w, text, spec);
 
-    let len = match (spec_.precision) {
+    let len = match (spec.precision) {
         .some => |max| @min(max, text.len),
         .none => text.len,
     };
@@ -227,21 +232,21 @@ const format_text = fn(w: &mut dyn Writer, text: []u8, spec_: Spec): Result(void
     for (body) |c| {
         quoted_len += escaped_len(c);
     }
-    let width = spec_.width.unwrap_or(0);
+    let width = spec.width.unwrap_or(0);
     let padding = if (width > quoted_len) width - quoted_len else 0;
-    let left = match (spec_.align.unwrap_or(.left)) {
+    let left = match (spec.align.unwrap_or(.left)) {
         .left => 0uz,
         .right => padding,
         .center => padding / 2,
     };
 
-    write_fill_n(w, spec_.fill, left)?;
+    write_fill_n(w, spec.fill, left)?;
     w.write_byte('"')?;
     for (body) |c| {
         write_escaped(w, c)?;
     }
     w.write_byte('"')?;
-    write_fill_n(w, spec_.fill, padding - left)?;
+    write_fill_n(w, spec.fill, padding - left)?;
     return .done;
 };
 
@@ -273,45 +278,45 @@ const write_escaped = fn(w: &mut dyn Writer, c: u8): Result(void, Error) {
 };
 
 /// Formats text, where a precision caps how many bytes are written
-const format_str = fn(w: &mut dyn Writer, text: []u8, spec_: Spec): Result(void, Error) {
-    match (spec_.kind.unwrap_or(.s)) {
+const format_str = fn(w: &mut dyn Writer, text: []u8, spec: Spec): Result(void, Error) {
+    match (spec.kind.unwrap_or(.s)) {
         .s, .@"?" => {},
         _ => return .fail(.bad_spec),
     }
-    let len = match (spec_.precision) {
+    let len = match (spec.precision) {
         .some => |max| @min(max, text.len),
         .none => text.len,
     };
-    return pad(w, spec_, text[..len], .left);
+    return pad(w, spec, text[..len], .left);
 };
 
 /// Formats an address as `0x` followed by lowercase hex digits
-const format_address = fn(w: &mut dyn Writer, address: usize, spec_: Spec): Result(void, Error) {
-    match (spec_.kind.unwrap_or(.p)) {
+const format_address = fn(w: &mut dyn Writer, address: usize, spec: Spec): Result(void, Error) {
+    match (spec.kind.unwrap_or(.p)) {
         .p, .x, .@"?" => {},
         _ => return .fail(.bad_spec),
     }
-    let mut hex_spec = spec_;
+    let mut hex_spec = spec;
     hex_spec.alt = true;
     hex_spec.kind = .of(.x);
     return int.format(w, address, hex_spec);
 };
 
-/// Formats each element with `spec_`, written as `[a, b, c]`
-const format_list = fn(w: &mut dyn Writer, items: auto, spec_: Spec): Result(void, Error) {
+/// Formats each element with `spec`, written as `[a, b, c]`
+const format_list = fn(w: &mut dyn Writer, items: auto, spec: Spec): Result(void, Error) {
     w.write_byte('[')?;
     for (items, 0..) |item, i| {
         if (i > 0) {
             w.write_all(", ")?;
         }
-        format_value(w, item, spec_)?;
+        format_value(w, item, spec)?;
     }
     w.write_byte(']')?;
     return .done;
 };
 
-/// Formats each field with `spec_`, written as `.{ .a = 1, .b = 2 }`
-const format_struct = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
+/// Formats each field with `spec`, written as `.{ .a = 1, .b = 2 }`
+const format_struct = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result(void, Error) {
     const fields = @typeInfo(@TypeOf(value)).struct.fields;
     if comptime (fields.len == 0) {
         w.write_all(".{ }")?;
@@ -323,7 +328,7 @@ const format_struct = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(v
         if comptime (i > 0) {
             w.write_all(", ")?;
         }
-        format_field(w, field.name, @field(value, field.name), spec_)?;
+        format_field(w, field.name, @field(value, field.name), spec)?;
     }
     w.write_all(" }")?;
     return .done;
@@ -331,7 +336,7 @@ const format_struct = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(v
 
 /// Formats the active variant and its payload, written as `.{ .tag = payload }`.
 /// An untagged union can't tell which variant is live, so it is written as `.{ ... }`
-const format_union = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(void, Error) {
+const format_union = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result(void, Error) {
     if comptime (!@typeInfo(@TypeOf(value)).union.tagged) {
         w.write_all(".{ ... }")?;
         return .done;
@@ -341,7 +346,7 @@ const format_union = fn(w: &mut dyn Writer, value: auto, spec_: Spec): Result(vo
     unroll for (@typeInfo(@TypeOf(value)).union.fields) |field| {
         if (tag == field.name) {
             w.write_all(".{ ")?;
-            format_field(w, field.name, @field(value, field.name), spec_)?;
+            format_field(w, field.name, @field(value, field.name), spec)?;
             w.write_all(" }")?;
             return .done;
         }
@@ -354,12 +359,12 @@ const format_field = fn(
     w: &mut dyn Writer,
     name: []u8,
     value: auto,
-    spec_: Spec,
+    spec: Spec,
 ): Result(void, Error) {
     w.write_byte('.')?;
     w.write_all(name)?;
     w.write_all(" = ")?;
-    return format_value(w, value, spec_);
+    return format_value(w, value, spec);
 };
 
 /// Formats with `format` into a scratch buffer and expects `expected`
@@ -560,11 +565,11 @@ test format "reports runtime spec errors" {
     };
 
     impl Format for Point {
-        const format = fn(&self, spec_: Spec, w: &mut dyn Writer): Result(void, Error) {
+        const format = fn(&self, spec: Spec, w: &mut dyn Writer): Result(void, Error) {
             w.write_byte('(')?;
-            format_value(w, self.x, spec_)?;
+            format_value(w, self.x, spec)?;
             w.write_all(", ")?;
-            format_value(w, self.y, spec_)?;
+            format_value(w, self.y, spec)?;
             w.write_byte(')')?;
             return .done;
         };
