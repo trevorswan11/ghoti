@@ -222,6 +222,8 @@ auto compilation::check_impls(sema::type&                                    tar
             }
         }
     }
+    const auto body_count{names.size()};
+
     // A field already resolved names each value's part, which a method of that name would hide
     const auto fields{[&] -> std::vector<std::string_view> {
         const auto n{nominal_of(target)};
@@ -235,13 +237,33 @@ auto compilation::check_impls(sema::type&                                    tar
         return {};
     }()};
     for (const auto impl : applied) {
-        if (impl->interface) { continue; }
         const auto& u{*impl->entry->owner};
         const auto& m{*u.uir};
         const auto  ns{m.namespace_of(impl->entry->inst)};
         if (!ns) { continue; }
         for (const auto decl : ns->decls) {
             const auto name{m.string(m.decl_at(decl).name)};
+
+            // A trait impl's member the type declares itself would only be reached through `dyn`
+            if (impl->interface) {
+                const auto own{gsl::span{names}.first(body_count)};
+                const auto earlier{std::ranges::find(own, name, &member_name::name)};
+                if (earlier == own.end()) { continue; }
+                const auto& owner{*earlier->owner};
+                DISCARD(
+                    report(u,
+                           source{*m.decl_at(decl).node},
+                           sema::error::DUPLICATE_MEMBER,
+                           fmt::format("`{}` is already a member of `{}`, which meets `{}` itself; "
+                                       "remove one of them",
+                                       name,
+                                       ctx.type_display_name(target),
+                                       ctx.type_display_name(*impl->interface)),
+                           located_note(owner,
+                                        source{*owner.uir->decl_at(earlier->decl).node},
+                                        "the type's own member is here")));
+                continue;
+            }
             if (std::ranges::contains(fields, name)) {
                 DISCARD(report(u,
                                source{*m.decl_at(decl).node},
@@ -469,6 +491,30 @@ auto compilation::implements(sema::type& target, sema::type& iface) -> result<bo
     return true;
 }
 
+auto compilation::body_method_for(const impl_instance& applied, std::string_view name)
+    -> stdx::option<body_method> {
+    if (!applied.interface) { return stdx::none; }
+    const auto n{nominal_of(*applied.target)};
+    if (!n) { return stdx::none; }
+    const auto& m{*n->owner->uir};
+    const auto  ns{m.namespace_of(n->inst)};
+    if (!ns) { return stdx::none; }
+
+    // Only a function counts, and only for a method the interface declares
+    const auto found{std::ranges::find_if(
+        ns->decls, [&](decl_id decl) { return m.string(m.decl_at(decl).name) == name; })};
+    if (found == ns->decls.end()) { return stdx::none; }
+    const auto func{declared_func(m, m.decl_at(*found))};
+    const auto iface{nominal_of(*applied.interface)};
+    if (!func || !iface) { return stdx::none; }
+    const auto methods{interface_methods(*iface)};
+    if (std::ranges::none_of(methods,
+                             [&](const interface_method& method) { return method.name == name; })) {
+        return stdx::none;
+    }
+    return body_method{.owner = &*n, .decl = *found, .func = *func};
+}
+
 auto compilation::check_conformance(impl_instance& applied) -> void {
     if (!applied.interface) { return; }
     const auto iface{nominal_of(*applied.interface)};
@@ -522,8 +568,9 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
 
     const auto methods{interface_methods(*iface)};
     for (const auto& method : methods) {
-        const auto supplied{written(method.name)};
-        if (!supplied) {
+        const auto written_decl{written(method.name)};
+        const auto own{written_decl ? stdx::none : body_method_for(applied, method.name)};
+        if (!written_decl && !own) {
             if (is_bodyless(im, method.func)) {
                 DISCARD(report(u,
                                site,
@@ -541,14 +588,17 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
             continue;
         }
 
-        const auto& d{m.decl_at(*supplied)};
-        const auto  func{declared_func(m, d)};
+        // A function from the target's own body is checked, and reported, in its module
+        const auto& mu{own ? *own->owner->owner : u};
+        const auto& mm{*mu.uir};
+        const auto& d{mm.decl_at(own ? own->decl : *written_decl)};
+        const auto  func{declared_func(mm, d)};
         if (!func) { continue; }
         const source method_src{*d.node};
         const auto   want{shape_of_signature(im, method.func)};
-        const auto   got{shape_of_signature(m, *func)};
+        const auto   got{shape_of_signature(mm, *func)};
         if (want.has_self != got.has_self || want.count != got.count) {
-            DISCARD(report(u,
+            DISCARD(report(mu,
                            method_src,
                            sema::error::IMPL_SIGNATURE_MISMATCH,
                            fmt::format("method `{}` does not match the signature required by `{}` "
@@ -560,7 +610,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
 
         if (want.has_self && !self_compatible(want.how, got.how)) {
             DISCARD(report(
-                u,
+                mu,
                 method_src,
                 sema::error::IMPL_SELF_MISMATCH,
                 fmt::format("method `{}`: `self` binding is not compatible with the requirement in "
@@ -612,7 +662,7 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         abandon(before);
 
         if (mismatch) {
-            DISCARD(report(u,
+            DISCARD(report(mu,
                            method_src,
                            sema::error::IMPL_SIGNATURE_MISMATCH,
                            fmt::format("method `{}`: {} does not match the requirement in `{}`",

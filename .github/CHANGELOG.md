@@ -1252,6 +1252,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `A || B` picks a power-of-two tag type wide enough for every value when neither side's holds them
 - A `comptime xs...` pack knows every element at compile time, like a run of `comptime x: auto` parameters, so it takes enum literals, types and untyped numbers; each set of values is its own instance (#533)
 - `@This()` in an impl body names the impl's target outside a method too, as in `const Out = @This();`, and in a parameterized impl names each instance it applies to; in an interface body it stays an error (#534)
+- A function a type declares in its own body meets an interface's method of the same name, so `impl I for T {}` is enough when `T` already has the methods, with no need to move them into the impl (#882)
+    - It's checked against the requirement like an impl method, and takes the place of the interface's default, so direct, bound and `dyn` calls all reach the same function
+    - It also works for a type constructor's body under a parameterized impl
+    - Writing the method both in the body and in a trait impl is a `DUPLICATE_MEMBER`: the impl's copy was only reachable through `dyn`
 - An interface can require others, as `const Greeter = interface : Named + Debug { ... };`, so implementing it means implementing those too (#770)
     - An impl of `Greeter` without one of `Named` is `MISSING_REQUIRED_IMPL`, with a note at the requirement
     - A requirement the language meets for its own types needs no impl, so `impl Hashable for u32` works where `Hashable` requires `std.cmp.Equatable` (#860)

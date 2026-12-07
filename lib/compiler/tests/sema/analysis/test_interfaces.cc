@@ -88,6 +88,62 @@ TEST_CASE("a missing requirement is reported") {
                           sema::error::MISSING_IMPL_METHOD));
 }
 
+TEST_CASE("a function in the type's body meets a requirement its impl leaves out (#882)") {
+    helpers::expect_accepted(R"(
+        const W = interface {
+            pub const write = fn(&mut self, b: []u8): usize;
+            pub const flush = fn(&mut self): void;
+        };
+        const File = struct {
+            fd: i32,
+            pub const write = fn(&mut self, b: []u8): usize { return b.len; };
+        };
+        impl W for File { pub const flush = fn(&mut self): void {}; }
+        const use = fn(f: &mut File): usize {
+            f.flush();
+            return f.write("hi");
+        };
+)");
+}
+
+TEST_CASE("a body function meeting a requirement is checked against it (#882)") {
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const size = fn(&self): usize; };
+        const F = struct { x: i32, pub const size = fn(&self): bool { return true; }; };
+        impl W for F {}
+)",
+                          sema::error::IMPL_SIGNATURE_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const read = fn(&self): i32; };
+        const F = struct { x: i32, pub const read = fn(&mut self): i32 { return self.x; }; };
+        impl W for F {}
+)",
+                          sema::error::IMPL_SELF_MISMATCH));
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const read = fn(&self): i32; };
+        const F = struct { x: i32, pub const read = fn(&self, n: i32): i32 { return n; }; };
+        impl W for F {}
+)",
+                          sema::error::IMPL_SIGNATURE_MISMATCH));
+}
+
+TEST_CASE("only a function in the type's body meets a requirement (#882)") {
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const size = fn(&self): usize; };
+        const F = struct { x: i32, pub const size: usize = 4; };
+        impl W for F {}
+)",
+                          sema::error::MISSING_IMPL_METHOD));
+
+    // Writing it in both places is still a duplicate
+    CHECK(helpers::raised(R"(
+        const W = interface { pub const size = fn(&self): usize; };
+        const F = struct { x: i32, pub const size = fn(&self): usize { return 4; }; };
+        impl W for F { pub const size = fn(&self): usize { return 4; }; }
+)",
+                          sema::error::DUPLICATE_MEMBER));
+}
+
 TEST_CASE("an impl asking for more access than its requirement is reported") {
     CHECK(helpers::raised(R"(
         const W = interface { pub const read = fn(&self): i32; };

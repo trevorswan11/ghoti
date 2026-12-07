@@ -90,6 +90,7 @@ impl Greeter for Dog {}` }
 			<ul>
 				<li>Binds each associated type with <code>const Name = ...</code> and overrides associated const defaults with <code>const N = ...</code></li>
 				<li>Supplies every required method; omitting a defaulted method inherits the interface's body</li>
+				<li>A function <code>T</code> declares in its own body meets the method of its name, so the impl can leave it out: <code>{ "impl I for T {}" }</code> is enough when <code>T</code>'s body already has every method. Its signature is checked like an impl method's, and it takes the place of the interface's default too, so a bound or <code>dyn</code> call reaches the same function a direct call does. Writing the method in both places is a <code>DUPLICATE_MEMBER</code></li>
 				<li>Inside the block <code>self</code> has type <code>T</code>; bare sibling names resolve against <code>T</code>, the interface's associated items, and the other methods in the block</li>
 				<li>After the impl, both <code>t.method(x)</code> and <code>T.method(&amp;t, x)</code> resolve</li>
 				<li>A trait impl satisfies a contract and nothing more: a <code>const</code> whose name is not an associated item of <code>I</code> is rejected. A static <code>let mut</code> is the one exception (it lowers to an <code>(I, T)</code>-keyed global)</li>
