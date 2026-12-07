@@ -1610,4 +1610,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.random.Wyrand` is the wyrand PRNG
 - `std.os.random_bytes(buf)` fills a buffer from the OS's secure random source: `getrandom` on Linux (3.17+), `arc4random_buf` on macOS and `ProcessPrng` on Windows (10+)
 - `std.random.os_seed()` gives a fresh `u64` seed from it, for a generator or a keyed hasher
+- `std.hash.random_seed()` gives a fresh seed on each call, from any thread, for a hash map's hasher: the OS is asked once per process and each seed is the next output of a SplitMix64 stream over its key
 - `std.mem.read_int` folds at compile time

@@ -334,3 +334,55 @@ test Hashable "hashing folds at compile time" {
     let first: []u8 = "ab";
     @expect(folded == pair_hash(first));
 }
+
+@cfg (std.os.HAS_BACKEND) {
+    // A key the OS gives once per process, never 0 once set, and how many seeds came from it.
+    // Atomics rather than thread-locals keep this safe on every thread at a cost no map notices
+    let mut seed_key: u64 = 0;
+    let mut seeds_given: u64 = 0;
+
+    /// A fresh seed for a keyed hasher, the way a hash map picks one so that keys chosen by an
+    /// attacker can't be made to collide. Each call gives a new seed, on any thread. The OS is
+    /// asked once per process; seed `n` is the `n`th output of a SplitMix64 stream over its key.
+    pub const random_seed = fn(): u64 {
+        let mut key = @atomicLoad(u64, ^mut seed_key, builtin.MemoryOrder.acquire);
+        if (key == 0) {
+            let fresh = std.random.os_seed() | 1;
+            let mut actual: u64 = 0;
+            let won = @cmpxchgStrong(
+                u64,
+                ^mut seed_key,
+                0,
+                fresh,
+                builtin.MemoryOrder.acq_rel,
+                builtin.MemoryOrder.acquire,
+                ^mut actual,
+            );
+            key = if (won) fresh else actual;
+        }
+        let n = @atomicRmw(
+            u64,
+            ^mut seeds_given,
+            builtin.AtomicRmwOp.add,
+            1,
+            builtin.MemoryOrder.relaxed,
+        );
+        let mut stream: std.random.SplitMix64 = .new(key +% n *% 0x9E3779B97F4A7C15u64);
+        return stream.next();
+    };
+
+    test random_seed "gives a new seed each call" {
+        let a = random_seed();
+        let b = random_seed();
+        let c = random_seed();
+        @expect(a != b and b != c and a != c);
+    }
+
+    test random_seed "seeds hashers that disagree" {
+        let mut h1 = Wyhash.new(random_seed());
+        let mut h2 = Wyhash.new(random_seed());
+        h1.write("key");
+        h2.write("key");
+        @expect(h1.finish() != h2.finish());
+    }
+}
