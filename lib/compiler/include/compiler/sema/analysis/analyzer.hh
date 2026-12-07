@@ -1646,7 +1646,8 @@ class analyzer {
     // A field's or variant's declared name, found under the cursor with its type
     auto note_declared_name(ast::node_id name, sema::type& type) -> void;
     // A reference to a `@[testing]` function, which only a test or another one may call directly
-    [[nodiscard]] auto testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string>;
+    [[nodiscard]] static auto testing_name(const unit& owner, decl_id decl)
+        -> stdx::option<std::string>;
     // What `decl` restricts its uses under, when it's a `@[testing]` function or an alias of one
     [[nodiscard]] auto testing_use_name(const unit& owner, decl_id decl, const operand& value)
         -> stdx::option<std::string>;

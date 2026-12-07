@@ -406,7 +406,14 @@ auto analyzer::warn_deprecated_field(sema::type& type, usize index, const source
 }
 
 auto analyzer::in_testing_context() const -> bool {
-    return fn_ && (fn_->is_test || (fn_->attributes && fn_->attributes->testing));
+    if (!fn_) { return false; }
+    if (fn_->is_test) { return true; }
+    if (fn_->attributes) { return fn_->attributes->testing; }
+
+    // A generic's instance run at compile time hasn't folded its attributes, but the mark is syntax
+    const auto& d{fn_->owner->uir->decl_at(fn_->decl)};
+    return declares_literal(*fn_->owner->uir, d, fn_->func) &&
+           testing_name(*fn_->owner, fn_->decl).has_value();
 }
 
 auto analyzer::testing_name(const unit& owner, decl_id decl) -> stdx::option<std::string> {

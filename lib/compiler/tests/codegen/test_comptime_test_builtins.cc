@@ -119,6 +119,18 @@ TEST_CASE("comptime @skip skips its test") {
     )") == 0);
 }
 
+TEST_CASE("A generic `@[testing]` helper calls another at compile time (#883)") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        @[testing] const inner_g = fn(comptime T: type, x: T): T { return x + 1; };
+        @[testing] const outer_g = fn(comptime T: type, x: T): T { return inner_g(T, x); };
+        test "folded" {
+            const c = outer_g(u64, 1);
+            @expect(c == 2);
+            comptime @expect(outer_g(u8, 4) == 5);
+        }
+    )") == 0);
+}
+
 TEST_CASE("comptime @skip through a `@[testing]` helper skips its test") {
     CHECK(helpers::compile_and_run_tests(R"(
         @[testing]

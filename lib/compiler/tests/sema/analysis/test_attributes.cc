@@ -107,6 +107,34 @@ TEST_CASE("A `@[testing]` function's defaults are left off from a test or anothe
     )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
+TEST_CASE("A generic `@[testing]` function run at compile time may call another (#883)") {
+    constexpr std::string_view HELPER{
+        "@[testing] const inner_g = fn(comptime T: type, x: T): T { return x + 1; };\n"};
+    const auto errors{
+        [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
+    CHECK(errors(R"(
+        @[testing] const outer_g = fn(comptime T: type, x: T): T { return inner_g(T, x); };
+        test { const c = outer_g(u64, 1); @expect(c == 2); }
+    )")
+              .empty());
+    CHECK(errors(R"(
+        @[testing] const outer_a = fn(x: auto): @TypeOf(x) { return inner_g(@TypeOf(x), x); };
+        test { const c = outer_a(1u64); @expect(c == 2); }
+    )")
+              .empty());
+    CHECK(errors(R"(
+        const outer = @[testing] fn(comptime T: type, x: T): T { return inner_g(T, x); };
+        test { const c = outer(u8, 1); @expect(c == 2); }
+    )")
+              .empty());
+
+    // A plain generic run at compile time is still not a testing context
+    CHECK(errors(R"(
+        const plain_g = fn(comptime T: type, x: T): T { return inner_g(T, x); };
+        test { const c = plain_g(u64, 1); @expect(c == 2); }
+    )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
 TEST_CASE("A test may name a `@[testing]` function as its subject (#729)") {
     constexpr std::string_view HELPER{"@[testing] const helper = fn(): i32 { return 1; };\n"};
     const auto                 errors{
