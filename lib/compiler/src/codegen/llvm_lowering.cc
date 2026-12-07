@@ -463,9 +463,9 @@ auto llvm_lowering::finalize_runtime_support() -> void {
     for (auto& fn : *llvm_module_) { fn.addFnAttr(llvm::Attribute::NoUnwind); }
 }
 
-// No CRT is linked on Windows, so nothing else declares `_tls_used`, without which the loader
-// gives threads no storage for thread-locals and every access reads through a null pointer
 auto llvm_lowering::maybe_emit_windows_tls_directory() -> void {
+    // No CRT is linked on Windows, so nothing else declares `_tls_used`, without which the loader
+    // gives threads no storage for thread-locals and every access reads through a null pointer
     const llvm::Triple triple{llvm_module_->getTargetTriple()};
     if (!triple.isOSWindows() || llvm_module_->getNamedValue("_tls_used")) { return; }
     const bool has_tls{std::ranges::any_of(llvm_module_->globals(), [](const auto& g) {
