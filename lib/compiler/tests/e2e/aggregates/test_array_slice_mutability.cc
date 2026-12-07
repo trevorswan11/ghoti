@@ -17,6 +17,31 @@ TEST_CASE("Indexing an array literal rvalue") {
     )") == 7);
 }
 
+TEST_CASE("A narrow unsigned index past its sign bit reads forward, not backward") {
+    CHECK(helpers::compile_and_run(R"(
+        const table = blk: {
+            let mut t: [256]mut u32 = undefined;
+            for (t, 0..) |&mut e, i| { e = @intCast(i); }
+            break :blk t;
+        };
+        pub const main = fn(): i32 {
+            let mut a: [300]mut u8 = undefined;
+            for (a, 0..) |&mut e, i| { e = @truncate(i); }
+            let mut b: u8 = 0xce;
+            let mut w: u16 = 0x8001;
+            let s: []u8 = a[0..];
+            if (table[b] != 0xce) { return 1; }
+            if (a[b] != 0xce or s[b] != 0xce) { return 2; }
+            let p = &a;
+            if (p[b] != 0xce) { return 3; }
+            let mut big: [0x8002]mut u8 = undefined;
+            big[w] = 7;
+            if (big[0x8001] != 7) { return 4; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("Dynamic index into an array literal rvalue") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {

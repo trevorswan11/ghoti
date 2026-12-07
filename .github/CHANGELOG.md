@@ -1517,6 +1517,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.fmt.comptime_print(fmt, args...)` formats at compile time into an array exactly as long as its output, and `std.fmt.count(fmt, args...)` measures what `format` writes
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
     - `std.mem.read_int` loads its bytes in one go and swaps them only when the byte order isn't the target's
+- Fixed: indexing with an unsigned integer narrower than `usize` at or past its top bit, as a `u8` of `0x80` or more, read before the start instead of forward, since the index reached the address arithmetic unwidened and was taken as negative
 - `@bitReverse(x)` reverses the bits of an integer of any width, or of each lane of an integer vector, and folds at compile time
 - `@trunc(x)` rounds a float, or each lane of a float vector, toward zero (#435)
     - It folds at compile time, and compiler_rt's `trunc` routines back it where the target has no instruction
