@@ -259,6 +259,12 @@ class compilation {
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
         return prelude_unit_ && u.index == *prelude_unit_;
     }
+    // The prelude, or its source file analyzed as a module of its own, as an editor opens it
+    [[nodiscard]] auto is_prelude_source(const unit& u) const -> bool {
+        const auto& path{u.source->path};
+        return is_prelude(u) ||
+               (path.filename() == "builtin.gh" && path.parent_path().filename() == "compiler");
+    }
 
     // Impls (impls.cc)
     auto register_impl(const unit& u, decl_id decl) -> void;

@@ -321,7 +321,7 @@ auto analyzer::widen_enum(const operand& op, sema::type& target, const source& s
 auto analyzer::is_any_error(const sema::type& type) -> bool {
     if (type.get_kind() != sema::type_kind::STRUCT) { return false; }
     const auto n{comp_.nominal_of(type)};
-    return n && !n->in_call && comp_.is_prelude(*n->owner) && n->name == "AnyError";
+    return n && !n->in_call && comp_.is_prelude_source(*n->owner) && n->name == "AnyError";
 }
 
 auto analyzer::to_any_error(const operand& op, const source& src) -> result<operand> {

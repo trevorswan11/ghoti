@@ -13,6 +13,7 @@
 #include <fmt/ostream.h>
 
 #include "compiler/module/file_loader.hh"
+#include "compiler/module/memory_loader.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/std_names.hh"
@@ -54,6 +55,15 @@ constexpr std::array HOOKS{std::string_view{"test_runner"},
                            std::string_view{"skip_handler"}};
 
 } // namespace
+
+TEST_CASE("The builtin module's file, opened as a module of its own, analyzes cleanly") {
+    // An editor analyzes `builtin.gh` beside the prelude it's the source of, so its derives see
+    // its own comparison interfaces, and its impls for `u8` don't collide with the prelude's
+    mod::memory_loader loader;
+    loader.add("compiler/builtin.gh", std::string{sema::builtin_module_source({})});
+    const auto found{helpers::diagnostics_of(loader, "compiler/builtin.gh", {})};
+    CHECK(found.errors.empty());
+}
 
 TEST_CASE("Every public builtin declaration has a std home") {
     const auto source{sema::builtin_module_source({})};

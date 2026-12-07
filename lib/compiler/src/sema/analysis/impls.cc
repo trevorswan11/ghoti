@@ -859,9 +859,11 @@ auto compilation::impl_symbol_prefix(const impl_entry& entry, sema::type& target
                            n ? n->symbol_prefix : std::string{});
     }
     // An impl for a type with no declaration of its own, like `u32` or `[]T`, is named for the type
+    // and its module, since two modules may implement the same interface at the same instruction
     if (!n) {
-        return fmt::format("{}{}#{}",
+        return fmt::format("{}{}.{}#{}",
                            shape.params.empty() ? "impl" : "pimpl",
+                           entry.owner->index,
                            std::to_underlying(entry.inst),
                            structural_symbol(target));
     }
