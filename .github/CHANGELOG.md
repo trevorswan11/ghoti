@@ -1492,6 +1492,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - As a return type it's inferred, then checked against the pattern
     - A mismatch says whether the argument isn't an instance or which of its arguments differs, and a pattern as a field's or binding's type is `ILLEGAL_AUTO_USAGE`
     - A defaulted argument left off is its default, read against each instance's own earlier arguments: `Vec(auto)` takes only `Vec(T, 4)` when `n` defaults to 4 (#869)
+- Fixed: the address of a type constructor instance's `let` member, as `^G(E).t`, was a stack slot rather than the member's global, so each read gave a different, dangling pointer (#872)
+- Fixed: a compile-time address of a static member, as `const k = P{ .p = ^S.t };`, pointed at a copy of its value rather than its global (#872)
 
 ## Builtins
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

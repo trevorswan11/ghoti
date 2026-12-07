@@ -587,7 +587,10 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
         const auto member{TRY(m ? module_member(*m, name, src)
                                 : member_of(comp_.constants().type_at(*index), name, src))};
         if (is_comptime()) {
-            if (const auto g{member.as_opt<global_const>()}) { return g->value; }
+            if (const auto g{member.as_opt<global_const>()}) {
+                member_globals_.insert_or_assign(inst, g->symbol);
+                return g->value;
+            }
             return member;
         }
 
@@ -1154,6 +1157,10 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         std::string symbol;
         if (const auto decl{declared_global(operand_ref)}) {
             symbol = TRY(global_symbol(*decl, src));
+        } else if (const auto inst{as_inst(operand_ref)}) {
+            if (const auto member{member_globals_.find(*inst)}; member != member_globals_.end()) {
+                symbol = member->second;
+            }
         }
 
         return comp_.constants().intern(

@@ -1173,8 +1173,9 @@ auto analyzer::analyze_global(decl_id                          decl,
         return stored;
     }
 
-    // A ctor instance's constant is folded wherever it is read, an aggregate built at each read
-    if (scope_ && scope_->in_call && !is_mutable) { return stored; }
+    // A ctor instance's constant is folded wherever it is read, but its `let` has an address
+    const bool instance_let{scope_ && scope_->in_call && d.has(decl_flags::LET)};
+    if (scope_ && scope_->in_call && !is_mutable && !instance_let) { return stored; }
     // An `undefined` written as the initializer leaves the global unset, one it computes is kept
     const auto init_body{mod().body(d.value_body)};
     const bool written_undefined{
@@ -1201,7 +1202,9 @@ auto analyzer::analyze_global(decl_id                          decl,
     if (comp_.is_root(u_)) { comp_.note_root_global(global.name); }
     // A string array is read where the global stores it, a volatile one at each read
     const bool is_volatile{type.is_volatile()};
-    if (!is_mutable && !is_aggregate && !text_array && !is_volatile) { return stored; }
+    if (!is_mutable && !is_aggregate && !text_array && !is_volatile && !instance_let) {
+        return stored;
+    }
     const auto symbol{comp_.lasting_name(global.name)};
     if (!is_mutable && !is_volatile) {
         return global_const{.symbol = symbol, .type = &type, .value = index};
