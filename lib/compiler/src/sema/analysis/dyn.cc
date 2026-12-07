@@ -343,15 +343,14 @@ auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {
         }
     }
 
-    // A call through a `dyn` passes only a pointer, so no method may take `self` by value,
-    // nor may one of an interface it requires, which it calls through too
-    std::vector<gsl::not_null<nominal*>> reached{&*n};
+    // A call through a `dyn` passes only a pointer, so no method may take `self` by value
+    std::vector<gsl::not_null<nominal*>> reached{n.get()};
     for (usize i{0}; i < reached.size(); ++i) {
         for (const auto& required : comp_.interface_requirements(*reached[i])) {
             const auto more{comp_.nominal_of(*required.type)};
             if (more && !comp_.is_builtin_unit(*more->owner) &&
-                !std::ranges::contains(reached, gsl::not_null{&*more})) {
-                reached.emplace_back(&*more);
+                !std::ranges::contains(reached, gsl::not_null{more.get()})) {
+                reached.emplace_back(more.get());
             }
         }
     }
