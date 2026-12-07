@@ -468,16 +468,15 @@ test ends_with {
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
 pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): T {
     const bits = @typeInfo(T).int.bits;
+    if comptime (bits == 0) return 0;
     const U = @Int(.unsigned, bits);
     const byte_count = (bits + 7) / 8;
     @assert(bytes.len >= byte_count);
 
-    if comptime (bits == 0) return 0;
-
-    // The bytes load whole into an integer of their own width, swapped when the order differs
     const Load = @Int(.unsigned, byte_count * 8);
-    let mut raw: Load = 0;
-    @memcpy(@sliceFromPtr(@ptrCast(^mut u8, ^mut raw), byte_count), bytes[0..byte_count]);
+    let mut buf: [byte_count]mut u8 = undefined;
+    @memcpy(buf[0..], bytes[0..byte_count]);
+    let raw = @bitCast(Load, buf);
     let native = if (endian == native_endian) raw else @byteSwap(raw);
     return @bitCast(T, @truncate(U, native));
 };
@@ -498,6 +497,13 @@ test read_int {
     @expect(read_int(u12, "\x01\x23", .big) == 0x123);
     @expect(read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .little) == 0x0807060504030201);
     @expect(read_int(u64, "\x01\x02\x03\x04\x05\x06\x07\x08", .big) == 0x0102030405060708);
+}
+
+test read_int "folds at compile time" {
+    const little = read_int(u32, "\x12\x34\x56\x78", .little);
+    const big = read_int(u12, "\x01\x23", .big);
+    const signed = read_int(i16, "\xfe\xff", .little);
+    @expect(little == 0x78563412 and big == 0x123 and signed == -2);
 }
 
 /// Loads an integer from packed memory starting `bit_offset` bits in, in the given byte order.

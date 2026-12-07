@@ -1,0 +1,270 @@
+//! Family of three hash functions: rapidhash, rapidhash_micro and rapidhash_nano
+//!
+//! This should be the default hashing function reached for in almost all scenarios.
+//!
+//! Ported from unlicensed implementation: https://github.com/Nicoshev/rapidhash
+import std;
+
+import "verify.gh" as verify;
+
+/// The default secret parameters
+const secret = [_]u64{
+    0x2d358dccaa6c78a5,
+    0x8bb84b93962eacc9,
+    0x4b33a62ed433d4a3,
+    0x4d5a2da51de1aa47,
+    0xa0761d6478bd642f,
+    0xe7037ed1a0b428db,
+    0x90ed1765281c388c,
+    0xaaaaaaaaaaaaaaaa,
+};
+
+/// The secret each 16-byte step of the tail mixes in order
+const tail_secret = [_]usize{ 2, 2, 1, 1, 2, 1 };
+
+/// 64*64 -> 128 bit multiply, returning the low and high halves
+@[inline(.always)] const mum = fn(a: u64, b: u64): [2]u64 {
+    let r = @as(u128, a) *% b;
+    return .{ @truncate(r), @truncate(r >> 64) };
+};
+
+/// Multiply and xor mix function
+@[inline(.always)] const mix = fn(a: u64, b: u64): u64 {
+    let r = mum(a, b);
+    return r[0] ^ r[1];
+};
+
+@[inline(.always)] const read8 = fn(bytes: []u8): u64 {
+    return std.mem.read_int(u64, bytes, .little);
+};
+
+@[inline(.always)] const read4 = fn(bytes: []u8): u64 {
+    return std.mem.read_int(u32, bytes, .little);
+};
+
+/// The variants differ only in how many 16-byte lanes a block mixes in parallel.
+/// The tail after the last block takes up to `lanes - 1` steps.
+const Lanes = enum : usize { general = 7, micro = 5, nano = 3 };
+
+/// rapidhash as a `Hasher` built for hash maps.
+///
+/// Each `write` is hashed whole and folded into the state, and integers are folded in directly, so
+/// hashing a key costs a few multiplies with no buffering. Only a single `write` to a fresh hasher
+/// matches the reference rapidhash, and splitting bytes across writes changes the hash.
+const Rapid = fn(comptime lanes: Lanes): type {
+    return struct {
+        state: u64,
+
+        const Self = @This();
+        const lane_count = @backingInt(lanes);
+        const block_len: usize = 16 * lane_count;
+
+        /// The reference rapidhash of `bytes`
+        pub const hash = fn(seed: u64, bytes: []u8): u64 {
+            return hash_mixed(premix(seed), bytes);
+        };
+
+        @[inline(.always)] const premix = fn(seed: u64): u64 {
+            return seed ^ mix(seed ^ secret[2], secret[1]);
+        };
+
+        /// The reference rapidhash of `bytes` from an already mixed seed
+        const hash_mixed = fn(premixed: u64, bytes: []u8): u64 {
+            let len = bytes.len;
+            let mut seed = premixed;
+            let mut a: u64 = 0;
+            let mut b: u64 = 0;
+            let mut i = len;
+            if (len <= 16) {
+                if (len >= 4) {
+                    seed ^= @intCast(u64, len);
+                    if (len >= 8) {
+                        a = read8(bytes);
+                        b = read8(bytes[len - 8..]);
+                    } else {
+                        a = read4(bytes);
+                        b = read4(bytes[len - 4..]);
+                    }
+                } else if (len > 0) {
+                    a = (@as(u64, bytes[0]) << 45) | bytes[len - 1];
+                    b = bytes[len >> 1];
+                }
+            } else {
+                let mut p: usize = 0;
+                if (len > block_len) {
+                    // One accumulator per lane past the first, which folds into `seed`
+                    let mut see: [lane_count - 1]mut u64 = @splat(seed);
+                    while (true) {
+                        seed = mix(read8(bytes[p..]) ^ secret[0], read8(bytes[p + 8..]) ^ seed);
+                        unroll for (0..lane_count - 1) |j| {
+                            const at = 16 * (j + 1);
+                            see[j] = mix(
+                                read8(bytes[p + at..]) ^ secret[j + 1],
+                                read8(bytes[p + at + 8..]) ^ see[j],
+                            );
+                        }
+                        p += block_len;
+                        i -= block_len;
+                        // The last block is always hashed as the tail
+                        if (i <= block_len) break;
+                    }
+                    for (see) |s| {
+                        seed ^= s;
+                    }
+                }
+                let mut step: usize = 0;
+                while (16 * (step + 1) < i) : (step += 1) {
+                    let at = p + 16 * step;
+                    seed = mix(
+                        read8(bytes[at..]) ^ secret[tail_secret[step]],
+                        read8(bytes[at + 8..]) ^ seed,
+                    );
+                }
+                // With `i` under 16 this reaches back into bytes that were already mixed
+                a = read8(bytes[p + i - 16..]) ^ @intCast(u64, i);
+                b = read8(bytes[p + i - 8..]);
+            }
+            a ^= secret[1];
+            b ^= seed;
+            let r = mum(a, b);
+            return mix(r[0] ^ secret[7], r[1] ^ secret[1] ^ @intCast(u64, i));
+        };
+    };
+};
+
+impl(lanes: Lanes) std.hash.Hasher for Rapid(lanes) {
+    pub const new = fn(seed: u64): Rapid(lanes) {
+        return .{ .state = Rapid(lanes).premix(seed) };
+    };
+
+    pub const write = fn(&mut self, bytes: []u8): void {
+        self.state = Rapid(lanes).hash_mixed(self.state, bytes);
+    };
+
+    pub const finish = fn(&self): u64 {
+        return self.state;
+    };
+
+    pub const write_u8 = fn(&mut self, x: u8): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u16 = fn(&mut self, x: u16): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u32 = fn(&mut self, x: u32): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u64 = fn(&mut self, x: u64): void {
+        self.state = mix(self.state ^ x, secret[1]);
+    };
+
+    pub const write_u128 = fn(&mut self, x: u128): void {
+        self.state = mix(self.state ^ @truncate(u64, x), @truncate(u64, x >> 64) ^ secret[1]);
+    };
+
+    pub const write_usize = fn(&mut self, x: usize): void {
+        self.write_u64(@intCast(u64, x));
+    };
+}
+
+const vector_inputs = [_][]u8{
+    "",
+    "a",
+    "abc",
+    "message digest",
+    "abcdefghijklmnopqrstuvwxyz",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+    "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+};
+
+/// Hashes the `i`th vector input with seed `i`
+@[testing] const check_vectors = fn(comptime T: type, expected: [7]u64): void {
+    for (vector_inputs, 0..) |input, i| {
+        let seed = @intCast(u64, i);
+        @expect(verify.hash_bytes(T, seed, input) == expected[i]);
+        @expect(T.hash(seed, input) == expected[i]);
+    }
+};
+
+/// General purpose hash function, amazing performance across all sizes.
+pub const Rapidhash = Rapid(.general);
+
+test Rapidhash {
+    check_vectors(
+        Rapidhash,
+        .{
+            0x0338dc4be2cecdae,
+            0x33121345e29cfadd,
+            0x4a8e8b0c46d7434c,
+            0x105de616d78f6e20,
+            0x1ba66f1de4986621,
+            0xf908463572f43a44,
+            0xf76d2df4a5fe5fc6,
+        },
+    );
+    @expect(verify.smhasher(Rapidhash) == 0x1fdc65eeu32);
+    verify.int_distribution(Rapidhash);
+}
+
+/// Designed for HPC and server applications, where cache misses make a noticeable performance
+/// detriment. Faster for sizes up to 512 bytes, maginally slower for inputs above 1kb.
+pub const RapidhashMicro = Rapid(.micro);
+
+test RapidhashMicro {
+    check_vectors(
+        RapidhashMicro,
+        .{
+            0x0338dc4be2cecdae,
+            0x33121345e29cfadd,
+            0x4a8e8b0c46d7434c,
+            0x105de616d78f6e20,
+            0x1ba66f1de4986621,
+            0xf908463572f43a44,
+            0xf76d2df4a5fe5fc6,
+        },
+    );
+    @expect(verify.smhasher(RapidhashMicro) == 0x6f183d61u32);
+    verify.int_distribution(RapidhashMicro);
+}
+
+/// Designed for Mobile and embedded applications, where keeping a small code size is a top
+/// priority. The fastest for sizes up to 48 bytes, but may be considerably slower for larger inputs.
+pub const RapidhashNano = Rapid(.nano);
+
+test RapidhashNano {
+    check_vectors(
+        RapidhashNano,
+        .{
+            0x0338dc4be2cecdae,
+            0x33121345e29cfadd,
+            0x4a8e8b0c46d7434c,
+            0x105de616d78f6e20,
+            0x1ba66f1de4986621,
+            0x815f97ed496622f5,
+            0xdcb83341c01eea20,
+        },
+    );
+    @expect(verify.smhasher(RapidhashNano) == 0x2c200dc7u32);
+    verify.int_distribution(RapidhashNano);
+}
+
+const key_hash = fn(comptime T: type, key: u64): u64 {
+    let mut h: T = .new(0);
+    key.hash(&mut h);
+    return h.finish();
+};
+
+test Rapidhash "hashing folds at compile time" {
+    const general = Rapidhash.hash(3, "message digest");
+    const micro = RapidhashMicro.hash(5, vector_inputs[5]);
+    const nano = RapidhashNano.hash(6, vector_inputs[6]);
+    @expect(general == 0x105de616d78f6e20u64);
+    @expect(micro == 0xf908463572f43a44u64);
+    @expect(nano == 0xdcb83341c01eea20u64);
+    const key = key_hash(Rapidhash, 7);
+    let seven: u64 = 7;
+    @expect(key == key_hash(Rapidhash, seven));
+}

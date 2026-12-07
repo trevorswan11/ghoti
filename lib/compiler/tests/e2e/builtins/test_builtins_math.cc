@@ -130,6 +130,41 @@ TEST_CASE("@byteSwap rejects operands without whole bytes") {
         "pub const main = fn(): i32 { let mut x: f32 = 1.0; _ = @byteSwap(x); return 0; };");
 }
 
+TEST_CASE("@bitReverse reverses the bits of integers and integer vectors") {
+    CHECK(helpers::compile_and_run(R"(
+        const folded = @bitReverse(@as(u8, 0b0000_0110));
+        const wide = @bitReverse(@as(u256, 1));
+        pub const main = fn(): i32 {
+            let mut a: u32 = 0x00000001;
+            let mut b: i8 = -2;
+            let mut c: u12 = 0x001;
+            let mut d: u1 = 1;
+            let mut e: u128 = 0x1;
+            let mut f: u7 = 0b0000011;
+            let mut v: @Vector(2, u16) = .{ 0x0001, 0x8000 };
+            if (folded != 0b0110_0000 or @bitReverse(a) != 0x80000000) { return 1; }
+            if (@bitReverse(b) != 0x7f) { return 2; }
+            if (@bitReverse(c) != 0x800 or @bitReverse(@as(u12, 0x001)) != 0x800) { return 3; }
+            if (@bitReverse(d) != 1) { return 4; }
+            if (@bitReverse(e) != 0x80000000000000000000000000000000) { return 5; }
+            if (@bitReverse(f) != 0b1100000) { return 6; }
+            let s = @bitReverse(v);
+            if (s[0] != 0x8000 or s[1] != 0x0001) { return 7; }
+            if (@bitReverse(@bitReverse(a)) != a) { return 8; }
+            if (wide != @as(u256, 1) << 255) { return 9; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("@bitReverse rejects operands without a known integer width") {
+    helpers::expect_compile_error("pub const main = fn(): i32 { _ = @bitReverse(1); return 0; };");
+    helpers::expect_compile_error(
+        "pub const main = fn(): i32 { let mut x: f32 = 1.0; _ = @bitReverse(x); return 0; };");
+    helpers::expect_compile_error(
+        "pub const main = fn(): i32 { let mut x: bool = true; _ = @bitReverse(x); return 0; };");
+}
+
 TEST_CASE("A math builtin of an undefined operand is undefined, and a wrong operand is an error") {
     CHECK(helpers::compile_and_run(R"(
         const t = fn(): i32 {

@@ -133,7 +133,7 @@ TEST_CASE("Illegal @This usage") {
 TEST_CASE("@setEvalRecursionLimit top-level placement produces error") {
     helpers::expect_diagnostics(
         "const bad = @setEvalRecursionLimit(50);",
-        sema::diagnostic{"@setEvalRecursionLimit can only be used within a function scope",
+        sema::diagnostic{"@setEvalRecursionLimit can only be used within a block or function scope",
                          sema::error::TYPE_MISMATCH,
                          std::pair{0UZ, 12UZ}});
 }

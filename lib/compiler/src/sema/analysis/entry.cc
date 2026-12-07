@@ -346,8 +346,6 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
 auto analyzer::analyze_test(gsl::span<const inst_id> body) -> result<void> {
     builder_.set_insert_point(*gir_fn_, gir_fn_->add_segment());
     gir_fn_->set_attributes(*fn_->attributes);
-    const auto saved{comp_.limits()};
-    const auto restore{gsl::finally([&] { comp_.limits() = saved; })};
 
     // The subject a test names is only written, so even a `@[testing]` function may be one
     if (!body.empty() && mod().tag_of(body.front()) == tag::type_of) {

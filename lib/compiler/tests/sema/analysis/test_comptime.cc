@@ -779,6 +779,36 @@ TEST_CASE("Comptime loops are bounded by the unroll limit") {
             accepted(fmt::format("const s = fn(): i32 {{ @setEvalUnrollLimit(1000); {}", LOOP))};
         CHECK(run.int_value("x") == 300);
     }
+
+    SECTION("`@setEvalUnrollLimit` raises it in a top-level comptime block") {
+        const auto run{accepted(R"(
+            comptime {
+                @setEvalUnrollLimit(1000);
+                let mut i = 0;
+                while (i < 300) { i += 1; }
+            }
+        )")};
+        CHECK(run.codes().empty());
+    }
+
+    SECTION("`@setEvalUnrollLimit` scopes over the block it is written in") {
+        const auto run{rejected(R"(
+            comptime {
+                { @setEvalUnrollLimit(1000); }
+                let mut i = 0;
+                while (i < 300) { i += 1; }
+            }
+        )")};
+        CHECK(run.codes() == std::vector{error::UNROLLED_LOOP_LIMIT});
+    }
+
+    SECTION("A limit set in a function doesn't outlive its call") {
+        const auto run{rejected(fmt::format(
+            "const raise = fn(): void {{ @setEvalUnrollLimit(1000); }};\n"
+            "const s = fn(): i32 {{ raise(); {}",
+            LOOP))};
+        CHECK(run.codes() == std::vector{error::UNROLLED_LOOP_LIMIT});
+    }
 }
 
 TEST_CASE("An error inside a comptime call names the call stack in notes") {

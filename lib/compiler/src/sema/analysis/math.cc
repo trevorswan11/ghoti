@@ -59,33 +59,42 @@ auto analyzer::builtin_bit_count(syntax::builtin_t    which,
     const auto given{TRY(resolve_value(args.front(), src))};
     const auto arg{TRY(read_through_reference(given, src))};
     if (sema::is_vector(type_of(arg))) { return vector_math(which, {arg}, stdx::none, src); }
-    if (which == syntax::builtin_t::BYTE_SWAP) { return byte_swap_of(arg, src); }
+    if (which == syntax::builtin_t::BYTE_SWAP || which == syntax::builtin_t::BIT_REVERSE) {
+        return reverse_of(which, arg, src);
+    }
     return bit_count_of(which, arg, src);
 }
 
-auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<operand> {
+auto analyzer::reverse_of(syntax::builtin_t which, const operand& arg, const source& src)
+    -> result<operand> {
     auto&      type{type_of(arg)};
     auto&      ctx{comp_.ctx()};
     const auto kind{type.get_kind()};
-    // An untyped integer has no width to swap the bytes of
+    const auto name{syntax::builtin_name(which)};
+    const bool bytes{which == syntax::builtin_t::BYTE_SWAP};
+    const auto op{bytes ? semantics::int_unary_op::BYTE_SWAP
+                        : semantics::int_unary_op::BIT_REVERSE};
+    // An untyped integer has no width to reverse within
     if (kind == sema::type_kind::COMPTIME_INT) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            "'@byteSwap' needs an integer of a known width; give the operand "
-                            "a type, like `@byteSwap(@as(u32, x))`");
+                            fmt::format("'{0}' needs an integer of a known width; give the operand "
+                                        "a type, like `{0}(@as(u32, x))`",
+                                        name));
     }
 
     if (!sema::is_integer(kind)) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            fmt::format("'@byteSwap' operand must be an integer type; found '{}'",
+                            fmt::format("'{}' operand must be an integer type; found '{}'",
+                                        name,
                                         ctx.type_display_name(type)));
     }
 
     const auto domain{domain_of(type)};
-    if (domain.bits % 8 != 0) {
+    if (bytes && domain.bits % 8 != 0) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
@@ -102,21 +111,19 @@ auto analyzer::byte_swap_of(const operand& arg, const source& src) -> result<ope
         const auto value{int_of(comp_.constants(), *known)};
         ASSERT(value, "a known integer operand that isn't undefined is a number");
         if (!folds_exactly(type)) {
-            const auto swapped{
-                semantics::fold_wide_unary(semantics::int_unary_op::BYTE_SWAP, domain, *value)};
-            return operand{intern_int(comp_.constants(), *swapped, type)};
+            const auto reversed{semantics::fold_wide_unary(op, domain, *value)};
+            return operand{intern_int(comp_.constants(), *reversed, type)};
         }
 
-        const auto swapped{semantics::fold_int_unary(
-            semantics::int_unary_op::BYTE_SWAP, domain, domain_bits(*value, domain))};
-        ASSERT(swapped, "`@byteSwap` is checked to take whole bytes");
-        return operand{intern_int(comp_.constants(), from_domain(*swapped, domain), type)};
+        const auto reversed{semantics::fold_int_unary(op, domain, domain_bits(*value, domain))};
+        ASSERT(reversed, "a byte swap or bit reversal of a checked operand can't fault");
+        return operand{intern_int(comp_.constants(), from_domain(*reversed, domain), type)};
     }
 
     TRY(require_runtime(src));
     std::vector<gir::value> call_args;
     call_args.emplace_back(TRY(as_runtime(arg, src)));
-    const auto result{builder_.emit_builtin_call("@byteSwap", std::move(call_args), type)};
+    const auto result{builder_.emit_builtin_call(name, std::move(call_args), type)};
     return operand{gir::value{*result, type}};
 }
 
@@ -614,7 +621,8 @@ auto analyzer::math_lane(syntax::builtin_t        which,
     case builtin_t::CLZ:
     case builtin_t::CTZ:
     case builtin_t::POPCOUNT:  return bit_count_of(which, lanes[0], src);
-    case builtin_t::BYTE_SWAP: return byte_swap_of(lanes[0], src);
+    case builtin_t::BYTE_SWAP:
+    case builtin_t::BIT_REVERSE: return reverse_of(which, lanes[0], src);
     case builtin_t::ABS:       return abs_of(lanes[0], src);
     case builtin_t::MUL_ADD:   return mul_add_of(lane, lanes, src);
     case builtin_t::MIN:
@@ -686,6 +694,7 @@ auto analyzer::vector_math(syntax::builtin_t         which,
     case builtin_t::BYTE_SWAP:
         TRY(lanes_must_be(is_int && domain_of(lane).bits % 8 == 0, "whole-byte integer"));
         break;
+    case builtin_t::BIT_REVERSE: TRY(lanes_must_be(is_int, "integer")); break;
     case builtin_t::ABS:
     case builtin_t::MIN:
     case builtin_t::MAX:

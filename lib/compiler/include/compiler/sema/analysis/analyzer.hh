@@ -1905,7 +1905,9 @@ class analyzer {
     // The scalar forms of the math builtins, on operands already analyzed
     [[nodiscard]] auto bit_count_of(syntax::builtin_t which, const operand& arg, const source& src)
         -> result<operand>;
-    [[nodiscard]] auto byte_swap_of(const operand& arg, const source& src) -> result<operand>;
+    // `@byteSwap` and `@bitReverse`, which keep the operand's type
+    [[nodiscard]] auto reverse_of(syntax::builtin_t which, const operand& arg, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto abs_of(const operand& arg, const source& src) -> result<operand>;
     [[nodiscard]] auto binary_math_of(syntax::builtin_t which,
                                       const operand&    lhs,
@@ -2193,6 +2195,8 @@ class analyzer {
     bool defaults_hidden_{false};
     // What `@setRuntimeSafety` set in each body being analyzed, innermost last
     std::vector<stdx::option<bool>> safety_scopes_;
+    // How many `{}` blocks enclose the code being analyzed, which `@setEval*Limit` may scope over
+    usize block_depth_{0};
     // The known values of temporaries built at runtime, which only vector folds read
     ankerl::unordered_dense::map<usize, built_temp> built_values_;
     // The segment each call returning a runtime reference ended in

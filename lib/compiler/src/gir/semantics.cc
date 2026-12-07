@@ -429,6 +429,13 @@ auto fold_int_unary(int_unary_op op, int_domain domain, u128 value) -> int_resul
         }
         return swapped;
     }
+    case int_unary_op::BIT_REVERSE: {
+        u128 reversed{0};
+        for (u32 bit{0}; bit < domain.bits; ++bit) {
+            reversed = (reversed << 1) | ((v >> bit) & 1U);
+        }
+        return reversed;
+    }
     }
     return v;
 }
@@ -696,6 +703,17 @@ auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
             swapped[static_cast<usize>(to / 8)] |= from << (to % 8 * 8);
         }
         return big_int::from_words(swapped, domain.bits, domain.is_signed);
+    }
+    case int_unary_op::BIT_REVERSE: {
+        const auto       words{pattern()};
+        const u64        bits{domain.bits};
+        std::vector<u64> reversed(words.size(), 0);
+        for (u64 bit{0}; bit < bits; ++bit) {
+            const u64 from{(words[static_cast<usize>(bit / 64)] >> (bit % 64)) & 1U};
+            const u64 to{bits - 1 - bit};
+            reversed[static_cast<usize>(to / 64)] |= from << (to % 64);
+        }
+        return big_int::from_words(reversed, domain.bits, domain.is_signed);
     }
     }
     return v;

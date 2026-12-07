@@ -1523,6 +1523,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.fmt.comptime_print(fmt, args...)` formats at compile time into an array exactly as long as its output, and `std.fmt.count(fmt, args...)` measures what `format` writes
 - `@byteSwap(x)` reverses the bytes of an integer, or of each lane of an integer vector, whose width is a whole number of bytes (#426)
     - `std.mem.read_int` loads its bytes in one go and swaps them only when the byte order isn't the target's
+- Fixed: indexing with an unsigned integer narrower than `usize` at or past its top bit, as a `u8` of `0x80` or more, read before the start instead of forward, since the index reached the address arithmetic unwidened and was taken as negative
+- `@bitReverse(x)` reverses the bits of an integer of any width, or of each lane of an integer vector, and folds at compile time
+- `@setEvalRecursionLimit` and `@setEvalUnrollLimit` work in a top-level `comptime` block, and last until the end of the block they're written in
 - `@trunc(x)` rounds a float, or each lane of a float vector, toward zero (#435)
     - It folds at compile time, and compiler_rt's `trunc` routines back it where the target has no instruction
 - `@splat` fills an array as well as a vector, and takes its type as a first argument too: `@splat([4]u8, 0)` (#458)
@@ -1582,5 +1585,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `std.mem.do_not_optimize_away` rejected a `usize`, `isize` or C integer, since it widened the value with `@as`, which doesn't convert those types even to an integer of their width
 - `std.hash` holds the hashing interfaces, as a base for hash algorithms and hash maps (#860)
     - `Hasher` takes bytes through `write` and gives a `u64` from `finish`; `write_u8` through `write_u128`, `write_usize` and `write_len` default to `write` and can be overridden for speed
+    - `Hasher` requires `new(seed: u64)`, so every hasher is made the same way. A seed of 0 gives the algorithm's reference output
+    - The same sequence of writes gives the same hash, and nothing more is promised: writing `a` then `b` may differ from writing `a ++ b`, which lets a hasher mix an integer straight in
     - `Hashable` requires `std.cmp.Equatable`. Integers of every width, `bool`, `void`, pointers (by address), and slices and arrays of `Hashable` types implement it, as do `Option`, `Result` and `std.cmp.Order`
-    - Structs, tagged unions and enums take `@[derive(std.hash.Hashable)]`, which hashes each field, leaving out `@[mark(std.cmp.Skip)]` fields as equality does
+    - Structs, tagged unions and enums take `@[derive(std.hash.Hashable)]`, which hashes each field, leaving out `@[mark(std.meta.Skip)]` fields as equality does
+- `std.hash.Fnv1a_32` and `Fnv1a_64` (FNV-1a), and `std.hash.Crc32` and `Crc64` (CRC-32/ISO-HDLC and CRC-64/ECMA-182), from a lookup table built at compile time
+- `std.hash.Wyhash` (wyhash final 4.3) and `std.hash.Rapidhash`, `RapidhashMicro` and `RapidhashNano` (rapidhash V3) are fast, seeded hashers made for hash maps
+    - Each `write` is hashed in one go and folded into a single `u64` of state, and integers are mixed in with one multiply, so hashing a key does no buffering
+    - `Wyhash.hash(seed, bytes)` and `Rapidhash.hash(seed, bytes)` give the reference hash of a byte string, and fold at compile time
+- `std.random.Wyrand` is the wyrand PRNG
+- `std.mem.read_int` folds at compile time

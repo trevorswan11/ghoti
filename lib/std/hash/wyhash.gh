@@ -1,0 +1,203 @@
+//! wyhash and wyrand are the ideal 64-bit hash function and PRNG respectively.
+//! - Both of them are not 64 bit collision resistant, but is about 62 bits
+//!
+//! Ported from unlicensed implementation: https://github.com/wangyi-fudan/wyhash
+import std;
+
+import "verify.gh" as verify;
+
+/// The default secret parameters
+const secret = [_]u64{
+    0x2d358dccaa6c78a5,
+    0x8bb84b93962eacc9,
+    0x4b33a62ed433d4a3,
+    0x4d5a2da51de1aa47,
+};
+
+/// 64*64 -> 128 bit multiply, returning the low and high halves
+@[inline(.always)] const mum = fn(a: u64, b: u64): [2]u64 {
+    let r = @as(u128, a) *% b;
+    return .{ @truncate(r), @truncate(r >> 64) };
+};
+
+/// Multiply and xor mix function, aka MUM
+@[inline(.always)] const mix = fn(a: u64, b: u64): u64 {
+    let r = mum(a, b);
+    return r[0] ^ r[1];
+};
+
+@[inline(.always)] const read8 = fn(bytes: []u8): u64 {
+    return std.mem.read_int(u64, bytes, .little);
+};
+
+@[inline(.always)] const read4 = fn(bytes: []u8): u64 {
+    return std.mem.read_int(u32, bytes, .little);
+};
+
+/// wyhash final version 4.3, as a `Hasher` built for hash maps.
+///
+/// Each `write` is hashed whole and folded into the state, and integers are folded in directly, so
+/// hashing a key costs a few multiplies with no buffering. Only a single `write` to a fresh hasher
+/// matches the reference wyhash, and splitting bytes across writes changes the hash.
+pub const Wyhash = struct {
+    state: u64,
+
+    const Self = @This();
+
+    /// The reference wyhash of `bytes`
+    pub const hash = fn(seed: u64, bytes: []u8): u64 {
+        return hash_mixed(premix(seed), bytes);
+    };
+
+    @[inline(.always)] const premix = fn(seed: u64): u64 {
+        return seed ^ mix(seed ^ secret[0], secret[1]);
+    };
+
+    /// The reference wyhash of `bytes` from an already mixed seed
+    const hash_mixed = fn(premixed: u64, bytes: []u8): u64 {
+        let len = bytes.len;
+        let mut seed = premixed;
+        let mut a: u64 = 0;
+        let mut b: u64 = 0;
+        if (len <= 16) {
+            if (len >= 4) {
+                let quarter = (len >> 3) << 2;
+                a = (read4(bytes) << 32) | read4(bytes[quarter..]);
+                b = (read4(bytes[len - 4..]) << 32) | read4(bytes[len - 4 - quarter..]);
+            } else if (len > 0) {
+                a = (@as(u64, bytes[0]) << 16) | (@as(u64, bytes[len >> 1]) << 8) | bytes[len - 1];
+            }
+        } else {
+            let mut i = len;
+            let mut p: usize = 0;
+            if (i >= 48) {
+                let mut see1 = seed;
+                let mut see2 = seed;
+                while (true) {
+                    seed = mix(read8(bytes[p..]) ^ secret[1], read8(bytes[p + 8..]) ^ seed);
+                    see1 = mix(read8(bytes[p + 16..]) ^ secret[2], read8(bytes[p + 24..]) ^ see1);
+                    see2 = mix(read8(bytes[p + 32..]) ^ secret[3], read8(bytes[p + 40..]) ^ see2);
+                    p += 48;
+                    i -= 48;
+                    if (i < 48) break;
+                }
+                seed ^= see1 ^ see2;
+            }
+            while (i > 16) {
+                seed = mix(read8(bytes[p..]) ^ secret[1], read8(bytes[p + 8..]) ^ seed);
+                i -= 16;
+                p += 16;
+            }
+            // With `i` under 16 this reaches back into bytes that were already mixed
+            a = read8(bytes[p + i - 16..]);
+            b = read8(bytes[p + i - 8..]);
+        }
+        a ^= secret[1];
+        b ^= seed;
+        let r = mum(a, b);
+        return mix(r[0] ^ secret[0] ^ @intCast(u64, len), r[1] ^ secret[1]);
+    };
+};
+
+impl std.hash.Hasher for Wyhash {
+    pub const new = fn(seed: u64): Wyhash {
+        return .{ .state = Wyhash.premix(seed) };
+    };
+
+    pub const write = fn(&mut self, bytes: []u8): void {
+        self.state = Wyhash.hash_mixed(self.state, bytes);
+    };
+
+    pub const finish = fn(&self): u64 {
+        return self.state;
+    };
+
+    pub const write_u8 = fn(&mut self, x: u8): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u16 = fn(&mut self, x: u16): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u32 = fn(&mut self, x: u32): void {
+        self.write_u64(x);
+    };
+
+    pub const write_u64 = fn(&mut self, x: u64): void {
+        self.state = mix(self.state ^ x, secret[1]);
+    };
+
+    pub const write_u128 = fn(&mut self, x: u128): void {
+        self.state = mix(self.state ^ @truncate(u64, x), @truncate(u64, x >> 64) ^ secret[1]);
+    };
+
+    pub const write_usize = fn(&mut self, x: usize): void {
+        self.write_u64(@intCast(u64, x));
+    };
+}
+
+@[testing] const hash_seeded = fn(seed: u64, bytes: []u8): u64 {
+    let streamed = verify.hash_bytes(Wyhash, seed, bytes);
+    @expect(streamed == Wyhash.hash(seed, bytes));
+    return streamed;
+};
+
+test Wyhash "matches the reference test vectors" {
+    @expect(hash_seeded(0, "") == 0x93228a4de0eec5a2u64);
+    @expect(hash_seeded(1, "a") == 0xc5bac3db178713c4u64);
+    @expect(hash_seeded(2, "abc") == 0xa97f2f7b1d9b3314u64);
+    @expect(hash_seeded(3, "message digest") == 0x786d1f1df3801df4u64);
+    @expect(hash_seeded(4, "abcdefghijklmnopqrstuvwxyz") == 0xdca5a8138ad37c87u64);
+    @expect(hash_seeded(
+        5,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+    ) == 0xb9e734f117cfaf70u64);
+    @expect(hash_seeded(
+        6,
+        "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+    ) == 0x6cc5eab49a92d617u64);
+}
+
+test Wyhash "matches the reference smhasher verification code" {
+    @expect(verify.smhasher(Wyhash) == 0x9dae7dd3u32);
+}
+
+test Wyhash "integer keys spread over a table's bits" {
+    verify.int_distribution(Wyhash);
+}
+
+test Wyhash "hashing folds at compile time" {
+    const folded = Wyhash.hash(3, "message digest");
+    @expect(folded == 0x786d1f1df3801df4u64);
+    const key = key_hash(7);
+    let seven: u64 = 7;
+    @expect(key == key_hash(seven));
+}
+
+const key_hash = fn(key: u64): u64 {
+    let mut h: Wyhash = .new(0);
+    key.hash(&mut h);
+    return h.finish();
+};
+
+/// The wyrand PRNG, which passes BigCrush and PractRand
+pub const Wyrand = struct {
+    pub state: u64,
+
+    pub const new = fn(seed: u64): Wyrand {
+        return .{ .state = seed };
+    };
+
+    pub const next = fn(&mut self): u64 {
+        self.state +%= secret[0];
+        return mix(self.state, self.state ^ secret[1]);
+    };
+};
+
+test Wyrand {
+    let mut rng: Wyrand = .new(42);
+    @expect(rng.next() == 0xca71d87c76983989u64);
+    @expect(rng.next() == 0x7e5ba61552085fc6u64);
+    @expect(rng.next() == 0xcdf101e3bab88b9fu64);
+}

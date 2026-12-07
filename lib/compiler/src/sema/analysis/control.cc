@@ -317,7 +317,9 @@ auto analyzer::analyze_block(inst_id inst) -> result<operand> {
 
     targets_.emplace_back<target>(
         {.inst = inst, .exit = stdx::none, .repeat = stdx::none, .arrivals = {}});
+    ++block_depth_;
     const auto out{analyze_body(body)};
+    --block_depth_;
     auto       t{std::move(targets_.back())};
     targets_.pop_back();
     const auto flowed{TRY(out)};
@@ -920,7 +922,10 @@ auto analyzer::known_bool(const operand& op, const source& src) -> result<bool> 
 }
 
 auto analyzer::run_block(inst_id inst, gsl::span<const inst_id> body) -> result<operand> {
-    const auto out{TRY(analyze_body(body))};
+    ++block_depth_;
+    const auto analyzed{analyze_body(body)};
+    --block_depth_;
+    const auto out{TRY(analyzed)};
     if (!jump_) { return out.yielded.value_or(void_value()); }
     if (jump_->what != jump::kind::BREAK || jump_->target != inst) { return void_value(); }
 

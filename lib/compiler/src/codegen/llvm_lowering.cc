@@ -3366,6 +3366,15 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             return emit_byte_swap(val);
         }
 
+        case syntax::builtin_t::BIT_REVERSE: {
+            VERIFY(!inst.operands.empty(), "Arity mismatch not verified during resolution");
+            auto* val{lower_value(inst.operands[0])};
+            if (!val) { return nullptr; }
+            auto* fn{llvm::Intrinsic::getOrInsertDeclaration(
+                llvm_module_.get(), llvm::Intrinsic::bitreverse, {val->getType()})};
+            return builder_.CreateCall(fn, {val});
+        }
+
         // Fused multiply add
         case syntax::builtin_t::MUL_ADD: {
             VERIFY(inst.operands.size() >= 3, "Arity mismatch not verified during resolution");

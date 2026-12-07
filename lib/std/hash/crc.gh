@@ -1,0 +1,127 @@
+//! Cyclic redundancy check for 32 and 64 bits
+//!
+//! Based on:
+//! - https://codeberg.org/ziglang/zig/src/branch/master/lib/std/hash/crc.zig
+//! - https://en.wikipedia.org/wiki/Cyclic_redundancy_check
+//! - https://reveng.sourceforge.io/crc-catalogue/all.htm
+import std;
+
+import "verify.gh" as verify;
+
+/// The backing algorithm parameters for `crc`
+const Algorithm = fn(comptime W: type): type {
+    return struct {
+        polynomial: W,
+        initial: W,
+        reflect_input: bool,
+        xor_output: W,
+    };
+};
+
+/// A generic implementation of the cyclic redundancy alogrithm
+const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
+    return struct {
+        state: W,
+
+        const Self = @This();
+
+        const lut = blk: {
+            const poly = reflect(algorithm.polynomial);
+            let mut table: [256]mut W = undefined;
+            for (table, 0..) |&mut e, i| {
+                let mut state: W = i;
+                if comptime (algorithm.reflect_input) {
+                    let mut j: usize = 0;
+                    while (j < 8) : (j += 1) {
+                        state = (state >> 1) ^ ((state & 1) * poly);
+                    }
+                } else {
+                    state <<= @bitSizeOf(W) - 8;
+                    let mut j: usize = 0;
+                    while (j < 8) : (j += 1) {
+                        state = (state << 1) ^ (((state >> (@bitSizeOf(W) - 1)) & 1) * poly);
+                    }
+                }
+                e = state;
+            }
+            break :blk table;
+        };
+
+        @[inline(.always)] const table_entry = fn(index: W): W {
+            let short: u8 = @truncate(index);
+            return lut[short];
+        };
+
+        const reflect = fn(x: W): W {
+            return if comptime (algorithm.reflect_input) @bitReverse(x) else x;
+        };
+    };
+};
+
+impl(W: type, algorithm: Algorithm(W)) std.hash.Hasher for Crc(W, algorithm) {
+    /// The seed is folded into the initial register, so a seed of 0 gives the reference CRC
+    pub const new = fn(seed: u64): @This() {
+        const initial = @This().reflect(algorithm.initial);
+        return .{ .state = initial ^ @truncate(W, seed) };
+    };
+
+    pub const write = fn(&mut self, bytes: []u8): void {
+        const Self = @This();
+        let mut i: usize = 0;
+        if comptime (algorithm.reflect_input) {
+            while (i < bytes.len) : (i += 1) {
+                let table_index = self.state ^ bytes[i];
+                self.state = Self.table_entry(table_index) ^ (self.state >> 8);
+            }
+        } else {
+            while (i < bytes.len) : (i += 1) {
+                let table_index = (self.state >> (@bitSizeOf(W) - 8)) ^ bytes[i];
+                self.state = Self.table_entry(table_index) ^ (self.state << 8);
+            }
+        }
+    };
+
+    pub const finish = fn(&self): u64 {
+        return @intCast(self.state ^ algorithm.xor_output);
+    };
+}
+
+pub const Crc32 = Crc(
+    u32,
+    .{
+        .polynomial = 0x04c11db7,
+        .initial = 0xffffffff,
+        .reflect_input = true,
+        .xor_output = 0xffffffff,
+    },
+);
+
+test Crc32 {
+    @expect(verify.hash_of(Crc32, "123456789") == 0xcbf43926u32);
+    @expect(verify.hash_of(Crc32, "123456789", 1) != verify.hash_of(Crc32, "123456789"));
+    let mut c: Crc32 = .new(0);
+    c.write("1234");
+    c.write("56789");
+    @expect(c.finish() == 0xcbf43926u32);
+    verify.iterative_api(Crc32);
+}
+
+pub const Crc64 = Crc(
+    u64,
+    .{
+        .polynomial = 0x42f0e1eba9ea3693,
+        .initial = 0x0000000000000000,
+        .reflect_input = false,
+        .xor_output = 0x0000000000000000,
+    },
+);
+
+test Crc64 {
+    @expect(verify.hash_of(Crc64, "123456789") == 0x6c40df5f0b497347u64);
+    @expect(verify.hash_of(Crc64, "123456789", 1) != verify.hash_of(Crc64, "123456789"));
+    let mut c: Crc64 = .new(0);
+    c.write("1234");
+    c.write("56789");
+    @expect(c.finish() == 0x6c40df5f0b497347u64);
+    verify.iterative_api(Crc64);
+}

@@ -74,6 +74,7 @@ namespace {
     case builtin_t::CTZ:
     case builtin_t::POPCOUNT:
     case builtin_t::BYTE_SWAP:
+    case builtin_t::BIT_REVERSE:
     case builtin_t::SQRT:
     case builtin_t::SIN:
     case builtin_t::COS:
@@ -197,7 +198,8 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::CLZ:
     case builtin_t::CTZ:
     case builtin_t::POPCOUNT:
-    case builtin_t::BYTE_SWAP:                return builtin_bit_count(which, args, src);
+    case builtin_t::BYTE_SWAP:
+    case builtin_t::BIT_REVERSE:              return builtin_bit_count(which, args, src);
     case builtin_t::ABS:                      return builtin_abs(args, src);
     case builtin_t::MUL_ADD:                  return builtin_mul_add(args, src);
     case builtin_t::ATOMIC_LOAD:
@@ -556,13 +558,13 @@ auto analyzer::builtin_message(std::string_view name, gsl::span<const ref> args,
 
 auto analyzer::builtin_limit(gsl::span<const ref> args, const source& src, bool recursion)
     -> result<operand> {
-    // A limit is a property of a function's compile-time evaluation
-    if (!fn_) {
+    // A limit scopes over the rest of a block, so a bare declaration has nowhere to hold it
+    if (!fn_ && block_depth_ == 0) {
         return comp_.report(
             u_,
             src,
             sema::error::TYPE_MISMATCH,
-            fmt::format("{} can only be used within a function scope",
+            fmt::format("{} can only be used within a block or function scope",
                         recursion ? "@setEvalRecursionLimit" : "@setEvalUnrollLimit"));
     }
 

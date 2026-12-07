@@ -722,6 +722,15 @@ auto analyzer::index_operand(ref index_ref, const source& src) -> result<gir::va
                                         comp_.ctx().type_display_name(type)));
     }
 
+    // An address offset is signed, so a narrower unsigned index is widened first
+    if (sema::as_integer(type) && sema::is_unsigned_integer(type) &&
+        sema::int_width(type) < comp_.ptr_bits()) {
+        return as_runtime(
+            TRY(coerce_to(
+                index, builtin(sema::type_kind::USIZE), src, {.what = use_site::kind::STORE})),
+            src);
+    }
+
     return as_runtime(index, src);
 }
 

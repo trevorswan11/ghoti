@@ -58,6 +58,7 @@ enum class int_unary_op : u8 {
     CTZ,
     POPCOUNT,
     BYTE_SWAP,
+    BIT_REVERSE,
 };
 
 enum class int_compare_op : u8 {

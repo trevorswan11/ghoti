@@ -1,6 +1,10 @@
 //! Pseudorandom number generators. None of them are cryptographically secure.
 import std;
 
+import "../hash/wyhash.gh" as wyhash;
+
+pub const Wyrand = wyhash.Wyrand;
+
 /// Steele, Lea & Flood's SplitMix64. Every seed is valid, and nearby seeds give
 /// unrelated streams, which makes it a good seeder for other generators.
 pub const SplitMix64 = struct {

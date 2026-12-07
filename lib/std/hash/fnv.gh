@@ -1,0 +1,50 @@
+//! FNV1a - Fowler-Noll-Vo hash function
+//!
+//! https://tools.ietf.org/html/draft-eastlake-fnv-14
+import std;
+
+import "verify.gh" as verify;
+
+const Fnv1a = fn(comptime T: type, comptime prime: T, comptime offset: T): type {
+    return struct { value: T };
+};
+
+impl(T: type, prime: T, offset: T) std.hash.Hasher for Fnv1a(T, prime, offset) {
+    /// The seed is folded into the offset basis, so a seed of 0 gives the reference FNV-1a
+    pub const new = fn(seed: u64): @This() {
+        return .{ .value = offset ^ @truncate(T, seed) };
+    };
+
+    pub const write = fn(&mut self, bytes: []u8): void {
+        for (bytes) |b| {
+            self.value ^= b;
+            self.value *%= prime;
+        }
+    };
+
+    pub const finish = fn(&self): u64 {
+        return self.value;
+    };
+}
+
+/// FNV1a is a fast, non-cryptographic hash function with fairly good distribution properties.
+pub const Fnv1a_32 = Fnv1a(u32, 0x01000193, 0x811c9dc5);
+
+test Fnv1a_32 {
+    @expect(verify.hash_of(Fnv1a_32, "") == 0x811c9dc5);
+    @expect(verify.hash_of(Fnv1a_32, "a") == 0xe40c292c);
+    @expect(verify.hash_of(Fnv1a_32, "foobar") == 0xbf9cf968);
+    @expect(verify.hash_of(Fnv1a_32, "foobar", 1) != verify.hash_of(Fnv1a_32, "foobar"));
+    verify.iterative_api(Fnv1a_32);
+}
+
+/// FNV1a is a fast, non-cryptographic hash function with fairly good distribution properties.
+pub const Fnv1a_64 = Fnv1a(u64, 0x100000001b3, 0xcbf29ce484222325);
+
+test Fnv1a_64 {
+    @expect(verify.hash_of(Fnv1a_64, "") == 0xcbf29ce484222325);
+    @expect(verify.hash_of(Fnv1a_64, "a") == 0xaf63dc4c8601ec8c);
+    @expect(verify.hash_of(Fnv1a_64, "foobar") == 0x85944171f73967e8);
+    @expect(verify.hash_of(Fnv1a_64, "foobar", 1) != verify.hash_of(Fnv1a_64, "foobar"));
+    verify.iterative_api(Fnv1a_64);
+}
