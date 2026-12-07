@@ -1,0 +1,11 @@
+//! Family of three hash functions: rapidhash, rapidhash_micro and rapidhash_nano
+//! - Rapidhash: General purpose hash function, amazing performance across all sizes.
+//! - rapidhash_micro: Designed for HPC and server applications, where cache misses
+//!   make a noticeable performance detriment.
+//! - rapidhash_nano: Designed for Mobile and embedded applications, where keeping a
+//!   small code size is a top priority.
+//!
+//! This should be the default hashing function reached for in almost all scenarios.
+//!
+//! Ported from unlicensed implementation: https://github.com/Nicoshev/rapidhash
+import std;
