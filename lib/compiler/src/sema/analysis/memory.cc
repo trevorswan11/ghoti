@@ -1653,12 +1653,12 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
 
     // A sibling member of an applied impl or a ctor instance's type is that one's
     const bool in_impl{impl_ && d.owner == impl_->entry->inst && &u_ == impl_->entry->owner.get()};
-    const bool in_scope{scope_ && d.owner == scope_->inst};
+    const auto in_scope{member_scope(decl)};
     if (!in_impl && !in_scope) {
         if (const auto early{TRY(resolving_global(inst, decl, src))}) { return *early; }
     }
     const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*impl_, decl, src)
-                         : in_scope ? comp_.analyze_member(*scope_, decl, src)
+                         : in_scope ? comp_.analyze_member(*in_scope, decl, src)
                                     : comp_.analyze_decl(u_, decl, src))};
     warn_deprecated_decl(u_, decl, src);
     if (value.is<function_ref>() || value.is<generic_ref>()) {

@@ -552,12 +552,26 @@ class analyzer {
     // The mutability of an object a method reaches through a pointer or reference
     [[nodiscard]] static auto place_mutability(const place& base, const place& object)
         -> sema::types::mut::mutability_modifiers;
-    [[nodiscard]] auto call_method(sema::type&          owner,
-                                   ref                  object_ref,
-                                   std::string_view     name,
-                                   gsl::span<const ref> args,
-                                   gsl::span<const u32> pack_mask,
-                                   const source&        src) -> result<operand>;
+    // `object.name(args)`, or only the `name` of `object`'s impl of `through` when given
+    [[nodiscard]] auto call_method(sema::type&               owner,
+                                   ref                       object_ref,
+                                   std::string_view          name,
+                                   gsl::span<const ref>      args,
+                                   gsl::span<const u32>      pack_mask,
+                                   const source&             src,
+                                   stdx::option<sema::type&> through = {}) -> result<operand>;
+    // `I.name(object, args)`, the `name` of `object`'s impl of the interface `I`
+    [[nodiscard]] auto call_through_interface(sema::type&          iface,
+                                              inst_id              inst,
+                                              std::string_view     name,
+                                              gsl::span<const ref> args,
+                                              gsl::span<const u32> pack_mask,
+                                              const source&        src) -> result<operand>;
+    // The `name` member of `owner`'s impl of `iface`
+    [[nodiscard]] auto interface_member_of(sema::type&      owner,
+                                           sema::type&      iface,
+                                           std::string_view name,
+                                           const source&    src) -> result<operand>;
     // A call's arguments with each `rest...` spread into the pack's values
     [[nodiscard]] auto expanded_args(gsl::span<const ref> args,
                                      gsl::span<const u32> pack_mask,
@@ -749,6 +763,8 @@ class analyzer {
         -> result<operand>;
     // The module-level declaration a `decl_val` names, when it has a GIR global
     [[nodiscard]] auto declared_global(ref r) const -> stdx::option<decl_id>;
+    // The instance type in scope, or one enclosing it, whose member `decl` is
+    [[nodiscard]] auto member_scope(decl_id decl) const -> stdx::option<nominal&>;
     [[nodiscard]] auto analyze_deref(inst_id inst) -> result<operand>;
     // `*s[a..b]`, the array a range of known length spans
     [[nodiscard]] auto

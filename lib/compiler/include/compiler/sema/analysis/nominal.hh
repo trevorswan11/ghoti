@@ -47,6 +47,8 @@ struct nominal {
     ankerl::unordered_dense::map<decl_id, decl_state> members{};
     // The ctor instance whose call created it
     stdx::option<const instance&> creator{};
+    // The instance type whose member declares it, whose members it reads by bare name
+    stdx::option<nominal&> enclosing{};
     // The declaration whose value it is, which an interface's default methods are declared under
     stdx::option<decl_id> declaring_decl{};
     // Built by `@Struct`, `@Union`, `@Enum` or `||`, so `inst` is no aggregate declaration

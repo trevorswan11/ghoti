@@ -85,6 +85,18 @@ constexpr std::string_view REFERENCE_TARGET{
     }
 }
 
+// The parameter a blanket impl, as `impl(T: type) I for T`, targets outright
+[[nodiscard]] auto blanket_param(const module_t& m, inst_id impl) -> stdx::option<inst_id> {
+    const auto shape{shape_of(m, impl)};
+    const auto pattern{yielded_inst(m, shape.target)};
+    if (!pattern || !std::ranges::contains(shape.params, *pattern)) { return stdx::none; }
+    return pattern;
+}
+
+[[nodiscard]] auto is_blanket(const impl_entry& entry) -> bool {
+    return blanket_param(*entry.owner->uir, entry.inst).has_value();
+}
+
 // Whether an impl written for `built` applies to `target`
 [[nodiscard]] auto covers(const sema::type& built, const sema::type& target) -> bool {
     if (&built == &target || sema::is_same_unqualified(built, target)) { return true; }
@@ -242,7 +254,9 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
 
     // The impl applies to its target built over the stand-ins, as it would to any instance
     auto&      target{*TRY(a.eval_type(shape.target, src))};
-    const auto iface{TRY(impl_interface(entry))};
+    const auto iface{shape.interface.empty()
+                         ? stdx::option<sema::type&>{}
+                         : stdx::option<sema::type&>{*TRY(a.eval_type(shape.interface, src))}};
     const auto generic{lasting_name(iface
                                         ? fmt::format("impl {} for {}",
                                                       ctx_.type_display_name(*iface),
@@ -326,6 +340,21 @@ auto compilation::impl_params_for(const impl_entry& entry, sema::type& target)
             return report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message});
         }};
     if (pattern && m.tag_of(*pattern) == tag::ref_type) { return broken(REFERENCE_TARGET); }
+
+    // A blanket impl applies to every type, as far as its `where` clause lets it
+    if (const auto param{blanket_param(m, entry.inst)}) {
+        record_reader p{m, m.data_of(*param).pl.extra};
+        p.skip_str();
+        if (written_type(m, p.body_field()) != well_known::type_type || shape.params.size() != 1) {
+            return broken("A blanket impl has one parameter, the `type` it targets, as in "
+                          "`impl(T: type) I for T`");
+        }
+        if (shape.interface.empty()) {
+            return broken("A blanket impl implements an interface; `impl(T: type) T` would give "
+                          "every type its members");
+        }
+        return stdx::option<std::vector<ip::index>>{std::vector{target.get_ip_index()}};
+    }
     if (!pattern || !is_impl_shape(m, *pattern)) {
         return broken("A parameterized impl's target calls a type constructor with its "
                       "parameters, as in `impl(T: type) I for Box(T)`, or spells a slice, array, "
@@ -672,6 +701,19 @@ auto compilation::impls_of(sema::type& target)
         return true;
     });
 
+    // A blanket impl gives way to one written for the type, as a derive does to a hand-written one
+    std::erase_if(found, [&](const auto applied) {
+        if (!applied->interface || !is_blanket(*applied->entry)) { return false; }
+        const bool specific{std::ranges::any_of(found, [&](const auto other) {
+            return other != applied && !is_blanket(*other->entry) && other->interface &&
+                   &*other->interface == &*applied->interface;
+        })};
+        if (!specific) { return false; }
+        impl_instances_.insert_or_assign(impl_key{.entry = applied->entry, .target = &target},
+                                         stdx::none);
+        return true;
+    });
+
     if (!found.empty()) { check_impls(target, found); }
     return found;
 }
@@ -702,7 +744,7 @@ auto compilation::apply_impl(const impl_entry&                           entry,
         .entry     = &entry,
         .target    = &target,
         .params    = std::move(*params),
-        .interface = TRY(impl_interface(entry)),
+        .interface = TRY(impl_interface(entry, *params)),
         .prefix    = impl_symbol_prefix(entry, target),
     })};
 
@@ -821,12 +863,17 @@ auto compilation::scan_impls(sema::type& target) -> result<void> {
     return {};
 }
 
-auto compilation::impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>> {
+auto compilation::impl_interface(const impl_entry& entry, gsl::span<const ip::index> params)
+    -> result<stdx::option<sema::type&>> {
     if (entry.derived_as) { return stdx::option<sema::type&>{*entry.derived_as}; }
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<sema::type&>{}; }
     analyzer a{*this, *entry.owner};
+    // An interface argument may name the impl's parameters, as in `impl(T: type) Eq(T) for Box(T)`
+    for (usize k{0}; k < params.size() && k < shape.params.size(); ++k) {
+        a.bind(shape.params[k], params[k]);
+    }
     auto&    interface{*TRY(a.eval_type(shape.interface, m.src_of(entry.inst)))};
     if (interface.is_poison()) { return stdx::err{stop::POISON}; }
     if (interface.get_kind() != sema::type_kind::INTERFACE) {

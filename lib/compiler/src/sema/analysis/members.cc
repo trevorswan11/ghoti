@@ -369,13 +369,69 @@ auto analyzer::interface_wrapper(sema::type&      owner,
     return stdx::option<instance&>{};
 }
 
-auto analyzer::call_method(sema::type&          owner,
-                           ref                  object_ref,
-                           std::string_view     name,
-                           gsl::span<const ref> args,
-                           gsl::span<const u32> pack_mask,
-                           const source&        src) -> result<operand> {
-    const auto member{TRY(member_of(owner, name, src))};
+auto analyzer::interface_member_of(sema::type&      owner,
+                                   sema::type&      iface,
+                                   std::string_view name,
+                                   const source&    src) -> result<operand> {
+    for (const auto applied : TRY(comp_.impls_of(owner))) {
+        if (!applied->interface || &*applied->interface != &iface) { continue; }
+        if (const auto member{TRY(comp_.impl_member(*applied, name, src))}) { return *member; }
+    }
+    return comp_.report(u_,
+                        src,
+                        sema::error::NON_CALLABLE_EXPRESSION,
+                        fmt::format("`{}` does not implement `{}`, so it has no `{}` from it",
+                                    comp_.ctx().type_display_name(owner),
+                                    comp_.ctx().type_display_name(iface),
+                                    name));
+}
+
+auto analyzer::call_through_interface(sema::type& iface,
+                                      inst_id /*inst*/,
+                                      std::string_view     name,
+                                      gsl::span<const ref> args,
+                                      gsl::span<const u32> pack_mask,
+                                      const source&        src) -> result<operand> {
+    // The receiver's own bits move out of the mask, which then counts the arguments after it
+    std::vector<u32> rest_mask(pack_mask.begin(), pack_mask.end());
+    for (usize w{0}; w < rest_mask.size(); ++w) {
+        const auto carry{w + 1 < rest_mask.size() ? rest_mask[w + 1] & 1U : 0U};
+        rest_mask[w] = (rest_mask[w] >> 1U) | (carry << 31U);
+    }
+    if (!pack_mask.empty() && (pack_mask.front() & 1U) != 0) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::PACK_USE_OUT_OF_POSITION,
+                            "The receiver of an interface-qualified call is one value, not a "
+                            "spread pack");
+    }
+
+    const auto object{TRY(resolve(args.front(), src))};
+    const auto rest{args.subspan(1)};
+    if (const auto through_bounds{TRY(call_stand_in(object, name, rest, src))}) {
+        return *through_bounds;
+    }
+    const auto owner{receiver_type(object)};
+    if (!owner) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::NON_CALLABLE_EXPRESSION,
+                            fmt::format("`{}` does not implement `{}`",
+                                        comp_.ctx().type_display_name(type_of(object)),
+                                        comp_.ctx().type_display_name(iface)));
+    }
+    return call_method(*owner, args.front(), name, rest, rest_mask, src, iface);
+}
+
+auto analyzer::call_method(sema::type&               owner,
+                           ref                       object_ref,
+                           std::string_view          name,
+                           gsl::span<const ref>      args,
+                           gsl::span<const u32>      pack_mask,
+                           const source&             src,
+                           stdx::option<sema::type&> through) -> result<operand> {
+    const auto member{through ? TRY(interface_member_of(owner, *through, name, src))
+                              : TRY(member_of(owner, name, src))};
     if (!member.is<generic_ref>() && !member.is<function_ref>()) {
         return comp_.report(
             u_,

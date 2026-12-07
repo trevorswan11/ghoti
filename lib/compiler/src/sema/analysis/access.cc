@@ -1021,9 +1021,17 @@ auto analyzer::declared_global(ref r) const -> stdx::option<decl_id> {
     const auto inst{as_inst(r)};
     if (!inst || mod().tag_of(*inst) != tag::decl_val) { return stdx::none; }
     const decl_id decl{mod().data_of(*inst).un.aux};
-    if (scope_ && mod().decl_at(decl).owner == scope_->inst) { return stdx::none; }
+    if (member_scope(decl)) { return stdx::none; }
     if (!comp_.has_storage(u_, decl)) { return stdx::none; }
     return decl;
+}
+
+auto analyzer::member_scope(decl_id decl) const -> stdx::option<nominal&> {
+    const auto owner{mod().decl_at(decl).owner};
+    for (auto s{scope_}; s; s = s->enclosing) {
+        if (owner == s->inst) { return *s; }
+    }
+    return stdx::none;
 }
 
 auto analyzer::noting_written_ref(result<operand> made) -> result<operand> {

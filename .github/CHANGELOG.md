@@ -1514,6 +1514,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `downcast(E)` and `is(E)` succeed when the error came from `E`, from an enum merged into `E`, or from a merge `E` is part of, matching the variant by name
     - `name()` and `type_name()` name the variant and enum, `std.fmt` prints it as `IoError.denied`, two are equal when of the same enum and value, and `main` returning one exits with its tag value
 - `@typeInfo(E).@"enum".merged_from` lists the enums a `||` merge was built from, its left side first (#866)
+- Blanket impls: `impl(T: type) I for T where ...` gives `I` to every type its `where` clause admits, primitives included
+    - An impl written for the type, or for a ctor pattern such as `Box(T)`, wins over a blanket impl of the same interface, as a hand-written impl wins over a derive; two blanket impls that both apply are `DUPLICATE_IMPL`
+    - A blanket impl implements an interface and takes one `type` parameter
+- `I.f(x, args...)` calls the `f` of `x`'s impl of the interface `I`, which picks one when `x.f(args...)` is `AMBIGUOUS_METHOD` because two interfaces give `x` an `f`
+- An impl's interface arguments may name its parameters, as in `impl(T: type) Equivalent(T) for Box(T)`, and each instance implements the interface its own arguments build
+- Fixed: a type declared by a member of a type constructor instance, as `Iter` in `fn(comptime T: type): type { return struct { pub const Iter = struct { ... }; }; }`, was one type shared by every instance and couldn't read the instance's members, so `const Self = @This()` read from it named the nested type. Each instance now has its own, named `Outer(u32).Iter`, which reads the instance's members by bare name
+- Fixed: `.{}` didn't initialize a zero-length array
+- An array read from memory as a vector, as `let v: @Vector(16, u8) = *p;`, is one vector load instead of a load and an insert per lane, which aarch64 didn't fold back together
 
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)

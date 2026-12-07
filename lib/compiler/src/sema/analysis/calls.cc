@@ -355,7 +355,17 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         return call_expanding(member, args, pack_mask, src, src);
     }
 
-    auto&      owner{comp_.constants().type_at(*index)};
+    auto& owner{comp_.constants().type_at(*index)};
+
+    // `I.f(x, ...)` is the `f` of `x`'s impl of `I`, which `x.f(...)` may not single out
+    if (const auto iface{owner.get_kind() == sema::type_kind::INTERFACE ? comp_.nominal_of(owner)
+                                                                        : stdx::none};
+        iface && !args.empty() &&
+        std::ranges::any_of(comp_.interface_methods(*iface),
+                            [&](const auto& m) { return m.name == name; })) {
+        return call_through_interface(owner, inst, name, args, pack_mask, src);
+    }
+
     const auto member{TRY(member_of(owner, name, src))};
     if (const auto generic{member.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;

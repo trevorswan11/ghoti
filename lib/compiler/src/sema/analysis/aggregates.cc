@@ -223,7 +223,8 @@ auto compilation::nominal_of(const sema::type& t) -> stdx::option<nominal&> {
 auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
     const auto n{nominal_of(t)};
     if (!n || n->name != default_name(t.get_kind())) { return; }
-    n->name = std::string{name};
+    // Each instance has its own, so the instance tells them apart
+    n->name = n->enclosing ? fmt::format("{}.{}", n->enclosing->name, name) : std::string{name};
     ctx_.user_type_names.insert_or_assign(*n->type, lasting_name(n->name));
 }
 
@@ -291,9 +292,16 @@ auto compilation::resolve_pending_fields() -> void {
 
 auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand> {
     // A type is distinct per captured value set, even when declared via a generic's `const`
-    auto       captures{TRY(captured_values(inst, kind))};
-    const auto identity{captures};
-    auto&      n{comp_.declare_nominal(u_, inst, kind, identity)};
+    auto captures{TRY(captured_values(inst, kind))};
+    auto identity{captures};
+
+    // One declared by a ctor instance's member is one per instance, as it may read the instance's
+    const auto enclosing{scope_ && (scope_->in_call || !scope_->symbol_prefix.empty())
+                             ? scope_
+                             : stdx::option<nominal&>{}};
+    if (enclosing) { identity.emplace_back(interned_type(*enclosing->type)); }
+
+    auto& n{comp_.declare_nominal(u_, inst, kind, identity)};
     if (n.state == nominal_state::DECLARED && n.captures.empty()) {
         n.captures = std::move(captures);
         // One type per set of captured values, so its members and its name are kept apart
@@ -301,6 +309,7 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
             n.symbol_prefix = fmt::format("cap{}", n.type->get_symbol_table_idx());
         }
     }
+    if (enclosing && !n.enclosing) { n.enclosing.emplace(*enclosing); }
 
     return interned_type(*n.type);
 }

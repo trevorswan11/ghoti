@@ -674,7 +674,10 @@ class compilation {
     // The type an impl's value parameter declares
     [[nodiscard]] auto impl_param_type(const impl_entry& entry, inst_id param)
         -> result<gsl::not_null<sema::type*>>;
-    [[nodiscard]] auto impl_interface(const impl_entry& entry) -> result<stdx::option<sema::type&>>;
+    // The interface an impl implements, with its parameters bound to `params` when it has any
+    [[nodiscard]] auto impl_interface(const impl_entry&          entry,
+                                      gsl::span<const ip::index> params = {})
+        -> result<stdx::option<sema::type&>>;
     [[nodiscard]] auto impl_symbol_prefix(const impl_entry& entry, sema::type& target)
         -> std::string;
     // A symbol-safe spelling of a type with no declaration, its nominal parts by their prefixes
