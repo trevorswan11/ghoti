@@ -502,6 +502,8 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::unreachable:        return analyze_unreachable(inst);
     case tag::builtin:            return analyze_builtin(inst);
     case tag::type_of:            return analyze_type_of(inst);
+    // The builtin that takes it runs its body where it needs the value
+    case tag::deferred:           return void_value();
     case tag::loop:               return analyze_loop(inst);
     case tag::condbr:             return analyze_condbr(inst);
     case tag::break_to:           return analyze_break(inst);

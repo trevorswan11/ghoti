@@ -411,14 +411,8 @@ auto analyzer::builtin_skip(gsl::span<const ref> args, const source& src) -> res
         if (const auto text{known ? known_text(*known) : stdx::none}) {
             known_message = *text;
             message       = constant(pool.intern(*text, text_type), text_type);
-        } else if (is_comptime()) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::COMPTIME_EVALUATION_FAILED,
-                                "@skip message must be a compile-time-constant string");
         } else {
-            const auto coerced{TRY(coerce_to(given, text_type, src, {}))};
-            message = TRY(as_runtime(coerced, src));
+            message = TRY(message_text(given, "@skip", src));
         }
     }
 
@@ -468,8 +462,8 @@ auto analyzer::comptime_expect(gsl::span<const ref> args, const source& src, boo
     std::string message{require ? "Compile-time requirement failed"
                                 : "Compile-time expectation failed"};
     if (args.size() > 1) {
-        const auto given{TRY(resolve_value(args[1], src))};
-        const auto text{comptime_value(given)};
+        const auto given{TRY(message_operand(args[1], src))};
+        const auto text{given ? comptime_value(*given) : stdx::none};
         if (const auto known_message{text ? known_text(*text) : stdx::none}) {
             message = *known_message;
         }

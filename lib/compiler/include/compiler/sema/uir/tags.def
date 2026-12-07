@@ -94,6 +94,7 @@ UIR_TAG(call, PL)
 UIR_TAG(field_call, PL)           // `obj.name(args)`: a method or a callable field
 UIR_TAG(builtin, PL)              // `@name(args)`, dispatched on its `builtin_t`
 UIR_TAG(type_of, PL)              // `@TypeOf(args)`: each operand in a body that never runs
+UIR_TAG(deferred, PL)             // a builtin's argument in a body it runs only where it needs one
 UIR_TAG(asm_expr, PL)
 
 // Control flow

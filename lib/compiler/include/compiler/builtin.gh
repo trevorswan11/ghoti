@@ -160,7 +160,7 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// The value. Panics with `msg` when it holds nothing.
-        pub const expect = fn(&self, comptime msg: []u8): T {
+        pub const expect = fn(&self, msg: []u8): T {
             return match (self) {
                 .some => |s| s,
                 .none => @panic(msg),
@@ -439,7 +439,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// The success value. Panics with `msg` on an error.
-        pub const expect = fn(&self, comptime msg: []u8): T {
+        pub const expect = fn(&self, msg: []u8): T {
             return match (self) {
                 .ok => |v| v,
                 .err => @panic(msg),
@@ -455,7 +455,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         };
 
         /// The error. Panics with `msg` on a success value.
-        pub const expect_err = fn(&self, comptime msg: []u8): E {
+        pub const expect_err = fn(&self, msg: []u8): E {
             return match (self) {
                 .ok => @panic(msg),
                 .err => |e| e,

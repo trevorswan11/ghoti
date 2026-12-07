@@ -2,7 +2,9 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -345,6 +347,74 @@ TEST_CASE("A `@[testing]` helper's @expect fails its test without stopping it") 
         test "passes" { check_eq(4, 4); }
         test "kept going" { @expect(reached); }
     )") == 1);
+}
+
+TEST_CASE("A test check's runtime message is computed only when it fails") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut built: i32 = 0;
+        let mut seen: usize = 0;
+        pub const expect_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            seen += msg.len;
+        };
+        pub const require_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            seen += msg.len * 100;
+        };
+        const describe = fn(text: []u8): []u8 {
+            built += 1;
+            return text;
+        };
+
+        test "passing checks build no message" {
+            let mut x: i32 = 3;
+            @expect(x == 3, describe("never"));
+            @require(x == 3, describe("never"));
+        }
+        test "failing checks build theirs" {
+            let mut x: i32 = 3;
+            let held = @expect(x == 4, describe("abc"));
+            @expect(!held);
+            @require(x == 4, describe("de"));
+            built += 100;
+        }
+        test "counts" {
+            @expect(built == 2);
+            @expect(seen == 203);
+        }
+    )") == 1);
+}
+
+TEST_CASE("@skip and @fail pass a runtime message to their handlers") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut seen: usize = 0;
+        pub const skip_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            seen += msg.len;
+        };
+        pub const require_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            seen += msg.len * 100;
+        };
+
+        test "skipped with a runtime message" {
+            let mut why: []u8 = "abc";
+            why = why;
+            @skip(why);
+        }
+        test "failed with a runtime message" {
+            let mut why: []u8 = "de";
+            why = why;
+            @fail(why);
+        }
+        test "counts" { @expect(seen == 203); }
+    )") == 1);
+}
+
+TEST_CASE("@skip and @fail reject a message that isn't a []u8") {
+    const auto source{GENERATE(std::string_view{"test \"t\" { let mut m: i32 = 1; @skip(m); }"},
+                               std::string_view{"test \"t\" { let mut m: i32 = 1; @fail(m); }"})};
+    CAPTURE(source);
+
+    const auto diags{helpers::type_check_diags(source)};
+    REQUIRE(diags.codes.size() == 1);
+    CHECK(diags.codes[0] == sema::error::MESSAGE_NOT_TEXT);
 }
 
 TEST_CASE("@require in a nested `@[testing]` helper stops its test") {

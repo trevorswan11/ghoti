@@ -182,6 +182,7 @@ constexpr std::array FIELD_CALL{field{REF, "object"},
                                 field{INST, "args_start"}};
 constexpr std::array BUILTIN{field{U32, "builtin", {}, {}, describe_builtin}, field{REFS, "args"}};
 constexpr std::array TYPE_OF{field{LIST, "operands", OPERAND_BODY_ITEMS}};
+constexpr std::array DEFERRED{field{BODY, "body"}};
 constexpr std::array ASM{field{STR, "template"},
                          field{REF, "result_type"},
                          field{LIST, "outputs", ASM_OPERAND_ITEMS},
@@ -339,6 +340,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::field_call:         return FIELD_CALL;
     case tag::builtin:            return BUILTIN;
     case tag::type_of:            return TYPE_OF;
+    case tag::deferred:           return DEFERRED;
     case tag::asm_expr:           return ASM;
     case tag::block:              return BLOCK;
     case tag::block_comptime:     return BLOCK_COMPTIME;

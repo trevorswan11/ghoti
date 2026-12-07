@@ -69,13 +69,29 @@ auto analyzer::string_as_slice(std::string_view text, sema::type& slice_type) ->
 
 auto analyzer::emit_panic(std::string_view message, const source& src) -> result<void> {
     auto& ctx{comp_.ctx()};
-    auto& handler{*TRY(comp_.prelude_function(PANIC_HANDLER, u_, src))};
+    auto& message_type{ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false))};
+    return emit_panic(
+        string_slice(message, message_type), comp_.location_of(u_, src).one_based(), src);
+}
+
+auto analyzer::emit_panic(gir::value message, source_location at, const source& src)
+    -> result<void> {
+    TRY(call_handler(PANIC_HANDLER, message, at, src));
+    builder_.emit_unreachable();
+    return {};
+}
+
+auto analyzer::call_handler(std::string_view name,
+                            gir::value       message,
+                            source_location  at,
+                            const source&    src) -> result<void> {
+    auto& ctx{comp_.ctx()};
+    auto& handler{*TRY(comp_.prelude_function(name, u_, src))};
     auto& location_type{*TRY(comp_.prelude_type(SOURCE_LOCATION, u_, src))};
     auto& pool{comp_.constants()};
     auto& u32_type{ctx.get_int(32, false)};
 
-    const auto at{comp_.location_of(u_, src).one_based()};
-    auto&      path_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
+    auto& path_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
     std::vector<gir::value> location_args;
     location_args.emplace_back(
         constant(pool.intern(u_.source->path.string(), path_type), path_type));
@@ -84,12 +100,10 @@ auto analyzer::emit_panic(std::string_view message, const source& src) -> result
     const auto location{
         builder_.emit_builtin_call("@src", std::move(location_args), location_type)};
 
-    auto& message_type{ctx.get_slice(sema::types::mut::CONSTANT, true, ctx.get_int(8, false))};
     std::vector<gir::value> args;
-    args.emplace_back(string_slice(message, message_type));
+    args.emplace_back(message);
     args.emplace_back(gir::value{*location, location_type});
     DISCARD(builder_.emit_call(handler.symbol, std::move(args), *handler.return_type));
-    builder_.emit_unreachable();
     return {};
 }
 

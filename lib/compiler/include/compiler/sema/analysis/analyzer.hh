@@ -48,6 +48,12 @@ struct flow {
     stdx::option<operand> yielded;
 };
 
+// A check's failure path, where its message was computed: none where computing it left the path
+struct failure_path {
+    gir::segment_id          pass;
+    stdx::option<gir::value> message;
+};
+
 enum class op_class : u8 {
     ARITHMETIC,
     BITWISE,
@@ -1150,6 +1156,12 @@ class analyzer {
     // A string constant viewed as a slice of `slice_type`, copied when the slice is mutable
     [[nodiscard]] auto string_as_slice(std::string_view text, sema::type& slice_type) -> gir::value;
     [[nodiscard]] auto emit_panic(std::string_view message, const source& src) -> result<void>;
+    [[nodiscard]] auto emit_panic(gir::value message, source_location at, const source& src)
+        -> result<void>;
+    // Calls the weak handler `name` with a message and the location it reports
+    [[nodiscard]] auto
+    call_handler(std::string_view name, gir::value message, source_location at, const source& src)
+        -> result<void>;
     // Continues where `ok` holds, panicking with `message` where it doesn't
     [[nodiscard]] auto guard(gir::value ok, std::string_view message, const source& src)
         -> result<void>;
@@ -1968,6 +1980,28 @@ class analyzer {
     // The builtin's name in a call to it, where its checks are located
     [[nodiscard]] auto builtin_name_source(const source& src) -> source;
     [[nodiscard]] auto builtin_name_location(const source& src) -> source_location;
+    // A builtin's message, running a deferred one's body here, none where that body jumps away
+    [[nodiscard]] auto message_operand(ref r, const source& src) -> result<stdx::option<operand>>;
+    // A message as the `[]u8` a handler takes
+    [[nodiscard]] auto message_text(const operand&   op,
+                                    std::string_view builtin_name,
+                                    const source&    src) -> result<gir::value>;
+    // The text of a builtin's message argument where it is known at compile time
+    [[nodiscard]] auto known_message(gsl::span<const ref> args, usize index, const source& src)
+        -> stdx::option<std::string>;
+    // A runtime assertion whose message is computed only on its failure path
+    [[nodiscard]] auto
+    assert_with_message(const operand& cond, ref message, const source& src, bool verify)
+        -> result<operand>;
+    // Branches to a failure path where `checked` doesn't hold and computes the message there
+    [[nodiscard]] auto failure_branch(gir::value       checked,
+                                      ref              message,
+                                      std::string_view builtin_name,
+                                      const source&    src) -> result<failure_path>;
+    // `@expect` / `@require` whose message is computed only on its failure path
+    [[nodiscard]] auto
+    expect_with_message(gir::value checked, ref message, const source& src, bool require)
+        -> result<operand>;
     // `@expect` / `@require`, a test check whose failure calls a weak handler
     [[nodiscard]] auto builtin_expect(gsl::span<const ref> args, const source& src, bool require)
         -> result<operand>;
