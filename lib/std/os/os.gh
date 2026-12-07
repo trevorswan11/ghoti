@@ -153,3 +153,22 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const FILE_SHARE_DELETE = backend.FILE_SHARE_DELETE;
     pub const FILE_ATTRIBUTE_NORMAL = backend.FILE_ATTRIBUTE_NORMAL;
 }
+
+@cfg (HAS_BACKEND) {
+    // The thread-local storage the entry sets up: initial values, zeroed storage, an aligned block
+    threadlocal let mut tls_counter: u64 = 41;
+    threadlocal let mut tls_zeroed: [4]mut u32 = @splat(0);
+    @[align(64)] threadlocal let mut tls_aligned: u8 = 9;
+
+    test "threadlocal storage starts from its initial values" {
+        tls_counter += 1;
+        @expect(tls_counter == 42);
+        for (tls_zeroed) |word| {
+            @expect(word == 0);
+        }
+        tls_zeroed[2] = 7;
+        @expect(tls_zeroed[2] == 7);
+        @expect(tls_aligned == 9);
+        @expect(@intFromPtr(^tls_aligned) % 64 == 0);
+    }
+}
