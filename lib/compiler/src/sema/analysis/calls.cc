@@ -351,8 +351,7 @@ auto analyzer::field_call_unmodified(inst_id              inst,
             return implicit_call{inst};
         }
 
-        // In an interface's own methods, as its defaults and their wrappers, `self.f()` is the
-        // interface's `f` unless the type declares one itself
+        // In interface defaults/wrappers, `self.f()` calls the interface's `f` unless overridden
         stdx::option<sema::type&> through;
         if (impl_ && impl_->interface && impl_->target.get() == &*owner) {
             const auto iface{comp_.nominal_of(*impl_->interface)};
