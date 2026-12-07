@@ -387,6 +387,14 @@ class compilation {
         -> std::string;
     // The vtable of an impl's interface for its target, made and its methods requested on first use
     [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
+    // Whether `u` is the `builtin` module, whose interfaces the language may compute
+    [[nodiscard]] auto is_builtin_unit(const unit& u) const -> bool;
+    // The requirement indices from `iface` to the nearest interface declaring the method `name`
+    [[nodiscard]] auto method_requirement_path(nominal& iface, std::string_view name)
+        -> stdx::option<std::vector<usize>>;
+    // The requirement indices from `iface` to the interface `wanted`
+    [[nodiscard]] auto interface_requirement_path(nominal& iface, const sema::type& wanted)
+        -> stdx::option<std::vector<usize>>;
     // Whether an interface declares associated types or constants
     [[nodiscard]] static auto declares_associated_items(const nominal& iface) -> bool;
     // Whether every associated item of an interface has a default

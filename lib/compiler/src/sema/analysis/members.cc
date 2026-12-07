@@ -410,7 +410,21 @@ auto analyzer::call_through_interface(sema::type&          iface,
 
     const auto object{TRY(resolve(args.front(), src))};
     const auto rest{args.subspan(1)};
-    if (const auto through_bounds{TRY(call_stand_in(object, name, rest, src))}) {
+    // A `dyn` of the interface calls through its vtable, and one of an interface requiring it
+    // is first upcast, so a same-named method of the requiring interface isn't the one called
+    if (const auto erased{dyn_interface(type_of(object))}) {
+        const auto erased_n{comp_.nominal_of(*erased)};
+        const auto path{&*erased == &iface || !erased_n
+                            ? stdx::option<std::vector<usize>>{std::vector<usize>{}}
+                            : comp_.interface_requirement_path(*erased_n, iface)};
+        if (path) {
+            const auto viewed{path->empty() ? object : TRY(upcast_dyn(object, *path, src))};
+            if (const auto through_vtable{TRY(call_dyn(inst, viewed, name, rest, src))}) {
+                return *through_vtable;
+            }
+        }
+    }
+    if (const auto through_bounds{TRY(call_stand_in(object, name, rest, src, iface))}) {
         return *through_bounds;
     }
     const auto owner{receiver_type(object)};

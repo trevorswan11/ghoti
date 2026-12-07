@@ -1265,4 +1265,37 @@ TEST_CASE("A parameterized impl's method is analyzed only for a target that uses
     )") == 8);
 }
 
+TEST_CASE("a `dyn` of an interface reaches the methods of the interfaces it requires") {
+    CHECK(helpers::compile_and_run(R"(
+        const Base = interface { pub const base = fn(&self): i32; };
+        const Mid = interface : Base { pub const mid = fn(&self): i32; };
+        const Top = interface : Mid { pub const top = fn(&self): i32; };
+        const A = struct { a: i32 };
+        impl Base for A { pub const base = fn(&self): i32 { return self.a; }; }
+        impl Mid for A { pub const mid = fn(&self): i32 { return 3 * self.a; }; }
+        impl Top for A { pub const top = fn(&self): i32 { return 5 * self.a; }; }
+        const B = struct { b: i32 };
+        impl Base for B { pub const base = fn(&self): i32 { return 2; }; }
+        impl Mid for B { pub const mid = fn(&self): i32 { return 4; }; }
+        impl Top for B { pub const top = fn(&self): i32 { return 8; }; }
+
+        const sum = fn(t: &dyn Top): i32 { return t.base() + t.mid() + t.top(); };
+        const just_base = fn(b: &dyn Base): i32 { return b.base(); };
+        pub const main = fn(): i32 {
+            let a = A{ .a = 1 };
+            let b = B{ .b = 0 };
+            let t: &dyn Top = &b;
+            let up: &dyn Base = t;
+            return sum(&a) + sum(&b) + just_base(t) + up.base() + Base.base(t);
+        };
+    )") == 9 + 14 + 2 + 2 + 2);
+    // A by-value `self` in a required interface makes the `dyn` unsafe as well
+    CHECK(helpers::raised(R"(
+        const Base = interface { pub const take = fn(self): i32; };
+        const Top = interface : Base { pub const top = fn(&self): i32; };
+        const f = fn(t: &dyn Top): i32 { return t.top(); };
+    )",
+                          sema::error::DYN_BY_VALUE_SELF));
+}
+
 } // namespace ghoti::tests

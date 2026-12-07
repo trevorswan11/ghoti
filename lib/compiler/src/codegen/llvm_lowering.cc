@@ -480,23 +480,33 @@ auto llvm_lowering::maybe_emit_mingw_main_stub() -> void {
 auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
     PROFILE_FUNCTION();
     auto* ptr_ty{types_.get_ptr_ty()};
+    // Every table is declared first, as a slot past the methods holds another table's address
+    std::vector<std::pair<const mod::dyn_vtable*, llvm::GlobalVariable*>> declared;
     for (const auto& vt : gir_mod.get_ast_module().dyn_vtables) {
         if (llvm_module_->getNamedGlobal(vt.symbol)) { continue; }
+        auto* arr_ty{llvm::ArrayType::get(ptr_ty, vt.slots.size())};
+        declared.emplace_back(&vt,
+                              new llvm::GlobalVariable(*llvm_module_,
+                                                       arr_ty,
+                                                       true,
+                                                       llvm::GlobalValue::InternalLinkage,
+                                                       nullptr,
+                                                       vt.symbol));
+    }
+    for (const auto& [vt, global] : declared) {
         std::vector<llvm::Constant*> slots;
-        slots.reserve(vt.slots.size());
-        for (const auto& name : vt.slots) {
-            auto* fn{llvm_module_->getFunction(name)};
-            slots.emplace_back(fn ? llvm::cast<llvm::Constant>(fn)
-                                  : llvm::ConstantPointerNull::get(ptr_ty));
+        slots.reserve(vt->slots.size());
+        for (const auto& name : vt->slots) {
+            if (auto* fn{llvm_module_->getFunction(name)}) {
+                slots.emplace_back(fn);
+            } else if (auto* table{name.empty() ? nullptr : llvm_module_->getNamedGlobal(name)}) {
+                slots.emplace_back(table);
+            } else {
+                slots.emplace_back(llvm::ConstantPointerNull::get(ptr_ty));
+            }
         }
-
-        auto* arr_ty{llvm::ArrayType::get(ptr_ty, slots.size())};
-        new llvm::GlobalVariable(*llvm_module_,
-                                 arr_ty,
-                                 true,
-                                 llvm::GlobalValue::InternalLinkage,
-                                 llvm::ConstantArray::get(arr_ty, slots),
-                                 vt.symbol);
+        global->setInitializer(
+            llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(global->getValueType()), slots));
     }
 }
 

@@ -437,6 +437,19 @@ class analyzer {
     // `{ data, vtable }` as a value of the `dyn` reference or pointer `target`
     [[nodiscard]] auto fat_dyn(const gir::value& data, std::string_view vtable, sema::type& target)
         -> gir::value;
+    // `{ data, table }` with a vtable address already loaded
+    [[nodiscard]] auto
+    fat_dyn_with(const gir::value& data, const gir::value& table, sema::type& target) -> gir::value;
+    // `object`, a `dyn` of an interface requiring others, as a `dyn` of the one `path` reaches,
+    // each step reading the next interface's vtable from the slot after the current's methods
+    [[nodiscard]] auto upcast_dyn(const operand&         object,
+                                  gsl::span<const usize> path,
+                                  const source&          src) -> result<operand>;
+    // The `dyn` reference or pointer of `iface` that a `dyn` of `from` like `object_type` upcasts
+    // to
+    [[nodiscard]] auto
+    super_dyn_type(sema::type& object_type, sema::type& from, sema::type& iface, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     // A compile-time `[]mut` view of the array in compile-time memory a coerced read came from
     [[nodiscard]] auto memory_array_slice(const operand&  op,
                                           sema::type&     target,
@@ -570,6 +583,8 @@ class analyzer {
     // A call of `I.f` as a value, which goes to the `f` of the receiver's impl of `I`
     [[nodiscard]] auto call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)
         -> result<operand>;
+    // The interface a `dyn` object, or a pointer or reference to one, is erased to
+    [[nodiscard]] auto dyn_interface(sema::type& t) -> stdx::option<sema::type&>;
     // Whether `owner` has `name` itself or from an impl the type alone picks
     [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
     // `object.name(args)`, the field call `inst`, through the impl whose interface its expected
