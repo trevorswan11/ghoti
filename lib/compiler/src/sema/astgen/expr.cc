@@ -708,8 +708,9 @@ auto generator::builtin_call(source                src,
             tag::builtin, writer().u32_field(static_cast<u32>(builtin)).refs_field(viewed), src);
     }
 
-    // An assertion's message is computed only when the check fails
-    const bool asserts{builtin == builtin_t::ASSERT || builtin == builtin_t::VERIFY};
+    // A check's message is computed only when the check fails
+    const bool asserts{builtin == builtin_t::ASSERT || builtin == builtin_t::VERIFY ||
+                       builtin == builtin_t::EXPECT || builtin == builtin_t::REQUIRE};
     if (asserts && node.arguments.size() == 2) {
         const auto message{node.arguments[1].as_opt<ast::expr_handle>()};
         if (message && !ast_.get_as_opt<ast::string_expr>(*message)) {

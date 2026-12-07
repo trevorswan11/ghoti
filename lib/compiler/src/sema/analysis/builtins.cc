@@ -1392,13 +1392,16 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
     auto&      pool{comp_.constants()};
     auto&      text_type{ctx.get_slice(sema::types::mut::CONSTANT, false, ctx.get_int(8, false))};
     gir::value message{constant(pool.intern(std::string{}, text_type), text_type)};
+
+    // The failure branch calls a weak handler a test runner may replace
+    DISCARD(TRY(comp_.prelude_function(require ? "require_handler" : "expect_handler", u_, src)));
+    if (args.size() > 1 && !string_literal(mod(), args, 1)) {
+        return expect_with_message(checked, args[1], src, require);
+    }
     if (args.size() > 1) {
         const auto given{TRY(resolve_value(args[1], src))};
         message = TRY(as_runtime(given, src));
     }
-
-    // The failure branch calls a weak handler a test runner may replace
-    DISCARD(TRY(comp_.prelude_function(require ? "require_handler" : "expect_handler", u_, src)));
     auto&      result_type{builtin(require ? sema::type_kind::VOID_ : sema::type_kind::BOOL)};
     const auto result{builder_.emit_builtin_call(
         require ? "@require" : "@expect", check_operands(checked, message, src), result_type)};
@@ -1505,28 +1508,55 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
 auto analyzer::assert_with_message(const operand& cond, ref message, const source& src, bool verify)
     -> result<operand> {
     const auto checked{TRY(condition(cond, src))};
-    const auto pass{new_segment()};
-    const auto fail{new_segment()};
-    builder_.emit_cond_goto(checked, pass, fail);
-
-    switch_to(fail);
-    {
-        const auto branch{runtime_branch()};
-        const auto given{TRY(message_operand(message, src))};
-        if (given && !terminated()) {
-            const auto text{TRY(message_text(*given, verify ? "@verify" : "@assert", src))};
-            const auto at{builtin_name_location(src)};
-            if (verify) {
-                TRY(emit_panic(text, at, src));
-            } else {
-                TRY(call_handler("assert_handler", text, at, src));
-                emit_goto(pass);
-            }
+    const auto failed{TRY(failure_branch(checked, message, verify ? "@verify" : "@assert", src))};
+    if (failed.message) {
+        const auto at{builtin_name_location(src)};
+        if (verify) {
+            TRY(emit_panic(*failed.message, at, src));
+        } else {
+            TRY(call_handler("assert_handler", *failed.message, at, src));
+            emit_goto(failed.pass);
         }
     }
 
-    switch_to(pass);
+    switch_to(failed.pass);
     return void_value();
+}
+
+auto analyzer::expect_with_message(gir::value checked, ref message, const source& src, bool require)
+    -> result<operand> {
+    const auto failed{TRY(failure_branch(checked, message, require ? "@require" : "@expect", src))};
+    if (failed.message) {
+        if (require) {
+            TRY(fail_test(*failed.message, src));
+        } else {
+            // The check is made again where it is known to fail, with the message computed here
+            auto&      bool_type{builtin(sema::type_kind::BOOL)};
+            const auto never{constant(comp_.constants().intern(false, bool_type), bool_type)};
+            DISCARD(builder_.emit_builtin_call(
+                "@expect", check_operands(never, *failed.message, src), bool_type));
+            emit_goto(failed.pass);
+        }
+    }
+
+    switch_to(failed.pass);
+    if (require) { return void_value(); }
+    return checked;
+}
+
+auto analyzer::failure_branch(gir::value       checked,
+                              ref              message,
+                              std::string_view builtin_name,
+                              const source&    src) -> result<failure_path> {
+    const auto pass{new_segment()};
+    const auto fail{new_segment()};
+    builder_.emit_cond_goto(checked, pass, fail);
+    switch_to(fail);
+
+    const auto branch{runtime_branch()};
+    const auto given{TRY(message_operand(message, src))};
+    if (!given || terminated()) { return failure_path{.pass = pass, .message = stdx::none}; }
+    return failure_path{.pass = pass, .message = TRY(message_text(*given, builtin_name, src))};
 }
 
 auto analyzer::message_operand(ref r, const source& src) -> result<stdx::option<operand>> {

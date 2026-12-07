@@ -48,6 +48,12 @@ struct flow {
     stdx::option<operand> yielded;
 };
 
+// A check's failure path, where its message was computed: none where computing it left the path
+struct failure_path {
+    gir::segment_id          pass;
+    stdx::option<gir::value> message;
+};
+
 enum class op_class : u8 {
     ARITHMETIC,
     BITWISE,
@@ -1986,6 +1992,15 @@ class analyzer {
     // A runtime assertion whose message is computed only on its failure path
     [[nodiscard]] auto
     assert_with_message(const operand& cond, ref message, const source& src, bool verify)
+        -> result<operand>;
+    // Branches to a failure path where `checked` doesn't hold and computes the message there
+    [[nodiscard]] auto failure_branch(gir::value       checked,
+                                      ref              message,
+                                      std::string_view builtin_name,
+                                      const source&    src) -> result<failure_path>;
+    // `@expect` / `@require` whose message is computed only on its failure path
+    [[nodiscard]] auto
+    expect_with_message(gir::value checked, ref message, const source& src, bool require)
         -> result<operand>;
     // `@expect` / `@require`, a test check whose failure calls a weak handler
     [[nodiscard]] auto builtin_expect(gsl::span<const ref> args, const source& src, bool require)

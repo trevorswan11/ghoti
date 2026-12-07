@@ -347,6 +347,40 @@ TEST_CASE("A `@[testing]` helper's @expect fails its test without stopping it") 
     )") == 1);
 }
 
+TEST_CASE("A test check's runtime message is computed only when it fails") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut built: i32 = 0;
+        let mut seen: usize = 0;
+        pub const expect_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            seen += msg.len;
+        };
+        pub const require_handler = fn(msg: []u8, _: builtin.SourceLocation): void {
+            seen += msg.len * 100;
+        };
+        const describe = fn(text: []u8): []u8 {
+            built += 1;
+            return text;
+        };
+
+        test "passing checks build no message" {
+            let mut x: i32 = 3;
+            @expect(x == 3, describe("never"));
+            @require(x == 3, describe("never"));
+        }
+        test "failing checks build theirs" {
+            let mut x: i32 = 3;
+            let held = @expect(x == 4, describe("abc"));
+            @expect(!held);
+            @require(x == 4, describe("de"));
+            built += 100;
+        }
+        test "counts" {
+            @expect(built == 2);
+            @expect(seen == 203);
+        }
+    )") == 1);
+}
+
 TEST_CASE("@require in a nested `@[testing]` helper stops its test") {
     CHECK(helpers::compile_and_run_tests(R"(
         let mut reached = false;

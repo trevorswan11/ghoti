@@ -468,8 +468,8 @@ auto analyzer::comptime_expect(gsl::span<const ref> args, const source& src, boo
     std::string message{require ? "Compile-time requirement failed"
                                 : "Compile-time expectation failed"};
     if (args.size() > 1) {
-        const auto given{TRY(resolve_value(args[1], src))};
-        const auto text{comptime_value(given)};
+        const auto given{TRY(message_operand(args[1], src))};
+        const auto text{given ? comptime_value(*given) : stdx::none};
         if (const auto known_message{text ? known_text(*text) : stdx::none}) {
             message = *known_message;
         }

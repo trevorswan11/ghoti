@@ -1513,6 +1513,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
     - A message known at compile time is still a constant; any other is passed to `panic_handler` or `assert_handler` as it is
     - An assertion's message is computed only when the check fails, so `@assert(x.is_some(), x.unwrap().name)` is safe, and with runtime safety off `@assert` computes neither
+    - `@expect` and `@require` compute their message only when the check fails too
     - A failed compile-time assertion and a `@panic` reached at compile time print a message folded at compile time, not just a literal one
     - A message that isn't a `[]u8` is an error with its own code
 - `@compileLog(message)` prints a compile-time string as an `info` diagnostic at the call, and the build goes on (#766)

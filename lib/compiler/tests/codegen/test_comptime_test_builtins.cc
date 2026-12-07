@@ -46,6 +46,18 @@ TEST_CASE("A failing comptime @expect is a compile error that keeps evaluating")
     CHECK(diags.messages[1] == "second");
 }
 
+TEST_CASE("A failing comptime @expect names a message folded at compile time") {
+    const auto diags{helpers::type_check_diags(R"(
+        const why = "folded";
+        test "t" {
+            comptime { @expect(1 == 2, why); }
+        }
+    )")};
+    REQUIRE(diags.codes.size() == 1);
+    CHECK(diags.codes[0] == sema::error::STATIC_ASSERTION_FAILED);
+    CHECK(diags.messages[0] == "folded");
+}
+
 TEST_CASE("A failing comptime @require stops evaluating without a second diagnostic") {
     const auto diags{helpers::type_check_diags(R"(
         test "t" {
