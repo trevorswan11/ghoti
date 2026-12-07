@@ -874,7 +874,7 @@ auto compilation::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     for (usize k{0}; k < params.size() && k < shape.params.size(); ++k) {
         a.bind(shape.params[k], params[k]);
     }
-    auto&    interface{*TRY(a.eval_type(shape.interface, m.src_of(entry.inst)))};
+    auto& interface{*TRY(a.eval_type(shape.interface, m.src_of(entry.inst)))};
     if (interface.is_poison()) { return stdx::err{stop::POISON}; }
     if (interface.get_kind() != sema::type_kind::INTERFACE) {
         return report(*entry.owner,
