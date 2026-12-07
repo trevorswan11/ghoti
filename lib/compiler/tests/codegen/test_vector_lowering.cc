@@ -58,4 +58,32 @@ TEST_CASE("Lane builtins lower to LLVM's vector instructions") {
     CHECK(ir.contains("@llvm.vector.reduce.smax.v4i32"));
 }
 
+TEST_CASE("An array read from memory as a vector is one vector load") {
+    const auto ir{lowered(R"(
+        pub const bytes = fn(p: ^[16]u8): @Vector(16, u8) {
+            let v: @Vector(16, u8) = *p;
+            return v;
+        };
+        pub const words = fn(p: ^[3]u32): @Vector(3, u32) {
+            let v: @Vector(3, u32) = *p;
+            return v;
+        };
+    )")};
+    CHECK(ir.contains("load <16 x i8>, ptr %p, align 1"));
+    CHECK(ir.contains("load <3 x i32>, ptr %p, align 4"));
+    CHECK_FALSE(ir.contains("insertelement <16 x i8>"));
+    CHECK_FALSE(ir.contains("insertelement <3 x i32>"));
+}
+
+TEST_CASE("A `bool` array read as a vector keeps its per-lane form") {
+    const auto ir{lowered(R"(
+        pub const flags = fn(p: ^[4]bool): @Vector(4, bool) {
+            let v: @Vector(4, bool) = *p;
+            return v;
+        };
+    )")};
+    CHECK(ir.contains("insertelement <4 x i1>"));
+    CHECK_FALSE(ir.contains("load <4 x i1>"));
+}
+
 } // namespace ghoti::tests
