@@ -168,6 +168,67 @@ TEST_CASE("A constructor pattern's argument left off is its default for each ins
     CHECK(found.message_contains(message));
 }
 
+TEST_CASE("An untyped literal given to a constructor pattern takes the instance it settles on") {
+    // `auto` left open is `comptime_int`, or the ctor parameter's default when it has one
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const Cell = fn(comptime T: type = u32): type { return struct { v: T }; };
+        const or9 = fn(o: Option(auto)): i32 { return o.unwrap_or(9); };
+        const width = fn(b: Box(auto)): i32 { return b.v; };
+        const cell = fn(c: Cell(auto)): usize { return @sizeOf(@TypeOf(c.v)); };
+        const deep = fn(b: Box(Option(auto))): i32 { return if (b.v.is_some()) 1 else 2; };
+        const none = fn(): Option(auto) { return .empty; };
+        const made = fn(x: u32): Cell(auto) { return .{ .v = x }; };
+        pub const main = fn(): i32 {
+            comptime @assert(@TypeOf(none()) == Option(comptime_int));
+            const n = or9(.empty) + or9(.of(5)) * 10 + width(.{ .v = 40 }) + deep(.{ .v = .empty });
+            return n + @as(i32, @intCast(cell(.{ .v = 1 }) * 10 + made(3).v));
+        };
+    )")) == 9 + 50 + 40 + 2 + 40 + 3);
+
+    const auto found{helpers::type_check_diags(with_ctors(R"(
+        const f = fn(v: Vec(auto, auto)): usize { return v.xs.len; };
+        const g = fn(): void { _ = f(.{ .xs = .{ 1, 2 } }); };
+    )"))};
+    CHECK(found.message_contains("an untyped literal doesn't say what argument 2 of "
+                                 "'Vec(auto, auto)' is; write the instance's type before it"));
+}
+
+TEST_CASE("A constructor pattern parameter takes a default") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const Seeded = struct {
+            v: u64,
+            pub const new = fn(seed: u64): Seeded { return .{ .v = seed + 1 }; };
+        };
+        const Plain = struct {
+            v: u64,
+            pub const new = fn(): Plain { return .{ .v = 7 }; };
+        };
+        const init = fn(comptime T: type, seed: Option(auto)): T {
+            if comptime (@typeInfo(@TypeOf(T.new)).function.params.len == 1) {
+                return T.new(seed.unwrap_or(0));
+            }
+            return T.new();
+        };
+        const make = fn(comptime T: type, seed: Option(auto) = .empty): T {
+            return init(T, seed);
+        };
+        const or3 = fn(o: Option(auto) = .of(3)): i32 { return o.unwrap_or(9); };
+        pub const main = fn(): i32 {
+            const seed: Option(u64) = .of(20);
+            const v = make(Seeded).v + make(Seeded, .of(10)).v + init(Seeded, seed).v + make(Plain).v;
+            return @as(i32, @intCast(v)) + or3() * 10;
+        };
+    )")) == 1 + 11 + 21 + 7 + 30);
+}
+
+TEST_CASE("A method of an `Option(comptime_int)` runs at compile time from runtime code") {
+    CHECK(helpers::compile_and_run(with_ctors(R"(
+        const or7 = fn(comptime o: Option(comptime_int)): i32 { return o.unwrap_or(7); };
+        const get = fn(comptime o: Option(comptime_int)): i32 { return o.unwrap(); };
+        pub const main = fn(): i32 { return or7(.empty) + get(.of(90)); };
+    )")) == 97);
+}
+
 TEST_CASE("A constructor pattern is a parameter's or a return's type only") {
     CHECK(helpers::raised(with_ctors(R"(
         const f = fn(): void { let b: Box(auto) = Box(i32){ .v = 1 }; _ = b; };

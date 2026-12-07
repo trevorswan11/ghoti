@@ -234,7 +234,8 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
     }
 
     // A read-only method at compile time, or on a value holding types, takes a reference to it
-    if (!gir_fn_ || is_comptime() || holds_types(*sema::pointee_of(self_type))) {
+    auto& pointee{*sema::pointee_of(self_type)};
+    if (!gir_fn_ || is_comptime() || holds_types(pointee) || sema::only_at_comptime(pointee)) {
         const bool pointer{how == modifier::PTR || how == modifier::POLY_PTR};
         const bool reads_only{how == modifier::REF || how == modifier::POLY_REF || pointer};
         // An object in runtime storage needs the call to run at runtime
@@ -251,7 +252,6 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
         }
         if (!known) { return comp_.needs_runtime(u_, src); }
 
-        auto& pointee{*sema::pointee_of(self_type)};
         auto& ref_type{pointer ? comp_.ctx().get_pointer(sema::types::mut::CONSTANT, pointee)
                                : comp_.ctx().get_reference(sema::types::mut::CONSTANT, pointee)};
         // A method of the pointer type itself refers to the pointer, not to what it points at

@@ -166,8 +166,9 @@ class compilation {
     // The generic a compile-time value from `generic_value` names
     [[nodiscard]] auto known_generic(ip::index value) -> stdx::option<generic_fn&>;
     // `g(args...)` as a pattern, for a type constructor called with an `auto` among `args`
-    [[nodiscard]] auto make_ctor_pattern(const generic_fn& g, gsl::span<const ip::index> args)
-        -> sema::type&;
+    [[nodiscard]] auto make_ctor_pattern(const generic_fn&          g,
+                                         gsl::span<const ip::index> args,
+                                         stdx::option<ip::index>    ctor) -> sema::type&;
     // Whether two compile-time arguments of a type constructor make the same instance
     [[nodiscard]] auto same_argument(ip::index a, ip::index b) -> bool;
     // Why `given` isn't an instance of the ctor `pattern` names with arguments that fit it

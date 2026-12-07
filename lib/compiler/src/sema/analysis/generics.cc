@@ -766,12 +766,21 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
         }
 
+        // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on, and a
+        // compile-time one like `Option(comptime_int)` binds its value
+        const auto pattern{declared ? declared->get_data().as_opt<sema::types::ctor_pattern>()
+                                    : stdx::none};
+        const bool settled{pattern && awaits_type(arg)};
+        if (settled) { declared.emplace(*TRY(settled_instance(*pattern, src))); }
+        const bool settled_comptime{settled && sema::only_at_comptime(*declared)};
+
         // An untyped argument to `auto`, or a parameter whose type is untyped, binds its value
         const bool comptime_numeric_arg{
             (is_auto && sema::is_comptime_numeric(type_of(arg).get_kind())) ||
             (declared && sema::is_comptime_numeric(declared->get_kind()))};
         const bool binds_type{declared && declared->get_kind() == sema::type_kind::TYPE};
-        if ((param_flags & flags::PARAM_COMPTIME) != 0 || binds_type || comptime_numeric_arg) {
+        if ((param_flags & flags::PARAM_COMPTIME) != 0 || binds_type || comptime_numeric_arg ||
+            settled_comptime) {
             const use_site use{
                 .what      = use_site::kind::ARGUMENT,
                 .arg_index = written_arg(i),
@@ -1084,7 +1093,68 @@ auto analyzer::ctor_pattern(generic_fn& g, gsl::span<const call_arg> args)
         return stdx::option<sema::type&>{};
     }
 
-    return stdx::option<sema::type&>{comp_.make_ctor_pattern(g, values)};
+    // A capturing ctor has no value of its own, so only arguments it's given settle its instance
+    const auto ctor{g.env ? stdx::none : stdx::option<ip::index>{TRY(comp_.generic_value(g))}};
+    return stdx::option<sema::type&>{comp_.make_ctor_pattern(g, values, ctor)};
+}
+
+auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    const auto g{pattern.ctor.and_then([&](ip::index v) { return comp_.known_generic(v); })};
+    const auto unsettled{[&](usize j) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("an untyped literal doesn't say what argument {} of '{}' "
+                                        "is; write the instance's type before it",
+                                        j + 1,
+                                        pattern.display));
+    }};
+    if (!g) { return unsettled(0); }
+
+    // Each argument the pattern fixes is kept, and each `auto` is its default, or `comptime_int`
+    // for a type, like an untyped number given to `auto`
+    const auto&           m{*g->owner->uir};
+    analyzer              defaults{comp_, *g->owner};
+    auto&                 constants{comp_.constants()};
+    std::vector<call_arg> args;
+    for (usize j{0}; j < pattern.params.size(); ++j) {
+        const inst_id param{pattern.params[j]};
+        record_reader p{m, m.data_of(param).pl.extra};
+        p.skip_str();
+        const auto type_body{p.body_field()};
+        const auto fallback{p.body_field()};
+
+        stdx::option<ip::index> value;
+        if (j < pattern.args.size()) {
+            const auto want{pattern.args[j]};
+            const auto spelled{constants.is_type(want)
+                                   ? stdx::option<sema::type&>{constants.type_at(want)}
+                                   : stdx::none};
+            if (!spelled || !holds_auto(*spelled)) {
+                value = want;
+            } else if (const auto nested{spelled->get_data().as_opt<sema::types::ctor_pattern>()}) {
+                value = TRY(settled_instance(*nested, src))->get_ip_index();
+            } else if (spelled->get_kind() != sema::type_kind::AUTO) {
+                return unsettled(j);
+            }
+        }
+        if (!value && !fallback.empty()) {
+            value = defaults.comptime_value(TRY(defaults.eval_comptime(fallback)));
+        }
+        if (!value && written_type(m, type_body) == well_known::type_type) {
+            value = builtin(sema::type_kind::COMPTIME_INT).get_ip_index();
+        }
+        if (!value) { return unsettled(j); }
+
+        defaults.bind(param, operand{*value});
+        args.emplace_back(call_arg{.value = operand{*value}});
+    }
+
+    const auto made{TRY(call_generic(*g, std::move(args), src, src))};
+    const auto known{comptime_value(made)};
+    ASSERT(known && constants.is_type(*known), "a type constructor's instance is a type");
+    return &constants.type_at(*known);
 }
 
 auto analyzer::call_generic(generic_fn&              g,
@@ -1468,7 +1538,9 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
         return {};
     }
 
-    if (!aggregate || holds_types(*pool.value_at(value).type)) {
+    // One with no runtime form, like an `Option(comptime_int)`, is only ever its value
+    if (!aggregate || holds_types(*pool.value_at(value).type) ||
+        sema::only_at_comptime(*pool.value_at(value).type)) {
         bind(param, operand{value});
         return {};
     }
@@ -1497,8 +1569,9 @@ auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention {
     return static_cast<ast::calling_convention>(rec.u32_field());
 }
 
-auto compilation::make_ctor_pattern(const generic_fn& g, gsl::span<const ip::index> args)
-    -> sema::type& {
+auto compilation::make_ctor_pattern(const generic_fn&          g,
+                                    gsl::span<const ip::index> args,
+                                    stdx::option<ip::index>    ctor) -> sema::type& {
     sema::types::key_t key{sema::type_kind::AUTO,
                            sema::types::mut::CONSTANT,
                            CTOR_PATTERN_MARKER,
@@ -1533,7 +1606,8 @@ auto compilation::make_ctor_pattern(const generic_fn& g, gsl::span<const ip::ind
         g.owner->index,
         std::to_underlying(g.decl),
         held,
-        param_ids);
+        param_ids,
+        ctor);
     return type;
 }
 

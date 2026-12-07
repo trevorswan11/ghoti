@@ -3307,6 +3307,51 @@ namespace {
     return std::pair{std::move(header), return_type};
 }
 
+[[nodiscard]] auto holds_auto(const AST& ast, explicit_type_id type) -> bool;
+
+[[nodiscard]] auto holds_auto(const AST& ast, const call_expr& call) -> bool {
+    return std::ranges::any_of(call.arguments, [&](const call_expr::argument& arg) {
+        if (const auto spelled{arg.as_opt<explicit_type_id>()}) {
+            return holds_auto(ast, *spelled);
+        }
+        const node_id node{arg.as<expr_handle>()};
+        if (node.get_token_type() == syntax::token_type_t::AUTO_TYPE) { return true; }
+        if (const auto wrapped{ast.get_as_opt<type_expr>(node)}) {
+            return holds_auto(ast, wrapped->type);
+        }
+        const auto inner{ast.get_as_opt<call_expr>(node)};
+        return inner && holds_auto(ast, *inner);
+    });
+}
+
+// Whether a written type is or holds an `auto`
+[[nodiscard]] auto holds_auto(const AST& ast, explicit_type_id type) -> bool {
+    switch (type.get_kind()) {
+    case explicit_type_kind::IDENT: return type.get_token_type() == syntax::token_type_t::AUTO_TYPE;
+    case explicit_type_kind::CALL:  return holds_auto(ast, ast.get_as<call_expr>(type));
+    case explicit_type_kind::RECURSIVE: return holds_auto(ast, ast.get_as<explicit_type_id>(type));
+    case explicit_type_kind::ARRAY:
+        return holds_auto(ast, ast.get_as<explicit_array_type>(type).inner_explicit_type);
+    case explicit_type_kind::ALIGNED:
+        return holds_auto(ast, ast.get_as<explicit_aligned_type>(type).pointee);
+    default: return false;
+    }
+}
+
+// Whether a written type holds a constructor pattern like `Option(auto)`
+[[nodiscard]] auto spells_pattern(const AST& ast, explicit_type_id type) -> bool {
+    switch (type.get_kind()) {
+    case explicit_type_kind::CALL: return holds_auto(ast, ast.get_as<call_expr>(type));
+    case explicit_type_kind::RECURSIVE:
+        return spells_pattern(ast, ast.get_as<explicit_type_id>(type));
+    case explicit_type_kind::ARRAY:
+        return spells_pattern(ast, ast.get_as<explicit_array_type>(type).inner_explicit_type);
+    case explicit_type_kind::ALIGNED:
+        return spells_pattern(ast, ast.get_as<explicit_aligned_type>(type).pointee);
+    default: return false;
+    }
+}
+
 } // namespace
 
 auto build_default_wrappers(syntax::parser&        parser,
@@ -3362,6 +3407,10 @@ auto build_default_wrappers(syntax::parser&        parser,
                     param.name = discardable_ident_handle{ident(name)};
                 }
                 params.emplace_back(param);
+            } else if (param.explicit_type && spells_pattern(ast, *param.explicit_type)) {
+                // A pattern like `Option(auto)` types no binding, so its default goes to the call
+                args.emplace_back(*param.default_value);
+                continue;
             } else {
                 // A `type` is always compile-time, `comptime` written or not
                 const bool compile_time{original.is_comptime || param.spells_type()};

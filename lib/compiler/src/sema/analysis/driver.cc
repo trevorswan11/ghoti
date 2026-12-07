@@ -428,7 +428,8 @@ auto compilation::settle_comptime_only(instance& fn, const unit& u, const source
     const auto holding{[&](sema::type& type) -> result<bool> {
         const auto n{nominal_of(type)};
         if (n && n->state == nominal_state::DECLARED) { TRY(require_fields(u, use, type)); }
-        return holds_types(type);
+        // Untyped numbers, as an `Option(comptime_int)` holds, have no runtime form either
+        return holds_types(type) || sema::only_at_comptime(type);
     }};
     fn.comptime_only = TRY(holding(*fn.return_type));
     for (usize i{0}; i < fn.params.size() && !fn.comptime_only; ++i) {
