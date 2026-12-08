@@ -864,7 +864,7 @@ class compilation {
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
     [[nodiscard]] auto is_deferred_error(const unit& u, const decl& d) const -> bool;
     [[nodiscard]] auto deferred_error_message(const unit& u, const decl& d) const -> std::string;
-    [[nodiscard]] auto root_values() -> ankerl::unordered_dense::map<std::string, ip::index>;
+    [[nodiscard]] auto root_values() -> root_value_map;
     // Notes naming the compile-time calls in progress, innermost first
     auto add_call_notes(sema::diagnostic& d) const -> void;
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed

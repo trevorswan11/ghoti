@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <stdx/hash.hh>
 #include <string>
 #include <utility>
 #include <vector>
@@ -83,6 +84,9 @@ struct analyze_options {
     stdx::option<const std::atomic<bool>&> cancel{};
 };
 
+using root_value_map = ankerl::unordered_dense::
+    map<std::string, ip::index, stdx::string_transparent_hash, stdx::string_transparent_eq>;
+
 // Either the program's GIR or the diagnostics that stopped it
 struct outcome {
     stdx::option<gir::module_t> gir;
@@ -90,7 +94,7 @@ struct outcome {
     // Warnings, which leave the program's GIR in place
     sema::diagnostics warnings{};
     // The comptime value of each root-module declaration that resolved to one, by name
-    ankerl::unordered_dense::map<std::string, ip::index> root_values{};
+    root_value_map root_values{};
     // Stopped by `analyze_options::cancel`, so nothing else here is complete
     bool cancelled{false};
     // A `body_revision` didn't line up with its old module, so the analysis must not be used

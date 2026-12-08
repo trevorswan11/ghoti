@@ -584,8 +584,8 @@ auto compilation::deferred_error_message(const unit& u, const decl& d) const -> 
     return compile_error_message(*u.uir, rec.refs_field());
 }
 
-auto compilation::root_values() -> ankerl::unordered_dense::map<std::string, ip::index> {
-    ankerl::unordered_dense::map<std::string, ip::index> values;
+auto compilation::root_values() -> root_value_map {
+    root_value_map values;
     for (const auto& u : units()) {
         if (u.source.get() != prog_.root.get()) { continue; }
         for (const auto decl : u.uir->root_namespace().decls) {
