@@ -5,7 +5,10 @@
 #include <string>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
@@ -17,6 +20,7 @@
 #include "driver/cmd/lsp/event_queue.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "driver/cmd/lsp/verify.hh"
 #include "driver/cmd/lsp/worker.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -79,8 +83,8 @@ TEST_CASE("A base is built in the background and serves once it is ready") {
 }
 
 TEST_CASE("The worker delivers an analysis of the newest inputs it was given") {
-    const tempdir                                       dir{"worker_newest"};
-    lsp::event_queue<stdx::rc<lsp::analysis_snapshot>>  finished;
+    const tempdir                                      dir{"worker_newest"};
+    lsp::event_queue<stdx::rc<lsp::analysis_snapshot>> finished;
     lsp::analysis_worker worker{std::cerr, [&](stdx::rc<lsp::analysis_snapshot> snapshot) {
                                     finished.push(std::move(snapshot));
                                 }};
@@ -95,6 +99,26 @@ TEST_CASE("The worker delivers an analysis of the newest inputs it was given") {
         CHECK(lsp::has_field(snapshot->workspace_symbols(""), "name", "second"));
         break;
     }
+}
+
+TEST_CASE("Two analyses are told apart by their diagnostics and their symbols") {
+    const tempdir    dir{"worker_verify"};
+    mod::parse_cache cache;
+    const auto       built{[&](const std::string& text) {
+        return UNWRAP(lsp::analysis_snapshot::build(inputs_for(dir, 1, text), cache, std::cerr));
+    }};
+    const auto       one{built("pub const first: i32 = 1;")};
+    const auto       same{built("pub const first: i32 = 1;")};
+    const auto       other{built("pub const first: i32 = true;  pub const second: i32 = 2;")};
+    CHECK(lsp::incremental_differences(*one, *same).empty());
+
+    const auto differences{
+        fmt::format("{}", fmt::join(lsp::incremental_differences(*one, *other), "; "))};
+    INFO(differences);
+    CHECK(differences.contains("root.gh: only the fresh analysis has symbol second at 1:"));
+    CHECK(differences.contains("root.gh: only the fresh analysis has {"));
+    // A symbol that moved is one each side has alone
+    CHECK(lsp::incremental_differences(*one, *built("\npub const first: i32 = 1;")).size() == 2);
 }
 
 TEST_CASE("A store installs only analyses newer than the one it has") {

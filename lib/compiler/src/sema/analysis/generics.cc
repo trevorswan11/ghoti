@@ -453,7 +453,7 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
             ++comp_.growth_of(g).self_made > comp_.limits().recursion * SELF_MADE_PER_DEPTH &&
             !comp_.speculating()) {
             comp_.growth_of(g).runaway = true;
-            made.depth_reported = true;
+            made.depth_reported        = true;
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,

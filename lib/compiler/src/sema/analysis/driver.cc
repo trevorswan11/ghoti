@@ -700,7 +700,7 @@ namespace {
 
 auto compilation::infer_peer_return(instance& fn) -> result<void> {
     // A first pass into a function no one emits sees every `return`, dropping what it reports
-    gir::function                           scratch{ctx_.arena,
+    gir::function scratch{ctx_.arena,
                           constants(),
                           std::string{},
                           ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};

@@ -12,7 +12,9 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
+#include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "driver/cmd/lsp/verify.hh"
 #include "support/env.hh"
 
 namespace ghoti::lsp {
@@ -27,6 +29,7 @@ constexpr std::chrono::seconds REFRESH_AFTER{2};
 analysis_worker::analysis_worker(std::ostream& error_stream, finished_callback on_finished)
     : error_stream_{error_stream}, on_finished_{std::move(on_finished)}, bases_{error_stream},
       layered_{get_env("GHOTI_LSP_LAYERS").value_or("1") != "0"},
+      verified_{get_env("GHOTI_LSP_VERIFY_INCREMENTAL").value_or("0") == "1"},
       thread_{[this](const std::stop_token& stop) { run(stop); }} {}
 
 analysis_worker::~analysis_worker() {
@@ -90,13 +93,14 @@ auto analysis_worker::run(const std::stop_token& stop) -> void {
 
         // The kept analysis catches up with the bodies revised over it
         if (refresh) {
-            if (auto snapshot{analyze(std::move(*inputs))}) { on_finished_(std::move(snapshot)); }
+            const auto asked{verified_ ? inputs : stdx::none};
+            if (auto snapshot{analyze(std::move(*inputs))}) { finish(std::move(snapshot), asked); }
             continue;
         }
 
         if (auto quick{revise(*inputs)}) {
+            finish(std::move(quick), inputs);
             revised = behind_ ? std::move(inputs) : stdx::none;
-            on_finished_(std::move(quick));
             continue;
         }
         revised.reset();
@@ -109,7 +113,25 @@ auto analysis_worker::run(const std::stop_token& stop) -> void {
             on_finished_(std::move(partial));
         }
 
-        if (auto snapshot{analyze(std::move(*inputs))}) { on_finished_(std::move(snapshot)); }
+        const auto asked{verified_ ? inputs : stdx::none};
+        if (auto snapshot{analyze(std::move(*inputs))}) { finish(std::move(snapshot), asked); }
+    }
+}
+
+auto analysis_worker::finish(stdx::rc<analysis_snapshot>          snapshot,
+                             const stdx::option<analysis_inputs>& inputs) -> void {
+    const auto built{snapshot};
+    on_finished_(std::move(snapshot));
+    if (!verified_ || !layered_ || !inputs || !built->complete()) { return; }
+
+    // The same revision from nothing, which a newer edit abandons like any analysis
+    PROFILE_SCOPE("lsp: verify against a fresh analysis");
+    mod::parse_cache parses;
+    const auto fresh{analysis_snapshot::build(auto{*inputs}, parses, error_stream_, &cancel_)};
+    if (!fresh) { return; }
+    for (const auto& difference : incremental_differences(*built, **fresh)) {
+        error_stream_ << "lsp: incremental analysis differs from a fresh one: " << difference
+                      << std::endl;
     }
 }
 
