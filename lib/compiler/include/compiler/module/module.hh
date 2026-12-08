@@ -341,7 +341,15 @@ class module_manager {
     [[nodiscard]] auto held(const std::filesystem::path& path,
                             const std::filesystem::path& normalized) -> stdx::option<module_t&>;
     // The `builtin` and start modules, each empty until it is created
-    [[nodiscard]] auto special_modules() const noexcept -> std::array<stdx::option<module_t&>, 2>;
+    template <typename Self> [[nodiscard]] auto special_modules(this Self& self) noexcept {
+        using module = std::conditional_t<std::is_const_v<Self>, const module_t, module_t>;
+        const auto present{[](const stdx::nullable_box<module_t>& held) -> stdx::option<module&> {
+            if (held) { return *held; }
+            return stdx::none;
+        }};
+        return std::array{present(self.builtin_module_), present(self.start_module_)};
+    }
+
     // Where the library module `name` is registered, here or in a parent
     [[nodiscard]] auto library_path(std::string_view name) const
         -> stdx::option<const std::filesystem::path&>;

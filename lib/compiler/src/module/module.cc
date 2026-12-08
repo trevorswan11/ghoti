@@ -1,7 +1,6 @@
 #include "compiler/module/module.hh"
 
 #include <algorithm>
-#include <array>
 #include <filesystem>
 #include <ostream>
 #include <string>
@@ -172,14 +171,6 @@ auto module_manager::library_path(std::string_view name) const
     if (const auto it{module_lut_.find(name)}; it != module_lut_.end()) { return it->second; }
     if (parent_) { return parent_->library_path(name); }
     return stdx::none;
-}
-
-auto module_manager::special_modules() const noexcept -> std::array<stdx::option<module_t&>, 2> {
-    const auto present{[](const stdx::nullable_box<module_t>& held) -> stdx::option<module_t&> {
-        if (held) { return *held; }
-        return stdx::none;
-    }};
-    return {present(builtin_module_), present(start_module_)};
 }
 
 auto module_manager::held(const std::filesystem::path& path,
