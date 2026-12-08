@@ -247,8 +247,7 @@ class edited_workspace {
     }
 
   private:
-    // The revision as the worker builds it: over the kept analysis when only bodies changed
-    // since it, else over the base, and then kept for the revisions after it
+    // Worker-built revision: over kept analysis if only bodies changed, else base; kept after
     [[nodiscard]] auto analyzed(const lsp::shared_base& base) -> stdx::rc<lsp::analysis_snapshot> {
         auto inputs{store_.inputs()};
         if (const auto changed{kept_ ? kept_->changed_since(inputs) : stdx::none}) {
@@ -356,8 +355,7 @@ class edited_workspace {
             const auto  expected{uses_in(fresh, expected_module)};
             const auto  got{uses_in(layered, module)};
 
-            // A kept analysis lays out the types nothing uses, so it may index names in their
-            // fields that a fresh one leaves alone. Every name the fresh one indexed must agree
+            // Kept analysis also lays out unused types, so it may index extra fields; shared match
             usize at{0};
             for (const auto& wanted : expected) {
                 while (at < got.size() && got[at].at < wanted.at) { ++at; }
