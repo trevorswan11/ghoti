@@ -56,6 +56,8 @@ enum class oracle : u8 {
     BUILD,
     FORMAT,
     LSP,
+    // `ghoti analyze` over a program a build rejected, which reads past its syntax errors
+    ANALYZE,
 };
 
 struct outcome {

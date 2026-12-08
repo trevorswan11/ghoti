@@ -421,9 +421,10 @@ constexpr std::array<std::string_view, 13> CRASH_LITERALS{
 
 [[nodiscard]] auto oracle_prefix(oracle check) -> std::string_view {
     switch (check) {
-    case oracle::BUILD:  return "";
-    case oracle::FORMAT: return "fmt: ";
-    case oracle::LSP:    return "lsp: ";
+    case oracle::BUILD:   return "";
+    case oracle::FORMAT:  return "fmt: ";
+    case oracle::LSP:     return "lsp: ";
+    case oracle::ANALYZE: return "analyze: ";
     }
     return "";
 }
@@ -728,9 +729,10 @@ auto find_crash_marker(std::string_view output) -> stdx::option<usize> {
 auto is_compiler_bug(const outcome& run) -> bool {
     if (run.flagged || !run.exit_code || find_crash_marker(run.output)) { return true; }
     switch (run.check) {
-    case oracle::FORMAT: return *run.exit_code != 0 && *run.exit_code != FORMATTING_FAILED;
-    case oracle::LSP:    return *run.exit_code != 0;
-    case oracle::BUILD:  break;
+    case oracle::FORMAT:  return *run.exit_code != 0 && *run.exit_code != FORMATTING_FAILED;
+    case oracle::LSP:     return *run.exit_code != 0;
+    case oracle::ANALYZE:
+    case oracle::BUILD:   break;
     }
     if (*run.exit_code != 0 && *run.exit_code != COMPILATION_FAILED) { return true; }
 
@@ -905,6 +907,15 @@ auto harness::run_one(const fuzz_case& c) const -> case_run {
         std::chrono::steady_clock::now() - start);
     collect("build");
     try_remove(object_path);
+
+    // A rejected program is the one a recovered tree comes from, which Sema must survive
+    if (!run.is_bug() && run.result.exit_code && *run.result.exit_code == COMPILATION_FAILED) {
+        auto analyzed{run_command(
+            c.name, {"analyze", source_path.string()}, stdx::none, coverage_of("analyze"))};
+        analyzed.check = oracle::ANALYZE;
+        collect("analyze");
+        if (is_compiler_bug(analyzed)) { run.result = std::move(analyzed); }
+    }
 
     // The formatter's own check catches a changed meaning, and a second pass catches instability
     if (check_format && !run.is_bug()) {
