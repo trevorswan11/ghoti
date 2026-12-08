@@ -161,12 +161,18 @@ auto compilation::check_impls(sema::type&                                    tar
     if (!checked_impls_.insert(&target).second) { return; }
     auto& ctx{ctx_};
 
+    // A parent that checked this type reported what its own impls get wrong
+    const bool again{inherited_checks_.contains(&target)};
+    const auto reported{[&](const impl_instance& impl) { return again && impl.sealed; }};
+    if (std::ranges::all_of(applied, [&](const auto impl) { return reported(*impl); })) { return; }
+
     // An impl belongs to the module that declares its interface or its target
     const auto home{[&](sema::type& t) -> const unit* {
         const auto n{nominal_of(t)};
         return n ? n->owner.get() : nullptr;
     }};
     for (const auto impl : applied) {
+        if (reported(*impl)) { continue; }
         const auto& u{*impl->entry->owner};
         const bool  target_here{home(*impl->target) == &u};
         const auto& at{u.uir->src_of(impl->entry->inst)};
@@ -187,7 +193,7 @@ auto compilation::check_impls(sema::type&                                    tar
     // An interface is implemented once per type
     for (usize i{0}; i < applied.size(); ++i) {
         const auto& later{*applied[i]};
-        if (!later.interface) { continue; }
+        if (!later.interface || reported(later)) { continue; }
         for (usize j{0}; j < i; ++j) {
             if (!applied[j]->interface || &*applied[j]->interface != &*later.interface ||
                 overlapping_.contains({applied[j]->entry.get(), later.entry.get()})) {
@@ -242,6 +248,11 @@ auto compilation::check_impls(sema::type&                                    tar
         const auto& m{*u.uir};
         const auto  ns{m.namespace_of(impl->entry->inst)};
         if (!ns) { continue; }
+        // An impl already reported still gives its names, which a new impl's may share
+        const auto before{diagnostics_.size()};
+        const auto quiet{gsl::finally([&] {
+            if (reported(*impl)) { DISCARD(diagnostics_.split_off(before)); }
+        })};
         for (const auto decl : ns->decls) {
             const auto name{m.string(m.decl_at(decl).name)};
 
@@ -293,7 +304,9 @@ auto compilation::check_impls(sema::type&                                    tar
         }
     }
 
-    for (const auto impl : applied) { check_conformance(*impl); }
+    for (const auto impl : applied) {
+        if (!reported(*impl)) { check_conformance(*impl); }
+    }
 }
 
 auto compilation::check_interface(nominal& iface) -> void {

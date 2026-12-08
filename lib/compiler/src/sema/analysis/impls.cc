@@ -884,13 +884,7 @@ auto compilation::unify_patterns(
 }
 
 auto compilation::check_impl_coherence() -> void {
-    // Each impl's target and interface, built with a stand-in for each type parameter
-    struct pattern {
-        gsl::not_null<const impl_entry*> entry;
-        gsl::not_null<sema::type*>       target;
-        gsl::not_null<sema::type*>       iface;
-        type_set_t                       vars;
-    };
+    using pattern = impl_pattern;
     struct conflict {
         gsl::not_null<const impl_entry*> later;
         gsl::not_null<const impl_entry*> earlier;
@@ -898,9 +892,13 @@ auto compilation::check_impl_coherence() -> void {
     };
     std::vector<conflict> conflicts;
 
+    // A layer builds the patterns of its own impls and compares them with every other
+    if (impls_.size() == inherited_impls_) { return; }
     run_bounded_check([&] {
-        std::vector<pattern> patterns;
-        for (const auto entry : impls_) {
+        auto&                                                          patterns{impl_patterns_};
+        ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> fresh;
+        for (usize at{inherited_impls_}; at < impls_.size(); ++at) {
+            const auto entry{impls_[at]};
             if (is_derived(*entry) || broken_impls_.contains(entry)) { continue; }
             const auto& u{*entry->owner};
             const auto& m{*u.uir};
@@ -941,6 +939,7 @@ auto compilation::check_impl_coherence() -> void {
             }
             patterns.emplace_back(pattern{
                 .entry = entry, .target = *target, .iface = *iface, .vars = std::move(vars)});
+            fresh.insert(entry);
         }
 
         // Only impls of one interface, or of one interface ctor's instances, can overlap
@@ -961,7 +960,9 @@ auto compilation::check_impl_coherence() -> void {
                  ++j) {
                 const auto& first{patterns[i]};
                 const auto& second{patterns[j]};
-                const auto  meets{[&](const pattern& rigid, const pattern& open, bool both) {
+                // A parent compared its own impls with one another
+                if (!fresh.contains(first.entry) && !fresh.contains(second.entry)) { continue; }
+                const auto meets{[&](const pattern& rigid, const pattern& open, bool both) {
                     auto vars{open.vars};
                     if (both) { vars.insert(rigid.vars.begin(), rigid.vars.end()); }
                     var_vec_t bound;
@@ -976,8 +977,17 @@ auto compilation::check_impl_coherence() -> void {
                 } else if (second_within && !first_within) {
                     specific_over_.insert({second.entry.get(), first.entry.get()});
                 } else {
+                    // The impl outside the interface's module is the one to change, whichever
+                    // order the modules were analyzed in
+                    const auto home{nominal_of(*first.iface).transform([](const nominal& n) {
+                        return n.owner.get();
+                    })};
+                    const bool first_away{home && first.entry->owner.get() != *home &&
+                                          second.entry->owner.get() == *home};
                     conflicts.emplace_back<conflict>(
-                        {.later = second.entry, .earlier = first.entry, .same = first_within});
+                        {.later   = first_away ? first.entry : second.entry,
+                         .earlier = first_away ? second.entry : first.entry,
+                         .same    = first_within});
                 }
             }
         }
@@ -1414,6 +1424,10 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
         if (const auto known{applied.defaults.find(i)}; known != applied.defaults.end()) {
             return stdx::option<operand>{known->second};
         }
+        if (const auto known{sealed_defaults_.find({&applied, i})};
+            known != sealed_defaults_.end()) {
+            return stdx::option<operand>{known->second};
+        }
 
         // A method reading the interface's associated items closes over them
         auto func{yielded_inst(m, signature)};
@@ -1441,7 +1455,11 @@ auto compilation::default_method(impl_instance& applied, std::string_view name)
         member.symbol = symbol;
         const auto owner_decl{*iface->declaring_decl};
         const auto value{TRY(declare_function(u, owner_decl, *func, member))};
-        applied.defaults.emplace(i, value);
+        if (applied.sealed) {
+            sealed_defaults_.emplace(std::pair{&applied, i}, value);
+        } else {
+            applied.defaults.emplace(i, value);
+        }
         return stdx::option<operand>{value};
     }
 

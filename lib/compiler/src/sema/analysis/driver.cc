@@ -72,9 +72,57 @@ compilation::compilation(sema::context& ctx, const program& prog, const analyze_
     prelude_unit_.emplace(add_unit(builtin_mod, prelude_->uir).index);
 }
 
-auto compilation::add_unit(mod::module_t& source, const module_t& uir) -> const unit& {
-    const auto u{arena_.make<unit>(
-        unit{.source = &source, .uir = &uir, .index = static_cast<u32>(units_.size())})};
+compilation::compilation(sema::context&         ctx,
+                         const program&         prog,
+                         const analyze_options& opts,
+                         const compilation&     parent)
+    : ctx_{ctx}, prog_{prog}, opts_{opts}, units_{parent.units_}, decls_{parent.decls_},
+      instances_{parent.instances_}, closure_bodies_{parent.closure_bodies_},
+      closure_generics_{parent.closure_generics_}, const_functions_{parent.const_functions_},
+      plain_functions_{parent.plain_functions_}, local_count_{parent.local_count_},
+      literal_digits_{parent.literal_digits_}, generics_{parent.generics_}, impls_{parent.impls_},
+      impl_instances_{parent.impl_instances_}, interface_bound_{parent.interface_bound_},
+      specific_over_{parent.specific_over_}, overlapping_{parent.overlapping_},
+      instances_by_key_{parent.instances_by_key_},
+      instances_by_symbol_{parent.instances_by_symbol_},
+      gir_{*prog.root, ctx.arena, ctx.pool.intern()}, ptr_bits_{parent.ptr_bits_},
+      allocs_{parent.allocs_}, memo_{parent.memo_},
+      limits_{.recursion = DEFAULT_RECURSION_LIMIT, .unroll = ctx.eval_unroll_limit},
+      break_origins_{parent.break_origins_}, next_frame_{parent.next_frame_},
+      literal_globals_{parent.literal_globals_}, nominals_{parent.nominals_},
+      nominal_base_{parent.nominal_base_}, merges_{parent.merges_},
+      nominal_ids_{parent.nominal_ids_}, vtables_{parent.vtables_},
+      prelude_unit_{parent.prelude_unit_}, kernel_units_{parent.kernel_units_},
+      symbols_{parent.symbols_}, exported_names_{parent.exported_names_},
+      declared_names_{parent.declared_names_}, scope_numbers_{parent.scope_numbers_},
+      generic_versions_{parent.generic_versions_}, exports_{parent.exports_},
+      requirements_{parent.requirements_}, derived_requirements_{parent.derived_requirements_},
+      stand_ins_{parent.stand_ins_}, bounded_seen_{parent.bounded_seen_},
+      bounded_impls_seen_{parent.bounded_impls_seen_}, derived_matches_{parent.derived_matches_},
+      broken_impls_{parent.broken_impls_}, tests_{parent.tests_},
+      anonymous_tests_{parent.anonymous_tests_}, parent_{parent},
+      inherited_units_{static_cast<u32>(parent.units_.size())},
+      inherited_impls_{parent.impls_.size()}, inherited_checks_{parent.inherited_checks_},
+      impl_patterns_{parent.impl_patterns_}, requested_sealed_{parent.requested_sealed_},
+      analyzed_sealed_{parent.analyzed_sealed_}, sealed_members_{parent.sealed_members_},
+      sealed_defaults_{parent.sealed_defaults_}, sealed_vtables_{parent.sealed_vtables_},
+      sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_} {
+    names_units_ = parent.names_units_;
+    names_impls_ = parent.names_impls_;
+    ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");
+    ASSERT(ctx_.nominals_declared == nominal_base_ + nominals_.size(),
+           "a layer's context continues its parent's numbering");
+    inherited_checks_.insert(parent.checked_impls_.begin(), parent.checked_impls_.end());
+
+    for (const auto& lowered : prog.modules) {
+        ASSERT(ctx_.modules.owns(*lowered.source), "a layer lowers only its own modules");
+        add_unit(*lowered.source, lowered.result.uir);
+    }
+}
+
+auto compilation::add_unit(mod::module_t& source, const module_t& uir, bool late) -> const unit& {
+    const auto u{arena_.make<unit>(unit{
+        .source = &source, .uir = &uir, .index = static_cast<u32>(units_.size()), .late = late})};
     units_.emplace_back(u);
     decls_.emplace_back(uir.decls().size());
     return *u;
@@ -146,8 +194,7 @@ auto compilation::math_kernel(math_function    function,
                 continue;
             }
             const auto lowered{arena_.make<lowered_module>(std::move(item))};
-            if (!late_units_from_) { late_units_from_ = static_cast<u32>(units_.size()); }
-            add_unit(*lowered->source, lowered->result.uir);
+            add_unit(*lowered->source, lowered->result.uir, true);
         }
         const auto all{units()};
         const auto kernel{std::ranges::find_if(
@@ -206,8 +253,9 @@ auto compilation::prelude_type(std::string_view name, const unit& user, const so
     return &type;
 }
 
-auto compilation::run() -> outcome {
+auto compilation::run(bool keep) -> outcome {
     PROFILE_FUNCTION();
+    ASSERT(!frozen_, "a frozen analysis isn't run again");
     analyze_roots();
     drain_queue();
     check_bounded_generics();
@@ -230,6 +278,7 @@ auto compilation::run() -> outcome {
         out.diagnostics = std::move(diagnostics_);
         return out;
     }
+    if (keep) { return out; }
 
     mark_root_items();
 #if defined(GHOTI_DEBUG) || defined(GHOTI_FUZZ)
@@ -248,7 +297,8 @@ auto compilation::run() -> outcome {
 
 auto compilation::analyze_roots() -> void {
     // Every impl is known before anything looks a member up
-    for (const auto& u : units()) {
+    for (usize i{inherited_units_}; i < units_.size(); ++i) {
+        const auto& u{*units_[i]};
         for (const auto decl : u.uir->root_namespace().decls) {
             if (u.uir->decl_at(decl).kind == decl_kind::IMPL) { register_impl(u, decl); }
         }
@@ -258,7 +308,7 @@ auto compilation::analyze_roots() -> void {
     // By index, since an analysis can add the math kernels' units, which are analyzed on demand
     const auto roots{units_.size()};
     const auto tested{ctx_.testing ? test_units() : std::vector<bool>(roots, false)};
-    for (usize i{0}; i < roots; ++i) {
+    for (usize i{inherited_units_}; i < roots; ++i) {
         const auto& u{*units_[i]};
         if (prelude_unit_ && u.index == *prelude_unit_) { continue; }
         // A module an earlier analysis checked is analyzed only where something reaches it
@@ -359,7 +409,7 @@ auto compilation::drain_queue() -> void {
     while (!queue_.empty() && !cancelled()) {
         const auto fn{queue_.back()};
         queue_.pop_back();
-        if (fn->analyzed) { continue; }
+        if (body_analyzed(*fn)) { continue; }
         // A signature holding types, known once its fields are, leaves no runtime body
         const auto& d{fn->owner->uir->decl_at(fn->decl)};
         if (d.node) {
@@ -368,6 +418,129 @@ auto compilation::drain_queue() -> void {
         }
         DISCARD(analyze_body(*fn));
     }
+}
+
+auto compilation::freeze() -> void {
+    ASSERT(!frozen_, "an analysis is frozen once");
+    // A layer can't lay out a type made here, so every one is laid out now. What that reports
+    // belongs to no declaration here, as nothing here asked for it
+    for (usize i{0}; i < nominals_.size(); ++i) {
+        auto& n{*nominals_[i]};
+        if (n.state != nominal_state::DECLARED || n.synthesized) { continue; }
+        DISCARD(require_fields(*n.owner, n.owner->uir->src_of(n.inst), *n.type));
+    }
+    DISCARD(declared_names());
+    drain_queue();
+    DISCARD(diagnostics_.split_off(0));
+    DISCARD(warnings_.split_off(0));
+    DISCARD(logs_.split_off(0));
+    queue_.clear();
+    runtime_site_.reset();
+
+    for (const auto fn : instances_) { fn->sealed = true; }
+    for (const auto n : nominals_) { n->sealed = true; }
+    for (const auto g : generics_) { g->sealed = true; }
+    for (auto& [key, applied] : impl_instances_) {
+        if (applied) { applied->sealed = true; }
+    }
+    frozen_ = true;
+}
+
+auto compilation::sealed_digest() const -> u64 {
+    u64        hash{0xcbf29ce484222325ULL};
+    const auto mix{[&](u64 value) { hash = (hash ^ value) * 0x100000001b3ULL; }};
+    const auto mix_ptr{[&](const void* at) { mix(reinterpret_cast<uptr>(at)); }};
+    const auto mix_text{[&](std::string_view text) { mix(std::hash<std::string_view>{}(text)); }};
+
+    for (const auto size : {units_.size(),
+                            instances_.size(),
+                            nominals_.size(),
+                            generics_.size(),
+                            impls_.size(),
+                            impl_instances_.size(),
+                            memo_.size(),
+                            symbols_.size(),
+                            allocs_.size(),
+                            stand_ins_.size(),
+                            gir_.get_functions().size(),
+                            gir_.get_globals().size(),
+                            ctx_.pool.intern().size()}) {
+        mix(size);
+    }
+    for (const auto& states : decls_) {
+        for (const auto& state : states) {
+            mix(std::to_underlying(state.status));
+            mix(state.has_storage ? 1 : 0);
+            mix(state.value ? 1 : 0);
+        }
+    }
+    for (const auto fn : instances_) {
+        mix((fn->queued ? 1U : 0U) | (fn->analyzed ? 2U : 0U) | (fn->comptime_only ? 4U : 0U) |
+            (fn->depth_reported ? 8U : 0U) | (fn->attributes ? 16U : 0U) |
+            (fn->made_at ? 32U : 0U));
+        mix_ptr(fn->type.get());
+        mix_ptr(fn->return_type.get());
+        mix_text(fn->symbol);
+    }
+    for (const auto n : nominals_) {
+        mix(std::to_underlying(n->state));
+        mix(n->members.size());
+        mix(n->enum_values.size());
+        mix(n->captures.size());
+        mix(n->declaring_decl ? 1 : 0);
+        mix_text(n->name);
+        mix_text(n->symbol_prefix);
+        mix(n->type->is_resolved() ? 1 : 0);
+    }
+    for (const auto g : generics_) {
+        mix((g->growth.runaway ? 1U : 0U) | (g->value_type ? 2U : 0U) | (g->attributes ? 4U : 0U));
+        mix(g->growth.self_made);
+        mix(g->value_id);
+    }
+    for (const auto& [key, applied] : impl_instances_) {
+        if (!applied) { continue; }
+        mix(applied->members.size());
+        mix(applied->defaults.size());
+        mix(applied->vtable ? 1 : 0);
+    }
+    return hash;
+}
+
+auto compilation::global_named(std::string_view symbol) const
+    -> stdx::option<const gir::global_decl&> {
+    for (const auto g : gir_.get_globals()) {
+        if (g->name == symbol || g->link_name == symbol) { return *g; }
+    }
+    if (parent_) { return parent_->global_named(symbol); }
+    return stdx::none;
+}
+
+auto compilation::member_state(nominal& n, decl_id decl) -> decl_state& {
+    if (!n.sealed) { return n.members[decl]; }
+    const auto [state, fresh]{sealed_members_.try_emplace({&n, decl})};
+    if (const auto known{n.members.find(decl)}; fresh && known != n.members.end()) {
+        state->second = known->second;
+    }
+    return state->second;
+}
+
+auto compilation::member_state(impl_instance& applied, decl_id decl) -> decl_state& {
+    if (!applied.sealed) { return applied.members[decl]; }
+    const auto [state, fresh]{sealed_members_.try_emplace({&applied, decl})};
+    if (const auto known{applied.members.find(decl)}; fresh && known != applied.members.end()) {
+        state->second = known->second;
+    }
+    return state->second;
+}
+
+auto compilation::growth_of(generic_fn& g) -> generic_growth& {
+    if (!g.sealed) { return g.growth; }
+    return sealed_growth_.try_emplace(&g, g.growth).first->second;
+}
+
+auto compilation::value_id_of(const generic_fn& g) const -> u32 {
+    const auto here{sealed_values_.find(&g)};
+    return here != sealed_values_.end() ? here->second.id : g.value_id;
 }
 
 auto compilation::is_deferred_error(const unit& u, const decl& d) const -> bool {
@@ -418,7 +591,12 @@ auto compilation::root_values() -> ankerl::unordered_dense::map<std::string, ip:
 auto compilation::request_body(instance& fn) -> void {
     // A check queues nothing; a body it reached is queued again when real code reaches it
     if (fn.queued || fn.comptime_only || checking_bounds_ > 0) { return; }
-    fn.queued = true;
+    // A sealed function no parent wanted the body of is analyzed here, and noted here
+    if (fn.sealed) {
+        if (!requested_sealed_.insert(&fn).second) { return; }
+    } else {
+        fn.queued = true;
+    }
     queue_.emplace_back(&fn);
 }
 
@@ -438,21 +616,22 @@ auto compilation::settle_comptime_only(instance& fn, const unit& u, const source
         return holds_types(type) || sema::is_comptime_numeric(type.get_kind()) ||
                (n && untyped_instance(*n));
     }};
-    fn.comptime_only = TRY(holding(*fn.return_type));
-    for (usize i{0}; i < fn.params.size() && !fn.comptime_only; ++i) {
+    bool       only{TRY(holding(*fn.return_type))};
+    for (usize i{0}; i < fn.params.size() && !only; ++i) {
         // A type parameter's value is already bound, and `&self` reads through to its type
         auto& param{*fn.params[i]};
         if (!fn.bindings.empty() && param.get_kind() == sema::type_kind::TYPE) { continue; }
         const auto pointee{sema::pointee_of(param)};
-        fn.comptime_only = TRY(holding(pointee ? *pointee : param));
+        only = TRY(holding(pointee ? *pointee : param));
     }
-    return fn.comptime_only;
+    if (!fn.sealed) { fn.comptime_only = only; }
+    return only;
 }
 
 auto compilation::infer_return(instance& fn, const unit& caller, const source& use)
     -> result<void> {
     if (!fn.infers_return || fn.return_type->get_kind() != sema::type_kind::AUTO) { return {}; }
-    if (fn.analyzed) {
+    if (body_analyzed(fn)) {
         return report(caller,
                       use,
                       sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
@@ -527,7 +706,15 @@ auto compilation::infer_peer_return(instance& fn) -> result<void> {
 
 auto compilation::analyze_body(instance& fn) -> result<void> {
     PROFILE_FUNCTION();
-    fn.analyzed = true;
+    // A parent settles the return type of every function it makes, so none is left to infer here
+    const bool infers{fn.infers_return && fn.return_type->get_kind() == sema::type_kind::AUTO};
+    ASSERT(!fn.sealed || !infers, "a sealed function's return type is already inferred");
+    if (fn.sealed) {
+        if (infers) { return stdx::err{stop::POISON}; }
+        analyzed_sealed_.insert(&fn);
+    } else {
+        fn.analyzed = true;
+    }
     // A comptime parameter bound to an untyped value may be what a `return` hands back
     const auto binds_untyped{std::ranges::any_of(fn.bindings, [&](const param_binding& b) {
         if (!b.value || constants().is_type(*b.value)) { return false; }
@@ -568,7 +755,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
                                       *why));
         }
     }
-    if (fn.infers_return) {
+    if (fn.infers_return && !fn.sealed) {
         auto span{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { span[i] = fn.params[i]; }
         const auto conv{fn.type->get_data().as<sema::types::function>().conv};
@@ -783,5 +970,47 @@ auto analyze(context& ctx, const program& prog, const analyze_options& opts) -> 
     analysis::compilation comp{ctx, prog, opts};
     return comp.run();
 }
+
+struct layer::state {
+    sema::context&                            ctx;
+    layer_input                               input;
+    program                                   prog;
+    stdx::nullable_box<analysis::compilation> comp{};
+    stdx::option<outcome>                     result{};
+
+    state(sema::context& c, layer_input in)
+        : ctx{c}, input{std::move(in)},
+          prog{.root = input.roots.front(), .modules = input.modules, .roots = input.roots} {}
+};
+
+layer::layer(sema::context&             ctx,
+             layer_input                input,
+             const analyze_options&     opts,
+             stdx::option<const layer&> parent)
+    : state_{stdx::make_box<state>(ctx, std::move(input))} {
+    PROFILE_FUNCTION();
+    auto& s{*state_};
+    s.comp = parent ? stdx::make_nullable_box<analysis::compilation>(
+                          ctx, s.prog, opts, *parent->state_->comp)
+                    : stdx::make_nullable_box<analysis::compilation>(ctx, s.prog, opts);
+    s.result.emplace(s.comp->run(true));
+}
+
+layer::~layer()                                   = default;
+layer::layer(layer&&) noexcept                    = default;
+auto layer::operator=(layer&&) noexcept -> layer& = default;
+
+auto layer::result() noexcept -> outcome& { return *state_->result; }
+
+auto layer::freeze() -> void {
+    ASSERT(!state_->result->cancelled,
+           "a cancelled analysis is incomplete, so nothing builds on it");
+    state_->comp->freeze();
+    state_->ctx.freeze();
+}
+
+auto layer::is_frozen() const noexcept -> bool { return state_->comp->is_frozen(); }
+
+auto layer::digest() const -> u64 { return state_->comp->sealed_digest(); }
 
 } // namespace ghoti::sema

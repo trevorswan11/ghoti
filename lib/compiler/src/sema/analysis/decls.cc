@@ -124,7 +124,7 @@ auto compilation::analyze_member(nominal& n, decl_id decl, const source& use) ->
         *n.owner,
         decl,
         use,
-        [&] -> decl_state& { return n.members[decl]; },
+        [&] -> decl_state& { return member_state(n, decl); },
         [&](analyzer& a) { a.enter(n); });
 }
 
@@ -134,7 +134,7 @@ auto compilation::analyze_impl_decl(impl_instance& applied, decl_id decl, const 
         *applied.entry->owner,
         decl,
         use,
-        [&] -> decl_state& { return applied.members[decl]; },
+        [&] -> decl_state& { return member_state(applied, decl); },
         [&](analyzer& a) { enter_impl(applied, a); });
 }
 
@@ -259,8 +259,7 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     const bool entry{u.source.get() == prog_.root.get() && !d.owner && name == ctx_.user_main_name};
     naming_.emplace_back(u.index, decl);
     const auto named{gsl::finally([this] { naming_.pop_back(); })};
-    const bool late{late_units_from_ && u.index >= *late_units_from_};
-    auto       symbol{!fixed && !entry && (late || TRY(collides(name, function)))
+    auto       symbol{!fixed && !entry && (u.late || TRY(collides(name, function)))
                           ? fmt::format("m{}.{}", scope_number(u, d.owner), name)
                           : name};
 
@@ -324,8 +323,7 @@ auto compilation::scoped_symbol(const unit&           scope,
                                 stdx::option<inst_id> owner,
                                 std::string_view      name) -> result<std::string> {
     const std::string plain{name};
-    const bool        late{late_units_from_ && scope.index >= *late_units_from_};
-    if (!late && !TRY(collides(plain, true))) { return plain; }
+    if (!scope.late && !TRY(collides(plain, true))) { return plain; }
     return fmt::format("m{}.{}", scope_number(scope, owner), name);
 }
 
@@ -384,8 +382,12 @@ auto compilation::collides(const std::string& name, bool function) -> result<boo
 }
 
 auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
-    if (declared_names_) { return &declared_names_.value(); }
-    auto&      names{declared_names_.emplace()};
+    if (declared_names_ && names_scanned_) { return &declared_names_.value(); }
+    // A layer adds its own units and impls to the names its parent found
+    auto& names{declared_names_ ? *declared_names_ : declared_names_.emplace()};
+    names_scanned_ = true;
+    const auto first_unit{std::exchange(names_units_, units_.size())};
+    const auto first_impl{std::exchange(names_impls_, impls_.size())};
     const auto note{[&](const unit& u, decl_id decl, bool certain) {
         names.candidates[std::string{u.uir->string(u.uir->decl_at(decl).name)}].emplace_back(
             name_candidate{.unit = u.index, .decl = decl, .certain = certain});
@@ -414,12 +416,14 @@ auto compilation::declared_names() -> result<gsl::not_null<scoped_names*>> {
             for (const auto member : ns->decls) { self(u, member); }
         }
     }};
-    for (const auto& u : units()) {
+    for (usize i{first_unit}; i < names_units_; ++i) {
+        const auto& u{*units_[i]};
         for (const auto decl : u.uir->root_namespace().decls) { scan(u, decl); }
     }
 
     // An impl's methods are its interface's, or its own when it implements none
-    for (const auto entry : impls_) {
+    for (usize i{first_impl}; i < names_impls_; ++i) {
+        const auto  entry{impls_[i]};
         const auto& u{*entry->owner};
         if (record_reader params{*u.uir, u.uir->data_of(entry->inst).pl.extra};
             !params.body_field().empty() || is_derived(*entry)) {
@@ -899,7 +903,7 @@ auto analyzer::comptime_global(const decl& d, const source& src) -> result<opera
 
 auto analyzer::analyze_decl(decl_id decl) -> result<operand> {
     const auto value{decl_value(decl)};
-    if (value && comp_.indexing()) {
+    if (value && comp_.indexing(u_)) {
         if (const auto node{mod().decl_at(decl).node}) { note_type_at(source{*node}, *value); }
     }
 
@@ -941,7 +945,7 @@ auto analyzer::decl_value(decl_id decl) -> result<operand> {
         // Its attributes are the declaration's, for the linker and for `@typeInfo`
         const auto value{TRY(comp_.declare_extern(u_, decl, type))};
         auto&      fn{*value.as<function_ref>().fn};
-        fn.attributes = TRY(decl_attributes(d, value));
+        if (!fn.sealed) { fn.attributes = TRY(decl_attributes(d, value)); }
         for (auto gir_fn : comp_.gir().get_functions()) {
             if (gir_fn->get_name() == fn.symbol && gir_fn->get_linkage() == gir::linkage::EXTERN) {
                 gir_fn->set_attributes(*fn.attributes);
@@ -1239,11 +1243,10 @@ auto analyzer::declare_extern_global(decl_id decl, sema::type& type) -> result<o
                                                       : std::string{"c"}};
 
     // Modules declaring the same extern global share one declaration
-    for (const auto existing : comp_.gir().get_globals()) {
-        if (existing->name == name && existing->linkage == gir::linkage::EXTERN) {
-            comp_.note_storage(u_, decl);
-            return global_ref{comp_.lasting_name(existing->name), &type};
-        }
+    if (const auto existing{comp_.global_named(name)};
+        existing && existing->name == name && existing->linkage == gir::linkage::EXTERN) {
+        comp_.note_storage(u_, decl);
+        return global_ref{comp_.lasting_name(existing->name), &type};
     }
 
     auto& global{comp_.gir().add_global(

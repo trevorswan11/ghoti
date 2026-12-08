@@ -116,6 +116,9 @@ auto compilation::interface_methods(const nominal& iface) -> std::vector<interfa
 
 auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view> {
     if (applied.vtable) { return std::string_view{*applied.vtable}; }
+    if (const auto made{sealed_vtables_.find(&applied)}; made != sealed_vtables_.end()) {
+        return std::string_view{made->second};
+    }
     const auto iface{nominal_of(*applied.interface)};
 
     // Every method goes in the vtable, so each one's body is analyzed now
@@ -154,6 +157,12 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
         vtable.slots.emplace_back(std::move(table));
     }
 
+    // A sealed impl's vtable is this analysis's own, as the program it is emitted for is
+    if (applied.sealed) {
+        const auto made{sealed_vtables_.emplace(&applied, vtable.symbol).first};
+        root_source().dyn_vtables.emplace_back(std::move(vtable));
+        return std::string_view{lasting_name(made->second)};
+    }
     applied.vtable.emplace(vtable.symbol);
     root_source().dyn_vtables.emplace_back(std::move(vtable));
     return std::string_view{*applied.vtable};
@@ -301,7 +310,9 @@ auto compilation::root_source() -> mod::module_t& {
         if (u.source.get() == prog_.root.get()) { return *u.source; }
     }
 
-    return *units_.front()->source;
+    // Never a parent's module, which this analysis doesn't write
+    ASSERT(inherited_units_ < units_.size(), "an analysis has a unit of its own");
+    return *units_[inherited_units_]->source;
 }
 
 auto analyzer::analyze_dyn_type(inst_id inst) -> result<operand> {

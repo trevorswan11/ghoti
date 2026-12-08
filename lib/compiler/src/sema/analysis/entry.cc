@@ -491,7 +491,7 @@ auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> boo
 
 auto compilation::is_discardable(instance& fn) -> bool {
     // A generic's instance folds its attributes with its body, which may depend on its parameters
-    if (!fn.attributes && !fn.analyzed && !fn.comptime_only && !fn.bindings.empty()) {
+    if (!fn.attributes && !fn.sealed && !fn.analyzed && !fn.comptime_only && !fn.bindings.empty()) {
         DISCARD(analyze_body(fn));
     }
 

@@ -2,10 +2,12 @@
 
 #include <atomic>
 #include <string>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 
 #include "compiler/gir/module.hh"
@@ -56,5 +58,42 @@ struct outcome {
 // Analyzes `prog` into one GIR module, creating types and constants through `ctx`
 [[nodiscard]] auto
 analyze(sema::context& ctx, const program& prog, const analyze_options& opts = {}) -> outcome;
+
+// The modules one layer analyzes, which it keeps alive with everything Sema makes for them
+struct layer_input {
+    // The layer's own modules, lowered: none of them a parent's
+    std::vector<astgen::lowered_module> modules;
+    // The programs analyzed together, the first standing in as `program::root`
+    std::vector<gsl::not_null<const mod::module_t*>> roots;
+};
+
+// A finished analysis that others are layered over once it is frozen. Its context and module
+// manager, and any layer under it, must outlive it
+class layer {
+  public:
+    // Analyzes `input` over `parent`, which must be frozen, or over nothing. `ctx` is the layer's
+    // own context, itself layered over the parent's
+    layer(sema::context&             ctx,
+          layer_input                input,
+          const analyze_options&     opts   = {},
+          stdx::option<const layer&> parent = {});
+    ~layer();
+    layer(layer&&) noexcept;
+    auto operator=(layer&&) noexcept -> layer&;
+
+    // What the analysis reported. Its GIR stays with the layer, so `gir` is always empty
+    [[nodiscard]] auto result() noexcept -> outcome&;
+    // Seals the layer and its context so others can be built over it. Not for a cancelled one
+    auto               freeze() -> void;
+    [[nodiscard]] auto is_frozen() const noexcept -> bool;
+    // A hash of what a layer over this one must leave alone, the same before and after it runs
+    [[nodiscard]] auto digest() const -> u64;
+
+  private:
+    struct state;
+
+  private:
+    stdx::box<state> state_;
+};
 
 } // namespace ghoti::sema

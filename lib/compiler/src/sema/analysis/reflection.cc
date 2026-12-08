@@ -410,7 +410,7 @@ auto analyzer::generic_attributes(generic_fn& g, const source& src)
 
     // A body that starts with `@branchHint(.cold)` makes its function cold
     folded.cold = sig.branch_hint_of(body) == ast::branch_hint::COLD;
-    g.attributes.emplace(folded);
+    if (!g.sealed) { g.attributes.emplace(folded); }
     return folded;
 }
 
@@ -421,6 +421,7 @@ auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -
     // A function passed by name reflects its declaration's attributes too
     if (const auto fn{value.as_opt<function_ref>()}) {
         // A body not yet analyzed hasn't folded them, so they are folded here
+        stdx::option<sema::resolved_attributes> folded_here;
         if (!fn->fn->attributes) {
             auto&         f{*fn->fn};
             const auto&   m{*f.owner->uir};
@@ -440,10 +441,15 @@ auto analyzer::builtin_type_info(gsl::span<const ref> args, const source& src) -
                  .declared_by =
                      declares_literal(m, d, f.func) ? stdx::option<const decl&>{d} : stdx::none}))};
             folded.cold = sig.branch_hint_of(body) == ast::branch_hint::COLD;
-            f.attributes.emplace(folded);
+            if (f.sealed) {
+                folded_here.emplace(folded);
+            } else {
+                f.attributes.emplace(folded);
+            }
         }
 
-        return operand{TRY(type_info(*fn->fn->type, *fn->fn->attributes, src))};
+        return operand{TRY(type_info(
+            *fn->fn->type, fn->fn->attributes ? *fn->fn->attributes : *folded_here, src))};
     }
 
     // A generic inside its own instance reflects that instance's attributes

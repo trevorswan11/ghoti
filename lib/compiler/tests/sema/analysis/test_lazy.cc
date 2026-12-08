@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -236,6 +238,26 @@ TEST_CASE("A test build with `test_all` analyzes the tests of every module it ch
     const auto every{
         helpers::analyze_files(loader, "main.gh", {.testing = true, .test_all = true})};
     CHECK_FALSE(every->out->succeeded());
+}
+
+TEST_CASE("A cancel flag set during a long compile-time evaluation stops it") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const spin = fn(): u64 {
+            let mut i: u64 = 0;
+            while (i < 4000000000) { i += 1; }
+            return i;
+        };
+        pub const spun = spin();
+    )");
+    std::atomic<bool> cancel{false};
+    std::jthread      editor{[&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        cancel.store(true);
+    }};
+    const auto        run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
+    CHECK(run->out->cancelled);
+    CHECK(run->out->diagnostics.empty());
 }
 
 TEST_CASE("A set cancel flag stops the analysis") {

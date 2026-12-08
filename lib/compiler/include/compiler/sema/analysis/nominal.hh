@@ -59,6 +59,8 @@ struct nominal {
     bool synthesized{false};
     // A built struct's field defaults, by field
     std::vector<stdx::option<ip::index>> synthetic_defaults{};
+    // A frozen analysis made it, so an analysis layered over that one must not write it
+    bool sealed{false};
 };
 
 // One field of a struct or union a builtin builds
@@ -112,6 +114,8 @@ struct impl_instance {
     ankerl::unordered_dense::map<u32, operand> defaults{};
     // The vtable a `dyn` of the interface uses for this target, once one was made
     stdx::option<std::string> vtable{};
+    // A frozen analysis made it, so an analysis layered over that one must not write it
+    bool sealed{false};
 };
 
 // What a bounded-body check knows of a stand-in for a where-bounded type parameter
