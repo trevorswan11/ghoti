@@ -34,9 +34,8 @@ TEST_CASE("An extern declaration can't take or give a compile-time-only type") {
     }))};
     const auto diags{helpers::type_check_diags(decl)};
     CHECK(std::ranges::contains(diags.codes, sema::error::TYPE_MISMATCH));
-    CHECK(diags.message_contains(
-        fmt::format("'{}' only exists at compile time, so it has no C ABI representation",
-                    offender)));
+    CHECK(diags.message_contains(fmt::format(
+        "'{}' only exists at compile time, so it has no C ABI representation", offender)));
 }
 
 TEST_CASE("A non-C-ABI integer width is rejected in an extern union field") {
