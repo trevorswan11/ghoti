@@ -74,3 +74,27 @@ import std;
         @expect(!Tag.new(0x7f7f7f7f7f7f7f7f).special_is_empty());
     }
 };
+
+/// Extension interface for slices of tags.
+pub const TagSliceExt = interface {
+    /// Fills the control with the given tag.
+    pub const fill_tag = fn(&mut self, tag: Tag): void;
+
+    /// Clears out the control.
+    @[inline(.always)] pub const fill_empty = fn(&mut self): void {
+        self.fill_tag(.empty);
+    };
+};
+
+impl TagSliceExt for []mut Tag {
+    pub const fill_tag = fn(&mut self, tag: Tag): void {
+        @memset(*self, @backingInt(tag));
+    };
+}
+
+test TagSliceExt {
+    let backing: [10]mut Tag = undefined;
+    let mut tags: []mut Tag = backing;
+    tags.fill_tag(.empty);
+    @expect(std.mem.eql(Tag, tags, @splat([10]mut Tag, Tag.empty)));
+}
