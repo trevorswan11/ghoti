@@ -12,6 +12,7 @@
 
 #include "compiler/arena.hh"
 #include "compiler/ast/ast.hh"
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/source_loader.hh"
 #include "compiler/syntax/error.hh"
 #include "support/source_file.hh"
@@ -35,6 +36,8 @@ class parse_cache {
         ghoti::arena        arena;
         ast::AST            ast;
         syntax::diagnostics diagnostics;
+        // What importers see of the file when nothing reads its bodies at compile time
+        fingerprints prints;
     };
 
   public:

@@ -28,6 +28,7 @@
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/instance.hh"
@@ -289,6 +290,9 @@ class compilation {
         -> result<gsl::not_null<instance*>>;
     // Whether a compile-time call is running
     [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
+    [[nodiscard]] auto comptime_read() const noexcept -> const comptime_reads& {
+        return comptime_read_;
+    }
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
         return prelude_unit_ && u.index == *prelude_unit_;
     }
@@ -986,6 +990,8 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_growth> sealed_growth_;
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_value_entry>
         sealed_values_;
+    // Each module's functions that ran at compile time, here or in a parent
+    comptime_reads comptime_read_;
 };
 
 } // namespace ghoti::sema::analysis

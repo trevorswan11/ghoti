@@ -35,6 +35,7 @@ auto parse_cache::get(const std::filesystem::path& path,
 
     auto parsed{stdx::make_rc<entry>(std::move(text))};
     parsed->diagnostics = parse_source(parsed->source, parsed->ast, parsed->arena);
+    parsed->prints      = fingerprint(parsed->source, parsed->ast);
     entries_.insert_or_assign(path, slot{.parsed = parsed, .stamp = stamp});
     return parsed;
 }

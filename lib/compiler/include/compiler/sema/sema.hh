@@ -13,6 +13,7 @@
 
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
@@ -28,6 +29,10 @@ struct program {
     // Co-analyzed programs (`root` first); each root + imports share linker scope (empty if solo)
     gsl::span<const gsl::not_null<const mod::module_t*>> roots{};
 };
+
+// The functions of each module whose bodies an analysis evaluated at compile time, by name
+using comptime_reads =
+    ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>, mod::comptime_read_set>;
 
 struct analyze_options {
     // Every non-generic declaration is a root, not only what `main`, exports and tests reach
@@ -85,6 +90,8 @@ class layer {
 
     // What the analysis reported. Its GIR stays with the layer, so `gir` is always empty
     [[nodiscard]] auto result() noexcept -> outcome&;
+    // What ran at compile time in this analysis and those under it
+    [[nodiscard]] auto comptime_read() const noexcept -> const comptime_reads&;
     // The layer's own modules as they were lowered
     [[nodiscard]] auto modules() noexcept -> gsl::span<astgen::lowered_module>;
     // Seals the layer and its context so others can be built over it. Not for a cancelled one

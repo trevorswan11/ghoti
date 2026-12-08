@@ -388,4 +388,35 @@ TEST_CASE("The repository's example programs match over a frozen std layer") {
     check_layered(loader, roots);
 }
 
+TEST_CASE("An analysis records the functions whose bodies ran at compile time") {
+    mod::overlay_loader loader;
+    const auto          root{program_dir() / "reads.gh"};
+    REQUIRE(loader.add(root, R"(
+        const compute = fn(): i32 { return helper() + 1; };
+        const helper = fn(): i32 { return 6; };
+        pub const plain = fn(): i32 { return compute(); };
+        pub const limit: i32 = compute();
+    )"));
+    analysis flat{loader, stdx::none};
+    flat.run(root, stdx::none);
+    REQUIRE(flat.reported().empty());
+
+    const auto& module{UNWRAP(flat.modules->find_file_module(root))};
+    const auto& reads{flat.layer->comptime_read()};
+    const auto  found{reads.find(&module)};
+    REQUIRE(found != reads.end());
+    CHECK(found->second.contains("compute"));
+    CHECK(found->second.contains("helper"));
+    // Called only at runtime, so its body decides nothing another module can see
+    CHECK_FALSE(found->second.contains("plain"));
+
+    // A layer over this one starts from what it read
+    flat.layer->freeze();
+    const auto other{program_dir() / "over.gh"};
+    REQUIRE(loader.add(other, "pub const x: i32 = 1;"));
+    analysis over{loader, flat};
+    over.run(other, flat);
+    CHECK(over.layer->comptime_read().contains(&module));
+}
+
 } // namespace ghoti::tests
