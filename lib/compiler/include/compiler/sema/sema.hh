@@ -78,7 +78,7 @@ struct analyze_options {
     // Under `check_all`, a test build also analyzes the tests of every module it checks in full
     bool test_all{false};
     // Modules an earlier analysis already checked, analyzed only where something reaches them
-    ankerl::unordered_dense::set<const mod::module_t*> checked_before{};
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_before{};
     // Stops the analysis at its next declaration once set, leaving it incomplete
     stdx::option<const std::atomic<bool>&> cancel{};
 };

@@ -12,6 +12,7 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
+#include <stdx/types.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/module/error.hh"
@@ -21,7 +22,6 @@
 #include "compiler/module/parse_cache.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 
@@ -37,6 +37,14 @@ class analysis_session {
     using module_roots = gsl::span<const gsl::not_null<mod::module_t*>>;
     // What this analysis reported in each module a parent session holds
     using parent_report_map = ankerl::unordered_dense::map<std::filesystem::path, layer_reports>;
+
+    // How an attempt to analyze only some changed bodies over the parent ended
+    enum class revised : u8 {
+        DONE,
+        // Something outside the bodies an interface leaves out changed, so nothing was analyzed
+        MISFIT,
+        CANCELLED,
+    };
 
   public:
     // Files already in `cache` are borrowed rather than parsed again
@@ -62,14 +70,6 @@ class analysis_session {
                                    stdx::option<const std::atomic<bool>&> cancel = stdx::none,
                                    bool                                   keep   = false)
         -> std::vector<std::pair<std::filesystem::path, mod::diagnostic>>;
-
-    // How an attempt to analyze only some changed bodies over the parent ended
-    enum class revised : u8 {
-        DONE,
-        // Something outside the bodies an interface leaves out changed, so nothing was analyzed
-        MISFIT,
-        CANCELLED,
-    };
 
     // Analyzes `changed`, each a file of the frozen parent's, again only where its text differs
     // from the parent's, and takes the rest of each one's tables and diagnostics from the parent
@@ -100,6 +100,10 @@ class analysis_session {
     MAKE_DEDUCING_GETTER(ctx);
 
   private:
+    using lexed_token_map = ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
+                                                         stdx::nullable_box<mod::lexed_tokens>>;
+
+  private:
     // Sema's analysis, recording names and types into each module's LSP tables
     auto run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel, bool keep)
         -> void;
@@ -123,10 +127,9 @@ class analysis_session {
     stdx::nullable_box<sema::layer> layer_;
     parent_report_map               parent_reports_;
     // Every module an analysis checked in full, which later roots only analyze where reached
-    ankerl::unordered_dense::set<const mod::module_t*> checked_;
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_;
     // Boxed so a revision reads one while another module's are added
-    ankerl::unordered_dense::map<const mod::module_t*, stdx::nullable_box<mod::lexed_tokens>>
-        lexed_;
+    lexed_token_map lexed_;
 };
 
 } // namespace ghoti::lsp
