@@ -442,14 +442,19 @@ auto lexer::read_string() noexcept -> token_t {
     const auto start_col{col_no_};
     read_character();
 
-    auto escapes_valid{true};
-    while (current_byte_ != '"' && !at_end()) {
-        if (current_byte_ == '\\' && !read_escape()) { escapes_valid = false; }
+    // A string ends on its own line, and `\\` lines hold text that spans several
+    const auto ends_line{[](char byte) { return byte == '\n' || byte == '\r'; }};
+    auto       escapes_valid{true};
+    while (current_byte_ != '"' && !at_end() && !ends_line(current_byte_)) {
+        const bool escapes_line_end{current_byte_ == '\\' && peek_pos_ < input_.size() &&
+                                    ends_line(input_[peek_pos_])};
+        if (current_byte_ == '\\' && !escapes_line_end && !read_escape()) { escapes_valid = false; }
         read_character();
     }
+    const bool unterminated{at_end() || ends_line(current_byte_)};
 
     // A terminated literal with a bad escape keeps its closing quote so the parser can tell
-    if (!at_end() && !escapes_valid) {
+    if (!unterminated && !escapes_valid) {
         read_character();
         return {token_type_t::ILLEGAL,
                 stdx::string::substr(input_, start, pos_ - start),
@@ -457,7 +462,7 @@ auto lexer::read_string() noexcept -> token_t {
                 start_col};
     }
 
-    if (at_end()) {
+    if (unterminated) {
         return {
             token_type_t::ILLEGAL,
             stdx::string::substr(input_, start, pos_ - start),

@@ -380,6 +380,25 @@ TEST_CASE("Lexing character literals") {
                });
 }
 
+TEST_CASE("A string literal ends on its own line") {
+    // The line after an open string is lexed as code, so one missing quote costs one line
+    test_lexer("let a = \"open;\nlet b = \"closed\";",
+               {
+                   {token_type_t::LET, "let"},
+                   {token_type_t::IDENT, "a"},
+                   {token_type_t::ASSIGN, "="},
+                   {token_type_t::ILLEGAL, "\"open;"},
+                   {token_type_t::LET, "let"},
+                   {token_type_t::IDENT, "b"},
+                   {token_type_t::ASSIGN, "="},
+                   {token_type_t::STRING, "\"closed\""},
+                   {token_type_t::SEMICOLON, ";"},
+               });
+    // A backslash can't carry a string onto the next line either
+    test_lexer("\"open\\\nx", {{token_type_t::ILLEGAL, "\"open\\"}, {token_type_t::IDENT, "x"}});
+    test_lexer("\"open\r\nx", {{token_type_t::ILLEGAL, "\"open"}, {token_type_t::IDENT, "x"}});
+}
+
 TEST_CASE("Lexing string literals") {
     test_lexer(
         R"("This is a string";const five = "Hello, World!";let ten: [:0]u8 = "Hello\n, World!\0";let one = "Hello, World!;)",
