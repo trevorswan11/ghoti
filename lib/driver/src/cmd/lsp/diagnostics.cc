@@ -160,6 +160,12 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
 } // namespace
 
 auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& lookup) -> json {
+    return to_lsp_diagnostics(module, lookup, layer_reports{});
+}
+
+auto to_lsp_diagnostics(const mod::module_t&      module,
+                        const source_text_lookup& lookup,
+                        const layer_reports&      more) -> json {
     PROFILE_FUNCTION();
     std::vector<json>          out;
     const diagnostic_converter converter{module, lookup};
@@ -171,36 +177,43 @@ auto to_lsp_diagnostics(const mod::module_t& module, const source_text_lookup& l
     const auto dropped{module.parse_diagnostics.empty()
                            ? ankerl::unordered_dense::set<std::string_view>{}
                            : dropped_declarations(module)};
-    if (const auto sema_diags{module.diagnostics.as_opt<sema::diagnostics>()}) {
-        for (const auto& d : *sema_diags) {
-            const auto origin{d.origin()};
-            if (!origin || origin.get() == &module) {
-                if (names_dropped(d, module.source, dropped)) { continue; }
-                out.push_back(converter.convert(d.to_formattable()));
-                continue;
-            }
-            // An error inside another module's code is that file's to show, if it shows it
-            if (origin->reports(d)) { continue; }
-            auto       entry = converter.convert(d.to_formattable(), *origin);
-            const auto loc{d.location().value_or(source_location{0, 0})};
-            const auto message{fmt::format("{}:{}:{}: {}",
-                                           path_utils::display(origin->path),
-                                           loc.line + 1,
-                                           loc.column + 1,
-                                           entry.value("message", ""))};
-            entry.set("range", range_of(source_location{0, 0}, module.source));
-            entry.set("message", message);
-            out.push_back(std::move(entry));
+    const auto show_error{[&](const sema::diagnostic& d) {
+        const auto origin{d.origin()};
+        if (!origin || origin.get() == &module) {
+            if (names_dropped(d, module.source, dropped)) { return; }
+            out.push_back(converter.convert(d.to_formattable()));
+            return;
         }
-    }
-    for (const auto& warning : module.warnings) {
+        // An error inside another module's code is that file's to show, if it shows it
+        if (origin->reports(d)) { return; }
+        auto       entry = converter.convert(d.to_formattable(), *origin);
+        const auto loc{d.location().value_or(source_location{0, 0})};
+        const auto message{fmt::format("{}:{}:{}: {}",
+                                       path_utils::display(origin->path),
+                                       loc.line + 1,
+                                       loc.column + 1,
+                                       entry.value("message", ""))};
+        entry.set("range", range_of(source_location{0, 0}, module.source));
+        entry.set("message", message);
+        out.push_back(std::move(entry));
+    }};
+    const auto show_warning{[&](const sema::diagnostic& warning) {
         auto entry = converter.convert(warning.to_formattable());
         // LSP DiagnosticTag 2 = Deprecated, which clients render as a strikethrough
         if (warning.get_error() == sema::error::DEPRECATED_USE) {
             entry.set("tags", json::array({2}));
         }
         out.push_back(std::move(entry));
+    }};
+
+    if (const auto sema_diags{module.diagnostics.as_opt<sema::diagnostics>()}) {
+        for (const auto& d : *sema_diags) { show_error(d); }
     }
+    for (const auto& d : more.errors) {
+        if (!module.reports(d)) { show_error(d); }
+    }
+    for (const auto& warning : module.warnings) { show_warning(warning); }
+    for (const auto& warning : more.warnings) { show_warning(warning); }
 
     sort_by_position(out);
     return json::array(std::move(out));

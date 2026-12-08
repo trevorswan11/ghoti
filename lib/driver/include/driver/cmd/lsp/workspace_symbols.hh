@@ -1,8 +1,10 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -17,6 +19,9 @@ struct workspace_symbol_entry {
     symbol_kind kind;
     source_span range;
 };
+
+using workspace_map =
+    ankerl::unordered_dense::map<std::filesystem::path, std::vector<workspace_symbol_entry>>;
 
 // Every top-level declaration in `module`, for accumulation into a workspace-wide index
 [[nodiscard]] auto module_workspace_symbols(const mod::module_t& module)

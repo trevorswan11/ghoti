@@ -14,6 +14,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/module/parse_cache.hh"
+#include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 
 namespace ghoti::lsp {
@@ -44,10 +45,17 @@ class analysis_worker {
   private:
     auto run(const std::stop_token& stop) -> void;
 
+    // Builds `inputs` over the base when one serves them, asking for one if std was read without
+    [[nodiscard]] auto analyze(analysis_inputs inputs)
+        -> stdx::option<stdx::box<analysis_snapshot>>;
+
   private:
     std::ostream&     error_stream_;
     finished_callback on_finished_;
     mod::parse_cache  parse_cache_;
+    base_builder      bases_; // The std layer analyses go over once it is ready
+    // False when `GHOTI_LSP_LAYERS=0` asks for every analysis to start from nothing
+    bool layered_;
 
     std::mutex                               mutex_;
     std::condition_variable_any              wake_;

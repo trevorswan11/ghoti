@@ -312,6 +312,13 @@ const TestArtifacts = struct {
         const lsp_std_step = b.step("test-lsp-std", "Check the language server's hover, definitions and renames over all of std");
         lsp_std_step.dependOn(&lsp_std.step);
 
+        // Edit scripts over a workspace that reads much of std, each revision also analyzed afresh
+        const lsp_incremental = BuildHelper.runArtifactWithEnv(b, self.driver_tests, stdlib_env);
+        lsp_incremental.addArg("[.lsp-incremental]");
+        lsp_incremental.has_side_effects = true;
+        const lsp_incremental_step = b.step("test-lsp-incremental", "Check the language server's layered analyses against fresh ones over scripted edits (use --release)");
+        lsp_incremental_step.dependOn(&lsp_incremental.step);
+
         // The language server's latency, held to a baseline kept in zig-out/bench-lsp
         const bench_record = b.option(bool, "bench-record", "Make this bench-lsp run the baseline later runs are held to") orelse false;
         const bench_budget = b.option([]const u8, "bench-budget", "Also hold bench-lsp to the plan's budgets after a phase: none, phase1 or phase2 (default: none)") orelse "none";

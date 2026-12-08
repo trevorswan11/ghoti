@@ -49,13 +49,8 @@ auto doc_comment_for(const mod::module_manager& manager,
     }};
 
     if (const auto def{entry.get_identifier_definition(id)}) {
-        for (const auto& [path, mod] : manager) {
-            if (path == def->path) { return lookup(*mod, def->span); }
-        }
-        // The compiler-provided `builtin` module lives outside the module table
-        if (manager.has_builtin_module() && manager.builtin_module().path == def->path) {
-            return lookup(manager.builtin_module(), def->span);
-        }
+        // Finds the `builtin` module too, which lives outside the module table
+        if (const auto found{manager.find_loaded(def->path)}) { return lookup(*found, def->span); }
         return lookup(entry, def->span);
     }
 

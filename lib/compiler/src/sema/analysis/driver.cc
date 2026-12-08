@@ -1002,6 +1002,10 @@ auto layer::operator=(layer&&) noexcept -> layer& = default;
 
 auto layer::result() noexcept -> outcome& { return *state_->result; }
 
+auto layer::modules() noexcept -> gsl::span<astgen::lowered_module> {
+    return state_->input.modules;
+}
+
 auto layer::freeze() -> void {
     ASSERT(!state_->result->cancelled,
            "a cancelled analysis is incomplete, so nothing builds on it");

@@ -9,6 +9,7 @@
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
@@ -17,7 +18,11 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/sema/error.hh"
+#include "compiler/sema/sema.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
 
 namespace ghoti::lsp {
 
@@ -28,10 +33,20 @@ namespace ghoti::lsp {
 // that is only valid as long as this object's address never changes.
 class analysis_session {
   public:
+    using module_roots = gsl::span<const gsl::not_null<mod::module_t*>>;
+    // What this analysis reported in each module a parent session holds
+    using parent_report_map = ankerl::unordered_dense::map<std::filesystem::path, layer_reports>;
+
+  public:
     // Files already in `cache` are borrowed rather than parsed again
     analysis_session(mod::overlay_loader&            loader,
                      std::ostream&                   error_stream,
                      stdx::option<mod::parse_cache&> cache = stdx::none) noexcept;
+    // Analyzes over `parent`, which must be frozen and outlive this session
+    analysis_session(mod::overlay_loader&            loader,
+                     std::ostream&                   error_stream,
+                     stdx::option<mod::parse_cache&> cache,
+                     analysis_session&               parent) noexcept;
     ~analysis_session() = default;
     MAKE_MOVE_CONSTRUCTABLE_ONLY(analysis_session)
 
@@ -45,17 +60,48 @@ class analysis_session {
                                    stdx::option<const std::atomic<bool>&> cancel = stdx::none)
         -> std::vector<std::pair<std::filesystem::path, mod::diagnostic>>;
 
+    // Lowers what `roots` reach of this session's own modules, keeping AstGen's errors in each
+    [[nodiscard]] auto lower(module_roots roots, stdx::option<const std::atomic<bool>&> cancel)
+        -> std::vector<sema::astgen::lowered_module>;
+
+    // Checks `lowered` with every root a program and seals the result. False when cancelled
+    [[nodiscard]] auto freeze(std::vector<sema::astgen::lowered_module> lowered,
+                              module_roots                              roots,
+                              stdx::option<const std::atomic<bool>&>    cancel) -> bool;
+
+    [[nodiscard]] auto is_frozen() const noexcept -> bool { return layer_ && layer_->is_frozen(); }
+    // A hash of what a session over this frozen one must leave alone
+    [[nodiscard]] auto digest() const -> u64;
+
+    [[nodiscard]] auto parent_reports_of() const noexcept -> const parent_report_map& {
+        return parent_reports_;
+    }
+
     MAKE_DEDUCING_GETTER(manager);
     MAKE_DEDUCING_GETTER(ctx);
 
   private:
     // Sema's analysis, recording names and types into each module's LSP tables
-    auto run_sema(gsl::span<const gsl::not_null<mod::module_t*>> roots,
-                  stdx::option<const std::atomic<bool>&>         cancel) -> void;
+    auto run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel) -> void;
+
+    // Sema over `lowered`, a layer when a parent is under it or `keep` holds on to the result
+    [[nodiscard]] auto check(std::vector<sema::astgen::lowered_module> lowered,
+                             module_roots                              roots,
+                             stdx::option<const std::atomic<bool>&>    cancel,
+                             bool                                      keep) -> bool;
+
+    // Indexes names and hands each diagnostic to the module that shows it
+    auto record(sema::outcome&                          out,
+                gsl::span<sema::astgen::lowered_module> lowered,
+                module_roots                            roots) -> void;
 
   private:
-    mod::module_manager manager_;
-    sema::context       ctx_;
+    stdx::option<analysis_session&> parent_;
+    mod::module_manager             manager_;
+    sema::context                   ctx_;
+    // The analysis itself, kept only by a session others are built over
+    stdx::nullable_box<sema::layer> layer_;
+    parent_report_map               parent_reports_;
     // Every module an analysis checked in full, which later roots only analyze where reached
     ankerl::unordered_dense::set<const mod::module_t*> checked_;
 };

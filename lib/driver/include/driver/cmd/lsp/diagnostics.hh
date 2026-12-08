@@ -2,10 +2,13 @@
 
 #include <filesystem>
 #include <functional>
+#include <utility>
+#include <vector>
 
 #include <stdx/option.hh>
 
 #include "compiler/module/module.hh"
+#include "compiler/sema/error.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"
@@ -21,6 +24,20 @@ using source_text_lookup =
 // unlocated notes are appended to the message
 [[nodiscard]] auto to_lsp_diagnostics(const mod::module_t&      module,
                                       const source_text_lookup& lookup = {}) -> json;
+
+// What an analysis reported in a module a layer under it holds, which it can't write into
+struct layer_reports {
+    sema::diagnostics errors{};
+    sema::diagnostics warnings{};
+};
+
+// The same with what a layer over the module's own reported in it
+[[nodiscard]] auto to_lsp_diagnostics(const mod::module_t&      module,
+                                      const source_text_lookup& lookup,
+                                      const layer_reports&      more) -> json;
+
+// Each module's diagnostics, by path
+using touched_modules = std::vector<std::pair<std::filesystem::path, json>>;
 
 // A one-character range at `loc`, the start of the file when there is none
 // `source` is the file the location is in, for the client's column units

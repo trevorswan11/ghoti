@@ -11,6 +11,8 @@
 
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "compiler/module/stdlib.hh"
+#include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/event_queue.hh"
 #include "driver/cmd/lsp/rpc.hh"
@@ -55,6 +57,25 @@ TEST_CASE("A snapshot answers from the text of its own revision") {
     CHECK(snapshot->module_of(dir.path / "root.gh"));
     CHECK_FALSE(snapshot->module_of(dir.path / "never_reached.gh"));
     CHECK(lsp::has_field(snapshot->workspace_symbols("alp"), "name", "alpha"));
+}
+
+TEST_CASE("A base is built in the background and serves once it is ready") {
+    const tempdir     dir{"base_builder"};
+    lsp::base_builder bases{std::cerr};
+    auto              inputs{inputs_for(dir, 1, "pub const x = 1;\n")};
+
+    // Asking never waits for a build, so the first analysis runs without a base
+    CHECK_FALSE(bases.held(inputs.files));
+    bases.want(inputs.files);
+    bases.wait_until_idle();
+    const auto base{UNWRAP(bases.held(inputs.files))};
+    CHECK(base->holds(std::filesystem::weakly_canonical(UNWRAP(mod::find_stdlib()))));
+
+    mod::parse_cache cache;
+    const auto       snapshot{UNWRAP(
+        lsp::analysis_snapshot::build(std::move(inputs), cache, std::cerr, stdx::none, base))};
+    CHECK(lsp::has_field(snapshot->workspace_symbols("x"), "name", "x"));
+    CHECK(snapshot->base());
 }
 
 TEST_CASE("The worker delivers an analysis of the newest inputs it was given") {

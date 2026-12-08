@@ -53,20 +53,27 @@ analysis_snapshot::analysis_snapshot(u64                 revision,
                                      bool                complete,
                                      mod::overlay_loader files,
                                      std::ostream&       error_stream,
-                                     mod::parse_cache&   cache) noexcept
-    : revision_{revision}, complete_{complete}, files_{std::move(files)},
-      session_{stdx::make_box<analysis_session>(files_, error_stream, cache)} {}
+                                     mod::parse_cache&   cache,
+                                     shared_base         base) noexcept
+    : revision_{revision}, complete_{complete}, files_{std::move(files)}, base_{std::move(base)},
+      session_{
+          base_ ? stdx::make_box<analysis_session>(files_, error_stream, cache, (*base_)->session())
+                : stdx::make_box<analysis_session>(files_, error_stream, cache)} {}
 
 auto analysis_snapshot::build(analysis_inputs                        inputs,
                               mod::parse_cache&                      cache,
                               std::ostream&                          error_stream,
-                              stdx::option<const std::atomic<bool>&> cancel)
-    -> stdx::option<stdx::box<analysis_snapshot>> {
+                              stdx::option<const std::atomic<bool>&> cancel,
+                              shared_base base) -> stdx::option<stdx::box<analysis_snapshot>> {
     PROFILE_FUNCTION();
     const auto cancelled{[cancel] { return cancel && cancel->load(std::memory_order_relaxed); }};
 
-    auto  snapshot{stdx::make_box<analysis_snapshot>(
-        inputs.revision, inputs.complete, std::move(inputs.files), error_stream, cache)};
+    auto  snapshot{stdx::make_box<analysis_snapshot>(inputs.revision,
+                                                     inputs.complete,
+                                                     std::move(inputs.files),
+                                                     error_stream,
+                                                     cache,
+                                                     std::move(base))};
     auto& session{*snapshot->session_};
 
     // One analysis covers every root, so a module many of them import is checked once
@@ -92,13 +99,41 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
         snapshot->workspace_index_[mod_path] = module_workspace_symbols(*mod);
         snapshot->diagnostics_.emplace_back(mod_path, to_lsp_diagnostics(*mod, lookup));
     }
-    // Only an analysis of every root knows which parses no file needs anymore
+    snapshot->adopt_base(lookup);
+
+    // Only an analysis of every root knows which parses no file needs, the base's among them
     if (inputs.complete) {
         cache.retain([&snapshot](const std::filesystem::path& path) {
-            return snapshot->workspace_index_.contains(path);
+            const auto in_base{snapshot->base_ && (*snapshot->base_)->holds(path)};
+            return !in_base && snapshot->workspace_index_.contains(path);
         });
     }
     return snapshot;
+}
+
+auto analysis_snapshot::reached_std() const -> bool {
+    return std::as_const(*session_).get_manager().find_loaded_library_module("std").has_value();
+}
+
+auto analysis_snapshot::adopt_base(const source_text_lookup& lookup) -> void {
+    if (!base_) { return; }
+    PROFILE_FUNCTION();
+    const auto& base{**base_};
+    for (const auto& [path, symbols] : base.workspace_index()) {
+        workspace_index_.try_emplace(path, symbols);
+    }
+
+    // A base module shows its own diagnostics and what this analysis reported inside it
+    const auto& reported{session_->parent_reports_of()};
+    for (const auto& [path, own] : base.diagnostics()) {
+        const auto more{reported.find(path)};
+        const auto module{more == reported.end() ? stdx::none : manager().find_loaded(path)};
+        if (!module) {
+            diagnostics_.emplace_back(path, own);
+            continue;
+        }
+        diagnostics_.emplace_back(path, to_lsp_diagnostics(*module, lookup, more->second));
+    }
 }
 
 auto analysis_snapshot::module_of(const std::filesystem::path& path)

@@ -291,6 +291,7 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
 
     const auto                  std_file{repo / "lib" / "std" / "mem" / "allocator.gh"};
     const auto                  repo_file{repo / "lib" / "std" / "fmt" / "fmt.gh"};
+    const auto                  app_file{repo / "examples" / "allocator.gh"};
     const std::vector<workload> workloads{
         {.name   = "std",
          .root   = repo / "lib" / "std",
@@ -300,6 +301,11 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
          .root   = repo,
          .file   = repo_file,
          .target = first_declaration(path_utils::read_file(repo_file))},
+        // A program outside std that reads it, as most workspaces are
+        {.name   = "app",
+         .root   = repo / "examples",
+         .file   = app_file,
+         .target = first_declaration(path_utils::read_file(app_file))},
         {.name   = "big16k",
          .root   = generated.path,
          .file   = write_big("big16k", SMALL_FUNCTIONS),

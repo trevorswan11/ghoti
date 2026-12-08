@@ -12,6 +12,8 @@
 #include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -53,12 +55,24 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     }
 }
 
+analysis_session::analysis_session(mod::overlay_loader&            loader,
+                                   std::ostream&                   error_stream,
+                                   stdx::option<mod::parse_cache&> cache,
+                                   analysis_session&               parent) noexcept
+    : parent_{parent}, manager_{loader, parent.manager_},
+      ctx_{manager_, error_stream, false, parent.ctx_} {
+    ASSERT(parent.is_frozen(), "a session is only built over a frozen one");
+    if (cache) { manager_.set_parse_cache(*cache); }
+}
+
 auto analysis_session::analyze(const std::filesystem::path&           entry_path,
                                stdx::option<const std::atomic<bool>&> cancel)
     -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic> {
     PROFILE_FUNCTION();
     // A poisoned/errored module is still returned so its diagnostics can be reported
     const auto root{TRY(manager_.try_get_file_module(entry_path))};
+    // A parent's module was analyzed in full by the session that holds it
+    if (!manager_.owns(*root)) { return root; }
     // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
     if (root->is_errored()) { root->state = mod::module_state::PARSED; }
     // Another root reached this one and analyzed all of it, its tests included
@@ -81,6 +95,8 @@ auto analysis_session::analyze_all(gsl::span<const std::filesystem::path> entry_
             failed.emplace_back(path, std::move(root.error()));
             continue;
         }
+        // A parent's module was analyzed in full by the session that holds it
+        if (!manager_.owns(**root)) { continue; }
         if ((*root)->is_errored()) { (*root)->state = mod::module_state::PARSED; }
         if (!checked_.contains(root->get())) { roots.emplace_back(*root); }
     }
@@ -89,46 +105,104 @@ auto analysis_session::analyze_all(gsl::span<const std::filesystem::path> entry_
     return failed;
 }
 
-auto analysis_session::run_sema(gsl::span<const gsl::not_null<mod::module_t*>> roots,
-                                stdx::option<const std::atomic<bool>&>         cancel) -> void {
+auto analysis_session::run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel)
+    -> void {
+    PROFILE_FUNCTION();
+    auto lowered{lower(roots, cancel)};
+    if (cancel && cancel->load(std::memory_order_relaxed)) { return; }
+    DISCARD(check(std::move(lowered), roots, cancel, false));
+}
+
+auto analysis_session::lower(module_roots roots, stdx::option<const std::atomic<bool>&> cancel)
+    -> std::vector<sema::astgen::lowered_module> {
     PROFILE_FUNCTION();
     const auto cfg{sema::cfg_context::from(ctx_)};
     auto       lowered{sema::astgen::lower_reachable(
         roots, {.cfg = cfg, .modules = manager_, .lenient = true, .cancel = cancel})};
-    if (cancel && cancel->load(std::memory_order_relaxed)) { return; }
 
     // AstGen's errors are the module's own, and Sema still runs so the rest keeps its types
     for (auto& item : lowered) {
         if (item.result.diagnostics.empty()) { continue; }
         item.source->absorb_sema_diagnostics(std::move(item.result.diagnostics));
     }
+    return lowered;
+}
 
+auto analysis_session::freeze(std::vector<sema::astgen::lowered_module> lowered,
+                              module_roots                              roots,
+                              stdx::option<const std::atomic<bool>&>    cancel) -> bool {
+    PROFILE_FUNCTION();
+    if (!check(std::move(lowered), roots, cancel, true)) { return false; }
+    layer_->freeze();
+    return true;
+}
+
+auto analysis_session::digest() const -> u64 {
+    ASSERT(layer_, "only a session that kept its analysis has a digest");
+    return layer_->digest();
+}
+
+auto analysis_session::check(std::vector<sema::astgen::lowered_module> lowered,
+                             module_roots                              roots,
+                             stdx::option<const std::atomic<bool>&>    cancel,
+                             bool                                      keep) -> bool {
+    PROFILE_FUNCTION();
     const std::vector<gsl::not_null<const mod::module_t*>> programs{roots.begin(), roots.end()};
-    auto out{sema::analyze(ctx_,
-                           {.root = roots.front(), .modules = lowered, .roots = programs},
-                           {.check_all      = true,
-                            .index          = true,
-                            .test_all       = true,
-                            .checked_before = checked_,
-                            .cancel         = cancel})};
-    // A cancelled analysis is thrown away, so nothing of it is indexed or kept
-    if (out.cancelled) { return; }
+    sema::analyze_options                                  opts{
+        .check_all = true, .index = true, .test_all = true, .cancel = cancel};
+    if (!parent_ && !keep) {
+        opts.checked_before = checked_;
+        auto out{sema::analyze(
+            ctx_, {.root = roots.front(), .modules = lowered, .roots = programs}, opts)};
+        // A cancelled analysis is thrown away, so nothing of it is indexed or kept
+        if (out.cancelled) { return false; }
+        record(out, lowered, roots);
+        return true;
+    }
+
+    const auto under{parent_.and_then(
+        [](analysis_session& p) -> stdx::option<const sema::layer&> { return *p.layer_; })};
+    auto       analyzed{stdx::make_nullable_box<sema::layer>(
+        ctx_, sema::layer_input{.modules = std::move(lowered), .roots = programs}, opts, under)};
+    if (analyzed->result().cancelled) { return false; }
+    record(analyzed->result(), analyzed->modules(), roots);
+    if (keep) { layer_ = std::move(analyzed); }
+    return true;
+}
+
+auto analysis_session::record(sema::outcome&                          out,
+                              gsl::span<sema::astgen::lowered_module> lowered,
+                              module_roots                            roots) -> void {
     // Names are indexed once Sema typed what they declare, so each use reads that type
     for (auto& item : lowered) {
         sema::astgen::index_names(item);
         checked_.insert(item.source.get());
     }
-    const auto owner_of{[&](const auto& d) -> mod::module_t& {
-        return d.origin()
-            .and_then([&](const mod::module_t& m) { return manager_.find_file_module(m.path); })
-            .value_or(*roots.front());
+
+    // A parent's module is sealed, so what this analysis found in it is kept beside it
+    const auto shown_by{[&](const auto& d) -> stdx::option<mod::module_t&> {
+        return d.origin().and_then(
+            [&](const mod::module_t& m) { return manager_.find_file_module(m.path); });
     }};
-    for (auto& w : out.warnings) { owner_of(w).warnings.emplace_back(std::move(w)); }
+    for (auto& w : out.warnings) {
+        const auto owner{shown_by(w)};
+        if (owner && !manager_.owns(*owner)) {
+            parent_reports_[owner->path].warnings.emplace_back(std::move(w));
+            continue;
+        }
+        owner.value_or(*roots.front()).warnings.emplace_back(std::move(w));
+    }
     for (auto& d : out.diagnostics) {
+        const auto owner{shown_by(d)};
+        if (owner && !manager_.owns(*owner)) {
+            parent_reports_[owner->path].errors.push_back(d);
+            continue;
+        }
         sema::diagnostics single{};
         single.push_back(d);
-        owner_of(d).absorb_sema_diagnostics(std::move(single));
+        owner.value_or(*roots.front()).absorb_sema_diagnostics(std::move(single));
     }
+    for (auto& [path, reports] : parent_reports_) { reports.errors.remove_duplicates(); }
 }
 
 } // namespace ghoti::lsp

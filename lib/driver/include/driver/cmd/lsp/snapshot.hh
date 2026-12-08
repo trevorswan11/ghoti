@@ -18,6 +18,8 @@
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/sema/context.hh"
+#include "driver/cmd/lsp/base_layer.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
@@ -25,10 +27,6 @@
 #include "support/source_file.hh"
 
 namespace ghoti::lsp {
-
-using touched_modules = std::vector<std::pair<std::filesystem::path, json>>;
-using workspace_map =
-    ankerl::unordered_dense::map<std::filesystem::path, std::vector<workspace_symbol_entry>>;
 
 // What one analysis reads, frozen at an editor revision so it can run on another thread
 struct analysis_inputs {
@@ -50,25 +48,31 @@ struct analysis_inputs {
 // the next from the same parse cache. Pinned, since its session refers to its own loader
 class analysis_snapshot {
   public:
-    // Analyzes every root in `inputs`, borrowing unchanged files from `cache`.
+    // Analyzes every root in `inputs` over `base`, which must serve the inputs' files if given.
     // None once `cancel` is set, since the analysis then stopped partway
     [[nodiscard]] static auto build(analysis_inputs                        inputs,
                                     mod::parse_cache&                      cache,
                                     std::ostream&                          error_stream,
-                                    stdx::option<const std::atomic<bool>&> cancel = stdx::none)
+                                    stdx::option<const std::atomic<bool>&> cancel = stdx::none,
+                                    shared_base                            base   = stdx::none)
         -> stdx::option<stdx::box<analysis_snapshot>>;
 
     analysis_snapshot(u64                 revision,
                       bool                complete,
                       mod::overlay_loader files,
                       std::ostream&       error_stream,
-                      mod::parse_cache&   cache) noexcept;
+                      mod::parse_cache&   cache,
+                      shared_base         base) noexcept;
     ~analysis_snapshot() = default;
     MAKE_PINNED(analysis_snapshot);
 
     [[nodiscard]] auto revision() const noexcept -> u64 { return revision_; }
     // True if all roots were analyzed (not just open); needed for full refs and cleared diags
     [[nodiscard]] auto complete() const noexcept -> bool { return complete_; }
+    // The frozen layer this analysis was built over, if it was built over one
+    [[nodiscard]] auto base() const noexcept -> const shared_base& { return base_; }
+    // Whether the analysis read std, which a base would then save the next one from doing
+    [[nodiscard]] auto reached_std() const -> bool;
 
     // The analyzed module for `path`, if any root reached it
     [[nodiscard]] auto module_of(const std::filesystem::path& path) -> stdx::option<mod::module_t&>;
@@ -97,9 +101,14 @@ class analysis_snapshot {
     }
 
   private:
+    // Takes on the base's symbols and diagnostics, so the snapshot answers for every module
+    auto adopt_base(const source_text_lookup& lookup) -> void;
+
+  private:
     u64                           revision_;
     bool                          complete_;
     mod::overlay_loader           files_;
+    shared_base                   base_; // Before the session, which is built over it
     stdx::box<analysis_session>   session_;
     workspace_map                 workspace_index_;
     touched_modules               diagnostics_;

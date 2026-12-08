@@ -85,6 +85,8 @@ class layer {
 
     // What the analysis reported. Its GIR stays with the layer, so `gir` is always empty
     [[nodiscard]] auto result() noexcept -> outcome&;
+    // The layer's own modules as they were lowered
+    [[nodiscard]] auto modules() noexcept -> gsl::span<astgen::lowered_module>;
     // Seals the layer and its context so others can be built over it. Not for a cancelled one
     auto               freeze() -> void;
     [[nodiscard]] auto is_frozen() const noexcept -> bool;
