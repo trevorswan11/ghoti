@@ -100,6 +100,11 @@ auto analyzer::default_wrapper(const unit& owner, decl_id decl, usize written, c
 }
 
 auto compilation::analyze_decl(const unit& u, decl_id decl, const source& use) -> result<operand> {
+    // A revised module's declaration outside its changed bodies is its old unit's
+    if (const auto [home, at]{home_of(u, decl)}; home.get() != &u) {
+        return analyze_decl(*home, at, use);
+    }
+
     // A member of a type declared outside any call reads the type's namespace
     const auto owner{u.uir->decl_at(decl).owner};
     const auto scope{owner ? existing_nominal(u, *owner) : stdx::none};

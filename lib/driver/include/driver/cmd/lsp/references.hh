@@ -15,6 +15,11 @@ namespace ghoti::lsp {
 [[nodiscard]] auto definition_location_at(const mod::module_t& module, source_location target)
     -> stdx::option<located_span>;
 
+// The same in the text each file has in `manager`, which a module under a revision may not hold
+[[nodiscard]] auto definition_location_at(const mod::module_manager& manager,
+                                          const mod::module_t&       module,
+                                          source_location target) -> stdx::option<located_span>;
+
 // Every use of each definition in a module graph, found in one pass over its identifiers
 class reference_index {
   public:

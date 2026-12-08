@@ -174,6 +174,16 @@ class AST {
         }
     }
 
+    // Where the node, or the written type, stored at `index` starts, for walks over every one
+    [[nodiscard]] constexpr auto node_location_at(usize index) const noexcept
+        -> const source_location& {
+        return *nodes_.locations[index];
+    }
+    [[nodiscard]] constexpr auto type_location_at(usize index) const noexcept
+        -> const source_location& {
+        return *explicit_types_.locations[index];
+    }
+
     // The position just past the node's last token; see `data_pool_base::emplace_back`
     template <IndexableID ID>
     [[nodiscard]] constexpr auto end_location_of(ID id) const noexcept -> const source_location& {

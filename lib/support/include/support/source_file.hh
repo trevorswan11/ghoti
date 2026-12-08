@@ -53,6 +53,8 @@ class source_file {
     [[nodiscard]] auto line_count() const noexcept -> usize { return offsets_.size(); }
     // The byte offset of `loc`
     [[nodiscard]] auto offset_of(source_location loc) const noexcept -> usize;
+    // The location of the byte at `offset`, or the end of the text past it
+    [[nodiscard]] auto location_of(usize offset) const noexcept -> source_location;
 
     [[nodiscard]] constexpr operator std::string_view() const noexcept { return source_; }
     [[nodiscard]] constexpr operator const std::string&() const noexcept { return source_; }

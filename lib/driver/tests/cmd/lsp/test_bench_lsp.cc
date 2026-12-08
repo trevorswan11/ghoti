@@ -156,6 +156,14 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     INFO(fmt::format("{} diagnostics: {}", work.name, session.diagnostics(uri).dump()));
     REQUIRE(session.diagnostics(uri).empty());
 
+    // Edits are timed on a settled server, as after the first pause in typing. References wait
+    // for the analysis of the whole workspace, which the edits that follow build on
+    {
+        auto params = at();
+        params.set("context", {{"includeDeclaration", true}});
+        DISCARD(session.request("textDocument/references", std::move(params)));
+    }
+
     // Each edit adds a comment, so nothing semantic changes and the target stays put
     usize      edits{0};
     const auto edited{[&] { return fmt::format("{}// edit {}\n", text, ++edits); }};

@@ -48,6 +48,13 @@ auto source_file::offset_of(source_location loc) const noexcept -> usize {
     return offsets_[loc.line] + std::min(loc.column, line->size());
 }
 
+auto source_file::location_of(usize offset) const noexcept -> source_location {
+    const auto at{std::min(offset, source_.size())};
+    const auto next{std::ranges::upper_bound(offsets_, at)};
+    const auto line{static_cast<usize>(next - offsets_.begin()) - 1};
+    return {line, at - offsets_[line]};
+}
+
 auto source_file::get_diagnostic_strings_at(const source_location& loc) const
     -> std::pair<std::string_view, stdx::option<std::string>> {
     PROFILE_FUNCTION();

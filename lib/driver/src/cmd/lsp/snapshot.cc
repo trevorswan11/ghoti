@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <ostream>
 #include <string>
@@ -60,11 +61,121 @@ analysis_snapshot::analysis_snapshot(u64                 revision,
           base_ ? stdx::make_box<analysis_session>(files_, error_stream, cache, (*base_)->session())
                 : stdx::make_box<analysis_session>(files_, error_stream, cache)} {}
 
+analysis_snapshot::analysis_snapshot(u64                         revision,
+                                     mod::overlay_loader         files,
+                                     std::ostream&               error_stream,
+                                     mod::parse_cache&           cache,
+                                     stdx::rc<analysis_snapshot> under) noexcept
+    : revision_{revision}, complete_{true}, files_{std::move(files)}, base_{under->base_},
+      under_{std::move(under)},
+      session_{stdx::make_box<analysis_session>(files_, error_stream, cache, *under_->session_)} {}
+
+auto analysis_snapshot::hold_files(gsl::span<const std::filesystem::path> roots) -> void {
+    roots_.assign(roots.begin(), roots.end());
+    std::ranges::sort(roots_);
+    for (const auto& [path, mod] : std::as_const(*session_).get_manager()) {
+        held_.emplace_back<held_file>(
+            {.module = mod.get(),
+             .stamp  = files_.overlay_of(path) ? stdx::none : files_.stamp_of(path)});
+    }
+}
+
+auto analysis_snapshot::changed_since(analysis_inputs& inputs) const
+    -> stdx::option<std::vector<std::filesystem::path>> {
+    PROFILE_FUNCTION();
+    if (!is_kept() || (base_ && !(*base_)->serves(inputs.files))) { return stdx::none; }
+    auto roots{inputs.roots};
+    std::ranges::sort(roots);
+    if (roots != roots_) { return stdx::none; }
+
+    // An embedded file is no module's text, so a change to one is read by a whole analysis
+    for (const auto& [path, was] : std::as_const(*session_).get_ctx().embed_cache) {
+        std::ifstream file{path, std::ios::binary};
+        const auto now{file.is_open() ? stdx::option<std::string>{string_utils::read_stream(file)}
+                                      : stdx::none};
+        if (now != was) { return stdx::none; }
+    }
+
+    std::vector<std::filesystem::path> changed;
+    for (const auto& held : held_) {
+        const auto&            path{held.module->path};
+        const std::string_view was{held.module->source};
+        if (const auto open{inputs.files.overlay_of(path)}) {
+            if (std::string_view{*open} != was) { changed.emplace_back(path); }
+            continue;
+        }
+        if (held.stamp && inputs.files.stamp_of(path) == held.stamp) { continue; }
+        // Closed, or saved with the text it had: the file is read to find out
+        const auto now{inputs.files.load(path)};
+        if (!now || std::string_view{*now} != was) { changed.emplace_back(path); }
+    }
+    return changed;
+}
+
+auto analysis_snapshot::revise(analysis_inputs                        inputs,
+                               mod::parse_cache&                      cache,
+                               std::ostream&                          error_stream,
+                               stdx::option<const std::atomic<bool>&> cancel,
+                               stdx::rc<analysis_snapshot>            under,
+                               gsl::span<const std::filesystem::path> changed)
+    -> stdx::option<stdx::box<analysis_snapshot>> {
+    PROFILE_FUNCTION();
+    ASSERT(under->is_kept(), "only a kept analysis is revised");
+    auto  snapshot{stdx::make_box<analysis_snapshot>(
+        inputs.revision, std::move(inputs.files), error_stream, cache, std::move(under))};
+    auto& session{*snapshot->session_};
+    if (!changed.empty() && session.revise(changed, cancel) != analysis_session::revised::DONE) {
+        return stdx::none;
+    }
+
+    const auto&              below{*snapshot->under_};
+    const auto&              manager{session.get_manager()};
+    const source_text_lookup lookup{
+        [&manager](const std::filesystem::path& path) -> stdx::option<const source_file&> {
+            const auto found{manager.find_loaded(path)};
+            if (!found) { return stdx::none; }
+            return found->source;
+        }};
+
+    // Everything but the revised modules reads as it did, plus what this analysis found in it
+    snapshot->workspace_index_ = below.workspace_index_;
+    const auto& reported{session.parent_reports_of()};
+    const auto& reported_below{below.session_->parent_reports_of()};
+    for (const auto& [path, own] : below.diagnostics_) {
+        const auto module{manager.find_loaded(path)};
+        if (module && manager.owns(*module)) { continue; }
+        const auto more{reported.find(path)};
+        if (more == reported.end() || !module) {
+            snapshot->diagnostics_.emplace_back(path, own);
+            continue;
+        }
+
+        layer_reports all{};
+        const auto    add{[&](const layer_reports& from) {
+            for (const auto& d : from.errors) { all.errors.push_back(d); }
+            for (const auto& w : from.warnings) { all.warnings.push_back(w); }
+        }};
+        add(more->second);
+        if (const auto earlier{reported_below.find(path)}; earlier != reported_below.end()) {
+            add(earlier->second);
+        }
+        all.errors.remove_duplicates();
+        all.warnings.remove_duplicates();
+        snapshot->diagnostics_.emplace_back(path, to_lsp_diagnostics(*module, lookup, all));
+    }
+    for (const auto& [path, mod] : manager) {
+        snapshot->workspace_index_.insert_or_assign(path, module_workspace_symbols(*mod));
+        snapshot->diagnostics_.emplace_back(path, to_lsp_diagnostics(*mod, lookup));
+    }
+    return snapshot;
+}
+
 auto analysis_snapshot::build(analysis_inputs                        inputs,
                               mod::parse_cache&                      cache,
                               std::ostream&                          error_stream,
                               stdx::option<const std::atomic<bool>&> cancel,
-                              shared_base base) -> stdx::option<stdx::box<analysis_snapshot>> {
+                              shared_base                            base,
+                              bool keep) -> stdx::option<stdx::box<analysis_snapshot>> {
     PROFILE_FUNCTION();
     const auto cancelled{[cancel] { return cancel && cancel->load(std::memory_order_relaxed); }};
 
@@ -77,7 +188,8 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
     auto& session{*snapshot->session_};
 
     // One analysis covers every root, so a module many of them import is checked once
-    for (const auto& [root, error] : session.analyze_all(inputs.roots, cancel)) {
+    const bool kept{keep && inputs.complete};
+    for (const auto& [root, error] : session.analyze_all(inputs.roots, cancel, kept)) {
         // A root whose file is gone (deleted, or its drive unmounted) is kept for when it returns
         if (error.get_error() != mod::error::PATH_DOES_NOT_EXIST) {
             fmt::println(
@@ -85,6 +197,7 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
         }
     }
     if (cancelled()) { return stdx::none; }
+    if (kept) { snapshot->hold_files(inputs.roots); }
 
     // Only what this analysis reached is indexed
     const auto&              manager{session.get_manager()};

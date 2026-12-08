@@ -1027,17 +1027,21 @@ auto analyzer::declared_global(ref r) const -> stdx::option<decl_id> {
 }
 
 auto analyzer::member_scope(decl_id decl) const -> stdx::option<nominal&> {
-    const auto owner{mod().decl_at(decl).owner};
+    const auto [home, at]{comp_.home_of(u_, decl)};
+    const auto owner{home->uir->decl_at(at).owner};
+    // A revised module's unit and its old one number their instructions apart
+    const bool revised{home.get() != &u_ || comp_.is_revised(u_)};
     for (auto s{scope_}; s; s = s->enclosing) {
-        if (owner == s->inst) { return *s; }
+        if (owner == s->inst && (!revised || s->owner == home)) { return *s; }
     }
     return stdx::none;
 }
 
 auto analyzer::impl_scope(decl_id decl) const -> stdx::option<impl_instance&> {
-    const auto owner{mod().decl_at(decl).owner};
+    const auto [home, at]{comp_.home_of(u_, decl)};
+    const auto owner{home->uir->decl_at(at).owner};
     const auto declares{[&](const impl_instance& applied) {
-        return owner == applied.entry->inst && &u_ == applied.entry->owner.get();
+        return owner == applied.entry->inst && home == applied.entry->owner;
     }};
     if (impl_ && declares(*impl_)) { return *impl_; }
     for (auto s{scope_}; s; s = s->enclosing) {

@@ -26,7 +26,7 @@ namespace ghoti::lsp {
 class analysis_worker {
   public:
     // Called on the worker thread with each analysis that ran to completion
-    using finished_callback = std::function<void(stdx::box<analysis_snapshot>)>;
+    using finished_callback = std::function<void(stdx::rc<analysis_snapshot>)>;
 
   public:
     analysis_worker(std::ostream& error_stream, finished_callback on_finished);
@@ -45,9 +45,12 @@ class analysis_worker {
   private:
     auto run(const std::stop_token& stop) -> void;
 
-    // Builds `inputs` over the base when one serves them, asking for one if std was read without
-    [[nodiscard]] auto analyze(analysis_inputs inputs)
-        -> stdx::option<stdx::box<analysis_snapshot>>;
+    // Builds `inputs` over the base when one serves them, asking for one if std was read without.
+    // A complete analysis is kept, for the revisions that follow it
+    [[nodiscard]] auto analyze(analysis_inputs inputs) -> stdx::rc<analysis_snapshot>;
+
+    // `inputs` over the kept analysis, when all that changed since it is inside function bodies
+    [[nodiscard]] auto revise(const analysis_inputs& inputs) -> stdx::rc<analysis_snapshot>;
 
   private:
     std::ostream&     error_stream_;
@@ -56,6 +59,10 @@ class analysis_worker {
     base_builder      bases_; // The std layer analyses go over once it is ready
     // False when `GHOTI_LSP_LAYERS=0` asks for every analysis to start from nothing
     bool layered_;
+    // The last complete analysis, which later ones revise. The worker thread's alone
+    stdx::rc<analysis_snapshot> kept_;
+    // Whether the last revision analyzed any body again, so the kept analysis has fallen behind
+    bool behind_{false};
 
     std::mutex                               mutex_;
     std::condition_variable_any              wake_;

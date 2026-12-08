@@ -1067,6 +1067,10 @@ auto index_names(lowered_module& item) -> void {
         });
     }
 
+    order_positions(m);
+}
+
+auto order_positions(mod::module_t& m) -> void {
     // Lowering and Sema can each find the same identifier in source order
     auto&      positions{m.identifier_positions};
     const auto by_position{

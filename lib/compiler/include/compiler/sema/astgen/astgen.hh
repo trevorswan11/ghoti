@@ -53,6 +53,9 @@ struct lowered_module {
 // Records what lowering resolved into the module's LSP tables
 auto index_names(lowered_module& item) -> void;
 
+// Sorts the identifiers a module's analysis indexed by where they are written, each kept once
+auto order_positions(mod::module_t& m) -> void;
+
 // Lowers `root` and every module it imports, directly or not, once each and in load order
 [[nodiscard]] auto lower_reachable(mod::module_t& root, const settings& cx)
     -> std::vector<lowered_module>;

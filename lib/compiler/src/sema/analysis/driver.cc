@@ -119,6 +119,9 @@ compilation::compilation(sema::context&         ctx,
         ASSERT(ctx_.modules.owns(*lowered.source), "a layer lowers only its own modules");
         add_unit(*lowered.source, lowered.result.uir);
     }
+    for (const auto& revised : prog.revised) {
+        if (!add_revision(revised)) { misfit_ = true; }
+    }
 }
 
 auto compilation::add_unit(mod::module_t& source, const module_t& uir, bool late) -> const unit& {
@@ -257,11 +260,17 @@ auto compilation::prelude_type(std::string_view name, const unit& user, const so
 auto compilation::run(bool keep) -> outcome {
     PROFILE_FUNCTION();
     ASSERT(!frozen_, "a frozen analysis isn't run again");
+    if (misfit_) {
+        return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .misfit = true};
+    }
     analyze_roots();
     drain_queue();
     check_bounded_generics();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
+    }
+    if (misfit_) {
+        return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .misfit = true};
     }
     check_main_visibility();
     check_call_modifiers();
@@ -300,6 +309,8 @@ auto compilation::analyze_roots() -> void {
     // Every impl is known before anything looks a member up
     for (usize i{inherited_units_}; i < units_.size(); ++i) {
         const auto& u{*units_[i]};
+        // A revised module's impls are its old unit's
+        if (revision_of(u)) { continue; }
         for (const auto decl : u.uir->root_namespace().decls) {
             if (u.uir->decl_at(decl).kind == decl_kind::IMPL) { register_impl(u, decl); }
         }
@@ -312,6 +323,11 @@ auto compilation::analyze_roots() -> void {
     for (usize i{inherited_units_}; i < roots; ++i) {
         const auto& u{*units_[i]};
         if (prelude_unit_ && u.index == *prelude_unit_) { continue; }
+        if (const auto rev{revision_of(u)}) {
+            analyze_revision(*rev);
+            if (cancelled()) { return; }
+            continue;
+        }
         // A module an earlier analysis checked is analyzed only where something reaches it
         const bool checked{opts_.check_all && !opts_.checked_before.contains(u.source.get())};
         for (const auto decl : u.uir->root_namespace().decls) {
@@ -980,8 +996,10 @@ struct layer::state {
     stdx::option<outcome>                     result{};
 
     state(sema::context& c, layer_input in)
-        : ctx{c}, input{std::move(in)},
-          prog{.root = input.roots.front(), .modules = input.modules, .roots = input.roots} {}
+        : ctx{c}, input{std::move(in)}, prog{.root    = input.roots.front(),
+                                             .modules = input.modules,
+                                             .roots   = input.roots,
+                                             .revised = input.revised} {}
 };
 
 layer::layer(sema::context&             ctx,

@@ -133,4 +133,39 @@ TEST_CASE("A parse keeps its file's fingerprints") {
     CHECK(parsed->prints == prints_of(MODULE));
 }
 
+TEST_CASE("Tokens lexed again around an edit are those of the whole text") {
+    constexpr std::string_view TEXT{R"(const a = 1..=2; // one
+const text =
+    \\first
+    \\second
+;
+const b = a >>= 3;
+/// documented
+const c = "s" ++ 'c';
+const @"raw" = @sizeOf(u8) + 0x1F + 1.5e3;
+)"};
+    const auto                 old{mod::lex_tokens(TEXT)};
+    const auto                 written{GENERATE(as<std::string_view>{},
+                                                "",
+                                                " ",
+                                                "\n",
+                                                "x",
+                                                "=",
+                                                ".",
+                                                "\"",
+                                                "//",
+                                                "\\\\",
+                                                "    \\\\third\n",
+                                                "const d = 4;\n")};
+    const auto                 removed{GENERATE(0UZ, 1UZ, 2UZ, 7UZ)};
+
+    // Every place the edit could be made
+    for (usize at{0}; at + removed <= TEXT.size(); ++at) {
+        std::string text{TEXT};
+        text.replace(at, removed, written);
+        INFO(text);
+        REQUIRE(mod::relex_tokens(TEXT, old, text) == mod::lex_tokens(text));
+    }
+}
+
 } // namespace ghoti::tests

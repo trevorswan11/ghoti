@@ -419,4 +419,200 @@ TEST_CASE("An analysis records the functions whose bodies ran at compile time") 
     CHECK(over.layer->comptime_read().contains(&module));
 }
 
+namespace {
+
+constexpr std::string_view REVISED_SHAPES{R"(
+pub const Shape = interface {
+    const area = fn(&self): i32;
+};
+
+pub const Square = struct {
+    pub side: i32,
+
+    pub const grown = fn(&self, by: i32): i32 { return self.side + by; };
+    pub const twice = fn(&self): i32 { return self.grown(0) + self.grown(0); };
+};
+
+impl Shape for Square {
+    pub const area = fn(&self): i32 { return self.side * self.side; };
+}
+
+const helper = fn(n: i32): i32 { return n + 1; };
+
+pub const largest = fn(shapes: []Square): i32 {
+    let mut best: i32 = 0;
+    for (shapes) |shape| {
+        if (shape.area() > best) { best = helper(shape.area()); }
+    }
+    return best;
+};
+
+test "squares" {
+    let one = Square{ .side = 1 };
+    @assert(one.twice() == 2);
+}
+)"};
+
+constexpr std::string_view REVISED_MAIN{R"(
+import "revised_shapes.gh" as shapes;
+
+pub const run = fn(): i32 {
+    let first = shapes.Square{ .side = 2 };
+    return first.area() + first.twice();
+};
+)"};
+
+// `text` with the first `from` replaced by `to`, which must be there
+[[nodiscard]] auto with(std::string_view text, std::string_view from, std::string_view to)
+    -> std::string {
+    const auto at{text.find(from)};
+    REQUIRE(at != std::string_view::npos);
+    std::string out{text};
+    out.replace(at, from.size(), to);
+    return out;
+}
+
+// `shapes` analyzed over `whole` only where its bodies changed reports what a fresh analysis does
+auto check_revised(mod::overlay_loader&         loader,
+                   analysis&                    whole,
+                   const std::filesystem::path& shapes,
+                   const std::filesystem::path& main,
+                   const std::string&           text) -> void {
+    const auto sealed{whole.layer->digest()};
+    REQUIRE(loader.add(shapes, text));
+
+    analysis    revision{loader, whole};
+    const auto& before{UNWRAP(std::as_const(*whole.modules).find_loaded(shapes))};
+    const auto  after{UNWRAP(revision.modules->try_revise_file_module(shapes))};
+    const auto  read{whole.layer->comptime_read().find(&before)};
+    auto        revised{UNWRAP(sema::revised_bodies(
+        before,
+        mod::lex_tokens(before.source),
+        *after,
+        read != whole.layer->comptime_read().end() ? read->second : mod::comptime_read_set{}))};
+
+    sema::layer_input input;
+    input.roots.emplace_back(after.get());
+    const auto cfg{sema::cfg_context::from(*revision.ctx)};
+    input.modules = sema::astgen::lower_reachable(std::vector{after},
+                                                  {.cfg = cfg, .modules = *revision.modules});
+    REQUIRE(input.modules.size() == 1);
+    input.revised.emplace_back(std::move(revised));
+    const sema::analyze_options opts{
+        .check_all = true, .index = true, .test_all = revision.ctx->testing};
+    revision.layer =
+        stdx::make_nullable_box<sema::layer>(*revision.ctx, std::move(input), opts, *whole.layer);
+    REQUIRE_FALSE(revision.layer->result().misfit);
+
+    analysis fresh{loader, stdx::none};
+    fresh.run(std::vector{main, shapes}, stdx::none);
+    INFO("revised:\n" << joined(revision.reported()));
+    INFO("fresh:\n" << joined(fresh.reported()));
+    CHECK(revision.reported() == fresh.reported());
+    CHECK(whole.layer->digest() == sealed);
+}
+
+} // namespace
+
+TEST_CASE("A module revised inside its function bodies is analyzed again only there") {
+    mod::overlay_loader loader;
+    const auto          shapes{program_dir() / "revised_shapes.gh"};
+    const auto          main{program_dir() / "revised_main.gh"};
+    REQUIRE(loader.add(shapes, std::string{REVISED_SHAPES}));
+    REQUIRE(loader.add(main, std::string{REVISED_MAIN}));
+
+    analysis whole{loader, stdx::none};
+    whole.run(std::vector{main, shapes}, stdx::none);
+    REQUIRE(whole.reported().empty());
+    whole.layer->freeze();
+
+    SECTION("a body that still checks reports nothing") {
+        check_revised(loader,
+                      whole,
+                      shapes,
+                      main,
+                      with(REVISED_SHAPES, "return n + 1;", "let more = n + 2;\n    return more;"));
+    }
+    SECTION("an error in a function's body is reported where it is now") {
+        check_revised(loader,
+                      whole,
+                      shapes,
+                      main,
+                      with(REVISED_SHAPES, "return n + 1;", "\n\n    return n + true;"));
+    }
+    SECTION("a method reads its type's fields and sibling methods") {
+        check_revised(loader,
+                      whole,
+                      shapes,
+                      main,
+                      with(REVISED_SHAPES,
+                           "return self.grown(0) + self.grown(0);",
+                           "return self.grown(self.side) + self.missing;"));
+    }
+    SECTION("an impl's method reads the type it is for") {
+        check_revised(loader,
+                      whole,
+                      shapes,
+                      main,
+                      with(REVISED_SHAPES, "return self.side * self.side;", "return self.sides;"));
+    }
+    SECTION("a test's body is checked again") {
+        check_revised(loader,
+                      whole,
+                      shapes,
+                      main,
+                      with(REVISED_SHAPES, "@assert(one.twice() == 2);", "@assert(one.thrice());"));
+    }
+    SECTION("comments written around a changed body move what follows") {
+        check_revised(
+            loader,
+            whole,
+            shapes,
+            main,
+            with(with(REVISED_SHAPES, "return n + 1;", "// adds\n    return n + helper.missing;"),
+                 "const helper",
+                 "// helps\n\nconst helper"));
+    }
+    SECTION("a body naming a type declared inside it") {
+        check_revised(loader,
+                      whole,
+                      shapes,
+                      main,
+                      with(REVISED_SHAPES,
+                           "return n + 1;",
+                           "const Pair = struct { a: i32, b: i32 };\n"
+                           "    let pair = Pair{ .a = n, .b = 1 };\n    return pair.a + pair.c;"));
+    }
+}
+
+TEST_CASE("A change outside the bodies the interface leaves out is no body revision") {
+    mod::overlay_loader loader;
+    const auto          shapes{program_dir() / "unrevised_shapes.gh"};
+    REQUIRE(loader.add(shapes, std::string{REVISED_SHAPES}));
+    analysis whole{loader, stdx::none};
+    whole.run(shapes, stdx::none);
+    whole.layer->freeze();
+    const auto& before{UNWRAP(std::as_const(*whole.modules).find_loaded(shapes))};
+
+    const auto revised{[&](const std::string& text) {
+        REQUIRE(loader.add(shapes, text));
+        analysis   next{loader, whole};
+        const auto after{UNWRAP(next.modules->try_revise_file_module(shapes))};
+        // How many bodies changed, when nothing else did
+        return sema::revised_bodies(before, mod::lex_tokens(before.source), *after, {})
+            .transform([](const auto& revision) { return revision.bodies.size(); });
+    }};
+    CHECK(revised(with(REVISED_SHAPES, "return n + 1;", "return n + 2;")) == 1UZ);
+    CHECK_FALSE(revised(with(REVISED_SHAPES, "fn(n: i32): i32", "fn(n: i64): i64")));
+    CHECK_FALSE(revised(with(REVISED_SHAPES, "const helper", "const other = 1;\nconst helper")));
+
+    SECTION("comments and spacing change no body") {
+        CHECK(revised(std::string{REVISED_SHAPES}) == 0UZ);
+        CHECK(revised(with(REVISED_SHAPES, "pub side: i32,", "pub side: i32, // wide")) == 0UZ);
+        CHECK(revised(with(REVISED_SHAPES, "return n + 1;", "return n  +  1;")) == 0UZ);
+        CHECK(revised(with(REVISED_SHAPES, "return best;", "return best; // most")) == 0UZ);
+        CHECK(revised(with(REVISED_SHAPES, "const helper", "\n\n// helps\nconst helper")) == 0UZ);
+    }
+}
+
 } // namespace ghoti::tests

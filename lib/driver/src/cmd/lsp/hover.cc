@@ -48,10 +48,11 @@ auto doc_comment_for(const mod::module_manager& manager,
         return stdx::none;
     }};
 
-    if (const auto def{entry.get_identifier_definition(id)}) {
+    if (const auto held{entry.get_identifier_definition(id)}) {
+        const auto def{manager.current(entry, *held)};
         // Finds the `builtin` module too, which lives outside the module table
-        if (const auto found{manager.find_loaded(def->path)}) { return lookup(*found, def->span); }
-        return lookup(entry, def->span);
+        if (const auto found{manager.find_loaded(def.path)}) { return lookup(*found, def.span); }
+        return lookup(entry, def.span);
     }
 
     if (auto own{lookup(entry, {entry.ast.location_of(id), entry.ast.end_location_of(id)})}) {
