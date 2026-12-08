@@ -96,10 +96,37 @@ class compilation {
 
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
+    // An analysis layered over the frozen `parent`: it starts from everything the parent found,
+    // adds `prog`'s modules as its own units, and leaves what the parent made unwritten
+    compilation(sema::context&         ctx,
+                const program&         prog,
+                const analyze_options& opts,
+                const compilation&     parent);
     ~compilation() = default;
     MAKE_PINNED(compilation);
 
-    [[nodiscard]] auto run() -> outcome;
+    // `keep` leaves the GIR here for an analysis layered over this one, so the outcome has none
+    [[nodiscard]] auto run(bool keep = false) -> outcome;
+    // Resolves what a layer would otherwise have to finish in place, then seals what was made
+    auto               freeze() -> void;
+    [[nodiscard]] auto is_frozen() const noexcept -> bool { return frozen_; }
+    // A hash of the state a layer over this analysis must leave as it is, for checking that it did
+    [[nodiscard]] auto sealed_digest() const -> u64;
+    // Whether this analysis added `u`, rather than a parent's
+    [[nodiscard]] auto owns(const unit& u) const noexcept -> bool {
+        return u.index >= inherited_units_;
+    }
+    // The global `symbol` names, here or in a parent's GIR
+    [[nodiscard]] auto global_named(std::string_view symbol) const
+        -> stdx::option<const gir::global_decl&>;
+    // A sealed function's body counts as analyzed once this analysis ran it too
+    [[nodiscard]] auto body_analyzed(const instance& fn) const -> bool {
+        return fn.analyzed || analyzed_sealed_.contains(&fn);
+    }
+    // How many of `g`'s instances its own instances made, and whether that ran away
+    [[nodiscard]] auto growth_of(generic_fn& g) -> generic_growth&;
+    // The number `generic_value_type` gave `g`'s value
+    [[nodiscard]] auto value_id_of(const generic_fn& g) const -> u32;
 
     [[nodiscard]] auto ctx() noexcept -> sema::context& { return ctx_; }
     [[nodiscard]] auto constants() noexcept -> ip::pool& { return ctx_.pool.intern(); }
@@ -461,12 +488,22 @@ class compilation {
                               const stdx::option<diagnostic_note>& note = stdx::none)
         -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
+    // Whether names in `u` are recorded: a parent's module already holds its own
+    [[nodiscard]] auto indexing(const unit& u) const noexcept -> bool {
+        return opts_.index && owns(u);
+    }
     // Whether `analyze_options::cancel` was set, which stops the analysis at its next declaration
     [[nodiscard]] auto cancelled() noexcept -> bool {
         if (!cancelled_ && opts_.cancel) {
             cancelled_ = opts_.cancel->load(std::memory_order_relaxed);
         }
         return cancelled_;
+    }
+    // `cancelled` for a compile-time evaluation, which reads the flag once every few thousand
+    // instructions so a long one stops soon after an edit
+    [[nodiscard]] auto evaluation_cancelled() noexcept -> bool {
+        constexpr usize INTERVAL{4'096};
+        return ++evaluated_ % INTERVAL == 0 ? cancelled() : cancelled_;
     }
     // Whether `u` is the program's root module, whose own items are kept whatever reaches them
     [[nodiscard]] auto is_root(const unit& u) const noexcept -> bool;
@@ -513,7 +550,10 @@ class compilation {
         return fmt::format(".{}.{}", kind, literal_globals_++);
     }
     // Records that a declaration's value was given a GIR global
-    auto note_storage(const unit& u, decl_id decl) -> void {
+    // The analysis state of a member of a type or applied impl, kept here when a parent sealed it
+    [[nodiscard]] auto member_state(nominal& n, decl_id decl) -> decl_state&;
+    [[nodiscard]] auto member_state(impl_instance& applied, decl_id decl) -> decl_state&;
+    auto               note_storage(const unit& u, decl_id decl) -> void {
         decls_[u.index][std::to_underlying(decl)].has_storage = true;
     }
     [[nodiscard]] auto has_storage(const unit& u, decl_id decl) const -> bool {
@@ -677,6 +717,21 @@ class compilation {
     // A finished call's value, or none for one whose failure was already reported
     using memo_entry = stdx::option<operand>;
 
+    // An impl's target and interface with a stand-in for each type parameter, which coherence
+    // compares
+    struct impl_pattern {
+        gsl::not_null<const impl_entry*> entry;
+        gsl::not_null<sema::type*>       target;
+        gsl::not_null<sema::type*>       iface;
+        type_set_t                       vars;
+    };
+
+    // What a sealed generic's value was given here: its type and the number it is spelled with
+    struct generic_value_entry {
+        gsl::not_null<sema::type*> type;
+        u32                        id;
+    };
+
   private:
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
@@ -778,7 +833,7 @@ class compilation {
     // Notes naming the compile-time calls in progress, innermost first
     auto add_call_notes(sema::diagnostic& d) const -> void;
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed
-    auto add_unit(mod::module_t& source, const module_t& uir) -> const unit&;
+    auto add_unit(mod::module_t& source, const module_t& uir, bool late = false) -> const unit&;
     // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
     [[nodiscard]] auto unify_patterns(sema::type&       a,
                                       sema::type&       b,
@@ -826,6 +881,7 @@ class compilation {
     sema::diagnostics                                                   logs_;
     ankerl::unordered_dense::set<std::string>                           root_globals_;
     bool                                                                cancelled_{false};
+    usize                                                               evaluated_{0};
     u32                                                                 ptr_bits_;
     std::vector<comptime_alloc>                                         allocs_;
     // Per declaration being resolved, whether it is a value's initializer rather than a block
@@ -851,8 +907,6 @@ class compilation {
     stdx::option<u32>     prelude_unit_;
     // Per math function, the unit of its kernel file once loaded
     std::array<stdx::option<u32>, magic_enum::enum_count<math_function>()> kernel_units_{};
-    // The first unit added mid-analysis, whose symbols are always qualified
-    stdx::option<u32> late_units_from_;
     // Per unit, the `and` / `or` ops by the first inst of their left side, built on first use
     std::vector<stdx::option<ankerl::unordered_dense::map<inst_id, std::vector<inst_id>>>>
         bool_starts_;
@@ -861,7 +915,11 @@ class compilation {
     // Each name an `export("...")` gives the linker, with the declaration that gave it
     ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> exported_names_;
     stdx::option<scoped_names>                                         declared_names_;
-    ankerl::unordered_dense::map<u64, u32>                             scope_numbers_;
+    // Whether `declared_names_` holds this analysis's own names, and how far it has scanned
+    bool                                   names_scanned_{false};
+    usize                                  names_units_{0};
+    usize                                  names_impls_{0};
+    ankerl::unordered_dense::map<u64, u32> scope_numbers_;
     // The declarations whose symbols are being chosen, innermost last
     std::vector<std::pair<u32, decl_id>> naming_;
     ankerl::unordered_dense::map<std::string, std::vector<std::pair<u32, inst_id>>>
@@ -905,6 +963,29 @@ class compilation {
     usize fields_depth_{0};
     // Types declared while fields resolved, which may hold the resolving ones by value
     std::vector<pending_fields> pending_fields_;
+
+    // Layering
+    stdx::option<const compilation&> parent_;
+    bool                             frozen_{false};
+    // How many units and impls came from the parent
+    u32   inherited_units_{0};
+    usize inherited_impls_{0};
+    // Each type a parent checked the impls of, which is checked again only for what is new here
+    type_set_t inherited_checks_;
+    // The patterns of every impl coherence has compared
+    std::vector<impl_pattern> impl_patterns_;
+    // Sealed functions whose bodies this analysis was asked for, and those it then ran
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>> requested_sealed_;
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>> analyzed_sealed_;
+    // The members of sealed types and applied impls first analyzed here, by owner and declaration
+    ankerl::unordered_dense::map<std::pair<uptr, decl_id>, decl_state> sealed_members_;
+    // The default methods of sealed applied impls first instantiated here, by method index
+    ankerl::unordered_dense::map<std::pair<gsl::not_null<const impl_instance*>, u32>, operand>
+                                                                                   sealed_defaults_;
+    ankerl::unordered_dense::map<gsl::not_null<const impl_instance*>, std::string> sealed_vtables_;
+    ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_growth> sealed_growth_;
+    ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_value_entry>
+        sealed_values_;
 };
 
 } // namespace ghoti::sema::analysis

@@ -204,14 +204,21 @@ auto compilation::new_generic_value(generic_fn& g, sema::type& signature) -> sem
                                                          ctx_.declared_types++}]};
     value_type.resolve<sema::types::function>(sig.params, sig.return_type, false, false, sig.conv);
     value_type.mark_generic_value();
-    g.value_type.emplace(value_type);
-    g.value_id = id;
+    if (g.sealed) {
+        sealed_values_.insert_or_assign(&g, generic_value_entry{.type = &value_type, .id = id});
+    } else {
+        g.value_type.emplace(value_type);
+        g.value_id = id;
+    }
     closure_generics_.emplace(&value_type, &g);
     return value_type;
 }
 
 auto compilation::generic_value_type(generic_fn& g) -> result<gsl::not_null<sema::type*>> {
     if (g.value_type) { return &*g.value_type; }
+    if (const auto here{sealed_values_.find(&g)}; here != sealed_values_.end()) {
+        return here->second.type;
+    }
     analyzer   sig{*this, *g.owner};
     const auto signature{TRY(sig.local_generic_signature(g.func, {}))};
     return &new_generic_value(g, *signature);
@@ -220,7 +227,7 @@ auto compilation::generic_value_type(generic_fn& g) -> result<gsl::not_null<sema
 auto compilation::generic_value(generic_fn& g) -> result<ip::index> {
     ASSERT(!g.env, "a capturing generic's value is its environment");
     auto& type{*TRY(generic_value_type(g))};
-    return constants().intern(fmt::format("gfn.{}", g.value_id), type);
+    return constants().intern(fmt::format("gfn.{}", value_id_of(g)), type);
 }
 
 auto compilation::known_generic(ip::index value) -> stdx::option<generic_fn&> {
@@ -1178,7 +1185,9 @@ auto analyzer::instance_for_signature(generic_fn&                  g,
     }
 
     auto binding{TRY(bind_generic(g, args, src))};
-    if (g.runaway && !comp_.has_instance(binding.key)) { return stdx::err{stop::POISON}; }
+    if (comp_.growth_of(g).runaway && !comp_.has_instance(binding.key)) {
+        return stdx::err{stop::POISON};
+    }
     auto& target_fn{*TRY(comp_.instance_for(g, std::move(binding)))};
     TRY(note_made_at(g, target_fn, src));
     TRY(comp_.infer_return(target_fn, u_, src));

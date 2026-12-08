@@ -128,6 +128,8 @@ struct instance {
     usize made_depth{0};
     // Whether going past the recursion limit to make this instance was reported
     bool depth_reported{false};
+    // A frozen analysis made it, so an analysis layered over that one must not write it
+    bool sealed{false};
 };
 
 // One `@[...]` entry with the operands of its arguments
@@ -149,6 +151,14 @@ struct attribute_site {
     ast::attribute_target     target;
     bool                      returns_void{false};
     stdx::option<const decl&> declared_by{};
+};
+
+// How a generic's instances have made one another
+struct generic_growth {
+    // Its instances chained past the recursion limit, or made too many of one another
+    bool runaway{false};
+    // How many of its instances were made by one of its own instances
+    usize self_made{0};
 };
 
 // A function declaration with comptime, `auto` or `type` parameters
@@ -180,13 +190,13 @@ struct generic_fn {
     stdx::option<u32> self_capture{};
     // A local generic's binding, which its instances are reported by
     std::string_view local_name{};
-    // Its instances chained past the recursion limit, or made too many of one another
-    bool runaway{false};
-    // How many of its instances were made by one of its own instances
-    usize self_made{0};
+    // How far its instances have run into one another
+    generic_growth growth{};
     // `I.f` used as a value: each call or signature takes the `f` of its receiver's impl of `I`
     stdx::option<sema::type&> dispatch{};
     std::string_view          dispatch_name{};
+    // A frozen analysis made it, so an analysis layered over that one must not write it
+    bool sealed{false};
 };
 
 // What a function declared inside a type sees of it

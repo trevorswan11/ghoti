@@ -1100,7 +1100,10 @@ auto lower_reachable(gsl::span<const gsl::not_null<mod::module_t*>> roots, const
         for (const auto& import : lowered.uir.imports()) {
             if (!import.path) { continue; }
             const auto loaded{cx.modules.find_file_module(*import.path)};
-            if (loaded && seen.insert(loaded.get()).second) { pending.emplace_back(loaded.get()); }
+            // A parent manager's module was lowered by the layer that owns it
+            if (loaded && cx.modules.owns(*loaded) && seen.insert(loaded.get()).second) {
+                pending.emplace_back(loaded.get());
+            }
         }
         out.emplace_back<lowered_module>({next, std::move(lowered)});
     }

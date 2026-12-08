@@ -375,7 +375,7 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
     case sema::type_kind::FUNCTION: {
         // A capturing generic's value is spelled by which generic it is
         if (const auto g{closure_generic(t)}; g && t.is_generic_value()) {
-            return fmt::format("gfn{}", g->value_id);
+            return fmt::format("gfn{}", value_id_of(*g));
         }
 
         // The convention is part of the type, so `extern fn` and a ghoti function differ
@@ -449,9 +449,10 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
 
         // Multi-way recursion explodes combinatorially before depth limits, so cap instances
         const bool self_made{fn_ && fn_->from_generic && &*fn_->from_generic == &g};
-        if (self_made && ++g.self_made > comp_.limits().recursion * SELF_MADE_PER_DEPTH &&
+        if (self_made &&
+            ++comp_.growth_of(g).self_made > comp_.limits().recursion * SELF_MADE_PER_DEPTH &&
             !comp_.speculating()) {
-            g.runaway           = true;
+            comp_.growth_of(g).runaway = true;
             made.depth_reported = true;
             return comp_.report(u_,
                                 src,
@@ -467,8 +468,9 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
     // Unbounded instantiation (like `f(n)` calling `f(n + 1)`) never halts if reused at limit
     if (made.made_depth > comp_.limits().recursion) {
         if (made.depth_reported) { return stdx::err{stop::POISON}; }
-        made.depth_reported = !comp_.speculating();
-        g.runaway |= made.depth_reported;
+        const bool reporting{!comp_.speculating()};
+        if (!made.sealed) { made.depth_reported = reporting; }
+        comp_.growth_of(g).runaway |= reporting;
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
@@ -1337,7 +1339,9 @@ auto analyzer::call_generic(generic_fn&              g,
     }
 
     // A recursion that ran past the limit has reported it, and any new instance would go on
-    if (g.runaway && !comp_.has_instance(binding.key)) { return stdx::err{stop::POISON}; }
+    if (comp_.growth_of(g).runaway && !comp_.has_instance(binding.key)) {
+        return stdx::err{stop::POISON};
+    }
     auto& target{*TRY(comp_.instance_for(g, std::move(binding)))};
     TRY(note_made_at(g, target, src));
 

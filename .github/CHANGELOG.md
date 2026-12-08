@@ -1177,6 +1177,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each file is still a program of its own: two files exporting the same symbol, or giving a type a method of the same name through their own interfaces, don't meet unless a file imports both
     - `zig build bench-lsp` measures an edit until the whole workspace is analyzed, and the server's peak memory
 - The compiler's type pool, analysis context and module manager can each be a layer over a frozen parent, finding the parent's types, interned values and modules instead of creating them again, and a frozen pool's types abort a debug build when written; nothing uses a layer yet, and this is the groundwork for the language server keeping its analysis of std between edits (#827)
+- An analysis can be layered over a frozen one: it starts from every declaration, instance, type and impl the parent resolved, analyzes only its own modules, and writes nothing the parent holds. A program analyzed over a frozen std reports what it does analyzed from nothing, in 0 to 5 ms against about 280 ms; nothing in the language server builds a layer yet (#827)
+- A long compile-time evaluation stops soon after an analysis is cancelled, which it checks for every 4,096 instructions, so an edit no longer waits for one to finish
+- Two overlapping impls of one interface are reported at the impl outside the interface's module, whichever order the modules were analyzed in, so the error lands in the program's file and not in the library's
 - Fixed: a method of a struct declared inside a function or `test` was reported as defining a symbol twice when a module-level struct had a method of the same name
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 

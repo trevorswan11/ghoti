@@ -222,7 +222,7 @@ auto compilation::nominal_of(const sema::type& t) -> stdx::option<nominal&> {
 
 auto compilation::name_nominal(sema::type& t, std::string_view name) -> void {
     const auto n{nominal_of(t)};
-    if (!n || n->name != default_name(t.get_kind())) { return; }
+    if (!n || n->sealed || n->name != default_name(t.get_kind())) { return; }
     // Each instance has its own, so the instance tells them apart
     n->name = n->enclosing ? fmt::format("{}.{}", n->enclosing->name, name) : std::string{name};
     ctx_.user_type_names.insert_or_assign(*n->type, lasting_name(n->name));

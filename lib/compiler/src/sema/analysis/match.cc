@@ -1795,14 +1795,14 @@ template <typename Lookup> void analyzer::bind_arm_names(const match_arm& arm, L
         auto       rec{record(inst)};
         const auto name{rec.str_field()};
         if (auto value{lookup(name)}) {
-            if (comp_.indexing()) { note_type(inst, *value); }
+            if (comp_.indexing(u_)) { note_type(inst, *value); }
             values_.insert_or_assign(inst, std::move(*value));
         }
     }
 }
 
 void analyzer::bind_arm_capture(inst_id capture, const operand& value) {
-    if (comp_.indexing()) { note_type(capture, value); }
+    if (comp_.indexing(u_)) { note_type(capture, value); }
     values_.insert_or_assign(capture, value);
 }
 

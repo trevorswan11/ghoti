@@ -1493,7 +1493,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         // The store that types an untyped `comptime let mut` is where its name's type is known
         const auto lhs_inst{as_inst(d.bin.lhs)};
         const auto lhs_tag{lhs_inst ? mod().tag_of(*lhs_inst) : tag::load};
-        if (comp_.indexing() && comptime_slot->path.empty() &&
+        if (comp_.indexing(u_) && comptime_slot->path.empty() &&
             (lhs_tag == tag::alloc_mut || lhs_tag == tag::alloc_comptime)) {
             note_type(*lhs_inst, *comptime_slot);
         }
@@ -1572,7 +1572,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         destination.address = gir::value{builder_.emit_alloca(type), type};
         destination.pointee = &type;
         values_.insert_or_assign(*as_inst(d.bin.lhs), operand{destination});
-        if (comp_.indexing()) { note_type(*as_inst(d.bin.lhs), operand{destination}); }
+        if (comp_.indexing(u_)) { note_type(*as_inst(d.bin.lhs), operand{destination}); }
     }
 
     const auto stored{

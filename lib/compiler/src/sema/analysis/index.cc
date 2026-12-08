@@ -76,6 +76,7 @@ auto analyzer::note_type(inst_id inst, const operand& value) -> void {
 }
 
 auto analyzer::note_type_at(const source& src, const operand& value) -> void {
+    if (!comp_.owns(u_)) { return; }
     auto&      m{*u_.source};
     const auto name{named_identifier(m, src, false)};
     if (!name) { return; }
@@ -101,7 +102,7 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
 
     // A member access is found under the cursor, `.len` too though it declares nothing
     if (const auto node{src.as_opt<ast::node_id>()};
-        comp_.indexing() && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
+        comp_.indexing(u_) && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
         m.add_identifier_position(*name);
     }
 
@@ -110,7 +111,7 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
 }
 
 auto analyzer::note_resolved_member(const source& src, const operand& member) -> void {
-    if (!comp_.indexing()) { return; }
+    if (!comp_.indexing(u_)) { return; }
     auto&      m{*u_.source};
     const auto name{named_identifier(m, src, true)};
     // `.name` hovered first as the literal it's written as, so its member's type replaces that
@@ -123,7 +124,7 @@ auto analyzer::note_member(const source&                       src,
                            stdx::option<ast::node_id>          decl,
                            stdx::option<ast::explicit_type_id> annotation,
                            stdx::option<sema::type&>           type) -> void {
-    if (!comp_.indexing()) { return; }
+    if (!comp_.indexing(u_)) { return; }
     auto&      m{*u_.source};
     const auto member{named_identifier(m, src, true)};
     if (!member) { return; }
@@ -138,7 +139,7 @@ auto analyzer::note_member(const source&                       src,
 }
 
 auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id decl) -> void {
-    if (!comp_.indexing()) { return; }
+    if (!comp_.indexing(u_)) { return; }
     const auto& d{owner.uir->decl_at(decl)};
     if (!d.node) { return; }
     const auto stmt{owner.source->ast.get_as_opt<ast::decl_stmt>(*d.node)};
@@ -147,14 +148,14 @@ auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id de
 }
 
 auto analyzer::note_declared_name(ast::node_id name, sema::type& type) -> void {
-    if (!comp_.indexing()) { return; }
+    if (!comp_.indexing(u_)) { return; }
     auto& m{*u_.source};
     m.add_identifier_position(name);
     DISCARD(m.set_sema_type_if(name, type));
 }
 
 auto analyzer::note_field(const source& src, sema::type& type, usize index) -> void {
-    if (!comp_.indexing()) { return; }
+    if (!comp_.indexing(u_)) { return; }
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
         st && index < st->ast_fields.size()) {
         const auto& field{st->ast_fields[index]};

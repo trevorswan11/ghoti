@@ -1130,14 +1130,11 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
 }
 
 auto analyzer::global_part(const ip::address_value& address, sema::type& type) -> gir::value {
-    const auto globals{comp_.gir().get_globals()};
-    const auto global{std::ranges::find_if(globals, [&](const auto g) {
-        return g->name == address.symbol || g->link_name == address.symbol;
-    })};
-    ASSERT(global != globals.end(), "an address of a part of a global names the global");
+    const auto global{comp_.global_named(address.symbol)};
+    ASSERT(global, "an address of a part of a global names the global");
 
     // Each step indexes the part reached so far, a struct by field and an array by element
-    auto* at{&(*global)->type};
+    auto* at{&global->type};
     auto  part{builder_.emit_global_addr(address.symbol, *at, type.is_constant())};
     for (const auto step : address.path) {
         auto& next{

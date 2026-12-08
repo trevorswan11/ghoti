@@ -32,6 +32,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
@@ -233,7 +234,7 @@ auto analyzer::analyze_function() -> result<void> {
         const bool  discarded{(param_flags & flags::PARAM_DISCARDED) != 0 || name == "_"};
         const auto& added{gir_fn_->add_param(discarded ? std::string{} : std::string{name}, type)};
         const gir::value value{added.id, type};
-        if (comp_.indexing()) { note_type(param, operand{value}); }
+        if (comp_.indexing(u_)) { note_type(param, operand{value}); }
         if (binding && binding->value) { continue; }
 
         // A slice parameter is passed in a slot of its own, and a written one is spilled to one
@@ -251,22 +252,29 @@ auto analyzer::analyze_function() -> result<void> {
 
     if (env_self) { bind_environment(*fn_->env, *env_self); }
 
-    // Attribute arguments may read the comptime parameters bound above
+    // Attribute args read comptime params above; sealed fns keep theirs, so folding stays local
+    stdx::option<sema::resolved_attributes> folded_here;
     if (!fn_->attributes) {
         const auto& d{mod().decl_at(fn_->decl)};
-        fn_->attributes = TRY(fold_attributes(
+        auto        folded{TRY(fold_attributes(
             attrs,
             {.target       = ast::attribute_target::FN,
              .returns_void = fn_->return_type->get_kind() == sema::type_kind::VOID_,
              .declared_by  = declares_literal(mod(), d, fn_->func) ? stdx::option<const decl&>{d}
-                                                                   : stdx::none}));
+                                                                   : stdx::none}))};
 
         // A body that starts with `@branchHint(.cold)` makes its function cold
-        fn_->attributes->cold = branch_hint_of(body) == ast::branch_hint::COLD;
+        folded.cold = branch_hint_of(body) == ast::branch_hint::COLD;
+        if (fn_->sealed) {
+            folded_here.emplace(folded);
+        } else {
+            fn_->attributes = folded;
+        }
     }
 
-    gir_fn_->set_attributes(*fn_->attributes);
-    if (fn_->attributes->naked) { TRY(check_naked_body()); }
+    const auto& attributes{fn_->attributes ? *fn_->attributes : *folded_here};
+    gir_fn_->set_attributes(attributes);
+    if (attributes.naked) { TRY(check_naked_body()); }
 
     const auto reported{comp_.report_count()};
     const auto out{analyze_body(body)};
@@ -282,7 +290,7 @@ auto analyzer::analyze_function() -> result<void> {
 
     auto& ret{*fn_->return_type};
     // A naked body owns its own control flow, so falling off its end is unreachable
-    if (fn_->attributes && fn_->attributes->naked) {
+    if (attributes.naked) {
         builder_.emit_unreachable();
     } else if (ret.get_kind() == sema::type_kind::VOID_) {
         builder_.emit_return();
@@ -356,6 +364,8 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     }
 
     for (const auto inst : body) {
+        // A cancelled evaluation unwinds as a failure, which its analysis never reports
+        if (is_comptime() && comp_.evaluation_cancelled()) { return stdx::err{stop::POISON}; }
         if (mod().tag_of(inst) == tag::str) { continue; }
         if (mod().tag_of(inst) == tag::yield) {
             const auto& d{mod().data_of(inst)};
@@ -404,7 +414,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             }
         }
 
-        if (comp_.indexing()) { note_type(inst, *value); }
+        if (comp_.indexing(u_)) { note_type(inst, *value); }
         values_.insert_or_assign(inst, std::move(*value));
         if (jump_) { return flow{}; }
         if (!is_comptime() && terminated()) { return flow{}; }

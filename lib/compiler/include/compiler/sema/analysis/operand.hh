@@ -37,6 +37,8 @@ struct unit {
     gsl::not_null<mod::module_t*>  source; // mutable since type payloads hold their module
     gsl::not_null<const module_t*> uir;
     u32                            index;
+    // Added mid-analysis, as a math kernel is, so its symbols are always qualified
+    bool late{false};
 };
 
 struct instance;
