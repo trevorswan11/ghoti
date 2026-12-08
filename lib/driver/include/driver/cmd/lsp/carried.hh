@@ -1,7 +1,10 @@
 #pragma once
 
+#include <stdx/option.hh>
+
 #include "compiler/module/module.hh"
 #include "compiler/module/text_shift.hh"
+#include "compiler/sema/error.hh"
 
 namespace ghoti::lsp {
 
