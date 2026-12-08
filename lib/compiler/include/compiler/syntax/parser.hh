@@ -520,8 +520,7 @@ class parser {
     // Reports an error the parser goes on past, unless one is already reported at its place
     auto note_recovered(diagnostic error) -> void;
 
-    // Whether the peek token can't continue an expression: it closes or separates, or starts a
-    // line
+    // Whether the peek token can't continue an expression
     [[nodiscard]] auto expression_ends() const noexcept -> bool;
 
     // Reports `error` and stands an expression for it, keeping `partial` if that much read

@@ -700,10 +700,6 @@ auto parser::parse_expression(bind_precedence precedence)
         advance();
         auto extended{(*infix)(*this, lhs_expression)};
         if (!extended) {
-            // An operator with nothing after it keeps what it was applied to. A `.` can't be
-            // read another way, so it does even where another reading is still to be tried
-            // The token that failed it is still ahead or is the statement's own `;`, so nothing
-            // past the expression was taken
             const auto at{extended.error().location()};
             const bool ahead{at &&
                              (at->line > peek_token_.line ||
