@@ -72,7 +72,27 @@ class aggregate_lowering {
 
     [[nodiscard]] auto is_large(llvm::Type* ty) const -> bool {
         return ty->isAggregateType() && ty->isSized() &&
-               layout_.getTypeAllocSize(ty).getFixedValue() > max_direct_aggregate_bytes;
+               (layout_.getTypeAllocSize(ty).getFixedValue() > max_direct_aggregate_bytes ||
+                part_count(ty, max_direct_aggregate_bytes + 1) > max_direct_aggregate_bytes);
+    }
+
+    // How many parts LLVM visits splitting a by-value `ty`, which zero-sized ones add to for free,
+    // counting no further than `limit`
+    [[nodiscard]] static auto part_count(llvm::Type* ty, u64 limit) -> u64 {
+        if (auto* array{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+            const u64 n{array->getNumElements()};
+            const u64 each{part_count(array->getElementType(), limit)};
+            return n > limit / each ? limit : std::max<u64>(1, n * each);
+        }
+        if (auto* record{llvm::dyn_cast<llvm::StructType>(ty)}) {
+            u64 total{0};
+            for (auto* field : record->elements()) {
+                total = std::min(limit, total + part_count(field, limit));
+                if (total == limit) { break; }
+            }
+            return std::max<u64>(1, total);
+        }
+        return 1;
     }
 
     [[nodiscard]] auto shape_of(llvm::FunctionType* fn_ty) const -> stdx::option<abi_shape> {

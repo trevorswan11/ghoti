@@ -73,6 +73,16 @@ TEST_CASE("a large by-value aggregate arrives as its caller's private copy") {
     CHECK(define_of(windows, "take_c").contains("ptr noalias nonnull align 8 dereferenceable(24)"));
 }
 
+TEST_CASE("a zero-sized aggregate of many elements is passed by pointer") {
+    const auto ir{ir_for(R"(
+        pub const take = fn(x: [2147483648]u0, y: i32): i32 { _ = x; return y; };
+        pub const few = fn(x: [3]u0, y: i32): i32 { _ = x; return y; };
+    )",
+                         "x86_64-unknown-linux-gnu")};
+    CHECK(define_of(ir, "take").contains("ptr noalias nonnull align 1 %x"));
+    CHECK(define_of(ir, "few").contains("[3 x {}] %x"));
+}
+
 TEST_CASE("a `&dyn I` parameter is a fat value with no pointer attributes") {
     const auto ir{ir_for(R"(
         const Named = interface { const name = fn(&self): i32; };
