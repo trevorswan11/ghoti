@@ -244,6 +244,8 @@ struct module_t {
     }
 };
 
+// Can be constructed with as a layer over `parent`, which must outlive it and no longer load or
+// change modules. What the parent holds is found there and never loaded again.
 class module_manager {
   public:
     using module_name_map = ankerl::unordered_dense::map<std::string,
@@ -255,8 +257,6 @@ class module_manager {
 
   public:
     explicit module_manager(source_loader& loader) noexcept : loader_{loader} {}
-    // A layer over `parent`, which must outlive it and no longer load or change modules. What the
-    // parent holds is found there and never loaded again, the `builtin` and start modules too
     module_manager(source_loader& loader, module_manager& parent) noexcept
         : loader_{loader}, parent_{parent} {}
     ~module_manager() = default;

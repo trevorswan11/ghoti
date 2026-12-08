@@ -696,8 +696,7 @@ class type {
     [[nodiscard]] auto to_string(stdx::option<const type_name_map&> names = stdx::none) const
         -> std::string;
 
-    // Set once its intern pool froze, after which nothing about the type may change. Layers over
-    // the pool and other threads read it as it is
+    // Set once its intern pool froze, after which nothing about the type may change
     [[nodiscard]] auto is_sealed() const noexcept -> bool { return sealed_; }
 
     // Intended for use on pass 1 only
@@ -876,11 +875,12 @@ declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const 
 }
 
 // All associated type lifetimes are tied to the pool, which interns them as `ip` entries
+//
+// Can be constructed as a layer over `parent`, whose intern pool must be frozen and outlive it. A
+// type the parent holds is found there, and anything new is allocated in `arena`
 class type_pool {
   public:
     explicit type_pool(ghoti::arena& arena);
-    // A layer over `parent`, whose intern pool must be frozen and outlive it. A type the parent
-    // holds is found there, at the same address, and anything new is allocated in `arena`
     type_pool(ghoti::arena& arena, const type_pool& parent);
     ~type_pool();
 

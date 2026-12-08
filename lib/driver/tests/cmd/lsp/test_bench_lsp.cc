@@ -45,8 +45,7 @@ struct workload {
 // One number per measurement, in milliseconds, in the order they were taken
 using measurements = std::vector<std::pair<std::string, f64>>;
 
-constexpr usize RUNS{5};
-// The one row that isn't a time
+constexpr usize            RUNS{5};
 constexpr std::string_view PEAK_MEMORY{"peak memory, MiB"};
 
 [[nodiscard]] auto elapsed_ms(clock::time_point since) -> f64 {

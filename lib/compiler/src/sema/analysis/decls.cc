@@ -301,14 +301,13 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
     const auto [it, fresh]{symbols_.try_emplace(symbol, u.index, decl)};
     if (!fresh && it->second != std::pair{u.index, decl}) {
         const auto& owner{*units_[it->second.first]};
-        // A member of a local type isn't among the declared names, and a declaration of another
-        // program analyzed alongside is no clash. Its scope tells either apart
+        // Local-type members aren't in declared names; sibling programs don't clash (scope tells)
         if ((!fixed && !entry) || !share_program(u, owner)) {
             symbol = fmt::format("m{}.{}", scope_number(u, d.owner), name);
             symbols_.try_emplace(symbol, u.index, decl);
             return symbol;
         }
-        const auto  node{owner.uir->decl_at(it->second.second).node};
+        const auto node{owner.uir->decl_at(it->second.second).node};
         return report(u,
                       src,
                       sema::error::DUPLICATE_SYMBOL,

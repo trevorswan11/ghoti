@@ -283,8 +283,7 @@ class compilation {
     // Every impl whose target is `target`, applied to it
     [[nodiscard]] auto impls_of(sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // `impls_of` for a lookup by member name written in `user`, which an impl in another of the
-    // programs analyzed together gives nothing
+    // `impls_of` for member lookup in `user`, ignoring impls from other co-analyzed programs
     [[nodiscard]] auto impls_seen_from(const unit& user, sema::type& target)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // Applies `target`'s impls once so type-only member reads report impl conflicts too
@@ -870,7 +869,7 @@ class compilation {
     std::vector<function_export> exports_;
     // Per unit, the `program::roots` that reach it in ascending order, built on first use
     stdx::option<std::vector<std::vector<u32>>> root_reach_;
-    std::vector<modified_call>   modified_calls_;
+    std::vector<modified_call>                  modified_calls_;
     // Each type whose impls were checked
     type_set_t checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>

@@ -142,8 +142,9 @@ class pool {
     [[nodiscard]] auto base_size() const noexcept -> usize { return base_size_; }
     [[nodiscard]] auto is_frozen() const noexcept -> bool { return frozen_; }
 
-    // Ends every change to the pool, so layers and other threads may read it. Its types are
-    // sealed, and one never resolved is forgotten, which leaves a layer to create its own
+    // Ends every change to the pool, so layers and other threads may read it.
+    //
+    // Its types are sealed, and one never resolved is forgotten for a layer to create on its own.
     auto freeze() -> void;
 
     // The type `key` names, created unresolved the first time it is asked for
@@ -186,10 +187,10 @@ class pool {
     stdx::option<const pool&> parent_;
     usize                     base_size_{0};
     bool                      frozen_{false};
-    std::vector<entry> entries_;
-    std::vector<value> values_;
-    type_key_map_t     type_keys_;
-    value_key_map_t    value_keys_;
+    std::vector<entry>        entries_;
+    std::vector<value>        values_;
+    type_key_map_t            type_keys_;
+    value_key_map_t           value_keys_;
 };
 
 } // namespace ghoti::ip

@@ -35,14 +35,12 @@ class analysis_session {
     ~analysis_session() = default;
     MAKE_MOVE_CONSTRUCTABLE_ONLY(analysis_session)
 
-    // Runs the pipeline for `entry_path` and returns its module regardless of errors. A root an
-    // earlier call checked in full is skipped, and `cancel` stops the analysis partway
+    // Analyzes `entry_path` (returns module even on error); skips checked roots, honors `cancel`
     [[nodiscard]] auto analyze(const std::filesystem::path&           entry_path,
                                stdx::option<const std::atomic<bool>&> cancel = stdx::none)
         -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic>;
 
-    // The same for every path in `entry_paths` at once: one analysis in which each is a program of
-    // its own. Returns the roots that couldn't be loaded, each with why
+    // Same for all `entry_paths` in one pass (each its own program); returns load errors per root
     [[nodiscard]] auto analyze_all(gsl::span<const std::filesystem::path> entry_paths,
                                    stdx::option<const std::atomic<bool>&> cancel = stdx::none)
         -> std::vector<std::pair<std::filesystem::path, mod::diagnostic>>;
