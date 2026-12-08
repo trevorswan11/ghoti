@@ -106,7 +106,8 @@ compilation::compilation(sema::context&         ctx,
       impl_patterns_{parent.impl_patterns_}, requested_sealed_{parent.requested_sealed_},
       analyzed_sealed_{parent.analyzed_sealed_}, sealed_members_{parent.sealed_members_},
       sealed_defaults_{parent.sealed_defaults_}, sealed_vtables_{parent.sealed_vtables_},
-      sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_} {
+      sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_},
+      comptime_read_{parent.comptime_read_} {
     names_units_ = parent.names_units_;
     names_impls_ = parent.names_impls_;
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");
@@ -1001,6 +1002,10 @@ layer::layer(layer&&) noexcept                    = default;
 auto layer::operator=(layer&&) noexcept -> layer& = default;
 
 auto layer::result() noexcept -> outcome& { return *state_->result; }
+
+auto layer::comptime_read() const noexcept -> const comptime_reads& {
+    return state_->comp->comptime_read();
+}
 
 auto layer::modules() noexcept -> gsl::span<astgen::lowered_module> {
     return state_->input.modules;

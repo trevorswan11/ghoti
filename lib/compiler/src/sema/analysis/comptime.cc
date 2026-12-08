@@ -71,6 +71,9 @@ auto compilation::call_comptime(const unit&            caller,
                                 instance&              fn,
                                 std::vector<ip::index> args) -> result<operand> {
     PROFILE_FUNCTION();
+    // An edit to this body now changes what its callers computed
+    const auto name{fn.owner->uir->string(fn.owner->uir->decl_at(fn.decl).name)};
+    comptime_read_[fn.owner->source.get()].emplace(name);
     memo_key key{.fn = &fn, .args = std::move(args)};
 
     // A call given compile-time memory may read what was stored there since
