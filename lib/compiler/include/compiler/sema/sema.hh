@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -24,6 +25,7 @@
 namespace ghoti::sema {
 
 // A module whose text differs from a parent layer's only inside function and test bodies.
+//
 // Only those bodies are analyzed again, and everything else about the module is the parent's
 struct body_revision {
     // One changed body, by the declaration or test written around it in the new AST
@@ -47,8 +49,7 @@ struct body_revision {
 };
 
 // How `after` differs from `before` when the only tokens that changed are inside bodies the
-// interface fingerprint leaves out given `read`. None when any other token did. `before_tokens`
-// are `mod::lex_tokens` of the old text, kept by a caller that revises it more than once
+// interface fingerprint leaves out given `read`. None when any other token did.
 [[nodiscard]] auto revised_bodies(const mod::module_t&          before,
                                   const mod::lexed_tokens&      before_tokens,
                                   const mod::module_t&          after,
