@@ -382,6 +382,8 @@ struct union_t {
     gsl::span<const std::string_view> field_names{};
     // Each field's `@[mark(M)]` types
     gsl::span<const gsl::span<const gsl::not_null<type*>>> field_markers{};
+    // The integer a `packed T(iN)` declares as its backing, else the unsigned one its fields fill
+    stdx::option<type&> backing{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -415,6 +417,8 @@ struct struct_t {
     gsl::span<const bool> field_public{};
     // Each field's `@[mark(M)]` types
     gsl::span<const gsl::span<const gsl::not_null<type*>>> field_markers{};
+    // The integer a `packed T(iN)` declares as its backing, else the unsigned one its fields fill
+    stdx::option<type&> backing{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -841,7 +845,7 @@ comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexce
 [[nodiscard]] auto packed_field_bits(const type& t, u32 ptr_bits) noexcept -> stdx::option<u32>;
 
 // Total backing width `N` of a bit-packed `packed struct`: the sum of its field widths.
-// None if any field is ineligible or the sum exceeds 65535.
+// None if any field is ineligible or the sum exceeds `MAX_INT_BITS`.
 [[nodiscard]] auto packed_backing_bits(const types::struct_t& s, u32 ptr_bits) noexcept
     -> stdx::option<u32>;
 
@@ -849,8 +853,8 @@ comptime_int_fits(const big_int& value, const type& target, u32 ptr_bits) noexce
 [[nodiscard]] auto packed_field_offset(const types::struct_t& s, usize idx, u32 ptr_bits) noexcept
     -> u32;
 
-// Backing width `N` of a bit-packed `packed union`: the width of its widest field (every
-// field is laid out at bit offset 0). None if any field is ineligible or `N` exceeds 65535.
+// Backing width `N` of a bit-packed `packed union`: the width of its widest field.
+//  None if any field is ineligible or `N` exceeds `MAX_INT_BITS`.
 [[nodiscard]] auto packed_union_backing_bits(const types::union_t& u, u32 ptr_bits) noexcept
     -> stdx::option<u32>;
 
@@ -978,6 +982,9 @@ class type_pool {
 // The most lanes a `@Vector` may have: past this LLVM's code generation time grows quadratically,
 // and at 65536 lanes it fails outright
 constexpr u32 MAX_VECTOR_LEN{1U << 12U};
+
+// The widest integer type, `u65535`, which also bounds a packed aggregate's backing integer
+constexpr u32 MAX_INT_BITS{65'535};
 
 [[nodiscard]] auto vector_of(const type& t) noexcept -> stdx::option<const types::vector&>;
 [[nodiscard]] auto is_vector(const type& t) noexcept -> bool;

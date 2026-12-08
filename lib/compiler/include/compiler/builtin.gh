@@ -1088,7 +1088,7 @@ const ErrorTable = fn(comptime E: type): type {
         let tag = self.info.name_of(self.value);
         if (tag.is_none()) {
             if (self.info != target) return .empty;
-            return .of(@fromBackingInt(E, @truncate(@typeInfo(E).enum.tag_type, self.value)));
+            return .of(@fromBackingInt(E, @truncate(self.value)));
         }
         unroll for (@typeInfo(E).enum.fields) |field| {
             if (tag.unwrap() == field.name) return .of(@fromBackingInt(E, field.value));

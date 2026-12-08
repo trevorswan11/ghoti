@@ -80,6 +80,66 @@ TEST_CASE("@backingInt and @fromBackingInt round-trip a packed union") {
     )") == 0);
 }
 
+TEST_CASE("@fromBackingInt gives an inferred cast its target's backing integer (#894)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Level = enum : u8 { low, mid, high };
+        const Flags = packed struct { a: u4, b: u4 };
+
+        pub const main = fn(): i32 {
+            let mut wide: u32 = 0x1_02;
+            let l = @fromBackingInt(Level, @truncate(wide));
+            if (l != .high) { return 1; }
+            wide = 0xf_a5;
+            let f = @fromBackingInt(Flags, @truncate(wide));
+            if (f.a != 5 or f.b != 10) { return 2; }
+            let g: Flags = @fromBackingInt(@intCast(wide & 0xff));
+            if (g.a != 5) { return 3; }
+            const k = @fromBackingInt(Level, @intCast(1));
+            if (k != .mid) { return 4; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("A packed aggregate's declared backing integer is what @backingInt gives (#901)") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = packed struct(i8) { lo: u4, hi: u4 };
+        const W = packed union(u16) { whole: u16, low: u8 };
+        const known: S = .{ .lo = 1, .hi = 8 };
+
+        pub const main = fn(): i32 {
+            let mut s: S = .{ .lo = 0, .hi = 0xf };
+            let raw: i8 = @backingInt(s);
+            if (raw != -16) { return 1; }
+            s.lo = 3;
+            if (@backingInt(s) != -13) { return 2; }
+            if (@backingInt(known) != -127) { return 3; }
+            let back = @fromBackingInt(S, @as(i8, -1));
+            if (back.lo != 15 or back.hi != 15) { return 4; }
+            let w: W = @fromBackingInt(@as(u16, 0x1234));
+            if (w.low != 0x34) { return 5; }
+            let whole: u16 = @backingInt(w);
+            if (whole != 0x1234) { return 6; }
+            return 0;
+        };
+    )") == 0);
+}
+
+TEST_CASE("@backingInt of a known packed union is its bits, not its active field") {
+    CHECK(helpers::compile_and_run(R"(
+        const Word = packed union { whole: u16, low: u8 };
+        const known: Word = .{ .low = 0x34 };
+
+        pub const main = fn(): i32 {
+            let w: Word = @fromBackingInt(@as(u16, 0x1234));
+            let whole: u16 = @backingInt(w);
+            if (whole != 0x1234) { return 1; }
+            if (@backingInt(known) != 0x34) { return 2; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("@backingInt of a tagged union is its active tag") {
     CHECK(helpers::compile_and_run(R"(
         const Shape = union(enum) { circle: f32, square: i32, none: void, };

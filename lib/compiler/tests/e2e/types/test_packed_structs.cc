@@ -248,6 +248,30 @@ TEST_CASE("@bitSizeOf reports the backing width of bit-packed aggregates") {
     )") == 0);
 }
 
+TEST_CASE("A packed aggregate wider than 128 bits reads and writes every field (#893)") {
+    CHECK(helpers::compile_and_run(R"(
+        const W = packed struct { a: u100, b: u100, c: bool };
+        const U = packed union { whole: u300, low: u8 };
+        const known: W = .{ .a = 7, .b = 1 << 99, .c = true };
+
+        pub const main = fn(): i32 {
+            let mut w: W = .{ .a = 1, .b = 0, .c = false };
+            w.b = (1 << 99) + 5;
+            w.c = true;
+            if (w.a != 1 or w.b != (1 << 99) + 5 or !w.c) { return 1; }
+            let raw: u201 = @backingInt(w);
+            if (raw >> 200 != 1 or @as(u100, @truncate(raw >> 100)) != (1 << 99) + 5) { return 2; }
+            if (@backingInt(known) != 7 + (1 << 199) + (1 << 200)) { return 3; }
+            let mut u: U = .{ .whole = (1 << 299) + 0xab };
+            if (u.low != 0xab) { return 4; }
+            u.low = 0xcd;
+            if (u.whole != (1 << 299) + 0xcd) { return 5; }
+            if (@bitSizeOf(W) != 201) { return 6; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("extern packed struct reports C's packed size and alignment (#567)") {
     CHECK(helpers::compile_and_run(R"(
         const EP = extern packed struct { a: u8, b: u32 };

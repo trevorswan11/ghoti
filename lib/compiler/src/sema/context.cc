@@ -420,12 +420,14 @@ auto context::backing_int_type(const type& t, u32 ptr_bits) -> stdx::option<type
     const auto& data{t.get_data()};
     if (const auto en{data.as_opt<types::enum_t>()}) { return en->underlying; }
     if (const auto st{data.as_opt<types::struct_t>()}; st && st->is_bit_packed()) {
+        if (st->backing) { return st->backing; }
         if (const auto bits{packed_backing_bits(*st, ptr_bits)}) {
             return get_int(static_cast<u16>(*bits), false);
         }
     }
     if (const auto un{data.as_opt<types::union_t>()}) {
         if (un->is_bit_packed()) {
+            if (un->backing) { return un->backing; }
             if (const auto bits{packed_union_backing_bits(*un, ptr_bits)}) {
                 return get_int(static_cast<u16>(*bits), false);
             }

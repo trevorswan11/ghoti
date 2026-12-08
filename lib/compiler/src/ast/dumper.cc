@@ -785,8 +785,14 @@ auto dumper::visit(stdx::option<node_id>, const struct_expr& node) -> void {
         fmt::println(out_, "{}Extern: {}", indent_.current_branch(), node.is_extern);
     }
     {
-        const indent::guard g{indent_, !has_fields && !has_cfg && !has_members};
+        const indent::guard g{indent_,
+                              !node.backing_type && !has_fields && !has_cfg && !has_members};
         fmt::println(out_, "{}Packed: {}", indent_.current_branch(), node.is_packed);
+    }
+    if (node.backing_type) {
+        const indent::guard g{indent_, !has_fields && !has_cfg && !has_members};
+        fmt::print(out_, "{}Backing: ", indent_.current_branch());
+        dump(*node.backing_type);
     }
 
     if (has_fields) {
@@ -849,6 +855,9 @@ auto dumper::visit(stdx::option<node_id>, const union_expr& node) -> void {
         fmt::print(out_, "{}Tag: ", indent_.current_branch());
         if (node.tag_type) {
             dump(*node.tag_type);
+        } else if (node.backing_type) {
+            fmt::print(out_, "none, backed by ");
+            dump(*node.backing_type);
         } else {
             fmt::println(out_, "{}", node.tag == union_expr::tag_kind::INFERRED ? "enum" : "none");
         }

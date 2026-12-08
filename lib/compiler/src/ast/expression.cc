@@ -2817,10 +2817,35 @@ auto string_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syn
         start_token, parser.get_ast().intern(start_token.materialize_string()), start_token.slice);
 }
 
+namespace {
+
+// A `packed struct(uN)` or `packed union(uN)` names its backing integer
+[[nodiscard]] auto
+parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_extern, bool is_packed)
+    -> stdx::result<stdx::option<explicit_type_id>, syntax::diagnostic> {
+    if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return stdx::none; }
+    if (!is_packed || is_extern) {
+        return make_syntax_err(
+            fmt::format("Only a `packed {0}` can declare a backing integer, as in "
+                        "`packed {0}(u8)`",
+                        keyword),
+            syntax::error::ILLEGAL_EXPLICIT_TYPE,
+            parser.get_peek_token());
+    }
+
+    parser.advance(); // current == LPAREN
+    const auto backing{TRY(explicit_type::parse(parser))};
+    TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
+    return backing;
+}
+
+} // namespace
+
 auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();
     const auto start_token{parser.get_current_token()};
+    const auto backing_type{TRY(parse_backing_type(parser, "struct", is_extern, is_packed))};
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     std::vector<field>     fields;
     std::vector<cfg_group> cfg_groups;
@@ -2900,7 +2925,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                         is_extern,
                                         is_packed,
                                         fields_force_break,
-                                        std::move(tests));
+                                        std::move(tests),
+                                        backing_type);
 }
 
 auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
@@ -2911,13 +2937,28 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     // A Ghoti union names its tag; `extern` and `packed` ones have none to name
     auto                           tag{tag_kind::NONE};
     stdx::option<explicit_type_id> tag_type;
-    if (is_extern || is_packed) {
+    stdx::option<explicit_type_id> backing_type;
+    if (is_extern) {
         if (parser.peek_token_is(syntax::token_type_t::LPAREN)) {
-            return make_syntax_err(fmt::format("{} union has no tag, so it cannot name one",
-                                               is_extern ? "An `extern`" : "A `packed`"),
+            return make_syntax_err("An `extern` union has no tag, so it cannot name one",
                                    syntax::error::ILLEGAL_UNION_TAG,
                                    parser.get_peek_token());
         }
+    } else if (is_packed) {
+        // A packed union has no tag, so its `(...)` names its backing integer instead
+        const bool names_tag{[&] {
+            if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return false; }
+            const syntax::parser::transaction tx{parser};
+            parser.advance();
+            return parser.peek_token_is(syntax::token_type_t::ENUM);
+        }()};
+        if (names_tag) {
+            return make_syntax_err("A `packed` union has no tag, so it cannot name one; its "
+                                   "`(...)` names a backing integer, as in `packed union(u8)`",
+                                   syntax::error::ILLEGAL_UNION_TAG,
+                                   parser.get_peek_token());
+        }
+        backing_type = TRY(parse_backing_type(parser, "union", is_extern, is_packed));
     } else {
         if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) {
             return make_syntax_err("A union names its tag: `union(enum)` for a tagged union, "
@@ -3005,7 +3046,8 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                        fields_force_break,
                                        tag,
                                        tag_type,
-                                       std::move(tests));
+                                       std::move(tests),
+                                       backing_type);
 }
 
 auto parse_modified_struct_or_union(syntax::parser& parser)

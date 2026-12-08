@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <fmt/format.h>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -16,6 +17,7 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
@@ -72,14 +74,49 @@ auto analyzer::reject_packed_alignment(std::string_view name,
 
 auto analyzer::check_packed_width(u64 bits, std::string_view kind, const source& src)
     -> result<void> {
-    if (bits >= 1 && bits <= 128) { return {}; }
+    if (bits >= 1 && bits <= sema::MAX_INT_BITS) { return {}; }
     return comp_.report(u_,
                         src,
                         sema::error::ILLEGAL_PACKED_FIELD,
-                        fmt::format("a 'packed {}' backing width of {} bits is unsupported (the "
-                                    "current limit is 128 bits)",
+                        fmt::format("a 'packed {}' backing width of {} bits is unsupported; "
+                                    "the backing integer must be 1..{} bits wide",
                                     kind,
-                                    bits));
+                                    bits,
+                                    sema::MAX_INT_BITS));
+}
+
+auto analyzer::declared_backing(gsl::span<const inst_id> body,
+                                u64                      bits,
+                                std::string_view         kind,
+                                const source&            src) -> result<stdx::option<sema::type&>> {
+    if (body.empty()) { return stdx::none; }
+    const auto& backing_src{src_of(body.back())};
+    auto&       backing{*TRY(eval_type(body, backing_src))};
+    const auto  display{comp_.ctx().type_display_name(backing)};
+    if (backing.get_kind() != sema::type_kind::INT) {
+        return comp_.report(u_,
+                            backing_src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("a 'packed {}' backing type must be a fixed-width integer "
+                                        "like 'u8' or 'i16'; found '{}'",
+                                        kind,
+                                        display));
+    }
+
+    if (const auto width{sema::int_width(backing)}; width != bits) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("a 'packed {}' with backing type '{}' must fill {} bits, "
+                                        "but its fields {} {} bits",
+                                        kind,
+                                        display,
+                                        width,
+                                        kind == "struct" ? "fill" : "are at most",
+                                        bits));
+    }
+
+    return backing;
 }
 
 auto analyzer::backing_int(u32 bits) -> sema::type& {
@@ -284,23 +321,25 @@ auto analyzer::bits_merge(const gir::value&  old,
         }
     }
 
-    const auto int_constant{
-        [&](u128 v) { return constant(comp_.constants().intern(v, backing_type), backing_type); }};
+    auto&            pool{comp_.constants()};
+    const auto       int_constant{[&](const big_int& v) {
+        return constant(intern_int(pool, v, backing_type), backing_type);
+    }};
     const gir::value widened{
         builder_.emit_cast(instruction_kind::WIDEN_CAST, as_bits, backing_type), backing_type};
     const gir::value shifted{
-        at.offset == 0 ? widened
-                       : gir::value{builder_.emit_binary(instruction_kind::SHL,
-                                                         widened,
-                                                         constant(comp_.constants().intern(
-                                                                      u64{at.offset}, backing_type),
-                                                                  backing_type),
-                                                         backing_type),
-                                    backing_type}};
+        at.offset == 0
+            ? widened
+            : gir::value{builder_.emit_binary(
+                             instruction_kind::SHL,
+                             widened,
+                             constant(pool.intern(u64{at.offset}, backing_type), backing_type),
+                             backing_type),
+                         backing_type}};
 
-    const u128 field_mask{at.fbits >= 128 ? ~u128{0} : ((u128{1} << at.fbits) - 1)};
-    const u128 all_ones{at.n >= 128 ? ~u128{0} : ((u128{1} << at.n) - 1)};
-    const u128 mask{(field_mask << at.offset) & all_ones};
+    const big_int ones{i128{-1}};
+    const auto    all_ones{wrap_int(ones, at.n, false)};
+    const auto    mask{wrap_int(ones, at.fbits, false).shl(at.offset) & all_ones};
 
     const gir::value bits_in{
         builder_.emit_binary(instruction_kind::AND, shifted, int_constant(mask), backing_type),

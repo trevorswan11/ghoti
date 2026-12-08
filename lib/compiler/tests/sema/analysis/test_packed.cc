@@ -17,9 +17,31 @@ TEST_CASE("alignas on a bit-packed packed struct field is rejected") {
                           sema::error::ILLEGAL_PACKED_FIELD));
 }
 
-TEST_CASE("a bit-packed packed struct wider than 128 bits is rejected") {
-    CHECK(helpers::raised("const S = packed struct { a: u100, b: u100 };",
+TEST_CASE("a bit-packed packed aggregate may be as wide as the widest integer (#893)") {
+    helpers::expect_accepted("const S = packed struct { a: u100, b: u100 };");
+    helpers::expect_accepted("const S = packed struct { a: u65000, b: u535 };");
+    CHECK(helpers::raised("const S = packed struct { a: u65535, b: bool };",
                           sema::error::ILLEGAL_PACKED_FIELD));
+}
+
+TEST_CASE("a packed aggregate's declared backing integer is checked against its fields (#901)") {
+    helpers::expect_accepted(R"(
+        const S = packed struct(u8) { a: u3, b: u5 };
+        const I = packed struct(i9) { a: bool, b: u8 };
+        const U = packed union(u16) { a: u16, b: u3 };
+        const T = u8;
+        const A = packed struct(T) { a: u4, b: u4 };
+    )");
+    CHECK(helpers::raised("const S = packed struct(u16) { a: u3, b: u5 };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const S = packed struct(u4) { a: u3, b: u5 };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const U = packed union(u8) { a: u16, b: u3 };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const S = packed struct(f32) { a: u32 };", sema::error::TYPE_MISMATCH));
+    CHECK(
+        helpers::raised("const S = packed struct(usize) { a: u64 };", sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const U = packed union(void) { a: u8 };", sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("taking the address of a bit-packed packed struct field is rejected") {
@@ -54,7 +76,8 @@ TEST_CASE("packed union accepts packable fields and rejects the rest") {
                           sema::error::ILLEGAL_PACKED_FIELD));
     CHECK(helpers::raised("const U = packed union { @[align(4)] a: u8, b: u3 };",
                           sema::error::ILLEGAL_PACKED_FIELD));
-    CHECK(helpers::raised("const U = packed union { a: u200, b: u8 };",
+    helpers::expect_accepted("const U = packed union { a: u200, b: u8 };");
+    CHECK(helpers::raised("const U = packed union { a: [2]u40000, b: u8 };",
                           sema::error::ILLEGAL_PACKED_FIELD));
 }
 
@@ -80,11 +103,9 @@ TEST_CASE("packed struct pointer field sizing uses the real 32-bit target pointe
     helpers::expect_accepted(TWO_POINTERS, {}, "armv7-unknown-linux-gnueabihf");
 }
 
-TEST_CASE("packed struct pointer field sizing still rejects an over-wide struct on a 64-bit "
-          "target") {
-    const auto found{helpers::analysis_diagnostics(TWO_POINTERS, {}, "x86_64-unknown-linux-gnu")};
-    REQUIRE(found.errors.size() == 1);
-    CHECK(found.errors[0].get_error() == sema::error::ILLEGAL_PACKED_FIELD);
+TEST_CASE("packed struct pointer field sizing uses the real 64-bit target pointer width") {
+    // Two 64-bit pointers and a bit fill 129 bits, past what a 32-bit target's would
+    helpers::expect_accepted(TWO_POINTERS, {}, "x86_64-unknown-linux-gnu");
 }
 
 } // namespace ghoti::tests

@@ -17,7 +17,7 @@ templ SyntaxUnionsPage() {
 					</ul>
 				</li>
 				<li><code>union(void) { "{ ... }" }</code>: an untagged union with Ghoti's own layout; any field may be read, reinterpreting the same bytes, and it cannot be <code>match</code>ed</li>
-				<li>A bare <code>union { "{ ... }" }</code> is an error, and so is <code>union(enum)</code> spelled with <code>extern</code> or <code>packed</code>, which have no tag</li>
+				<li>A bare <code>union { "{ ... }" }</code> is an error, and so is <code>union(enum)</code> spelled with <code>extern</code> or <code>packed</code>, which have no tag (a <code>packed union(T)</code> names a backing integer instead)</li>
 			</ul>
 		</li>
 		<li>
@@ -36,8 +36,9 @@ templ SyntaxUnionsPage() {
 				<li>
 					<code>packed union { "{ ... }" }</code>: A <em>bit-packed</em> union. The whole union becomes a single backing integer <code>iN</code> whose width <code>N</code> is the width of its widest field (<code>max { "@bitSizeOf" }(field)</code>); every field is laid out at bit offset 0, so writing one field overwrites the low bits the others share.
 					<ul>
-						<li>Field eligibility, the 128-bit cap, the <code>{ "@[align(N)]" }</code> ban, and the <code>&amp;u.field</code> address error all match a bit-packed <code>packed struct</code>.</li>
+						<li>Field eligibility, the backing-width limit, the <code>{ "@[align(N)]" }</code> ban, and the <code>&amp;u.field</code> address error all match a bit-packed <code>packed struct</code>.</li>
 						<li>A bit-packed union carries no active-field tag &mdash; it is a raw reinterpreting view, like a C union. <code>{ "@bitSizeOf" }(U)</code> is <code>N</code>; <code>{ "@sizeOf" }(U)</code> is the backing integer's ABI byte size.</li>
+						<li><code>packed union(T) { "{ ... }" }</code> declares the backing integer <code>T</code>, which must be a fixed-width integer exactly as wide as the widest field.</li>
 						<li><code>extern packed union { "{ ... }" }</code> keeps C-ABI byte semantics and is not bit-packed.</li>
 					</ul>
 				</li>

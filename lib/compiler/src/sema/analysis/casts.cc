@@ -238,6 +238,16 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, sema::type& target, ref
         }
     }
 
+    // `@fromBackingInt`'s operand takes its target's backing integer
+    if (which == builtin_t::FROM_BACKING_INT && value.is<cast_ref>()) {
+        if (const auto backing{comp_.ctx().backing_int_type(target, comp_.ptr_bits())}) {
+            value = TRY(coerce_to(value,
+                                  *backing,
+                                  cast_operand_src(inst, operand_ref),
+                                  {.what = use_site::kind::STORE}));
+        }
+    }
+
     if (value.is<cast_ref>()) {
         return comp_.report(u_,
                             src,
@@ -1264,9 +1274,10 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
                 return intern_int(pool, *exact, *backing);
             }
 
+            // A tagged union's backing integer is its tag, while a packed one's is its bits
             const auto u{v.data.as_opt<ip::union_value>()};
             const auto ut{from.get_data().as_opt<sema::types::union_t>()};
-            if (u && ut) {
+            if (u && ut && !ut->is_bit_packed()) {
                 const auto at{std::ranges::find(ut->field_names, u->active_field)};
                 const auto tag{static_cast<u128>(at - ut->field_names.begin())};
                 return intern_int(pool, big_int{tag}, *backing);

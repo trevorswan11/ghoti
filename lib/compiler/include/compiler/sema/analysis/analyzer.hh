@@ -843,6 +843,11 @@ class analyzer {
                                                const source&    src) -> result<void>;
     [[nodiscard]] auto check_packed_width(u64 bits, std::string_view kind, const source& src)
         -> result<void>;
+    // The integer a `packed T(iN)` declares, checked to be as wide as the `bits` its fields fill
+    [[nodiscard]] auto declared_backing(gsl::span<const inst_id> body,
+                                        u64                      bits,
+                                        std::string_view         kind,
+                                        const source& src) -> result<stdx::option<sema::type&>>;
     // The layout of field `index` of the bit-packed `type`
     [[nodiscard]] auto packed_layout(sema::type& type, usize index, sema::type& field)
         -> packed_bits;
