@@ -760,6 +760,30 @@ auto analyzer::check_unpolymorphic(const sema::type& type, const source& src) ->
 }
 
 auto analyzer::check_extern_type(const sema::type& type, const source& src) -> result<void> {
+    // What only exists at compile time has nothing to hand the other side of the boundary
+    const auto comptime_only{[&] -> stdx::option<const sema::type&> {
+        const auto fn{type.get_data().as_opt<sema::types::function>()};
+        if (!fn) {
+            return sema::only_at_comptime(type) ? stdx::option<const sema::type&>{type}
+                                                : stdx::none;
+        }
+        for (const auto param : fn->params) {
+            if (sema::only_at_comptime(*param)) { return stdx::option<const sema::type&>{*param}; }
+        }
+        if (sema::only_at_comptime(fn->return_type)) {
+            return stdx::option<const sema::type&>{fn->return_type};
+        }
+        return stdx::none;
+    }()};
+    if (comptime_only) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            fmt::format("'{}' only exists at compile time, so it has no C ABI "
+                                        "representation",
+                                        comp_.ctx().type_display_name(*comptime_only)));
+    }
+
     if (const auto vec{nonabi_vector(type, comp_.ptr_bits())}) {
         return comp_.report(u_,
                             src,

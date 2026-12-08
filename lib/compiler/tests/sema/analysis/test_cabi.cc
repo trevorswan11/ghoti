@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "compiler/sema/error.hh"
@@ -19,6 +21,22 @@ TEST_CASE("A non-C-ABI integer width is rejected in an extern struct field") {
                          "usize/isize, bool, f32, f64, and f80 on x86",
                          sema::error::ILLEGAL_REFERENCE_FIELD,
                          std::pair{0UZ, 29UZ}});
+}
+
+TEST_CASE("An extern declaration can't take or give a compile-time-only type") {
+    const auto [decl, offender]{GENERATE(table<std::string_view, std::string_view>({
+        {R"(extern("c", "calloc") const calloc: fn(n: usize, size: comptime_int): ^mut u8;
+            pub const f = fn(): void { _ = calloc(1uz, 4uz); };)",
+         "comptime_int"},
+        {R"(extern("c", "g") const g: fn(n: i32): type;)", "type"},
+        {R"(extern("c", "x") let x: comptime_float;)", "comptime_float"},
+        {"const S = extern struct { a: comptime_int };", "comptime_int"},
+    }))};
+    const auto diags{helpers::type_check_diags(decl)};
+    CHECK(std::ranges::contains(diags.codes, sema::error::TYPE_MISMATCH));
+    CHECK(diags.message_contains(
+        fmt::format("'{}' only exists at compile time, so it has no C ABI representation",
+                    offender)));
 }
 
 TEST_CASE("A non-C-ABI integer width is rejected in an extern union field") {
