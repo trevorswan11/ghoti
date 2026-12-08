@@ -343,6 +343,27 @@ TEST_CASE("a leading or trailing `///` on a parameter attaches to its name") {
     CHECK(*doc_for_name(ast, name_of(1)) == "the second");
 }
 
+TEST_CASE("a trailing `///` on a parameter's last line attaches to its name") {
+    ghoti::arena arena;
+    auto         ast{helpers::parse(R"(const f = fn(
+    a: blk: {
+        break :blk i32;
+    }, /// the first
+    b: i32,
+): i32 {
+    return a + b;
+};
+)",
+                                    arena)};
+    const auto&  decl{ast.get_as<ast::decl_stmt>(*ast.begin())};
+    const auto&  fn{ast.get_as<ast::function_expr>(*decl.value)};
+    REQUIRE(fn.parameters.size() == 2);
+    const auto first{doc_for_name(ast, ast::identifier_handle{fn.parameters[0].name})};
+    REQUIRE(first);
+    CHECK(*first == "the first");
+    CHECK(!doc_for_name(ast, ast::identifier_handle{fn.parameters[1].name}));
+}
+
 TEST_CASE("a `///` on an interface member attaches to its name") {
     ghoti::arena arena;
     auto         ast{helpers::parse(R"(const I = interface {

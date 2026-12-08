@@ -1914,6 +1914,14 @@ TEST_CASE("A member's trailing doc comment can follow its broken value (#660)") 
     CHECK(helpers::format_source(once) == once);
 }
 
+TEST_CASE("A parameter's trailing doc comment can follow its broken type (#915)") {
+    const auto once{helpers::format_source("const f = fn(\n    /// the first\n    a: i32,\n    "
+                                           "b: blk: { break :blk i32; }, /// the second\n): i32 "
+                                           "{\n    return a + b;\n};\n")};
+    CHECK(once.contains("    }, /// the second\n"));
+    CHECK(helpers::format_source(once) == once);
+}
+
 TEST_CASE("An argument holding a block breaks its call's list on the first pass (#661)") {
     const auto once{helpers::format_source(
         "const f = fn(): void {\n    if (@bitCast(u64, 0) != 0)\n    if (@bitCast(0, 0) != "

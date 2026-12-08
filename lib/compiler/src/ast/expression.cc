@@ -1126,9 +1126,9 @@ auto parse_function_header(syntax::parser& parser)
 
         // A param's `///` lines sit below the `(` or the previous param's comma
         auto       doc_floor{self ? parser.get_current_token().line : lparen_line};
-        const auto attach_param_doc{[&](const discardable_ident_handle& name) {
+        const auto attach_param_doc{[&](const discardable_ident_handle& name, usize end_line = 0) {
             if (name.is<identifier_expr>()) {
-                parser.attach_member_doc(identifier_handle{name}, doc_floor);
+                parser.attach_member_doc(identifier_handle{name}, doc_floor, end_line);
             }
         }};
 
@@ -1234,7 +1234,8 @@ auto parse_function_header(syntax::parser& parser)
             attach_param_doc(name);
             if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
                 TRY(parser.expect_peek(syntax::token_type_t::COMMA));
-                attach_param_doc(name); // a trailing `///` is siphoned only now
+                // A trailing `///` is siphoned only now, on the name's line or the param's last
+                attach_param_doc(name, parser.get_current_token().line);
                 doc_floor = parser.get_current_token().line;
                 // A comma immediately before `)` is a trailing comma: keep one param per line.
                 params_force_break = parser.peek_token_is(syntax::token_type_t::RPAREN);
