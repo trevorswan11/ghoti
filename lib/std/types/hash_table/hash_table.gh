@@ -3,3 +3,11 @@
 //! Based on MIT licensed implementations:
 //! - https://github.com/rust-lang/hashbrown
 import std;
+
+import "control.gh" as control;
+
+const Tag = control.Tag;
+
+test {
+    import "control.gh";
+}

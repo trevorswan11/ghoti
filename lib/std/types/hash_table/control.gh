@@ -1,0 +1,76 @@
+import std;
+
+/// Single tag in a control group.
+@[derive(std.cmp.PartialEquatable, std.cmp.Equatable)] pub const Tag = packed struct {
+    pub fingerprint: u7,
+    pub special: u1,
+
+    /// Control tag value for an empty bucket.
+    pub const empty: Tag = @fromBackingInt(0b1111_1111);
+
+    test empty {
+        @expect(empty.fingerprint == 0x7f);
+        @expect(empty.special == 1);
+        @expect(@backingInt(empty) == 0xff);
+    }
+
+    /// Control tag value for a deleted bucket.
+    pub const deleted: Tag = @fromBackingInt(0b1000_0000);
+
+    test deleted {
+        @expect(deleted.fingerprint == 0);
+        @expect(deleted.special == 1);
+        @expect(@backingInt(deleted) == 0x80);
+    }
+
+    /// Creates a control tag representing a full bucket with the given hash.
+    @[inline(.always)] pub const new = fn(hash: u64): Tag {
+        // Constant for function that grabs the top 7 bits of the hash. Some hash
+        // functions may return a usize that's zero extended to a u64 on 32-bit
+        // systems. This mask prevents those hashes from fingerprinting 0.
+        const min_hash_len = @min(@bitSizeOf(usize), @bitSizeOf(u64));
+        let top7: u8 = @truncate(hash >> (min_hash_len - 7));
+        return @fromBackingInt(top7 & 0x7f); // special is the MSB
+    };
+
+    test new {
+        let t = new(std.math.max_int(usize));
+        @expect(t.fingerprint == 0x7f);
+        @expect(t.special == 0);
+        @expect(@backingInt(t) == 0x7f);
+    }
+
+    /// Checks whether a control tag represents a full bucket (top bit is clear).
+    @[inline(.always)] pub const is_full = fn(self): bool {
+        return @backingInt(self) & 0x80 == 0;
+    };
+
+    test is_full {
+        @expect(!empty.is_full());
+        @expect(!deleted.is_full());
+        @expect(Tag.new(0x7f7f7f7f7f7f7f7f).is_full());
+    }
+
+    /// Checks whether a control tag represents a special value (top bit is set).
+    @[inline(.always)] pub const is_special = fn(self): bool {
+        return @backingInt(self) & 0x80 != 0;
+    };
+
+    test is_special {
+        @expect(empty.is_special());
+        @expect(deleted.is_special());
+        @expect(!Tag.new(0x7f7f7f7f7f7f7f7f).is_special());
+    }
+
+    /// Checks whether a special control value is EMPTY (just check 1 bit).
+    @[inline(.always)] pub const special_is_empty = fn(self): bool {
+        @assert(self.is_special());
+        return self.special != 0;
+    };
+
+    test special_is_empty {
+        @expect(empty.special_is_empty());
+        @expect(deleted.special_is_empty());
+        @expect(!Tag.new(0x7f7f7f7f7f7f7f7f).special_is_empty());
+    }
+};
