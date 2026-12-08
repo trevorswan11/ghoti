@@ -213,3 +213,328 @@ test BitMask "with a byte stride" {
     @expect(it.next()? == 6);
     @expect(it.next() == .empty);
 }
+
+/// A group of control tags scanned in parallel, 16 at a time with SSE2 vectorization
+pub const Sse2Group = struct {
+    bytes: V,
+
+    const Self = @This();
+    const V = @Vector(width, u8);
+    const I = @Vector(width, i8);
+
+    /// Number of tags in the group.
+    pub const width = 16;
+    /// The match result type.
+    pub const Mask = BitMask(u16, 1, 0xffff, 0xffff);
+
+    @[inline(.always)] const splat = fn(b: u8): V {
+        return @splat(b);
+    };
+
+    @[inline(.always)] const bits = fn(m: @Vector(width, bool)): Mask {
+        return .new(std.simd.bitmask(m));
+    };
+
+    /// Loads a group from `ptr`, which needs no alignment.
+    @[inline(.always)] pub const load = fn(ptr: ^Tag): Self {
+        return .{
+            .bytes = @maskedLoad(
+                @ptrCast(^u8, ptr),
+                @splat(@Vector(width, bool), true),
+                undefined,
+            ),
+        };
+    };
+
+    /// Loads a group from `ptr`, which must be aligned to `width`.
+    @[inline(.always)] pub const load_aligned = fn(ptr: ^Tag): Self {
+        @assert(@intFromPtr(ptr) % width == 0);
+        return load(ptr);
+    };
+
+    /// Stores the group to `ptr`, which must be aligned to `width`.
+    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^mut Tag): void {
+        @assert(@intFromPtr(ptr) % width == 0);
+        @maskedStore(@ptrCast(^mut u8, ptr), self.bytes, @splat(@Vector(width, bool), true));
+    };
+
+    /// The tags equal to `tag`.
+    @[inline(.always)] pub const match_tag = fn(self, tag: Tag): Mask {
+        return bits(self.bytes == splat(@backingInt(tag)));
+    };
+
+    /// The `empty` tags.
+    @[inline(.always)] pub const match_empty = fn(self): Mask {
+        return self.match_tag(.empty);
+    };
+
+    /// The `empty` and `deleted` tags: those with the top bit set.
+    @[inline(.always)] pub const match_empty_or_deleted = fn(self): Mask {
+        return bits(@bitCast(I, self.bytes) < @splat(I, 0));
+    };
+
+    /// The full tags.
+    @[inline(.always)] pub const match_full = fn(self): Mask {
+        return self.match_empty_or_deleted().invert();
+    };
+
+    /// Maps `empty` and `deleted` to `empty`, and full to `deleted`.
+    @[inline(.always)] pub const convert_special_to_empty_and_full_to_deleted = fn(self): Self {
+        // Special tags become 0xff, full tags 0x00; setting the top bit gives 0xff or 0x80.
+        let special = @select(@bitCast(I, self.bytes) < @splat(I, 0), splat(0xff), splat(0));
+        return .{ .bytes = special | splat(@backingInt(Tag.deleted)) };
+    };
+};
+
+/// A group of control tags scanned in parallel, 8 at a time with NEON vectorization
+pub const NeonGroup = struct {
+    bytes: V,
+
+    const Self = @This();
+    const V = @Vector(width, u8);
+    const I = @Vector(width, i8);
+
+    /// Number of tags in the group.
+    pub const width = 8;
+    /// The match result type.
+    pub const Mask = BitMask(u64, 8, 0xffff_ffff_ffff_ffff, 0x8080_8080_8080_8080);
+
+    @[inline(.always)] const splat = fn(b: u8): V {
+        return @splat(b);
+    };
+
+    @[inline(.always)] const bits = fn(m: @Vector(width, bool)): Mask {
+        let lanes = @select(m, splat(0xff), splat(0));
+        return .new(to_le(@bitCast(u64, lanes)));
+    };
+
+    /// Loads a group from `ptr`, which needs no alignment.
+    @[inline(.always)] pub const load = fn(ptr: ^Tag): Self {
+        return .{
+            .bytes = @maskedLoad(
+                @ptrCast(^u8, ptr),
+                @splat(@Vector(width, bool), true),
+                undefined,
+            ),
+        };
+    };
+
+    /// Loads a group from `ptr`, which must be aligned to `width`.
+    @[inline(.always)] pub const load_aligned = fn(ptr: ^Tag): Self {
+        @assert(@intFromPtr(ptr) % width == 0);
+        return load(ptr);
+    };
+
+    /// Stores the group to `ptr`, which must be aligned to `width`.
+    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^mut Tag): void {
+        @assert(@intFromPtr(ptr) % width == 0);
+        @maskedStore(@ptrCast(^mut u8, ptr), self.bytes, @splat(@Vector(width, bool), true));
+    };
+
+    /// The tags equal to `tag`.
+    @[inline(.always)] pub const match_tag = fn(self, tag: Tag): Mask {
+        return bits(self.bytes == splat(@backingInt(tag)));
+    };
+
+    /// The `empty` tags.
+    @[inline(.always)] pub const match_empty = fn(self): Mask {
+        return self.match_tag(.empty);
+    };
+
+    /// The `empty` and `deleted` tags: those with the top bit set.
+    @[inline(.always)] pub const match_empty_or_deleted = fn(self): Mask {
+        return bits(@bitCast(I, self.bytes) < @splat(I, 0));
+    };
+
+    /// The full tags.
+    @[inline(.always)] pub const match_full = fn(self): Mask {
+        return bits(@bitCast(I, self.bytes) >= @splat(I, 0));
+    };
+
+    /// Maps `empty` and `deleted` to `empty`, and full to `deleted`.
+    @[inline(.always)] pub const convert_special_to_empty_and_full_to_deleted = fn(self): Self {
+        let special = @select(@bitCast(I, self.bytes) < @splat(I, 0), splat(0xff), splat(0));
+        return .{ .bytes = special | splat(@backingInt(Tag.deleted)) };
+    };
+};
+
+/// A group of control tags scanned in parallel as one `usize`
+///
+/// Utilizes SWAR (SIMD within a register). See https://en.wikipedia.org/wiki/SWAR
+pub const GenericGroup = struct {
+    word: usize,
+
+    const Self = @This();
+
+    /// Number of tags in the group.
+    pub const width = @sizeOf(usize);
+    /// The top bit of every tag
+    const high_bits = repeat(0x80);
+    /// The match result type.
+    pub const Mask = BitMask(usize, 8, high_bits, std.math.max_int(usize));
+
+    /// `b` in every byte of a word
+    @[inline(.always)] const repeat = fn(b: u8): usize {
+        return std.math.max_int(usize) / 0xff * @as(usize, b);
+    };
+
+    /// Loads a group from `ptr`, which needs no alignment.
+    @[inline(.always)] pub const load = fn(ptr: ^Tag): Self {
+        let bytes = @maskedLoad(
+            @ptrCast(^u8, ptr),
+            @splat(@Vector(width, bool), true),
+            undefined,
+        );
+        return .{ .word = @bitCast(usize, bytes) };
+    };
+
+    /// Loads a group from `ptr`, which must be aligned to `width`.
+    @[inline(.always)] pub const load_aligned = fn(ptr: ^Tag): Self {
+        @assert(@intFromPtr(ptr) % width == 0);
+        return load(ptr);
+    };
+
+    /// Stores the group to `ptr`, which must be aligned to `width`.
+    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^mut Tag): void {
+        @assert(@intFromPtr(ptr) % width == 0);
+        let bytes: @Vector(width, u8) = @bitCast(self.word);
+        @maskedStore(@ptrCast(^mut u8, ptr), bytes, @splat(@Vector(width, bool), true));
+    };
+
+    /// The tags that *may* equal `tag`.
+    ///
+    /// This function may return a false positive in certain cases where
+    /// the tag in the group differs from the searched value only in its
+    /// lowest bit. This is fine because:
+    /// - This never happens for `EMPTY` and `DELETED`, only full entries.
+    /// - The check for key equality will catch these.
+    /// - This only happens if there is at least 1 true match.
+    /// - The chance of this happening is very low (< 1% chance per tag).
+    ///
+    /// https://graphics.stanford.edu/~seander/bithacks.html#ValueInWord
+    @[inline(.always)] pub const match_tag = fn(self, tag: Tag): Mask {
+        let cmp = self.word ^ repeat(@backingInt(tag));
+        return .new(to_le((cmp -% repeat(0x01)) & ~cmp & high_bits));
+    };
+
+    /// The `empty` tags.
+    @[inline(.always)] pub const match_empty = fn(self): Mask {
+        return .new(to_le(self.word & (self.word << 1) & high_bits));
+    };
+
+    /// The `empty` and `deleted` tags: those with the top bit set.
+    @[inline(.always)] pub const match_empty_or_deleted = fn(self): Mask {
+        return .new(to_le(self.word & high_bits));
+    };
+
+    /// The full tags.
+    @[inline(.always)] pub const match_full = fn(self): Mask {
+        return self.match_empty_or_deleted().invert();
+    };
+
+    /// Maps `empty` and `deleted` to `empty`, and full to `deleted`.
+    @[inline(.always)] pub const convert_special_to_empty_and_full_to_deleted = fn(self): Self {
+        // full is 0x80 in each full byte: ~0x80 + 1 = 0x80, ~0x00 + 0 = 0xff, never carrying.
+        let full = ~self.word & high_bits;
+        return .{ .word = ~full +% (full >> 7) };
+    };
+};
+
+/// Checks a backend's matches on the first `G.width` bytes of `bytes` against a reference.
+@[testing] const check_group = fn(comptime G: type, bytes: []u8): void {
+    let ptr = @ptrCast(^Tag, bytes.ptr);
+    let g: G = .load(ptr);
+    let probe: Tag = .new(0x5a00_0000_0000_0000);
+
+    let mut want_tag: usize = 0;
+    let mut want_empty: usize = 0;
+    let mut want_special: usize = 0;
+    for (0..G.width) |i| {
+        let b = bytes[i];
+        if (b == @backingInt(probe)) want_tag |= 1uz << @intCast(u6, i);
+        if (b == 0xff) want_empty |= 1uz << @intCast(u6, i);
+        if (b & 0x80 != 0) want_special |= 1uz << @intCast(u6, i);
+    }
+    let all = if (G.width == @bitSizeOf(usize)) std.math.max_int(usize)
+        else (1uz << @intCast(u6, G.width)) - 1;
+
+    @expect(collect(G, g.match_empty()) == want_empty);
+    @expect(collect(G, g.match_empty_or_deleted()) == want_special);
+    @expect(collect(G, g.match_full()) == all & ~want_special);
+
+    // The generic backend may report a false positive, but never misses
+    let got_tag = collect(G, g.match_tag(probe));
+    if comptime (G == GenericGroup) {
+        @expect(got_tag & want_tag == want_tag);
+    } else {
+        @expect(got_tag == want_tag);
+    }
+
+    let converted = g.convert_special_to_empty_and_full_to_deleted();
+    @[align(16)] let mut out: [16]mut u8 = @splat(0);
+    converted.store_aligned(@ptrCast(^mut Tag, ^mut out));
+    for (0..G.width) |i| {
+        @expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80);
+    }
+
+    // Round trip: the old special tags are now the empty ones and nothing is full
+    let back = G.load_aligned(@ptrCast(^Tag, ^out));
+    @expect(collect(G, back.match_empty()) == want_special);
+    @expect(!back.match_full().any_bit_set());
+};
+
+/// The set indices of `m` as bits of a `usize`, through the iterator
+@[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
+    let mut out: usize = 0;
+    let mut it = m.iter();
+    while (it.next()) |i| : (out |= 1uz << @intCast(u6, i)) {}
+    return out;
+};
+
+/// 16-byte control groups mixing `empty` (0xff), `deleted` (0x80) and full tags.
+/// Also contains 0x5a the probe tag and 0x5b its SWAR false-positive neighbour
+const group_patterns: [7][]u8 = .{
+    "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+    "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80",
+    "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+    "\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a\x5a",
+    "\xff\x80\x00\x7f\x5a\x5b\x01\x7e\x80\xff\x5a\x00\x7f\x80\x5b\xff",
+    "\x00\x7f\x80\xff\x5a\x5a\x5a\x5a\x00\x01\x02\x03\xff\xff\x80\x80",
+    "\x5b\x5a\x5b\x5a\x80\x5a\xff\x5b\x5a\x5b\x5a\x80\x5a\xff\x5b\x5a",
+};
+
+test Sse2Group {
+    for (group_patterns) |p| {
+        check_group(Sse2Group, p);
+    }
+}
+
+test NeonGroup {
+    for (group_patterns) |p| {
+        check_group(NeonGroup, p);
+    }
+}
+
+test GenericGroup {
+    for (group_patterns) |p| {
+        check_group(GenericGroup, p);
+    }
+}
+
+// The group backend for the compiled-for target.
+@cfg ((arch == .x86_64 or arch == .x86) and cpu.has(.sse2)) {
+    pub const Group = Sse2Group;
+} else @cfg (arch == .aarch64 and endian == .little) {
+    pub const Group = NeonGroup;
+} else {
+    pub const Group = GenericGroup;
+}
+
+test Group "loads unaligned" {
+    @[align(16)] let mut buf: [32]mut u8 = @splat(0x00);
+    buf[3] = 0xff;
+    buf[5] = 0x80;
+    let g = Group.load(@ptrCast(^Tag, ^buf[1]));
+    @expect(g.match_empty().lowest_set_bit()? == 2);
+    @expect(g.match_empty_or_deleted().leading_zeros() == Group.width - 5);
+}
