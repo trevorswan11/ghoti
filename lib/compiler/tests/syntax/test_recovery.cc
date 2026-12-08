@@ -181,6 +181,70 @@ TEST_CASE("Blocks left open where the text ends are reported once") {
     CHECK(out.errors == 1);
 }
 
+TEST_CASE("A missing closing token is one error and nothing is lost") {
+    struct probe {
+        std::string_view broken;
+        std::string_view body;
+    };
+    const auto [broken, body]{GENERATE(
+        // A `;` is missing where the statement's line ends
+        probe{"let b = a", "a b c return"},
+        probe{"foo(a)", "a expr c return"},
+        probe{"return a", "a return c return"},
+        // A `)` or `]` is missing where the statement ends
+        probe{"let b = (a + 1;", "a b c return"},
+        probe{"let b = a[0;", "a b c return"},
+        // A `}` is missing where a line belongs to the block around it
+        probe{"if (a) {\n        let d = 1;", "a expr c return"},
+        probe{"while (a) {\n        if (a) {\n            let d = 1;", "a expr c return"})};
+    CAPTURE(broken);
+
+    parsed out;
+    parse_into(out,
+               fmt::format("const f = fn(): i32 {{\n"
+                           "    let a = 1;\n"
+                           "    {}\n"
+                           "    let c = 2;\n"
+                           "    return a + c;\n"
+                           "}};\n"
+                           "const g = fn(): i32 {{ return f(); }};\n",
+                           broken),
+               true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) == fmt::format("f{{{}}} g{{return}}", body));
+}
+
+TEST_CASE("A brace left open is closed where the indentation says it ends") {
+    struct probe {
+        std::string_view source;
+        std::string_view shape;
+    };
+    const auto [source, shape]{GENERATE(
+        // A function body
+        probe{"const f = fn(): void {\n    let a = 1;\n\nconst g = 2;\n", "f{a} g"},
+        // A block the function's own brace would otherwise close
+        probe{"const f = fn(): void {\n    if (x) {\n        let a = 1;\n};\nconst g = 2;\n",
+              "f{expr} g"},
+        // A type's body
+        probe{"const S = struct {\n    a: i32,\n    b: i32\n\nconst g = 2;\n", "S g"},
+        probe{"const E = enum {\n    a,\n    b,\n\nconst g = 2;\n", "E g"},
+        probe{"const S = struct {\n    a: i32,\n\n    const k = 1;\n\nconst g = 2;\n", "S g"})};
+    CAPTURE(source);
+
+    parsed out;
+    parse_into(out, source, true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) == shape);
+}
+
+TEST_CASE("Text that only ends too soon is not read by its indentation") {
+    // Nothing follows the open block, so its statements stay where their braces put them
+    parsed out;
+    parse_into(out, "const f = fn(): void {\nlet a = 1;\nif (a) {\nlet b = 2;\n", true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) == "f{a expr}");
+}
+
 TEST_CASE("Recovery changes nothing about text that parses") {
     const auto std_root{UNWRAP(mod::find_stdlib()).parent_path()};
     usize      files{0};

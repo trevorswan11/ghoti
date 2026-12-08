@@ -63,8 +63,11 @@ class parser {
     // An RAII checkpoint-rollback transaction
     class transaction {
       public:
-        explicit transaction(parser& parser) noexcept : parser_{parser}, checkpoint_{parser} {}
+        explicit transaction(parser& parser) noexcept : parser_{parser}, checkpoint_{parser} {
+            ++parser_.speculation_depth_;
+        }
         ~transaction() {
+            --parser_.speculation_depth_;
             if (!committed_) { parser_.rollback(checkpoint_); }
         }
 
@@ -515,6 +518,13 @@ class parser {
     // Reports an error the parser goes on past, unless one is already reported at its place
     auto note_recovered(diagnostic error) -> void;
 
+    // Whether the body `opener`'s brace opened holds nothing more: its `}` is next, the text
+    // ends, or with braces matched by indentation the next line belongs further out
+    [[nodiscard]] auto at_body_end(const token_t& opener) -> bool;
+
+    // Takes the `}` of the body `opener`'s brace opened, unless indentation ended it already
+    [[nodiscard]] auto expect_body_end(const token_t& opener) -> stdx::result<void, diagnostic>;
+
     // Bounds recursive-descent depth so deep nesting reports a diagnostic, not a stack overflow.
     [[nodiscard]] auto enter_nesting() -> stdx::result<counter<u32>::guard, diagnostic>;
 
@@ -533,6 +543,16 @@ class parser {
     };
 
   private:
+    // Fills `ast` once, by the braces alone or with indentation ending the ones left open
+    [[nodiscard]] auto read_all(ast::AST& ast, ghoti::arena& arena) -> diagnostics;
+
+    // Whether a recovering parser reads on as if `expected` stood before the peek token
+    [[nodiscard]] auto inserts(token_type_t expected) const noexcept -> bool;
+
+    // With braces matched by indentation, reports a body whose `}` is missing before the peek
+    // token and answers whether it is
+    [[nodiscard]] auto ends_unclosed(const token_t& opener) -> bool;
+
     [[nodiscard]] auto starts_extern_type() const noexcept -> bool;
     // Whether the peeked token ends an open type expression at its own bracket depth
     [[nodiscard]] auto ends_type_expression() const noexcept -> bool;
@@ -606,6 +626,10 @@ class parser {
     bool                                         synthesize_default_wrappers_{false};
     bool                                         in_pattern_{false};
     bool                                         recovers_{false};
+    // The text ended inside a brace, and a line indented no deeper than a body's opener ends it
+    bool                                         unclosed_at_end_{false};
+    bool                                         closes_by_indentation_{false};
+    u32                                          speculation_depth_{0};
     usize                                        block_depth_{0};
     usize                                        hidden_name_count_{0};
     u32                                          compile_time_depth_outside_functions_{0};

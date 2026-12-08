@@ -134,6 +134,13 @@ auto parser::reset(std::string_view input) noexcept -> void {
     claimed_docs_.clear();
     delimiter_depth_ = 0;
     type_expression_depth_.reset();
+    recovered_.clear();
+    failed_arguments_.clear();
+    last_defaulted_function_.reset();
+    pending_impl_bound_.reset();
+    comptime_param_frames_.clear();
+    hidden_name_count_ = 0;
+    unclosed_at_end_   = false;
     advance(2);
 }
 
@@ -179,6 +186,20 @@ auto parser::advance(u8 times) noexcept -> const token_t& {
 }
 
 auto parser::consume(ast::AST& ast, ghoti::arena& arena) -> diagnostics {
+    PROFILE_FUNCTION();
+    closes_by_indentation_ = false;
+    auto by_braces{read_all(ast, arena)};
+    if (!unclosed_at_end_) { return by_braces; }
+
+    // A brace missing its partner is matched by indentation, where that leaves no more errors
+    closes_by_indentation_ = true;
+    auto by_indentation{read_all(ast, arena)};
+    if (by_indentation.size() <= by_braces.size()) { return by_indentation; }
+    closes_by_indentation_ = false;
+    return read_all(ast, arena);
+}
+
+auto parser::read_all(ast::AST& ast, ghoti::arena& arena) -> diagnostics {
     PROFILE_FUNCTION();
     reset(input_);
     ast.clear();
@@ -438,7 +459,56 @@ auto parser::expect_peek(token_type_t expected) -> stdx::result<void, diagnostic
         advance();
         return {};
     }
+    if (inserts(expected)) {
+        if (expected == token_type_t::RBRACE) { unclosed_at_end_ = true; }
+        note_recovered(peek_error(expected));
+        return {};
+    }
     return stdx::err{peek_error(expected)};
+}
+
+auto parser::inserts(token_type_t expected) const noexcept -> bool {
+    // A speculative parse fails so that another reading is tried
+    if (!recovers_ || speculation_depth_ > 0) { return false; }
+    const bool at_end{peek_token_is(token_type_t::END)};
+    switch (expected) {
+    case token_type_t::SEMICOLON:
+        return at_end || peek_token_is(token_type_t::RBRACE) ||
+               peek_token_.line > current_token_.line;
+    case token_type_t::RPAREN:
+    case token_type_t::RBRACKET: return at_end || peek_token_is(token_type_t::SEMICOLON);
+    case token_type_t::RBRACE:   return at_end;
+    default:                     return false;
+    }
+}
+
+auto parser::ends_unclosed(const token_t& opener) -> bool {
+    if (!closes_by_indentation_ || speculation_depth_ > 0 || peek_token_is(token_type_t::END) ||
+        peek_token_.line <= current_token_.line) {
+        return false;
+    }
+    // How far the line holding `opener` is indented
+    const auto before{stdx::string::substr(input_, 0, offset_of(opener.slice))};
+    const auto line_start{before.find_last_of('\n') + 1};
+    const auto indent{before.find_first_not_of(" \t", line_start)};
+    const auto opener_indent{(indent == std::string_view::npos ? before.size() : indent) -
+                             line_start};
+
+    // The body's own `}` sits where its opener's line starts
+    const bool outside{peek_token_is(token_type_t::RBRACE) ? peek_token_.column < opener_indent
+                                                           : peek_token_.column <= opener_indent};
+    if (outside) { note_recovered(peek_error(token_type_t::RBRACE)); }
+    return outside;
+}
+
+auto parser::at_body_end(const token_t& opener) -> bool {
+    return peek_token_is(token_type_t::RBRACE) || peek_token_is(token_type_t::END) ||
+           ends_unclosed(opener);
+}
+
+auto parser::expect_body_end(const token_t& opener) -> stdx::result<void, diagnostic> {
+    if (ends_unclosed(opener)) { return {}; }
+    return expect_peek(token_type_t::RBRACE);
 }
 
 auto parser::expect_semicolon() -> stdx::result<void, diagnostic> {

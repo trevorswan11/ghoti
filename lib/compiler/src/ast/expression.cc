@@ -642,12 +642,12 @@ using member_cfg_group = cfg_item_group<member_handle>;
 
 // The members of an aggregate, and its `test` blocks where `tests` takes them
 [[nodiscard]] auto parse_members(syntax::parser&                parser,
+                                 const syntax::token_t&         opener,
                                  std::vector<member_cfg_group>& cfg_groups,
                                  std::vector<stmt_handle>*      tests)
     -> stdx::result<member_list, syntax::diagnostic> {
     member_list members;
-    while (!parser.peek_token_is(syntax::token_type_t::RBRACE) &&
-           !parser.peek_token_is(syntax::token_type_t::END)) {
+    while (!parser.at_body_end(opener)) {
         if (parser.peek_token_is(syntax::token_type_t::TEST)) {
             parser.advance(); // current == test
             if (!tests) {
@@ -818,8 +818,8 @@ auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
 
     std::vector<member_cfg_group> member_cfg_groups;
     std::vector<stmt_handle>      tests;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups, &tests))};
-    TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
+    auto members{TRY(parse_members(parser, start_token, member_cfg_groups, &tests))};
+    TRY(parser.expect_body_end(start_token));
 
     // Validate here so that there aren't 3 errors spawning from an empty enum with decls
     if (!non_exhaustive && enumerations.empty() && cfg_groups.empty()) {
@@ -2915,8 +2915,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
 
     std::vector<member_cfg_group> member_cfg_groups;
     std::vector<stmt_handle>      tests;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups, &tests))};
-    TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
+    auto members{TRY(parse_members(parser, start_token, member_cfg_groups, &tests))};
+    TRY(parser.expect_body_end(start_token));
     return parser.add_expr<struct_expr>(start_token,
                                         std::move(fields),
                                         std::move(cfg_groups),
@@ -3027,8 +3027,8 @@ auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
 
     std::vector<member_cfg_group> member_cfg_groups;
     std::vector<stmt_handle>      tests;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups, &tests))};
-    TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
+    auto members{TRY(parse_members(parser, start_token, member_cfg_groups, &tests))};
+    TRY(parser.expect_body_end(start_token));
 
     // Validate here so that there aren't 3 errors spawning from an empty union with decls
     if (fields.empty() && cfg_groups.empty()) {
@@ -3170,10 +3170,11 @@ auto parse_member_block(syntax::parser& parser) -> stdx::result<member_list, syn
     PROFILE_FUNCTION();
     using tt = syntax::token_type_t;
     TRY(parser.expect_peek(tt::LBRACE));
+    const auto opener{parser.get_current_token()};
 
     std::vector<member_cfg_group> member_cfg_groups;
-    auto                          members{TRY(parse_members(parser, member_cfg_groups, nullptr))};
-    TRY(parser.expect_peek(tt::RBRACE));
+    auto members{TRY(parse_members(parser, opener, member_cfg_groups, nullptr))};
+    TRY(parser.expect_body_end(opener));
 
     if (!member_cfg_groups.empty()) {
         return make_syntax_err("`@cfg` member groups are not supported inside `impl` blocks",
