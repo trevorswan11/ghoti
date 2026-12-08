@@ -142,13 +142,11 @@ auto analysis_session::revise(gsl::span<const std::filesystem::path> changed,
     std::vector<sema::body_revision>           revisions;
     for (const auto& path : changed) {
         const auto before{std::as_const(parent_->manager_).find_loaded(path)};
-        if (!before || !parent_->manager_.owns(*before) || !before->parse_diagnostics.empty()) {
-            return revised::MISFIT;
-        }
+        if (!before || !parent_->manager_.owns(*before)) { return revised::MISFIT; }
         const auto after{manager_.try_revise_file_module(path)};
-        if (!after || !(*after)->parse_diagnostics.empty() || (*after)->is_errored()) {
-            return revised::MISFIT;
-        }
+        if (!after) { return revised::MISFIT; }
+        // A syntax error inside a body leaves a recovered tree to revise, as `analyze` checks one
+        if ((*after)->is_errored()) { (*after)->state = mod::module_state::PARSED; }
 
         const auto ran{read.find(&*before)};
         auto       bodies{

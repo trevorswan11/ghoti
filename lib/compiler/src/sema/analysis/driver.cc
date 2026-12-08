@@ -108,6 +108,7 @@ compilation::compilation(sema::context&         ctx,
       sealed_defaults_{parent.sealed_defaults_}, sealed_vtables_{parent.sealed_vtables_},
       sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_},
       comptime_read_{parent.comptime_read_} {
+    unreadable_  = parent.unreadable_;
     names_units_ = parent.names_units_;
     names_impls_ = parent.names_impls_;
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");

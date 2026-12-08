@@ -160,6 +160,14 @@ auto cancelled_request_ids(const std::vector<lsp::server_event>& batch) -> std::
         }
         if (const auto id{(*message)->member("params").at_opt("id")}) { ids.emplace_back(*id); }
     }
+    // The session's own `initialize` and `shutdown` are answered whatever is cancelled
+    for (const auto& event : batch) {
+        const auto message{event.as_opt<lsp::inbound_message>()};
+        if (!message || !*message) { continue; }
+        const auto method{(*message)->member("method")};
+        if (method != "initialize" && method != "shutdown") { continue; }
+        if (const auto id{request_id(**message)}) { std::erase(ids, *id); }
+    }
     return ids;
 }
 

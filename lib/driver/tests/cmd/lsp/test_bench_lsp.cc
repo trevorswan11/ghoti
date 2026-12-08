@@ -19,6 +19,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/module/fingerprint.hh"
+#include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
@@ -74,6 +76,15 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     for (usize i{0}; i < line; ++i) { at = text.find('\n', at) + 1; }
     const auto end{text.find('\n', at)};
     return fmt::format("{} // edit {}{}", text.substr(0, end), n, text.substr(end));
+}
+
+// Where the first function body its importers don't read starts, past its `{`
+[[nodiscard]] auto first_body(const std::string& text) -> usize {
+    mod::parse_cache cache;
+    const auto       parsed{cache.get("bench.gh", text)};
+    const auto       bodies{mod::elided_bodies(parsed->source, parsed->ast)};
+    REQUIRE_FALSE(bodies.empty());
+    return bodies.front().start + 1;
 }
 
 // The position of the first declared name in `text`
@@ -195,6 +206,17 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
                DISCARD(session.request("textDocument/references", std::move(params)));
                session.await_diagnostics(uri);
            }));
+
+    // A statement half typed in a function body, as most keystrokes leave the text
+    const auto body{first_body(text)};
+    const auto unfinished{[&] {
+        auto typed{text};
+        typed.insert(body, fmt::format("\n    let edit{} = ", ++edits));
+        return typed;
+    }};
+    record("unfinished statement to diagnostics",
+           timed([&](usize) { session.change(uri, unfinished()); }));
+    session.change(uri, edited());
 
     record("hover", timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
     record("references", timed([&](usize) {

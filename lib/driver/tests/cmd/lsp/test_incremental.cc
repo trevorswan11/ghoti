@@ -444,6 +444,44 @@ auto body_edits(std::string_view tag, fixture files) -> void {
     CHECK(workspace.revisions() == 13);
 }
 
+// A statement typed a piece at a time, most of the pieces not yet syntax
+auto unfinished_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto&      shapes{workspace.files().shapes};
+    const auto       built{layers().bases.builds()};
+
+    const std::string_view start{"let mut best: i32 = 0;"};
+    const auto             typed{[&](std::string_view statement) {
+        return replaced(shapes, start, fmt::format("{}\n    {}", start, statement));
+    }};
+    usize                  revisions{0};
+    for (const std::string_view unfinished : {"let d",
+                                              "let d = ",
+                                              "let d = best.",
+                                              "let d = best +",
+                                              "let d = (best + 1",
+                                              "let d = best + 1",
+                                              "if (best == 0) {",
+                                              "missing(best,"}) {
+        INFO(unfinished);
+        workspace.edit(workspace.shapes(), typed(unfinished));
+        CHECK(workspace.reported_in(workspace.shapes()));
+        // The broken statement is inside a body, so only that body was checked again
+        CHECK(workspace.revisions() == ++revisions);
+    }
+    workspace.edit(workspace.shapes(), typed("let d = best + 1;"));
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+    CHECK(workspace.revisions() == ++revisions);
+
+    // A string left open runs past its function, so nothing lines up and all of it is analyzed
+    workspace.edit(workspace.shapes(), typed("let s = \"text"));
+    CHECK(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(), shapes);
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+    CHECK(workspace.revisions() == revisions);
+    CHECK(layers().bases.builds() == built);
+}
+
 // A return type, a new field, and a declaration made private, each read by another file
 auto signature_edits(std::string_view tag, fixture files) -> void {
     edited_workspace workspace{tag, std::move(files)};
@@ -560,6 +598,12 @@ auto std_body_edits(std::string_view tag, fixture files) -> void {
                                      "\n    const added_by_edit: i32 = 1;"
                                      "\n    const pasted_by_edit: i32 = added_by_edit + 1;"
                                      "\n    @assert(pasted_by_edit == 2);"));
+        // A statement still being written
+        for (const std::string_view unfinished :
+             {"\n    const added_by_edit: i32 = ", "\n    added_by_edit.", "\n    if (true) {"}) {
+            workspace.edit(file, in_first_body(saved, unfinished));
+            CHECK(workspace.reported_in(file));
+        }
         workspace.edit(file, saved);
         CHECK_FALSE(workspace.reported_in(file));
         workspace.close(file);
@@ -592,6 +636,10 @@ auto embed_edits(std::string_view tag, fixture files) -> void {
 
 TEST_CASE("Body edits over the base answer as a fresh analysis does") {
     body_edits("incremental_body", plain_fixture());
+}
+
+TEST_CASE("A statement being typed in a body answers as a fresh analysis does") {
+    unfinished_edits("incremental_unfinished", plain_fixture());
 }
 
 TEST_CASE("Signature edits over the base reach the files that import them") {
