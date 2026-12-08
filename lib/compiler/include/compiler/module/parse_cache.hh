@@ -19,11 +19,14 @@
 
 namespace ghoti::mod {
 
-// Parses `source` into `ast`, allocating its payloads in `arena`
-[[nodiscard]] auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena)
+// Parses `source` into `ast`, allocating its payloads in `arena`. With `recover`, a syntax error
+// costs only the statement it is in
+[[nodiscard]] auto
+parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena, bool recover = false)
     -> syntax::diagnostics;
 
-// Parsed files kept across analyses, so a file whose text is unchanged is not parsed again
+// An editor's parsed files, kept across analyses so unchanged text is not parsed again. Each is
+// parsed with recovery
 class parse_cache {
   public:
     // One file's text and the tree parsed from it. Trees borrowed from `ast` keep it alive.

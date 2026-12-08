@@ -15,11 +15,12 @@
 
 namespace ghoti::mod {
 
-auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena)
+auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena, bool recover)
     -> syntax::diagnostics {
     PROFILE_FUNCTION();
     syntax::parser p{source};
     p.enable_default_wrappers();
+    if (recover) { p.enable_recovery(); }
     return p.consume(ast, arena);
 }
 
@@ -34,7 +35,7 @@ auto parse_cache::get(const std::filesystem::path& path,
     }
 
     auto parsed{stdx::make_rc<entry>(std::move(text))};
-    parsed->diagnostics = parse_source(parsed->source, parsed->ast, parsed->arena);
+    parsed->diagnostics = parse_source(parsed->source, parsed->ast, parsed->arena, true);
     parsed->prints      = fingerprint(parsed->source, parsed->ast);
     entries_.insert_or_assign(path, slot{.parsed = parsed, .stamp = stamp});
     return parsed;

@@ -67,6 +67,27 @@ TEST_CASE("hover-style type resolution still works around an unrelated syntax er
     CHECK(def_loc.span.start.column == 10);
 }
 
+TEST_CASE("A local after a statement that fails to parse keeps its type") {
+    constexpr std::string_view broken_source{"pub const main = fn(): i32 {\n"
+                                             "    let a = 1 +;\n"
+                                             "    let b: i32 = 2;\n"
+                                             "    return b;\n"
+                                             "};\n"};
+
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_position_index_broken_body.gh"};
+    CHECK(loader.add(path, std::string{broken_source}));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    CHECK(module->parse_diagnostics.size() == 1);
+
+    const auto  id{UNWRAP(lsp::identifier_at(*module, {3, 11}))};
+    const auto& type{UNWRAP(module->get_sema_type_opt(id))};
+    CHECK(type.to_string() == "i32");
+    CHECK(UNWRAP(module->get_identifier_definition(id)).span.start.line == 2);
+}
+
 TEST_CASE("identifier_at returns none off the end of an identifier and off any identifier") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_position_index_none.gh"};

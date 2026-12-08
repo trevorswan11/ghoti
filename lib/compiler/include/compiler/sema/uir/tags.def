@@ -7,6 +7,7 @@ UIR_TAG(float_lit, PL)            // f128 bits plus the written width
 UIR_TAG(str, STR)                 // a string literal's bytes
 UIR_TAG(implicit_access, STR)     // `.name`, resolved against the result type
 UIR_TAG(unreachable, NONE)
+UIR_TAG(poison, NONE)                // source the parser could not read, already reported
 
 // Arithmetic, bitwise, comparison
 UIR_TAG(add, BIN)

@@ -3,10 +3,12 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/memory.hh>
+#include <stdx/types.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/module/module.hh"
@@ -270,6 +272,67 @@ TEST_CASE("A redeclaration sends its earlier declaration as related information"
     CHECK(related[0]["location"]["range"]["start"]["line"] == 0);
     CHECK(related[0]["location"]["range"]["start"]["character"] == 6);
     CHECK(related[0]["location"]["range"]["end"]["character"] == 7);
+}
+
+namespace {
+
+// Each diagnostic of `text` as `line:code`, in the order the editor shows them
+[[nodiscard]] auto reported_for(std::string_view text) -> std::vector<std::string> {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_diagnostics_recovery.gh"};
+    CHECK(loader.add(path, std::string{text}));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    std::vector<std::string> out;
+    for (const auto d : lsp::to_lsp_diagnostics(*module)) {
+        out.emplace_back(fmt::format(
+            "{}:{}", read<i64>(d["range"]["start"]["line"]), read<std::string>(d["code"])));
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A syntax error in a body leaves the rest of the function checked") {
+    using reported = std::vector<std::string>;
+    // The statement after the broken one has a mistake of its own, and `b` is quiet where used
+    CHECK(reported_for("pub const main = fn(): i32 {\n"
+                       "    let a = 1;\n"
+                       "    let b = a +;\n"
+                       "    let c: bool = a;\n"
+                       "    return a + b + c;\n"
+                       "};\n") == reported{"2:MISSING_PREFIX_PARSER", "3:TYPE_MISMATCH"});
+    CHECK(reported_for("pub const main = fn(): i32 {\n"
+                       "    let a = 1;\n"
+                       "    foo(;\n"
+                       "    return a;\n"
+                       "};\n") == reported{"2:MISSING_PREFIX_PARSER"});
+    CHECK(reported_for("pub const main = fn(): i32 {\n"
+                       "    let a = 1;\n"
+                       "    if (a == 1) {\n"
+                       "        foo(;\n"
+                       "    }\n"
+                       "    return missing;\n"
+                       "};\n") == reported{"3:MISSING_PREFIX_PARSER", "5:UNDECLARED_IDENTIFIER"});
+}
+
+TEST_CASE("A declaration with an unreadable value is quiet where it is used") {
+    using reported = std::vector<std::string>;
+    CHECK(reported_for("const X: i32 = ;\n"
+                       "const Y = X + 1;\n"
+                       "pub const main = fn(): i32 { return X + Y + missing; };\n") ==
+          reported{"0:MISSING_PREFIX_PARSER", "2:UNDECLARED_IDENTIFIER"});
+    CHECK(reported_for("const f = fn(a: i32, : i32): i32 { return a; };\n"
+                       "pub const main = fn(): i32 { return f(1, 2) + missing; };\n") ==
+          reported{"0:ILLEGAL_IDENTIFIER", "1:UNDECLARED_IDENTIFIER"});
+}
+
+TEST_CASE("A name that is not declared is reported once") {
+    using reported = std::vector<std::string>;
+    CHECK(reported_for("const one = fn(): i32 { return 1; };\n"
+                       "pub const main = fn(): i32 { return one() + missing; };\n") ==
+          reported{"1:UNDECLARED_IDENTIFIER"});
 }
 
 } // namespace ghoti::tests

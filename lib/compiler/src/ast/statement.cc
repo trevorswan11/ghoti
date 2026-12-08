@@ -46,10 +46,23 @@ auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
     while (!parser.peek_token_is(syntax::token_type_t::RBRACE) &&
            !parser.peek_token_is(syntax::token_type_t::END)) {
         parser.advance();
-        statements.emplace_back(TRY(parser.parse_statement()));
+        const auto statement_start{parser.mark_statement()};
+        auto       statement{parser.parse_statement()};
+        if (!statement) {
+            if (!statement_start) { return stdx::err{std::move(statement.error())}; }
+            statements.emplace_back(
+                parser.abandoned_statement(*statement_start, std::move(statement.error())));
+            continue;
+        }
+        statements.emplace_back(*statement);
         parser.append_synthesized(statements);
     }
-    TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
+    // A block the text ends inside keeps what it holds
+    if (parser.recovers() && parser.peek_token_is(syntax::token_type_t::END)) {
+        parser.note_recovered(parser.peek_error(syntax::token_type_t::RBRACE));
+    } else {
+        TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
+    }
 
     return parser.add_stmt<block_stmt>(start_token, std::move(statements), is_comptime);
 }
@@ -253,6 +266,7 @@ struct binding_args {
 
 auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();
+    const auto                   statement_start{parser.mark_statement()};
     const auto                   span_start{parser.get_current_token()};
     stdx::option<attribute_list> attributes;
     if (parser.current_token_is(syntax::token_type_t::AT_LBRACKET)) {
@@ -349,33 +363,45 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     TRY(parser.expect_peek(syntax::token_type_t::IDENT));
     const auto              decl_name_token{parser.get_current_token()};
     const identifier_handle decl_name{TRY(identifier_expr::parse(parser))};
-    const auto [decl_type, value_initialized]{TRY(explicit_type::parse_opt_init(parser))};
 
-    stdx::option<expr_handle> decl_value;
-    if (value_initialized) {
-        const bool is_comptime_decl{modifiers_has(modifiers, decl_modifiers::COMPTIME)};
-        if (is_comptime_decl && parser.current_token_is(syntax::token_type_t::FUNCTION)) {
-            parser.arm_comptime_param_inference();
-        }
-        const bool is_const{is_comptime_decl && !modifiers_has(modifiers, decl_modifiers::MUT)};
-        const syntax::parser::compile_time_scope cx_scope{parser, is_comptime_decl, is_const};
-        decl_value.emplace(TRY(parser.parse_expression()));
+    stdx::option<explicit_type_id> decl_type;
+    stdx::option<expr_handle>      decl_value;
+    const auto parse_type_and_value{[&] -> stdx::result<void, syntax::diagnostic> {
+        const auto [type, value_initialized]{TRY(explicit_type::parse_opt_init(parser))};
+        decl_type = type;
+        if (value_initialized) {
+            const bool is_comptime_decl{modifiers_has(modifiers, decl_modifiers::COMPTIME)};
+            if (is_comptime_decl && parser.current_token_is(syntax::token_type_t::FUNCTION)) {
+                parser.arm_comptime_param_inference();
+            }
+            const bool is_const{is_comptime_decl && !modifiers_has(modifiers, decl_modifiers::MUT)};
+            const syntax::parser::compile_time_scope cx_scope{parser, is_comptime_decl, is_const};
+            decl_value.emplace(TRY(parser.parse_expression()));
 
-        // If there is a value, then there cannot be an extern due to a contradiction
-        if (modifiers_has(modifiers, decl_modifiers::EXTERN)) {
-            return make_syntax_err("Extern declarations may not be value-initialized",
-                                   syntax::error::EXTERN_VALUE_INITIALIZED,
-                                   start_token);
+            // If there is a value, then there cannot be an extern due to a contradiction
+            if (modifiers_has(modifiers, decl_modifiers::EXTERN)) {
+                return make_syntax_err("Extern declarations may not be value-initialized",
+                                       syntax::error::EXTERN_VALUE_INITIALIZED,
+                                       start_token);
+            }
+        } else if (!modifiers_has(modifiers, decl_modifiers::EXTERN)) {
+            return make_syntax_err(
+                "Non-extern declarations must be value-initialized; use '= undefined' to leave a "
+                "'let mut' unspecified",
+                syntax::error::DECL_MISSING_VALUE,
+                start_token);
         }
-    } else if (!modifiers_has(modifiers, decl_modifiers::EXTERN)) {
-        return make_syntax_err(
-            "Non-extern declarations must be value-initialized; use '= undefined' to leave a "
-            "'let mut' unspecified",
-            syntax::error::DECL_MISSING_VALUE,
-            start_token);
+        return parser.expect_semicolon();
+    }};
+    if (auto parsed{parse_type_and_value()}; !parsed) {
+        // A declaration that got as far as its name still declares it
+        if (!statement_start || modifiers_has(modifiers, decl_modifiers::EXTERN)) {
+            return stdx::err{std::move(parsed.error())};
+        }
+        parser.abandon_statement(*statement_start, std::move(parsed.error()));
+        decl_value.emplace(parser.add_expr<error_expr>(parser.get_current_token()));
     }
 
-    TRY(parser.expect_semicolon());
     const auto decl{
         parser.add_node<stmt_handle, decl_stmt>(source_info<syntax::token_t>::get(span_start),
                                                 start_token,

@@ -44,7 +44,8 @@ class parser {
               pending_docs_len_{parser.pending_docs_.size()},
               pending_module_docs_len_{parser.pending_module_docs_.size()},
               delimiter_depth_{parser.delimiter_depth_},
-              synthesized_len_{parser.synthesized_stmts_.size()} {}
+              synthesized_len_{parser.synthesized_stmts_.size()},
+              recovered_len_{parser.recovered_.size()} {}
 
       private:
         lexer::snapshot snapshot_;
@@ -54,6 +55,7 @@ class parser {
         usize           pending_module_docs_len_;
         usize           delimiter_depth_;
         usize           synthesized_len_;
+        usize           recovered_len_;
 
         friend class parser;
     };
@@ -494,6 +496,26 @@ class parser {
     // Rewinds to a failed top-level statement and skips it as one bracket-balanced unit
     auto skip_failed_statement(const checkpoint& stmt_start) -> void;
 
+    // Keeps a failed statement's block and declaration in the tree, for text still being written
+    auto               enable_recovery() noexcept -> void { recovers_ = true; }
+    [[nodiscard]] auto recovers() const noexcept -> bool { return recovers_; }
+
+    // The start of a statement that may fail, taken with its first token current
+    [[nodiscard]] auto mark_statement() const -> stdx::option<checkpoint> {
+        return recovers_ ? stdx::option<checkpoint>{checkpoint{*this}} : stdx::none;
+    }
+
+    // Reports `error` and skips the statement from `start` to where the next one can begin,
+    // leaving its last token current
+    auto abandon_statement(const checkpoint& start, diagnostic error) -> void;
+
+    // An expression statement standing for the statement abandoned from `start`
+    [[nodiscard]] auto abandoned_statement(const checkpoint& start, diagnostic error)
+        -> ast::stmt_handle;
+
+    // Reports an error the parser goes on past, unless one is already reported at its place
+    auto note_recovered(diagnostic error) -> void;
+
     // Bounds recursive-descent depth so deep nesting reports a diagnostic, not a stack overflow.
     [[nodiscard]] auto enter_nesting() -> stdx::result<counter<u32>::guard, diagnostic>;
 
@@ -524,6 +546,10 @@ class parser {
         pending_docs_.resize(checkpoint.pending_docs_len_);
         pending_module_docs_.resize(checkpoint.pending_module_docs_len_);
         delimiter_depth_ = checkpoint.delimiter_depth_;
+        if (recovered_.size() > checkpoint.recovered_len_) {
+            recovered_.erase(recovered_.begin() + static_cast<isize>(checkpoint.recovered_len_),
+                             recovered_.end());
+        }
         if (synthesized_stmts_.size() > checkpoint.synthesized_len_) {
             synthesized_stmts_.erase(synthesized_stmts_.begin() +
                                          static_cast<isize>(checkpoint.synthesized_len_),
@@ -580,6 +606,7 @@ class parser {
     bool                                         signature_defaults_armed_{false};
     bool                                         synthesize_default_wrappers_{false};
     bool                                         in_pattern_{false};
+    bool                                         recovers_{false};
     usize                                        block_depth_{0};
     usize                                        hidden_name_count_{0};
     u32                                          compile_time_depth_outside_functions_{0};
@@ -591,6 +618,9 @@ class parser {
 
     // By where each starts in the source
     ankerl::unordered_dense::map<const char*, diagnostic> failed_arguments_;
+
+    // Errors of statements the parser went on past
+    std::vector<diagnostic> recovered_;
 };
 
 } // namespace ghoti::syntax

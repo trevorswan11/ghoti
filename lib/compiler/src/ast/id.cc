@@ -57,6 +57,7 @@ constexpr auto NODE_NAMES{stdx::fixed::enum_map<node_kind, std::string_view>::fr
     name_mapping{node_kind::VOID_EXPRESSION, "void"},
     name_mapping{node_kind::UNDEFINED_EXPRESSION, "undefined"},
     name_mapping{node_kind::NULLPTR_EXPRESSION, "nullptr"},
+    name_mapping{node_kind::ERROR_EXPRESSION, "unreadable source"},
     name_mapping{node_kind::STRUCT_EXPRESSION, "struct"},
     name_mapping{node_kind::UNION_EXPRESSION, "union"},
     name_mapping{node_kind::INTERFACE_EXPRESSION, "interface"},
