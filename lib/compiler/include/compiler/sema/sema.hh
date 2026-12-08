@@ -9,6 +9,7 @@
 #include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
@@ -67,12 +68,13 @@ struct layer_input {
     std::vector<gsl::not_null<const mod::module_t*>> roots;
 };
 
-// A finished analysis that others are layered over once it is frozen. Its context and module
-// manager, and any layer under it, must outlive it
+// A finished analysis that others are layered over once it is frozen.
+//
+// Its context and module manager, and any layer under it, must outlive it
 class layer {
   public:
-    // Analyzes `input` over `parent`, which must be frozen, or over nothing. `ctx` is the layer's
-    // own context, itself layered over the parent's
+    // Analyzes `input` over `parent`, which must be frozen or over nothing.
+    // `ctx` is the layer's own context, itself layered over the parent's
     layer(sema::context&             ctx,
           layer_input                input,
           const analyze_options&     opts   = {},

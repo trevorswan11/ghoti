@@ -422,8 +422,7 @@ auto compilation::drain_queue() -> void {
 
 auto compilation::freeze() -> void {
     ASSERT(!frozen_, "an analysis is frozen once");
-    // A layer can't lay out a type made here, so every one is laid out now. What that reports
-    // belongs to no declaration here, as nothing here asked for it
+    // Layers can't lay out types made here, so lay out all now; diagnostics are unattributed
     for (usize i{0}; i < nominals_.size(); ++i) {
         auto& n{*nominals_[i]};
         if (n.state != nominal_state::DECLARED || n.synthesized) { continue; }
@@ -517,7 +516,7 @@ auto compilation::global_named(std::string_view symbol) const
 
 auto compilation::member_state(nominal& n, decl_id decl) -> decl_state& {
     if (!n.sealed) { return n.members[decl]; }
-    const auto [state, fresh]{sealed_members_.try_emplace({&n, decl})};
+    const auto [state, fresh]{sealed_members_.try_emplace({reinterpret_cast<uptr>(&n), decl})};
     if (const auto known{n.members.find(decl)}; fresh && known != n.members.end()) {
         state->second = known->second;
     }
@@ -526,7 +525,8 @@ auto compilation::member_state(nominal& n, decl_id decl) -> decl_state& {
 
 auto compilation::member_state(impl_instance& applied, decl_id decl) -> decl_state& {
     if (!applied.sealed) { return applied.members[decl]; }
-    const auto [state, fresh]{sealed_members_.try_emplace({&applied, decl})};
+    const auto [state,
+                fresh]{sealed_members_.try_emplace({reinterpret_cast<uptr>(&applied), decl})};
     if (const auto known{applied.members.find(decl)}; fresh && known != applied.members.end()) {
         state->second = known->second;
     }
@@ -683,7 +683,7 @@ namespace {
 
 auto compilation::infer_peer_return(instance& fn) -> result<void> {
     // A first pass into a function no one emits sees every `return`, dropping what it reports
-    gir::function scratch{ctx_.arena,
+    gir::function                           scratch{ctx_.arena,
                           constants(),
                           std::string{},
                           ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};

@@ -553,7 +553,7 @@ class compilation {
     // The analysis state of a member of a type or applied impl, kept here when a parent sealed it
     [[nodiscard]] auto member_state(nominal& n, decl_id decl) -> decl_state&;
     [[nodiscard]] auto member_state(impl_instance& applied, decl_id decl) -> decl_state&;
-    auto note_storage(const unit& u, decl_id decl) -> void {
+    auto               note_storage(const unit& u, decl_id decl) -> void {
         decls_[u.index][std::to_underlying(decl)].has_storage = true;
     }
     [[nodiscard]] auto has_storage(const unit& u, decl_id decl) const -> bool {
@@ -916,10 +916,10 @@ class compilation {
     ankerl::unordered_dense::map<std::string, std::pair<u32, decl_id>> exported_names_;
     stdx::option<scoped_names>                                         declared_names_;
     // Whether `declared_names_` holds this analysis's own names, and how far it has scanned
-    bool                                                               names_scanned_{false};
-    usize                                                              names_units_{0};
-    usize                                                              names_impls_{0};
-    ankerl::unordered_dense::map<u64, u32>                             scope_numbers_;
+    bool                                   names_scanned_{false};
+    usize                                  names_units_{0};
+    usize                                  names_impls_{0};
+    ankerl::unordered_dense::map<u64, u32> scope_numbers_;
     // The declarations whose symbols are being chosen, innermost last
     std::vector<std::pair<u32, decl_id>> naming_;
     ankerl::unordered_dense::map<std::string, std::vector<std::pair<u32, inst_id>>>
@@ -978,9 +978,10 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const instance*>> requested_sealed_;
     ankerl::unordered_dense::set<gsl::not_null<const instance*>> analyzed_sealed_;
     // The members of sealed types and applied impls first analyzed here, by owner and declaration
-    ankerl::unordered_dense::map<std::pair<const void*, decl_id>, decl_state> sealed_members_;
+    ankerl::unordered_dense::map<std::pair<uptr, decl_id>, decl_state> sealed_members_;
     // The default methods of sealed applied impls first instantiated here, by method index
-    ankerl::unordered_dense::map<std::pair<const impl_instance*, u32>, operand>    sealed_defaults_;
+    ankerl::unordered_dense::map<std::pair<gsl::not_null<const impl_instance*>, u32>, operand>
+                                                                                   sealed_defaults_;
     ankerl::unordered_dense::map<gsl::not_null<const impl_instance*>, std::string> sealed_vtables_;
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_growth> sealed_growth_;
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_value_entry>

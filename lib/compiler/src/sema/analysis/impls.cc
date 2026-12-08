@@ -977,8 +977,7 @@ auto compilation::check_impl_coherence() -> void {
                 } else if (second_within && !first_within) {
                     specific_over_.insert({second.entry.get(), first.entry.get()});
                 } else {
-                    // The impl outside the interface's module is the one to change, whichever
-                    // order the modules were analyzed in
+                    // Targets the impl outside the interface's module regardless of analysis order
                     const auto home{nominal_of(*first.iface).transform([](const nominal& n) {
                         return n.owner.get();
                     })};

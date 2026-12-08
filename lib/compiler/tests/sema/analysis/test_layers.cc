@@ -1,19 +1,24 @@
 #include <algorithm>
 #include <filesystem>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
+#include "compiler/module/source_loader.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/cfg_evaluator.hh"

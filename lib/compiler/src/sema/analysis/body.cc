@@ -32,6 +32,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
@@ -251,8 +252,7 @@ auto analyzer::analyze_function() -> result<void> {
 
     if (env_self) { bind_environment(*fn_->env, *env_self); }
 
-    // Attribute arguments may read the comptime parameters bound above. A sealed function keeps
-    // what it has, so attributes folded here are this body's alone
+    // Attribute args read comptime params above; sealed fns keep theirs, so folding stays local
     stdx::option<sema::resolved_attributes> folded_here;
     if (!fn_->attributes) {
         const auto& d{mod().decl_at(fn_->decl)};
