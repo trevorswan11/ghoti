@@ -19,8 +19,12 @@
 namespace ghoti::sema {
 
 struct program {
+    // Where `main`, the test runner and the entry code's view of the program are looked for
     gsl::not_null<const mod::module_t*>     root;
     gsl::span<const astgen::lowered_module> modules;
+    // The programs analyzed together, `root` first. Each is a root and what it imports, and two
+    // declarations meet at the linker only within one. Empty for `root` alone
+    gsl::span<const gsl::not_null<const mod::module_t*>> roots{};
 };
 
 struct analyze_options {

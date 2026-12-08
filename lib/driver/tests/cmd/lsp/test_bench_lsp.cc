@@ -46,6 +46,8 @@ struct workload {
 using measurements = std::vector<std::pair<std::string, f64>>;
 
 constexpr usize RUNS{5};
+// The one row that isn't a time
+constexpr std::string_view PEAK_MEMORY{"peak memory, MiB"};
 
 [[nodiscard]] auto elapsed_ms(clock::time_point since) -> f64 {
     return std::chrono::duration<f64, std::milli>(clock::now() - since).count();
@@ -132,7 +134,12 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     measurements out;
     // Printed as taken, so a long run shows where it is
     const auto record{[&](std::string_view metric, f64 ms) {
-        fmt::println(std::cout, "{} {}: {:.1f} ms", work.name, metric, ms);
+        fmt::println(std::cout,
+                     "{} {}: {:.1f}{}",
+                     work.name,
+                     metric,
+                     ms,
+                     metric == PEAK_MEMORY ? "" : " ms");
         std::cout.flush();
         out.emplace_back(metric, ms);
     }};
@@ -174,6 +181,15 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     record("hover away from an edit", hover_after(edited));
     record("edit to diagnostics", timed([&](usize) { session.change(uri, edited()); }));
 
+    // References wait for the analysis of every file in the workspace, not only the open ones
+    record("edit to whole workspace", timed([&](usize) {
+               session.send_change(uri, edited());
+               auto params = at();
+               params.set("context", {{"includeDeclaration", true}});
+               DISCARD(session.request("textDocument/references", std::move(params)));
+               session.await_diagnostics(uri);
+           }));
+
     record("hover", timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
     record("references", timed([&](usize) {
                auto params = at();
@@ -209,6 +225,10 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
         path_utils::path_to_uri(scratch / fmt::format("{}-unformatted.gh", work.name))};
     session.open(unformatted, unindented(text));
     record("formatting, changed", format_time(unformatted, true));
+
+    // What the session grew to over all of the above, which a `0` row says couldn't be read
+    constexpr f64 MIB{1024.0 * 1024.0};
+    record(PEAK_MEMORY, static_cast<f64>(session.peak_memory_bytes().value_or(0)) / MIB);
     return out;
 }
 
@@ -237,7 +257,7 @@ constexpr std::array BUDGETS{
 }
 
 auto print_table(const std::vector<std::pair<std::string, measurements>>& results) -> void {
-    std::string header{fmt::format("{:<28}", "ms")};
+    std::string header{fmt::format("{:<28}", "ms, but for the last row")};
     for (const auto& [name, _] : results) { header += fmt::format("{:>12}", name); }
     fmt::println(std::cout, "{}", header);
     for (usize row{0}; row < results.front().second.size(); ++row) {
@@ -319,7 +339,7 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
                 const auto before{baseline->member(name).member(metric)};
                 if (!before.is_number()) { continue; }
                 INFO(fmt::format(
-                    "{} {}: {:.1f} ms, baseline {:.1f} ms", name, metric, ms, read<f64>(before)));
+                    "{} {}: {:.1f}, baseline {:.1f}", name, metric, ms, read<f64>(before)));
                 CHECK_FALSE(regressed(ms, read<f64>(before)));
             }
         }

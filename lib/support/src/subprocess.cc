@@ -47,10 +47,15 @@
 #    include <windows.h>
 #    include <winerror.h>
 #    include <winnt.h>
+
+#    include <psapi.h>
 #elif GHOTI_APPLE
+#    include <libproc.h>
 #    include <mach-o/dyld.h>
+#    include <sys/resource.h>
 #    include <sys/signal.h>
 #elif GHOTI_LINUX
+#    include <fstream>
 #    include <signal.h>
 #endif
 
@@ -579,6 +584,35 @@ auto piped_process::is_running() const noexcept -> bool { return impl_ && !impl_
 auto piped_process::stdin_stream() noexcept -> std::ostream& { return impl_->stdin_stream; }
 auto piped_process::stdout_stream() noexcept -> std::istream& { return impl_->stdout_stream; }
 auto piped_process::stderr_stream() noexcept -> std::istream& { return impl_->stderr_stream; }
+
+auto piped_process::peak_memory_bytes() const -> stdx::option<u64> {
+    if (!is_running()) { return stdx::none; }
+#if GHOTI_WINDOWS
+    ::PROCESS_MEMORY_COUNTERS counters{};
+    if (::K32GetProcessMemoryInfo(impl_->process, &counters, sizeof(counters)) == 0) {
+        return stdx::none;
+    }
+    return u64{counters.PeakWorkingSetSize};
+#elif GHOTI_APPLE
+    ::rusage_info_v4 usage{};
+    if (::proc_pid_rusage(impl_->pid, RUSAGE_INFO_V4, reinterpret_cast<::rusage_info_t*>(&usage)) !=
+        0) {
+        return stdx::none;
+    }
+    return u64{usage.ri_lifetime_max_phys_footprint};
+#elif GHOTI_LINUX
+    // `VmHWM:    123456 kB`
+    constexpr std::string_view PEAK{"VmHWM:"};
+    constexpr u64              KIB{1'024};
+    std::ifstream              status{fmt::format("/proc/{}/status", impl_->pid)};
+    for (std::string line; std::getline(status, line);) {
+        if (line.starts_with(PEAK)) { return std::stoull(line.substr(PEAK.size())) * KIB; }
+    }
+    return stdx::none;
+#else
+    return stdx::none;
+#endif
+}
 
 #if GHOTI_WINDOWS
 

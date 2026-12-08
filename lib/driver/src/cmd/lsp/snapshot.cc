@@ -69,15 +69,12 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
         inputs.revision, inputs.complete, std::move(inputs.files), error_stream, cache)};
     auto& session{*snapshot->session_};
 
-    for (const auto& root : inputs.roots) {
-        if (cancelled()) { return stdx::none; }
+    // One analysis covers every root, so a module many of them import is checked once
+    for (const auto& [root, error] : session.analyze_all(inputs.roots, cancel)) {
         // A root whose file is gone (deleted, or its drive unmounted) is kept for when it returns
-        if (auto res{session.analyze(root, cancel)};
-            !res && res.error().get_error() != mod::error::PATH_DOES_NOT_EXIST) {
-            fmt::println(error_stream,
-                         "lsp: failed to reanalyze known root '{}': {}",
-                         root.string(),
-                         res.error());
+        if (error.get_error() != mod::error::PATH_DOES_NOT_EXIST) {
+            fmt::println(
+                error_stream, "lsp: failed to reanalyze known root '{}': {}", root.string(), error);
         }
     }
     if (cancelled()) { return stdx::none; }

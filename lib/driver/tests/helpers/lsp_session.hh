@@ -82,6 +82,11 @@ class lsp_session {
     // The `kind` of every `$/progress` the server sent, in order
     [[nodiscard]] auto progress() const -> const std::vector<std::string>& { return progress_; }
 
+    // The most physical memory the server has held at once, in bytes, while it runs
+    [[nodiscard]] auto peak_memory_bytes() const -> stdx::option<u64> {
+        return proc_->peak_memory_bytes();
+    }
+
     // Sends `shutdown` and `exit`, returning the server's exit code
     auto shut_down() -> stdx::option<u32>;
 

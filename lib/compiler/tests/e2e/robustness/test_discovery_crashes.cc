@@ -111,6 +111,24 @@ TEST_CASE("Two declarations exporting one symbol are reported (#573)") {
                           sema::error::DUPLICATE_SYMBOL));
 }
 
+TEST_CASE("A local type's method may share its name with a module-level type's") {
+    CHECK(helpers::compile_and_run(R"(
+        const A = struct {
+            x: i32,
+            pub const sum = fn(&self): i32 { return self.x; };
+        };
+        pub const main = fn(): i32 {
+            const B = struct {
+                y: i32,
+                pub const sum = fn(&self): i32 { return self.y + 1; };
+            };
+            let a = A{ .x = 1 };
+            let b = B{ .y = 1 };
+            return a.sum() + b.sum();
+        };
+    )") == 3);
+}
+
 TEST_CASE("A raised eval recursion limit stays within the compiler's stack (#575)") {
     CHECK(helpers::raised(R"(
         const f = fn(n: u32): u32 { return if (n == 0) 0 else 1 + f(n - 1); };

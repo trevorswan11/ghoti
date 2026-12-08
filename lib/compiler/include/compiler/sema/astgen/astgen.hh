@@ -1,9 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 
@@ -21,6 +23,8 @@ struct settings {
     mod::module_manager&     modules; // the manager that loads what the module imports
     // Lowers what parsed of a module with syntax errors too, as the editor wants
     bool lenient{false};
+    // Stops `lower_reachable` at its next module once set, leaving what it returns incomplete
+    stdx::option<const std::atomic<bool>&> cancel{};
 };
 
 // A name lowering resolved lexically, for the LSP
@@ -52,6 +56,10 @@ auto index_names(lowered_module& item) -> void;
 // Lowers `root` and every module it imports, directly or not, once each and in load order
 [[nodiscard]] auto lower_reachable(mod::module_t& root, const settings& cx)
     -> std::vector<lowered_module>;
+
+// The same over several roots, a module that more than one reaches lowered once
+[[nodiscard]] auto lower_reachable(gsl::span<const gsl::not_null<mod::module_t*>> roots,
+                                   const settings& cx) -> std::vector<lowered_module>;
 
 // Tried to load the program's entry code `std/start.gh` and adds what it reaches to `lowered`
 [[nodiscard]] auto lower_start(const settings& cx, std::vector<lowered_module>& lowered)

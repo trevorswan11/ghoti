@@ -3,9 +3,12 @@
 #include <atomic>
 #include <filesystem>
 #include <ostream>
+#include <utility>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
@@ -38,12 +41,19 @@ class analysis_session {
                                stdx::option<const std::atomic<bool>&> cancel = stdx::none)
         -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic>;
 
+    // The same for every path in `entry_paths` at once: one analysis in which each is a program of
+    // its own. Returns the roots that couldn't be loaded, each with why
+    [[nodiscard]] auto analyze_all(gsl::span<const std::filesystem::path> entry_paths,
+                                   stdx::option<const std::atomic<bool>&> cancel = stdx::none)
+        -> std::vector<std::pair<std::filesystem::path, mod::diagnostic>>;
+
     MAKE_DEDUCING_GETTER(manager);
     MAKE_DEDUCING_GETTER(ctx);
 
   private:
     // Sema's analysis, recording names and types into each module's LSP tables
-    auto run_sema(mod::module_t& root, stdx::option<const std::atomic<bool>&> cancel) -> void;
+    auto run_sema(gsl::span<const gsl::not_null<mod::module_t*>> roots,
+                  stdx::option<const std::atomic<bool>&>         cancel) -> void;
 
   private:
     mod::module_manager manager_;
