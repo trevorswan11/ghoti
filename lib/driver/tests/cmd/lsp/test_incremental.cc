@@ -392,9 +392,9 @@ class edited_workspace {
     ankerl::unordered_dense::map<std::filesystem::path, std::string> reported_;
     ankerl::unordered_dense::set<std::filesystem::path>              held_;
     // Each file the editor has had open, whose every answer is compared
-    ankerl::unordered_dense::set<std::filesystem::path>              opened_;
-    stdx::rc<lsp::analysis_snapshot>                                 kept_;
-    usize                                                            revisions_{0};
+    ankerl::unordered_dense::set<std::filesystem::path> opened_;
+    stdx::rc<lsp::analysis_snapshot>                    kept_;
+    usize                                               revisions_{0};
 };
 
 // Typing, a type error and its fix inside functions, at both ends of the import graph
@@ -541,12 +541,9 @@ auto std_edits(std::string_view tag, fixture files) -> void {
     return out;
 }
 
-// Typing, a mistake, a pasted block and their removal inside a function of std files at several
-// depths of the import graph, each of which leaves the base with what imports it
 auto std_body_edits(std::string_view tag, fixture files) -> void {
     edited_workspace workspace{tag, std::move(files)};
-    // The compiler's own workspace holds the source of `builtin`, whose weak handlers it declares
-    // a second time
+    // The compiler's own workspace holds the source of `builtin`
     workspace.add_root(std_path("../compiler/include/compiler/builtin.gh"));
     const auto before{workspace.revisions()};
     for (const std::string_view relative : {"sort/sort.gh", "fmt/fmt.gh", "mem/allocator.gh"}) {

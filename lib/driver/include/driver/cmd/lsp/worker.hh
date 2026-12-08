@@ -52,8 +52,7 @@ class analysis_worker {
     // `inputs` over the kept analysis, when all that changed since it is inside function bodies
     [[nodiscard]] auto revise(const analysis_inputs& inputs) -> stdx::rc<analysis_snapshot>;
 
-    // Hands `snapshot` on, then checks a complete one against a fresh analysis of `inputs` when
-    // `GHOTI_LSP_VERIFY_INCREMENTAL=1` asks, writing each difference to the error stream
+    // Forwards `snapshot`, then verifies a complete one against a fresh analysis if `verified_`
     auto finish(stdx::rc<analysis_snapshot> snapshot, const stdx::option<analysis_inputs>& inputs)
         -> void;
 
