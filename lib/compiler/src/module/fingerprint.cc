@@ -7,6 +7,7 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/ast.hh"
@@ -116,7 +117,8 @@ class module_tokens {
     }
 
     auto add(string_utils::digest& hash, const lexed_token& token) const -> void {
-        hash.add(text_.substr(token.at.start, token.at.end - token.at.start)).add(SEPARATOR);
+        hash.add(stdx::string::substr(text_, token.at.start, token.at.end - token.at.start))
+            .add(SEPARATOR);
     }
 
     // Every `@[...]` naming `derive`, with the declaration it is written on up to its `=`
@@ -141,7 +143,7 @@ class module_tokens {
     }
 
     [[nodiscard]] auto text_of(const lexed_token& token) const -> std::string_view {
-        return text_.substr(token.at.start, token.at.end - token.at.start);
+        return stdx::string::substr(text_, token.at.start, token.at.end - token.at.start);
     }
 
     [[nodiscard]] auto name_of(const ast::function_expr& fn) const
