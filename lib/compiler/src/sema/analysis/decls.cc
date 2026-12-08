@@ -311,6 +311,12 @@ auto compilation::symbol_for(const unit& u, decl_id decl, const source& src, boo
             symbols_.try_emplace(symbol, u.index, decl);
             return symbol;
         }
+        // A weak declaration of `builtin` is there to be replaced, whichever is analyzed first
+        const auto replaceable{[&](const unit& of, decl_id id) {
+            return is_builtin_unit(of) && of.uir->decl_at(id).has(decl_flags::WEAK);
+        }};
+        if (replaceable(owner, it->second.second) || replaceable(u, decl)) { return symbol; }
+
         const auto node{owner.uir->decl_at(it->second.second).node};
         return report(u,
                       src,

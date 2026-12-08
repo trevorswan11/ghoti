@@ -52,6 +52,11 @@ class analysis_worker {
     // `inputs` over the kept analysis, when all that changed since it is inside function bodies
     [[nodiscard]] auto revise(const analysis_inputs& inputs) -> stdx::rc<analysis_snapshot>;
 
+    // Hands `snapshot` on, then checks a complete one against a fresh analysis of `inputs` when
+    // `GHOTI_LSP_VERIFY_INCREMENTAL=1` asks, writing each difference to the error stream
+    auto finish(stdx::rc<analysis_snapshot> snapshot, const stdx::option<analysis_inputs>& inputs)
+        -> void;
+
   private:
     std::ostream&     error_stream_;
     finished_callback on_finished_;
@@ -59,6 +64,8 @@ class analysis_worker {
     base_builder      bases_; // The std layer analyses go over once it is ready
     // False when `GHOTI_LSP_LAYERS=0` asks for every analysis to start from nothing
     bool layered_;
+    // True when `GHOTI_LSP_VERIFY_INCREMENTAL=1` doubles the work to check each analysis
+    bool verified_;
     // The last complete analysis, which later ones revise. The worker thread's alone
     stdx::rc<analysis_snapshot> kept_;
     // Whether the last revision analyzed any body again, so the kept analysis has fallen behind

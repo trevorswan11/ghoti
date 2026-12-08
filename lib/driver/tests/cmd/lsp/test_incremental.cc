@@ -10,10 +10,12 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/module/stdlib.hh"
@@ -23,6 +25,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "driver/cmd/lsp/verify.hh"
 #include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -196,7 +199,14 @@ class edited_workspace {
     [[nodiscard]] auto main() const -> std::filesystem::path { return path("main.gh"); }
 
     auto edit(const std::filesystem::path& file, std::string text) -> void {
+        opened_.emplace(file);
         store_.edit(file, std::move(text));
+        check();
+    }
+
+    // Another file of the workspace, read from disk
+    auto add_root(const std::filesystem::path& file) -> void {
+        store_.add_known_roots({file});
         check();
     }
 
@@ -279,6 +289,10 @@ class edited_workspace {
         auto fresh{UNWRAP(lsp::analysis_snapshot::build(store_.inputs(), fresh_cache, std::cerr))};
 
         compare_diagnostics(*layered, *fresh);
+        // What the server's own check of a revision would write
+        const auto differences{lsp::incremental_differences(*layered, *fresh)};
+        INFO(fmt::format("{}", fmt::join(differences, "; ")));
+        CHECK(differences.empty());
         compare_uses(*layered, *fresh, *base);
         // The analysis over the base wrote nothing the base holds
         CHECK(base->digest() == sealed);
@@ -341,7 +355,7 @@ class edited_workspace {
 
     // Whether `file` is one the editor has or the workspace holds, whose every answer is compared
     [[nodiscard]] auto is_edited(const std::filesystem::path& file) const -> bool {
-        return file.parent_path() == path("") || file == files_.std_file;
+        return file.parent_path() == path("") || opened_.contains(file);
     }
 
     auto compare_uses(lsp::analysis_snapshot& layered,
@@ -377,6 +391,8 @@ class edited_workspace {
     // Each file the last revision reported in, with what it showed
     ankerl::unordered_dense::map<std::filesystem::path, std::string> reported_;
     ankerl::unordered_dense::set<std::filesystem::path>              held_;
+    // Each file the editor has had open, whose every answer is compared
+    ankerl::unordered_dense::set<std::filesystem::path>              opened_;
     stdx::rc<lsp::analysis_snapshot>                                 kept_;
     usize                                                            revisions_{0};
 };
@@ -514,6 +530,47 @@ auto std_edits(std::string_view tag, fixture files) -> void {
     CHECK(layers().bases.builds() == built + 2);
 }
 
+// `text` with `written` at the start of the first function body its importers don't read
+[[nodiscard]] auto in_first_body(const std::string& text, std::string_view written) -> std::string {
+    mod::parse_cache cache;
+    const auto       parsed{cache.get("edited.gh", text)};
+    const auto       bodies{mod::elided_bodies(parsed->source, parsed->ast)};
+    REQUIRE_FALSE(bodies.empty());
+    auto out{text};
+    out.insert(bodies.front().start + 1, written);
+    return out;
+}
+
+// Typing, a mistake, a pasted block and their removal inside a function of std files at several
+// depths of the import graph, each of which leaves the base with what imports it
+auto std_body_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    // The compiler's own workspace holds the source of `builtin`, whose weak handlers it declares
+    // a second time
+    workspace.add_root(std_path("../compiler/include/compiler/builtin.gh"));
+    const auto before{workspace.revisions()};
+    for (const std::string_view relative : {"sort/sort.gh", "fmt/fmt.gh", "mem/allocator.gh"}) {
+        const auto file{std_path(relative)};
+        INFO(file.generic_string());
+        const auto saved{workspace.text_of(file)};
+        workspace.edit(file, saved);
+
+        workspace.edit(file, in_first_body(saved, "\n    const added_by_edit: i32 = 1;"));
+        workspace.edit(file, in_first_body(saved, "\n    const added_by_edit: i32 = true;"));
+        CHECK(workspace.reported_in(file));
+        workspace.edit(file,
+                       in_first_body(saved,
+                                     "\n    const added_by_edit: i32 = 1;"
+                                     "\n    const pasted_by_edit: i32 = added_by_edit + 1;"
+                                     "\n    @assert(pasted_by_edit == 2);"));
+        workspace.edit(file, saved);
+        CHECK_FALSE(workspace.reported_in(file));
+        workspace.close(file);
+    }
+    // Most of these changed only a body, so they were checked over the analysis before them
+    CHECK(workspace.revisions() > before);
+}
+
 // A file a module embeds, changed on disk under an analysis that already read it
 auto embed_edits(std::string_view tag, fixture files) -> void {
     edited_workspace workspace{tag, std::move(files)};
@@ -569,6 +626,7 @@ TEST_CASE("Edit scripts over a workspace that uses std match fresh analyses",
     SECTION("compile-time") { comptime_edits("incremental_std_comptime", std_fixture()); }
     SECTION("std files") { std_edits("incremental_std_std", std_fixture()); }
     SECTION("embedded files") { embed_edits("incremental_std_embed", std_fixture()); }
+    SECTION("bodies of std files") { std_body_edits("incremental_std_bodies", std_fixture()); }
 }
 
 } // namespace ghoti::tests
