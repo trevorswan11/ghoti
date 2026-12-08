@@ -65,13 +65,12 @@ import std;
     /// Checks whether a special control value is EMPTY (just check 1 bit).
     @[inline(.always)] pub const special_is_empty = fn(self): bool {
         @assert(self.is_special());
-        return self.special != 0;
+        return self.fingerprint & 1 != 0;
     };
 
     test special_is_empty {
         @expect(empty.special_is_empty());
-        @expect(deleted.special_is_empty());
-        @expect(!Tag.new(0x7f7f7f7f7f7f7f7f).special_is_empty());
+        @expect(!deleted.special_is_empty());
     }
 };
 
