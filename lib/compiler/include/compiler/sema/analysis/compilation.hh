@@ -28,7 +28,6 @@
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
-#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/instance.hh"
