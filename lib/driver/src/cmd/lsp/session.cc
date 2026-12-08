@@ -71,9 +71,9 @@ auto analysis_session::analyze(const std::filesystem::path&           entry_path
     PROFILE_FUNCTION();
     // A poisoned/errored module is still returned so its diagnostics can be reported
     const auto root{TRY(manager_.try_get_file_module(entry_path))};
-    // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
     // A parent's module was analyzed in full by the session that holds it
     if (!manager_.owns(*root)) { return root; }
+    // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
     if (root->is_errored()) { root->state = mod::module_state::PARSED; }
     // Another root reached this one and analyzed all of it, its tests included
     if (checked_.contains(root.get())) { return root; }
