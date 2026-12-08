@@ -227,6 +227,10 @@ TEST_CASE("formatter keeps small aggregates inline and breaks ones with bodies")
           "const U = union(enum) { a: i32, b: i32 };\n");
     CHECK(format_source("const E = enum : u64 { A = 1u64, B, C };") ==
           "const E = enum : u64 { A = 1u64, B, C };\n");
+    CHECK(format_source("const P = packed  struct( u8 ) { a: u3, b: u5 };") ==
+          "const P = packed struct(u8) { a: u3, b: u5 };\n");
+    CHECK(format_source("const W = packed union(i16) { a: i16, b: u8 };") ==
+          "const W = packed union(i16) { a: i16, b: u8 };\n");
 
     CHECK(format_source("const S = struct { x: i32, const m = fn(): i32 { return x; }; };") ==
           R"(const S = struct {

@@ -303,7 +303,7 @@ auto analyzer::field_defaults(sema::type& type) -> result<std::vector<default_so
 
     const auto&   m{*n->owner->uir};
     record_reader rec{m, m.data_of(n->inst).pl.extra};
-    rec.skip_u32();
+    rec.skip_u32().skip_body();
     const auto captures{rec.count()};
     for (u32 i{0}; i < captures; ++i) { rec.skip_ref().skip_u32().skip_str(); }
 

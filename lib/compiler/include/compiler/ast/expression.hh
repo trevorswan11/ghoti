@@ -569,6 +569,8 @@ struct struct_expr {
     bool                          fields_force_break{false}; // trailing comma in the field list
     // The `test` blocks written among the members
     std::vector<stmt_handle> tests{};
+    // The integer a `packed T(uN)` declares as its backing
+    stdx::option<explicit_type_id> backing_type{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {
@@ -610,6 +612,8 @@ struct union_expr {
     stdx::option<explicit_type_id> tag_type; // set for `tag_kind::EXPLICIT`
     // The `test` blocks written among the members
     std::vector<stmt_handle> tests{};
+    // The integer a `packed T(uN)` declares as its backing
+    stdx::option<explicit_type_id> backing_type{};
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {

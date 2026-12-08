@@ -79,8 +79,8 @@ TEST_CASE("A packed aggregate rejects what it can't lay out as bits") {
         CHECK(only(run, sema::error::ILLEGAL_PACKED_FIELD));
     }
 
-    SECTION("a backing integer past 128 bits") {
-        const auto run{helpers::analyze_rejected("const P = packed struct { a: u100, b: u100 }; "
+    SECTION("a backing integer wider than the widest integer") {
+        const auto run{helpers::analyze_rejected("const P = packed struct { a: u65535, b: u1 }; "
                                                  "pub const f = fn(p: P): void { _ = p; };")};
         CHECK(only(run, sema::error::ILLEGAL_PACKED_FIELD));
     }

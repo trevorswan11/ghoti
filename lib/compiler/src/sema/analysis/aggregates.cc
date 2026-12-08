@@ -326,7 +326,8 @@ auto analyzer::captured_values(inst_id inst, sema::type_kind kind)
     -> result<std::vector<ip::index>> {
     auto rec{record(inst)};
     rec.skip_u32();
-    if (kind == sema::type_kind::UNION) { rec.skip_u32().skip_body(); }
+    if (kind == sema::type_kind::STRUCT) { rec.skip_body(); }
+    if (kind == sema::type_kind::UNION) { rec.skip_u32().skip_body().skip_body(); }
     if (kind == sema::type_kind::ENUM) { rec.skip_body(); }
 
     const auto&            src{src_of(inst)};
@@ -439,6 +440,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const bool  is_extern{(agg_flags & flags::AGG_EXTERN) != 0};
     const bool  is_packed{(agg_flags & flags::AGG_PACKED) != 0};
     const bool  bit_packed{is_packed && !is_extern};
+    const auto  backing_body{rec.body_field()};
     DISCARD(skip_captures(rec));
 
     const auto& expr{ast_of<ast::struct_expr>(u_, src)};
@@ -478,6 +480,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         }
     }
 
+    stdx::option<sema::type&> backing;
     if (bit_packed) {
         u64 total{0};
         for (const auto field : field_types) {
@@ -485,6 +488,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
         }
 
         TRY(check_packed_width(total, "struct", src));
+        backing = TRY(declared_backing(backing_body, total, "struct", src));
     }
 
     n.type->resolve<sema::types::struct_t>(field_types,
@@ -496,7 +500,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            alignments,
                                            sema::declared_names(ctx.arena, *u_.source, fields),
                                            gsl::span<const bool>{},
-                                           markers);
+                                           markers,
+                                           backing);
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
@@ -509,6 +514,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
     const auto  agg_flags{rec.u32_field()};
     const auto  tag_kind{static_cast<union_tag>(rec.u32_field())};
     const auto  tag_body{rec.body_field()};
+    const auto  backing_body{rec.body_field()};
     const bool  is_extern{(agg_flags & flags::AGG_EXTERN) != 0};
     const bool  is_packed{(agg_flags & flags::AGG_PACKED) != 0};
     const bool  bit_packed{is_packed && !is_extern};
@@ -570,6 +576,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
         }
     }
 
+    stdx::option<sema::type&> backing;
     if (bit_packed) {
         u64 widest{0};
         for (const auto field : field_types) {
@@ -578,6 +585,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
         }
 
         TRY(check_packed_width(widest, "union", src));
+        backing = TRY(declared_backing(backing_body, widest, "union", src));
     }
 
     // Every field names a variant of the tag enum, and every variant has a field
@@ -621,7 +629,8 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                           is_packed,
                                           tag_enum,
                                           sema::declared_names(ctx.arena, *u_.source, fields),
-                                          markers);
+                                          markers,
+                                          backing);
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }

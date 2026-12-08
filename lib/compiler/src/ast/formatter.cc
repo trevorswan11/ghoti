@@ -865,9 +865,13 @@ auto formatter::format_field_aggregate(const Node&    node,
 }
 
 auto formatter::format_struct(const struct_expr& node) -> syntax::doc_id {
+    const auto keyword{node.backing_type ? doc_manager_.concat({doc_manager_.text("struct("),
+                                                                format(*node.backing_type),
+                                                                doc_manager_.text(") ")})
+                                         : doc_manager_.text("struct ")};
     return format_field_aggregate(
         node,
-        doc_manager_.text("struct "),
+        keyword,
         [&](const struct_expr::field& field) -> syntax::doc_id {
             std::vector<syntax::doc_id> parts;
             parts.emplace_back(
@@ -896,6 +900,9 @@ auto formatter::format_union(const union_expr& node) -> syntax::doc_id {
     } else if (node.tag_type) {
         keyword = doc_manager_.concat(
             {doc_manager_.text("union("), format(*node.tag_type), doc_manager_.text(") ")});
+    } else if (node.backing_type) {
+        keyword = doc_manager_.concat(
+            {doc_manager_.text("union("), format(*node.backing_type), doc_manager_.text(") ")});
     }
     return format_field_aggregate(
         node,

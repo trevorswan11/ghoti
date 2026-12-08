@@ -31,7 +31,8 @@ templ SyntaxStructsPage() {
 					<code>packed struct { "{ ... }" }</code>: A Zig-style <em>bit-packed</em> struct. The whole struct becomes a single backing integer <code>iN</code> whose width <code>N</code> is the sum of its fields' bit sizes (<code>{ "@bitSizeOf" }</code> of each field). Field <em>k</em> occupies bits <code>[offset_k, offset_k + { "@bitSizeOf" }(field_k))</code> with <code>offset_0 = 0</code>, laid out least-significant-bit first in declaration order.
 					<ul>
 						<li>Fields must be bit-packable: integers, floats, <code>bool</code>, enums, pointers, other bit-packed <code>packed</code> aggregates, and fixed arrays of those. A slice, plain struct, function type, etc. is rejected.</li>
-						<li>A <code>packed struct</code> field may not carry <code>{ "@[align(N)]" }</code>, and the backing width is currently capped at 128 bits.</li>
+						<li>A <code>packed struct</code> field may not carry <code>{ "@[align(N)]" }</code>, and the backing width may be up to that of the widest integer, 65535 bits.</li>
+						<li><code>packed struct(T) { "{ ... }" }</code> declares the backing integer <code>T</code> instead of inferring an unsigned one; <code>T</code> must be a fixed-width integer (signed or unsigned) exactly as wide as the fields, which is checked at compile time. <code>{ "@backingInt" }</code> and <code>{ "@fromBackingInt" }</code> convert through <code>T</code>.</li>
 						<li>A field has no address of its own: <code>&amp;p.field</code> / <code>^p.field</code> is a compile error. Read/write of a field lowers to shift-and-mask over the backing integer.</li>
 						<li><code>{ "@sizeOf" }(P)</code> is the backing integer's ABI byte size; <code>{ "@bitSizeOf" }(P)</code> is <code>N</code>.</li>
 					</ul>

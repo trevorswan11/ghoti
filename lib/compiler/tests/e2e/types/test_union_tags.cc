@@ -24,8 +24,9 @@ TEST_CASE("A union must name its tag") {
                            0,
                            22});
     helpers::test_parser_fail(
-        "const U = packed union(void) { a: u8 };",
-        syntax::diagnostic{"A `packed` union has no tag, so it cannot name one",
+        "const U = packed union(enum) { a: u8 };",
+        syntax::diagnostic{"A `packed` union has no tag, so it cannot name one; its `(...)` "
+                           "names a backing integer, as in `packed union(u8)`",
                            syntax::error::ILLEGAL_UNION_TAG,
                            0,
                            22});

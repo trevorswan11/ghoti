@@ -275,7 +275,7 @@ auto packed_field_bits(const type& t, u32 ptr_bits) noexcept -> stdx::option<u32
         if (const auto arr{t.get_data().as_opt<types::array>()}) {
             if (const auto elem{packed_field_bits(arr->underlying, ptr_bits)}) {
                 const u64 total{static_cast<u64>(*elem) * arr->len};
-                if (total <= 65'535) { return static_cast<u32>(total); }
+                if (total <= MAX_INT_BITS) { return static_cast<u32>(total); }
             }
         }
         return stdx::none;
@@ -291,7 +291,7 @@ auto packed_backing_bits(const types::struct_t& s, u32 ptr_bits) noexcept -> std
         if (!bits) { return stdx::none; }
         total += *bits;
     }
-    if (total < 1 || total > 65'535) { return stdx::none; }
+    if (total < 1 || total > MAX_INT_BITS) { return stdx::none; }
     return static_cast<u32>(total);
 }
 
@@ -312,7 +312,7 @@ auto packed_union_backing_bits(const types::union_t& u, u32 ptr_bits) noexcept
         if (!bits) { return stdx::none; }
         widest = std::max<u64>(widest, *bits);
     }
-    if (widest < 1 || widest > 65'535) { return stdx::none; }
+    if (widest < 1 || widest > MAX_INT_BITS) { return stdx::none; }
     return static_cast<u32>(widest);
 }
 

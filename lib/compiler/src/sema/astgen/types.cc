@@ -220,7 +220,10 @@ auto generator::finish_aggregate(source src)
 }
 
 auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
-    const auto inst{begin_aggregate(src)};
+    // Like a union's tag, the backing integer lowers in the enclosing scope before the members
+    const auto           inst{begin_aggregate(src)};
+    std::vector<inst_id> backing;
+    if (node.backing_type) { backing = type_body(*node.backing_type); }
     const auto fields{spliced_group(node.fields, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& field : fields) {
@@ -255,7 +258,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     if (node.is_extern) { bits |= flags::AGG_EXTERN; }
     if (node.is_packed) { bits |= flags::AGG_PACKED; }
     auto record{writer()};
-    record.u32_field(bits);
+    record.u32_field(bits).body_field(backing);
     write_captures(record, captures, outer);
     record.count(lowered_fields.size());
     for (const auto& field : lowered_fields) {
@@ -275,7 +278,9 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
     // Tag type lowers in enclosing scope before union members, so referenced locals capture
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> tag_type;
+    std::vector<inst_id> backing;
     if (node.tag_type) { tag_type = type_body(*node.tag_type); }
+    if (node.backing_type) { backing = type_body(*node.backing_type); }
     const auto fields{spliced_group(node.fields, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& field : fields) {
@@ -304,7 +309,10 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
     if (node.is_extern) { bits |= flags::AGG_EXTERN; }
     if (node.is_packed) { bits |= flags::AGG_PACKED; }
     auto record{writer()};
-    record.u32_field(bits).u32_field(static_cast<u32>(node.tag)).body_field(tag_type);
+    record.u32_field(bits)
+        .u32_field(static_cast<u32>(node.tag))
+        .body_field(tag_type)
+        .body_field(backing);
     write_captures(record, captures, outer);
     record.count(lowered_fields.size());
     for (const auto& field : lowered_fields) {
