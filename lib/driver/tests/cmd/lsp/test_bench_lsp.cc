@@ -152,12 +152,11 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     lsp_session session{{.debounce_ms = "150", .workspace = work.root, .binary = binary}};
     session.open(uri, text);
     record("cold start to diagnostics", elapsed_ms(started));
+
     // A broken file would time the parser's recovery instead of the work
     INFO(fmt::format("{} diagnostics: {}", work.name, session.diagnostics(uri).dump()));
     REQUIRE(session.diagnostics(uri).empty());
 
-    // Edits are timed on a settled server, as after the first pause in typing. References wait
-    // for the analysis of the whole workspace, which the edits that follow build on
     {
         auto params = at();
         params.set("context", {{"includeDeclaration", true}});
