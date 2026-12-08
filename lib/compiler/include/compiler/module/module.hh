@@ -277,7 +277,6 @@ class module_manager {
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
     // Loads `path` as this manager's own though a parent holds it, for a layer that revises it.
-    // The parent's stays what the parent's other modules import
     [[nodiscard]] auto try_revise_file_module(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
@@ -311,7 +310,6 @@ class module_manager {
         -> stdx::option<const module_t&>;
 
     // Calls `visit(path, module)` for every loaded file module, a parent's before this one's.
-    // A module a layer revised is left out in favour of the revision
     template <typename Visit> auto each_module(Visit&& visit) const -> void {
         each_unrevised(visit, [](const std::filesystem::path&) { return false; });
     }
@@ -336,8 +334,7 @@ class module_manager {
         return *found->second;
     }
 
-    // A location `reader`'s tables hold, in the text its file has in this manager. A parent's
-    // module points into the old text of a file revised here, and this manager's own never do
+    // Maps `reader`'s location to this manager's text; only parent modules may use stale text
     [[nodiscard]] auto current(const module_t& reader, located_span at) const -> located_span {
         if (owns(reader)) { return at; }
         const auto found{revised_.find(at.path)};
@@ -377,10 +374,12 @@ class module_manager {
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return *arena_; }
 
   private:
+    using path_test = std::function<bool(const std::filesystem::path&)>;
+
+  private:
     [[nodiscard]] auto try_get(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
-    using path_test = std::function<bool(const std::filesystem::path&)>;
     template <typename Visit>
     auto each_unrevised(Visit& visit, const path_test& hidden) const -> void {
         if (parent_) {
@@ -419,15 +418,15 @@ class module_manager {
     auto print_limited(std::vector<printable_diagnostic>&& pending, std::ostream& os) const -> void;
 
   private:
-    source_loader&                                    loader_;
-    stdx::option<module_manager&>                     parent_;
+    source_loader&                loader_;
+    stdx::option<module_manager&> parent_;
     // The paths loaded here though a parent holds them
     ankerl::unordered_dense::map<std::filesystem::path, stdx::option<text_shift>> revised_;
-    module_table                                      modules_;
-    stdx::nullable_box<module_t>                      builtin_module_;
-    stdx::nullable_box<module_t>                      start_module_;
-    stdx::option<stdx::option<std::filesystem::path>> start_path_;
-    stdx::box<ghoti::arena>                           arena_{stdx::make_box<ghoti::arena>()};
+    module_table                                                                  modules_;
+    stdx::nullable_box<module_t>                                                  builtin_module_;
+    stdx::nullable_box<module_t>                                                  start_module_;
+    stdx::option<stdx::option<std::filesystem::path>>                             start_path_;
+    stdx::box<ghoti::arena> arena_{stdx::make_box<ghoti::arena>()};
     mutable ankerl::unordered_dense::set<gsl::not_null<const module_t*>> printed_diagnostics_;
     stdx::option<parse_cache&>                                           parse_cache_;
     stdx::option<usize>                                                  error_limit_;
