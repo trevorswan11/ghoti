@@ -1668,12 +1668,14 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
     if (!in_impl && !in_scope) {
         if (const auto early{TRY(resolving_global(inst, decl, src))}) { return *early; }
     }
-    const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*in_impl, decl, src)
-                         : in_scope ? comp_.analyze_member(*in_scope, decl, src)
-                                    : comp_.analyze_decl(u_, decl, src))};
-    warn_deprecated_decl(u_, decl, src);
+    // A revised module's declaration is analyzed where its old unit wrote it
+    const auto [home, at]{comp_.home_of(u_, decl)};
+    const auto value{TRY(in_impl    ? comp_.analyze_impl_decl(*in_impl, at, src)
+                         : in_scope ? comp_.analyze_member(*in_scope, at, src)
+                                    : comp_.analyze_decl(*home, at, src))};
+    warn_deprecated_decl(*home, at, src);
     if (value.is<function_ref>() || value.is<generic_ref>()) {
-        if (auto name{testing_use_name(u_, decl, value)}) {
+        if (auto name{testing_use_name(*home, at, value)}) {
             testing_refs_.insert_or_assign(inst, std::move(*name));
         }
     }

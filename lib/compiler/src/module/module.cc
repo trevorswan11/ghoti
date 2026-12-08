@@ -148,6 +148,14 @@ auto module_manager::try_get_file_module(const std::filesystem::path& path,
     return try_get(*normalized);
 }
 
+auto module_manager::try_revise_file_module(const std::filesystem::path& path)
+    -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
+    const auto normalized{loader_.normalize(path)};
+    if (!normalized) { return make_mod_err(normalized.error()); }
+    revised_.try_emplace(*normalized);
+    return try_get(*normalized);
+}
+
 auto module_manager::try_get_library_module(std::string_view name)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     PROFILE_FUNCTION();
@@ -325,7 +333,7 @@ auto module_manager::try_get(const std::filesystem::path& path)
     PROFILE_FUNCTION();
     if (auto it{modules_.find(path)}; it != modules_.end()) { return it->second.get(); }
     // A parent's module is the one every layer over it uses
-    if (parent_) {
+    if (parent_ && !revised_.contains(path)) {
         if (const auto above{parent_->held(path, path)}) { return above.get(); }
     }
 

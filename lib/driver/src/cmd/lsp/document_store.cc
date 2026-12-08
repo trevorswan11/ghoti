@@ -78,12 +78,17 @@ auto document_store::inputs() const -> analysis_inputs {
 }
 
 auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {
+    return install(shared(std::move(snapshot)));
+}
+
+auto document_store::install(stdx::rc<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {
     PROFILE_FUNCTION();
     // A complete analysis of a revision also replaces the open documents' one before it
+    const bool same{snapshot_ && snapshot->revision() == snapshot_->revision()};
     const auto newer{!snapshot_ || snapshot->revision() > snapshot_->revision() ||
-                     (snapshot->revision() == snapshot_->revision() && snapshot->complete() &&
-                      !snapshot_->complete())};
-    if (!newer) { return shared(std::move(snapshot)); }
+                     (same && snapshot->complete() && !snapshot_->complete()) ||
+                     (same && snapshot->complete() && !snapshot->under() && snapshot_->under())};
+    if (!newer) { return snapshot; }
 
     // Clears diagnostics for files dropped since last full pass; open-only passes clear none
     pending_diagnostics_ = snapshot->diagnostics();
@@ -98,7 +103,7 @@ auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<
             reached_.emplace_back(path);
         }
     }
-    return std::exchange(snapshot_, shared(std::move(snapshot)));
+    return std::exchange(snapshot_, std::move(snapshot));
 }
 
 auto document_store::snapshot() noexcept -> stdx::option<analysis_snapshot&> {

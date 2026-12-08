@@ -80,8 +80,8 @@ TEST_CASE("A base is built in the background and serves once it is ready") {
 
 TEST_CASE("The worker delivers an analysis of the newest inputs it was given") {
     const tempdir                                       dir{"worker_newest"};
-    lsp::event_queue<stdx::box<lsp::analysis_snapshot>> finished;
-    lsp::analysis_worker worker{std::cerr, [&](stdx::box<lsp::analysis_snapshot> snapshot) {
+    lsp::event_queue<stdx::rc<lsp::analysis_snapshot>>  finished;
+    lsp::analysis_worker worker{std::cerr, [&](stdx::rc<lsp::analysis_snapshot> snapshot) {
                                     finished.push(std::move(snapshot));
                                 }};
 

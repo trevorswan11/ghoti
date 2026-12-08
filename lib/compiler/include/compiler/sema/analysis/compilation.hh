@@ -29,6 +29,7 @@
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/text_shift.hh"
 #include "compiler/sema/analysis/comptime.hh"
 #include "compiler/sema/analysis/instance.hh"
 #include "compiler/sema/analysis/nominal.hh"
@@ -560,11 +561,26 @@ class compilation {
         decls_[u.index][std::to_underlying(decl)].has_storage = true;
     }
     [[nodiscard]] auto has_storage(const unit& u, decl_id decl) const -> bool {
-        return decls_[u.index][std::to_underlying(decl)].has_storage;
+        const auto [home, at]{home_of(u, decl)};
+        return decls_[home->index][std::to_underlying(at)].has_storage;
     }
     [[nodiscard]] auto is_resolving(const unit& u, decl_id decl) const -> bool {
-        return decls_[u.index][std::to_underlying(decl)].status == decl_status::IN_PROGRESS;
+        const auto [home, at]{home_of(u, decl)};
+        return decls_[home->index][std::to_underlying(at)].status == decl_status::IN_PROGRESS;
     }
+
+    // A unit with one of its declarations
+    using placed_decl = std::pair<gsl::not_null<const unit*>, decl_id>;
+    // Where a declaration is analyzed: in a revised module's old unit when it was written there
+    [[nodiscard]] auto home_of(const unit& u, decl_id decl) const -> placed_decl;
+    // Where a declaration is written now: in the unit revising `u`, when it still writes it
+    [[nodiscard]] auto current_of(const unit& u, decl_id decl) const -> placed_decl;
+    // Whether `u` is a module's new or old unit in this analysis
+    [[nodiscard]] auto is_revised(const unit& u) const noexcept -> bool {
+        return revision_of_.contains(u.index);
+    }
+    // The module whose text a location in `m` is read against now, which is `m` unless revised
+    [[nodiscard]] auto current_span(const mod::module_t& m, source_span span) const -> source_span;
 
     // Runs `fn` at compile time on interned arguments, memoized when the call is pure
     [[nodiscard]] auto
@@ -735,6 +751,22 @@ class compilation {
         u32                        id;
     };
 
+    struct derived_requirement_entry {
+        gsl::not_null<const impl_entry*> base;
+        gsl::not_null<const sema::type*> required;
+        gsl::not_null<impl_entry*>       entry;
+    };
+
+    // A parent's unit and the unit that revises it here, with each one's declarations in the other
+    struct revision {
+        gsl::not_null<const unit*>          before;
+        gsl::not_null<const unit*>          after;
+        gsl::not_null<const body_revision*> spec;
+        mod::text_shift                     shift;
+        std::vector<stdx::option<decl_id>>  home;
+        std::vector<stdx::option<decl_id>>  current;
+    };
+
   private:
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
@@ -832,7 +864,7 @@ class compilation {
     // A declaration whose whole value is `@compileError(...)`, which fires where it is used
     [[nodiscard]] auto is_deferred_error(const unit& u, const decl& d) const -> bool;
     [[nodiscard]] auto deferred_error_message(const unit& u, const decl& d) const -> std::string;
-    [[nodiscard]] auto root_values() -> ankerl::unordered_dense::map<std::string, ip::index>;
+    [[nodiscard]] auto root_values() -> root_value_map;
     // Notes naming the compile-time calls in progress, innermost first
     auto add_call_notes(sema::diagnostic& d) const -> void;
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed
@@ -843,6 +875,15 @@ class compilation {
                                       const type_set_t& vars,
                                       var_vec_t&        bound,
                                       u32               depth = 0) -> bool;
+    // Lines `revised`'s units up with their old ones. False when one doesn't fit
+    [[nodiscard]] auto add_revision(const body_revision& revised) -> bool;
+    // Analyzes the changed bodies of `rev` as the functions the parent made of them
+    auto               analyze_revision(const revision& rev) -> void;
+    [[nodiscard]] auto revision_of(const unit& u) const -> stdx::option<const revision&> {
+        const auto found{revision_of_.find(u.index)};
+        if (found == revision_of_.end()) { return stdx::none; }
+        return revisions_[found->second];
+    }
 
   private:
     ghoti::arena                            arena_;
@@ -934,12 +975,7 @@ class compilation {
     // Each type whose impls were checked
     type_set_t checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
-        requirements_;
-    struct derived_requirement_entry {
-        gsl::not_null<const impl_entry*> base;
-        gsl::not_null<const sema::type*> required;
-        gsl::not_null<impl_entry*>       entry;
-    };
+                                           requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
     // Each stand-in's knowledge, by its id
     std::vector<stand_in_info> stand_ins_;
@@ -990,7 +1026,11 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_value_entry>
         sealed_values_;
     // Each module's functions that ran at compile time, here or in a parent
-    comptime_reads comptime_read_;
+    comptime_reads        comptime_read_;
+    std::vector<revision> revisions_;
+    // By the index of either unit
+    ankerl::unordered_dense::map<u32, usize> revision_of_;
+    bool                                     misfit_{false};
 };
 
 } // namespace ghoti::sema::analysis

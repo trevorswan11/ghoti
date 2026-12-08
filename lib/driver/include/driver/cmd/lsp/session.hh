@@ -12,15 +12,16 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
+#include <stdx/types.hh>
 #include <stdx/utility.hh>
 
 #include "compiler/module/error.hh"
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
-#include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 
@@ -36,6 +37,14 @@ class analysis_session {
     using module_roots = gsl::span<const gsl::not_null<mod::module_t*>>;
     // What this analysis reported in each module a parent session holds
     using parent_report_map = ankerl::unordered_dense::map<std::filesystem::path, layer_reports>;
+
+    // How an attempt to analyze only some changed bodies over the parent ended
+    enum class revised : u8 {
+        DONE,
+        // Something outside the bodies an interface leaves out changed, so nothing was analyzed
+        MISFIT,
+        CANCELLED,
+    };
 
   public:
     // Files already in `cache` are borrowed rather than parsed again
@@ -55,10 +64,17 @@ class analysis_session {
                                stdx::option<const std::atomic<bool>&> cancel = stdx::none)
         -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic>;
 
-    // Same for all `entry_paths` in one pass (each its own program); returns load errors per root
+    // Same for all `entry_paths` in one pass (each its own program); returns load errors per root.
+    // `keep` freezes the analysis once it is done, so that others can be built over it
     [[nodiscard]] auto analyze_all(gsl::span<const std::filesystem::path> entry_paths,
-                                   stdx::option<const std::atomic<bool>&> cancel = stdx::none)
+                                   stdx::option<const std::atomic<bool>&> cancel = stdx::none,
+                                   bool                                   keep   = false)
         -> std::vector<std::pair<std::filesystem::path, mod::diagnostic>>;
+
+    // Analyzes `changed`, each a file of the frozen parent's, again only where its text differs
+    // from the parent's, and takes the rest of each one's tables and diagnostics from the parent
+    [[nodiscard]] auto revise(gsl::span<const std::filesystem::path> changed,
+                              stdx::option<const std::atomic<bool>&> cancel) -> revised;
 
     // Lowers what `roots` reach of this session's own modules, keeping AstGen's errors in each
     [[nodiscard]] auto lower(module_roots roots, stdx::option<const std::atomic<bool>&> cancel)
@@ -77,12 +93,20 @@ class analysis_session {
         return parent_reports_;
     }
 
+    // The tokens of one of this session's modules, lexed once for every revision of it
+    [[nodiscard]] auto tokens_of(const mod::module_t& module) -> const mod::lexed_tokens&;
+
     MAKE_DEDUCING_GETTER(manager);
     MAKE_DEDUCING_GETTER(ctx);
 
   private:
+    using lexed_token_map = ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
+                                                         stdx::nullable_box<mod::lexed_tokens>>;
+
+  private:
     // Sema's analysis, recording names and types into each module's LSP tables
-    auto run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel) -> void;
+    auto run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel, bool keep)
+        -> void;
 
     // Sema over `lowered`, a layer when a parent is under it or `keep` holds on to the result
     [[nodiscard]] auto check(std::vector<sema::astgen::lowered_module> lowered,
@@ -103,7 +127,9 @@ class analysis_session {
     stdx::nullable_box<sema::layer> layer_;
     parent_report_map               parent_reports_;
     // Every module an analysis checked in full, which later roots only analyze where reached
-    ankerl::unordered_dense::set<const mod::module_t*> checked_;
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_;
+    // Boxed so a revision reads one while another module's are added
+    lexed_token_map lexed_;
 };
 
 } // namespace ghoti::lsp

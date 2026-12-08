@@ -284,7 +284,7 @@ struct lsp_server::state {
     lsp::request_pool                   requests;
 
     explicit state(std::ostream& error_stream)
-        : store{error_stream}, worker{error_stream, [this](stdx::box<lsp::analysis_snapshot> done) {
+        : store{error_stream}, worker{error_stream, [this](stdx::rc<lsp::analysis_snapshot> done) {
                                           events.push(std::move(done));
                                       }} {}
 };
@@ -331,7 +331,7 @@ auto lsp_server::handle_batch(std::vector<lsp::server_event> batch, state& serve
     PROFILE_FUNCTION();
     const auto cancelled_ids{cancelled_request_ids(batch)};
     for (auto& event : batch) {
-        if (auto snapshot{event.as_opt<stdx::box<lsp::analysis_snapshot>>()}) {
+        if (auto snapshot{event.as_opt<stdx::rc<lsp::analysis_snapshot>>()}) {
             handle_finished_analysis(std::move(*snapshot), server);
             continue;
         }
@@ -508,7 +508,7 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
     return lsp::reply{std::move(*moved)};
 }
 
-auto lsp_server::handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
+auto lsp_server::handle_finished_analysis(stdx::rc<lsp::analysis_snapshot> snapshot, state& server)
     -> void {
     PROFILE_FUNCTION();
     const auto revision{snapshot->revision()};
@@ -780,7 +780,7 @@ auto lsp_server::handle_definition(lsp::json_view message, lsp::analysis_snapsho
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    const auto definition{lsp::definition_location_at(*at->module, at->target)};
+    const auto definition{lsp::definition_location_at(snap.manager(), *at->module, at->target)};
     if (!definition) { return lsp::json{}; }
     return location_writer{snap}(*definition);
 }
@@ -849,7 +849,7 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    const auto definition{lsp::definition_location_at(*at->module, at->target)};
+    const auto definition{lsp::definition_location_at(snap.manager(), *at->module, at->target)};
     if (!definition) { return lsp::json{}; }
 
     // The declaration can also be in its own index entry, so a location is listed once

@@ -5,10 +5,11 @@
 #include <mutex>
 #include <ostream>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -17,6 +18,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "compiler/module/source_loader.hh"
 #include "compiler/sema/context.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
@@ -49,12 +51,24 @@ struct analysis_inputs {
 class analysis_snapshot {
   public:
     // Analyzes every root in `inputs` over `base`, which must serve the inputs' files if given.
-    // None once `cancel` is set, since the analysis then stopped partway
+    // - Returns none one once `cancel` is set, since the analysis then stopped partway
+    // - `keep` freezes a complete analysis, so that later revisions can be built over it
     [[nodiscard]] static auto build(analysis_inputs                        inputs,
                                     mod::parse_cache&                      cache,
                                     std::ostream&                          error_stream,
                                     stdx::option<const std::atomic<bool>&> cancel = stdx::none,
-                                    shared_base                            base   = stdx::none)
+                                    shared_base                            base   = stdx::none,
+                                    bool                                   keep   = false)
+        -> stdx::option<stdx::box<analysis_snapshot>>;
+
+    // Analyzes `inputs` over `under`, a kept analysis of the same roots, checking again only the
+    // bodies of `changed` whose text differs. None when cancelled, or when more than bodies changed
+    [[nodiscard]] static auto revise(analysis_inputs                        inputs,
+                                     mod::parse_cache&                      cache,
+                                     std::ostream&                          error_stream,
+                                     stdx::option<const std::atomic<bool>&> cancel,
+                                     stdx::rc<analysis_snapshot>            under,
+                                     gsl::span<const std::filesystem::path> changed)
         -> stdx::option<stdx::box<analysis_snapshot>>;
 
     analysis_snapshot(u64                 revision,
@@ -63,6 +77,11 @@ class analysis_snapshot {
                       std::ostream&       error_stream,
                       mod::parse_cache&   cache,
                       shared_base         base) noexcept;
+    analysis_snapshot(u64                         revision,
+                      mod::overlay_loader         files,
+                      std::ostream&               error_stream,
+                      mod::parse_cache&           cache,
+                      stdx::rc<analysis_snapshot> under) noexcept;
     ~analysis_snapshot() = default;
     MAKE_PINNED(analysis_snapshot);
 
@@ -73,6 +92,18 @@ class analysis_snapshot {
     [[nodiscard]] auto base() const noexcept -> const shared_base& { return base_; }
     // Whether the analysis read std, which a base would then save the next one from doing
     [[nodiscard]] auto reached_std() const -> bool;
+    // Whether the analysis was kept and frozen, so that revisions can be built over it
+    [[nodiscard]] auto is_kept() const noexcept -> bool { return session_->is_frozen(); }
+    // A hash of what a revision over this kept analysis must leave alone
+    [[nodiscard]] auto digest() const -> u64 { return session_->digest(); }
+    // The kept analysis this one revises, if it is a revision
+    [[nodiscard]] auto under() const noexcept -> const stdx::rc<analysis_snapshot>& {
+        return under_;
+    }
+    // The files of this kept analysis whose text `inputs` changed.
+    // None when the two can't be compared: other roots, or a base that no longer serves
+    [[nodiscard]] auto changed_since(analysis_inputs& inputs) const
+        -> stdx::option<std::vector<std::filesystem::path>>;
 
     // The analyzed module for `path`, if any root reached it
     [[nodiscard]] auto module_of(const std::filesystem::path& path) -> stdx::option<mod::module_t&>;
@@ -101,19 +132,32 @@ class analysis_snapshot {
     }
 
   private:
+    // A module with the stamp its file had on disk when it was read, if the disk was read
+    struct held_file {
+        gsl::not_null<const mod::module_t*> module;
+        stdx::option<mod::file_stamp>       stamp;
+    };
+
+  private:
     // Takes on the base's symbols and diagnostics, so the snapshot answers for every module
     auto adopt_base(const source_text_lookup& lookup) -> void;
 
+    // Notes each of the session's files as it was read, for `changed_since`
+    auto hold_files(gsl::span<const std::filesystem::path> roots) -> void;
+
   private:
-    u64                           revision_;
-    bool                          complete_;
-    mod::overlay_loader           files_;
-    shared_base                   base_; // Before the session, which is built over it
-    stdx::box<analysis_session>   session_;
-    workspace_map                 workspace_index_;
-    touched_modules               diagnostics_;
-    std::once_flag                references_found_;
-    stdx::option<reference_index> references_;
+    u64                                revision_;
+    bool                               complete_;
+    mod::overlay_loader                files_;
+    shared_base                        base_;  // Before the session, which is built over it
+    stdx::rc<analysis_snapshot>        under_; // Before the session, which is built over it
+    std::vector<held_file>             held_;
+    std::vector<std::filesystem::path> roots_;
+    stdx::box<analysis_session>        session_;
+    workspace_map                      workspace_index_;
+    touched_modules                    diagnostics_;
+    std::once_flag                     references_found_;
+    stdx::option<reference_index>      references_;
 };
 
 } // namespace ghoti::lsp

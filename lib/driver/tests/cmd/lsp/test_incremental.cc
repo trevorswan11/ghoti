@@ -234,19 +234,46 @@ class edited_workspace {
     [[nodiscard]] auto base_holds(const std::filesystem::path& file) const -> bool {
         return held_.contains(file);
     }
+    // How many revisions were analyzed over a kept analysis, only where bodies changed
+    [[nodiscard]] auto revisions() const noexcept -> usize { return revisions_; }
+    // Drops the kept analysis, as the worker does once no edit has come for a while
+    auto settle() -> void {
+        kept_.reset();
+        check();
+    }
 
     [[nodiscard]] auto path(std::string_view name) const -> std::filesystem::path {
         return std::filesystem::weakly_canonical(dir_.path / name);
     }
 
   private:
+    // Worker-built revision: over kept analysis if only bodies changed, else base; kept after
+    [[nodiscard]] auto analyzed(const lsp::shared_base& base) -> stdx::rc<lsp::analysis_snapshot> {
+        auto inputs{store_.inputs()};
+        if (const auto changed{kept_ ? kept_->changed_since(inputs) : stdx::none}) {
+            const auto sealed{kept_->digest()};
+            auto       revised{lsp::analysis_snapshot::revise(
+                store_.inputs(), layers().cache, std::cerr, stdx::none, kept_, *changed)};
+            // The revision wrote nothing the kept analysis holds
+            CHECK(kept_->digest() == sealed);
+            if (revised) {
+                ++revisions_;
+                return stdx::rc<lsp::analysis_snapshot>{revised->release()};
+            }
+        }
+
+        auto built{UNWRAP(lsp::analysis_snapshot::build(
+            std::move(inputs), layers().cache, std::cerr, stdx::none, base, true))};
+        kept_ = stdx::rc<lsp::analysis_snapshot>{built.release()};
+        return kept_;
+    }
+
     auto check() -> void {
         auto       inputs{store_.inputs()};
         const auto base{
             UNWRAP(layers().bases.serving(inputs.files, layers().base_parses, std::cerr))};
         const auto sealed{base->digest()};
-        auto       layered{UNWRAP(lsp::analysis_snapshot::build(
-            std::move(inputs), layers().cache, std::cerr, stdx::none, base))};
+        const auto layered{analyzed(base)};
 
         mod::parse_cache fresh_cache;
         auto fresh{UNWRAP(lsp::analysis_snapshot::build(store_.inputs(), fresh_cache, std::cerr))};
@@ -285,8 +312,12 @@ class edited_workspace {
             const auto at{module.ast.location_of(id)};
             const auto hover{
                 lsp::hover_at(snapshot.manager(), snapshot.ctx().user_type_names, module, at)};
-            uses.emplace_back<resolved_use>(
-                {at, module.get_identifier_definition(id), hover ? hover->dump() : "none"});
+            // A module under a revision points into the old text of a file revised over it
+            const auto definition{
+                module.get_identifier_definition(id).transform([&](const located_span& held) {
+                    return snapshot.manager().current(module, held);
+                })};
+            uses.emplace_back<resolved_use>({at, definition, hover ? hover->dump() : "none"});
         }
         return uses;
     }
@@ -323,15 +354,18 @@ class edited_workspace {
             const auto& module{UNWRAP(layered.module_of(file))};
             const auto  expected{uses_in(fresh, expected_module)};
             const auto  got{uses_in(layered, module)};
-            REQUIRE(got.size() == expected.size());
 
-            for (usize i{0}; i < expected.size(); ++i) {
-                INFO("flat:    " << describe(expected[i]));
-                INFO("layered: " << describe(got[i]));
-                CHECK(got[i] == expected[i]);
-                if (!expected[i].definition) { continue; }
-                CHECK(uses_outside(layered, *expected[i].definition, base) ==
-                      uses_outside(fresh, *expected[i].definition, base));
+            // Kept analysis also lays out unused types, so it may index extra fields; shared match
+            usize at{0};
+            for (const auto& wanted : expected) {
+                while (at < got.size() && got[at].at < wanted.at) { ++at; }
+                REQUIRE(at < got.size());
+                INFO("flat:    " << describe(wanted));
+                INFO("layered: " << describe(got[at]));
+                CHECK(got[at] == wanted);
+                if (!wanted.definition) { continue; }
+                CHECK(uses_outside(layered, *wanted.definition, base) ==
+                      uses_outside(fresh, *wanted.definition, base));
             }
         }
     }
@@ -343,6 +377,8 @@ class edited_workspace {
     // Each file the last revision reported in, with what it showed
     ankerl::unordered_dense::map<std::filesystem::path, std::string> reported_;
     ankerl::unordered_dense::set<std::filesystem::path>              held_;
+    stdx::rc<lsp::analysis_snapshot>                                 kept_;
+    usize                                                            revisions_{0};
 };
 
 // Typing, a type error and its fix inside functions, at both ends of the import graph
@@ -365,6 +401,31 @@ auto body_edits(std::string_view tag, fixture files) -> void {
     workspace.edit(workspace.main(), replaced(main, "through.doubled()", "through.missing()"));
     CHECK(workspace.reported_in(workspace.main()));
     CHECK(layers().bases.builds() == built);
+    // Each of these changed only bodies, so none was analyzed from the base up
+    CHECK(workspace.revisions() == 5);
+
+    // Lines added to a body move what follows it, which other files still find
+    const auto grown{replaced(shapes, start, "let mut best: i32 = 0;\n\n    let unused = best;")};
+    workspace.edit(workspace.shapes(), grown);
+    workspace.edit(workspace.main(), replaced(main, "through.doubled()", "through.area()"));
+    CHECK(workspace.revisions() == 7);
+
+    // Once the kept analysis has caught up, bodies revise over what it holds now
+    workspace.settle();
+    workspace.edit(workspace.shapes(), replaced(grown, "let unused = best;", "best = true;"));
+    CHECK(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(), shapes);
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+    CHECK(workspace.revisions() == 9);
+
+    // Comments and blank lines change no token, wherever they are written
+    const auto noted{"// shapes and what they hold\n\n" + shapes};
+    workspace.edit(workspace.shapes(), noted);
+    workspace.edit(workspace.shapes(), replaced(noted, start, "let mut best: i32 = 0; // none"));
+    workspace.edit(workspace.shapes(), replaced(noted, start, "let mut best: i32 = true;"));
+    CHECK(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.main(), replaced(main, "through.doubled()", "through.area()"));
+    CHECK(workspace.revisions() == 13);
 }
 
 // A return type, a new field, and a declaration made private, each read by another file

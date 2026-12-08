@@ -33,7 +33,7 @@ struct finished_request {
 };
 
 // Server loop wait sources: client messages, finished worker analyses, or pool replies
-using server_event = stdx::variant<inbound_message, stdx::box<analysis_snapshot>, finished_request>;
+using server_event = stdx::variant<inbound_message, stdx::rc<analysis_snapshot>, finished_request>;
 
 // A request's result, error, or none for a notification or a request answered later
 using reply = stdx::option<request_result<json>>;
@@ -147,8 +147,7 @@ class lsp_server final : public command {
     [[nodiscard]] auto is_editable(const std::filesystem::path& path) const -> bool;
 
     // Installs finished worker analysis, publishes diagnostics, and answers eligible queries
-    auto handle_finished_analysis(stdx::box<lsp::analysis_snapshot> snapshot, state& server)
-        -> void;
+    auto handle_finished_analysis(stdx::rc<lsp::analysis_snapshot> snapshot, state& server) -> void;
 
     // Publishes new `store` items from `revision` with each open doc's analyzed version
     auto publish_pending_diagnostics(lsp::document_store& store, u64 revision) -> void;

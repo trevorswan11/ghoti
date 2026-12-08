@@ -152,9 +152,16 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     lsp_session session{{.debounce_ms = "150", .workspace = work.root, .binary = binary}};
     session.open(uri, text);
     record("cold start to diagnostics", elapsed_ms(started));
+
     // A broken file would time the parser's recovery instead of the work
     INFO(fmt::format("{} diagnostics: {}", work.name, session.diagnostics(uri).dump()));
     REQUIRE(session.diagnostics(uri).empty());
+
+    {
+        auto params = at();
+        params.set("context", {{"includeDeclaration", true}});
+        DISCARD(session.request("textDocument/references", std::move(params)));
+    }
 
     // Each edit adds a comment, so nothing semantic changes and the target stays put
     usize      edits{0};

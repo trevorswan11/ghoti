@@ -4,6 +4,7 @@
 #include <array>
 #include <concepts>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <ostream>
 #include <string>
@@ -33,6 +34,7 @@
 #include "compiler/module/error.hh"
 #include "compiler/module/parse_cache.hh"
 #include "compiler/module/source_loader.hh"
+#include "compiler/module/text_shift.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
@@ -274,6 +276,10 @@ class module_manager {
                                            const std::filesystem::path& parent_path = {})
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
+    // Loads `path` as this manager's own though a parent holds it, for a layer that revises it.
+    [[nodiscard]] auto try_revise_file_module(const std::filesystem::path& path)
+        -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
+
     // Attempts to load the module from the loader and parse its contents
     [[nodiscard]] auto try_get_library_module(std::string_view name)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
@@ -303,10 +309,38 @@ class module_manager {
     [[nodiscard]] auto find_loaded(const std::filesystem::path& path) const
         -> stdx::option<const module_t&>;
 
-    // Calls `visit(path, module)` for every loaded file module, a parent's before this one's
+    // Calls `visit(path, module)` for every loaded file module, a parent's before this one's.
     template <typename Visit> auto each_module(Visit&& visit) const -> void {
-        if (parent_) { std::as_const(*parent_).each_module(visit); }
-        for (const auto& [path, mod] : modules_) { visit(path, std::as_const(*mod)); }
+        each_unrevised(visit, [](const std::filesystem::path&) { return false; });
+    }
+
+    // The parent's module this manager revised at `path`, if it revised one
+    [[nodiscard]] auto revised_from(const std::filesystem::path& path) const
+        -> stdx::option<const module_t&> {
+        if (!parent_ || !revised_.contains(path)) { return stdx::none; }
+        return std::as_const(*parent_).find_loaded(path);
+    }
+
+    // Records how the text of the parent's module at `path` lines up with its revision here
+    auto note_shift(const std::filesystem::path& path, text_shift shift) -> void {
+        revised_.insert_or_assign(path, std::move(shift));
+    }
+
+    // How the parent's text at `path` lines up with its revision here, once noted
+    [[nodiscard]] auto shift_of(const std::filesystem::path& path) const
+        -> stdx::option<const text_shift&> {
+        const auto found{revised_.find(path)};
+        if (found == revised_.end() || !found->second) { return stdx::none; }
+        return *found->second;
+    }
+
+    // Maps `reader`'s location to this manager's text; only parent modules may use stale text
+    [[nodiscard]] auto current(const module_t& reader, located_span at) const -> located_span {
+        if (owns(reader)) { return at; }
+        const auto found{revised_.find(at.path)};
+        if (found == revised_.end() || !found->second) { return at; }
+        at.span = found->second->to_after(at.span).value_or(at.span);
+        return at;
     }
 
     // True if any module ever loaded through this manager is poisoned or errored
@@ -340,8 +374,23 @@ class module_manager {
     [[nodiscard]] auto arena() noexcept -> ghoti::arena& { return *arena_; }
 
   private:
+    using path_test = std::function<bool(const std::filesystem::path&)>;
+
+  private:
     [[nodiscard]] auto try_get(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
+
+    template <typename Visit>
+    auto each_unrevised(Visit& visit, const path_test& hidden) const -> void {
+        if (parent_) {
+            std::as_const(*parent_).each_unrevised(visit, [&](const std::filesystem::path& path) {
+                return hidden(path) || revised_.contains(path);
+            });
+        }
+        for (const auto& [path, mod] : modules_) {
+            if (!hidden(path)) { visit(path, std::as_const(*mod)); }
+        }
+    }
 
     // The module held for `normalized`, or the `builtin` or start module at `path`, a parent's too
     [[nodiscard]] auto held(const std::filesystem::path& path,
@@ -369,13 +418,15 @@ class module_manager {
     auto print_limited(std::vector<printable_diagnostic>&& pending, std::ostream& os) const -> void;
 
   private:
-    source_loader&                                    loader_;
-    stdx::option<module_manager&>                     parent_;
-    module_table                                      modules_;
-    stdx::nullable_box<module_t>                      builtin_module_;
-    stdx::nullable_box<module_t>                      start_module_;
-    stdx::option<stdx::option<std::filesystem::path>> start_path_;
-    stdx::box<ghoti::arena>                           arena_{stdx::make_box<ghoti::arena>()};
+    source_loader&                loader_;
+    stdx::option<module_manager&> parent_;
+    // The paths loaded here though a parent holds them
+    ankerl::unordered_dense::map<std::filesystem::path, stdx::option<text_shift>> revised_;
+    module_table                                                                  modules_;
+    stdx::nullable_box<module_t>                                                  builtin_module_;
+    stdx::nullable_box<module_t>                                                  start_module_;
+    stdx::option<stdx::option<std::filesystem::path>>                             start_path_;
+    stdx::box<ghoti::arena> arena_{stdx::make_box<ghoti::arena>()};
     mutable ankerl::unordered_dense::set<gsl::not_null<const module_t*>> printed_diagnostics_;
     stdx::option<parse_cache&>                                           parse_cache_;
     stdx::option<usize>                                                  error_limit_;

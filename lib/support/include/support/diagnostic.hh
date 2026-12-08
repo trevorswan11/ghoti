@@ -311,6 +311,8 @@ template <stdx::ScopedEnum E> class diagnostic {
         return origin_;
     }
     auto set_origin(const mod::module_t& owner) noexcept -> void { origin_ = owner; }
+    // Moves the diagnostic to where its text now is
+    auto set_span(source_span span) noexcept -> void { span_.emplace(span); }
 
     // Diagnostics are always ERROR by default
     auto set_level(diagnostic_level level) noexcept -> void { level_.emplace(level); }

@@ -128,7 +128,9 @@ auto analyzer::note_member(const source&                       src,
     auto&      m{*u_.source};
     const auto member{named_identifier(m, src, true)};
     if (!member) { return; }
-    m.set_identifier_definition(*member, name_span(owner, name));
+    auto definition{name_span(owner, name)};
+    definition.span = comp_.current_span(owner, definition.span);
+    m.set_identifier_definition(*member, std::move(definition));
     m.add_identifier_position(*member);
     if (decl || annotation) {
         m.set_identifier_declaration(

@@ -27,13 +27,22 @@ auto definition_location_at(const mod::module_t& module, source_location target)
                         {module.ast.location_of(*id), module.ast.end_location_of(*id)}};
 }
 
+auto definition_location_at(const mod::module_manager& manager,
+                            const mod::module_t&       module,
+                            source_location            target) -> stdx::option<located_span> {
+    return definition_location_at(module, target).transform([&](const located_span& at) {
+        return manager.current(module, at);
+    });
+}
+
 reference_index::reference_index(const mod::module_manager& manager) {
     PROFILE_FUNCTION();
     manager.each_module([&](const std::filesystem::path& path, const mod::module_t& mod) {
         for (const auto id : mod.identifier_positions) {
             const auto def{mod.get_identifier_definition(id)};
             if (!def) { continue; }
-            uses_[*def].emplace_back(located_span{
+            // A module under a revision points into the revised file's old text
+            uses_[manager.current(mod, *def)].emplace_back(located_span{
                 .path = path,
                 .span = {mod.ast.location_of(id), mod.ast.end_location_of(id)},
             });

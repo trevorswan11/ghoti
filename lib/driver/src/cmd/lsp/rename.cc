@@ -368,7 +368,7 @@ auto rename_target_at(const mod::module_manager& manager,
                       const editable_file& may_edit) -> stdx::result<rename_target, std::string> {
     PROFILE_FUNCTION();
     const auto id{identifier_at(module, target)};
-    const auto definition{definition_location_at(module, target)};
+    const auto definition{definition_location_at(manager, module, target)};
     if (!id || !definition) { return stdx::err{std::string{"There's no symbol to rename here"}}; }
 
     if (manager.has_builtin_module() && manager.builtin_module().path == definition->path) {

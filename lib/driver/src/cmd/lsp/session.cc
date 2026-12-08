@@ -20,6 +20,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/module/error.hh"
+#include "compiler/module/fingerprint.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
@@ -28,6 +29,7 @@
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
+#include "driver/cmd/lsp/carried.hh"
 
 namespace ghoti::lsp {
 
@@ -78,12 +80,13 @@ auto analysis_session::analyze(const std::filesystem::path&           entry_path
     // Another root reached this one and analyzed all of it, its tests included
     if (checked_.contains(root.get())) { return root; }
     const std::array roots{root};
-    run_sema(roots, cancel);
+    run_sema(roots, cancel, false);
     return root;
 }
 
 auto analysis_session::analyze_all(gsl::span<const std::filesystem::path> entry_paths,
-                                   stdx::option<const std::atomic<bool>&> cancel)
+                                   stdx::option<const std::atomic<bool>&> cancel,
+                                   bool                                   keep)
     -> std::vector<std::pair<std::filesystem::path, mod::diagnostic>> {
     PROFILE_FUNCTION();
     std::vector<std::pair<std::filesystem::path, mod::diagnostic>> failed;
@@ -101,16 +104,91 @@ auto analysis_session::analyze_all(gsl::span<const std::filesystem::path> entry_
         if (!checked_.contains(root->get())) { roots.emplace_back(*root); }
     }
 
-    if (!roots.empty()) { run_sema(roots, cancel); }
+    if (!roots.empty()) { run_sema(roots, cancel, keep); }
     return failed;
 }
 
-auto analysis_session::run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel)
-    -> void {
+auto analysis_session::run_sema(module_roots                           roots,
+                                stdx::option<const std::atomic<bool>&> cancel,
+                                bool                                   keep) -> void {
     PROFILE_FUNCTION();
     auto lowered{lower(roots, cancel)};
     if (cancel && cancel->load(std::memory_order_relaxed)) { return; }
-    DISCARD(check(std::move(lowered), roots, cancel, false));
+    if (!keep) {
+        DISCARD(check(std::move(lowered), roots, cancel, false));
+        return;
+    }
+    DISCARD(freeze(std::move(lowered), roots, cancel));
+}
+
+auto analysis_session::tokens_of(const mod::module_t& module) -> const mod::lexed_tokens& {
+    auto& tokens{lexed_[&module]};
+    if (!tokens) {
+        tokens = stdx::make_nullable_box<mod::lexed_tokens>(mod::lex_tokens(module.source));
+    }
+    return *tokens;
+}
+
+auto analysis_session::revise(gsl::span<const std::filesystem::path> changed,
+                              stdx::option<const std::atomic<bool>&> cancel) -> revised {
+    PROFILE_FUNCTION();
+    ASSERT(parent_ && parent_->layer_, "only a session over a kept analysis revises it");
+    const auto& under{*parent_->layer_};
+    const auto& read{under.comptime_read()};
+
+    std::vector<gsl::not_null<mod::module_t*>> roots;
+    std::vector<sema::body_revision>           revisions;
+    for (const auto& path : changed) {
+        const auto before{std::as_const(parent_->manager_).find_loaded(path)};
+        if (!before || !parent_->manager_.owns(*before) || !before->parse_diagnostics.empty()) {
+            return revised::MISFIT;
+        }
+        const auto after{manager_.try_revise_file_module(path)};
+        if (!after || !(*after)->parse_diagnostics.empty() || (*after)->is_errored()) {
+            return revised::MISFIT;
+        }
+
+        const auto ran{read.find(&*before)};
+        auto       bodies{
+            sema::revised_bodies(*before,
+                                 parent_->tokens_of(*before),
+                                 **after,
+                                 ran != read.end() ? ran->second : mod::comptime_read_set{})};
+        if (!bodies) { return revised::MISFIT; }
+        roots.emplace_back(*after);
+        revisions.emplace_back(std::move(*bodies));
+    }
+
+    auto lowered{lower(roots, cancel)};
+    if (cancel && cancel->load(std::memory_order_relaxed)) { return revised::CANCELLED; }
+    // A body can't bring in a module the parent never read
+    if (lowered.size() != roots.size()) { return revised::MISFIT; }
+
+    for (const auto& revision : revisions) {
+        manager_.note_shift(revision.after->path, revision.shift());
+    }
+
+    const std::vector<gsl::not_null<const mod::module_t*>> programs{roots.begin(), roots.end()};
+    const sema::analyze_options                            opts{
+        .check_all = true, .index = true, .test_all = true, .cancel = cancel};
+    sema::layer analyzed{ctx_,
+                         sema::layer_input{.modules = std::move(lowered),
+                                           .roots   = programs,
+                                           .revised = std::move(revisions)},
+                         opts,
+                         under};
+    if (analyzed.result().cancelled) { return revised::CANCELLED; }
+    if (analyzed.result().misfit) { return revised::MISFIT; }
+
+    // The parent's tables first, so indexing reads the types of names declared outside the bodies
+    for (const auto root : roots) {
+        const auto& before{*manager_.revised_from(root->path)};
+        if (!carry_results(before, *root, *manager_.shift_of(root->path), manager_)) {
+            return revised::MISFIT;
+        }
+    }
+    record(analyzed.result(), analyzed.modules(), roots);
+    return revised::DONE;
 }
 
 auto analysis_session::lower(module_roots roots, stdx::option<const std::atomic<bool>&> cancel)
@@ -134,6 +212,8 @@ auto analysis_session::freeze(std::vector<sema::astgen::lowered_module> lowered,
     PROFILE_FUNCTION();
     if (!check(std::move(lowered), roots, cancel, true)) { return false; }
     layer_->freeze();
+    // Freezing lays out the types nothing asked for, which indexes the names in their fields
+    for (const auto& item : layer_->modules()) { sema::astgen::order_positions(*item.source); }
     return true;
 }
 
@@ -184,7 +264,18 @@ auto analysis_session::record(sema::outcome&                          out,
         return d.origin().and_then(
             [&](const mod::module_t& m) { return manager_.find_file_module(m.path); });
     }};
+    // What was reported in a revised module's old text is shown where that text is now
+    const auto placed{[&](auto& d) {
+        const auto origin{d.origin()};
+        const auto before{origin ? manager_.revised_from(origin->path) : stdx::none};
+        if (!before || before.get() != origin.get()) { return; }
+        auto& after{*manager_.find_file_module(origin->path)};
+        if (auto moved{carried(d, *before, after, *manager_.shift_of(after.path), manager_)}) {
+            d = std::move(*moved);
+        }
+    }};
     for (auto& w : out.warnings) {
+        placed(w);
         const auto owner{shown_by(w)};
         if (owner && !manager_.owns(*owner)) {
             parent_reports_[owner->path].warnings.emplace_back(std::move(w));
@@ -193,6 +284,7 @@ auto analysis_session::record(sema::outcome&                          out,
         owner.value_or(*roots.front()).warnings.emplace_back(std::move(w));
     }
     for (auto& d : out.diagnostics) {
+        placed(d);
         const auto owner{shown_by(d)};
         if (owner && !manager_.owns(*owner)) {
             parent_reports_[owner->path].errors.push_back(d);
