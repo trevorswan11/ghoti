@@ -116,6 +116,9 @@ TEST_CASE("A statement that fails costs its block only itself") {
         probe{"let b = [1, 2", "a b! c return"},
         // Nothing in parentheses holds a `;`, so the statement ends there
         probe{"foo(a; let d = 3;", "a !+ d c return"},
+        // A string left open ends with its line
+        probe{"let b = \"open;", "a b! c return"},
+        probe{"foo(\"open, a);", "a ! c return"},
         // A statement of several lines is skipped whole, and what its own block got wrong stays
         probe{"if (a) {\n        foo(;\n    } else garbage garbage\n", "a ! c return", 2})};
     CAPTURE(broken);

@@ -155,6 +155,7 @@ templ InternalsLiteralsPage() {
 	<h2>Text Literals</h2>
 	<h3>Escape Sequences</h3>
 	<p>String literals, character literals, and raw identifiers understand the same escapes. Multiline <code>{ `\\` }</code> strings take their text verbatim.</p>
+	<p>A <code>"..."</code> string ends on the line it starts on: a line break before its closing quote is an unterminated string, and a backslash does not continue it. Text that spans lines is written as a multiline <code>{ `\\` }</code> string, or with <code>\n</code> escapes.</p>
 	<table>
 		<thead>
 			<tr>

@@ -1195,6 +1195,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 
 ## Language
+- **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
     - No aggregate is built: each value is evaluated once, left to right, and matched where it lives, so `|&mut v|` writes through to `a` or `b`
     - Values of different types mix freely, and exhaustiveness, unreachable arms, guards, alternatives, `match comptime` and folding all work over every value, with missing cases shown as `.{ .some, .none }`

@@ -462,7 +462,9 @@ auto unfinished_edits(std::string_view tag, fixture files) -> void {
                                               "let d = (best + 1",
                                               "let d = best + 1",
                                               "if (best == 0) {",
-                                              "missing(best,"}) {
+                                              "missing(best,",
+                                              // A string left open ends with its line
+                                              "let s = \"text"}) {
         INFO(unfinished);
         workspace.edit(workspace.shapes(), typed(unfinished));
         CHECK(workspace.reported_in(workspace.shapes()));
@@ -471,14 +473,8 @@ auto unfinished_edits(std::string_view tag, fixture files) -> void {
     }
     workspace.edit(workspace.shapes(), typed("let d = best + 1;"));
     CHECK_FALSE(workspace.reported_in(workspace.shapes()));
-    CHECK(workspace.revisions() == ++revisions);
-
-    // A string left open runs past its function, so nothing lines up and all of it is analyzed
-    workspace.edit(workspace.shapes(), typed("let s = \"text"));
-    CHECK(workspace.reported_in(workspace.shapes()));
     workspace.edit(workspace.shapes(), shapes);
-    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
-    CHECK(workspace.revisions() == revisions);
+    CHECK(workspace.revisions() == revisions + 2);
     CHECK(layers().bases.builds() == built);
 }
 
