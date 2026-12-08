@@ -43,8 +43,7 @@ auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
 
     statements_t                             statements;
     const syntax::parser::compile_time_scope cx_scope{parser, is_comptime};
-    while (!parser.peek_token_is(syntax::token_type_t::RBRACE) &&
-           !parser.peek_token_is(syntax::token_type_t::END)) {
+    while (!parser.at_body_end(start_token)) {
         parser.advance();
         const auto statement_start{parser.mark_statement()};
         auto       statement{parser.parse_statement()};
@@ -57,12 +56,7 @@ auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
         statements.emplace_back(*statement);
         parser.append_synthesized(statements);
     }
-    // A block the text ends inside keeps what it holds
-    if (parser.recovers() && parser.peek_token_is(syntax::token_type_t::END)) {
-        parser.note_recovered(parser.peek_error(syntax::token_type_t::RBRACE));
-    } else {
-        TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
-    }
+    TRY(parser.expect_body_end(start_token));
 
     return parser.add_stmt<block_stmt>(start_token, std::move(statements), is_comptime);
 }
