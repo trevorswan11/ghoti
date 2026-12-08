@@ -637,17 +637,17 @@ class parser {
     bool                                         in_pattern_{false};
     bool                                         recovers_{false};
     // The text ended inside a brace, and a line indented no deeper than a body's opener ends it
-    bool                                         unclosed_at_end_{false};
-    bool                                         closes_by_indentation_{false};
-    u32                                          speculation_depth_{0};
+    bool unclosed_at_end_{false};
+    bool closes_by_indentation_{false};
+    u32  speculation_depth_{0};
     // How many unreadable expressions were reported and stood in for
     usize expression_errors_{0};
     usize expression_error_line_{0};
     // Where in the source the last one ended
-    const char*                                  unreadable_end_{nullptr};
-    usize                                        block_depth_{0};
-    usize                                        hidden_name_count_{0};
-    u32                                          compile_time_depth_outside_functions_{0};
+    const char* unreadable_end_{nullptr};
+    usize       block_depth_{0};
+    usize       hidden_name_count_{0};
+    u32         compile_time_depth_outside_functions_{0};
 
     // How many `(`, `[` and `{` enclose the current token, and that depth for an open type
     // expression

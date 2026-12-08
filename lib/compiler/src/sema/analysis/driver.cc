@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
-#include <iostream>
+#include <iostream> // IWYU pragma: keep
 #include <string>
 #include <string_view>
 #include <utility>
@@ -24,7 +24,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/module.hh"
-#include "compiler/gir/verifier.hh"
+#include "compiler/gir/verifier.hh" // IWYU pragma: keep
 #include "compiler/ip/index.hh"
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -293,12 +293,11 @@ auto compilation::run(bool keep) -> outcome {
 
     mark_root_items();
 #if defined(GHOTI_DEBUG) || defined(GHOTI_FUZZ)
-    // Sema builds well-formed GIR by construction, so a violation is a compiler bug. A module
-    // already in error, which only lenient analysis lets through, poisons what reads it instead,
-    // and one read past its syntax errors leaves the bodies around them unfinished
+    // A module already in error poisons what reads it instead
     const bool sound{std::ranges::all_of(units(), [](const unit& u) {
         return u.source->is_ok() && u.source->parse_diagnostics.empty();
     })};
+    // Sema builds well-formed GIR by construction, so a violation is a compiler bug.
     if (const auto found{sound ? gir::verify(gir_) : std::vector<gir::violation>{}};
         !found.empty()) {
         fmt::print(std::cerr, "GIR verifier:\n{}", gir::format_violations(found));

@@ -327,8 +327,7 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
     }
     manager_.print_all_warnings(error_stream_);
 
-    // A recovered module is checked like any other, and its syntax errors still fail the check,
-    // as do the errors lowering reported
+    // A recovered module is checked like any other, and its syntax errors still fail the check
     const bool unreadable{opts_.recover_syntax && manager_.fail_recovered()};
     if (!out.succeeded() || unreadable || (opts_.recover_syntax && manager_.any_errored())) {
         // Each diagnostic is its own module's, printed with that module's others
