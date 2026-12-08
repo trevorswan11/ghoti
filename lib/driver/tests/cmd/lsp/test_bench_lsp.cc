@@ -78,7 +78,6 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     return fmt::format("{} // edit {}{}", text.substr(0, end), n, text.substr(end));
 }
 
-// The position of the first declared name in `text`
 // Where the first function body its importers don't read starts, past its `{`
 [[nodiscard]] auto first_body(const std::string& text) -> usize {
     mod::parse_cache cache;
@@ -88,6 +87,7 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     return bodies.front().start + 1;
 }
 
+// The position of the first declared name in `text`
 [[nodiscard]] auto first_declaration(std::string_view text) -> lsp::json {
     constexpr std::string_view DECL{"pub const "};
     const auto                 at{text.find(DECL)};
