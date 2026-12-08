@@ -515,7 +515,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::eval_branch:        return analyze_eval_branch(inst);
     case tag::unreachable:        return analyze_unreachable(inst);
     // The parser reported what it could not read
-    case tag::poison:             return stdx::err{stop::POISON};
+    case tag::poison:             comp_.note_unreadable(); return stdx::err{stop::POISON};
     case tag::builtin:            return analyze_builtin(inst);
     case tag::type_of:            return analyze_type_of(inst);
     // The builtin that takes it runs its body where it needs the value
@@ -613,12 +613,21 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
         return comp_.constants().intern(std::string{text}, type);
     }
 
+    // Unreadable source has no value wherever it is read from, a signature included
+    if (found == values_.end() && std::to_underlying(inst) < mod().instruction_count() &&
+        mod().tag_of(inst) == tag::poison) {
+        return stdx::err{stop::POISON};
+    }
+
     if (found == values_.end()) {
         // A failed instruction left no value, and its failure was already reported
         if (std::to_underlying(inst) < mod().instruction_count() &&
             (!is_comptime() || failed_.contains(inst))) {
             return stdx::err{stop::POISON};
         }
+
+        // What depends on unreadable source has no value either
+        if (comp_.saw_unreadable() && !comp_.speculating()) { return stdx::err{stop::POISON}; }
 
         // Only a speculated signature reads a parameter it never bound
         ASSERT(comp_.speculating(), "a body reads only its own instructions' values");
@@ -650,6 +659,10 @@ auto analyzer::resolve_value(ref r, const source& src) -> result<operand> {
     // Comptime memory used as a value reads what it holds
     if (const auto p{op.as_opt<comptime_place>()}) { return load_comptime(*p); }
 
+    // Around unreadable source a place can stand where its load was never lowered
+    if (comp_.saw_unreadable() && (op.is<place>() || op.is<global_ref>())) {
+        return stdx::err{stop::POISON};
+    }
     ASSERT(!op.is<place>() && !op.is<global_ref>(), "AstGen loads a place before using its value");
 
     return op;

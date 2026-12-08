@@ -673,6 +673,9 @@ class compilation {
     [[nodiscard]] auto compile_errors_reached() const noexcept -> usize {
         return compile_errors_reached_;
     }
+    // Source the parser could not read was analyzed, so a value may be missing with no report
+    auto               note_unreadable() noexcept -> void { unreadable_ = true; }
+    [[nodiscard]] auto saw_unreadable() const noexcept -> bool { return unreadable_; }
     // The runtime bodies being analyzed, innermost last, whose instances' uses errors point to
     [[nodiscard]] auto enter_body(const instance& fn) {
         bodies_.emplace_back(&fn);
@@ -993,6 +996,7 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> broken_impls_;
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
+    bool                                                           unreadable_{false};
     std::vector<gsl::not_null<const instance*>>                    bodies_;
     u32                                                            tests_{0};
     u32                                                            anonymous_tests_{0};
