@@ -514,6 +514,8 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::condbr_comptime:    return analyze_condbr_comptime(inst);
     case tag::eval_branch:        return analyze_eval_branch(inst);
     case tag::unreachable:        return analyze_unreachable(inst);
+    // The parser reported what it could not read
+    case tag::poison:             return stdx::err{stop::POISON};
     case tag::builtin:            return analyze_builtin(inst);
     case tag::type_of:            return analyze_type_of(inst);
     // The builtin that takes it runs its body where it needs the value

@@ -1,6 +1,8 @@
 #include "compiler/syntax/parser.hh"
 
+#include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -250,10 +252,14 @@ auto parser::consume(ast::AST& ast, ghoti::arena& arena) -> diagnostics {
             ast.add_root(**stmt);
             attach_docs(**stmt, stmt_start_line);
             for (const auto synthesized : take_synthesized()) { ast.add_root(*synthesized); }
+        } else if (recovers_) {
+            abandon_statement(stmt_start, std::move(stmt.error()));
         } else {
             diagnostics.emplace_back(std::move(stmt.error()));
             skip_failed_statement(stmt_start);
         }
+        for (auto& recovered : recovered_) { diagnostics.emplace_back(std::move(recovered)); }
+        recovered_.clear();
         advance();
     }
 
@@ -304,6 +310,95 @@ auto parser::skip_failed_statement(const checkpoint& stmt_start) -> void {
         }
         advance();
     }
+}
+
+namespace {
+
+// Drops the innermost bracket `closer` matches, and with it any left open inside
+auto close_bracket(std::vector<token_type_t>& open, token_type_t closer) -> void {
+    const auto opener{closer == token_type_t::RPAREN     ? token_type_t::LPAREN
+                      : closer == token_type_t::RBRACKET ? token_type_t::LBRACKET
+                                                         : token_type_t::LBRACE};
+    const auto found{std::ranges::find_last(open, opener)};
+    open.erase(found.begin(), open.end());
+}
+
+[[nodiscard]] auto same_place(const stdx::option<source_location>& a,
+                              const stdx::option<source_location>& b) -> bool {
+    return a && b && a->line == b->line && a->column == b->column;
+}
+
+[[nodiscard]] constexpr auto closes_bracket(token_type_t type) noexcept -> bool {
+    return type == token_type_t::RPAREN || type == token_type_t::RBRACKET ||
+           type == token_type_t::RBRACE;
+}
+
+} // namespace
+
+auto parser::note_recovered(diagnostic error) -> void {
+    const bool repeated{std::ranges::any_of(recovered_, [&](const diagnostic& earlier) {
+        return same_place(earlier.location(), error.location());
+    })};
+    if (!repeated) { recovered_.emplace_back(std::move(error)); }
+}
+
+auto parser::abandon_statement(const checkpoint& start, diagnostic error) -> void {
+    const auto error_line{
+        error.location().transform([](const source_location& at) { return at.line; }).value_or(0)};
+
+    // What the statement's own blocks went on past is still wrong
+    const auto              kept{std::min(start.recovered_len_, recovered_.size())};
+    std::vector<diagnostic> inner{
+        std::make_move_iterator(recovered_.begin() + static_cast<isize>(kept)),
+        std::make_move_iterator(recovered_.end())};
+    rollback(start);
+    recovered_.append_range(std::move(inner));
+    note_recovered(std::move(error));
+    pending_impl_bound_.reset();
+    infer_next_fn_params_     = false;
+    signature_defaults_armed_ = false;
+
+    const auto                first{current_token_};
+    std::vector<token_type_t> open;
+    while (!current_token_is(token_type_t::END)) {
+        switch (current_token_.type) {
+        case token_type_t::LPAREN:
+        case token_type_t::LBRACKET:
+        case token_type_t::LBRACE:    open.emplace_back(current_token_.type); break;
+        case token_type_t::RPAREN:
+        case token_type_t::RBRACKET:
+        case token_type_t::RBRACE:    close_bracket(open, current_token_.type); break;
+        case token_type_t::SEMICOLON: {
+            // Nothing in `( )` or `[ ]` holds a `;`, so one there ends whatever was left open
+            const auto block{std::ranges::find_last(open, token_type_t::LBRACE)};
+            if (block.empty()) { return; }
+            open.erase(block.begin() + 1, open.end());
+            break;
+        }
+        default: break;
+        }
+
+        if (peek_token_is(token_type_t::END)) { return; }
+        // A brace the statement never opened closes the block around it
+        if (peek_token_is(token_type_t::RBRACE) &&
+            !std::ranges::contains(open, token_type_t::LBRACE)) {
+            return;
+        }
+        // From the error on, a line indented no deeper than the statement starts the next one
+        const bool starts_line{peek_token_.line > current_token_.line};
+        if (starts_line && peek_token_.line >= error_line &&
+            (peek_token_.column < first.column ||
+             (peek_token_.column == first.column && !closes_bracket(peek_token_.type)))) {
+            return;
+        }
+        advance();
+    }
+}
+
+auto parser::abandoned_statement(const checkpoint& start, diagnostic error) -> ast::stmt_handle {
+    abandon_statement(start, std::move(error));
+    const auto first{start.current_};
+    return add_stmt<ast::expr_stmt>(first, add_expr<ast::error_expr>(first), true);
 }
 
 auto parser::attach_member_doc(ast::identifier_handle name, usize floor_line, usize end_line)

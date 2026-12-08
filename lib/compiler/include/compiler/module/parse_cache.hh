@@ -19,11 +19,12 @@
 
 namespace ghoti::mod {
 
-// Parses `source` into `ast`, allocating its payloads in `arena`
-[[nodiscard]] auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena)
+// Parses `source` into `ast`, allocating its payloads in `arena` with optional error recovery
+[[nodiscard]] auto
+parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena, bool recover = false)
     -> syntax::diagnostics;
 
-// Parsed files kept across analyses, so a file whose text is unchanged is not parsed again
+// An editor's parsed files, kept across analyses so unchanged text is not parsed again
 class parse_cache {
   public:
     // One file's text and the tree parsed from it. Trees borrowed from `ast` keep it alive.
@@ -45,7 +46,7 @@ class parse_cache {
     ~parse_cache()         = default;
     MAKE_MOVE_ONLY(parse_cache);
 
-    // The parse of `path` holding exactly `text`, parsing it on a miss
+    // The parse of `path` (with recovery) holding exactly `text`, parsing it on a miss
     [[nodiscard]] auto get(const std::filesystem::path& path,
                            std::string                  text,
                            stdx::option<file_stamp> stamp = stdx::none) -> stdx::rc<const entry>;

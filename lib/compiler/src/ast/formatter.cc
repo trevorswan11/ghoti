@@ -2165,6 +2165,10 @@ MAKE_VERBATIM_FORMAT(undefined_expr, "undefined")
 MAKE_VERBATIM_FORMAT(nullptr_expr, "nullptr")
 MAKE_VERBATIM_FORMAT(unreachable_expr, "unreachable")
 
+auto formatter::visit(node_id, const error_expr&) -> syntax::doc_id {
+    UNREACHABLE("A tree with syntax errors is never formatted");
+}
+
 auto formatter::visit(node_id, const type_expr& node) -> syntax::doc_id {
     return format(node.type);
 }

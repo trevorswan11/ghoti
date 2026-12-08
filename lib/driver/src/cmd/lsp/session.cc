@@ -38,6 +38,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    stdx::option<mod::parse_cache&> cache) noexcept
     : manager_{loader}, ctx_{manager_, error_stream, false} {
     PROFILE_FUNCTION();
+    manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
     ctx_.testing = true;
@@ -64,6 +65,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     : parent_{parent}, manager_{loader, parent.manager_},
       ctx_{manager_, error_stream, false, parent.ctx_} {
     ASSERT(parent.is_frozen(), "a session is only built over a frozen one");
+    manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }
 }
 

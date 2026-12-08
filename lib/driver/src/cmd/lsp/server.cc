@@ -976,9 +976,10 @@ auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 rev
     // The versions the editor's documents had when the analysis read them
     const auto analyzed{versions_analyzed_.find(revision)};
     const auto versions{analyzed == versions_analyzed_.end() ? document_versions{}
-                                                             : std::move(analyzed->second)};
+                                                             : analyzed->second};
+    // A revision is installed again when the rest of its workspace is analyzed, so its own stay
     std::erase_if(versions_analyzed_,
-                  [revision](const auto& entry) { return entry.first <= revision; });
+                  [revision](const auto& entry) { return entry.first < revision; });
 
     for (auto& [touched_path, diagnostics] : store.take_pending_diagnostics()) {
         const auto key{document_key(touched_path)};

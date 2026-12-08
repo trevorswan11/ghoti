@@ -763,6 +763,11 @@ auto dumper::visit(node_id, const unreachable_expr&) -> void {
     fmt::println(out_, "UnreachableExpression");
 }
 
+auto dumper::visit(node_id, const error_expr&) -> void {
+    PROFILE_FUNCTION();
+    fmt::println(out_, "ErrorExpression");
+}
+
 auto dumper::visit(node_id, const type_expr& node) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "TypeExpression");

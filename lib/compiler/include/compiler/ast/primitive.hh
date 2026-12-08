@@ -92,6 +92,9 @@ struct unreachable_expr {
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
+// Stands for source a recovering parser could not read, whose error it already reported
+struct error_expr {};
+
 } // namespace ast
 
 } // namespace ghoti

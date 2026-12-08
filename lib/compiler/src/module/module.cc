@@ -355,7 +355,7 @@ auto module_manager::try_get(const std::filesystem::path& path)
     } else {
         auto source{TRY(loader_.load(path))};
         mod = stdx::make_box<module_t>(path, path.parent_path(), source_file{std::move(source)});
-        diagnostics = parse_source(mod->source, mod->ast, *arena_);
+        diagnostics = parse_source(mod->source, mod->ast, *arena_, syntax_recovery_);
     }
 
     mod->sema_side_tables.resize(mod->ast.get_pool_sizes());

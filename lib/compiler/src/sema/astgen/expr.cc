@@ -282,7 +282,7 @@ auto generator::identifier(source src, source_location at, std::string_view name
                    sema::error::UNDECLARED_IDENTIFIER,
                    "'{0}' is a field; access it through an instance, e.g. `self.{0}`",
                    name);
-            return {to_ref(well_known::undefined), false};
+            return {add(tag::poison, {}, src), false};
         case binding_kind::LABEL: break;
         case binding_kind::VALUE:
         case binding_kind::PLACE: {
@@ -306,7 +306,7 @@ auto generator::identifier(source src, source_location at, std::string_view name
                            name,
                            shared ? "shared read-only" : "by copy");
                     if (!hit->crossed.empty()) { DISCARD(capture_ref(*hit, use::VALUE, src)); }
-                    return {to_ref(well_known::undefined), false};
+                    return {add(tag::poison, {}, src), false};
                 }
                 note_write(b, at);
             }
@@ -318,7 +318,7 @@ auto generator::identifier(source src, source_location at, std::string_view name
                        "An `impl` is a module-level item, so it can't name '{}', which is local "
                        "to the enclosing function; declare it at module level",
                        name);
-                return {to_ref(well_known::undefined), false};
+                return {add(tag::poison, {}, src), false};
             }
             if (!hit->crossed.empty()) {
                 const bool loaded{is_place && u == use::VALUE};
@@ -336,14 +336,14 @@ auto generator::identifier(source src, source_location at, std::string_view name
                sema::error::ILLEGAL_FIELD_ORDER_DEPENDENCY,
                "'{}' is used before its declaration",
                name);
-        return {to_ref(well_known::undefined), false};
+        return {add(tag::poison, {}, src), false};
     }
     if (name == "builtin") { return {to_ref(well_known::builtin_module), false}; }
     if (prunable_depth_ > 0 || impl_depth_ > 0) {
         return {add_str(tag::undeclared, name, src), false};
     }
     report(at, sema::error::UNDECLARED_IDENTIFIER, "Use of undeclared identifier '{}'", name);
-    return {to_ref(well_known::undefined), false};
+    return {add(tag::poison, {}, src), false};
 }
 
 auto generator::identifier_node(ast::node_id id, use u) -> place_result {
@@ -385,6 +385,7 @@ auto generator::expr(ast::expr_handle h) -> ref {
     case node_kind::UNDEFINED_EXPRESSION:   return to_ref(well_known::undefined);
     case node_kind::NULLPTR_EXPRESSION:     return to_ref(well_known::nullptr_value);
     case node_kind::UNREACHABLE_EXPRESSION: return add(tag::unreachable, {}, id);
+    case node_kind::ERROR_EXPRESSION:       return add(tag::poison, {}, id);
     case node_kind::IMPLICIT_ACCESS_EXPRESSION:
         return add_str(
             tag::implicit_access, name_of(ast_.get_as<ast::implicit_access_expr>(id).member), id);

@@ -45,6 +45,7 @@ enum class node_kind : u8 {
     UNDEFINED_EXPRESSION,
     NULLPTR_EXPRESSION,
     UNREACHABLE_EXPRESSION,
+    ERROR_EXPRESSION,
     STRUCT_EXPRESSION,
     UNION_EXPRESSION,
     INTERFACE_EXPRESSION,
@@ -106,6 +107,7 @@ enum class node_kind : u8 {
     X(undefined_expr)       \
     X(nullptr_expr)         \
     X(unreachable_expr)     \
+    X(error_expr)           \
     X(struct_expr)          \
     X(union_expr)           \
     X(interface_expr)       \
@@ -227,6 +229,7 @@ NODE_KIND_OF_TRAIT(void_expr, VOID_EXPRESSION)
 NODE_KIND_OF_TRAIT(undefined_expr, UNDEFINED_EXPRESSION)
 NODE_KIND_OF_TRAIT(nullptr_expr, NULLPTR_EXPRESSION)
 NODE_KIND_OF_TRAIT(unreachable_expr, UNREACHABLE_EXPRESSION)
+NODE_KIND_OF_TRAIT(error_expr, ERROR_EXPRESSION)
 NODE_KIND_OF_TRAIT(struct_expr, STRUCT_EXPRESSION)
 NODE_KIND_OF_TRAIT(union_expr, UNION_EXPRESSION)
 NODE_KIND_OF_TRAIT(interface_expr, INTERFACE_EXPRESSION)

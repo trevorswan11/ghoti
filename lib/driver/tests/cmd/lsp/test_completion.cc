@@ -11,7 +11,6 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/completion.hh"
-#include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/test.hh"
@@ -59,7 +58,8 @@ TEST_CASE("completion_items still surfaces valid top-level declarations around a
     const auto items = lsp::completion_items(*module, {0, 0});
     CHECK(lsp::has_field(items, "label", "before"));
     CHECK(lsp::has_field(items, "label", "after"));
-    CHECK_FALSE(lsp::has_field(items, "label", "broken"));
+    // A declaration that got as far as its name still declares it
+    CHECK(lsp::has_field(items, "label", "broken"));
 }
 
 TEST_CASE("completion_items surfaces function parameters and preceding locals in scope") {

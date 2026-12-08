@@ -267,7 +267,13 @@ class module_manager {
     MAKE_MOVE_CONSTRUCTABLE_ONLY(module_manager)
 
     // Borrows file modules from `cache` instead of parsing them, adding what it lacks
-    auto set_parse_cache(parse_cache& cache) noexcept -> void { parse_cache_ = &cache; }
+    auto set_parse_cache(parse_cache& cache) noexcept -> void {
+        parse_cache_     = &cache;
+        syntax_recovery_ = true;
+    }
+
+    // Parses files as an editor does, keeping what stands around a syntax error
+    auto enable_syntax_recovery() noexcept -> void { syntax_recovery_ = true; }
 
     // Attempts to load the path from the loader and parse its contents.
     //
@@ -429,6 +435,7 @@ class module_manager {
     stdx::box<ghoti::arena> arena_{stdx::make_box<ghoti::arena>()};
     mutable ankerl::unordered_dense::set<gsl::not_null<const module_t*>> printed_diagnostics_;
     stdx::option<parse_cache&>                                           parse_cache_;
+    bool                                                                 syntax_recovery_{false};
     stdx::option<usize>                                                  error_limit_;
     mutable usize                                                        errors_printed_{0};
 
