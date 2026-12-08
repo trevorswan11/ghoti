@@ -751,6 +751,22 @@ class compilation {
         u32                        id;
     };
 
+    struct derived_requirement_entry {
+        gsl::not_null<const impl_entry*> base;
+        gsl::not_null<const sema::type*> required;
+        gsl::not_null<impl_entry*>       entry;
+    };
+
+    // A parent's unit and the unit that revises it here, with each one's declarations in the other
+    struct revision {
+        gsl::not_null<const unit*>          before;
+        gsl::not_null<const unit*>          after;
+        gsl::not_null<const body_revision*> spec;
+        mod::text_shift                     shift;
+        std::vector<stdx::option<decl_id>>  home;
+        std::vector<stdx::option<decl_id>>  current;
+    };
+
   private:
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
@@ -859,6 +875,15 @@ class compilation {
                                       const type_set_t& vars,
                                       var_vec_t&        bound,
                                       u32               depth = 0) -> bool;
+    // Lines `revised`'s units up with their old ones. False when one doesn't fit
+    [[nodiscard]] auto add_revision(const body_revision& revised) -> bool;
+    // Analyzes the changed bodies of `rev` as the functions the parent made of them
+    auto               analyze_revision(const revision& rev) -> void;
+    [[nodiscard]] auto revision_of(const unit& u) const -> stdx::option<const revision&> {
+        const auto found{revision_of_.find(u.index)};
+        if (found == revision_of_.end()) { return stdx::none; }
+        return revisions_[found->second];
+    }
 
   private:
     ghoti::arena                            arena_;
@@ -950,12 +975,7 @@ class compilation {
     // Each type whose impls were checked
     type_set_t checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
-        requirements_;
-    struct derived_requirement_entry {
-        gsl::not_null<const impl_entry*> base;
-        gsl::not_null<const sema::type*> required;
-        gsl::not_null<impl_entry*>       entry;
-    };
+                                           requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
     // Each stand-in's knowledge, by its id
     std::vector<stand_in_info> stand_ins_;
@@ -1006,27 +1026,7 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, generic_value_entry>
         sealed_values_;
     // Each module's functions that ran at compile time, here or in a parent
-    comptime_reads comptime_read_;
-
-    // A parent's unit and the unit that revises it here, with each one's declarations in the other
-    struct revision {
-        gsl::not_null<const unit*>          before;
-        gsl::not_null<const unit*>          after;
-        gsl::not_null<const body_revision*> spec;
-        mod::text_shift                     shift;
-        std::vector<stdx::option<decl_id>>  home;
-        std::vector<stdx::option<decl_id>>  current;
-    };
-    // Lines `revised`'s units up with their old ones. False when one doesn't fit
-    [[nodiscard]] auto add_revision(const body_revision& revised) -> bool;
-    // Analyzes the changed bodies of `rev` as the functions the parent made of them
-    auto               analyze_revision(const revision& rev) -> void;
-    [[nodiscard]] auto revision_of(const unit& u) const -> stdx::option<const revision&> {
-        const auto found{revision_of_.find(u.index)};
-        if (found == revision_of_.end()) { return stdx::none; }
-        return revisions_[found->second];
-    }
-
+    comptime_reads        comptime_read_;
     std::vector<revision> revisions_;
     // By the index of either unit
     ankerl::unordered_dense::map<u32, usize> revision_of_;
