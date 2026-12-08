@@ -505,8 +505,7 @@ class parser {
         return recovers_ ? stdx::option<checkpoint>{checkpoint{*this}} : stdx::none;
     }
 
-    // Reports `error` and skips the statement from `start` to where the next one can begin,
-    // leaving its last token current
+    // Reports `error`, skipping from `start` to the next statement with its last token current
     auto abandon_statement(const checkpoint& start, diagnostic error) -> void;
 
     // An expression statement standing for the statement abandoned from `start`
