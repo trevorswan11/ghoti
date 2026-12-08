@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <filesystem>
 #include <iostream>
@@ -339,6 +340,8 @@ class module_manager {
     // The module held for `normalized`, or the `builtin` or start module at `path`, a parent's too
     [[nodiscard]] auto held(const std::filesystem::path& path,
                             const std::filesystem::path& normalized) -> stdx::option<module_t&>;
+    // The `builtin` and start modules, each empty until it is created
+    [[nodiscard]] auto special_modules() const noexcept -> std::array<stdx::option<module_t&>, 2>;
     // Where the library module `name` is registered, here or in a parent
     [[nodiscard]] auto library_path(std::string_view name) const
         -> stdx::option<const std::filesystem::path&>;
@@ -355,8 +358,8 @@ class module_manager {
     source_loader&                                    loader_;
     stdx::option<module_manager&>                     parent_;
     module_table                                      modules_;
-    stdx::box<module_t>                               builtin_module_;
-    stdx::box<module_t>                               start_module_;
+    stdx::nullable_box<module_t>                      builtin_module_;
+    stdx::nullable_box<module_t>                      start_module_;
     stdx::option<stdx::option<std::filesystem::path>> start_path_;
     stdx::box<ghoti::arena>                           arena_{stdx::make_box<ghoti::arena>()};
     mutable ankerl::unordered_dense::set<gsl::not_null<const module_t*>> printed_diagnostics_;

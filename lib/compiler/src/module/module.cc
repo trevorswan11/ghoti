@@ -1,6 +1,7 @@
 #include "compiler/module/module.hh"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <ostream>
 #include <string>
@@ -173,24 +174,30 @@ auto module_manager::library_path(std::string_view name) const
     return stdx::none;
 }
 
+auto module_manager::special_modules() const noexcept -> std::array<stdx::option<module_t&>, 2> {
+    const auto present{[](const stdx::nullable_box<module_t>& held) -> stdx::option<module_t&> {
+        if (held) { return *held; }
+        return stdx::none;
+    }};
+    return {present(builtin_module_), present(start_module_)};
+}
+
 auto module_manager::held(const std::filesystem::path& path,
                           const std::filesystem::path& normalized) -> stdx::option<module_t&> {
     const auto loaded{modules_.find(normalized)};
     if (loaded != modules_.end()) { return *loaded->second; }
 
     // `builtin` and the start module are kept apart, but their errors still need an owner
-    for (auto* special : {&builtin_module_, &start_module_}) {
-        if (*special && ((*special)->path == path || (*special)->path == normalized)) {
-            return **special;
-        }
+    for (const auto special : special_modules()) {
+        if (special && (special->path == path || special->path == normalized)) { return special; }
     }
     if (parent_) { return parent_->held(path, normalized); }
     return stdx::none;
 }
 
 auto module_manager::owns(const module_t& mod) const noexcept -> bool {
-    for (const auto* special : {&builtin_module_, &start_module_}) {
-        if (*special && special->get() == &mod) { return true; }
+    for (const auto special : special_modules()) {
+        if (special && special.get() == &mod) { return true; }
     }
     const auto loaded{modules_.find(mod.path)};
     return loaded != modules_.end() && loaded->second.get() == &mod;
@@ -243,9 +250,8 @@ auto module_manager::add_library_module(std::string_view name, const std::filesy
 auto module_manager::find_loaded(const std::filesystem::path& path) const
     -> stdx::option<const module_t&> {
     if (const auto it{modules_.find(path)}; it != modules_.end()) { return *it->second; }
-    // Either may not be loaded, and an empty box can't be read
-    for (const auto* special : {&builtin_module_, &start_module_}) {
-        if (*special && (*special)->path == path) { return **special; }
+    for (const auto special : special_modules()) {
+        if (special && special->path == path) { return *special; }
     }
     if (parent_) { return std::as_const(*parent_).find_loaded(path); }
     return stdx::none;
@@ -369,9 +375,9 @@ auto module_manager::get_or_create_builtin_module(std::string_view source) -> mo
     PROFILE_FUNCTION();
     if (has_builtin_module()) { return builtin_module(); }
 
-    builtin_module_ = stdx::make_box<module_t>(std::filesystem::path{"<builtin>"},
-                                               std::filesystem::path{},
-                                               source_file{std::string{source}});
+    builtin_module_ = stdx::make_nullable_box<module_t>(std::filesystem::path{"<builtin>"},
+                                                        std::filesystem::path{},
+                                                        source_file{std::string{source}});
     syntax::parser p{builtin_module_->source};
     p.enable_default_wrappers();
     const auto diagnostics{p.consume(builtin_module_->ast, *arena_)};
@@ -396,8 +402,8 @@ auto module_manager::get_or_create_start_module(const std::filesystem::path& pat
         if (layer->start_module_) { return *layer->start_module_; }
     }
 
-    start_module_ =
-        stdx::make_box<module_t>(path, path.parent_path(), source_file{std::string{source}});
+    start_module_ = stdx::make_nullable_box<module_t>(
+        path, path.parent_path(), source_file{std::string{source}});
     syntax::parser p{start_module_->source};
     p.enable_default_wrappers();
     auto diagnostics{p.consume(start_module_->ast, *arena_)};
