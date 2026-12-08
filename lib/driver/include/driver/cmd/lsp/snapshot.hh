@@ -5,7 +5,6 @@
 #include <mutex>
 #include <ostream>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -52,8 +51,8 @@ struct analysis_inputs {
 class analysis_snapshot {
   public:
     // Analyzes every root in `inputs` over `base`, which must serve the inputs' files if given.
-    // None once `cancel` is set, since the analysis then stopped partway
-    // `keep` freezes a complete analysis, so that later revisions can be built over it
+    // - Returns none one once `cancel` is set, since the analysis then stopped partway
+    // - `keep` freezes a complete analysis, so that later revisions can be built over it
     [[nodiscard]] static auto build(analysis_inputs                        inputs,
                                     mod::parse_cache&                      cache,
                                     std::ostream&                          error_stream,
@@ -101,8 +100,8 @@ class analysis_snapshot {
     [[nodiscard]] auto under() const noexcept -> const stdx::rc<analysis_snapshot>& {
         return under_;
     }
-    // The files of this kept analysis whose text `inputs` changed. None when the two can't be
-    // compared: other roots, or a base that no longer serves
+    // The files of this kept analysis whose text `inputs` changed.
+    // None when the two can't be compared: other roots, or a base that no longer serves
     [[nodiscard]] auto changed_since(analysis_inputs& inputs) const
         -> stdx::option<std::vector<std::filesystem::path>>;
 
@@ -147,18 +146,18 @@ class analysis_snapshot {
     };
 
   private:
-    u64                           revision_;
-    bool                          complete_;
-    mod::overlay_loader           files_;
-    shared_base                   base_; // Before the session, which is built over it
-    stdx::rc<analysis_snapshot>        under_; // Likewise
+    u64                                revision_;
+    bool                               complete_;
+    mod::overlay_loader                files_;
+    shared_base                        base_;  // Before the session, which is built over it
+    stdx::rc<analysis_snapshot>        under_; // Before the session, which is built over it
     std::vector<held_file>             held_;
     std::vector<std::filesystem::path> roots_;
-    stdx::box<analysis_session>   session_;
-    workspace_map                 workspace_index_;
-    touched_modules               diagnostics_;
-    std::once_flag                references_found_;
-    stdx::option<reference_index> references_;
+    stdx::box<analysis_session>        session_;
+    workspace_map                      workspace_index_;
+    touched_modules                    diagnostics_;
+    std::once_flag                     references_found_;
+    stdx::option<reference_index>      references_;
 };
 
 } // namespace ghoti::lsp
