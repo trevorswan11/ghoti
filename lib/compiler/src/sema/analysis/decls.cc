@@ -116,7 +116,7 @@ auto compilation::analyze_decl(const unit& u, decl_id decl, const source& use) -
         u,
         decl,
         use,
-        [&] -> decl_state& { return decls_[u.index][std::to_underlying(decl)]; },
+        [this, &u, decl] -> decl_state& { return decls_[u.index][std::to_underlying(decl)]; },
         [&](analyzer& a) {
             if (scope) { a.enter(*scope); }
         });
@@ -129,7 +129,7 @@ auto compilation::analyze_member(nominal& n, decl_id decl, const source& use) ->
         *n.owner,
         decl,
         use,
-        [&] -> decl_state& { return member_state(n, decl); },
+        [this, &n, decl] -> decl_state& { return member_state(n, decl); },
         [&](analyzer& a) { a.enter(n); });
 }
 
@@ -139,7 +139,7 @@ auto compilation::analyze_impl_decl(impl_instance& applied, decl_id decl, const 
         *applied.entry->owner,
         decl,
         use,
-        [&] -> decl_state& { return member_state(applied, decl); },
+        [this, &applied, decl] -> decl_state& { return member_state(applied, decl); },
         [&](analyzer& a) { enter_impl(applied, a); });
 }
 
@@ -161,6 +161,7 @@ auto compilation::resolve_decl(
 
     if (is_deferred_error(u, d)) {
         state_of().status = decl_status::FAILED;
+        if (speculating()) { failed_decls_.emplace_back(state_of); }
         return report(u, use, sema::error::COMPILE_ERROR_REACHED, deferred_error_message(u, d));
     }
 
@@ -175,6 +176,7 @@ auto compilation::resolve_decl(
     auto& state{state_of()};
     if (!value) {
         state.status = decl_status::FAILED;
+        if (speculating()) { failed_decls_.emplace_back(state_of); }
         if (value.error() == stop::RUNTIME) {
             return report_runtime_need(
                 u,

@@ -134,11 +134,14 @@ auto compilation::note_store(const comptime_place& p) -> void {
 
 compilation::speculation::speculation(compilation& comp) noexcept
     : diagnostics{comp.diagnostics_.size()}, logs{comp.logs_.size()}, memo{comp.memo_.size()},
-      runtime_site{comp.runtime_site_.has_value()}, owner{comp} {
+      failed_decls{comp.failed_decls_.size()}, runtime_site{comp.runtime_site_.has_value()},
+      owner{comp} {
     ++comp.speculating_;
 }
 
-compilation::speculation::~speculation() { --owner.speculating_; }
+compilation::speculation::~speculation() {
+    if (--owner.speculating_ == 0) { owner.failed_decls_.clear(); }
+}
 
 auto compilation::speculate() -> speculation { return speculation{*this}; }
 
@@ -168,6 +171,13 @@ auto compilation::abandon(const speculation& s) -> void {
         if (!memo_.values()[i].second) { failed.emplace_back(memo_.values()[i].first); }
     }
     for (const auto& key : failed) { memo_.erase(key); }
+
+    // So did a declaration that failed here
+    for (usize i{s.failed_decls}; i < failed_decls_.size(); ++i) {
+        auto& state{failed_decls_[i]()};
+        if (state.status == decl_status::FAILED) { state.status = decl_status::UNRESOLVED; }
+    }
+    failed_decls_.resize(std::min(failed_decls_.size(), s.failed_decls));
     if (!s.runtime_site) { runtime_site_.reset(); }
 }
 
