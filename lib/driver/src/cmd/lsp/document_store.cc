@@ -83,8 +83,7 @@ auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<
 
 auto document_store::install(stdx::rc<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {
     PROFILE_FUNCTION();
-    // A complete analysis of a revision also replaces the open documents' one before it, and one
-    // of every body replaces the revision of only some
+    // A complete analysis of a revision also replaces the open documents' one before it
     const bool same{snapshot_ && snapshot->revision() == snapshot_->revision()};
     const auto newer{!snapshot_ || snapshot->revision() > snapshot_->revision() ||
                      (same && snapshot->complete() && !snapshot_->complete()) ||
