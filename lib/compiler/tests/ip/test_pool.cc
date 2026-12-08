@@ -172,4 +172,75 @@ TEST_CASE("What the pool doesn't hold is refused rather than guessed at") {
     CHECK_FALSE(gir::const_value{gir::const_ref{}}.intern(pool));
 }
 
+TEST_CASE("A layer finds what its frozen parent holds and numbers its own entries after") {
+    ghoti::arena    base_arena;
+    sema::type_pool base{base_arena};
+    auto&           i32_type{*base[int_key(32, true)]};
+    i32_type.resolve<sema::types::integer>(sema::types::integer{.bits = 32, .is_signed = true});
+    const auto seven{base.intern().intern(i64{7}, i32_type)};
+    base.intern().freeze();
+    const auto base_size{base.intern().size()};
+
+    ghoti::arena    layer_arena;
+    sema::type_pool layer{layer_arena, base};
+    auto&           pool{layer.intern()};
+    CHECK(pool.base_size() == base_size);
+    CHECK(pool.size() == base_size);
+
+    // The parent's type and value come back as they are, and nothing is created for them
+    CHECK(layer[int_key(32, true)] == &i32_type);
+    CHECK(pool.intern(i64{7}, i32_type) == seven);
+    CHECK(&pool.type_at(i32_type.get_ip_index()) == &i32_type);
+    CHECK(UNWRAP(pool.value_at(seven).data.as_opt<i64>()) == 7);
+    CHECK(pool.size() == base_size);
+
+    // What the parent lacks is the layer's own, numbered past the parent's entries
+    auto& u8_type{*layer[int_key(8, false)]};
+    CHECK(std::to_underlying(u8_type.get_ip_index()) == base_size);
+    CHECK_FALSE(u8_type.is_sealed());
+    const auto eight{pool.intern(i64{8}, i32_type)};
+    CHECK(std::to_underlying(eight) == base_size + 1);
+    CHECK(pool.is_type(u8_type.get_ip_index()));
+    CHECK_FALSE(pool.is_type(eight));
+    CHECK_FALSE(base.intern().find_type(int_key(8, false)));
+    CHECK(base.intern().size() == base_size);
+
+    // A second layer over the same parent numbers the same way and never sees the first's
+    ghoti::arena    other_arena;
+    sema::type_pool other{other_arena, base};
+    auto&           other_u16{*other[int_key(16, false)]};
+    CHECK(std::to_underlying(other_u16.get_ip_index()) == base_size);
+    CHECK_FALSE(other.intern().find_type(int_key(8, false)));
+}
+
+TEST_CASE("Freezing a pool seals its resolved types and forgets its unresolved ones") {
+    ghoti::arena    base_arena;
+    sema::type_pool base{base_arena};
+    auto&           resolved{*base[int_key(32, true)]};
+    resolved.resolve<sema::types::integer>(sema::types::integer{.bits = 32, .is_signed = true});
+    auto& unresolved{*base[int_key(64, true)]};
+    CHECK_FALSE(resolved.is_sealed());
+
+    base.intern().freeze();
+    CHECK(base.intern().is_frozen());
+    CHECK(resolved.is_sealed());
+    CHECK_FALSE(unresolved.is_sealed());
+    // Resolving what is already resolved writes nothing, which a sealed type allows
+    CHECK_FALSE(resolved.resolve_if<sema::types::integer>(
+        sema::types::integer{.bits = 1, .is_signed = false}));
+
+    // The layer makes its own type for the key the parent never resolved
+    ghoti::arena    layer_arena;
+    sema::type_pool layer{layer_arena, base};
+    auto&           own{*layer[int_key(64, true)]};
+    CHECK(&own != &unresolved);
+    CHECK(
+        own.resolve_if<sema::types::integer>(sema::types::integer{.bits = 64, .is_signed = true}));
+    // A `mut` twin of a parent's type is the layer's too, and takes the parent's data
+    auto& twin{*layer.strip_const(resolved)};
+    CHECK(&twin != &resolved);
+    CHECK(twin.is_resolved());
+    CHECK(std::to_underlying(twin.get_ip_index()) >= layer.intern().base_size());
+}
+
 } // namespace ghoti::tests

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <filesystem>
 #include <iostream>
@@ -244,6 +245,8 @@ struct module_t {
     }
 };
 
+// Can be constructed with as a layer over `parent`, which must outlive it and no longer load or
+// change modules. What the parent holds is found there and never loaded again.
 class module_manager {
   public:
     using module_name_map = ankerl::unordered_dense::map<std::string,
@@ -255,6 +258,8 @@ class module_manager {
 
   public:
     explicit module_manager(source_loader& loader) noexcept : loader_{loader} {}
+    module_manager(source_loader& loader, module_manager& parent) noexcept
+        : loader_{loader}, parent_{parent} {}
     ~module_manager() = default;
 
     MAKE_MOVE_CONSTRUCTABLE_ONLY(module_manager)
@@ -302,14 +307,24 @@ class module_manager {
     [[nodiscard]] auto any_errored() const noexcept -> bool;
     [[nodiscard]] auto get_or_create_builtin_module(std::string_view source) -> module_t&;
 
-    [[nodiscard]] auto builtin_module(this auto& self) -> auto& {
-        ASSERT(self.builtin_module_, "the `builtin` module has not been created yet");
-        return *self.builtin_module_;
+    [[nodiscard]] auto builtin_module() -> module_t& {
+        if (!builtin_module_ && parent_) { return parent_->builtin_module(); }
+        ASSERT(builtin_module_, "the `builtin` module has not been created yet");
+        return *builtin_module_;
+    }
+
+    [[nodiscard]] auto builtin_module() const -> const module_t& {
+        if (!builtin_module_ && parent_) { return std::as_const(*parent_).builtin_module(); }
+        ASSERT(builtin_module_, "the `builtin` module has not been created yet");
+        return *builtin_module_;
     }
 
     [[nodiscard]] auto has_builtin_module() const noexcept -> bool {
-        return static_cast<bool>(builtin_module_);
+        return static_cast<bool>(builtin_module_) || (parent_ && parent_->has_builtin_module());
     }
+
+    // Whether `mod` is this manager's own rather than a parent's, which a layer must not write
+    [[nodiscard]] auto owns(const module_t& mod) const noexcept -> bool;
 
     // Parses `std/start.gh` from `source` the first time; `path` names it in diagnostics
     [[nodiscard]] auto get_or_create_start_module(const std::filesystem::path& path,
@@ -322,6 +337,23 @@ class module_manager {
     [[nodiscard]] auto try_get(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
+    // The module held for `normalized`, or the `builtin` or start module at `path`, a parent's too
+    [[nodiscard]] auto held(const std::filesystem::path& path,
+                            const std::filesystem::path& normalized) -> stdx::option<module_t&>;
+    // The `builtin` and start modules, each empty until it is created
+    template <typename Self> [[nodiscard]] auto special_modules(this Self& self) noexcept {
+        using module = std::conditional_t<std::is_const_v<Self>, const module_t, module_t>;
+        const auto present{[](const stdx::nullable_box<module_t>& held) -> stdx::option<module&> {
+            if (held) { return *held; }
+            return stdx::none;
+        }};
+        return std::array{present(self.builtin_module_), present(self.start_module_)};
+    }
+
+    // Where the library module `name` is registered, here or in a parent
+    [[nodiscard]] auto library_path(std::string_view name) const
+        -> stdx::option<const std::filesystem::path&>;
+
     // Whether `path` is `lib/std/start.gh`, opened like any other file (by the LSP, say)
     [[nodiscard]] auto is_start_path(const std::filesystem::path& path) -> bool;
 
@@ -332,9 +364,10 @@ class module_manager {
 
   private:
     source_loader&                                    loader_;
+    stdx::option<module_manager&>                     parent_;
     module_table                                      modules_;
-    stdx::box<module_t>                               builtin_module_;
-    stdx::box<module_t>                               start_module_;
+    stdx::nullable_box<module_t>                      builtin_module_;
+    stdx::nullable_box<module_t>                      start_module_;
     stdx::option<stdx::option<std::filesystem::path>> start_path_;
     stdx::box<ghoti::arena>                           arena_{stdx::make_box<ghoti::arena>()};
     mutable ankerl::unordered_dense::set<gsl::not_null<const module_t*>> printed_diagnostics_;
