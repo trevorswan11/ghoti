@@ -210,6 +210,7 @@ auto options::process_raw(const raw_options&   raw,
         .emit_asm_path     = std::move(emit_asm_path),
         .emit_uir_path     = std::move(emit_uir_path),
         .check_all         = raw.check_all,
+        .recover_syntax    = raw.recover_syntax,
     };
 }
 
@@ -254,13 +255,18 @@ auto compilation::run_astgen(bool for_test_executable)
                                  clap::error::COMPILATION_FAILED);
     }
     if ((*root)->is_errored()) {
-        manager_.print_all_diagnostics(error_stream_);
-        return stdx::err{clap::error::COMPILATION_FAILED};
+        if (!opts_.recover_syntax) {
+            manager_.print_all_diagnostics(error_stream_);
+            return stdx::err{clap::error::COMPILATION_FAILED};
+        }
+        // What the parser recovered is lowered, and `run_sema` fails the check afterwards
+        (*root)->state = mod::module_state::PARSED;
     }
 
     auto cfg{sema::cfg_context::from(ctx_)};
     cfg.testing = cfg.testing || for_test_executable;
-    auto lowered{sema::astgen::lower_reachable(**root, {.cfg = cfg, .modules = manager_})};
+    auto lowered{sema::astgen::lower_reachable(
+        **root, {.cfg = cfg, .modules = manager_, .lenient = opts_.recover_syntax})};
 
     if (for_test_executable || ctx_.entry_point) {
         if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
@@ -297,7 +303,7 @@ auto compilation::run_astgen(bool for_test_executable)
         }
     }
     // A module that failed to parse is skipped by lowering, but still fails the build
-    if (failed || manager_.any_errored()) {
+    if (!opts_.recover_syntax && (failed || manager_.any_errored())) {
         manager_.print_all_diagnostics(error_stream_);
         return stdx::err{clap::error::COMPILATION_FAILED};
     }
@@ -321,7 +327,10 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
     }
     manager_.print_all_warnings(error_stream_);
 
-    if (!out.succeeded()) {
+    // A recovered module is checked like any other, and its syntax errors still fail the check,
+    // as do the errors lowering reported
+    const bool unreadable{opts_.recover_syntax && manager_.fail_recovered()};
+    if (!out.succeeded() || unreadable || (opts_.recover_syntax && manager_.any_errored())) {
         // Each diagnostic is its own module's, printed with that module's others
         for (auto& d : out.diagnostics) {
             auto&             owner{d.origin()
@@ -394,6 +403,7 @@ auto compilation::setup_module_manager() -> stdx::result<void, clap::error> {
         return clap::fatal_error(error_stream_, checked.error(), clap::error::COMPILATION_FAILED);
     }
 
+    if (opts_.recover_syntax) { manager_.enable_syntax_recovery(); }
     if (const auto stdlib_path{mod::find_stdlib()}) {
         if (auto res{manager_.add_library_module("std", *stdlib_path)}; !res) {
             return clap::fatal_error(

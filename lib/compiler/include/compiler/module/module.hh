@@ -351,6 +351,9 @@ class module_manager {
 
     // True if any module ever loaded through this manager is poisoned or errored
     [[nodiscard]] auto any_errored() const noexcept -> bool;
+
+    // Puts every module read past its syntax errors back in error, answering whether any was
+    auto               fail_recovered() noexcept -> bool;
     [[nodiscard]] auto get_or_create_builtin_module(std::string_view source) -> module_t&;
 
     [[nodiscard]] auto builtin_module() -> module_t& {

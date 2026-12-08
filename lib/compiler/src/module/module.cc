@@ -112,6 +112,12 @@ auto module_t::printable_diagnostics() const -> std::vector<printable_diagnostic
                                   {&owner, diag.to_formattable(), list.get_terminal_status()});
                           }
                       });
+    // A recovered module's semantic errors took the place of its syntax errors, which still print
+    if (diagnostics.is<sema::diagnostics>()) {
+        for (const auto& diag : parse_diagnostics) {
+            out.emplace_back<printable_diagnostic>({this, diag.to_formattable(), stdx::none});
+        }
+    }
     return out;
 }
 
@@ -314,6 +320,18 @@ auto module_manager::print_all_diagnostics(std::ostream& os) const -> void {
     if (builtin_module_) { take(*builtin_module_); }
     if (start_module_) { take(*start_module_); }
     print_limited(std::move(pending), os);
+}
+
+auto module_manager::fail_recovered() noexcept -> bool {
+    bool       any{false};
+    const auto fail{[&](module_t& mod) {
+        if (mod.parse_diagnostics.empty()) { return; }
+        any = true;
+        if (mod.is_ok()) { mod.state = module_state::ERRORED; }
+    }};
+    for (auto& [path, mod] : modules_) { fail(*mod); }
+    if (start_module_) { fail(*start_module_); }
+    return any;
 }
 
 auto module_manager::any_errored() const noexcept -> bool {

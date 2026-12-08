@@ -67,6 +67,42 @@ TEST_CASE("analyze command execution") {
         CHECK(errors.view().contains("UNDECLARED_IDENTIFIER"));
     }
 
+    SECTION("A syntax error is printed with what the rest of the program gets wrong") {
+        tempfile src_file{"test_analyze_recovered.gh"};
+        write_source(src_file,
+                     "const helper = fn(): i32 {\n"
+                     "    let a = 1;\n"
+                     "    let b = a +;\n"
+                     "    let c: bool = a;\n"
+                     "    return a;\n"
+                     "};\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    return helper() + nope;\n"
+                     "};\n");
+
+        std::ostringstream errors;
+        cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
+        CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
+        // The syntax error, the mistake after it in the same body, and the caller's own
+        CHECK(errors.view().contains("MISSING_PREFIX_PARSER"));
+        CHECK(errors.view().contains("TYPE_MISMATCH"));
+        CHECK(errors.view().contains("UNDECLARED_IDENTIFIER"));
+        // Nothing follows from the statement that didn't parse
+        CHECK_FALSE(errors.view().contains("'b'"));
+        CHECK_FALSE(errors.view().contains("'helper'"));
+    }
+
+    SECTION("A syntax error alone still fails the analysis") {
+        tempfile src_file{"test_analyze_syntax_only.gh"};
+        write_source(src_file, "pub const main = fn(): i32 {\n    let a = ;\n    return 0;\n};\n");
+
+        std::ostringstream errors;
+        cmd::analyze_cmd   cmd{{.input_path = src_file}, false, errors};
+        CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
+        CHECK(errors.view().contains("MISSING_PREFIX_PARSER"));
+        CHECK_FALSE(errors.view().contains("TYPE_MISMATCH"));
+    }
+
     SECTION("--emit-gir and --emit-uir write their dumps") {
         tempfile src_file{"test_analyze_emit.gh"};
         tempfile gir_file{"test_analyze_emit.gir"};

@@ -294,8 +294,11 @@ auto compilation::run(bool keep) -> outcome {
     mark_root_items();
 #if defined(GHOTI_DEBUG) || defined(GHOTI_FUZZ)
     // Sema builds well-formed GIR by construction, so a violation is a compiler bug. A module
-    // already in error, which only lenient analysis lets through, poisons what reads it instead
-    const bool sound{std::ranges::all_of(units(), [](const unit& u) { return u.source->is_ok(); })};
+    // already in error, which only lenient analysis lets through, poisons what reads it instead,
+    // and one read past its syntax errors leaves the bodies around them unfinished
+    const bool sound{std::ranges::all_of(units(), [](const unit& u) {
+        return u.source->is_ok() && u.source->parse_diagnostics.empty();
+    })};
     if (const auto found{sound ? gir::verify(gir_) : std::vector<gir::violation>{}};
         !found.empty()) {
         fmt::print(std::cerr, "GIR verifier:\n{}", gir::format_violations(found));

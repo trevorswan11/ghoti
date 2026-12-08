@@ -161,6 +161,11 @@ TEST_CASE("Fuzz crash classification") {
             19U,
             "warning: file 'x.gh' was not formatted, since formatting it would change its meaning",
             fuzz::oracle::FORMAT)));
+        // An analysis fails as a build does: with an error, or it is the compiler's bug
+        CHECK_FALSE(
+            fuzz::is_compiler_bug(run_with(14U, "error: bad syntax", fuzz::oracle::ANALYZE)));
+        CHECK(fuzz::is_compiler_bug(run_with(14U, "", fuzz::oracle::ANALYZE)));
+        CHECK(fuzz::is_compiler_bug(run_with(3U, "error: bad syntax", fuzz::oracle::ANALYZE)));
         CHECK_FALSE(fuzz::is_compiler_bug(run_with(0U, "", fuzz::oracle::LSP)));
         CHECK(fuzz::is_compiler_bug(run_with(18U, "", fuzz::oracle::LSP)));
     }

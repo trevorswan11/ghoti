@@ -59,6 +59,7 @@ struct raw_options {
     std::string emit_asm_path;
     std::string emit_uir_path;
     bool        check_all{false};
+    bool        recover_syntax{false};
 };
 
 struct options {
@@ -85,6 +86,8 @@ struct options {
     stdx::option<std::filesystem::path> emit_uir_path{};
     // Analyzes every declaration, not only what the build's roots reach
     bool check_all{false};
+    // Reads past syntax errors as the editor does and analyzes what stands around them
+    bool recover_syntax{false};
 
     static auto process_raw(const raw_options&   raw,
                             codegen::output_type type,
