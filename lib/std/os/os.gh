@@ -1,5 +1,4 @@
 //! Raw OS primitives for the target platform with a defined backend implementation
-
 import std;
 
 /// Whether std has an OS backend for the target; the OS-dependent parts of std are gated on it
@@ -160,15 +159,20 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     threadlocal let mut tls_zeroed: [4]mut u32 = @splat(0);
     @[align(64)] threadlocal let mut tls_aligned: u8 = 9;
 
+    const TLS_ALIGN_GUARANTEE: usize = @cfgValue(
+        // dyld mallocs each thread's TLV block and ignores `__thread_data` alignment,
+        // so Darwin only guarantees malloc's 16
+        os == .macos => 16,
+        _ => 64,
+    );
+
     test "threadlocal storage starts from its initial values" {
         tls_counter += 1;
         @expect(tls_counter == 42);
-        for (tls_zeroed) |word| {
-            @expect(word == 0);
-        }
+        @expect(std.mem.eql(u32, tls_zeroed, @splat(@TypeOf(tls_zeroed), 0)));
         tls_zeroed[2] = 7;
         @expect(tls_zeroed[2] == 7);
         @expect(tls_aligned == 9);
-        @expect(@intFromPtr(^tls_aligned) % 64 == 0);
+        @expect(@intFromPtr(^tls_aligned) % TLS_ALIGN_GUARANTEE == 0);
     }
 }
