@@ -6,9 +6,12 @@
 #include <utility>
 
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
 #include "compiler/arena.hh"
+#include "compiler/module/fingerprint.hh"
+#include "compiler/module/source_loader.hh"
 #include "compiler/syntax/error.hh"
 #include "compiler/syntax/parser.hh"
 #include "support/source_file.hh"
