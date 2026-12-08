@@ -1,5 +1,6 @@
 #pragma once
 
+#include <utility>
 #include <vector>
 
 #include <gsl/pointers>
@@ -26,8 +27,9 @@ struct kept_token {
     usize size;
 };
 
-// Carries locations in a module's old text to its new one. Outside some bodies the two hold the
-// same tokens, though comments and spacing may differ
+// Carries locations in a module's old text to its new one.
+//
+// Outside some bodies the two hold the same tokens, though comments and spacing may differ
 class text_shift {
   public:
     // `bodies` and `kept` in source order. Both texts must outlive the shift
