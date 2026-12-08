@@ -214,7 +214,8 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
         typed.insert(body, fmt::format("\n    let edit{} = ", ++edits));
         return typed;
     }};
-    record("unfinished statement to hover", hover_after(unfinished));
+    record("unfinished statement to diagnostics",
+           timed([&](usize) { session.change(uri, unfinished()); }));
     session.change(uri, edited());
 
     record("hover", timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
