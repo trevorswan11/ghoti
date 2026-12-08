@@ -10,11 +10,13 @@
 #include <stdx/profiler.hh>
 
 #include "driver/cmd/lsp/snapshot.hh"
+#include "support/env.hh"
 
 namespace ghoti::lsp {
 
 analysis_worker::analysis_worker(std::ostream& error_stream, finished_callback on_finished)
-    : error_stream_{error_stream}, on_finished_{std::move(on_finished)},
+    : error_stream_{error_stream}, on_finished_{std::move(on_finished)}, bases_{error_stream},
+      layered_{get_env("GHOTI_LSP_LAYERS").value_or("1") != "0"},
       thread_{[this](const std::stop_token& stop) { run(stop); }} {}
 
 analysis_worker::~analysis_worker() {
@@ -68,17 +70,27 @@ auto analysis_worker::run(const std::stop_token& stop) -> void {
 
         // The open documents first, so their diagnostics don't wait on the rest of the workspace
         if (auto open{inputs->open_only()}) {
-            auto partial{
-                analysis_snapshot::build(std::move(*open), parse_cache_, error_stream_, &cancel_)};
+            auto partial{analyze(std::move(*open))};
             if (!partial) { continue; }
             on_finished_(std::move(*partial));
         }
 
-        if (auto snapshot{analysis_snapshot::build(
-                std::move(*inputs), parse_cache_, error_stream_, &cancel_)}) {
-            on_finished_(std::move(*snapshot));
-        }
+        if (auto snapshot{analyze(std::move(*inputs))}) { on_finished_(std::move(*snapshot)); }
     }
+}
+
+auto analysis_worker::analyze(analysis_inputs inputs)
+    -> stdx::option<stdx::box<analysis_snapshot>> {
+    if (!layered_) {
+        return analysis_snapshot::build(std::move(inputs), parse_cache_, error_stream_, &cancel_);
+    }
+
+    auto       files{inputs.files};
+    const auto base{bases_.held(files)};
+    auto       snapshot{
+        analysis_snapshot::build(std::move(inputs), parse_cache_, error_stream_, &cancel_, base)};
+    if (snapshot && !base && (*snapshot)->reached_std()) { bases_.want(files); }
+    return snapshot;
 }
 
 } // namespace ghoti::lsp

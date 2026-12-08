@@ -303,6 +303,12 @@ class module_manager {
     [[nodiscard]] auto find_loaded(const std::filesystem::path& path) const
         -> stdx::option<const module_t&>;
 
+    // Calls `visit(path, module)` for every loaded file module, a parent's before this one's
+    template <typename Visit> auto each_module(Visit&& visit) const -> void {
+        if (parent_) { std::as_const(*parent_).each_module(visit); }
+        for (const auto& [path, mod] : modules_) { visit(path, std::as_const(*mod)); }
+    }
+
     // True if any module ever loaded through this manager is poisoned or errored
     [[nodiscard]] auto any_errored() const noexcept -> bool;
     [[nodiscard]] auto get_or_create_builtin_module(std::string_view source) -> module_t&;

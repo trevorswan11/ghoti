@@ -25,6 +25,10 @@ class overlay_loader final : public source_loader {
     // Drops the overlay for the path, reverting future loads to its on-disk contents
     auto remove(const std::filesystem::path& path) -> void;
 
+    // The overlay's text for a normalized path, if it has one
+    [[nodiscard]] auto overlay_of(const std::filesystem::path& normalized) const
+        -> stdx::option<const std::string&>;
+
     // Every overlaid path, normalized
     [[nodiscard]] auto overlaid_paths() const -> std::vector<std::filesystem::path>;
 

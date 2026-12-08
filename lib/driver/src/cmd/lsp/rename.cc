@@ -297,63 +297,66 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
     });
 }
 
-// Whether any `@cfg` or `@cfgValue` condition in `manager` names `name`. AstGen evaluates those
-// before Sema, so the index records nothing they use
-[[nodiscard]] auto named_in_cfg(const mod::module_manager& manager, std::string_view name) -> bool {
-    for (const auto& [path, m] : manager) {
-        const auto& tree{m->ast};
-        for (const auto id : tree.nodes_of<ast::cfg_stmt>()) {
-            for (const auto& arm : tree.get_as<ast::cfg_stmt>(id).arms) {
-                if (arm.predicate && mentions(*m, ast::node_id{*arm.predicate}, name)) {
-                    return true;
-                }
-            }
+// Whether a `@cfg` or `@cfgValue` condition in `m` names `name`
+[[nodiscard]] auto module_names_in_cfg(const mod::module_t& m, std::string_view name) -> bool {
+    const auto& tree{m.ast};
+    for (const auto id : tree.nodes_of<ast::cfg_stmt>()) {
+        for (const auto& arm : tree.get_as<ast::cfg_stmt>(id).arms) {
+            if (arm.predicate && mentions(m, ast::node_id{*arm.predicate}, name)) { return true; }
         }
-        for (const auto id : tree.nodes_of<ast::cfg_value_expr>()) {
-            const auto& value{tree.get_as<ast::cfg_value_expr>(id)};
-            if (value.predicate && mentions(*m, ast::node_id{*value.predicate}, name)) {
-                return true;
-            }
-            for (const auto& guard : value.guards) {
-                if (std::ranges::any_of(guard.predicates, [&](const auto& predicate) {
-                        return mentions(*m, ast::node_id{predicate}, name);
-                    })) {
-                    return true;
-                }
-            }
-        }
-        for (const auto id : tree.nodes_of<ast::struct_expr>()) {
-            const auto& st{tree.get_as<ast::struct_expr>(id)};
-            if (groups_mention(*m, st.cfg_groups, name) ||
-                groups_mention(*m, st.member_cfg_groups, name)) {
+    }
+    for (const auto id : tree.nodes_of<ast::cfg_value_expr>()) {
+        const auto& value{tree.get_as<ast::cfg_value_expr>(id)};
+        if (value.predicate && mentions(m, ast::node_id{*value.predicate}, name)) { return true; }
+        for (const auto& guard : value.guards) {
+            if (std::ranges::any_of(guard.predicates, [&](const auto& predicate) {
+                    return mentions(m, ast::node_id{predicate}, name);
+                })) {
                 return true;
             }
         }
-        for (const auto id : tree.nodes_of<ast::union_expr>()) {
-            const auto& un{tree.get_as<ast::union_expr>(id)};
-            if (groups_mention(*m, un.cfg_groups, name) ||
-                groups_mention(*m, un.member_cfg_groups, name)) {
-                return true;
-            }
+    }
+    for (const auto id : tree.nodes_of<ast::struct_expr>()) {
+        const auto& st{tree.get_as<ast::struct_expr>(id)};
+        if (groups_mention(m, st.cfg_groups, name) ||
+            groups_mention(m, st.member_cfg_groups, name)) {
+            return true;
         }
-        for (const auto id : tree.nodes_of<ast::enum_expr>()) {
-            const auto& en{tree.get_as<ast::enum_expr>(id)};
-            if (groups_mention(*m, en.cfg_groups, name) ||
-                groups_mention(*m, en.member_cfg_groups, name)) {
-                return true;
-            }
+    }
+    for (const auto id : tree.nodes_of<ast::union_expr>()) {
+        const auto& un{tree.get_as<ast::union_expr>(id)};
+        if (groups_mention(m, un.cfg_groups, name) ||
+            groups_mention(m, un.member_cfg_groups, name)) {
+            return true;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::enum_expr>()) {
+        const auto& en{tree.get_as<ast::enum_expr>(id)};
+        if (groups_mention(m, en.cfg_groups, name) ||
+            groups_mention(m, en.member_cfg_groups, name)) {
+            return true;
         }
     }
     return false;
 }
 
+// The same over every module. AstGen evaluates those before Sema, so the index records none
+[[nodiscard]] auto named_in_cfg(const mod::module_manager& manager, std::string_view name) -> bool {
+    auto named{false};
+    manager.each_module([&](const std::filesystem::path&, const mod::module_t& m) {
+        named = named || module_names_in_cfg(m, name);
+    });
+    return named;
+}
+
 // The module `path` is the source of, the `builtin` module excluded
 [[nodiscard]] auto module_at(const mod::module_manager& manager, const std::filesystem::path& path)
     -> stdx::option<const mod::module_t&> {
-    for (const auto& [module_path, mod] : manager) {
-        if (module_path == path) { return *mod; }
+    const auto found{manager.find_loaded(path)};
+    if (!found || (manager.has_builtin_module() && found.get() == &manager.builtin_module())) {
+        return stdx::none;
     }
-    return stdx::none;
+    return found;
 }
 
 } // namespace

@@ -1,0 +1,513 @@
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "compiler/module/module.hh"
+#include "compiler/module/parse_cache.hh"
+#include "compiler/module/stdlib.hh"
+#include "driver/cmd/lsp/base_layer.hh"
+#include "driver/cmd/lsp/document_store.hh"
+#include "driver/cmd/lsp/hover.hh"
+#include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/snapshot.hh"
+#include "support/diagnostic.hh"
+#include "support/tempfile.hh"
+#include "support/test.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+constexpr std::string_view SHAPES{R"(
+pub const Shape = interface {
+    pub const area = fn(&self): i32;
+    pub const doubled = fn(&self): i32 { return self.area() * 2; };
+};
+
+pub const Square = struct { pub side: i32 };
+
+impl Shape for Square {
+    pub const area = fn(&self): i32 { return self.side * self.side; };
+}
+
+pub const largest = fn(shapes: []Square): i32 {
+    let mut best: i32 = 0;
+    for (shapes) |shape| {
+        if (shape.area() > best) { best = shape.area(); }
+    }
+    return best;
+};
+)"};
+
+constexpr std::string_view TABLE{R"(
+pub const limit = fn(): i32 {
+    let mut total: i32 = 0;
+    let mut i: i32 = 0;
+    while (i < 8) { total += i; i += 1; }
+    return total;
+};
+)"};
+
+// Reaches no std module but the one it imports by path, so a fresh analysis of it is quick
+constexpr std::string_view PLAIN_MAIN{R"(
+import "shapes.gh" as shapes;
+import "table.gh" as table;
+import "PROCESS" as process;
+
+pub const limit: i32 = table.limit();
+pub const Code = process.ExitCode;
+
+pub const run = fn(): i32 {
+    let first = shapes.Square{ .side = 2 };
+    let second = shapes.Square{ .side = limit };
+    let through: &dyn shapes.Shape = &first;
+    return first.area() + second.area() + through.doubled();
+};
+)"};
+
+constexpr std::string_view STD_MAIN{R"(
+import std;
+import "shapes.gh" as shapes;
+import "table.gh" as table;
+
+pub const limit: i32 = table.limit();
+const Error = std.mem.AllocError;
+
+pub const run = fn(allocator: std.mem.Allocator): std.Result(i32, Error) {
+    let mut all: std.ArrayList(shapes.Square) = .empty;
+    defer all.deinit(allocator);
+    all.push(allocator, .{ .side = 2 })?;
+    all.push(allocator, .{ .side = limit })?;
+    let same = all.items[0] == all.items[1];
+    let through: &dyn shapes.Shape = &all.items[0];
+    return .of(shapes.largest(all.items) + through.doubled() + @intFromBool(same));
+};
+)"};
+
+// `text` with the first `from` replaced by `to`, which must be there
+[[nodiscard]] auto replaced(std::string_view text, std::string_view from, std::string_view to)
+    -> std::string {
+    const auto at{text.find(from)};
+    REQUIRE(at != std::string_view::npos);
+    std::string out{text};
+    out.replace(at, from.size(), to);
+    return out;
+}
+
+// A file of std, which the base holds until it is edited
+[[nodiscard]] auto std_path(std::string_view relative) -> std::filesystem::path {
+    const auto root{UNWRAP(mod::find_stdlib())};
+    return std::filesystem::weakly_canonical(root.parent_path() / relative);
+}
+
+// The workspace's files, with the std file its edits reach and how `main.gh` names an addition
+struct fixture {
+    std::string           shapes;
+    std::string           main;
+    std::filesystem::path std_file;
+    std::string           use_of_addition;
+    std::string           impl_elsewhere;
+    bool                  derives;
+};
+
+[[nodiscard]] auto plain_fixture() -> fixture {
+    const auto process{std_path("process/process.gh")};
+    return {.shapes          = std::string{SHAPES},
+            .main            = replaced(PLAIN_MAIN, "PROCESS", process.generic_string()),
+            .std_file        = process,
+            .use_of_addition = "pub const added: i32 = process.added_by_edit;\n",
+            .impl_elsewhere  = "impl Shape for bool {\n"
+                               "    pub const area = fn(&self): i32 { return 0; };\n}\n",
+            .derives         = false};
+}
+
+// Uses std's containers, derives and results, so each fresh analysis reads much of std
+[[nodiscard]] auto std_fixture() -> fixture {
+    const auto derived{
+        replaced(SHAPES, "pub const Square", "@[derive(std.cmp.Equatable)]\npub const Square")};
+    return {.shapes          = "import std;\n" + derived,
+            .main            = std::string{STD_MAIN},
+            .std_file        = std_path("sort/sort.gh"),
+            .use_of_addition = "pub const added: i32 = std.sort.added_by_edit;\n",
+            .impl_elsewhere  = "impl Shape for std.ArrayList(Square) {\n"
+                               "    pub const area = fn(&self): i32 { return 0; };\n}\n",
+            .derives         = true};
+}
+
+// The base and parses every workspace here shares, as one server's analyses do
+struct shared_layers {
+    mod::parse_cache cache;
+    mod::parse_cache base_parses;
+    lsp::base_cache  bases;
+};
+
+[[nodiscard]] auto layers() -> shared_layers& {
+    static shared_layers kept;
+    return kept;
+}
+
+// Where an identifier of a module sits, with what it resolves to
+struct resolved_use {
+    source_location            at;
+    stdx::option<located_span> definition;
+    std::string                hover;
+
+    auto operator==(const resolved_use&) const -> bool = default;
+};
+
+[[nodiscard]] auto describe(const resolved_use& use) -> std::string {
+    return fmt::format("{}:{} -> {} | {}",
+                       use.at.line + 1,
+                       use.at.column + 1,
+                       use.definition ? use.definition->path.filename().string() : "none",
+                       use.hover);
+}
+
+// A workspace whose every revision is analyzed over the kept base and afresh, to answer alike
+class edited_workspace {
+  public:
+    edited_workspace(std::string_view tag, fixture files) : dir_{tag}, files_{std::move(files)} {
+        dir_.write("shapes.gh", files_.shapes);
+        dir_.write("table.gh", TABLE);
+        dir_.write("main.gh", files_.main);
+        store_.add_known_roots({shapes(), table(), main()});
+        check();
+        INFO(shown_in(shapes()));
+        INFO(shown_in(main()));
+        REQUIRE(reported_.empty());
+    }
+
+    [[nodiscard]] auto files() const noexcept -> const fixture& { return files_; }
+    [[nodiscard]] auto shapes() const -> std::filesystem::path { return path("shapes.gh"); }
+    [[nodiscard]] auto table() const -> std::filesystem::path { return path("table.gh"); }
+    [[nodiscard]] auto main() const -> std::filesystem::path { return path("main.gh"); }
+
+    auto edit(const std::filesystem::path& file, std::string text) -> void {
+        store_.edit(file, std::move(text));
+        check();
+    }
+
+    auto close(const std::filesystem::path& file) -> void {
+        store_.close(file);
+        check();
+    }
+
+    auto save(std::string_view name, std::string_view text) -> void {
+        dir_.write(name, text);
+        check();
+    }
+
+    [[nodiscard]] auto text_of(const std::filesystem::path& file) -> std::string {
+        return UNWRAP(store_.text_of(file));
+    }
+
+    // Whether the last revision's analysis reported anything in `file`
+    [[nodiscard]] auto reported_in(const std::filesystem::path& file) const -> bool {
+        return reported_.contains(file);
+    }
+    // What it reported there, for a failing check to print
+    [[nodiscard]] auto shown_in(const std::filesystem::path& file) const -> std::string {
+        const auto found{reported_.find(file)};
+        return found == reported_.end() ? "[]" : found->second;
+    }
+    // Everything it reported, file by file
+    [[nodiscard]] auto shown() const -> std::string {
+        std::string all;
+        for (const auto& [file, text] : reported_) {
+            all += fmt::format("{}: {}; ", file.filename().string(), text);
+        }
+        return all;
+    }
+    [[nodiscard]] auto base_holds(const std::filesystem::path& file) const -> bool {
+        return held_.contains(file);
+    }
+
+    [[nodiscard]] auto path(std::string_view name) const -> std::filesystem::path {
+        return std::filesystem::weakly_canonical(dir_.path / name);
+    }
+
+  private:
+    auto check() -> void {
+        auto       inputs{store_.inputs()};
+        const auto base{
+            UNWRAP(layers().bases.serving(inputs.files, layers().base_parses, std::cerr))};
+        const auto sealed{base->digest()};
+        auto       layered{UNWRAP(lsp::analysis_snapshot::build(
+            std::move(inputs), layers().cache, std::cerr, stdx::none, base))};
+
+        mod::parse_cache fresh_cache;
+        auto fresh{UNWRAP(lsp::analysis_snapshot::build(store_.inputs(), fresh_cache, std::cerr))};
+
+        compare_diagnostics(*layered, *fresh);
+        compare_uses(*layered, *fresh, *base);
+        // The analysis over the base wrote nothing the base holds
+        CHECK(base->digest() == sealed);
+
+        held_.clear();
+        for (const auto& [file, symbols] : base->workspace_index()) { held_.emplace(file); }
+    }
+
+    auto compare_diagnostics(lsp::analysis_snapshot& layered, lsp::analysis_snapshot& fresh)
+        -> void {
+        ankerl::unordered_dense::map<std::filesystem::path, std::string> over_base;
+        for (const auto& [file, shown] : layered.diagnostics()) {
+            over_base.try_emplace(file, shown.dump());
+        }
+
+        reported_.clear();
+        for (const auto& [file, shown] : fresh.diagnostics()) {
+            INFO("diagnostics of " << file.generic_string());
+            const auto found{over_base.find(file)};
+            REQUIRE(found != over_base.end());
+            CHECK(found->second == shown.dump());
+            if (shown.dump() != "[]") { reported_.try_emplace(file, shown.dump()); }
+        }
+    }
+
+    // Every identifier of `module`, in the order it was indexed
+    [[nodiscard]] static auto uses_in(lsp::analysis_snapshot& snapshot, const mod::module_t& module)
+        -> std::vector<resolved_use> {
+        std::vector<resolved_use> uses;
+        for (const auto id : module.identifier_positions) {
+            const auto at{module.ast.location_of(id)};
+            const auto hover{
+                lsp::hover_at(snapshot.manager(), snapshot.ctx().user_type_names, module, at)};
+            uses.emplace_back<resolved_use>(
+                {at, module.get_identifier_definition(id), hover ? hover->dump() : "none"});
+        }
+        return uses;
+    }
+
+    // Where `definition` is used outside the base, whose modules a flat analysis only half reads
+    [[nodiscard]] static auto uses_outside(lsp::analysis_snapshot& snapshot,
+                                           const located_span&     definition,
+                                           const lsp::base_layer&  base)
+        -> std::vector<std::string> {
+        std::vector<std::string> found;
+        for (const auto& use : snapshot.references().uses_of(definition)) {
+            if (base.holds(use.path)) { continue; }
+            found.emplace_back(fmt::format("{}:{}:{}",
+                                           use.path.filename().string(),
+                                           use.span.start.line + 1,
+                                           use.span.start.column + 1));
+        }
+        std::ranges::sort(found);
+        return found;
+    }
+
+    // Whether `file` is one the editor has or the workspace holds, whose every answer is compared
+    [[nodiscard]] auto is_edited(const std::filesystem::path& file) const -> bool {
+        return file.parent_path() == path("") || file == files_.std_file;
+    }
+
+    auto compare_uses(lsp::analysis_snapshot& layered,
+                      lsp::analysis_snapshot& fresh,
+                      const lsp::base_layer&  base) -> void {
+        for (const auto& [file, symbols] : fresh.workspace_index()) {
+            if (base.holds(file) || !is_edited(file)) { continue; }
+            INFO("identifiers of " << file.generic_string());
+            const auto& expected_module{UNWRAP(fresh.module_of(file))};
+            const auto& module{UNWRAP(layered.module_of(file))};
+            const auto  expected{uses_in(fresh, expected_module)};
+            const auto  got{uses_in(layered, module)};
+            REQUIRE(got.size() == expected.size());
+
+            for (usize i{0}; i < expected.size(); ++i) {
+                INFO("flat:    " << describe(expected[i]));
+                INFO("layered: " << describe(got[i]));
+                CHECK(got[i] == expected[i]);
+                if (!expected[i].definition) { continue; }
+                CHECK(uses_outside(layered, *expected[i].definition, base) ==
+                      uses_outside(fresh, *expected[i].definition, base));
+            }
+        }
+    }
+
+  private:
+    tempdir             dir_;
+    fixture             files_;
+    lsp::document_store store_{std::cerr};
+    // Each file the last revision reported in, with what it showed
+    ankerl::unordered_dense::map<std::filesystem::path, std::string> reported_;
+    ankerl::unordered_dense::set<std::filesystem::path>              held_;
+};
+
+// Typing, a type error and its fix inside functions, at both ends of the import graph
+auto body_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto&      shapes{workspace.files().shapes};
+    const auto&      main{workspace.files().main};
+    const auto       built{layers().bases.builds()};
+
+    const std::string_view start{"let mut best: i32 = 0;"};
+    workspace.edit(workspace.shapes(), replaced(shapes, start, "let mut best: i32 = 1;"));
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(), replaced(shapes, start, "let mut best: i32 = true;"));
+    CHECK(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(), shapes);
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+
+    workspace.edit(workspace.main(), replaced(main, "through.doubled()", "through.area()"));
+    CHECK_FALSE(workspace.reported_in(workspace.main()));
+    workspace.edit(workspace.main(), replaced(main, "through.doubled()", "through.missing()"));
+    CHECK(workspace.reported_in(workspace.main()));
+    CHECK(layers().bases.builds() == built);
+}
+
+// A return type, a new field, and a declaration made private, each read by another file
+auto signature_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto&      shapes{workspace.files().shapes};
+    const auto       built{layers().bases.builds()};
+
+    workspace.edit(workspace.shapes(),
+                   replaced(shapes, "(shapes: []Square): i32 {", "(shapes: []Square): u8 {"));
+    CHECK(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(),
+                   replaced(shapes, "{ pub side: i32 }", "{ pub side: i32, pub tag: u8 }"));
+    CHECK(workspace.reported_in(workspace.main()));
+    workspace.edit(workspace.shapes(), replaced(shapes, "pub const Shape", "const Shape"));
+    CHECK(workspace.reported_in(workspace.main()));
+    workspace.edit(workspace.shapes(), shapes);
+    CHECK_FALSE(workspace.reported_in(workspace.main()));
+    CHECK(layers().bases.builds() == built);
+}
+
+// An impl moved to another type, one added for a type the base holds, and a derive removed
+auto impl_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto&      shapes{workspace.files().shapes};
+    const auto       built{layers().bases.builds()};
+
+    workspace.edit(workspace.shapes(),
+                   replaced(shapes, "impl Shape for Square", "impl Shape for i32"));
+    CHECK(workspace.reported_in(workspace.main()));
+    workspace.edit(workspace.shapes(), shapes + workspace.files().impl_elsewhere);
+    INFO(workspace.shown());
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+    CHECK_FALSE(workspace.reported_in(workspace.main()));
+
+    if (workspace.files().derives) {
+        workspace.edit(workspace.shapes(), replaced(shapes, "@[derive(std.cmp.Equatable)]", ""));
+        CHECK(workspace.reported_in(workspace.main()));
+    }
+    CHECK(layers().bases.builds() == built);
+}
+
+// The body and signature of a function another file evaluates at compile time
+auto comptime_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto       built{layers().bases.builds()};
+
+    workspace.edit(workspace.table(), replaced(TABLE, "while (i < 8)", "while (i < 4)"));
+    CHECK_FALSE(workspace.reported_in(workspace.main()));
+    workspace.edit(workspace.table(), replaced(TABLE, "return total;", "return total / 0;"));
+    workspace.edit(workspace.table(), replaced(TABLE, "limit = fn(): i32", "limit = fn(): bool"));
+    INFO(workspace.shown());
+    CHECK(workspace.reported_in(workspace.table()));
+    CHECK(layers().bases.builds() == built);
+}
+
+// A std file opened, edited and closed: it leaves the base while its text isn't the disk's
+auto std_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto&      main{workspace.files().main};
+    const auto&      file{workspace.files().std_file};
+    const auto       built{layers().bases.builds()};
+    REQUIRE(workspace.base_holds(file));
+
+    // Opened with the text it has on disk, a std file stays where it is
+    const auto saved{workspace.text_of(file)};
+    workspace.edit(file, saved);
+    CHECK(workspace.base_holds(file));
+    CHECK(layers().bases.builds() == built);
+
+    workspace.edit(file, saved + "\npub const added_by_edit: i32 = 7;\n");
+    CHECK_FALSE(workspace.base_holds(file));
+    CHECK_FALSE(workspace.base_holds(std_path("std.gh")));
+    CHECK(layers().bases.builds() == built + 1);
+
+    // The workspace reads the edit, and typing in the file doesn't build another base
+    workspace.edit(workspace.main(), main + workspace.files().use_of_addition);
+    CHECK_FALSE(workspace.reported_in(workspace.main()));
+    workspace.edit(file, saved + "\npub const added_by_edit: i32 = true;\n");
+    CHECK(workspace.reported_in(file));
+    CHECK(layers().bases.builds() == built + 1);
+
+    workspace.close(file);
+    CHECK(workspace.base_holds(file));
+    CHECK(workspace.reported_in(workspace.main()));
+    CHECK(layers().bases.builds() == built + 2);
+}
+
+// A file a module embeds, changed on disk under an analysis that already read it
+auto embed_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto&      main{workspace.files().main};
+    const auto       built{layers().bases.builds()};
+
+    workspace.save("data.txt", "four");
+    const auto embedded{
+        fmt::format("const data = @embed(\"{}\");\n", workspace.path("data.txt").generic_string())};
+    workspace.edit(workspace.main(),
+                   main + embedded + "pub const sized: [data.len]u8 = [4]u8{ 1, 2, 3, 4 };\n");
+    INFO(workspace.shown());
+    CHECK_FALSE(workspace.reported_in(workspace.main()));
+
+    workspace.save("data.txt", "longer than four");
+    INFO(workspace.shown());
+    CHECK(workspace.reported_in(workspace.main()));
+    CHECK(layers().bases.builds() == built);
+}
+
+} // namespace
+
+TEST_CASE("Body edits over the base answer as a fresh analysis does") {
+    body_edits("incremental_body", plain_fixture());
+}
+
+TEST_CASE("Signature edits over the base reach the files that import them") {
+    signature_edits("incremental_signature", plain_fixture());
+}
+
+TEST_CASE("Impl edits over the base match a fresh analysis") {
+    impl_edits("incremental_impl", plain_fixture());
+}
+
+TEST_CASE("An edit to a function evaluated at compile time over the base reaches its readers") {
+    comptime_edits("incremental_comptime", plain_fixture());
+}
+
+TEST_CASE("An edited std file leaves the base with what imports it, and rejoins when closed") {
+    std_edits("incremental_std", plain_fixture());
+}
+
+TEST_CASE("A change to an embedded file over the base is read by the next analysis") {
+    embed_edits("incremental_embed", plain_fixture());
+}
+
+// The same scripts over a workspace that uses std throughout, each fresh analysis reading it all
+TEST_CASE("Edit scripts over a workspace that uses std match fresh analyses",
+          "[.lsp-incremental]") {
+    SECTION("bodies") { body_edits("incremental_std_body", std_fixture()); }
+    SECTION("signatures") { signature_edits("incremental_std_signature", std_fixture()); }
+    SECTION("impls and derives") { impl_edits("incremental_std_impl", std_fixture()); }
+    SECTION("compile-time") { comptime_edits("incremental_std_comptime", std_fixture()); }
+    SECTION("std files") { std_edits("incremental_std_std", std_fixture()); }
+    SECTION("embedded files") { embed_edits("incremental_std_embed", std_fixture()); }
+}
+
+} // namespace ghoti::tests

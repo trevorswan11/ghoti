@@ -33,6 +33,13 @@ auto overlay_loader::remove(const std::filesystem::path& path) -> void {
     if (const auto normalized{normalize(path)}) { overlays_.erase(*normalized); }
 }
 
+auto overlay_loader::overlay_of(const std::filesystem::path& normalized) const
+    -> stdx::option<const std::string&> {
+    const auto found{overlays_.find(normalized)};
+    if (found == overlays_.end()) { return stdx::none; }
+    return *found->second;
+}
+
 auto overlay_loader::overlaid_paths() const -> std::vector<std::filesystem::path> {
     std::vector<std::filesystem::path> paths;
     paths.reserve(overlays_.size());
