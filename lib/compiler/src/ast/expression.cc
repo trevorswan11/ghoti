@@ -2274,6 +2274,12 @@ auto dot_expr::parse(syntax::parser& parser, expr_handle outer)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();
     const auto start_token{parser.get_current_token()};
+    // A `.` ending its line before a keyword is a member still to be written
+    const auto& next{parser.get_peek_token()};
+    if (parser.recovers() && next.line > start_token.line &&
+        next.type != syntax::token_type_t::IDENT) {
+        return stdx::err{parser.peek_error(syntax::token_type_t::IDENT)};
+    }
     if (is_keyword_member(parser.get_peek_token())) {
         parser.advance();
     } else {

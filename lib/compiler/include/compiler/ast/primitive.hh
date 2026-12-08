@@ -93,7 +93,10 @@ struct unreachable_expr {
 };
 
 // Stands for source a recovering parser could not read, whose error it already reported
-struct error_expr {};
+struct error_expr {
+    // What did read before the error: the `p` of `p.`
+    stdx::option<expr_handle> partial{};
+};
 
 } // namespace ast
 

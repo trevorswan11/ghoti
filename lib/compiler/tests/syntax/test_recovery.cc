@@ -40,15 +40,25 @@ auto parse_into(parsed& out, std::string_view source, bool recover) -> void {
     out.errors = parser.consume(out.ast, out.arena).size();
 }
 
-// One word for each statement: a declaration's name, with `!` where its value is unreadable
+// `!` for an unreadable expression, `!+` for one that kept the part that read
+[[nodiscard]] auto unreadable_mark(const ast::AST& ast, ast::expr_handle expression)
+    -> std::string_view {
+    const auto error{ast.get_as_opt<ast::error_expr>(*expression)};
+    return !error ? "" : error->partial ? "!+" : "!";
+}
+
+// One word for each statement: a declaration's name, with a mark where its value is unreadable
 [[nodiscard]] auto shape_of(const ast::AST& ast, ast::node_id statement) -> std::string {
     if (const auto decl{ast.get_as_opt<ast::decl_stmt>(statement)}) {
         const auto name{ast.get_as<ast::identifier_expr>(decl->name).name};
-        const bool unreadable{decl->value && decl->value->is<ast::error_expr>()};
-        return fmt::format("{}{}{}", name, decl->explicit_type ? ":" : "", unreadable ? "!" : "");
+        return fmt::format("{}{}{}",
+                           name,
+                           decl->explicit_type ? ":" : "",
+                           decl->value ? unreadable_mark(ast, *decl->value) : "");
     }
     if (const auto expr{ast.get_as_opt<ast::expr_stmt>(statement)}) {
-        return expr->expression.is<ast::error_expr>() ? "!" : "expr";
+        const auto mark{unreadable_mark(ast, expr->expression)};
+        return mark.empty() ? "expr" : std::string{mark};
     }
     if (ast.get_as_opt<ast::return_stmt>(statement)) { return "return"; }
     return "other";
@@ -90,19 +100,22 @@ TEST_CASE("A statement that fails costs its block only itself") {
     };
     const auto [broken, body, errors]{GENERATE(
         // A declaration that got as far as its name still declares it
-        probe{"let b = a +;", "a b! c return"},
+        probe{"let b = a +;", "a b!+ c return"},
         probe{"let b: i32 = ;", "a b:! c return"},
         probe{"let b: = 1;", "a b! c return"},
         probe{"let b", "a b! c return"},
         probe{"let = 1;", "a ! c return"},
-        probe{"foo(;", "a ! c return"},
-        probe{"a.;", "a ! c return"},
+        probe{"foo(;", "a !+ c return"},
+        probe{"a.;", "a !+ c return"},
+        probe{"let b = a.;", "a b!+ c return"},
+        probe{"a.", "a !+ c return"},
+        probe{"let b = a.b.", "a b!+ c return"},
         probe{";", "a ! c return"},
         // An open bracket ends where a line starts no deeper than the statement
         probe{"foo(a,", "a ! c return"},
         probe{"let b = [1, 2", "a b! c return"},
         // Nothing in parentheses holds a `;`, so the statement ends there
-        probe{"foo(a; let d = 3;", "a ! d c return"},
+        probe{"foo(a; let d = 3;", "a !+ d c return"},
         // A statement of several lines is skipped whole, and what its own block got wrong stays
         probe{"if (a) {\n        foo(;\n    } else garbage garbage\n", "a ! c return", 2})};
     CAPTURE(broken);
@@ -138,7 +151,7 @@ TEST_CASE("Each failed statement of a block is reported once") {
                "};\n",
                true);
     CHECK(out.errors == 3);
-    CHECK(shape_of(out.ast) == "f{a! ! expr return}");
+    CHECK(shape_of(out.ast) == "f{a! !+ expr return}");
 }
 
 TEST_CASE("A bracket left open on one line ends at the brace of the block around it") {

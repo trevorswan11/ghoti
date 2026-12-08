@@ -305,13 +305,13 @@ TEST_CASE("A syntax error in a body leaves the rest of the function checked") {
                        "};\n") == reported{"2:MISSING_PREFIX_PARSER", "3:TYPE_MISMATCH"});
     CHECK(reported_for("pub const main = fn(): i32 {\n"
                        "    let a = 1;\n"
-                       "    foo(;\n"
+                       "    let d = a +;\n"
                        "    return a;\n"
                        "};\n") == reported{"2:MISSING_PREFIX_PARSER"});
     CHECK(reported_for("pub const main = fn(): i32 {\n"
                        "    let a = 1;\n"
                        "    if (a == 1) {\n"
-                       "        foo(;\n"
+                       "        let d = a +;\n"
                        "    }\n"
                        "    return missing;\n"
                        "};\n") == reported{"3:MISSING_PREFIX_PARSER", "5:UNDECLARED_IDENTIFIER"});

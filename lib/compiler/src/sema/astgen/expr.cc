@@ -385,7 +385,12 @@ auto generator::expr(ast::expr_handle h) -> ref {
     case node_kind::UNDEFINED_EXPRESSION:   return to_ref(well_known::undefined);
     case node_kind::NULLPTR_EXPRESSION:     return to_ref(well_known::nullptr_value);
     case node_kind::UNREACHABLE_EXPRESSION: return add(tag::unreachable, {}, id);
-    case node_kind::ERROR_EXPRESSION:       return add(tag::poison, {}, id);
+    case node_kind::ERROR_EXPRESSION:
+        // What did read is still checked, so the editor has its types
+        if (const auto partial{ast_.get_as<ast::error_expr>(id).partial}) {
+            DISCARD(expr(*partial));
+        }
+        return add(tag::poison, {}, id);
     case node_kind::IMPLICIT_ACCESS_EXPRESSION:
         return add_str(
             tag::implicit_access, name_of(ast_.get_as<ast::implicit_access_expr>(id).member), id);
