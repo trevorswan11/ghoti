@@ -45,7 +45,8 @@ class parser {
               pending_module_docs_len_{parser.pending_module_docs_.size()},
               delimiter_depth_{parser.delimiter_depth_},
               synthesized_len_{parser.synthesized_stmts_.size()},
-              recovered_len_{parser.recovered_.size()} {}
+              recovered_len_{parser.recovered_.size()},
+              expression_errors_{parser.expression_errors_} {}
 
       private:
         lexer::snapshot snapshot_;
@@ -56,6 +57,7 @@ class parser {
         usize           delimiter_depth_;
         usize           synthesized_len_;
         usize           recovered_len_;
+        usize           expression_errors_;
 
         friend class parser;
     };
@@ -518,6 +520,13 @@ class parser {
     // Reports an error the parser goes on past, unless one is already reported at its place
     auto note_recovered(diagnostic error) -> void;
 
+    // Whether the peek token can't continue an expression
+    [[nodiscard]] auto expression_ends() const noexcept -> bool;
+
+    // Reports `error` and stands an expression for it, keeping `partial` if that much read
+    [[nodiscard]] auto unreadable(diagnostic error, stdx::option<ast::expr_handle> partial)
+        -> ast::expr_handle;
+
     // Whether the body `opener`'s brace opened holds nothing more: its `}` is next, the text
     // ends, or with braces matched by indentation the next line belongs further out
     [[nodiscard]] auto at_body_end(const token_t& opener) -> bool;
@@ -564,7 +573,8 @@ class parser {
         peek_token_    = checkpoint.peek_;
         pending_docs_.resize(checkpoint.pending_docs_len_);
         pending_module_docs_.resize(checkpoint.pending_module_docs_len_);
-        delimiter_depth_ = checkpoint.delimiter_depth_;
+        delimiter_depth_   = checkpoint.delimiter_depth_;
+        expression_errors_ = checkpoint.expression_errors_;
         if (recovered_.size() > checkpoint.recovered_len_) {
             recovered_.erase(recovered_.begin() + static_cast<isize>(checkpoint.recovered_len_),
                              recovered_.end());
@@ -630,6 +640,11 @@ class parser {
     bool                                         unclosed_at_end_{false};
     bool                                         closes_by_indentation_{false};
     u32                                          speculation_depth_{0};
+    // How many unreadable expressions were reported and stood in for
+    usize expression_errors_{0};
+    usize expression_error_line_{0};
+    // Where in the source the last one ended
+    const char*                                  unreadable_end_{nullptr};
     usize                                        block_depth_{0};
     usize                                        hidden_name_count_{0};
     u32                                          compile_time_depth_outside_functions_{0};

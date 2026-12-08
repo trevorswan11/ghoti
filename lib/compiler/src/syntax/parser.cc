@@ -141,6 +141,8 @@ auto parser::reset(std::string_view input) noexcept -> void {
     comptime_param_frames_.clear();
     hidden_name_count_ = 0;
     unclosed_at_end_   = false;
+    expression_errors_ = 0;
+    unreadable_end_    = nullptr;
     advance(2);
 }
 
@@ -372,9 +374,12 @@ auto parser::abandon_statement(const checkpoint& start, diagnostic error) -> voi
     std::vector<diagnostic> inner{
         std::make_move_iterator(recovered_.begin() + static_cast<isize>(kept)),
         std::make_move_iterator(recovered_.end())};
+    // An unreadable expression on the same line is the mistake, and what failed after it follows
+    const bool explained{expression_errors_ > start.expression_errors_ &&
+                         expression_error_line_ == error_line};
     rollback(start);
     recovered_.append_range(std::move(inner));
-    note_recovered(std::move(error));
+    if (!explained) { note_recovered(std::move(error)); }
     pending_impl_bound_.reset();
     infer_next_fn_params_     = false;
     signature_defaults_armed_ = false;
@@ -414,6 +419,29 @@ auto parser::abandon_statement(const checkpoint& start, diagnostic error) -> voi
         }
         advance();
     }
+}
+
+auto parser::expression_ends() const noexcept -> bool {
+    switch (peek_token_.type) {
+    case token_type_t::SEMICOLON:
+    case token_type_t::COMMA:
+    case token_type_t::RPAREN:
+    case token_type_t::RBRACKET:
+    case token_type_t::RBRACE:
+    case token_type_t::END:       return true;
+    default:                      return peek_token_.line > current_token_.line;
+    }
+}
+
+auto parser::unreadable(diagnostic error, stdx::option<ast::expr_handle> partial)
+    -> ast::expr_handle {
+    expression_error_line_ =
+        error.location().transform([](const source_location& at) { return at.line; }).value_or(0);
+    note_recovered(std::move(error));
+    ++expression_errors_;
+    unreadable_end_ = current_token_.slice.data();
+    if (!partial) { return add_expr<ast::error_expr>(current_token_); }
+    return add_expr<ast::error_expr>(get_location_of(**partial), current_token_, partial);
 }
 
 auto parser::abandoned_statement(const checkpoint& start, diagnostic error) -> ast::stmt_handle {
@@ -461,7 +489,10 @@ auto parser::expect_peek(token_type_t expected) -> stdx::result<void, diagnostic
     }
     if (inserts(expected)) {
         if (expected == token_type_t::RBRACE) { unclosed_at_end_ = true; }
-        note_recovered(peek_error(expected));
+        // A statement cut short by an unreadable expression has said why its `;` is missing
+        const bool explained{expected == token_type_t::SEMICOLON &&
+                             unreadable_end_ == current_token_.slice.data()};
+        if (!explained) { note_recovered(peek_error(expected)); }
         return {};
     }
     return stdx::err{peek_error(expected)};
@@ -665,8 +696,24 @@ auto parser::parse_expression(bind_precedence precedence)
                 error::EXPRESSION_NESTED_TOO_DEEPLY,
                 peek_token_);
         }
+        const bool member{peek_token_is(token_type_t::DOT)};
         advance();
-        lhs_expression = TRY((*infix)(*this, lhs_expression));
+        auto extended{(*infix)(*this, lhs_expression)};
+        if (!extended) {
+            const auto at{extended.error().location()};
+            const bool ahead{at &&
+                             (at->line > peek_token_.line ||
+                              (at->line == peek_token_.line && at->column >= peek_token_.column))};
+            const bool at_end{at && current_token_is(token_type_t::SEMICOLON) &&
+                              at->line == current_token_.line &&
+                              at->column == current_token_.column};
+            if (recovers_ && (member || speculation_depth_ == 0) &&
+                (at_end || (ahead && expression_ends()))) {
+                return unreadable(std::move(extended.error()), lhs_expression);
+            }
+            return stdx::err{std::move(extended.error())};
+        }
+        lhs_expression = *extended;
     }
 
     if (in_pattern_ && precedence == bind_precedence::LOWEST &&

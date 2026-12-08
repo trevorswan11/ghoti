@@ -88,6 +88,30 @@ TEST_CASE("A local after a statement that fails to parse keeps its type") {
     CHECK(UNWRAP(module->get_identifier_definition(id)).span.start.line == 2);
 }
 
+TEST_CASE("The value before a `.` with no member yet keeps its type") {
+    constexpr std::string_view broken_source{"const S = struct { x: i32 };\n"
+                                             "pub const main = fn(): i32 {\n"
+                                             "    let s: S = .{ .x = 1 };\n"
+                                             "    let b = s.;\n"
+                                             "    s.\n"
+                                             "    return 0;\n"
+                                             "};\n"};
+
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_position_index_dangling_dot.gh"};
+    CHECK(loader.add(path, std::string{broken_source}));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    CHECK(module->parse_diagnostics.size() == 2);
+
+    for (const auto at : {source_location{3, 12}, source_location{4, 4}}) {
+        const auto  id{UNWRAP(lsp::identifier_at(*module, at))};
+        const auto& type{UNWRAP(module->get_sema_type_opt(id))};
+        CHECK(type.to_string() == "struct");
+    }
+}
+
 TEST_CASE("identifier_at returns none off the end of an identifier and off any identifier") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_position_index_none.gh"};

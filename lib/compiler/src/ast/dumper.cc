@@ -763,9 +763,13 @@ auto dumper::visit(node_id, const unreachable_expr&) -> void {
     fmt::println(out_, "UnreachableExpression");
 }
 
-auto dumper::visit(node_id, const error_expr&) -> void {
+auto dumper::visit(node_id, const error_expr& node) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "ErrorExpression");
+    if (!node.partial) { return; }
+    const indent::guard g{indent_, true};
+    fmt::print(out_, "{}Partial: ", indent_.current_branch());
+    dump(*node.partial);
 }
 
 auto dumper::visit(node_id, const type_expr& node) -> void {

@@ -16,12 +16,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "compiler/arena.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
-#include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
@@ -35,10 +33,6 @@ namespace {
 
 // Paths that alias each other can't send resolution around forever
 constexpr usize MAX_ALIAS_DEPTH{16};
-
-// What finishes a half-typed `x.` so the function around it parses
-constexpr std::string_view PLACEHOLDER{"__ghoti_completion"};
-constexpr std::string_view PLACEHOLDER_STMT{"__ghoti_completion;"};
 
 // The identifier before the `.` the cursor follows, skipping the word being typed after it
 [[nodiscard]] auto receiver_at(std::string_view source, source_location target)
@@ -190,24 +184,9 @@ auto bound_member_completions(const mod::module_manager& manager,
     const std::string_view source{module.source};
     const auto             receiver{receiver_at(source, target)};
     if (!receiver) { return nullptr; }
+    // A half-typed `x.` keeps its function in a recovered tree
     if (const auto fn{enclosing_function(module, target)}) {
         return members_from(manager, module, *fn, *receiver);
-    }
-
-    // A half-typed `x.` drops the function from the parse, so parse it again finished with a
-    // placeholder member, then with a `;` after that too
-    const auto cursor{offset_of(source, target)};
-    for (const auto patch : {std::string_view{PLACEHOLDER}, std::string_view{PLACEHOLDER_STMT}}) {
-        std::string text{stdx::string::substr(source, 0, cursor)};
-        text += patch;
-        text += stdx::string::substr(source, cursor);
-
-        mod::module_t patched{module.path, module.parent_path, source_file{std::move(text)}};
-        ghoti::arena  arena;
-        DISCARD(mod::parse_source(patched.source, patched.ast, arena));
-        if (const auto fn{enclosing_function(patched, target)}) {
-            return members_from(manager, patched, *fn, *receiver);
-        }
     }
     return nullptr;
 }
