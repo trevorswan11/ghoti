@@ -97,3 +97,119 @@ test TagSliceExt {
     tags.fill_tag(.empty);
     @expect(std.mem.eql(Tag, tags, @splat([10]mut Tag, Tag.empty)));
 }
+
+/// `w` with its bytes in little-endian order, so the lowest address is the lowest byte
+@[inline(.always)] const to_le = fn(w: auto): @TypeOf(w) {
+    return if comptime (@cfgValue(endian == .little)) w else @byteSwap(w);
+};
+
+/// A bit mask which contains the result of a `Match` operation on a `Group` and
+/// allows iterating through them.
+///
+/// The bit mask is arranged so that low-order bits represent lower memory
+/// addresses for group match results.
+/// - With `stride` 1 each element is one bit.
+/// - With `stride` 8 each element is a byte, and an element is set if any of its bits
+///   are set. Counts and indicies are thus divided by 8.
+/// - `mask` holds every bit an element can use
+/// - `iter_mask` keeps one bit per element for iteration
+pub const BitMask = fn(
+    comptime Word: type,
+    comptime stride: comptime_int,
+    comptime mask: Word,
+    comptime iter_mask: Word,
+): type {
+    return struct {
+        word: Word,
+
+        const Self = @This();
+
+        @[inline(.always)] pub const new = fn(w: Word): Self {
+            return .{ .word = w };
+        };
+
+        /// Returns a new `BitMask` with the lowest bit removed.
+        @[inline(.always)] pub const remove_lowest_bit = fn(self): Self {
+            return new(self.word & (self.word -% 1));
+        };
+
+        /// Returns whether the `BitMask` has at least one set bit.
+        @[inline(.always)] pub const any_bit_set = fn(self): bool {
+            return self.word != 0;
+        };
+
+        /// Returns the first set bit in the `BitMask`, if there is one.
+        @[inline(.always)] pub const lowest_set_bit = fn(self): std.Option(usize) {
+            return if (self.any_bit_set()) .of(self.trailing_zeros()) else .empty;
+        };
+
+        /// Returns the number of trailing zeroes in the `BitMask`.
+        @[inline(.always)] pub const trailing_zeros = fn(self): usize {
+            return @as(usize, @ctz(self.word)) / stride;
+        };
+
+        /// Returns the number of leading zeroes in the `BitMask`.
+        @[inline(.always)] pub const leading_zeros = fn(self): usize {
+            return @as(usize, @clz(self.word)) / stride;
+        };
+
+        /// The mask with every element flipped.
+        @[inline(.always)] pub const invert = fn(self): Self {
+            return new(self.word ^ mask);
+        };
+
+        /// An iterator over the indices of the set elements, lowest first.
+        @[inline(.always)] pub const iter = fn(self): BitMaskIter(Self) {
+            // A BitMask only requires each element (group of bits) to be non-zero.
+            // However for iteration we need each element to only contain 1 bit.
+            return .{ .mask = new(self.word & iter_mask) };
+        };
+    };
+};
+
+/// Iterator over the indices of the set elements of a `BitMask`.
+pub const BitMaskIter = fn(comptime Mask: type): type {
+    return struct {
+        mask: Mask,
+
+        /// The next set index, clearing it from the mask.
+        @[inline(.always)] pub const next = fn(&mut self): std.Option(usize) {
+            let bit = self.mask.lowest_set_bit()?;
+            self.mask = self.mask.remove_lowest_bit();
+            return .of(bit);
+        };
+    };
+};
+
+test BitMask {
+    const M = BitMask(u16, 1, 0xffff, 0xffff);
+    let m: M = .{ .word = 0b0010_1000 };
+    @expect(m.any_bit_set());
+    @expect(!(M{ .word = 0 }).any_bit_set());
+    @expect(m.lowest_set_bit()? == 3);
+    @expect((M{ .word = 0 }).lowest_set_bit() == .empty);
+    @expect(m.trailing_zeros() == 3);
+    @expect(m.leading_zeros() == 10);
+    @expect(m.remove_lowest_bit().word == 0b0010_0000);
+    @expect(m.invert().word == 0xffd7);
+
+    let mut it = m.iter();
+    @expect(it.next()? == 3);
+    @expect(it.next()? == 5);
+    @expect(it.next() == .empty);
+}
+
+test BitMask "with a byte stride" {
+    const M = BitMask(u64, 8, 0x8080_8080_8080_8080, 0x8080_8080_8080_8080);
+    // Elements 1 and 6 set, element 6 with stray low bits as NEON produces
+    let m: M = .{ .word = 0x00ff_0000_0000_8000 };
+    @expect(m.lowest_set_bit()? == 1);
+    @expect(m.trailing_zeros() == 1);
+    @expect(m.leading_zeros() == 1);
+    @expect((M{ .word = 0 }).trailing_zeros() == 8);
+
+    let mut it = m.iter();
+    @expect(it.next()? == 1);
+    @expect(it.next()? == 6);
+    @expect(it.next() == .empty);
+}
