@@ -132,18 +132,18 @@ class analysis_snapshot {
     }
 
   private:
-    // Takes on the base's symbols and diagnostics, so the snapshot answers for every module
-    auto adopt_base(const source_text_lookup& lookup) -> void;
-
-    // Notes each of the session's files as it was read, for `changed_since`
-    auto hold_files(gsl::span<const std::filesystem::path> roots) -> void;
-
-  private:
     // A module with the stamp its file had on disk when it was read, if the disk was read
     struct held_file {
         gsl::not_null<const mod::module_t*> module;
         stdx::option<mod::file_stamp>       stamp;
     };
+
+  private:
+    // Takes on the base's symbols and diagnostics, so the snapshot answers for every module
+    auto adopt_base(const source_text_lookup& lookup) -> void;
+
+    // Notes each of the session's files as it was read, for `changed_since`
+    auto hold_files(gsl::span<const std::filesystem::path> roots) -> void;
 
   private:
     u64                                revision_;
