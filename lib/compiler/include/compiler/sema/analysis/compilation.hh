@@ -957,6 +957,8 @@ class compilation {
     u64 nominal_base_{0};
     ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
     ankerl::unordered_dense::map<nominal_key, u32, nominal_key_hash> nominal_ids_;
+    // How many of one call's types a declaration made, by the call's symbol and the declaration
+    ankerl::unordered_dense::map<std::string, u32> call_type_counts_;
     // The `builtin` module, lowered here since the program's modules don't import it
     u32                   vtables_{0};
     stdx::option<lowered> prelude_;

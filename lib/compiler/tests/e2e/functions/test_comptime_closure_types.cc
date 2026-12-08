@@ -148,4 +148,32 @@ TEST_CASE("A closure in a `comptime` block captures a block local") {
     )") == 5);
 }
 
+TEST_CASE("A local type's methods are named apart for each compile-time call that makes it") {
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(p: i32): i32 {
+            const S = struct {
+                f: i32,
+                const g = fn(x: i32): i32 { return x + 1; };
+            };
+            let s = S{ .f = p };
+            return S.g(s.f);
+        };
+        const k = f(1);
+        const j = f(2);
+        pub const main = fn(): i32 { return k + j + f(3); };
+    )") == 2 + 3 + 4);
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(p: i32): i63 {
+            const S = struct {
+                f: @TypeOf(p),
+                const g = fn(x: @TypeOf(p)): @TypeOf(p) { return x + 1; };
+            };
+            let s = S{ .f = p };
+            return S.g(s.f);
+        };
+        const k = f(1);
+        pub const main = fn(): i32 { return @intCast(f(3) + k); };
+    )") == 4 + 2);
+}
+
 } // namespace ghoti::tests
