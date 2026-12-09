@@ -502,6 +502,12 @@ class compilation {
     // The name an interface in `m` writes beside the method whose signature is `signature`
     [[nodiscard]] auto interface_method_name(const mod::module_t& m, ast::node_id signature)
         -> stdx::option<ast::node_id>;
+    // Records what field `index` of `type` defaults to, which a displayed value leaves out
+    auto note_field_default(const sema::type& type, usize index, ip::index value) -> void {
+        auto& known{field_defaults_[&type]};
+        if (known.size() <= index) { known.resize(index + 1); }
+        known[index] = value;
+    }
     // Sizes the type declared at `name` once analysis ends, if its fields were resolved by then
     auto note_layout(mod::module_t& m, ast::node_id name, const sema::type& type) -> void {
         pending_layouts_.emplace_back(&m, name, &type);
@@ -799,6 +805,8 @@ class compilation {
         -> result<operand>;
     // How `@typeName` names a type a ctor instance creates: `Box(u8)`
     [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
+    // A compile-time argument as a call would write it, a struct naming only its changed fields
+    [[nodiscard]] auto display_value(ip::index value, usize depth = 0) -> std::string;
     // Whether a plain impl names a declaration whose value is still resolving
     [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
@@ -976,6 +984,9 @@ class compilation {
         gsl::not_null<const sema::type*> type;
     };
     std::vector<pending_layout>          pending_layouts_;
+    // Per struct type, the folded default of each field analysis evaluated one for
+    ankerl::unordered_dense::map<const sema::type*, std::vector<stdx::option<ip::index>>>
+                                         field_defaults_;
     u32                                  literal_globals_{0};
     std::vector<gsl::not_null<nominal*>> nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow

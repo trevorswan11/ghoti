@@ -323,6 +323,15 @@ auto analyzer::field_default(sema::type&           type,
                              usize                 index,
                              const default_source& from,
                              const source&         src) -> result<operand> {
+    auto value{TRY(evaluate_field_default(type, index, from, src))};
+    if (const auto known{comptime_value(value)}) { comp_.note_field_default(type, index, *known); }
+    return value;
+}
+
+auto analyzer::evaluate_field_default(sema::type&           type,
+                                      usize                 index,
+                                      const default_source& from,
+                                      const source&         src) -> result<operand> {
     const auto  n{comp_.nominal_of(type)};
     const auto& st{type.get_data().as<sema::types::struct_t>()};
     if (from.known) {

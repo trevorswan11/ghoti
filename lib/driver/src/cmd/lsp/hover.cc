@@ -368,10 +368,11 @@ auto dependent_annotation(const mod::module_t&                         module,
     const auto& table{module.index.symbols()};
     const auto  declared{table.find(symbol->name)};
     using sema::index::symbol_kind;
-    if (!declared || !declared->annotation ||
-        (declared->kind != symbol_kind::PARAMETER && declared->kind != symbol_kind::FIELD)) {
-        return stdx::none;
-    }
+    const bool annotated{
+        declared && declared->annotation &&
+        (declared->kind == symbol_kind::PARAMETER || declared->kind == symbol_kind::FIELD ||
+         declared->kind == symbol_kind::VARIABLE || declared->kind == symbol_kind::CONSTANT)};
+    if (!annotated) { return stdx::none; }
 
     // Whether the hovered name is written in the function that declares the parameter `of`
     const auto inside{[&](const sema::index::symbol& of) {
@@ -397,6 +398,30 @@ auto dependent_annotation(const mod::module_t&                         module,
     }
     if (!dependent) { return stdx::none; }
     return collapse_whitespace(text);
+}
+
+// Whether `hovered` is written inside a generic function or type constructor holding `symbol`
+auto inside_generic(const mod::module_t&                         module,
+                    const sema::index::occurrence&               hovered,
+                    const stdx::option<sema::index::symbol_ref>& symbol) -> bool {
+    if (!symbol || symbol->owner.get() != &module) { return false; }
+    const auto& table{module.index.symbols()};
+    const auto& tree{module.ast};
+    const auto  declared{table.find(symbol->name)};
+    for (auto holder{declared ? table.container(*declared) : stdx::none}; holder;
+         holder = table.container(*holder)) {
+        const auto decl{holder->decl ? tree.get_as_opt<ast::decl_stmt>(*holder->decl) : stdx::none};
+        const auto fn{decl && decl->value ? tree.get_as_opt<ast::function_expr>(*decl->value)
+                                          : stdx::none};
+        const bool generic{fn && std::ranges::any_of(fn->parameters, [](const auto& param) {
+                               return param.is_comptime_written;
+                           })};
+        if (generic && tree.location_of(*holder->decl) <= hovered.span.start &&
+            hovered.span.start < tree.end_location_of(*holder->decl)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // What kind of thing a symbol is and what holds it: `Field of `Point``
@@ -515,10 +540,12 @@ class name_card_builder {
         const auto value{found_->decl->value};
         const bool fn_value{value && found_->owner->ast.get_as_opt<ast::function_expr>(*value)};
         if (fn_value) {
-            // A generic function has no type until a call instantiates it
-            auto header{type_ ? render_hover_type(
-                                    *type_, sema::callable_params(*declaration_), type_names())
-                              : written_header_of(*found_).value_or("")};
+            // A generic has no type until a call instantiates it, and inside one the header as
+            // written holds for every instance
+            const bool written{!type_ || inside_generic(module_, name_, symbol_)};
+            auto header{written ? written_header_of(*found_).value_or("")
+                                : render_hover_type(
+                                      *type_, sema::callable_params(*declaration_), type_names())};
             if (const auto clause{where_clause_of(*found_)}) {
                 header = fmt::format("{} {}", header, *clause);
             }
@@ -529,7 +556,9 @@ class name_card_builder {
         }
 
         if (!type_) { return stdx::none; }
-        auto line{fmt::format("{} {}: {}", keyword, name, type_->to_string(type_names()))};
+        const auto shown{
+            dependent_annotation(module_, name_, symbol_).value_or(type_->to_string(type_names()))};
+        auto line{fmt::format("{} {}: {}", keyword, name, shown)};
         if (const auto clause{capture_clause_of(*type_)}) {
             line = fmt::format("{} {}", line, *clause);
         }

@@ -139,4 +139,23 @@ TEST_CASE("`@typeName` names user aggregates nested inside compound types") {
               {helpers::mock_file{"shapes.gh", SHAPES, "shapes"}}) == 0);
 }
 
+TEST_CASE("`@typeName` writes a struct argument by the fields it changes from their defaults") {
+    CHECK(helpers::compile_and_run(R"src(
+        const Config = struct { safety: bool = true, slab: usize = 64, mark: u8 = 'a' };
+        const Pool = fn(comptime c: Config): type { return struct { n: usize = c.slab }; };
+        const same = fn(a: []u8, b: []u8): bool {
+            if (a.len != b.len) return false;
+            for (a, 0..) |x, i| { if (x != b[i]) return false; }
+            return true;
+        };
+
+        pub const main = fn(): i32 {
+            let a = same(@typeName(Pool(.{})), "Pool(.{})");
+            let b = same(@typeName(Pool(.{ .safety = false })), "Pool(.{ .safety = false })");
+            let c = same(@typeName(Pool(.{ .safety = true, .slab = 8 })), "Pool(.{ .slab = 8 })");
+            return (if (a) 1 else 0) + (if (b) 2 else 0) + (if (c) 4 else 0);
+        };
+    )src") == 7);
+}
+
 } // namespace ghoti::tests

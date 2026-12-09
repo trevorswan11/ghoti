@@ -269,6 +269,35 @@ TEST_CASE("hover answers on a name written as a type") {
     CHECK(hover_text(source, {2, 30}) == parameter);
 }
 
+TEST_CASE("hover inside a generic shows a method and a local as they're written") {
+    constexpr std::string_view source{
+        "const List = fn(comptime T: type): type {\n"
+        "    return struct {\n"
+        "        items: []T,\n"
+        "        pub const first = fn(&self): T { let item: T = self.items[0]; return item; };\n"
+        "    };\n"
+        "};\n"
+        "pub const main = fn(): i32 { let l = List(i32){ .items = &.{} }; return l.first(); };\n"};
+    // Not the `i32` of the one instance analyzed
+    CHECK(hover_code(source, {3, 18}) == "pub const first = fn(&self): T");
+    CHECK(hover_code(source, {3, 45}) == "let item: T");
+    // A call outside the generic has its instance's types
+    CHECK(hover_code(source, {6, 74}) == "pub const first = fn(self: &List(i32)): i32");
+}
+
+TEST_CASE("hover names an instance by the struct fields its argument changes") {
+    constexpr std::string_view source{
+        "const Config = struct { safety: bool = true, slab: usize = 64 };\n"
+        "const Pool = fn(comptime c: Config): type { return struct { n: usize }; };\n"
+        "pub const main = fn(): i32 {\n"
+        "    let plain: Pool(.{}) = .{ .n = 1 };\n"
+        "    let fast: Pool(.{ .safety = false, .slab = 64 }) = .{ .n = 2 };\n"
+        "    return @intCast(plain.n + fast.n);\n"
+        "};\n"};
+    CHECK(hover_code(source, {3, 8}) == "let plain: Pool(.{})");
+    CHECK(hover_code(source, {4, 8}) == "let fast: Pool(.{ .safety = false })");
+}
+
 TEST_CASE("hover leads with the declaration as its statement writes it") {
     constexpr std::string_view source{"pub const main = fn(): i32 {\n"
                                       "    let mut acc: i32 = 0;\n"

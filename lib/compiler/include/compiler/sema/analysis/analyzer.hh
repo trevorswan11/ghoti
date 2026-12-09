@@ -1194,6 +1194,10 @@ class analyzer {
     [[nodiscard]] auto
     field_default(sema::type& type, usize index, const default_source& from, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto evaluate_field_default(sema::type&           type,
+                                              usize                 index,
+                                              const default_source& from,
+                                              const source&         src) -> result<operand>;
     // Builds a folded aggregate constant into runtime storage
     [[nodiscard]] auto materialize(ip::index index, const source& src) -> result<gir::value>;
     // An element of a folded aggregate as the value its `slot` holds
