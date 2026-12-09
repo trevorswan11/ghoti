@@ -1,10 +1,5 @@
 #include "driver/cmd/lsp/completion.hh"
 
-#include "driver/cmd/lsp/resolve.hh"
-#include "driver/cmd/lsp/signature_help.hh"
-#include "driver/cmd/lsp/symbol_record.hh"
-#include "driver/cmd/lsp/text_edit.hh"
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -16,6 +11,7 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -24,14 +20,20 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
+#include "compiler/syntax/token_type.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
+#include "driver/cmd/lsp/signature_help.hh"
+#include "driver/cmd/lsp/symbol_record.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 #include "support/string_utils.hh"
 
@@ -84,8 +86,8 @@ auto at_or_before(source_location a, source_location b) -> bool {
 constexpr i32 COMPLETION_TAG_DEPRECATED{1};
 constexpr i32 INSERT_TEXT_SNIPPET{2};
 
-constexpr std::array<std::string_view, 10> COMMON_INTEGERS{
-    "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"};
+constexpr auto COMMON_INTEGERS{std::to_array<std::string_view>(
+    {"i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"})};
 
 // Whether analysis typed the name at `name` as exactly `expected`
 [[nodiscard]] auto is_typed_as(const mod::module_t&            module,

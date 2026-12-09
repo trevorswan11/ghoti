@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -95,7 +97,7 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
     const auto  uri{path_utils::path_to_uri(dir.path / "probe.gh")};
     session.open(uri, probe);
 
-    const std::vector<scenario> scenarios{
+    const auto scenarios{std::to_array<scenario>({
         // Members of a value
         {.typed = "b.", .wanted = {"w", "h", "area", "scaled"}},
         {.typed = "b.w", .wanted = {"w"}},
@@ -138,7 +140,7 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
          .wanted     = {"inline", "deprecated"},
          .first_five = false,
          .after      = "const Cmp = builtin.Comparable;"},
-    };
+    })};
 
     for (const auto& row : scenarios) {
         // The text is typed on a line of its own, indented as `main`'s body unless it says
