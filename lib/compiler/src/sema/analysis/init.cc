@@ -331,10 +331,14 @@ auto analyzer::field_default(sema::type&           type,
 
     const auto body{from.body};
 
+    // A default reads the values its type captured, so one with any is analyzed in the type's scope
+    const bool foreign{n->owner->index != u_.index};
+    const bool captured{!n->captures.empty()};
+
     // A default declared in another module runs here, analyzed in that module's scope
-    if (n->owner->index != u_.index && gir_fn_ && fn_ && !is_comptime()) {
+    if ((foreign || captured) && gir_fn_ && fn_ && !is_comptime()) {
         analyzer owner{comp_, *n->owner, *fn_, *gir_fn_};
-        owner.enter(member_context{});
+        owner.enter(*n);
         owner.builder_.set_insert_point(*gir_fn_, *builder_.get_segment());
         owner.builder_.set_location(builder_.get_location());
         owner.builder_.set_splice(builder_.is_splicing());
@@ -353,8 +357,9 @@ auto analyzer::field_default(sema::type&           type,
     }
 
     // A default declared in another module is evaluated there, at compile time
-    if (n->owner->index != u_.index) {
-        analyzer   owner{comp_, *n->owner};
+    if (foreign || captured) {
+        analyzer owner{comp_, *n->owner};
+        owner.enter(*n);
         const auto out{TRY(owner.analyze_body(body))};
         ASSERT(out.yielded && !owner.jump_, "AstGen rejects a field default that jumps");
 
@@ -367,8 +372,10 @@ auto analyzer::field_default(sema::type&           type,
             return comp_.report(u_,
                                 src,
                                 sema::error::COMPTIME_EVALUATION_FAILED,
-                                "A field default declared in another module must be known at "
-                                "compile time");
+                                foreign ? "A field default declared in another module must "
+                                          "be known at compile time"
+                                        : "A field default that reads a compile-time parameter "
+                                          "must be known at compile time here");
         }
 
         return operand{*known};

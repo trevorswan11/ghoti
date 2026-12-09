@@ -1,3 +1,4 @@
+#include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
@@ -93,6 +94,56 @@ TEST_CASE("A runtime field default from another module runs where the value is b
             };
         )",
               {mock_file{"lib.gh", lib_gh, "lib"}}) == 10 + 5 + 7 + 20 + 1);
+}
+
+TEST_CASE("A field default reads the struct-valued comptime param its type was made with") {
+    constexpr std::string_view prelude{R"(
+        const Config = struct { safety: bool = true, slab: usize = 64 };
+        const Pool = fn(comptime c: Config): type { return struct { n: usize = c.slab }; };
+    )"};
+    const auto run{[&](std::string_view config) {
+        return helpers::compile_and_run(std::string{prelude} + "pub const main = fn(): i32 {\n" +
+                                        "    let p: Pool(" + std::string{config} + ") = .{};\n" +
+                                        "    return @intCast(p.n);\n};\n");
+    }};
+
+    CHECK(run(".{ .slab = 5 }") == 5);
+    CHECK(run(".{}") == 64);
+    CHECK(run(".{ .safety = false }") == 64);
+}
+
+TEST_CASE("A captured field default is right at compile time, at runtime, and beside a given one") {
+    CHECK(helpers::compile_and_run(R"(
+        const Config = struct { safety: bool = true, slab: usize = 64 };
+        const twice = fn(x: usize): usize { return x * 2; };
+        const Pool = fn(comptime c: Config): type {
+            return struct { n: usize = c.slab, m: usize = twice(c.slab) };
+        };
+        const k: usize = comptime blk: { let p: Pool(.{ .slab = 3 }) = .{}; break :blk p.n + p.m; };
+        pub const main = fn(): i32 {
+            let a: Pool(.{ .slab = 5 }) = .{ .m = 10 };
+            let b: Pool(.{ .slab = 1 }) = .{};
+            return @intCast(a.n + a.m + b.n + b.m + k);
+        };
+    )") == 5 + 10 + 1 + 2 + 9);
+}
+
+TEST_CASE("A captured field default from another module reads its own capture") {
+    constexpr std::string_view lib_gh{R"(
+        pub const Config = struct { pub slab: usize = 64 };
+        pub const Pool = fn(comptime c: Config): type { return struct { pub n: usize = c.slab }; };
+    )"};
+
+    CHECK(helpers::compile_and_run(
+              R"(
+            import "lib.gh" as lib;
+            pub const main = fn(): i32 {
+                let a: lib.Pool(.{ .slab = 7 }) = .{};
+                let b: lib.Pool(.{}) = .{};
+                return @intCast(a.n + b.n);
+            };
+        )",
+              {mock_file{"lib.gh", lib_gh, "lib"}}) == 71);
 }
 
 } // namespace ghoti::tests
