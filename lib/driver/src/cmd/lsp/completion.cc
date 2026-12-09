@@ -1,10 +1,12 @@
 #include "driver/cmd/lsp/completion.hh"
 
 #include "driver/cmd/lsp/resolve.hh"
+#include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <string>
@@ -81,6 +83,17 @@ auto at_or_before(source_location a, source_location b) -> bool {
 // LSP's `CompletionItemTag.Deprecated` and `InsertTextFormat.Snippet`
 constexpr i32 COMPLETION_TAG_DEPRECATED{1};
 constexpr i32 INSERT_TEXT_SNIPPET{2};
+
+constexpr std::array<std::string_view, 10> COMMON_INTEGERS{
+    "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"};
+
+// Whether analysis typed the name at `name` as exactly `expected`
+[[nodiscard]] auto is_typed_as(const mod::module_t&            module,
+                               ast::node_id                    name,
+                               stdx::option<const sema::type&> expected) -> bool {
+    const auto type{module.get_sema_type_opt(name)};
+    return expected && type && &*type == &*expected;
+}
 
 // How the signature of a builtin that makes a type ends
 constexpr std::string_view RETURNS_TYPE{"): type"};
@@ -170,9 +183,10 @@ enum class name_place : u8 {
 }
 
 // Every local name a bare identifier at `target` can stand for, a shadowed one left out
-auto local_scope_completions(const mod::module_t& module,
-                             source_location      target,
-                             bool                 types_only = false) -> json {
+auto local_scope_completions(const mod::module_t&            module,
+                             source_location                 target,
+                             bool                            types_only = false,
+                             stdx::option<const sema::type&> expected   = stdx::none) -> json {
     auto                                           out = json::array();
     ankerl::unordered_dense::set<std::string_view> named;
     for (const auto s : module.index.symbols().visible_at(module, target)) {
@@ -197,7 +211,9 @@ auto local_scope_completions(const mod::module_t& module,
                                                                   : kind)},
         };
         attach_symbol(item, {.owner = &module, .name = s->name});
-        out.push_back(ranked(std::move(item), completion_rank::LOCAL));
+        const bool fits{is_typed_as(module, s->name, expected)};
+        out.push_back(
+            ranked(std::move(item), fits ? completion_rank::EXPECTED : completion_rank::LOCAL));
     }
     return out;
 }
@@ -482,9 +498,32 @@ auto completion_items(const mod::module_t& module, source_location target) -> js
         module, target, completion_context_at(std::string_view{module.source}, target));
 }
 
-auto completion_items(const mod::module_t&      module,
-                      source_location           target,
-                      const completion_context& context) -> json {
+auto expected_argument_type(const mod::module_manager& manager,
+                            const mod::module_t&       module,
+                            source_location            target) -> stdx::option<const sema::type&> {
+    const auto call{call_context_at(std::string_view{module.source}, target)};
+    if (!call) { return stdx::none; }
+    std::vector<std::string_view> path;
+    for (usize from{0}; from <= call->callee.size();) {
+        const auto dot{std::min(call->callee.find('.', from), call->callee.size())};
+        path.emplace_back(call->callee.substr(from, dot - from));
+        from = dot + 1;
+    }
+
+    // The declaration is read as written, so a call still being typed finds it too
+    const auto found{resolve_declaration(manager, module, path)};
+    if (!found || !found->decl->value) { return stdx::none; }
+    const auto& owner{*found->owner};
+    const auto  fn{owner.ast.get_as_opt<ast::function_expr>(*found->decl->value)};
+    if (!fn || call->active_parameter >= fn->parameters.size()) { return stdx::none; }
+    // The parameter's name is typed as what it takes, where its annotation is typed as `type`
+    return owner.get_sema_type_opt(ast::node_id{fn->parameters[call->active_parameter].name});
+}
+
+auto completion_items(const mod::module_t&            module,
+                      source_location                 target,
+                      const completion_context&       context,
+                      stdx::option<const sema::type&> expected) -> json {
     PROFILE_FUNCTION();
     if (context.place == completion_place::NOWHERE ||
         context.place == completion_place::IMPORT_PATH) {
@@ -547,6 +586,14 @@ auto completion_items(const mod::module_t&      module,
             ranked({{"label", std::string{keyword.name}}, {"kind", completion_kind::KEYWORD}},
                    completion_rank::KEYWORD));
     }
+    // A sized integer is a name, not a keyword, and these are the widths written most
+    if (place != name_place::TOP) {
+        for (const auto width : COMMON_INTEGERS) {
+            out.push_back(
+                ranked({{"label", std::string{width}}, {"kind", completion_kind::KEYWORD}},
+                       completion_rank::KEYWORD));
+        }
+    }
     // A module's top level holds declarations, which name nothing but what `@cfg` gates
     if (place == name_place::TOP) {
         if (const auto cfg{syntax::builtin_doc_of(syntax::builtins::CFG.name)}) {
@@ -577,10 +624,12 @@ auto completion_items(const mod::module_t&      module,
             {"kind", std::to_underlying(completion_kind_of(module, *decl))},
         };
         attach_symbol(item, {.owner = &module, .name = ast::node_id{decl->name}});
-        out.push_back(ranked(std::move(item), completion_rank::DECLARED));
+        const bool fits{is_typed_as(module, ast::node_id{decl->name}, expected)};
+        out.push_back(
+            ranked(std::move(item), fits ? completion_rank::EXPECTED : completion_rank::DECLARED));
     }
 
-    for (const auto item : local_scope_completions(module, target, types_only)) {
+    for (const auto item : local_scope_completions(module, target, types_only, expected)) {
         out.push_back(item);
     }
     return out;

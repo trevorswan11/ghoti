@@ -216,6 +216,22 @@ template <typename Run> [[nodiscard]] auto timed(Run&& run, usize runs = RUNS) -
     }};
     record("unfinished statement to diagnostics",
            timed([&](usize) { session.change(uri, unfinished()); }));
+
+    // A name two letters in, where completion also searches every module for what it could be
+    const auto body_line{static_cast<usize>(std::ranges::count(text.substr(0, body), '\n')) + 1};
+    record("edit to completion", timed([&](usize) {
+               const auto line{fmt::format("    let edit{} = st", ++edits)};
+               auto       typed{text};
+               typed.insert(body, fmt::format("\n{}", line));
+               session.send_change(uri, typed);
+               const auto response = session.request(
+                   "textDocument/completion",
+                   {{"textDocument", {{"uri", uri}}},
+                    {"position", {{"line", body_line}, {"character", line.size()}}}});
+               // An empty answer is fast too, and would pass for a working one
+               REQUIRE_FALSE(response.member("result").member("items").empty());
+               session.await_diagnostics(uri);
+           }));
     session.change(uri, edited());
 
     record("hover", timed([&](usize) { DISCARD(session.request("textDocument/hover", at())); }));
@@ -270,6 +286,7 @@ struct budget {
 
 constexpr std::array BUDGETS{
     budget{"repo", "edit to hover at the edit", 400, 50},
+    budget{"repo", "edit to completion", 400, 50},
     budget{"repo", "hover away from an edit", 5, 5},
     budget{"repo", "edit to diagnostics", 700, 200},
     budget{"repo", "cold start to diagnostics", 1'000, 300},

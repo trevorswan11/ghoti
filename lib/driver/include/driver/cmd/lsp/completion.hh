@@ -37,6 +37,7 @@ enum class completion_kind : i32 {
 
 // Where an item sorts among the others, the nearest names first
 enum class completion_rank : u8 {
+    EXPECTED,  // A name of the type its place expects
     LOCAL,     // A local, a parameter or a capture
     MEMBER,    // What the type before the `.` declares itself
     INHERITED, // What an interface gives a type
@@ -83,8 +84,15 @@ struct attribute_context {
 [[nodiscard]] auto completion_items(const mod::module_t& module, source_location target) -> json;
 
 // The same, at a position whose `context` is already known
-[[nodiscard]] auto completion_items(const mod::module_t&      module,
-                                    source_location           target,
-                                    const completion_context& context) -> json;
+[[nodiscard]] auto completion_items(const mod::module_t&            module,
+                                    source_location                 target,
+                                    const completion_context&       context,
+                                    stdx::option<const sema::type&> expected = stdx::none) -> json;
+
+// The type the argument being written is passed as, when its call names a function by a path
+[[nodiscard]] auto expected_argument_type(const mod::module_manager& manager,
+                                          const mod::module_t&       module,
+                                          source_location            target)
+    -> stdx::option<const sema::type&>;
 
 } // namespace ghoti::lsp
