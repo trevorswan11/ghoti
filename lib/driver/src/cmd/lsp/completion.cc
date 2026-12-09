@@ -51,6 +51,27 @@ auto completion_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
                                                        : completion_kind::CONSTANT;
 }
 
+// Whether analysis found the name at `name` to stand for a type
+[[nodiscard]] static auto is_type_valued(const mod::module_t& module, ast::node_id name) -> bool {
+    const auto type{module.get_sema_type_opt(name)};
+    return type && type->get_kind() == sema::type_kind::TYPE;
+}
+
+auto declares_type(const mod::module_t& module, const ast::decl_stmt& decl) -> bool {
+    if (is_type_valued(module, ast::node_id{decl.name})) { return true; }
+    if (!decl.value) { return false; }
+    const auto& tree{module.ast};
+    if (tree.get_as_opt<ast::struct_expr>(*decl.value) ||
+        tree.get_as_opt<ast::union_expr>(*decl.value) ||
+        tree.get_as_opt<ast::enum_expr>(*decl.value) ||
+        tree.get_as_opt<ast::interface_expr>(*decl.value)) {
+        return true;
+    }
+    // A function returning `type` makes one when called
+    const auto fn{tree.get_as_opt<ast::function_expr>(*decl.value)};
+    return fn && module.source_of(fn->explicit_return_type) == "type";
+}
+
 namespace {
 
 auto at_or_before(source_location a, source_location b) -> bool {
@@ -146,28 +167,6 @@ enum class name_place : u8 {
     // `as`, `where` and `callconv` follow what they belong to and start nothing
     default:                  return false;
     }
-}
-
-// Whether analysis found the name at `name` to stand for a type
-[[nodiscard]] auto is_type_valued(const mod::module_t& module, ast::node_id name) -> bool {
-    const auto type{module.get_sema_type_opt(name)};
-    return type && type->get_kind() == sema::type_kind::TYPE;
-}
-
-// Whether a declaration names a type, by analysis or else by what its value is written as
-[[nodiscard]] auto declares_type(const mod::module_t& module, const ast::decl_stmt& decl) -> bool {
-    if (is_type_valued(module, ast::node_id{decl.name})) { return true; }
-    if (!decl.value) { return false; }
-    const auto& tree{module.ast};
-    if (tree.get_as_opt<ast::struct_expr>(*decl.value) ||
-        tree.get_as_opt<ast::union_expr>(*decl.value) ||
-        tree.get_as_opt<ast::enum_expr>(*decl.value) ||
-        tree.get_as_opt<ast::interface_expr>(*decl.value)) {
-        return true;
-    }
-    // A function returning `type` makes one when called
-    const auto fn{tree.get_as_opt<ast::function_expr>(*decl.value)};
-    return fn && module.source_of(fn->explicit_return_type) == "type";
 }
 
 // Every local name a bare identifier at `target` can stand for, a shadowed one left out
@@ -487,7 +486,16 @@ auto completion_items(const mod::module_t&      module,
                       source_location           target,
                       const completion_context& context) -> json {
     PROFILE_FUNCTION();
-    if (context.place == completion_place::NOWHERE) { return json::array(); }
+    if (context.place == completion_place::NOWHERE ||
+        context.place == completion_place::IMPORT_PATH) {
+        return json::array();
+    }
+    // A library is imported by its name, and `std` is the one every build has
+    if (context.import_name) {
+        auto libraries = json::array();
+        libraries.push_back({{"label", "std"}, {"kind", completion_kind::MODULE}});
+        return libraries;
+    }
     if (const auto attribute{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*attribute);
     }

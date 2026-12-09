@@ -65,6 +65,21 @@ using syntax::token_type_t;
     }
 }
 
+// Makes `context` an `IMPORT_PATH` whose text runs from `opened`, after the quote, to `cursor`
+auto read_import_path(std::string_view    source,
+                      usize               opened,
+                      usize               cursor,
+                      source_location     target,
+                      completion_context& context) -> void {
+    const auto written{source.substr(opened, cursor - opened)};
+    const auto slash{written.rfind('/')};
+    const auto part{slash == std::string_view::npos ? 0 : slash + 1};
+    context.place         = completion_place::IMPORT_PATH;
+    context.import_folder = written.substr(0, part);
+    context.word          = written.substr(part);
+    context.replaced      = {{target.line, target.column - context.word.size()}, target};
+}
+
 // Says what kind of name follows `before`: a type's, a statement's first word, or any other
 auto read_name_place(gsl::span<const syntax::token_t> before, completion_context& context) -> void {
     isize depth{0};
@@ -78,6 +93,7 @@ auto read_name_place(gsl::span<const syntax::token_t> before, completion_context
         return;
     }
     const auto last{before.back().type};
+    context.import_name     = last == token_type_t::IMPORT;
     context.statement_start = last == token_type_t::SEMICOLON || last == token_type_t::LBRACE ||
                               last == token_type_t::RBRACE;
 
@@ -180,6 +196,10 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         if (start >= cursor) { break; }
         if (swallows(token, start, cursor)) {
             context.place = completion_place::NOWHERE;
+            const bool quoted{token.slice.front() == '"'};
+            if (quoted && !before.empty() && before.back().type == token_type_t::IMPORT) {
+                read_import_path(source, start + 1, cursor, target, context);
+            }
             return context;
         }
         if (start + token.slice.size() <= word_start) { before.emplace_back(token); }

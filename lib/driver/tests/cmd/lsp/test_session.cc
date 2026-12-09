@@ -452,7 +452,7 @@ TEST_CASE(
 
     const auto listed = session.request("textDocument/completion", session.at(uri, "here"));
     stdx::option<lsp::json> add;
-    for (const auto& item : listed["result"]) {
+    for (const auto& item : listed["result"]["items"]) {
         if (item.value("label", "") == "add") { add.emplace(item); }
     }
     REQUIRE(add);
@@ -463,6 +463,49 @@ TEST_CASE(
     const auto result{resolved.member("result")};
     CHECK(result.member("documentation").value("value", "") == "Adds two numbers");
     CHECK(result.value("insertText", "") == "add($0)");
+}
+
+TEST_CASE(
+    "ghoti lsp completes an import's path, and a name another file declares with its import") {
+    tempdir dir{"session_imports"};
+    dir.write("util.gh", "pub const helper_value = 3;\nconst helper_hidden = 4;\n");
+    std::filesystem::create_directories(dir.path / "shapes");
+    dir.write("shapes/box.gh", "pub const Box = struct { w: i32 };\n");
+    lsp_session session{{.workspace = dir.path}};
+    const auto  labels_at{[&](std::string_view uri, std::string_view marker) {
+        const auto listed = session.request("textDocument/completion", session.at(uri, marker));
+        std::vector<std::string> labels;
+        for (const auto& item : listed["result"]["items"]) {
+            labels.emplace_back(item.value("label", ""));
+        }
+        std::ranges::sort(labels);
+        return labels;
+    }};
+
+    // The folder the file is in, then a folder inside it
+    const auto importer{path_utils::path_to_uri(dir.path / "importer.gh")};
+    session.open(importer, "import \"${top}\" as a;\nimport \"shapes/${inner}\" as b;\n");
+    CHECK(labels_at(importer, "top") == std::vector<std::string>{"shapes/", "util.gh"});
+    CHECK(labels_at(importer, "inner") == std::vector<std::string>{"box.gh"});
+
+    // A file the workspace holds and this one doesn't import yet
+    const auto user{path_utils::path_to_uri(dir.path / "user.gh")};
+    session.open(user, "pub const main = fn(): i32 {\n    return helper${name};\n};\n");
+    // A workspace symbol waits for every file to be analyzed, the ones not open included
+    DISCARD(session.request("workspace/symbol", {{"query", "helper"}}));
+    const auto listed = session.request("textDocument/completion", session.at(user, "name"));
+    CHECK(listed["result"].value("isIncomplete", false));
+    stdx::option<lsp::json> helper;
+    for (const auto& item : listed["result"]["items"]) {
+        CHECK(item.value("label", "") != "helper_hidden");
+        if (item.value("label", "") == "helper_value") { helper.emplace(item); }
+    }
+    REQUIRE(helper);
+    CHECK(helper->value("insertText", "") == "util.helper_value");
+    const auto edits{helper->member("additionalTextEdits")};
+    REQUIRE(edits.size() == 1);
+    CHECK(edits[0].value("newText", "") == "import \"util.gh\" as util;\n");
+    CHECK(edits[0]["range"]["start"].value("line", 9) == 0);
 }
 
 TEST_CASE("ghoti lsp goes from an interface and its member to what implements them, and back") {

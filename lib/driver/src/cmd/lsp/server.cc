@@ -35,6 +35,7 @@
 #include "driver/cmd/lsp/event_queue.hh"
 #include "driver/cmd/lsp/formatting.hh"
 #include "driver/cmd/lsp/hover.hh"
+#include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/line_mapping.hh"
 #include "driver/cmd/lsp/member_completion.hh"
@@ -719,7 +720,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
         {"completionProvider",
-         {{"triggerCharacters", lsp::json::array({".", "@"})}, {"resolveProvider", true}}},
+         {{"triggerCharacters", lsp::json::array({".", "@", "\"", ":"})},
+          {"resolveProvider", true}}},
         {"codeActionProvider", true},
         {"referencesProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
@@ -855,9 +857,24 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
         items = lsp::implicit_member_completions(
             snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
     }
+    if (context.place == lsp::completion_place::IMPORT_PATH) {
+        items = lsp::import_path_completions(*at->module, context);
+    }
     if (items.is_null()) { items = lsp::completion_items(*at->module, at->target, context); }
-    if (!snippets_) { return items; }
-    return lsp::with_call_snippets(items, std::string_view{at->module->source}, at->target);
+
+    // A name may be one another module declares, found once enough of it is typed to search by
+    const bool named{context.place == lsp::completion_place::TYPE ||
+                     (context.place == lsp::completion_place::NAME && !context.import_name &&
+                      !(context.top_level && context.statement_start))};
+    if (named) {
+        for (const auto item : lsp::importable_completions(snap.manager(), *at->module, context)) {
+            items.push_back(lsp::json{item});
+        }
+    }
+    if (snippets_) {
+        items = lsp::with_call_snippets(items, std::string_view{at->module->source}, at->target);
+    }
+    return lsp::completion_list(items, context.word, named);
 }
 
 auto lsp_server::handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap)
