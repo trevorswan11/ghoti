@@ -1,0 +1,72 @@
+import std;
+
+import "control.gh" as control;
+
+const Pair = std.Pair;
+const Layout = std.mem.Layout;
+const math = std.math;
+
+const Tag = control.Tag;
+const Group = control.Group;
+
+/// Primary hash function, used to select the initial bucket to probe from.
+@[inline(.always)] pub const h1 = fn(hash: u64): usize {
+    // On 32-bit platforms we simply ignore the higher hash bits.
+    return @truncate(hash);
+};
+
+/// Probe sequence based on triangular numbers, which is guaranteed (since our
+/// table size is a power of two) to visit every group of elements exactly once.
+///
+/// A triangular probe has us jump by 1 more group every time. So first we
+/// jump by 1 group (meaning we just continue our linear scan), then 2 groups
+/// (skipping over 1 group), then 3 groups (skipping over 2 groups), and so on.
+///
+/// Proof that the probe will visit every group in the table:
+/// <https://fgiesen.wordpress.com/2015/02/22/triangular-numbers-mod-2n/>
+pub const ProbeSeq = struct {
+    pub pos: usize,
+    pub stride: usize,
+
+    @[inline(.always)] pub const move_next = fn(&mut self, bucket_mask: usize): void {
+        // We should have found an empty bucket by now and ended the probe.
+        @assert(self.stride <= bucket_mask, "Went past end of probe sequence");
+
+        self.stride +%= Group.width;
+        self.pos = (self.pos +% self.stride) & bucket_mask;
+    };
+};
+
+/// Helper which allows the max calculation for `ctrl_align` to be statically computed for each `T`
+/// while keeping the rest of `calculate_layout_for` independent of `T`
+pub const TableLayout = struct {
+    pub size: usize,
+    pub ctrl_align: usize,
+
+    @[inline(.always)] pub const new = fn(comptime T: type): TableLayout {
+        return .{
+            .size = @sizeOf(T),
+            .ctrl_align = @max(@alignOf(T), Group.width),
+        };
+    };
+
+    /// Calculcates the layout for the constructed type's TableLayout.
+    /// Asserts that `buckets` is a power of two
+    @[inline(.always)] pub const calculate_layout_for = fn(
+        self,
+        buckets: usize,
+    ): std.Option(Pair(Layout, usize)) {
+        @assert(math.is_power_of_two(buckets));
+
+        let .{ .size = |size|, .ctrl_align = |ctrl_align| } = self;
+        // Manual layout calculation since Layout methods are not yet stable.
+        let ctrl_offset =
+            size.checked_mul(buckets)?.checked_add(ctrl_align - 1)? & ~(ctrl_align - 1);
+        let len = ctrl_offset.checked_add(buckets + Group.width)?;
+
+        // The allocation must not exceed the max of `isize` once padded to its alignment,
+        // so that pointer offsets inside it stay in bounds.
+        if (len > math.max_int(isize) - (ctrl_align - 1)) return .empty;
+        return .of(.new(.from_size_align(len, ctrl_align), ctrl_offset));
+    };
+};
