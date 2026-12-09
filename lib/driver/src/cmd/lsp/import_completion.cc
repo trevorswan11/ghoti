@@ -14,6 +14,7 @@
 #include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -46,7 +47,8 @@ constexpr std::string_view SOURCE_EXTENSION{".gh"};
 
 [[nodiscard]] auto starts_with_word(std::string_view name, std::string_view word) noexcept -> bool {
     return name.size() >= word.size() &&
-           std::ranges::equal(name.substr(0, word.size()), word, {}, lowered, lowered);
+           std::ranges::equal(
+               stdx::string::substr(name, 0, word.size()), word, {}, lowered, lowered);
 }
 
 // Whether the letters of `word` appear in `label` in order, whatever their case
