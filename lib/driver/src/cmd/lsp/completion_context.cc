@@ -1,7 +1,9 @@
 #include "driver/cmd/lsp/completion_context.hh"
 
 #include <string_view>
+#include <vector>
 
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -63,6 +65,62 @@ using syntax::token_type_t;
     }
 }
 
+// Makes `context` a `FIELD_NAME` when the `.` ending `before` opens an entry of `Type{ ... }`
+auto read_initializer(gsl::span<const syntax::token_t> before, completion_context& context)
+    -> void {
+    // The bracket still open around the `.`, and whether the `.` starts an entry of it
+    std::vector<usize> open;
+    for (usize i{0}; i + 1 < before.size(); ++i) {
+        switch (before[i].type) {
+        case token_type_t::LBRACE:
+        case token_type_t::LPAREN:
+        case token_type_t::LBRACKET: open.emplace_back(i); break;
+        case token_type_t::RBRACE:
+        case token_type_t::RPAREN:
+        case token_type_t::RBRACKET:
+            if (!open.empty()) { open.pop_back(); }
+            break;
+        default: break;
+        }
+    }
+    const auto leads{before[before.size() - 2].type};
+    if (open.empty() || before[open.back()].type != token_type_t::LBRACE ||
+        (leads != token_type_t::LBRACE && leads != token_type_t::COMMA)) {
+        return;
+    }
+
+    // The type is the path right before the brace, unless a `:` makes that a return type
+    const auto brace{open.back()};
+    if (brace == 0 || before[brace - 1].type != token_type_t::IDENT) { return; }
+    auto first{brace - 1};
+    while (first >= 2 && before[first - 1].type == token_type_t::DOT &&
+           before[first - 2].type == token_type_t::IDENT) {
+        first -= 2;
+    }
+    if (first > 0 && before[first - 1].type == token_type_t::COLON) { return; }
+
+    context.place = completion_place::FIELD_NAME;
+    for (auto i{first}; i < brace; i += 2) { context.initialized.emplace_back(before[i].slice); }
+    // An entry is `.name =` right after the brace or a `,`, at the brace's own depth
+    usize depth{0};
+    for (auto i{brace + 1}; i + 3 < before.size(); ++i) {
+        const auto type{before[i].type};
+        const bool opens{type == token_type_t::LBRACE || type == token_type_t::LPAREN ||
+                         type == token_type_t::LBRACKET};
+        const bool closes{type == token_type_t::RBRACE || type == token_type_t::RPAREN ||
+                          type == token_type_t::RBRACKET};
+        if (opens) { ++depth; }
+        if (closes && depth > 0) { --depth; }
+        const bool starts{before[i - 1].type == token_type_t::LBRACE ||
+                          before[i - 1].type == token_type_t::COMMA};
+        if (depth == 0 && starts && type == token_type_t::DOT &&
+            before[i + 1].type == token_type_t::IDENT &&
+            before[i + 2].type == token_type_t::ASSIGN) {
+            context.written.emplace_back(before[i + 1].slice);
+        }
+    }
+}
+
 } // namespace
 
 auto completion_context_at(std::string_view source, source_location target) -> completion_context {
@@ -77,9 +135,9 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         .replaced = {{target.line, target.column - (cursor - word_start)}, target},
     };
 
-    // The two tokens written before the word say what it follows
-    stdx::option<syntax::token_t> last, before_last;
-    syntax::lexer                 lexer{source};
+    // The tokens written before the word say what it follows
+    std::vector<syntax::token_t> before;
+    syntax::lexer                lexer{source};
     for (auto token{lexer.advance()}; token.type != token_type_t::END; token = lexer.advance()) {
         const auto start{static_cast<usize>(token.slice.data() - source.data())};
         if (start >= cursor) { break; }
@@ -87,23 +145,27 @@ auto completion_context_at(std::string_view source, source_location target) -> c
             context.place = completion_place::NOWHERE;
             return context;
         }
-        if (start + token.slice.size() > word_start) { continue; }
-        before_last = last;
-        last        = token;
+        if (start + token.slice.size() <= word_start) { before.emplace_back(token); }
     }
 
     if (word_start > 0 && source[word_start - 1] == '@') {
         context.place = completion_place::BUILTIN;
         --context.replaced.start.column;
-    } else if (last && last->type == token_type_t::DOT) {
-        const bool receiver{before_last && ends_receiver(*before_last)};
-        context.place = receiver ? completion_place::MEMBER : completion_place::IMPLICIT;
-        if (receiver) {
-            const auto span{span_info<syntax::token_t>::get(*before_last)};
-            context.receiver_end.emplace(span.end.line, span.end.column - 1);
-        }
+        return context;
+    }
+    if (before.empty() || before.back().type != token_type_t::DOT) { return context; }
+
+    const auto& dot{before.back()};
+    context.dot.emplace(dot.line, dot.column);
+    if (before.size() > 1 && ends_receiver(before[before.size() - 2])) {
+        const auto span{span_info<syntax::token_t>::get(before[before.size() - 2])};
+        context.place = completion_place::MEMBER;
+        context.receiver_end.emplace(span.end.line, span.end.column - 1);
+        return context;
     }
 
+    context.place = completion_place::IMPLICIT;
+    read_initializer(before, context);
     return context;
 }
 

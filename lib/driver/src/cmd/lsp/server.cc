@@ -834,6 +834,13 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
                 snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
         }
     }
+    if (context.place == lsp::completion_place::FIELD_NAME) {
+        items = lsp::field_name_completions(snap.manager(), *at->module, context);
+    }
+    if (context.place == lsp::completion_place::IMPLICIT) {
+        items = lsp::implicit_member_completions(
+            snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
+    }
     if (items.is_null()) { items = lsp::completion_items(*at->module, at->target, context); }
     return items;
 }

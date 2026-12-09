@@ -35,7 +35,7 @@ namespace {
 }
 
 // A program whose `main` ends in the unfinished statement `typed`, and the members offered there
-[[nodiscard]] auto typed_in_main(std::string_view typed) -> lsp::json {
+[[nodiscard]] auto typed_in_main(std::string_view typed, bool implicit = false) -> lsp::json {
     constexpr std::string_view util{
         "pub const Point = struct {\n"
         "    pub x: i32,\n"
@@ -77,6 +77,7 @@ namespace {
         "    green,\n"
         "    const is_red = fn(self): bool { return self == .red; };\n"
         "};\n"
+        "const paint = fn(c: Color, strength: i32): i32 { return strength; };\n"
         "pub const main = fn(): i32 {\n"
         "    let b = Box.new();\n"
         "    let p = util.Point.zero();\n"
@@ -96,12 +97,11 @@ namespace {
     const auto                module{UNWRAP(session->analyze(path))};
     const auto                line{static_cast<usize>(std::ranges::count(head, '\n'))};
     const lsp::relation_index relations{session->get_manager()};
-    return lsp::receiver_member_completions(
-        session->get_manager(),
-        relations,
-        session->get_ctx().user_type_names,
-        *module,
-        lsp::completion_context_at(std::string_view{module->source}, {line, 4 + typed.size()}));
+    const auto                context{
+        lsp::completion_context_at(std::string_view{module->source}, {line, 4 + typed.size()})};
+    const auto list{implicit ? lsp::implicit_member_completions : lsp::receiver_member_completions};
+    return list(
+        session->get_manager(), relations, session->get_ctx().user_type_names, *module, context);
 }
 
 } // namespace
@@ -241,6 +241,91 @@ TEST_CASE("a type's name offers its variants and everything its body and impl bl
     CHECK(lsp::has_field(color, "label", "red"));
     CHECK(lsp::has_field(color, "label", "green"));
     CHECK(lsp::has_field(color, "label", "is_red"));
+}
+
+TEST_CASE("a bare dot offers the variants and static members of the type expected there") {
+    // A declaration's annotation, with nothing and with part of the name written
+    const auto annotated = typed_in_main("let cc: Color = .", true);
+    INFO(annotated.dump());
+    REQUIRE(annotated.is_array());
+    CHECK(lsp::has_field(annotated, "label", "red"));
+    CHECK(lsp::has_field(annotated, "label", "green"));
+    CHECK_FALSE(lsp::has_field(annotated, "label", "is_red"));
+    CHECK(annotated.size() == 2);
+    CHECK(lsp::has_field(typed_in_main("let cc: util.Shade = .da", true), "label", "dark"));
+
+    // A struct's functions that take no `self` build one
+    const auto built = typed_in_main("let bb: Box = .", true);
+    INFO(built.dump());
+    REQUIRE(built.is_array());
+    CHECK(lsp::has_field(built, "label", "new"));
+    CHECK_FALSE(lsp::has_field(built, "label", "scaled"));
+    CHECK_FALSE(lsp::has_field(built, "label", "area"));
+    CHECK_FALSE(lsp::has_field(built, "label", "w"));
+
+    // An argument, an assignment and a comparison
+    const auto argument = typed_in_main("let n = paint(.", true);
+    INFO(argument.dump());
+    REQUIRE(argument.is_array());
+    CHECK(lsp::has_field(argument, "label", "red"));
+
+    const auto assigned = typed_in_main("let mut m = Color.red; m = .", true);
+    INFO(assigned.dump());
+    REQUIRE(assigned.is_array());
+    CHECK(lsp::has_field(assigned, "label", "green"));
+
+    const auto compared = typed_in_main("let same = c == .", true);
+    INFO(compared.dump());
+    REQUIRE(compared.is_array());
+    CHECK(lsp::has_field(compared, "label", "green"));
+}
+
+TEST_CASE("an initializer's entry offers the fields not yet written") {
+    const auto fields_at{[](std::string_view line) {
+        mod::overlay_loader         loader;
+        const std::filesystem::path path{"test_field_names.gh"};
+        CHECK(loader.add("shapes.gh",
+                         "pub const Point = struct {\n"
+                         "    pub x: i32,\n"
+                         "    pub y: i32,\n"
+                         "    hidden: i32 = 0,\n"
+                         "};\n"));
+        CHECK(loader.add(path,
+                         fmt::format("import \"shapes.gh\" as shapes;\n"
+                                     "const Box = struct {{ w: i32, h: i32, tag: [:0]u8 }};\n"
+                                     "pub const main = fn(): i32 {{\n"
+                                     "    {}\n"
+                                     "    return 0;\n"
+                                     "}};\n",
+                                     line)));
+
+        auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+        const auto module{UNWRAP(session->analyze(path))};
+        return lsp::field_name_completions(
+            session->get_manager(),
+            *module,
+            lsp::completion_context_at(std::string_view{module->source}, {3, 4 + line.size()}));
+    }};
+
+    const auto all = fields_at("let b = Box{ .");
+    INFO(all.dump());
+    REQUIRE(all.is_array());
+    CHECK(all.size() == 3);
+    CHECK(lsp::has_field(all, "label", "w"));
+    CHECK(lsp::has_field(all, "detail", "[:0]u8"));
+
+    const auto rest = fields_at("let b = Box{ .w = 1, .tag = \"a\", .");
+    INFO(rest.dump());
+    REQUIRE(rest.is_array());
+    CHECK(rest.size() == 1);
+    CHECK(lsp::has_field(rest, "label", "h"));
+
+    // Another module's type, whose private field can't be written
+    const auto foreign = fields_at("let p = shapes.Point{ .");
+    INFO(foreign.dump());
+    REQUIRE(foreign.is_array());
+    CHECK(lsp::has_field(foreign, "label", "x"));
+    CHECK_FALSE(lsp::has_field(foreign, "label", "hidden"));
 }
 
 TEST_CASE("self inside a method offers the type's own members") {

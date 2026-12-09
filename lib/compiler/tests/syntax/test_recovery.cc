@@ -197,6 +197,48 @@ TEST_CASE("Blocks left open where the text ends are reported once") {
     CHECK(out.errors == 1);
 }
 
+TEST_CASE("A dot with no name yet and a call left open keep their statement, with one error") {
+    struct probe {
+        std::string_view broken;
+        std::string_view body;
+    };
+    const auto [broken, body]{GENERATE(
+        // The `.` stays an implicit access for analysis to say what it expects
+        probe{"let b: T = .", "a b: c return"},
+        probe{"b = .", "a expr c return"},
+        // A call whose last argument ends the line is a call of the arguments written
+        probe{"let b = foo(a", "a b c return"},
+        probe{"let b = foo(a, .", "a b c return"},
+        probe{"foo(.", "a expr c return"})};
+    CAPTURE(broken);
+
+    parsed out;
+    parse_into(out,
+               fmt::format("const f = fn(): i32 {{\n"
+                           "    let a = 1;\n"
+                           "    {}\n"
+                           "    let c = 2;\n"
+                           "    return a + c;\n"
+                           "}};\n",
+                           broken),
+               true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) == fmt::format("f{{{}}}", body));
+    usize calls{0}, accesses{0};
+    for ([[maybe_unused]] const auto id : out.ast.nodes_of<ast::call_expr>()) { ++calls; }
+    for ([[maybe_unused]] const auto id : out.ast.nodes_of<ast::implicit_access_expr>()) {
+        ++accesses;
+    }
+    CHECK(calls == (broken.contains("foo(") ? 1 : 0));
+    CHECK(accesses == (broken.contains('.') ? 1 : 0));
+
+    // A parser that doesn't recover still refuses both
+    parsed strict;
+    parse_into(
+        strict, fmt::format("const f = fn(): i32 {{\n    {}\n    return 1;\n}};\n", broken), false);
+    CHECK(strict.errors > 0);
+}
+
 TEST_CASE("A missing closing token is one error and nothing is lost") {
     struct probe {
         std::string_view broken;

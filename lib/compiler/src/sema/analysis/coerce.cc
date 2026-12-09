@@ -206,6 +206,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         // Resolved at `.name`, as `src` may be the receiving decl recorded as the member
         const auto& name_src{src_of(literal->inst)};
 
+        note_expected(name_src, target);
+        // A name the parser recovered without was reported there
+        if (name.empty()) { return stdx::err{stop::POISON}; }
+
         // `.name` as a function is the member of the type it returns
         const auto pointee{sema::pointee_of(target)};
         const auto signature{

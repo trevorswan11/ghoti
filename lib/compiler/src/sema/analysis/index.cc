@@ -99,6 +99,25 @@ auto analyzer::index_type(ast::node_id name, sema::type& type) -> void {
     }
 }
 
+auto analyzer::note_expected(const source& at, sema::type& expected) -> void {
+    const auto node{at.as_opt<ast::node_id>()};
+    const auto kind{expected.get_kind()};
+    const bool named{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
+                     kind == sema::type_kind::ENUM};
+    if (!node || !named || !comp_.indexing(u_)) { return; }
+    u_.source->set_sema_type(*node, expected);
+}
+
+auto analyzer::note_expected_arguments(gsl::span<const gsl::not_null<sema::type*>> params,
+                                       gsl::span<const ref>                        args) -> void {
+    for (usize i{0}; i < args.size() && i < params.size(); ++i) {
+        const auto inst{as_inst(args[i])};
+        if (inst && mod().tag_of(*inst) == tag::implicit_access) {
+            note_expected(src_of(*inst), *params[i]);
+        }
+    }
+}
+
 auto analyzer::note_value(ast::node_id decl, const operand& value) -> void {
     auto&      m{*u_.source};
     const auto stmt{m.ast.get_as_opt<ast::decl_stmt>(decl)};
