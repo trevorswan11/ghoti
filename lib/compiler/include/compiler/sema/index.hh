@@ -149,8 +149,7 @@ class module_index {
     // Records the layout of the type declared at the name node `name`
     auto               set_layout(ast::node_id name, shown_layout layout) -> void;
     [[nodiscard]] auto layout_of(ast::node_id name) const -> stdx::option<shown_layout>;
-    // Takes each value and layout of `older` this index lacks, at the node `now_at` says its name
-    // is now
+    // Takes each value and layout of `older` this index lacks, at the node `now_at` says
     auto adopt_values(const module_index&                               older,
                       const ankerl::unordered_dense::map<usize, usize>& now_at) -> void;
 
