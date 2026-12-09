@@ -314,8 +314,7 @@ TEST_CASE(
     REQUIRE(declared);
     CHECK(declared->get_kind() == sema::type_kind::UNION);
 
-    // So the field's references, which a rename edits, are the initializer's `.int` and never
-    // the variable
+    // So the field's references, which a rename edits, are the initializer's and never the variable
     const auto field{UNWRAP(lsp::definition_location_at(*module, {0, 24}))};
     CHECK(field.span.start.line == 0);
     const auto uses{lsp::find_references(session->get_manager(), field)};
