@@ -1,6 +1,7 @@
 #include "compiler/sema/index.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -8,6 +9,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/span>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -57,8 +59,8 @@ class collector {
         for (const auto id : tree_.all_nodes()) { visit(id); }
     }
 
-    std::vector<symbol> symbols;
-    std::vector<holder> holders;
+    [[nodiscard]] auto symbols() -> gsl::span<symbol> { return symbols_; }
+    [[nodiscard]] auto holders() -> gsl::span<holder> { return holders_; }
 
   private:
     template <typename Handle>
@@ -70,8 +72,8 @@ class collector {
         if (!stdx::nullable<Handle>::is_valid(name) || !name.template is<ast::identifier_expr>()) {
             return;
         }
-        symbols.emplace_back(symbol{
-            .name = ast::node_id{name}, .kind = kind, .decl = decl, .annotation = annotation});
+        symbols_.emplace_back<symbol>(
+            {.name = ast::node_id{name}, .kind = kind, .decl = decl, .annotation = annotation});
     }
 
     auto declare(const ast::capture_t& capture) -> void {
@@ -103,7 +105,7 @@ class collector {
             const bool is_const{decl.has_modifier(ast::decl_modifiers::COMPTIME) &&
                                 !decl.has_modifier(ast::decl_modifiers::MUT)};
             declare(decl.name, is_const ? symbol_kind::CONSTANT : symbol_kind::VARIABLE, id);
-            holders.emplace_back(holder{.span = span_of(tree_, id), .decl = id});
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .decl = id});
             return;
         }
         case node_kind::IMPL_STATEMENT: {
@@ -111,8 +113,8 @@ class collector {
             for (const auto& param : impl.impl_params) {
                 declare(param.name, symbol_kind::PARAMETER, stdx::none, param.explicit_type);
             }
-            holders.emplace_back(
-                holder{.span = span_of(tree_, id), .label = m_.source_of(impl.target_type)});
+            holders_.emplace_back<holder>(
+                {.span = span_of(tree_, id), .label = m_.source_of(impl.target_type)});
             return;
         }
         case node_kind::TEST_STATEMENT: {
@@ -120,7 +122,7 @@ class collector {
             const auto  label{test.description ? m_.source_of(ast::node_id{*test.description})
                               : test.subject   ? m_.source_of(ast::node_id{*test.subject})
                                                : std::string_view{}};
-            holders.emplace_back(holder{.span = span_of(tree_, id), .label = label});
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .label = label});
             return;
         }
         case node_kind::IMPORT_STATEMENT: {
@@ -208,6 +210,8 @@ class collector {
   private:
     const mod::module_t& m_;
     const ast::AST&      tree_;
+    std::vector<symbol>  symbols_;
+    std::vector<holder>  holders_;
 };
 
 } // namespace
@@ -221,9 +225,9 @@ symbol_table::symbol_table(const mod::module_t& m) {
     const auto name_of{
         [&](const symbol& s) { return tree.get_as<ast::identifier_expr>(s.name).name; }};
     const auto at{[&](const symbol& s) { return tree.location_of(s.name); }};
-    auto&      holders{found.holders};
+    auto       holders{found.holders()};
     std::ranges::sort(
-        found.symbols, {}, [&](const symbol& s) { return std::pair{at(s), s.name.get_index()}; });
+        found.symbols(), {}, [&](const symbol& s) { return std::pair{at(s), s.name.get_index()}; });
     std::ranges::sort(holders, [](const holder& a, const holder& b) {
         return a.span.start != b.span.start ? a.span.start < b.span.start : b.span.end < a.span.end;
     });
@@ -255,7 +259,7 @@ symbol_table::symbol_table(const mod::module_t& m) {
         close_before(here);
     }};
 
-    for (auto& s : found.symbols) {
+    for (auto& s : found.symbols()) {
         // Wrappers a default makes repeat a parameter where it's written
         if (!symbols_.empty() && at(symbols_.back()) == at(s)) {
             by_name_.emplace(s.name.get_index(), static_cast<u32>(symbols_.size() - 1));
