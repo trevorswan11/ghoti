@@ -893,7 +893,7 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
 }
 
 test GeneralPurposeAllocator "allocator test suite, debug" {
-    let mut gpa: GeneralPurposeAllocator(.{}) = .{};
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     std.heap.test_allocator(gpa.allocator());
     std.heap.test_allocator_errors(gpa.allocator());
     @expect(!gpa.deinit());
@@ -932,6 +932,7 @@ const reset_records = fn(): void {
 };
 
 const Recording = GeneralPurposeAllocator(.{
+    .safety = true,
     .on_safety_error = record_safety_error,
     .on_leak = record_leak,
     .capture_return_address = true,
@@ -973,7 +974,7 @@ test GeneralPurposeAllocator "fast layout reuses freed slots" {
 }
 
 test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
-    let mut gpa: GeneralPurposeAllocator(.{}) = .{};
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .poison_on_free = true }) = .{};
     defer @expect(!gpa.deinit());
     let a = gpa.allocator();
     let keep = a.create(u64)?;
@@ -1009,7 +1010,7 @@ test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
 };
 
 test GeneralPurposeAllocator "every class and alignment" {
-    let mut debug: GeneralPurposeAllocator(.{}) = .{};
+    let mut debug: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     every_class_and_alignment(debug.allocator(), 65536uz);
     @expect(!debug.deinit());
 
@@ -1017,13 +1018,13 @@ test GeneralPurposeAllocator "every class and alignment" {
     every_class_and_alignment(fast.allocator(), 65536uz);
     @expect(!fast.deinit());
 
-    let mut tiny: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .{};
+    let mut tiny: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .{};
     every_class_and_alignment(tiny.allocator(), 4096uz);
     @expect(!tiny.deinit());
 }
 
 test GeneralPurposeAllocator "fills a slab of every class" {
-    let mut gpa: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .{};
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .{};
     let a = gpa.allocator();
     let mut ptrs: [1100uz]mut []mut u8 = undefined;
     for (0uz..@TypeOf(gpa).class_count) |class| {
@@ -1150,7 +1151,7 @@ test GeneralPurposeAllocator "resize of freed memory" {
 }
 
 test GeneralPurposeAllocator "resize within and across classes" {
-    let mut gpa: GeneralPurposeAllocator(.{}) = .{};
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     let a = gpa.allocator();
     let buf = a.alloc(u8, 20uz)?;
     @expect(a.resize(buf, 32uz), "same class grows in place");
@@ -1174,7 +1175,7 @@ test GeneralPurposeAllocator "resize within and across classes" {
 
 test GeneralPurposeAllocator "empty slabs go back to backing" {
     let mut counting: FailingAllocator(.{}) = .new(std.heap.page_allocator);
-    let mut gpa: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) = .new(counting.allocator());
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .new(counting.allocator());
     let a = gpa.allocator();
 
     // Fill more than one slab of the 64-byte class, then free everything
@@ -1215,7 +1216,7 @@ test GeneralPurposeAllocator "leak reporting" {
 }
 
 test GeneralPurposeAllocator "memory limit" {
-    let mut gpa: GeneralPurposeAllocator(.{ .enable_memory_limit = true }) = .{};
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .enable_memory_limit = true }) = .{};
     gpa.requested_memory_limit = 1000uz;
     let a = gpa.allocator();
     let x = a.alloc(u8, 600uz)?;
@@ -1365,7 +1366,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
 };
 
 test GeneralPurposeAllocator "random stress" {
-    let mut debug: GeneralPurposeAllocator(.{ .capture_return_address = true }) = .{};
+    let mut debug: GeneralPurposeAllocator(.{ .safety = true, .capture_return_address = true }) = .{};
     stress(debug.allocator(), 0x9E3779B97F4A7C15u64);
     @expect(!debug.deinit());
 
@@ -1374,7 +1375,7 @@ test GeneralPurposeAllocator "random stress" {
     @expect(!fast.deinit());
 
     let mut moving: MovingAllocator = .{};
-    let mut moved: GeneralPurposeAllocator(.{ .slab_len = 4096uz }) =
+    let mut moved: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) =
         .new(.{ .vtable = ^mut moving });
     stress(moved.allocator(), 0xD1B54A32D192ED03u64);
     @expect(!moved.deinit());
