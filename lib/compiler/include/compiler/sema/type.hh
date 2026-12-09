@@ -344,6 +344,8 @@ struct enum_t {
     gsl::span<const gsl::not_null<type*>> merged_from{};
     // Each variant's declared name, in declaration order
     gsl::span<const std::string_view> variant_names{};
+    // The expression in `enclosing` that declares it, none for a type a builtin built
+    stdx::option<ast::node_id> node{};
 
     [[nodiscard]] auto variant_count() const noexcept -> usize { return variant_names.size(); }
 
@@ -380,6 +382,8 @@ struct union_t {
     gsl::span<const gsl::span<const gsl::not_null<type*>>> field_markers{};
     // The integer a `packed T(iN)` declares as its backing, else the unsigned one its fields fill
     stdx::option<type&> backing{};
+    // The expression in `enclosing` that declares it, none for a type a builtin built
+    stdx::option<ast::node_id> node{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -415,6 +419,8 @@ struct struct_t {
     gsl::span<const gsl::span<const gsl::not_null<type*>>> field_markers{};
     // The integer a `packed T(iN)` declares as its backing, else the unsigned one its fields fill
     stdx::option<type&> backing{};
+    // The expression in `enclosing` that declares it, none for a type a builtin built
+    stdx::option<ast::node_id> node{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;

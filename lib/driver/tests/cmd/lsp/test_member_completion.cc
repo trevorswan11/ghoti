@@ -1,15 +1,20 @@
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/member_completion.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/test.hh"
@@ -29,7 +34,161 @@ namespace {
     return lsp::bound_member_completions(session->get_manager(), *module, target);
 }
 
+// A program whose `main` ends in the unfinished statement `typed`, and the members offered there
+[[nodiscard]] auto typed_in_main(std::string_view typed) -> lsp::json {
+    constexpr std::string_view util{
+        "pub const Point = struct {\n"
+        "    pub x: i32,\n"
+        "    pub y: i32,\n"
+        "    hidden: i32,\n"
+        "    pub const dist = fn(self): i32 { return self.x + self.y; };\n"
+        "    const secret = fn(self): i32 { return self.hidden; };\n"
+        "    pub const zero = fn(): Point { return .{ .x = 0, .y = 0, .hidden = 0 }; };\n"
+        "};\n"};
+    constexpr std::string_view head{
+        "import \"util.gh\" as util;\n"
+        "const Shape = interface {\n"
+        "    const area = fn(self): i32;\n"
+        "    const doubled = fn(self): i32 { return self.area() * 2; };\n"
+        "};\n"
+        "const Box = struct {\n"
+        "    w: i32,\n"
+        "    h: i32,\n"
+        "    const scaled = fn(self, by: i32): Box { return .{ .w = self.w * by, .h = self.h }; "
+        "};\n"
+        "    const new = fn(): Box { return .{ .w = 1, .h = 2 }; };\n"
+        "};\n"
+        "impl Shape for Box {\n"
+        "    const area = fn(self): i32 { return self.w * self.h; };\n"
+        "}\n"
+        "const Pair = fn(comptime T: type): type {\n"
+        "    return struct {\n"
+        "        first: T,\n"
+        "        second: T,\n"
+        "        const sum = fn(self): T { return self.first + self.second; };\n"
+        "    };\n"
+        "};\n"
+        "const Color = enum {\n"
+        "    red,\n"
+        "    green,\n"
+        "    const is_red = fn(self): bool { return self == .red; };\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let b = Box.new();\n"
+        "    let p = util.Point.zero();\n"
+        "    let pr = Pair(i32){ .first = 1, .second = 2 };\n"
+        "    let xs = [3]i32{ 1, 2, 3 };\n"
+        "    let sl: []i32 = &xs;\n"
+        "    let rb = &b;\n"
+        "    let c = Color.green;\n"};
+    constexpr std::string_view tail{"\n    return 0;\n};\n"};
+
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_receiver_members.gh"};
+    CHECK(loader.add("util.gh", std::string{util}));
+    CHECK(loader.add(path, fmt::format("{}    {}{}", head, typed, tail)));
+
+    auto                      session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                module{UNWRAP(session->analyze(path))};
+    const auto                line{static_cast<usize>(std::ranges::count(head, '\n'))};
+    const lsp::relation_index relations{session->get_manager()};
+    return lsp::receiver_member_completions(
+        session->get_manager(),
+        relations,
+        session->get_ctx().user_type_names,
+        *module,
+        lsp::completion_context_at(std::string_view{module->source}, {line, 4 + typed.size()}));
+}
+
 } // namespace
+
+TEST_CASE("a struct value offers its fields, its methods and its impl blocks' methods") {
+    const auto items = typed_in_main("b.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "w"));
+    CHECK(lsp::has_field(items, "label", "h"));
+    CHECK(lsp::has_field(items, "label", "scaled"));
+    CHECK(lsp::has_field(items, "label", "area"));
+    CHECK(lsp::has_field(items, "label", "doubled"));
+    CHECK(lsp::has_field(items, "detail", "i32"));
+    CHECK(lsp::has_field(items, "detail", "fn(self, by: i32): Box"));
+    // A function that takes no `self` is the type's, not a value's
+    CHECK_FALSE(lsp::has_field(items, "label", "new"));
+    CHECK_FALSE(lsp::has_field(items, "label", "const"));
+    CHECK(items.size() == 5);
+
+    // With part of the member typed, and through a reference
+    CHECK(lsp::has_field(typed_in_main("b.sc"), "label", "scaled"));
+    CHECK(lsp::has_field(typed_in_main("rb."), "label", "w"));
+}
+
+TEST_CASE("a value of another module's type offers only what is pub") {
+    const auto items = typed_in_main("p.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "x"));
+    CHECK(lsp::has_field(items, "label", "y"));
+    CHECK(lsp::has_field(items, "label", "dist"));
+    CHECK_FALSE(lsp::has_field(items, "label", "hidden"));
+    CHECK_FALSE(lsp::has_field(items, "label", "secret"));
+    CHECK_FALSE(lsp::has_field(items, "label", "zero"));
+}
+
+TEST_CASE("a call's result, a generic instance, an enum and a slice offer their members") {
+    const auto chained = typed_in_main("util.Point.zero().");
+    INFO(chained.dump());
+    REQUIRE(chained.is_array());
+    CHECK(lsp::has_field(chained, "label", "dist"));
+
+    const auto pair = typed_in_main("pr.");
+    INFO(pair.dump());
+    REQUIRE(pair.is_array());
+    CHECK(lsp::has_field(pair, "label", "first"));
+    CHECK(lsp::has_field(pair, "label", "second"));
+    CHECK(lsp::has_field(pair, "label", "sum"));
+
+    const auto color = typed_in_main("c.");
+    INFO(color.dump());
+    REQUIRE(color.is_array());
+    CHECK(lsp::has_field(color, "label", "is_red"));
+
+    const auto slice = typed_in_main("sl.");
+    INFO(slice.dump());
+    REQUIRE(slice.is_array());
+    CHECK(lsp::has_field(slice, "label", "len"));
+    CHECK(lsp::has_field(slice, "label", "ptr"));
+    CHECK(lsp::has_field(slice, "detail", "^i32"));
+    CHECK(lsp::has_field(typed_in_main("xs."), "label", "len"));
+}
+
+TEST_CASE("self inside a method offers the type's own members") {
+    constexpr std::string_view  source{"const Box = struct {\n"
+                                       "    w: i32,\n"
+                                       "    const area = fn(self): i32 { return self.w; };\n"
+                                       "    const twice = fn(self): i32 {\n"
+                                       "        return self.\n"
+                                       "    };\n"
+                                       "};\n"};
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_self_members.gh"};
+    CHECK(loader.add(path, std::string{source}));
+
+    auto                      session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                module{UNWRAP(session->analyze(path))};
+    const lsp::relation_index relations{session->get_manager()};
+    const auto                items = lsp::receiver_member_completions(
+        session->get_manager(),
+        relations,
+        session->get_ctx().user_type_names,
+        *module,
+        lsp::completion_context_at(std::string_view{module->source}, {4, 20}));
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "w"));
+    CHECK(lsp::has_field(items, "label", "area"));
+    CHECK(lsp::has_field(items, "label", "twice"));
+}
 
 TEST_CASE("a where bound offers its interface's methods and those it requires") {
     const auto items = members_at("const biggest = fn(comptime T: type, x: T, y: T): T where T: "

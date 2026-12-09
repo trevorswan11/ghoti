@@ -98,6 +98,10 @@ auto completion_context_at(std::string_view source, source_location target) -> c
     } else if (last && last->type == token_type_t::DOT) {
         const bool receiver{before_last && ends_receiver(*before_last)};
         context.place = receiver ? completion_place::MEMBER : completion_place::IMPLICIT;
+        if (receiver) {
+            const auto span{span_info<syntax::token_t>::get(*before_last)};
+            context.receiver_end.emplace(span.end.line, span.end.column - 1);
+        }
     }
 
     return context;

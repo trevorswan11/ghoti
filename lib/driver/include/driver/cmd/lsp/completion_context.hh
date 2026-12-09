@@ -2,6 +2,7 @@
 
 #include <string_view>
 
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "support/diagnostic.hh"
@@ -21,6 +22,8 @@ struct completion_context {
     completion_place place{completion_place::NAME};
     std::string_view word{};     // The name typed up to the position, without a builtin's `@`
     source_span      replaced{}; // What an accepted item replaces, a builtin's `@` included
+    // The last character of a `MEMBER`'s receiver
+    stdx::option<source_location> receiver_end{};
 };
 
 [[nodiscard]] auto completion_context_at(std::string_view source, source_location target)

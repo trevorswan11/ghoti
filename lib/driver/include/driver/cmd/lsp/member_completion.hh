@@ -1,7 +1,10 @@
 #pragma once
 
 #include "compiler/module/module.hh"
+#include "compiler/sema/type.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -12,5 +15,12 @@ namespace ghoti::lsp {
 [[nodiscard]] auto bound_member_completions(const mod::module_manager& manager,
                                             const mod::module_t&       module,
                                             source_location            target) -> json;
+
+// After `x.` where analysis typed `x`: the members of its type, null when it has no listable type
+[[nodiscard]] auto receiver_member_completions(const mod::module_manager& manager,
+                                               const relation_index&      relations,
+                                               const sema::type_name_map& type_names,
+                                               const mod::module_t&       module,
+                                               const completion_context&  context) -> json;
 
 } // namespace ghoti::lsp
