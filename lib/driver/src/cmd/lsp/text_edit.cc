@@ -15,6 +15,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "support/diagnostic.hh"
+#include "support/source_file.hh"
 #include "support/unicode.hh"
 
 namespace ghoti::lsp {

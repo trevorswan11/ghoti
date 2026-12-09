@@ -26,6 +26,7 @@
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
+#include "support/source_file.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::lsp {

@@ -1,6 +1,5 @@
 #include "driver/cmd/lsp/carried.hh"
 
-#include <algorithm>
 #include <utility>
 #include <vector>
 

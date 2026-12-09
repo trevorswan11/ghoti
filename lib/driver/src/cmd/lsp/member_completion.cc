@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +17,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
@@ -25,13 +25,13 @@
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
-#include "support/source_file.hh"
 
 namespace ghoti::lsp {
 

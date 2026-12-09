@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -13,10 +14,13 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
-#include "driver/cmd/lsp/diagnostics.hh"
+#include "compiler/module/module.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 

@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <stdx/profiler.hh>
 
+#include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
