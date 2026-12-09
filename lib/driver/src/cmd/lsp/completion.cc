@@ -53,8 +53,119 @@ auto at_or_before(source_location a, source_location b) -> bool {
     return a.line < b.line || (a.line == b.line && a.column <= b.column);
 }
 
+// How the signature of a builtin that makes a type ends
+constexpr std::string_view RETURNS_TYPE{"): type"};
+
+// Where a bare name is being written, which decides the keywords and names that fit
+enum class name_place : u8 {
+    TOP,        // The first word of a module-level declaration
+    STATEMENT,  // The first word of a statement in a body
+    EXPRESSION, // Inside an expression
+    TYPE,       // Where a type is written
+};
+
+[[nodiscard]] auto name_place_of(const completion_context& context) noexcept -> name_place {
+    if (context.place == completion_place::TYPE) { return name_place::TYPE; }
+    if (!context.statement_start) { return name_place::EXPRESSION; }
+    return context.top_level ? name_place::TOP : name_place::STATEMENT;
+}
+
+// Whether a keyword can be the word written at `place`
+[[nodiscard]] auto keyword_fits(syntax::token_type_t keyword, name_place place) noexcept -> bool {
+    using enum syntax::token_type_t;
+    const bool in_body{place == name_place::STATEMENT};
+    switch (keyword) {
+    // What declares, at the top level or in a body
+    case LET:
+    case CONSTANT:
+    case IMPORT:              return place == name_place::TOP || in_body;
+    case PUBLIC:
+    case EXPORT:
+    case THREADLOCAL:
+    case WEAK:
+    case TEST:                return place == name_place::TOP;
+    // What only a statement starts with
+    case RETURN:
+    case DEFER:
+    case ERRDEFER:
+    case LOOP:
+    case FOR:
+    case WHILE:
+    case UNROLL:
+    case CONTINUE:
+    case BREAK:
+    case ELSE:
+    case DO:                  return in_body;
+    // What makes a value, and so starts a statement too
+    case BOOLEAN_TRUE:
+    case BOOLEAN_FALSE:
+    case IF:
+    case MATCH:
+    case NULLPTR:
+    case UNDEFINED:
+    case UNREACHABLE:
+    case MOVE:
+    case ASM:                 return in_body || place == name_place::EXPRESSION;
+    case COMPTIME:            return place != name_place::TYPE;
+    // What writes a type, which is a value as well
+    case FUNCTION:
+    case STRUCT:
+    case ENUM:
+    case UNION:
+    case INTERFACE:
+    case PACKED:
+    case ISIZE_TYPE:
+    case USIZE_TYPE:
+    case F16_TYPE:
+    case F32_TYPE:
+    case F64_TYPE:
+    case F80_TYPE:
+    case F128_TYPE:
+    case COMPTIME_INT_TYPE:
+    case COMPTIME_FLOAT_TYPE:
+    case BOOL_TYPE:
+    case VOID_TYPE:
+    case TYPE_TYPE:
+    case NORETURN:
+    case OPAQUE_TYPE:         return place != name_place::TOP;
+    case EXTERN:              return place != name_place::STATEMENT;
+    case IMPL:                return place == name_place::TOP || place == name_place::TYPE;
+    // What only a type is written with
+    case AUTO_TYPE:
+    case MUT:
+    case VOLATILE:
+    case DYN:                 return place == name_place::TYPE;
+    // `as`, `where` and `callconv` follow what they belong to and start nothing
+    default:                  return false;
+    }
+}
+
+// Whether analysis found the name at `name` to stand for a type
+[[nodiscard]] auto is_type_valued(const mod::module_t& module, ast::node_id name) -> bool {
+    const auto type{module.get_sema_type_opt(name)};
+    return type && type->get_kind() == sema::type_kind::TYPE;
+}
+
+// Whether a declaration names a type, by analysis or else by what its value is written as
+[[nodiscard]] auto declares_type(const mod::module_t& module, const ast::decl_stmt& decl) -> bool {
+    if (is_type_valued(module, ast::node_id{decl.name})) { return true; }
+    if (!decl.value) { return false; }
+    const auto& tree{module.ast};
+    if (tree.get_as_opt<ast::struct_expr>(*decl.value) ||
+        tree.get_as_opt<ast::union_expr>(*decl.value) ||
+        tree.get_as_opt<ast::enum_expr>(*decl.value) ||
+        tree.get_as_opt<ast::interface_expr>(*decl.value)) {
+        return true;
+    }
+    // A function returning `type` makes one when called
+    const auto fn{tree.get_as_opt<ast::function_expr>(*decl.value)};
+    return fn && module.source_of(fn->explicit_return_type) == "type";
+}
+
 // Every local name a bare identifier at `target` can stand for, a shadowed one left out
-auto local_scope_completions(const mod::module_t& module, source_location target) -> json {
+auto local_scope_completions(const mod::module_t& module,
+                             source_location      target,
+                             bool                 types_only = false) -> json {
     auto                                           out = json::array();
     ankerl::unordered_dense::set<std::string_view> named;
     for (const auto s : module.index.symbols().visible_at(module, target)) {
@@ -65,6 +176,9 @@ auto local_scope_completions(const mod::module_t& module, source_location target
         }
         const auto name{module.ast.get_as<ast::identifier_expr>(s->name).name};
         if (!named.insert(name).second) { continue; }
+        // A `T: type` parameter is typed as what its first instance was given
+        const bool type_param{s->annotation && module.source_of(*s->annotation) == "type"};
+        if (types_only && !type_param && !is_type_valued(module, s->name)) { continue; }
 
         // A local function or type keeps its kind, and any other local is a variable
         const auto decl{s->decl ? module.ast.get_as_opt<ast::decl_stmt>(*s->decl) : stdx::none};
@@ -373,21 +487,24 @@ auto completion_items(const mod::module_t&      module,
     const json             replaced = {{"start", client_position(source, context.replaced.start)},
                                        {"end", client_position(source, context.replaced.end)}};
     auto                   out      = json::array();
-    const auto             add_builtins{[&] {
+    const auto             add_builtin{[&](const syntax::builtin_doc& builtin) {
+        out.push_back({
+            {"label", std::string{builtin.name}},
+            {"kind", completion_kind::FUNCTION},
+            {"detail", std::string{builtin.signature}},
+            {"documentation", {{"kind", "markdown"}, {"value", std::string{builtin.doc}}}},
+            {"filterText", std::string{builtin.name}},
+            {"textEdit", {{"range", replaced}, {"newText", std::string{builtin.name}}}},
+        });
+    }};
+    const auto             add_builtins{[&](bool types_only) {
         for (const auto& builtin : syntax::all_builtin_docs()) {
-            out.push_back({
-                {"label", std::string{builtin.name}},
-                {"kind", completion_kind::FUNCTION},
-                {"detail", std::string{builtin.signature}},
-                {"documentation", {{"kind", "markdown"}, {"value", std::string{builtin.doc}}}},
-                {"filterText", std::string{builtin.name}},
-                {"textEdit", {{"range", replaced}, {"newText", std::string{builtin.name}}}},
-            });
+            if (!types_only || builtin.signature.ends_with(RETURNS_TYPE)) { add_builtin(builtin); }
         }
     }};
 
     switch (context.place) {
-    case completion_place::BUILTIN:  add_builtins(); return out;
+    case completion_place::BUILTIN:  add_builtins(false); return out;
     case completion_place::MEMBER:
     case completion_place::IMPLICIT:
     case completion_place::FIELD_NAME:
@@ -401,26 +518,47 @@ auto completion_items(const mod::module_t&      module,
 
     if (in_capture_clause(module, target)) { return local_scope_completions(module, target); }
 
+    const auto place{name_place_of(context)};
+    const bool types_only{place == name_place::TYPE};
     for (const auto& keyword : syntax::ALL_KEYWORDS) {
+        if (!keyword_fits(keyword.type, place)) { continue; }
         out.push_back({
             {"label", std::string{keyword.name}},
             {"kind", completion_kind::KEYWORD},
         });
     }
-    add_builtins();
+    // A module's top level holds declarations, which name nothing but what `@cfg` gates
+    if (place == name_place::TOP) {
+        if (const auto cfg{syntax::builtin_doc_of(syntax::builtins::CFG.name)}) {
+            add_builtin(*cfg);
+        }
+        return out;
+    }
+    add_builtins(types_only);
 
+    // A module is named for what's in it, so it fits wherever a path can start
+    out.push_back({{"label", "builtin"}, {"kind", completion_kind::MODULE}});
     for (const auto root_id : module.ast) {
+        if (const auto import_node{module.ast.get_as_opt<ast::import_stmt>(root_id)}) {
+            if (const auto named{import_node->get_name(module.ast)}) {
+                out.push_back(
+                    {{"label", std::string{named->second}}, {"kind", completion_kind::MODULE}});
+            }
+            continue;
+        }
         const auto decl{module.ast.get_as_opt<ast::decl_stmt>(root_id)};
         if (!decl || decl->is_synthesized) { continue; }
         const auto name_ident{module.ast.get_as_opt<ast::identifier_expr>(decl->name)};
-        if (!name_ident) { continue; }
+        if (!name_ident || (types_only && !declares_type(module, *decl))) { continue; }
         out.push_back({
             {"label", std::string{name_ident->name}},
             {"kind", std::to_underlying(completion_kind_of(module, *decl))},
         });
     }
 
-    for (const auto item : local_scope_completions(module, target)) { out.push_back(item); }
+    for (const auto item : local_scope_completions(module, target, types_only)) {
+        out.push_back(item);
+    }
     return out;
 }
 

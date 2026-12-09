@@ -65,6 +65,43 @@ using syntax::token_type_t;
     }
 }
 
+// Says what kind of name follows `before`: a type's, a statement's first word, or any other
+auto read_name_place(gsl::span<const syntax::token_t> before, completion_context& context) -> void {
+    isize depth{0};
+    for (const auto& token : before) {
+        if (token.type == token_type_t::LBRACE) { ++depth; }
+        if (token.type == token_type_t::RBRACE) { --depth; }
+    }
+    context.top_level = depth <= 0;
+    if (before.empty()) {
+        context.statement_start = true;
+        return;
+    }
+    const auto last{before.back().type};
+    context.statement_start = last == token_type_t::SEMICOLON || last == token_type_t::LBRACE ||
+                              last == token_type_t::RBRACE;
+
+    // A type follows a `:`, with the `^`, `&mut` and `[]` it may open with in between
+    auto at{before.size()};
+    while (at > 0) {
+        const auto type{before[at - 1].type};
+        if (type == token_type_t::RBRACKET) {
+            while (at > 0 && before[at - 1].type != token_type_t::LBRACKET) { --at; }
+            if (at > 0) { --at; }
+        } else if (type == token_type_t::CARET || type == token_type_t::CARET_MUT ||
+                   type == token_type_t::BW_AND || type == token_type_t::MUT ||
+                   type == token_type_t::VOLATILE || type == token_type_t::DYN ||
+                   type == token_type_t::IMPL) {
+            --at;
+        } else {
+            break;
+        }
+    }
+    if (at > 0 && before[at - 1].type == token_type_t::COLON) {
+        context.place = completion_place::TYPE;
+    }
+}
+
 // Makes `context` a `FIELD_NAME` when the `.` ending `before` opens an entry of `Type{ ... }`
 auto read_initializer(gsl::span<const syntax::token_t> before, completion_context& context)
     -> void {
@@ -153,7 +190,10 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         --context.replaced.start.column;
         return context;
     }
-    if (before.empty() || before.back().type != token_type_t::DOT) { return context; }
+    if (before.empty() || before.back().type != token_type_t::DOT) {
+        read_name_place(before, context);
+        return context;
+    }
 
     const auto& dot{before.back()};
     context.dot.emplace(dot.line, dot.column);

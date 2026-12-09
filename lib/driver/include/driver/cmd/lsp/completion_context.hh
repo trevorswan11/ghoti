@@ -17,6 +17,7 @@ enum class completion_place : u8 {
     MEMBER,     // After the `.` of a receiver, as `value.`
     IMPLICIT,   // After a `.` with no receiver, as `= .variant`
     FIELD_NAME, // After the `.` that opens an entry of `Type{ ... }`
+    TYPE,       // Where a type is written, as after the `:` of a declaration
     NAME,       // Anywhere a bare name can go
 };
 
@@ -24,6 +25,8 @@ struct completion_context {
     completion_place place{completion_place::NAME};
     std::string_view word{};     // The name typed up to the position, without a builtin's `@`
     source_span      replaced{}; // What an accepted item replaces, a builtin's `@` included
+    bool             statement_start{false}; // A `NAME` that begins a statement
+    bool             top_level{false};       // Outside every brace
     // The last character of a `MEMBER`'s receiver
     stdx::option<source_location> receiver_end{};
     // Where the `.` of a `MEMBER` or an `IMPLICIT` is written
