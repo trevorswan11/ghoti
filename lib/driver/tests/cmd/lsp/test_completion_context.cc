@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -14,9 +15,12 @@ namespace {
 
 using lsp::completion_place;
 
-// The context at the end of `line`, a one-line source
-[[nodiscard]] auto at_end(std::string_view line) -> lsp::completion_context {
-    return lsp::completion_context_at(line, {0, line.size()});
+// The context at the end of `text`
+[[nodiscard]] auto at_end(std::string_view text) -> lsp::completion_context {
+    const auto line{static_cast<usize>(std::ranges::count(text, '\n'))};
+    const auto last{text.rfind('\n')};
+    const auto column{last == std::string_view::npos ? text.size() : text.size() - last - 1};
+    return lsp::completion_context_at(text, {line, column});
 }
 
 } // namespace
@@ -91,6 +95,28 @@ TEST_CASE("a completion context finds the type an initializer's entry is for") {
     CHECK(at_end("let b = Box{ .w = .").place == completion_place::IMPLICIT);
     CHECK(at_end("const f = fn(): Box { .").place == completion_place::IMPLICIT);
     CHECK(at_end("match (v) { .").place == completion_place::IMPLICIT);
+}
+
+TEST_CASE("a completion context tells a type from a statement's start from an expression") {
+    CHECK(at_end("let a: ").place == completion_place::TYPE);
+    CHECK(at_end("let a: us").place == completion_place::TYPE);
+    CHECK(at_end("const f = fn(a: i32, b: ^mut ").place == completion_place::TYPE);
+    CHECK(at_end("const f = fn(a: []").place == completion_place::TYPE);
+    CHECK(at_end("const f = fn(a: [4]&").place == completion_place::TYPE);
+    CHECK(at_end("const f = fn(): ").place == completion_place::TYPE);
+    CHECK(at_end("let a: i32 = ").place == completion_place::NAME);
+
+    CHECK(at_end("").top_level);
+    CHECK(at_end("").statement_start);
+    CHECK(at_end("const a = 1;\nco").statement_start);
+    CHECK(at_end("const a = 1;\nco").top_level);
+
+    const auto body{at_end("const f = fn(): i32 {\n    let a = 1;\n    re")};
+    CHECK(body.statement_start);
+    CHECK_FALSE(body.top_level);
+    const auto inner{at_end("const f = fn(): i32 {\n    let a = 1 + ")};
+    CHECK_FALSE(inner.statement_start);
+    CHECK_FALSE(inner.top_level);
 }
 
 TEST_CASE("a completion context is a name anywhere else") {

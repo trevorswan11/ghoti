@@ -30,8 +30,8 @@ TEST_CASE("completion_items lists keywords and top-level declarations") {
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto module{UNWRAP(session->analyze(path))};
 
-    const auto items = lsp::completion_items(*module, {0, 0});
-    CHECK(lsp::has_field(items, "label", "const"));     // keyword
+    // Where `42` is written, an expression
+    const auto items = lsp::completion_items(*module, {0, 19});
     CHECK(lsp::has_field(items, "label", "fn"));        // keyword
     CHECK(lsp::has_field(items, "label", "answer"));    // top-level constant
     CHECK(lsp::has_field(items, "label", "add"));       // top-level function
@@ -43,6 +43,78 @@ TEST_CASE("completion_items lists keywords and top-level declarations") {
     // A builtin carries its signature and documentation from the builtin table
     CHECK(lsp::has_field(items, "detail", "@as(comptime T: type, expression: auto): T"));
     CHECK(lsp::has_field(items, "detail", "@cfgValue(predicate): bool"));
+}
+
+TEST_CASE("completion_items offers the keywords and names that fit where the cursor is") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_scoped.gh"};
+    CHECK(loader.add("util.gh", "pub const LIMIT = 10;\n"));
+    CHECK(loader.add(path,
+                     "import \"util.gh\" as util;\n"
+                     "const Point = struct { x: i32 };\n"
+                     "const Maker = fn(comptime T: type): type { return struct { v: T }; };\n"
+                     "const LIMIT = 3;\n"
+                     "const twice = fn(comptime T: type, n: T): T {\n"
+                     "    let local: T = n;\n"
+                     "    \n"
+                     "    return local + n;\n"
+                     "};\n"
+                     "\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto has{[](const lsp::json& items, std::string_view label) {
+        return lsp::has_field(items, "label", label);
+    }};
+
+    // The module's top level: what a declaration starts with, and no names
+    const auto top = lsp::completion_items(*module, {9, 0});
+    CHECK(has(top, "const"));
+    CHECK(has(top, "pub"));
+    CHECK(has(top, "import"));
+    CHECK(has(top, "@cfg"));
+    CHECK_FALSE(has(top, "return"));
+    CHECK_FALSE(has(top, "Point"));
+    CHECK_FALSE(has(top, "@as"));
+
+    // The start of a statement in a body
+    const auto statement = lsp::completion_items(*module, {6, 4});
+    CHECK(has(statement, "let"));
+    CHECK(has(statement, "return"));
+    CHECK(has(statement, "if"));
+    CHECK(has(statement, "local"));
+    CHECK(has(statement, "util"));
+    CHECK(has(statement, "builtin"));
+    CHECK_FALSE(has(statement, "pub"));
+    CHECK_FALSE(has(statement, "mut"));
+
+    // Inside an expression, after `local + `
+    const auto expression = lsp::completion_items(*module, {7, 19});
+    CHECK(has(expression, "n"));
+    CHECK(has(expression, "LIMIT"));
+    CHECK(has(expression, "if"));
+    CHECK(has(expression, "true"));
+    CHECK(has(expression, "@as"));
+    CHECK_FALSE(has(expression, "let"));
+    CHECK_FALSE(has(expression, "return"));
+
+    // A type, after the `:` of `local`
+    const auto type = lsp::completion_items(*module, {5, 15});
+    CHECK(has(type, "Point"));
+    CHECK(has(type, "Maker"));
+    CHECK(has(type, "T"));
+    CHECK(has(type, "usize"));
+    CHECK(has(type, "fn"));
+    CHECK(has(type, "mut"));
+    CHECK(has(type, "util"));
+    CHECK(has(type, "@TypeOf"));
+    CHECK_FALSE(has(type, "LIMIT"));
+    CHECK_FALSE(has(type, "twice"));
+    CHECK_FALSE(has(type, "n"));
+    CHECK_FALSE(has(type, "local"));
+    CHECK_FALSE(has(type, "return"));
+    CHECK_FALSE(has(type, "true"));
+    CHECK_FALSE(has(type, "@as"));
 }
 
 TEST_CASE("completion_items still surfaces valid top-level declarations around a syntax error") {
@@ -60,7 +132,8 @@ TEST_CASE("completion_items still surfaces valid top-level declarations around a
     CHECK_FALSE(module->is_errored());
     CHECK_FALSE(module->parse_diagnostics.empty());
 
-    const auto items = lsp::completion_items(*module, {0, 0});
+    // Where `2` is written
+    const auto items = lsp::completion_items(*module, {2, 18});
     CHECK(lsp::has_field(items, "label", "before"));
     CHECK(lsp::has_field(items, "label", "after"));
     // A declaration that got as far as its name still declares it
