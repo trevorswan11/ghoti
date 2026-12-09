@@ -437,4 +437,43 @@ TEST_CASE("ghoti lsp shows progress while it analyzes the workspace after the op
     CHECK(session.progress() == std::vector<std::string>{"begin", "end"});
 }
 
+TEST_CASE("ghoti lsp goes from an interface and its member to what implements them, and back") {
+    const auto  uri{lsp_session::document_uri("session_implementation.gh")};
+    lsp_session session;
+    session.open(uri,
+                 "const Shape = interface {\n"
+                 "    pub const ${required}area = fn(&self): i32;\n"
+                 "};\n"
+                 "const Box = struct { w: i32 };\n"
+                 "const Dot = struct {};\n"
+                 "impl ${named}Shape for ${box}Box {\n"
+                 "    pub const ${box_area}area = fn(&self): i32 { return self.w; };\n"
+                 "}\n"
+                 "impl Shape for ${dot}Dot {\n"
+                 "    pub const ${dot_area}area = fn(&self): i32 { return 0; };\n"
+                 "}\n"
+                 "pub const main = fn(): i32 {\n"
+                 "    let b = Box{ .w = 1 };\n"
+                 "    return ${local}b.area();\n"
+                 "};\n");
+    const auto starts_of{[&](std::string_view marker) {
+        const auto found = session.request("textDocument/implementation", session.at(uri, marker));
+        std::vector<std::string> starts;
+        for (const auto& location : found["result"]) {
+            starts.emplace_back(location["range"]["start"].dump());
+        }
+        return starts;
+    }};
+    const auto at{[&](std::string_view marker) { return session.position(marker).dump(); }};
+
+    // The interface, from a use of its name, is implemented for each block's type
+    CHECK(starts_of("named") == std::vector{at("box"), at("dot")});
+    // Its member is implemented by each block's member of that name
+    CHECK(starts_of("required") == std::vector{at("box_area"), at("dot_area")});
+    // A block's member implements the interface's
+    CHECK(starts_of("box_area") == std::vector{at("required")});
+    // A local implements nothing
+    CHECK(starts_of("local").empty());
+}
+
 } // namespace ghoti::tests

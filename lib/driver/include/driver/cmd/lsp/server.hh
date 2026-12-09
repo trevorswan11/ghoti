@@ -125,6 +125,8 @@ class lsp_server final : public command {
                       state&                                  server) -> stdx::option<lsp::reply>;
     auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
+    auto handle_implementation(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
     auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)

@@ -24,6 +24,7 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
 #include "support/source_file.hh"
@@ -118,6 +119,8 @@ class analysis_snapshot {
 
     // Every definition's uses, found on the first request that needs them
     [[nodiscard]] auto references() -> const reference_index&;
+    // What every `impl` block implements and for which type, found the same way
+    [[nodiscard]] auto relations() -> const relation_index&;
 
     // Top-level symbols of every reached module whose name contains `query`, case-insensitively
     [[nodiscard]] auto workspace_symbols(std::string_view query) -> json;
@@ -158,6 +161,8 @@ class analysis_snapshot {
     touched_modules                    diagnostics_;
     std::once_flag                     references_found_;
     stdx::option<reference_index>      references_;
+    std::once_flag                     relations_found_;
+    stdx::option<relation_index>       relations_;
 };
 
 } // namespace ghoti::lsp

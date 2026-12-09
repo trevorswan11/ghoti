@@ -82,7 +82,7 @@ auto definition_location_at(const mod::module_manager& manager,
     return current_symbol(manager, *found->symbol).transform(location_of);
 }
 
-auto reference_index::id_of(const symbol_ref& symbol) -> symbol_id {
+auto id_of(const symbol_ref& symbol) -> symbol_id {
     const auto& owner{*symbol.owner};
     return {owner.path, owner.index.symbols().key_of(owner, symbol.name)};
 }
