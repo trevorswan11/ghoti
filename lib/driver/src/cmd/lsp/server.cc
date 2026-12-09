@@ -5,6 +5,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -40,6 +41,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/line_mapping.hh"
 #include "driver/cmd/lsp/member_completion.hh"
+#include "driver/cmd/lsp/navigation.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"
@@ -124,13 +126,20 @@ auto request_id(lsp::json_view message) -> stdx::option<lsp::json> {
     return lsp::json{message.member("id")};
 }
 
+// Requests that lead from a name to a declaration
+auto is_navigation(std::string_view method) -> bool {
+    return method == "textDocument/definition" || method == "textDocument/declaration" ||
+           method == "textDocument/typeDefinition";
+}
+
 // Requests answered from an analysis, which must cover the text as it was when they arrived
 auto is_analysis_query(std::string_view method) -> bool {
-    return method == "textDocument/hover" || method == "textDocument/definition" ||
-           method == "textDocument/documentSymbol" || method == "workspace/symbol" ||
-           method == "textDocument/completion" || method == "textDocument/references" ||
-           method == "textDocument/rename" || method == "textDocument/prepareRename" ||
-           method == "textDocument/signatureHelp" || method == "textDocument/implementation";
+    return method == "textDocument/hover" || is_navigation(method) ||
+           method == "textDocument/documentLink" || method == "textDocument/documentSymbol" ||
+           method == "workspace/symbol" || method == "textDocument/completion" ||
+           method == "textDocument/references" || method == "textDocument/rename" ||
+           method == "textDocument/prepareRename" || method == "textDocument/signatureHelp" ||
+           method == "textDocument/implementation";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -225,21 +234,52 @@ auto edits_since(const std::filesystem::path& path,
     return lsp::line_mapping::between(std::string_view{*before}, *after);
 }
 
-// Shifts `snap`'s `location` across untouched edits; unread files (e.g. builtins) stay put
-auto relocated(lsp::json location, lsp::analysis_snapshot& snap, lsp::document_store& store)
-    -> stdx::option<lsp::json> {
-    const auto uri{location["uri"].get_as_opt<std::string>()};
+// Shifts the ranges at `ranges` in `value` across the edits made since `snap` to the file `uri`
+// names; unread files (e.g. builtins) stay put
+auto shift_ranges(lsp::json&                              value,
+                  stdx::option<std::string>               uri,
+                  std::initializer_list<std::string_view> ranges,
+                  lsp::analysis_snapshot&                 snap,
+                  lsp::document_store&                    store) -> bool {
     const auto path{uri ? path_utils::uri_to_path(*uri) : stdx::none};
     const auto mapping{path ? edits_since(*path, snap, store) : stdx::none};
-    if (!mapping || mapping->is_identity()) { return location; }
+    if (!mapping || mapping->is_identity()) { return true; }
 
-    for (const std::string_view end : {"/range/start/line", "/range/end/line"}) {
-        const auto found{location.at_pointer_opt(end)};
-        const auto line{found ? found->get_as_opt<usize>() : stdx::none};
-        const auto moved{line ? mapping->to_after(*line) : stdx::none};
-        if (!moved || !location.set_at(end, *moved)) { return stdx::none; }
+    for (const auto range : ranges) {
+        for (const std::string_view end : {"/start/line", "/end/line"}) {
+            const auto pointer{fmt::format("{}{}", range, end)};
+            const auto found{value.at_pointer_opt(pointer)};
+            const auto line{found ? found->get_as_opt<usize>() : stdx::none};
+            const auto moved{line ? mapping->to_after(*line) : stdx::none};
+            if (!moved || !value.set_at(pointer, *moved)) { return false; }
+        }
     }
-    return location;
+    return true;
+}
+
+// Shifts a `Location`, or each `LocationLink` and its origin in the file `asked` names, across
+// untouched edits
+auto relocated(lsp::json               reply,
+               std::string_view        asked,
+               lsp::analysis_snapshot& snap,
+               lsp::document_store&    store) -> stdx::option<lsp::json> {
+    if (!reply.is_array()) {
+        const auto uri{reply["uri"].get_as_opt<std::string>()};
+        if (!shift_ranges(reply, uri, {"/range"}, snap, store)) { return stdx::none; }
+        return reply;
+    }
+
+    auto links = lsp::json::array();
+    for (const auto held : reply) {
+        auto       link = lsp::json{held};
+        const auto uri{link["targetUri"].get_as_opt<std::string>()};
+        if (!shift_ranges(link, uri, {"/targetRange", "/targetSelectionRange"}, snap, store) ||
+            !shift_ranges(link, std::string{asked}, {"/originSelectionRange"}, snap, store)) {
+            return stdx::none;
+        }
+        links.push_back(std::move(link));
+    }
+    return links;
 }
 
 // Converts locations into a client's, finding each file's URI and source once
@@ -257,6 +297,18 @@ class location_writer {
 
     [[nodiscard]] auto range_of(const located_span& loc) -> lsp::json {
         return lsp::range_of(loc.span, *file_of(loc.path).source);
+    }
+
+    // A `LocationLink` from the name asked about in `asked` to the whole declaration it leads to
+    [[nodiscard]] auto link(const lsp::navigation_target& target, const source_file& asked)
+        -> lsp::json {
+        const auto& file{file_of(target.name.path)};
+        return {
+            {"originSelectionRange", lsp::range_of(target.origin, asked)},
+            {"targetUri", file.uri},
+            {"targetRange", lsp::range_of(target.whole.span, *file.source)},
+            {"targetSelectionRange", lsp::range_of(target.name.span, *file.source)},
+        };
     }
 
   private:
@@ -479,7 +531,8 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     auto&      snap{*shared};
     const auto method{message.value("method", "")};
     if (method == "textDocument/hover") { return handle_hover(message, snap); }
-    if (method == "textDocument/definition") { return handle_definition(message, snap); }
+    if (is_navigation(method)) { return handle_navigation(message, snap); }
+    if (method == "textDocument/documentLink") { return handle_document_link(message, snap); }
     if (method == "textDocument/signatureHelp") { return handle_signature_help(message, snap); }
     if (method == "textDocument/documentSymbol") { return handle_document_symbol(message, snap); }
     if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
@@ -496,17 +549,19 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
                               state& server) -> stdx::option<lsp::reply> {
     PROFILE_FUNCTION();
     const auto method{message.value("method", "")};
-    const bool positioned{method == "textDocument/hover" || method == "textDocument/definition" ||
+    const bool positioned{method == "textDocument/hover" || is_navigation(method) ||
                           method == "textDocument/completion" ||
                           method == "textDocument/signatureHelp"};
-    if (!positioned && method != "textDocument/documentSymbol") { return stdx::none; }
+    const bool whole_document{method == "textDocument/documentSymbol" ||
+                              method == "textDocument/documentLink"};
+    if (!positioned && !whole_document) { return stdx::none; }
 
     const auto params{message.member("params")};
     const auto path{document_path(params)};
     const auto mapping{path && *path ? edits_since(**path, *snap, server.store) : stdx::none};
     if (!mapping) { return stdx::none; }
 
-    // Symbols span whole declarations, so they're only answered for a document no edit touched
+    // Symbols and links span the whole document, so they're only answered for one no edit touched
     if (!positioned) {
         if (!mapping->is_identity()) { return stdx::none; }
         return answer_query(message, snap, server);
@@ -519,12 +574,11 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
     if (!asked.set_at("/params/position/line", *asked_line)) { return stdx::none; }
 
     auto reply{answer_query(asked, snap, server)};
-    if (method != "textDocument/definition" || !reply || !*reply || (*reply)->is_null()) {
-        return reply;
-    }
+    if (!is_navigation(method) || !reply || !*reply || (*reply)->is_null()) { return reply; }
 
     // A definition found in a document edited since moves with the edits, or the query waits
-    auto moved{relocated(std::move(**reply), *snap, server.store)};
+    const auto asked_uri{params.member("textDocument").value("uri", std::string{})};
+    auto       moved{relocated(std::move(**reply), asked_uri, *snap, server.store)};
     if (!moved) { return stdx::none; }
     return lsp::reply{std::move(*moved)};
 }
@@ -686,6 +740,11 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
                            .member("workspaceEdit")
                            .value("documentChanges", false);
 
+    const auto document{params.member("capabilities").member("textDocument")};
+    definition_links_      = document.member("definition").value("linkSupport", false);
+    declaration_links_     = document.member("declaration").value("linkSupport", false);
+    type_definition_links_ = document.member("typeDefinition").value("linkSupport", false);
+
     // A client that lists the hover formats it shows and leaves markdown out gets plain text
     const auto formats{params.member("capabilities")
                            .member("textDocument")
@@ -728,6 +787,9 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"hoverProvider", true},
         {"signatureHelpProvider", {{"triggerCharacters", lsp::json::array({"(", ",", "{"})}}},
         {"definitionProvider", true},
+        {"declarationProvider", true},
+        {"typeDefinitionProvider", true},
+        {"documentLinkProvider", {{"resolveProvider", false}}},
         {"implementationProvider", true},
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
@@ -818,15 +880,41 @@ auto lsp_server::handle_hover(lsp::json_view message, lsp::analysis_snapshot& sn
     return lsp::hover_at(context, *at->module, at->target).value_or(lsp::json{});
 }
 
-auto lsp_server::handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
+auto lsp_server::handle_navigation(lsp::json_view message, lsp::analysis_snapshot& snap)
     -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    const auto definition{lsp::definition_location_at(snap.manager(), *at->module, at->target)};
-    if (!definition) { return lsp::json{}; }
-    return location_writer{snap}(*definition);
+    // A declaration is its definition here
+    const auto method{message.value("method", "")};
+    const bool typed{method == "textDocument/typeDefinition"};
+    const auto found{typed ? lsp::type_definition_at(snap.manager(), *at->module, at->target)
+                           : lsp::definition_target_at(snap.manager(), *at->module, at->target)};
+    if (!found) { return lsp::json{}; }
+
+    const bool      links{typed                                  ? type_definition_links_
+                          : method == "textDocument/declaration" ? declaration_links_
+                                                                 : definition_links_};
+    location_writer writer{snap};
+    if (!links) { return writer(found->name); }
+    return lsp::json::array({writer.link(*found, at->module->source)});
+}
+
+auto lsp_server::handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    const auto path{TRY(document_path(message.member("params")))};
+    const auto module{path ? snap.module_of(*path) : stdx::none};
+    auto       links = lsp::json::array();
+    if (!module) { return links; }
+    for (const auto& found : lsp::import_links(snap.manager(), *module)) {
+        links.push_back({
+            {"range", lsp::range_of(found.at, module->source)},
+            {"target", path_utils::path_to_uri(found.target)},
+        });
+    }
+    return links;
 }
 
 auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)

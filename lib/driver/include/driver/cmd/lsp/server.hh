@@ -127,7 +127,10 @@ class lsp_server final : public command {
         -> lsp::request_result<lsp::json>;
     auto handle_implementation(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)
+    // Definition, declaration and type definition, each as a link when the client takes one
+    auto handle_navigation(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    auto handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
@@ -167,6 +170,10 @@ class lsp_server final : public command {
     bool versioned_edits_{false};
     bool snippets_{false}; // The client inserts a completion written as a snippet
     bool markdown_hover_{true};
+    // Per navigation request, whether the client takes `LocationLink`s
+    bool definition_links_{false};
+    bool declaration_links_{false};
+    bool type_definition_links_{false};
     // Whether the client shows the server's work in progress
     bool                          reports_progress_{false};
     stdx::option<progress_report> progress_;

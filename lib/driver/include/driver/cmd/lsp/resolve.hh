@@ -42,6 +42,12 @@ struct found_declaration {
                                        gsl::span<const std::string_view> path)
     -> stdx::option<found_declaration>;
 
+// The module `import_node` brings in, if it's loaded
+[[nodiscard]] auto imported_module(const mod::module_manager& manager,
+                                   const mod::module_t&       from,
+                                   const ast::import_stmt&    import_node)
+    -> stdx::option<const mod::module_t&>;
+
 // The declaration statement `symbol` names, with the module that holds it
 [[nodiscard]] auto statement_of(const sema::index::symbol_ref& symbol)
     -> stdx::option<found_declaration>;
