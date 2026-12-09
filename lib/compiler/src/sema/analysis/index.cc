@@ -89,6 +89,36 @@ auto analyzer::is_typed(const operand& value) -> bool {
              value.is<slice_literal>() || value.is<pack_ref>());
 }
 
+auto analyzer::index_type(ast::node_id name, sema::type& type) -> void {
+    auto& m{*u_.source};
+    // The first instance of a generic body stands for the others until its bounds are read
+    if (comp_.checking_bounds()) {
+        m.set_sema_type(name, type);
+    } else {
+        DISCARD(m.set_sema_type_if(name, type));
+    }
+}
+
+auto analyzer::note_method(const source& src, const instance& fn) -> void {
+    if (!comp_.indexing(u_)) { return; }
+    // An interface's default carries the interface's declaration, so its signature names it
+    const auto& owner{*fn.owner};
+    const auto  signature{owner.uir->src_of(fn.func).as_opt<ast::node_id>()};
+    if (signature && comp_.interface_method_name(*owner.source, *signature)) {
+        note_interface_method(src, owner, fn.func);
+        return;
+    }
+    note_member_decl(src, owner, fn.decl);
+}
+
+auto analyzer::note_interface_method(const source& src, const unit& owner, inst_id func) -> void {
+    if (!comp_.indexing(u_)) { return; }
+    const auto signature{owner.uir->src_of(func).as_opt<ast::node_id>()};
+    const auto name{signature ? comp_.interface_method_name(*owner.source, *signature)
+                              : stdx::none};
+    if (name) { note_member(src, *owner.source, *name, stdx::none); }
+}
+
 auto analyzer::note_type_at(const source& src, const operand& value) -> void {
     if (!comp_.owns(u_)) { return; }
     auto&      m{*u_.source};
@@ -117,8 +147,7 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
         m.index_name(*name);
     }
 
-    // A generic body's first instance stands for the others
-    DISCARD(m.set_sema_type_if(*name, type_of(value)));
+    index_type(*name, type_of(value));
 }
 
 auto analyzer::note_expression(ast::node_id node, const operand& value) -> void {
@@ -134,7 +163,7 @@ auto analyzer::note_expression(ast::node_id node, const operand& value) -> void 
     if (kind == sema::type_kind::UNDEFINED || kind == sema::type_kind::AUTO) { return; }
 
     if (!index_pass_) { index_pass_ = comp_.next_index_pass(); }
-    if (!m.index.claim(node.get_index(), *index_pass_)) { return; }
+    if (!m.index.claim(node.get_index(), *index_pass_, comp_.checking_bounds())) { return; }
     // An expression's last instruction is its result, unless that one yields nothing
     if (kind == sema::type_kind::VOID_ && m.has_sema_type(node)) { return; }
     m.set_sema_type(node, type);
@@ -158,7 +187,7 @@ auto analyzer::note_member(const source&             src,
     if (!member) { return; }
     // A parent's module may hold older text, which the symbol is found in again by its key
     m.index_name(*member, sema::index::symbol_ref{.owner = &owner, .name = name});
-    if (type) { DISCARD(m.set_sema_type_if(*member, *type)); }
+    if (type) { index_type(*member, *type); }
 }
 
 auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id decl) -> void {
@@ -207,7 +236,7 @@ auto analyzer::note_declared_name(ast::node_id name, sema::type& type) -> void {
     if (!comp_.indexing(u_)) { return; }
     auto& m{*u_.source};
     m.index_declared(name);
-    DISCARD(m.set_sema_type_if(name, type));
+    index_type(name, type);
 }
 
 auto analyzer::note_field(const source& src, sema::type& type, usize index) -> void {

@@ -380,10 +380,10 @@ auto module_index::adopt(std::vector<occurrence> older, const mod::module_t& m) 
     finish(m);
 }
 
-auto module_index::claim(usize node, u32 pass) -> bool {
+auto module_index::claim(usize node, u32 pass, bool takes) -> bool {
     if (node >= typed_by_.size()) { typed_by_.resize(std::max(node + 1, typed_by_.size() * 2)); }
     auto& by{typed_by_[node]};
-    if (by == 0) { by = pass; }
+    if (by == 0 || takes) { by = pass; }
     return by == pass;
 }
 

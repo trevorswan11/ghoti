@@ -425,6 +425,9 @@ auto analyzer::call_stand_in(const operand&            object,
                               src);
     }
 
+    // The call names the interface's method, which no one type's impl stands for here
+    note_interface_method(src, *iface->owner, *func);
+
     // A method reading an associated item waits until the check knows those
     if (closure) { return stdx::err{stop::POISON}; }
 

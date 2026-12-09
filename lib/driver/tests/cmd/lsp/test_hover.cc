@@ -154,6 +154,42 @@ TEST_CASE("hover shows a number literal's own type") {
     CHECK(hover_text(source, {1, 4}).empty());
 }
 
+TEST_CASE("hover reads a generic's parameters and fields as they're declared") {
+    constexpr std::string_view source{
+        "const identity = fn(comptime T: type, x: T): T {\n"
+        "    return x;\n"
+        "};\n"
+        "const Pair = fn(comptime T: type): type {\n"
+        "    return struct { first: T, second: T };\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let p: Pair(i32) = .{ .first = 1, .second = 2 };\n"
+        "    return identity(i32, p.first) + @intCast(i32, identity(i64, 2));\n"
+        "};\n"};
+    // Not the `i32` of the first instance analyzed
+    CHECK(hover_text(source, {0, 38}) == "T");
+    CHECK(hover_text(source, {1, 11}) == "T");
+    CHECK(hover_text(source, {4, 20}) == "T");
+    // A use outside the generic has the type its own instance gives it
+    CHECK(hover_text(source, {8, 27}) == "i32");
+}
+
+TEST_CASE("hover reads a bounded parameter as its bound, not as one caller's type") {
+    constexpr std::string_view source{
+        "const Shape = interface { pub const area = fn(&self): i32; };\n"
+        "const Box = struct { w: i32 };\n"
+        "impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }\n"
+        "const total = fn(s: &impl Shape): i32 {\n"
+        "    return s.area();\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let b = Box{ .w = 2 };\n"
+        "    return total(&b);\n"
+        "};\n"};
+    CHECK(hover_text(source, {3, 17}) == "&impl Shape");
+    CHECK(hover_text(source, {4, 11}) == "&impl Shape");
+}
+
 TEST_CASE("hover answers on a name written as a type") {
     constexpr std::string_view source{"/// A box\n"
                                       "const Box = struct { w: i32 };\n"

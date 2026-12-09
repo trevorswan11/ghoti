@@ -131,8 +131,8 @@ class module_index {
 
     [[nodiscard]] auto symbols() const noexcept -> const symbol_table& { return symbols_; }
 
-    // Whether analysis pass `pass` types the expression node at `node`, kept by the first pass
-    [[nodiscard]] auto claim(usize node, u32 pass) -> bool;
+    // Whether `pass` types the node: the first pass keeps it unless one `takes` it over
+    [[nodiscard]] auto claim(usize node, u32 pass, bool takes = false) -> bool;
 
   private:
     auto order() -> void;

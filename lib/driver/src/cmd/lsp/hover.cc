@@ -220,6 +220,46 @@ auto std_path_for(const mod::module_manager&                   manager,
     return sema::std_path_of(spelled);
 }
 
+// A generic's parameter or field as declared (`x: T`, `&impl I`), for a name written inside it
+auto dependent_annotation(const mod::module_t&                         module,
+                          const sema::index::occurrence&               hovered,
+                          const stdx::option<sema::index::symbol_ref>& symbol)
+    -> stdx::option<std::string> {
+    if (!symbol || symbol->owner.get() != &module) { return stdx::none; }
+    const auto& table{module.index.symbols()};
+    const auto  declared{table.find(symbol->name)};
+    using sema::index::symbol_kind;
+    if (!declared || !declared->annotation ||
+        (declared->kind != symbol_kind::PARAMETER && declared->kind != symbol_kind::FIELD)) {
+        return stdx::none;
+    }
+
+    // Whether the hovered name is written in the function that declares the parameter `of`
+    const auto inside{[&](const sema::index::symbol& of) {
+        const auto generic{table.container(of)};
+        if (!generic || !generic->decl) { return false; }
+        const auto& tree{module.ast};
+        return tree.location_of(*generic->decl) <= hovered.span.start &&
+               hovered.span.start < tree.end_location_of(*generic->decl);
+    }};
+
+    const auto        type{*declared->annotation};
+    const source_span span{module.ast.location_of(type), module.ast.end_location_of(type)};
+    const auto        text{module.source_of(type)};
+    auto              dependent{(text == "auto" || text.contains("impl ")) && inside(*declared)};
+    const auto        names{module.index.occurrences()};
+    for (auto name{std::ranges::lower_bound(
+             names, span.start, {}, [](const auto& held) { return held.span.start; })};
+         name != names.end() && name->span.start < span.end;
+         ++name) {
+        if (!name->symbol || name->symbol->owner.get() != &module) { continue; }
+        const auto named{table.find(name->symbol->name)};
+        dependent = dependent || (named && named->kind == symbol_kind::PARAMETER && inside(*named));
+    }
+    if (!dependent) { return stdx::none; }
+    return collapse_whitespace(text);
+}
+
 // A generic function has no type until a call instantiates it, so it shows its written header
 auto generic_hover(const mod::module_t&                         module,
                    const sema::index::occurrence&               name,
@@ -279,6 +319,10 @@ auto hover_at(const mod::module_manager& manager,
         doc = doc ? fmt::format("{}\n\n{}", *note, *doc) : *note;
     }
     auto rendered{render_hover_type(*type, callable_params_for(declaration), type_names)};
+    // One instance typed the name, and its declaration says what every instance has
+    if (auto written{dependent_annotation(module, *name, symbol)}) {
+        rendered = std::move(*written);
+    }
 
     // A `builtin` declaration shows the std path users write, and where it really lives
     std::string signature{rendered};
