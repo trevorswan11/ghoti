@@ -135,7 +135,7 @@ auto compilation::display_value(ip::index value, usize depth) -> std::string {
     const auto st{held.type ? held.type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
     if (!aggregate || !st || depth >= MAX_DEPTH) { return mangle_value(value); }
 
-    const auto               defaults{field_defaults_.find(&*held.type)};
+    const auto               defaults{field_defaults_.find(held.type.get())};
     std::vector<std::string> fields;
     for (usize i{0}; i < aggregate->elements.size(); ++i) {
         const auto element{aggregate->elements[i]};

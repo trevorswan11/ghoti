@@ -790,6 +790,13 @@ class compilation {
         std::vector<stdx::option<decl_id>>  current;
     };
 
+    // The type declarations `finish_indexes` sizes
+    struct pending_layout {
+        gsl::not_null<mod::module_t*>    owner;
+        ast::node_id                     name;
+        gsl::not_null<const sema::type*> type;
+    };
+
   private:
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
@@ -976,16 +983,11 @@ class compilation {
     // Per module, each interface method's name by the index of its signature's node
     ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
                                  ankerl::unordered_dense::map<usize, ast::node_id>>
-                                         interface_method_names_;
-    // The type declarations `finish_indexes` sizes
-    struct pending_layout {
-        gsl::not_null<mod::module_t*>    owner;
-        ast::node_id                     name;
-        gsl::not_null<const sema::type*> type;
-    };
-    std::vector<pending_layout>          pending_layouts_;
+                                interface_method_names_;
+    std::vector<pending_layout> pending_layouts_;
     // Per struct type, the folded default of each field analysis evaluated one for
-    ankerl::unordered_dense::map<const sema::type*, std::vector<stdx::option<ip::index>>>
+    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
+                                 std::vector<stdx::option<ip::index>>>
                                          field_defaults_;
     u32                                  literal_globals_{0};
     std::vector<gsl::not_null<nominal*>> nominals_;
