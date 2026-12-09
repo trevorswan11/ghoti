@@ -40,6 +40,8 @@ struct symbol {
     stdx::option<ast::explicit_type_id> annotation{};
     // The symbol whose declaration this one is written in
     stdx::option<u32> container{};
+    // The scope it's declared in, none at the module's top level
+    stdx::opt_size scope{};
     // Hashes the path of names down to this one, so it holds while edits only move the declaration
     u64 key{0};
 };
@@ -66,13 +68,17 @@ class symbol_table {
     [[nodiscard]] auto children(const symbol& s) const -> std::vector<gsl::not_null<const symbol*>>;
     // The symbol `s` is declared in
     [[nodiscard]] auto container(const symbol& s) const -> stdx::option<const symbol&>;
+    // The names a bare identifier at `at` can stand for, the nearest scope's first
+    [[nodiscard]] auto visible_at(const mod::module_t& m, source_location at) const
+        -> std::vector<gsl::not_null<const symbol*>>;
 
   private:
-    // A declaration that holds names
+    // A declaration or a block that holds names
     struct scope {
-        source_span       span;   // Where the declaration is written
-        stdx::option<u32> symbol; // The symbol it declares if it does
-        stdx::opt_size    parent; // The holder around the symbol
+        source_span       span;    // Where it's written
+        stdx::option<u32> symbol;  // The symbol it declares if it does
+        stdx::opt_size    parent;  // The scope around it
+        bool              ordered; // Whether a name is visible only after it's declared
     };
 
   private:

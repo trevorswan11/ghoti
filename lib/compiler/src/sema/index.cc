@@ -27,11 +27,12 @@ namespace ghoti::sema::index {
 
 namespace {
 
-// A declaration other names are written in: a `const`/`let`, an `impl` block or a `test`
+// What names are written in: a `const`/`let`, an `impl` block, a `test`, or a block of code
 struct holder {
     source_span                span;
-    stdx::option<ast::node_id> decl{};  // the declaration statement, when it is one
-    std::string_view           label{}; // what an `impl` or `test` goes by
+    stdx::option<ast::node_id> decl{};       // the declaration statement, when it is one
+    std::string_view           label{};      // what an `impl` or `test` goes by
+    bool                       block{false}; // a function, loop or block, which names no path
     stdx::opt_size             parent{};
     stdx::option<u32>          symbol{};
     u64                        key{0};
@@ -130,7 +131,11 @@ class collector {
             if (named) { declare(named->first, symbol_kind::IMPORT); }
             return;
         }
+        case node_kind::BLOCK_STATEMENT:
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .block = true});
+            return;
         case node_kind::FUNCTION_EXPRESSION: {
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .block = true});
             const auto& fn{tree_.get_as<ast::function_expr>(id)};
             if (fn.self) { declare(fn.self->name, symbol_kind::PARAMETER); }
             for (const auto& param : fn.parameters) {
@@ -173,16 +178,19 @@ class collector {
             return;
         }
         case node_kind::FOR_LOOP_EXPRESSION:
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .block = true});
             std::ranges::for_each(tree_.get_as<ast::for_loop_expr>(id).captures,
                                   [&](const auto& c) { declare(c); });
             return;
         case node_kind::IF_EXPRESSION: {
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .block = true});
             const auto& branch{tree_.get_as<ast::if_expr>(id)};
             if (branch.payload_capture) { declare(*branch.payload_capture); }
             if (branch.else_capture) { declare(*branch.else_capture); }
             return;
         }
         case node_kind::MATCH_EXPRESSION:
+            holders_.emplace_back<holder>({.span = span_of(tree_, id), .block = true});
             for (const auto& arm : tree_.get_as<ast::match_expr>(id).arms) {
                 if (arm.capture) { declare(*arm.capture); }
             }
@@ -252,8 +260,12 @@ symbol_table::symbol_table(const mod::module_t& m) {
             auto& h{holders[next_holder]};
             close_before(h.span.start);
             if (!open.empty()) { h.parent = open.back(); }
-            // A declaration's key is its name's, which the walk reaches next
-            if (!h.decl) { h.key = child_key(key_under(h.parent), h.label, seen); }
+            // A declaration's key is its name's, which the walk reaches next, and a block has none
+            if (h.block) {
+                h.key = key_under(h.parent);
+            } else if (!h.decl) {
+                h.key = child_key(key_under(h.parent), h.label, seen);
+            }
             open.emplace_back(next_holder);
         }
         close_before(here);
@@ -272,7 +284,8 @@ symbol_table::symbol_table(const mod::module_t& m) {
         const bool names_holder{own != holder_of_decl.end() && under && *under == own->second};
         if (names_holder) { under = holders[own->second].parent; }
 
-        s.key = child_key(key_under(under), name_of(s), seen);
+        s.key   = child_key(key_under(under), name_of(s), seen);
+        s.scope = under;
         for (auto up{under}; up; up = holders[*up].parent) {
             if (holders[*up].symbol) {
                 s.container = holders[*up].symbol;
@@ -294,7 +307,8 @@ symbol_table::symbol_table(const mod::module_t& m) {
     if (!holders.empty()) { open_until(holders.back().span.start); }
     scopes_.reserve(holders.size());
     for (const auto& h : holders) {
-        scopes_.emplace_back(scope{.span = h.span, .symbol = h.symbol, .parent = h.parent});
+        scopes_.emplace_back<scope>(
+            {.span = h.span, .symbol = h.symbol, .parent = h.parent, .ordered = h.block});
     }
 }
 
@@ -323,6 +337,57 @@ auto symbol_table::children(const symbol& s) const -> std::vector<gsl::not_null<
 auto symbol_table::container(const symbol& s) const -> stdx::option<const symbol&> {
     if (!s.container) { return stdx::none; }
     return symbols_[*s.container];
+}
+
+auto symbol_table::visible_at(const mod::module_t& m, source_location at) const
+    -> std::vector<gsl::not_null<const symbol*>> {
+    // How far out each scope around the position is, the innermost at zero
+    ankerl::unordered_dense::map<usize, usize> depths;
+    const auto                                 after{
+        std::ranges::upper_bound(scopes_, at, {}, [](const scope& s) { return s.span.start; })};
+    if (after != scopes_.begin()) {
+        for (stdx::opt_size i{static_cast<usize>(after - scopes_.begin()) - 1}; i;
+             i = scopes_[*i].parent) {
+            if (at < scopes_[*i].span.end) { depths.emplace(*i, depths.size()); }
+        }
+    }
+
+    struct seen {
+        usize                        depth;
+        source_location              declared;
+        gsl::not_null<const symbol*> name;
+    };
+    std::vector<seen> found;
+    for (const auto& s : symbols_) {
+        // A field or a variant is reached through a value, not by its bare name
+        if (s.kind == symbol_kind::FIELD || s.kind == symbol_kind::VARIANT ||
+            s.kind == symbol_kind::INTERFACE_MEMBER) {
+            continue;
+        }
+        const auto declared{m.ast.location_of(s.name)};
+        if (!s.scope) {
+            found.emplace_back<seen>({.depth = depths.size(), .declared = declared, .name = &s});
+            continue;
+        }
+        const auto depth{depths.find(*s.scope)};
+        if (depth == depths.end() || (scopes_[*s.scope].ordered && at <= declared)) { continue; }
+        // A local isn't in scope in its own initializer, unless it's a function, which calls itself
+        const auto decl{s.decl ? m.ast.get_as_opt<ast::decl_stmt>(*s.decl) : stdx::none};
+        if (decl && scopes_[*s.scope].ordered && at < m.ast.end_location_of(*s.decl) &&
+            !(decl->value && ast::node_id{*decl->value}.is<ast::function_expr>())) {
+            continue;
+        }
+        found.emplace_back<seen>({.depth = depth->second, .declared = declared, .name = &s});
+    }
+
+    // The nearest scope first, and in one scope the latest declared, which shadows the others
+    std::ranges::sort(found, [](const seen& a, const seen& b) {
+        return a.depth != b.depth ? a.depth < b.depth : b.declared < a.declared;
+    });
+    std::vector<gsl::not_null<const symbol*>> names;
+    names.reserve(found.size());
+    for (const auto& s : found) { names.emplace_back(s.name); }
+    return names;
 }
 
 auto symbol_table::find(ast::node_id name) const -> stdx::option<const symbol&> {

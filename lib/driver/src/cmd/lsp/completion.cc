@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -20,6 +21,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
@@ -51,46 +53,29 @@ auto at_or_before(source_location a, source_location b) -> bool {
     return a.line < b.line || (a.line == b.line && a.column <= b.column);
 }
 
-// source_span is half-open [start, end)
-auto contains(source_span span, source_location point) -> bool {
-    return at_or_before(span.start, point) &&
-           (point.line < span.end.line ||
-            (point.line == span.end.line && point.column < span.end.column));
-}
-
-// Every declared name that's in scope at `target`
+// Every local name a bare identifier at `target` can stand for, a shadowed one left out
 auto local_scope_completions(const mod::module_t& module, source_location target) -> json {
-    auto out = json::array();
-
-    stdx::option<source_span> enclosing;
-    for (const auto root_id : module.ast) {
-        const source_span span{module.ast.location_of(root_id),
-                               module.ast.end_location_of(root_id)};
-        if (contains(span, target)) {
-            enclosing = span;
-            break;
-        }
-    }
-    if (!enclosing) { return out; }
-
-    for (const auto& name : module.index.occurrences()) {
-        // A use names a symbol declared elsewhere
-        const auto id{name.node()};
-        const bool declares{!name.symbol || (name.symbol->owner.get() == &module && id &&
-                                             name.symbol->name.get_index() == id->get_index())};
-        const auto start{name.span.start};
-        if (!id || !declares || !contains(*enclosing, start) || !at_or_before(start, target)) {
+    auto                                           out = json::array();
+    ankerl::unordered_dense::set<std::string_view> named;
+    for (const auto s : module.index.symbols().visible_at(module, target)) {
+        // The module's own declarations are listed with their kinds by the caller
+        using sema::index::symbol_kind;
+        if (!s->scope || s->kind == symbol_kind::LABEL || s->kind == symbol_kind::IMPORT) {
             continue;
         }
+        const auto name{module.ast.get_as<ast::identifier_expr>(s->name).name};
+        if (!named.insert(name).second) { continue; }
 
-        const auto ident{module.ast.get_as_opt<ast::identifier_expr>(*id)};
-        if (!ident) { continue; }
+        // A local function or type keeps its kind, and any other local is a variable
+        const auto decl{s->decl ? module.ast.get_as_opt<ast::decl_stmt>(*s->decl) : stdx::none};
+        const auto kind{decl ? completion_kind_of(module, *decl) : completion_kind::VARIABLE};
         out.push_back({
-            {"label", std::string{ident->name}},
-            {"kind", completion_kind::VARIABLE},
+            {"label", std::string{name}},
+            {"kind",
+             std::to_underlying(kind == completion_kind::CONSTANT ? completion_kind::VARIABLE
+                                                                  : kind)},
         });
     }
-
     return out;
 }
 
