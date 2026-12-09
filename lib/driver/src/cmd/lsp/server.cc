@@ -705,7 +705,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"implementationProvider", true},
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
-        {"completionProvider", {{"triggerCharacters", lsp::json::array({"."})}}},
+        {"completionProvider", {{"triggerCharacters", lsp::json::array({".", "@"})}}},
         {"codeActionProvider", true},
         {"referencesProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
@@ -823,8 +823,13 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    auto items = lsp::bound_member_completions(snap.manager(), *at->module, at->target);
-    if (items.is_null()) { items = lsp::completion_items(*at->module, at->target); }
+    // A bound's members are the one kind a receiver has so far, and only a receiver has them
+    const auto context{
+        lsp::completion_context_at(std::string_view{at->module->source}, at->target)};
+    auto items = context.place == lsp::completion_place::MEMBER
+                     ? lsp::bound_member_completions(snap.manager(), *at->module, at->target)
+                     : lsp::json{};
+    if (items.is_null()) { items = lsp::completion_items(*at->module, at->target, context); }
     return items;
 }
 

@@ -7,6 +7,7 @@
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/module/module.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
@@ -41,5 +42,10 @@ struct attribute_context {
 // Keyword, top-level-declaration, and local-scope `CompletionItem[]` candidates for `module`, or
 // attribute names and arguments inside an `@[...]` list
 [[nodiscard]] auto completion_items(const mod::module_t& module, source_location target) -> json;
+
+// The same, at a position whose `context` is already known
+[[nodiscard]] auto completion_items(const mod::module_t&      module,
+                                    source_location           target,
+                                    const completion_context& context) -> json;
 
 } // namespace ghoti::lsp

@@ -13,6 +13,7 @@
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "helpers/json_read.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -181,6 +182,58 @@ TEST_CASE("attribute_context_at sees the word under the cursor") {
     CHECK(on_arg.in_args_of == ast::attribute_kind::VISIBILITY);
 
     CHECK_FALSE(lsp::attribute_context_at(source, {0, 30}));
+}
+
+TEST_CASE(
+    "completion_items offers nothing in a comment or a string, and only members after a dot") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_places.gh"};
+    CHECK(loader.add(path,
+                     "/// Adds one. Then returns\n"
+                     "pub const bump = fn(n: i32): i32 {\n"
+                     "    const text = \"a.b\";\n"
+                     "    return n. + 1;\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    // After the period of a doc comment's sentence, and inside a string
+    const auto comment = lsp::completion_items(*module, {0, 13});
+    CHECK(comment.is_array());
+    CHECK(comment.empty());
+    CHECK(lsp::completion_items(*module, {2, 20}).empty());
+
+    // No keyword or builtin follows a `.`
+    const auto member = lsp::completion_items(*module, {3, 13});
+    CHECK_FALSE(lsp::has_field(member, "label", "as"));
+    CHECK_FALSE(lsp::has_field(member, "label", "@as"));
+}
+
+TEST_CASE("completion_items replaces the `@` a builtin was typed with") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_builtins.gh"};
+    CHECK(loader.add(path,
+                     "pub const main = fn(): i32 {\n"
+                     "    return @intC\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    const auto items = lsp::completion_items(*module, {1, 16});
+    REQUIRE_FALSE(items.empty());
+    CHECK_FALSE(lsp::has_field(items, "label", "const"));
+    CHECK_FALSE(lsp::has_field(items, "label", "main"));
+    for (const auto item : items) {
+        if (read<std::string>(item["label"]) != "@intCast") { continue; }
+        const auto& edit{item["textEdit"]};
+        CHECK(read<std::string>(edit["newText"]) == "@intCast");
+        CHECK(read<usize>(edit["range"]["start"]["character"]) == 11);
+        CHECK(read<usize>(edit["range"]["end"]["character"]) == 16);
+        CHECK(read<usize>(edit["range"]["start"]["line"]) == 1);
+    }
+    CHECK(lsp::has_field(items, "label", "@intCast"));
 }
 
 TEST_CASE("completion_items offers the variants a match pattern position can name") {
