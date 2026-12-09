@@ -20,6 +20,10 @@ namespace ghoti::lsp {
 [[nodiscard]] auto identifier_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id>;
 
+// The innermost expression analysis typed whose text holds `target`
+[[nodiscard]] auto expression_at(const mod::module_t& module, source_location target)
+    -> stdx::option<ast::node_id>;
+
 // What analysis typed a name as
 [[nodiscard]] auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
     -> stdx::option<sema::type&>;

@@ -76,10 +76,28 @@ auto analyzer::note_type(inst_id inst, const operand& value) -> void {
     note_type_at(src_of(inst), value);
 }
 
+// Whether `value` has a type yet: a generic has none, nor does a value waiting for a store
+auto analyzer::is_typed(const operand& value) -> bool {
+    if (const auto slot{value.as_opt<place>()}; slot && !slot->address.type) { return false; }
+    if (const auto slot{value.as_opt<comptime_place>()};
+        slot && slot->path.empty() && !comp_.alloc_at(*slot).type) {
+        return false;
+    }
+    if (const auto made{value.as_opt<gir::value>()}; made && !made->type) { return false; }
+    return !(value.is<generic_ref>() || value.is<anon_init>() || value.is<cast_ref>() ||
+             value.is<implicit_call>() || value.is<implicit_unwrap>() ||
+             value.is<slice_literal>() || value.is<pack_ref>());
+}
+
 auto analyzer::note_type_at(const source& src, const operand& value) -> void {
     if (!comp_.owns(u_)) { return; }
     auto&      m{*u_.source};
+    const auto node{src.as_opt<ast::node_id>()};
     const auto name{named_identifier(m, src, false)};
+    // An expression that names something is typed too, beside its name
+    if (node && (!name || name->get_index() != node->get_index())) {
+        note_expression(*node, value);
+    }
     if (!name) { return; }
 
     // A module hovers as the module it names
@@ -92,25 +110,34 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
 
     // Nothing hovers over a generic, or a value still waiting for its type, like an untyped
     // `let mut` before the store that types it
-    if (const auto slot{value.as_opt<place>()}; slot && !slot->address.type) { return; }
-    if (const auto slot{value.as_opt<comptime_place>()};
-        slot && slot->path.empty() && !comp_.alloc_at(*slot).type) {
-        return;
-    }
-    if (value.is<generic_ref>() || value.is<anon_init>() || value.is<cast_ref>() ||
-        value.is<implicit_call>() || value.is<implicit_unwrap>() || value.is<slice_literal>() ||
-        value.is<pack_ref>()) {
-        return;
-    }
+    if (!is_typed(value)) { return; }
 
     // A member access is found under the cursor, `.len` too though it declares nothing
-    if (const auto node{src.as_opt<ast::node_id>()};
-        comp_.indexing(u_) && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
+    if (comp_.indexing(u_) && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
         m.index_name(*name);
     }
 
     // A generic body's first instance stands for the others
     DISCARD(m.set_sema_type_if(*name, type_of(value)));
+}
+
+auto analyzer::note_expression(ast::node_id node, const operand& value) -> void {
+    auto& m{*u_.source};
+    // A statement has no type, and a node of another module's tree isn't this module's to type
+    if (!comp_.indexing(u_) || node.get_kind() >= ast::node_kind::BLOCK_STATEMENT ||
+        node.get_index() >= m.ast.get_pool_sizes().nodes_size || !is_typed(value) ||
+        value.is<module_ref>()) {
+        return;
+    }
+    auto&      type{type_of(value)};
+    const auto kind{type.get_kind()};
+    if (kind == sema::type_kind::UNDEFINED || kind == sema::type_kind::AUTO) { return; }
+
+    if (!index_pass_) { index_pass_ = comp_.next_index_pass(); }
+    if (!m.index.claim(node.get_index(), *index_pass_)) { return; }
+    // An expression's last instruction is its result, unless that one yields nothing
+    if (kind == sema::type_kind::VOID_ && m.has_sema_type(node)) { return; }
+    m.set_sema_type(node, type);
 }
 
 auto analyzer::note_resolved_member(const source& src, const operand& member) -> void {

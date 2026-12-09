@@ -240,6 +240,22 @@ auto generic_hover(const mod::module_t&                         module,
                               : fmt::format("```ghoti\n{}\n```", signature));
 }
 
+// A literal's type, which what it's given to decides: `1` is an `i64` where one is wanted
+auto literal_hover(const sema::type_name_map& type_names,
+                   const mod::module_t&       module,
+                   source_location            target) -> stdx::option<json> {
+    const auto node{expression_at(module, target)};
+    if (!node || !node->any<ast::int_literal_expr,
+                            ast::float_literal_expr,
+                            ast::string_expr,
+                            ast::bool_expr,
+                            ast::nullptr_expr>()) {
+        return stdx::none;
+    }
+    const auto rendered{module.get_sema_type(*node).to_string(type_names)};
+    return json{{"contents", {{"kind", "plaintext"}, {"value", rendered}}}};
+}
+
 } // namespace
 
 auto hover_at(const mod::module_manager& manager,
@@ -249,7 +265,7 @@ auto hover_at(const mod::module_manager& manager,
     PROFILE_FUNCTION();
     if (auto attribute{attribute_hover(module, target)}) { return attribute; }
     const auto name{name_at(module, target)};
-    if (!name) { return stdx::none; }
+    if (!name) { return literal_hover(type_names, module, target); }
 
     // A symbol a revision moved is read where it's written now
     const auto symbol{name->symbol.and_then(

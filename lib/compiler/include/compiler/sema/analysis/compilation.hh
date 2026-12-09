@@ -497,6 +497,8 @@ class compilation {
                               const stdx::option<diagnostic_note>& note = stdx::none)
         -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
+    // A number no other body's analysis has, which says who typed an expression in the index
+    [[nodiscard]] auto next_index_pass() noexcept -> u32 { return ++index_passes_; }
     // Whether names in `u` are recorded: a parent's module already holds its own
     [[nodiscard]] auto indexing(const unit& u) const noexcept -> bool {
         return opts_.index && owns(u);
@@ -951,6 +953,7 @@ class compilation {
     ankerl::unordered_dense::map<u64, diagnostic_note>                break_origins_;
     stdx::option<origin_hint>                                         origin_hint_;
     u32                                                               next_frame_{0};
+    u32                                                               index_passes_{0};
     u32                                                               literal_globals_{0};
     std::vector<gsl::not_null<nominal*>>                              nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow

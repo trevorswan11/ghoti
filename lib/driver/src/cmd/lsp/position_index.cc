@@ -3,9 +3,11 @@
 #include <string_view>
 
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 
 #include "compiler/ast/id.hh"
+#include "compiler/ast/kind.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
@@ -22,6 +24,27 @@ auto identifier_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id> {
     const auto found{name_at(module, target)};
     return found ? found->node() : stdx::none;
+}
+
+auto expression_at(const mod::module_t& module, source_location target)
+    -> stdx::option<ast::node_id> {
+    PROFILE_FUNCTION();
+    const auto&                tree{module.ast};
+    stdx::option<ast::node_id> innermost;
+    source_span                held{};
+    for (const auto id : tree.all_nodes()) {
+        if (id.get_kind() >= ast::node_kind::BLOCK_STATEMENT || !module.has_sema_type(id)) {
+            continue;
+        }
+        const source_span span{tree.location_of(id), tree.end_location_of(id)};
+        if (target < span.start || span.end <= target) { continue; }
+        // Of two that hold the position, the one inside the other
+        if (!innermost || (held.start <= span.start && span.end <= held.end)) {
+            innermost = id;
+            held      = span;
+        }
+    }
+    return innermost;
 }
 
 auto type_of(const mod::module_t& module, const sema::index::occurrence& name)

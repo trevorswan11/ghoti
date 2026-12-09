@@ -116,12 +116,16 @@ class module_index {
 
     [[nodiscard]] auto symbols() const noexcept -> const symbol_table& { return symbols_; }
 
+    // Whether analysis pass `pass` types the expression node at `node`, kept by the first pass
+    [[nodiscard]] auto claim(usize node, u32 pass) -> bool;
+
   private:
     auto order() -> void;
 
   private:
     std::vector<occurrence> occurrences_;
     symbol_table            symbols_;
+    std::vector<u32>        typed_by_; // per node, the pass that typed it, none when zero
 };
 
 // The span a written name's own identifier covers: a `m.T` type's is its member's
