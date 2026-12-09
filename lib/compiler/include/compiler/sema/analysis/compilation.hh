@@ -906,11 +906,11 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<instance*>>
         closure_bodies_;
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, gsl::not_null<generic_fn*>>
-                                                           closure_generics_;
-    function_names                                         const_functions_;
-    function_names                                         plain_functions_;
-    u32                                                    local_count_{0};
-    u32                                                    speculating_{0};
+                   closure_generics_;
+    function_names const_functions_;
+    function_names plain_functions_;
+    u32            local_count_{0};
+    u32            speculating_{0};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
     std::vector<std::function<decl_state&()>>              failed_decls_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
