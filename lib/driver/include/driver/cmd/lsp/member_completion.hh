@@ -1,6 +1,9 @@
 #pragma once
 
+#include <stdx/option.hh>
+
 #include "compiler/module/module.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -16,12 +19,16 @@ namespace ghoti::lsp {
                                             const mod::module_t&       module,
                                             source_location            target) -> json;
 
-// After `x.` where analysis typed `x`: the members of its type, null when it has no listable type
-[[nodiscard]] auto receiver_member_completions(const mod::module_manager& manager,
-                                               const relation_index&      relations,
-                                               const sema::type_name_map& type_names,
-                                               const mod::module_t&       module,
-                                               const completion_context&  context) -> json;
+// After `x.` where analysis typed `x`: the members of its type, and of every impl `applied` says
+// analysis gave it, a blanket impl's too. Null when it has none to list
+[[nodiscard]] auto
+receiver_member_completions(const mod::module_manager&                  manager,
+                            const relation_index&                       relations,
+                            const sema::type_name_map&                  type_names,
+                            const mod::module_t&                        module,
+                            const completion_context&                   context,
+                            stdx::option<const sema::applied_impl_map&> applied = stdx::none)
+    -> json;
 
 // After a `.` with no receiver: the variants and static members of the type expected there
 [[nodiscard]] auto implicit_member_completions(const mod::module_manager& manager,

@@ -949,8 +949,12 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
     if (context.place == lsp::completion_place::MEMBER) {
         items = lsp::bound_member_completions(snap.manager(), *at->module, at->target);
         if (items.is_null()) {
-            items = lsp::receiver_member_completions(
-                snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
+            items = lsp::receiver_member_completions(snap.manager(),
+                                                     snap.relations(),
+                                                     snap.ctx().user_type_names,
+                                                     *at->module,
+                                                     context,
+                                                     snap.ctx().applied_impls);
         }
     }
     if (context.place == lsp::completion_place::FIELD_NAME) {

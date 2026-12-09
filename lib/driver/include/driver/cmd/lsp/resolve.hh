@@ -57,4 +57,9 @@ struct found_declaration {
 [[nodiscard]] auto aliased_function(const found_declaration& alias)
     -> stdx::option<found_declaration>;
 
+// The interface in `owner` that declares the member named at `member`, wherever it's written,
+// like inside a constructor that returns it
+[[nodiscard]] auto interface_holding(const mod::module_t& owner, ast::node_id member)
+    -> stdx::option<const ast::interface_expr&>;
+
 } // namespace ghoti::lsp

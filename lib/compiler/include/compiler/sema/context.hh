@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
@@ -53,6 +54,19 @@ enum class deprecation_policy : u8 {
 
 // What every analysis of a program shares: the modules, the type pool and the build settings
 //
+// An `impl` block an analysis applied to a type, where the members it gives are written
+struct applied_impl {
+    gsl::not_null<const mod::module_t*> owner;
+    ast::node_id                        block;
+
+    [[nodiscard]] auto operator==(const applied_impl& other) const noexcept -> bool {
+        return owner == other.owner && block.get_index() == other.block.get_index();
+    }
+};
+
+// Per type, the `impl` blocks an indexing analysis applied to it
+using applied_impl_map = ankerl::unordered_dense::map<const type*, std::vector<applied_impl>>;
+
 // Can be constructed with as a layer over `parent`, which must be frozen (`freeze`) and outlive it.
 // What the parent holds is found there and never loaded again. The layer finds the parent's types
 // and interned values instead of creating them, takes its build settings, and continues its
@@ -86,6 +100,9 @@ struct context {
 
     // Declared names for user struct/enum/union types, for `@typeName`
     type_name_map& user_type_names;
+
+    // What completion lists on a type beyond its own members, like a blanket impl's methods
+    applied_impl_map applied_impls;
 
     // Cache of read embedded files (path string -> optional file contents)
     ankerl::unordered_dense::map<std::string, stdx::option<std::string>> embed_cache;

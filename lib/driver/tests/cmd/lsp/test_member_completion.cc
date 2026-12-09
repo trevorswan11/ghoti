@@ -99,9 +99,17 @@ namespace {
     const lsp::relation_index relations{session->get_manager()};
     const auto                context{
         lsp::completion_context_at(std::string_view{module->source}, {line, 4 + typed.size()})};
-    const auto list{implicit ? lsp::implicit_member_completions : lsp::receiver_member_completions};
-    return list(
-        session->get_manager(), relations, session->get_ctx().user_type_names, *module, context);
+    const auto& names{session->get_ctx().user_type_names};
+    if (implicit) {
+        return lsp::implicit_member_completions(
+            session->get_manager(), relations, names, *module, context);
+    }
+    return lsp::receiver_member_completions(session->get_manager(),
+                                            relations,
+                                            names,
+                                            *module,
+                                            context,
+                                            session->get_ctx().applied_impls);
 }
 
 } // namespace
@@ -353,6 +361,38 @@ TEST_CASE("self inside a method offers the type's own members") {
     REQUIRE(items.is_array());
     CHECK(lsp::has_field(items, "label", "w"));
     CHECK(lsp::has_field(items, "label", "area"));
+    CHECK(lsp::has_field(items, "label", "twice"));
+}
+
+TEST_CASE("an integer offers the methods of a blanket impl analysis applied to it") {
+    constexpr std::string_view source{
+        "const Ext = fn(comptime T: type): type {\n"
+        "    return interface { pub const twice = fn(self, b: T): T; };\n"
+        "};\n"
+        "impl(T: type) Ext(T) for T where (@typeInfo(@TypeOf(T)) == .int) {\n"
+        "    pub const twice = fn(self, b: T): T { return self + self + b; };\n"
+        "}\n"
+        "pub const main = fn(): i32 {\n"
+        "    let x: i32 = 3;\n"
+        "    _ = x.twice(1);\n"
+        "    return x.\n"
+        "};\n"};
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_blanket_members.gh"};
+    CHECK(loader.add(path, std::string{source}));
+
+    auto                      session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                module{UNWRAP(session->analyze(path))};
+    const lsp::relation_index relations{session->get_manager()};
+    const auto                items = lsp::receiver_member_completions(
+        session->get_manager(),
+        relations,
+        session->get_ctx().user_type_names,
+        *module,
+        lsp::completion_context_at(std::string_view{module->source}, {9, 13}),
+        session->get_ctx().applied_impls);
+    INFO(items.dump());
+    REQUIRE(items.is_array());
     CHECK(lsp::has_field(items, "label", "twice"));
 }
 

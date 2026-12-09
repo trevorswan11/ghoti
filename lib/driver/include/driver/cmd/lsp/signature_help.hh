@@ -31,17 +31,20 @@ struct call_context {
 [[nodiscard]] auto call_context_at(std::string_view source, source_location target)
     -> stdx::option<call_context>;
 
-// The struct initializer the cursor is inside, like `Point{ .x = 1, .y = |`
+// The struct initializer the cursor is inside, like `Point{ .x = 1, .y = |` or `.{ .x = |`
 struct initializer_context {
-    // Where the type's last name starts
-    source_location type_at;
+    // Where the `.` of an anonymous `.{` is, or the `{` after a type
+    source_location open_at;
+    // Where the type's last name starts: the one before `{`, or a declaration's annotation
+    stdx::option<source_location> type_at{};
+    bool                          anonymous{false};
     // The field whose value the cursor is in, or that it's naming
     stdx::option<std::string_view> field{};
     // The fields earlier entries name
     std::vector<std::string_view> written{};
 };
 
-// The innermost unclosed `Type{` around `target`, none outside one
+// The innermost unclosed `Type{` or `.{` around `target`, none outside one
 [[nodiscard]] auto initializer_context_at(std::string_view source, source_location target)
     -> stdx::option<initializer_context>;
 

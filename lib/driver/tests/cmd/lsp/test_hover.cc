@@ -311,6 +311,41 @@ TEST_CASE("hover answers on the names analysis gives no type, keywords and opera
     CHECK(println.contains("Alias of `println`"));
 }
 
+TEST_CASE(
+    "hover inside a generic impl reads it as written, and its uses read the interface's doc") {
+    constexpr std::string_view source{
+        "const Ext = fn(comptime T: type): type {\n"
+        "    return interface {\n"
+        "        /// Twice the value.\n"
+        "        pub const twice = fn(self, b: T): T;\n"
+        "    };\n"
+        "};\n"
+        "impl(T: type) Ext(T) for T where (@typeInfo(@TypeOf(T)) == .int) {\n"
+        "    pub const twice = fn(self, b: T): T { return self + self + b; };\n"
+        "}\n"
+        "pub const main = fn(): i32 { let x: i32 = 3; return x.twice(1); };\n"};
+
+    // The requirement inside the interface a constructor returns
+    const auto required{hover_text(source, {3, 18})};
+    INFO(required);
+    CHECK(required.contains("pub const twice = fn(self, b: T): T"));
+    CHECK(required.contains("Required by `Ext`"));
+
+    // Inside the impl, not the one instance analysis gave it
+    const auto implemented{hover_text(source, {7, 14})};
+    INFO(implemented);
+    CHECK(implemented.contains("pub const twice = fn(self, b: T): T"));
+    CHECK(implemented.contains("Twice the value."));
+    CHECK(hover_code(source, {7, 25}) == "self: T");
+    CHECK(hover_code(source, {7, 31}) == "b: T");
+
+    // A call has its instance's types and the interface's doc
+    const auto called{hover_text(source, {9, 54})};
+    INFO(called);
+    CHECK(called.contains("fn(self: i32, b: i32): i32"));
+    CHECK(called.contains("Twice the value."));
+}
+
 TEST_CASE("hover on a comparison of structs names the interface method it calls") {
     constexpr std::string_view source{
         "@[derive(builtin.Comparable)]\n"

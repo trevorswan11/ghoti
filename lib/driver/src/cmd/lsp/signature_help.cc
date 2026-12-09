@@ -24,6 +24,7 @@
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
@@ -199,17 +200,25 @@ auto declared_signature(const found_declaration& found, bool receiver_passed)
     return out;
 }
 
+// Whether a declaration is a member of an `impl(T: type) ...` block
+[[nodiscard]] auto in_generic_impl(const found_declaration& found) -> bool {
+    const auto& tree{found.owner->ast};
+    return std::ranges::any_of(tree.nodes_of<ast::impl_stmt>(), [&](ast::node_id id) {
+        const auto& block{tree.get_as<ast::impl_stmt>(id)};
+        return !block.impl_params.empty() &&
+               std::ranges::any_of(block.members, [&](const auto member) {
+                   const auto decl{tree.get_as_opt<ast::decl_stmt>(member)};
+                   return decl && ast::node_id{decl->name}.get_index() ==
+                                      ast::node_id{found.decl->name}.get_index();
+               });
+    });
+}
+
 // The signature an interface writes for the member `symbol` declares
 auto interface_signature(const sema::index::symbol_ref& symbol, bool receiver_passed)
     -> stdx::option<signature> {
     const auto& owner{*symbol.owner};
-    const auto& table{owner.index.symbols()};
-    const auto  member{table.find(symbol.name)};
-    const auto  holder{member ? table.container(*member) : stdx::none};
-    const auto  decl{holder && holder->decl ? owner.ast.get_as_opt<ast::decl_stmt>(*holder->decl)
-                                            : stdx::none};
-    const auto  iface{decl && decl->value ? owner.ast.get_as_opt<ast::interface_expr>(*decl->value)
-                                          : stdx::none};
+    const auto  iface{interface_holding(owner, symbol.name)};
     if (!iface) { return stdx::none; }
     for (const auto& method : iface->methods) {
         if (ast::node_id{method.name}.get_index() != symbol.name.get_index()) { continue; }
@@ -354,56 +363,128 @@ auto call_signatures(const mod::module_manager& manager,
             add(interface_signature(*required, receiver));
         }
     }
-    // A generic's instance shows what its arguments were inferred as
+    // A generic's instance shows what its arguments were inferred as, a generic impl's method too
     const auto fn{declared ? declared_function(*declared) : stdx::none};
-    const bool generic{fn && std::ranges::any_of(fn->parameters, [](const auto& param) {
-                           return param.is_comptime_written;
-                       })};
+    const bool generic{
+        fn && (std::ranges::any_of(fn->parameters,
+                                   [](const auto& param) { return param.is_comptime_written; }) ||
+               in_generic_impl(*declared))};
     if (!declared || generic) {
         add(analyzed_signature(module, type_names, context.callee_at, receiver));
     }
     return found;
 }
 
-// A struct's fields as an initializer's signature: `Point{ x: i32, y: i32 = 0 }`
-auto initializer_signature(const mod::module_manager& manager,
-                           const mod::module_t&       module,
-                           const initializer_context& context)
+// One field of a struct as an initializer shows it: its text, name and doc
+struct field_entry {
+    std::string      text;
+    std::string_view name;
+    std::string      doc;
+};
+
+// `Point{ x: i32, y: i32 = 0 }`, marking the field being written or the first no entry names
+auto fields_signature(std::string_view                type_name,
+                      const std::vector<field_entry>& fields,
+                      const initializer_context&      context)
     -> stdx::option<std::pair<signature, usize>> {
-    const auto name{name_at(module, context.type_at)};
+    if (fields.empty()) { return stdx::none; }
+    signature           out{.label          = fmt::format("{}{{ ", type_name),
+                            .parameters     = {},
+                            .parameter_docs = {},
+                            .doc            = {}};
+    stdx::option<usize> active;
+    stdx::option<usize> unwritten;
+    for (usize i{0}; i < fields.size(); ++i) {
+        if (i > 0) { out.label += ", "; }
+        const auto start{out.label.size()};
+        out.label += fields[i].text;
+        out.parameters.emplace_back(start, out.label.size());
+        out.parameter_docs.emplace_back(fields[i].doc);
+        if (context.field && *context.field == fields[i].name) { active = i; }
+        if (!unwritten && !std::ranges::contains(context.written, fields[i].name)) {
+            unwritten = i;
+        }
+    }
+    out.label += " }";
+    return std::pair{std::move(out), active.value_or(unwritten.value_or(0))};
+}
+
+// A field as its struct writes it: `y: i32 = 0`, with its doc
+auto written_field(const mod::module_t& owner, const ast::struct_expr::field& field)
+    -> field_entry {
+    const auto& tree{owner.ast};
+    auto        end{tree.end_location_of(field.explicit_type)};
+    if (field.default_value) { end = tree.end_location_of(*field.default_value); }
+    const source_span span{tree.location_of(field.name), tree.end_location_of(field.name)};
+    const auto        doc{tree.doc_for(span)};
+    return {
+        .text = collapse_whitespace(owner.source_between(tree.location_of(field.name), end)),
+        .name = tree.get_as<ast::identifier_expr>(field.name).name,
+        .doc  = doc ? std::string{*doc} : std::string{},
+    };
+}
+
+// The fields of the struct declared where a type's name points
+auto named_fields(const mod::module_manager& manager,
+                  const mod::module_t&       module,
+                  source_location            type_at,
+                  const initializer_context& context) -> stdx::option<std::pair<signature, usize>> {
+    const auto name{name_at(module, type_at)};
     const auto symbol{name && name->symbol ? current_symbol(manager, *name->symbol) : stdx::none};
     const auto declared{symbol ? statement_of(*symbol) : stdx::none};
     if (!declared || !declared->decl->value) { return stdx::none; }
     const auto& owner{*declared->owner};
-    const auto& tree{owner.ast};
-    const auto  st{tree.get_as_opt<ast::struct_expr>(*declared->decl->value)};
-    if (!st || st->fields.empty()) { return stdx::none; }
+    const auto  st{owner.ast.get_as_opt<ast::struct_expr>(*declared->decl->value)};
+    if (!st) { return stdx::none; }
+    std::vector<field_entry> fields;
+    for (const auto& field : st->fields) { fields.emplace_back(written_field(owner, field)); }
+    return fields_signature(
+        owner.ast.get_as<ast::identifier_expr>(declared->decl->name).name, fields, context);
+}
 
-    signature out{
-        .label = fmt::format("{}{{ ", tree.get_as<ast::identifier_expr>(declared->decl->name).name),
-        .parameters     = {},
-        .parameter_docs = {},
-        .doc            = {}};
-    stdx::option<usize> active;
-    stdx::option<usize> unwritten;
-    for (usize i{0}; i < st->fields.size(); ++i) {
-        const auto& field{st->fields[i]};
-        const auto  field_name{tree.get_as<ast::identifier_expr>(field.name).name};
-        if (i > 0) { out.label += ", "; }
-        const auto start{out.label.size()};
-        auto       end{tree.end_location_of(field.explicit_type)};
-        if (field.default_value) { end = tree.end_location_of(*field.default_value); }
-        out.label += collapse_whitespace(owner.source_between(tree.location_of(field.name), end));
-        out.parameters.emplace_back(start, out.label.size());
-        const source_span span{tree.location_of(field.name), tree.end_location_of(field.name)};
-        const auto        doc{tree.doc_for(span)};
-        out.parameter_docs.emplace_back(doc ? std::string{*doc} : std::string{});
-
-        if (context.field && *context.field == field_name) { active = i; }
-        if (!unwritten && !std::ranges::contains(context.written, field_name)) { unwritten = i; }
+// The fields of a struct type analysis found, as its declaration writes them where it has one
+auto typed_fields(const sema::type&          type,
+                  const sema::type_name_map& type_names,
+                  const initializer_context& context) -> stdx::option<std::pair<signature, usize>> {
+    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    if (!st) { return stdx::none; }
+    std::vector<field_entry> fields;
+    for (usize i{0}; i < st->field_names.size(); ++i) {
+        if (i < st->ast_fields.size()) {
+            fields.emplace_back(written_field(st->enclosing, st->ast_fields[i]));
+            continue;
+        }
+        const auto shown{st->fields[i] ? st->fields[i]->to_string(type_names) : std::string{}};
+        fields.push_back({.text = fmt::format("{}: {}", st->field_names[i], shown),
+                          .name = st->field_names[i],
+                          .doc  = {}});
     }
-    out.label += " }";
-    return std::pair{std::move(out), active.value_or(unwritten.value_or(0))};
+    return fields_signature(type.to_string(type_names), fields, context);
+}
+
+// A struct initializer's fields: from the type it names, or for `.{` the type it's given
+auto initializer_signature(const mod::module_manager& manager,
+                           const sema::type_name_map& type_names,
+                           const mod::module_t&       module,
+                           const initializer_context& context)
+    -> stdx::option<std::pair<signature, usize>> {
+    if (context.type_at) {
+        if (auto named{named_fields(manager, module, *context.type_at, context)}) { return named; }
+    }
+    if (!context.anonymous) { return stdx::none; }
+
+    // Analysis typed the initializer itself, or the argument it's given as
+    const auto node{expression_at(module, context.open_at)};
+    const auto init{node && module.ast.get_as_opt<ast::initializer_expr>(*node)
+                        ? module.get_sema_type_opt(*node)
+                        : stdx::none};
+    if (init) {
+        if (auto typed{typed_fields(*init, type_names, context)}) { return typed; }
+    }
+    if (const auto expected{expected_argument_type(manager, module, context.open_at)}) {
+        return typed_fields(*expected, type_names, context);
+    }
+    return stdx::none;
 }
 
 auto to_json(const signature& sig) -> json {
@@ -464,19 +545,35 @@ auto initializer_context_at(std::string_view source, source_location target)
     const auto open{innermost_open(tokens)};
     if (!open || tokens[open->index].type != token_type_t::LBRACE) { return stdx::none; }
     const auto path{path_before(tokens, open->index)};
-    if (path.empty() || tokens[path.back()].type != token_type_t::IDENT) { return stdx::none; }
-
-    // A return type or an impl target before a body isn't a type being initialized
-    if (path.front() > 0) {
-        const auto before{tokens[path.front() - 1].type};
-        if (before == token_type_t::COLON || before == token_type_t::FOR ||
-            before == token_type_t::IMPL) {
-            return stdx::none;
+    const bool          anonymous{path.empty() && open->index > 0 &&
+                                  tokens[open->index - 1].type == token_type_t::DOT};
+    initializer_context out{.open_at = location_of(tokens[open->index])};
+    if (anonymous) {
+        // `let p: Point = .{` names its type in the annotation
+        const auto dot{open->index - 1};
+        out.open_at   = location_of(tokens[dot]);
+        out.anonymous = true;
+        if (dot > 0 && tokens[dot - 1].type == token_type_t::ASSIGN) {
+            const auto annotation{path_before(tokens, dot - 1)};
+            if (!annotation.empty() && annotation.front() > 0 &&
+                tokens[annotation.front() - 1].type == token_type_t::COLON) {
+                out.type_at = location_of(tokens[annotation.back()]);
+            }
         }
+    } else {
+        if (path.empty() || tokens[path.back()].type != token_type_t::IDENT) { return stdx::none; }
+        // A return type or an impl target before a body isn't a type being initialized
+        if (path.front() > 0) {
+            const auto before{tokens[path.front() - 1].type};
+            if (before == token_type_t::COLON || before == token_type_t::FOR ||
+                before == token_type_t::IMPL) {
+                return stdx::none;
+            }
+        }
+        out.type_at = location_of(tokens[path.back()]);
     }
 
     // Every entry starts with a `.name`, which a block's statements don't
-    initializer_context out{.type_at = location_of(tokens[path.back()])};
     i32                 depth{0};
     usize               entry{open->index + 1};
     for (usize i{open->index + 1}; i <= tokens.size(); ++i) {
@@ -519,7 +616,7 @@ auto signature_help(const mod::module_manager& manager,
         signatures = call_signatures(manager, type_names, module, *call);
         if (!signatures.empty()) { active = active_in(signatures.front(), call->active_parameter); }
     } else if (const auto init{initializer_context_at(source, target)}) {
-        if (auto fields{initializer_signature(manager, module, *init)}) {
+        if (auto fields{initializer_signature(manager, type_names, module, *init)}) {
             active = fields->second;
             signatures.emplace_back(std::move(fields->first));
         }
