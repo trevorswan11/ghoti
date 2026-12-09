@@ -186,8 +186,9 @@ class member_list {
   public:
     member_list(const mod::module_manager& manager,
                 const sema::type_name_map& type_names,
-                const mod::module_t&       from)
-        : manager_{manager}, type_names_{type_names}, from_{from} {}
+                const mod::module_t&       from,
+                bool                       of_type)
+        : manager_{manager}, type_names_{type_names}, from_{from}, of_type_{of_type} {}
 
     [[nodiscard]] auto take() -> json { return std::move(out_); }
 
@@ -205,38 +206,60 @@ class member_list {
         add(name, completion_kind::FIELD, type ? type->to_string(type_names_) : std::string{});
     }
 
-    // The methods among `members`, which a value reaches only when they take `self`
-    auto add_methods(const mod::module_t& owner, const ast::member_list& members) -> void {
+    // What `members` declare: on a value only the methods taking `self`, on a type all of them
+    auto add_declared(const mod::module_t& owner, const ast::member_list& members) -> void {
         for (const auto member : members) {
             const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(member)};
             if (!decl || !decl->value) { continue; }
             const auto name{owner.ast.get_as_opt<ast::identifier_expr>(decl->name)};
             const auto fn{owner.ast.get_as_opt<ast::function_expr>(*decl->value)};
-            if (!name || !fn || !fn->self) { continue; }
+            if (!name || (!of_type_ && (!fn || !fn->self))) { continue; }
             if (&owner != &from_ && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            if (!fn) {
+                add(name->name, completion_kind_of(owner, *decl), {});
+                continue;
+            }
             add(name->name,
-                completion_kind::METHOD,
+                fn->self ? completion_kind::METHOD : completion_kind::FUNCTION,
                 std::string{
                     owner.source_between(owner.ast.location_of(*decl->value),
                                          owner.ast.end_location_of(fn->explicit_return_type))});
         }
     }
 
-    // The methods of each `impl` block written for the type `node` declares in `owner`
-    auto add_impls(const relation_index& relations, const mod::module_t& owner, ast::node_id node)
-        -> void {
-        const auto& symbols{owner.index.symbols()};
-        const auto  declares{[&](const sema::index::symbol& s) {
-            const auto decl{s.decl ? owner.ast.get_as_opt<ast::decl_stmt>(*s.decl) : stdx::none};
-            return decl && decl->value && decl->value->get_index() == node.get_index();
-        }};
-        const auto  all{symbols.all()};
-        const auto  symbol{std::ranges::find_if(all, declares)};
-        if (symbol == all.end()) { return; }
+    // A module's top-level declarations, the ones another module can't name left out
+    auto add_module(const mod::module_t& imported) -> void {
+        const bool foreign{&imported != &from_};
+        for (const auto root : imported.ast.get_roots()) {
+            // A module it imports under a name is reached through it when the import is `pub`
+            if (const auto import_node{imported.ast.get_as_opt<ast::import_stmt>(root)}) {
+                const auto named{import_node->get_name(imported.ast)};
+                if (named && (!foreign || ast::import_stmt::is_public(root))) {
+                    add(named->second, completion_kind::MODULE, {});
+                }
+                continue;
+            }
+            const auto decl{imported.ast.get_as_opt<ast::decl_stmt>(root)};
+            if (!decl || decl->is_synthesized) { continue; }
+            const auto name{imported.ast.get_as_opt<ast::identifier_expr>(decl->name)};
+            if (!name) { continue; }
+            if (foreign && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            const auto fn{decl->value ? imported.ast.get_as_opt<ast::function_expr>(*decl->value)
+                                      : stdx::none};
+            add(name->name,
+                completion_kind_of(imported, *decl),
+                fn ? std::string{imported.source_between(
+                         imported.ast.location_of(*decl->value),
+                         imported.ast.end_location_of(fn->explicit_return_type))}
+                   : std::string{});
+        }
+    }
 
-        const auto impls{relations.impls_for({.owner = &owner, .name = symbol->name})};
+    // The methods of each `impl` block written for the type `symbol` declares
+    auto add_impls(const relation_index& relations, const sema::index::symbol_ref& symbol) -> void {
+        const auto impls{relations.impls_for(symbol)};
         for (const auto& impl : impls) {
-            add_methods(*impl.owner, impl.owner->ast.get_as<ast::impl_stmt>(impl.block).members);
+            add_declared(*impl.owner, impl.owner->ast.get_as<ast::impl_stmt>(impl.block).members);
         }
         // What a block leaves to its interface's defaults is still a method of the type
         for (const auto& impl : impls) {
@@ -256,6 +279,7 @@ class member_list {
     const mod::module_manager& manager_;
     const sema::type_name_map& type_names_;
     const mod::module_t&       from_;
+    bool                       of_type_; // Named through its type, not a value of it
     std::vector<std::string>   seen_{};
     json                       out_ = json::array();
 };
@@ -274,6 +298,102 @@ class member_list {
     }
 }
 
+// The symbol of the declaration in `owner` whose value is the expression `node`
+[[nodiscard]] auto declaring_symbol(const mod::module_t& owner, ast::node_id node)
+    -> stdx::option<sema::index::symbol_ref> {
+    const auto all{owner.index.symbols().all()};
+    const auto found{std::ranges::find_if(all, [&](const sema::index::symbol& s) {
+        const auto decl{s.decl ? owner.ast.get_as_opt<ast::decl_stmt>(*s.decl) : stdx::none};
+        return decl && decl->value && decl->value->get_index() == node.get_index();
+    })};
+    if (found == all.end()) { return stdx::none; }
+    return sema::index::symbol_ref{.owner = &owner, .name = found->name};
+}
+
+// What a value of `type` has, false when its type is one whose members aren't listed
+[[nodiscard]] auto add_value_members(member_list&               members,
+                                     const relation_index&      relations,
+                                     const sema::type_name_map& type_names,
+                                     const mod::module_t&       from,
+                                     const sema::type&          type) -> bool {
+    const auto& data{type.get_data()};
+    const auto  declared{
+        [&](const mod::module_t& owner, stdx::option<ast::node_id> node, const auto& members_of) {
+            if (!node) { return; }
+            members.add_declared(owner, members_of(*node));
+            if (const auto symbol{declaring_symbol(owner, *node)}) {
+                members.add_impls(relations, *symbol);
+            }
+        }};
+
+    if (const auto st{data.as_opt<sema::types::struct_t>()}) {
+        const bool foreign{&st->enclosing != &from};
+        for (usize i{0}; i < st->field_names.size(); ++i) {
+            if (foreign && !st->is_field_public(i)) { continue; }
+            members.add_field(st->field_names[i], st->fields[i]);
+        }
+        declared(st->enclosing, st->node, [&](ast::node_id node) -> const ast::member_list& {
+            return st->enclosing.ast.get_as<ast::struct_expr>(node).members;
+        });
+        return true;
+    }
+    if (const auto un{data.as_opt<sema::types::union_t>()}) {
+        for (usize i{0}; i < un->field_names.size(); ++i) {
+            members.add_field(un->field_names[i], un->fields[i]);
+        }
+        declared(un->enclosing, un->node, [&](ast::node_id node) -> const ast::member_list& {
+            return un->enclosing.ast.get_as<ast::union_expr>(node).members;
+        });
+        return true;
+    }
+    if (const auto en{data.as_opt<sema::types::enum_t>()}) {
+        declared(en->enclosing, en->node, [&](ast::node_id node) -> const ast::member_list& {
+            return en->enclosing.ast.get_as<ast::enum_expr>(node).members;
+        });
+        return en->node.has_value();
+    }
+
+    const auto slice{data.as_opt<sema::types::slice>()};
+    const auto array{data.as_opt<sema::types::array>()};
+    if (!slice && !array) { return false; }
+    const auto& element{slice ? slice->underlying : array->underlying};
+    members.add("len", completion_kind::FIELD, "usize");
+    members.add("ptr", completion_kind::FIELD, fmt::format("^{}", element.to_string(type_names)));
+    return true;
+}
+
+// What the type a declaration's value writes has when named: its variants and all it declares
+[[nodiscard]] auto add_type_members(member_list&          members,
+                                    const relation_index& relations,
+                                    const mod::module_t&  owner,
+                                    const ast::decl_stmt& decl) -> bool {
+    if (!decl.value) { return false; }
+    const auto& tree{owner.ast};
+    const auto  variant{[&](ast::identifier_handle name) {
+        if (const auto ident{tree.get_as_opt<ast::identifier_expr>(name)}) {
+            members.add(ident->name, completion_kind::MEMBER, {});
+        }
+    }};
+
+    stdx::option<const ast::member_list&> declared;
+    if (const auto st{tree.get_as_opt<ast::struct_expr>(*decl.value)}) {
+        declared = st->members;
+    } else if (const auto un{tree.get_as_opt<ast::union_expr>(*decl.value)}) {
+        // A union's type names its fields as the variants a value is built from
+        for (const auto& field : un->fields) { variant(field.name); }
+        declared = un->members;
+    } else if (const auto en{tree.get_as_opt<ast::enum_expr>(*decl.value)}) {
+        for (const auto& enumeration : en->enumerations) { variant(enumeration.name); }
+        declared = en->members;
+    } else {
+        return false;
+    }
+
+    members.add_declared(owner, *declared);
+    members.add_impls(relations, {.owner = &owner, .name = ast::node_id{decl.name}});
+    return true;
+}
+
 } // namespace
 
 auto receiver_member_completions(const mod::module_manager& manager,
@@ -283,52 +403,36 @@ auto receiver_member_completions(const mod::module_manager& manager,
                                  const completion_context&  context) -> json {
     PROFILE_FUNCTION();
     if (!context.receiver_end) { return nullptr; }
+
+    // A name that declares a type offers what the type has, through an alias too
+    const auto name{name_at(module, *context.receiver_end)};
+    const auto named{name ? name->symbol.and_then(sema::declaration_of) : stdx::none};
+    if (named && named->owner && named->decl) {
+        const auto& owner{*named->owner};
+        if (const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(*named->decl)}) {
+            member_list members{manager, type_names, module, true};
+            if (add_type_members(members, relations, owner, *decl)) { return members.take(); }
+            const auto path{decl->value ? path_of(owner.ast, *decl->value) : stdx::none};
+            const auto aliased{path ? resolve_declaration(manager, owner, *path) : stdx::none};
+            if (aliased && add_type_members(members, relations, *aliased->owner, *aliased->decl)) {
+                return members.take();
+            }
+        }
+    }
+
     const auto receiver{expression_at(module, *context.receiver_end)};
     const auto typed{receiver ? module.get_sema_type_opt(*receiver) : stdx::none};
     if (!typed) { return nullptr; }
-
-    const auto& type{read_through(*typed)};
-    const auto& data{type.get_data()};
-    member_list members{manager, type_names, module};
-    if (const auto st{data.as_opt<sema::types::struct_t>()}) {
-        const bool foreign{&st->enclosing != &module};
-        for (usize i{0}; i < st->field_names.size(); ++i) {
-            if (foreign && !st->is_field_public(i)) { continue; }
-            members.add_field(st->field_names[i], st->fields[i]);
-        }
-        if (st->node) {
-            const auto& expr{st->enclosing.ast.get_as<ast::struct_expr>(*st->node)};
-            members.add_methods(st->enclosing, expr.members);
-            members.add_impls(relations, st->enclosing, *st->node);
-        }
-    } else if (const auto un{data.as_opt<sema::types::union_t>()}) {
-        for (usize i{0}; i < un->field_names.size(); ++i) {
-            members.add_field(un->field_names[i], un->fields[i]);
-        }
-        if (un->node) {
-            const auto& expr{un->enclosing.ast.get_as<ast::union_expr>(*un->node)};
-            members.add_methods(un->enclosing, expr.members);
-            members.add_impls(relations, un->enclosing, *un->node);
-        }
-    } else if (const auto en{data.as_opt<sema::types::enum_t>()}) {
-        if (!en->node) { return nullptr; }
-        const auto& expr{en->enclosing.ast.get_as<ast::enum_expr>(*en->node)};
-        members.add_methods(en->enclosing, expr.members);
-        members.add_impls(relations, en->enclosing, *en->node);
-    } else if (const auto slice{data.as_opt<sema::types::slice>()}) {
-        members.add("len", completion_kind::FIELD, "usize");
-        members.add("ptr",
-                    completion_kind::FIELD,
-                    fmt::format("^{}", slice->underlying.to_string(type_names)));
-    } else if (const auto array{data.as_opt<sema::types::array>()}) {
-        members.add("len", completion_kind::FIELD, "usize");
-        members.add("ptr",
-                    completion_kind::FIELD,
-                    fmt::format("^{}", array->underlying.to_string(type_names)));
-    } else {
-        return nullptr;
+    if (const auto imported{typed->get_data().as_opt<sema::types::module_t>()}) {
+        member_list members{manager, type_names, module, true};
+        members.add_module(imported->imported);
+        return members.take();
     }
 
+    member_list members{manager, type_names, module, false};
+    if (!add_value_members(members, relations, type_names, module, read_through(*typed))) {
+        return nullptr;
+    }
     return members.take();
 }
 

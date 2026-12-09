@@ -31,8 +31,6 @@
 
 namespace ghoti::lsp {
 
-namespace {
-
 auto completion_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
     -> completion_kind {
     if (decl.value) {
@@ -48,6 +46,8 @@ auto completion_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
     return decl.has_modifier(ast::decl_modifiers::MUT) ? completion_kind::VARIABLE
                                                        : completion_kind::CONSTANT;
 }
+
+namespace {
 
 auto at_or_before(source_location a, source_location b) -> bool {
     return a.line < b.line || (a.line == b.line && a.column <= b.column);
