@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -32,6 +31,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "support/diagnostic.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -622,10 +622,9 @@ auto resolve_completion(const mod::module_manager& manager,
     const auto key{data.member("key").get_as_opt<std::string>()};
     if (!path || !key) { return out; }
     const auto owner{manager.find_loaded(std::filesystem::path{*path})};
-    u64        parsed{0};
-    const auto read{std::from_chars(key->data(), key->data() + key->size(), parsed)};
-    if (!owner || read.ec != std::errc{}) { return out; }
-    const auto symbol{owner->index.symbols().find(parsed)};
+    const auto parsed{string_utils::parse_int<u64>(*key)};
+    if (!owner || !parsed) { return out; }
+    const auto symbol{owner->index.symbols().find(*parsed)};
     const auto record{symbol ? record_of({.owner = owner.get(), .name = symbol->name})
                              : stdx::none};
     if (!record) { return out; }
