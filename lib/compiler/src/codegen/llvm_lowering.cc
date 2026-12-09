@@ -3437,7 +3437,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             }
             return nullptr;
         }
-        case syntax::builtin_t::POPCOUNT: {
+        case syntax::builtin_t::POP_COUNT: {
             VERIFY(!inst.operands.empty(), "Arity mismatch not verified during resolution");
             if (auto* val{lower_value(inst.operands[0])}) {
                 auto* fn{llvm::Intrinsic::getOrInsertDeclaration(

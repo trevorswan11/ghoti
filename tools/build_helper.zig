@@ -88,8 +88,38 @@ const BuiltinTable = struct {
         name: []const u8,
         signature: []const u8,
         doc: []const []const u8,
+        /// A form the parser handles itself, which has no `builtin_t` member
+        special: bool = false,
     };
 };
+
+/// One `GHOTI_BUILTIN(ALIGN_CAST, "@alignCast")` line per builtin in the table `json`, read from `json_path`
+pub fn builtinNames(gpa: std.mem.Allocator, json_path: []const u8, json: []const u8) ![]const u8 {
+    const table = std.json.parseFromSliceLeaky(BuiltinTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed builtin table: {t}", .{ json_path, err });
+
+    var out: std.ArrayList(u8) = .empty;
+    for (table.sections) |section| {
+        for (section.builtins) |builtin| {
+            if (builtin.special) continue;
+            if (builtin.name.len < 2 or builtin.name[0] != '@') {
+                std.process.fatal("{s}: '{s}' must be an `@name`", .{ json_path, builtin.name });
+            }
+
+            // `@bitSizeOf` is `BIT_SIZE_OF`: a capital after a small letter or digit starts a word
+            try out.appendSlice(gpa, "GHOTI_BUILTIN(");
+            for (builtin.name[1..], 1..) |c, i| {
+                const previous = builtin.name[i - 1];
+                if (std.ascii.isUpper(c) and (std.ascii.isLower(previous) or std.ascii.isDigit(previous))) {
+                    try out.append(gpa, '_');
+                }
+                try out.append(gpa, std.ascii.toUpper(c));
+            }
+            try out.print(gpa, ", \"{s}\")\n", .{builtin.name});
+        }
+    }
+    return out.items;
+}
 
 /// Writes `<out-dir>/<include-path>` holding one `{name, signature, section, doc},` row per builtin
 fn writeBuiltinRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path: []const u8, json_path: []const u8) !void {

@@ -15,6 +15,8 @@ type Builtin struct {
 	Name      string   `json:"name"`
 	Signature string   `json:"signature"`
 	Doc       []string `json:"doc"`
+	// Special marks a form the parser handles itself
+	Special bool `json:"special"`
 }
 
 // Section groups related builtins under a heading.

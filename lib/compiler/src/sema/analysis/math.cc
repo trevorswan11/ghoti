@@ -620,7 +620,7 @@ auto analyzer::math_lane(syntax::builtin_t        which,
     switch (which) {
     case builtin_t::CLZ:
     case builtin_t::CTZ:
-    case builtin_t::POPCOUNT:    return bit_count_of(which, lanes[0], src);
+    case builtin_t::POP_COUNT:   return bit_count_of(which, lanes[0], src);
     case builtin_t::BYTE_SWAP:
     case builtin_t::BIT_REVERSE: return reverse_of(which, lanes[0], src);
     case builtin_t::ABS:         return abs_of(lanes[0], src);
@@ -684,7 +684,7 @@ auto analyzer::vector_math(syntax::builtin_t         which,
     switch (which) {
     case builtin_t::CLZ:
     case builtin_t::CTZ:
-    case builtin_t::POPCOUNT: {
+    case builtin_t::POP_COUNT: {
         TRY(lanes_must_be(is_int, "integer"));
         const auto bits{std::bit_width(u64{domain_of(lane).bits})};
         result_type = &ctx.get_vector(
