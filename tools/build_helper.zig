@@ -4,6 +4,7 @@
 //! Usage:
 //!   build_helper env [KEY=VALUE]... -- <exe> [arg]...
 //!   build_helper header <out-dir> <include-path> [NAME=VALUE]...
+//!   build_helper builtins <out-dir> <include-path> <table.json>
 const std = @import("std");
 const Io = std.Io;
 
@@ -20,6 +21,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, command, "header")) {
         if (rest.len < 2) usage();
         try writeHeader(gpa, io, rest[0], rest[1], rest[2..]);
+    } else if (std.mem.eql(u8, command, "builtins")) {
+        if (rest.len != 3) usage();
+        try writeBuiltinRows(gpa, io, rest[0], rest[1], rest[2]);
     } else usage();
 }
 
@@ -69,10 +73,104 @@ fn writeHeader(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path
     try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
 }
 
+/// The builtin table the compiler and the docs site share, as its JSON file spells it
+const BuiltinTable = struct {
+    intro: []const []const u8 = &.{},
+    sections: []const Section,
+
+    const Section = struct {
+        title: []const u8,
+        intro: []const []const u8 = &.{},
+        builtins: []const Builtin,
+    };
+
+    const Builtin = struct {
+        name: []const u8,
+        signature: []const u8,
+        doc: []const []const u8,
+    };
+};
+
+/// Writes `<out-dir>/<include-path>` holding one `{name, signature, section, doc},` row per builtin
+fn writeBuiltinRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path: []const u8, json_path: []const u8) !void {
+    const json = try Io.Dir.cwd().readFileAlloc(io, json_path, gpa, .unlimited);
+    const table = std.json.parseFromSliceLeaky(BuiltinTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed builtin table: {t}", .{ json_path, err });
+
+    var contents: std.Io.Writer.Allocating = .init(gpa);
+    const w = &contents.writer;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (table.sections) |section| {
+        for (section.builtins) |builtin| {
+            if (!std.mem.startsWith(u8, builtin.signature, builtin.name)) {
+                std.process.fatal("{s}: the signature of '{s}' must start with its name", .{ json_path, builtin.name });
+            }
+            if (builtin.doc.len == 0) std.process.fatal("{s}: '{s}' has no doc", .{ json_path, builtin.name });
+            if ((try seen.getOrPut(gpa, builtin.name)).found_existing) {
+                std.process.fatal("{s}: '{s}' is listed twice", .{ json_path, builtin.name });
+            }
+
+            try w.writeByte('{');
+            try writeCxxString(w, builtin.name);
+            try w.writeAll(", ");
+            try writeCxxString(w, builtin.signature);
+            try w.writeAll(", ");
+            try writeCxxString(w, section.title);
+            try w.writeAll(", ");
+            try writeCxxString(w, try plainDoc(gpa, builtin.doc));
+            try w.writeAll("},\n");
+        }
+    }
+
+    var dir = try Io.Dir.cwd().createDirPathOpen(io, out_dir, .{});
+    defer dir.close(io);
+    if (std.fs.path.dirname(include_path)) |parent| try dir.createDirPath(io, parent);
+    try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
+}
+
+/// `blocks` as one markdown text, each `[text](target)` link cut to its text since an editor can't follow a site path
+fn plainDoc(gpa: std.mem.Allocator, blocks: []const []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (blocks, 0..) |block, n| {
+        if (n > 0) try out.appendSlice(gpa, "\n\n");
+        var in_code = false;
+        var i: usize = 0;
+        while (i < block.len) : (i += 1) {
+            const c = block[i];
+            if (c == '`') in_code = !in_code;
+            const link = if (c == '[' and !in_code) linkAt(block[i..]) else null;
+            if (link) |found| {
+                try out.appendSlice(gpa, found.text);
+                i += found.len - 1;
+            } else try out.append(gpa, c);
+        }
+    }
+    return out.items;
+}
+
+/// The link `text` starts with, and how many bytes it takes
+fn linkAt(text: []const u8) ?struct { text: []const u8, len: usize } {
+    const close = std.mem.indexOf(u8, text, "](") orelse return null;
+    if (std.mem.indexOfAny(u8, text[1..close], "[\n") != null) return null;
+    const end = std.mem.indexOfScalarPos(u8, text, close, ')') orelse return null;
+    return .{ .text = text[1..close], .len = end + 1 };
+}
+
+fn writeCxxString(w: *std.Io.Writer, text: []const u8) !void {
+    try w.writeByte('"');
+    for (text) |c| switch (c) {
+        '\\', '"' => try w.print("\\{c}", .{c}),
+        '\n' => try w.writeAll("\\n"),
+        else => try w.writeByte(c),
+    };
+    try w.writeByte('"');
+}
+
 fn usage() noreturn {
     std.process.fatal(
         \\usage:
         \\  build_helper env [KEY=VALUE]... -- <exe> [arg]...
         \\  build_helper header <out-dir> <include-path> [NAME=VALUE]...
+        \\  build_helper builtins <out-dir> <include-path> <table.json>
     , .{});
 }

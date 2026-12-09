@@ -25,10 +25,15 @@
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/syntax/builtins.hh"
+#include "compiler/syntax/lexer.hh"
+#include "compiler/syntax/token.hh"
+#include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -75,6 +80,31 @@ auto attribute_hover(const mod::module_t& entry, source_location target) -> stdx
 
     return markdown_hover(
         fmt::format("```ghoti\n@[{}]\n```\n\n---\n\n{}", spec->signature, spec->doc));
+}
+
+// A builtin's signature and documentation when `target` is on its `@name`
+auto builtin_hover(const mod::module_t& entry, source_location target) -> stdx::option<json> {
+    // Only a word written after an `@` is lexed for, since that reads the file up to it
+    const std::string_view source{entry.source};
+    auto                   start{offset_of(source, target)};
+    while (start > 0 && is_word_char(source[start - 1])) { --start; }
+    const bool on_sigil{start < source.size() && source[start] == '@'};
+    if (!on_sigil && (start == 0 || source[start - 1] != '@')) { return stdx::none; }
+
+    syntax::lexer lexer{source};
+    for (auto token{lexer.advance()};
+         token.type != syntax::token_type_t::END && token.line <= target.line;
+         token = lexer.advance()) {
+        const bool covers{token.line == target.line && token.column <= target.column &&
+                          target.column < token.column + token.slice.size()};
+        if (!covers) { continue; }
+        const auto doc{syntax::builtin_doc_of(token.slice)};
+        if (!doc) { return stdx::none; }
+        return markdown_hover(
+            fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", doc->signature, doc->doc));
+    }
+
+    return stdx::none;
 }
 
 // The declared parameters of the callable a name refers to (or declares)
@@ -291,6 +321,7 @@ auto hover_at(const mod::module_manager& manager,
               source_location            target) -> stdx::option<json> {
     PROFILE_FUNCTION();
     if (auto attribute{attribute_hover(module, target)}) { return attribute; }
+    if (auto builtin{builtin_hover(module, target)}) { return builtin; }
     const auto name{name_at(module, target)};
     if (!name) { return literal_hover(type_names, module, target); }
 

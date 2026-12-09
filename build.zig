@@ -216,6 +216,10 @@ pub const ProjectPaths = struct {
     const builtin_module = "lib/compiler/include/compiler/builtin.gh";
     const builtin_embedder = "lib/compiler/src/sema/context.cc";
 
+    // The builtin table the docs site renders, and the one file that includes its rows
+    const builtin_table = site ++ "internal/builtins/builtins.json";
+    const builtin_table_reader = "lib/compiler/src/syntax/builtin_docs.cc";
+
     // Header roots each artifact can see, hashed into its dependency stamp
     const support_deps = [_][]const u8{ support.inc, support.src };
     const compiler_deps = support_deps ++ [_][]const u8{ compiler.inc, compiler.src };
@@ -472,6 +476,16 @@ pub const BuildHelper = struct {
         for (defines) |pair| addPair(run, pair);
         return dir;
     }
+
+    /// An include directory holding `include_path`, the rows of the builtin table in `table`
+    pub fn builtinRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("builtins");
+        const dir = run.addOutputDirectoryArg("include");
+        run.addArg(include_path);
+        run.addFileArg2(table, .{ .make_absolute = true });
+        return dir;
+    }
 };
 
 /// Absolute path of `sub_path`, relative to the build root unless already absolute
@@ -611,12 +625,40 @@ fn addArtifacts(
             .link_libraries = compiler_link_libraries.wrapped.items,
             .cxx = .{
                 .files = try stdx.utils.collectFiles(b, ProjectPaths.compiler.src, .{
-                    .dropped_files = &.{std.fs.path.basename(ProjectPaths.builtin_embedder)},
+                    .dropped_files = &.{
+                        std.fs.path.basename(ProjectPaths.builtin_embedder),
+                        std.fs.path.basename(ProjectPaths.builtin_table_reader),
+                    },
                 }),
                 .flags = config.cxx_flags,
             },
         }),
     });
+
+    // A library of its own, so a changed table recompiles one file and not the compiler
+    const libbuiltin_docs = b.addLibrary(.{
+        .name = "builtin_docs",
+        .root_module = stdx.utils.createModule(b, .{
+            .target = target,
+            .optimize = config.optimize,
+            .include_paths = &.{
+                b.path(ProjectPaths.compiler.inc),
+                b.path(ProjectPaths.support.inc),
+                BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
+            },
+            .system_include_paths = &.{ boost_int128_inc, incbin_inc },
+            .config_headers = &.{config_h},
+            .link_libraries = &.{libstdx},
+            .cxx = .{
+                .files = &.{ProjectPaths.builtin_table_reader},
+                .flags = config.cxx_flags,
+            },
+        }),
+    });
+    try stdx.DepStamp.add(b, libbuiltin_docs, &ProjectPaths.compiler_deps);
+    if (config.auto_install) b.installArtifact(libbuiltin_docs);
+    if (config.cdb_steps) |cdb_steps| cdb_steps.append(&libbuiltin_docs.step);
+    libcompiler.root_module.linkLibrary(libbuiltin_docs);
     libcompiler.root_module.addCSourceFile(.{
         .file = b.path(ProjectPaths.builtin_embedder),
         .flags = try builtinEmbedderFlags(b, config.cxx_flags),

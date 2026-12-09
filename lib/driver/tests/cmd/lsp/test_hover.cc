@@ -52,6 +52,29 @@ TEST_CASE("hover names a builtin declaration by its std path where std is import
     CHECK_FALSE(without.contains("Defined in `builtin`"));
 }
 
+TEST_CASE("hover on a builtin shows its signature and documentation") {
+    const std::string_view source{"// @sizeOf in a comment\n"
+                                  "const N = @sizeOf(u32);\n"
+                                  "const W = @cfgValue(os == .windows);\n"
+                                  "pub const main = fn(): i32 { return @intCast(N); };\n"};
+
+    const auto size_of{hover_text(source, {1, 13})};
+    INFO(size_of);
+    CHECK(size_of.contains("@sizeOf(expression: auto): comptime_int"));
+    CHECK(size_of.contains("size of the provided expression in bytes"));
+
+    // On the `@` itself, and on a special form
+    CHECK(hover_text(source, {3, 36}).contains("@intCast(comptime T: type, expression: auto): T"));
+    CHECK(hover_text(source, {2, 12}).contains("@cfgValue(predicate): bool"));
+
+    // A link to the docs site is cut to its text
+    const auto type_of{hover_text("const T = @TypeOf(1, 2);\n", {0, 12})};
+    INFO(type_of);
+    CHECK(type_of.contains("their peer type:"));
+
+    CHECK_FALSE(hover_text(source, {0, 5}).contains("comptime_int"));
+}
+
 TEST_CASE("hover shows a generic function's where clause") {
     const auto text{hover_text("const pick = fn(comptime T: type, a: T, b: T): T where T: "
                                "builtin.Comparable {\n"

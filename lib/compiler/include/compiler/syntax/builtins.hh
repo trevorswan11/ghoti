@@ -3,6 +3,8 @@
 #include <array>
 #include <string_view>
 
+#include <gsl/span>
+
 #include <stdx/enum.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -442,5 +444,17 @@ constexpr std::array ALL_BUILTINS{
 [[nodiscard]] auto builtin_from_name(std::string_view name) noexcept -> stdx::option<builtin_t>;
 // A `@builtin` or special form's token type
 [[nodiscard]] auto builtin_token_opt(std::string_view name) noexcept -> stdx::option<token_type_t>;
+
+// A builtin or special form as the table shared with the docs site describes it
+struct builtin_doc {
+    std::string_view name;
+    std::string_view signature;
+    std::string_view section;
+    std::string_view doc; // Markdown
+};
+
+[[nodiscard]] auto builtin_doc_of(std::string_view name) noexcept
+    -> stdx::option<const builtin_doc&>;
+[[nodiscard]] auto all_builtin_docs() noexcept -> gsl::span<const builtin_doc>;
 
 } // namespace ghoti::syntax

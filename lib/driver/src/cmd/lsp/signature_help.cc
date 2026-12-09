@@ -18,6 +18,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/declaration.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
@@ -135,6 +136,35 @@ auto analyzed_signature(const mod::module_t&       module,
     return build_signature(ident->name, params, fn->return_type.to_string(type_names));
 }
 
+// A builtin's signature from the builtin table, its parameters cut at the top-level commas
+auto builtin_signature(std::string_view name) -> stdx::option<signature> {
+    const auto doc{syntax::builtin_doc_of(name)};
+    if (!doc) { return stdx::none; }
+    signature out{
+        .label = std::string{doc->signature}, .parameters = {}, .doc = std::string{doc->doc}};
+
+    const auto open{out.label.find('(')};
+    if (open == std::string::npos) { return out; }
+    usize depth{0};
+    auto  start{open + 1};
+    for (auto i{open}; i < out.label.size(); ++i) {
+        const char c{out.label[i]};
+        const bool closes{c == ')' && depth == 1};
+        if (closes || (c == ',' && depth == 1)) {
+            if (i > start) { out.parameters.emplace_back(start, i); }
+            if (closes) { break; }
+            // The next parameter starts after the comma's space
+            start = i + 2;
+        } else if (c == '(' || c == '[') {
+            ++depth;
+        } else if (c == ')' || c == ']') {
+            --depth;
+        }
+    }
+
+    return out;
+}
+
 } // namespace
 
 auto call_context_at(std::string_view source, source_location target)
@@ -165,6 +195,8 @@ auto call_context_at(std::string_view source, source_location target)
     while (end > 0 && (source[end - 1] == ' ' || source[end - 1] == '\t')) { --end; }
     auto start{end};
     while (start > 0 && (is_word_char(source[start - 1]) || source[start - 1] == '.')) { --start; }
+    // A builtin is called by its `@name`
+    if (start > 0 && start < end && source[start - 1] == '@') { --start; }
     const auto callee{stdx::string::substr(source, start, end - start)};
     if (callee.empty() || callee.front() == '.' || callee.back() == '.') { return stdx::none; }
 
@@ -199,7 +231,10 @@ auto signature_help(const mod::module_manager& manager,
         from = dot + 1;
     }
     stdx::option<signature> found;
-    if (const auto decl{resolve_declaration(manager, module, path)}; decl && decl->decl->value) {
+    if (context->callee.starts_with('@')) {
+        found = builtin_signature(context->callee);
+    } else if (const auto decl{resolve_declaration(manager, module, path)};
+               decl && decl->decl->value) {
         found = written_signature(*decl);
     }
     if (!found) { found = analyzed_signature(module, type_names, context->callee_at); }
