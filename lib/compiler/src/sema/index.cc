@@ -105,7 +105,10 @@ class collector {
             if (decl.is_synthesized) { return; }
             const bool is_const{decl.has_modifier(ast::decl_modifiers::COMPTIME) &&
                                 !decl.has_modifier(ast::decl_modifiers::MUT)};
-            declare(decl.name, is_const ? symbol_kind::CONSTANT : symbol_kind::VARIABLE, id);
+            declare(decl.name,
+                    is_const ? symbol_kind::CONSTANT : symbol_kind::VARIABLE,
+                    id,
+                    decl.explicit_type);
             holders_.emplace_back<holder>({.span = span_of(tree_, id), .decl = id});
             return;
         }

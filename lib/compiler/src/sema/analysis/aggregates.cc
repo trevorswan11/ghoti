@@ -112,18 +112,42 @@ auto compilation::instance_display_name(const instance& call) -> std::string {
             continue;
         }
 
-        // An enum value reads as the variant it's written as, not its integer
-        if (const auto variant{variant_name(*binding.value)}) {
-            args.emplace_back(fmt::format(".{}", *variant));
-            continue;
-        }
-
-        args.emplace_back(gir::const_value::from_interned(constants(), *binding.value).mangle());
+        args.emplace_back(display_value(*binding.value));
     }
 
     const auto name{call.source_name.empty() ? std::string_view{call.symbol}
                                              : std::string_view{call.source_name}};
     return fmt::format("{}({})", name, fmt::join(args, ", "));
+}
+
+auto compilation::display_value(ip::index value, usize depth) -> std::string {
+    if (constants().is_type(value)) { return ctx_.type_display_name(constants().type_at(value)); }
+    // An enum value reads as the variant it's written as, not its integer
+    if (const auto variant{variant_name(value)}) { return fmt::format(".{}", *variant); }
+    if (const auto fn{plain_function(value)}) {
+        return fn->source_name.empty() ? fn->symbol : fn->source_name;
+    }
+
+    // A struct names the fields it sets apart from their defaults, as `.{ .safety = false }`
+    constexpr usize MAX_DEPTH{4};
+    const auto&     held{constants().value_at(value)};
+    const auto      aggregate{held.data.as_opt<ip::aggregate_value>()};
+    const auto st{held.type ? held.type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
+    if (!aggregate || !st || depth >= MAX_DEPTH) { return mangle_value(value); }
+
+    const auto               defaults{field_defaults_.find(held.type.get())};
+    std::vector<std::string> fields;
+    for (usize i{0}; i < aggregate->elements.size(); ++i) {
+        const auto element{aggregate->elements[i]};
+        const bool defaulted{defaults != field_defaults_.end() && i < defaults->second.size() &&
+                             defaults->second[i] == element};
+        if (!element || defaulted) { continue; }
+        if (i >= st->field_names.size()) { return mangle_value(value); }
+        fields.emplace_back(
+            fmt::format(".{} = {}", st->field_names[i], display_value(*element, depth + 1)));
+    }
+    if (fields.empty()) { return ".{}"; }
+    return fmt::format(".{{ {} }}", fmt::join(fields, ", "));
 }
 
 auto compilation::call_identity(const comptime_frame& frame) -> std::vector<ip::index> {
