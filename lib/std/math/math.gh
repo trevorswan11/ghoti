@@ -219,7 +219,7 @@ test int_cast {
 }
 
 /// `a + b`, or `none` on overflow for a fixed-size integer.
-pub const add = fn(
+pub const checked_add = fn(
     a: auto,
     b: auto,
 ): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
@@ -228,9 +228,41 @@ pub const add = fn(
     return .some(sum);
 };
 
-test add {
-    @expect(add(4u8, 254u8) == .none);
-    @expect(add(4i32, 254) == .some(258));
+test checked_add {
+    @expect(checked_add(4u8, 254u8) == .none);
+    @expect(checked_add(4i32, 254) == .of(258));
+}
+
+/// `a - b`, or `none` on overflow for a fixed-size integer.
+pub const checked_sub = fn(
+    a: auto,
+    b: auto,
+): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
+    let mut difference: @TypeOf(a, b) = undefined;
+    if (@subWithOverflow(a, b, &mut difference)) return .empty;
+    return .of(difference);
+};
+
+test checked_sub {
+    @expect(checked_sub(4u8, 254u8) == .none);
+    @expect(checked_sub(-3i32, max_int(i32)) == .none);
+    @expect(checked_sub(-1i32, 2) == .of(-3));
+}
+
+/// `a * b`, or `none` on overflow for a fixed-size integer.
+pub const checked_mul = fn(
+    a: auto,
+    b: auto,
+): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
+    let mut product: @TypeOf(a, b) = undefined;
+    if (@mulWithOverflow(a, b, &mut product)) return .empty;
+    return .of(product);
+};
+
+test checked_mul {
+    @expect(checked_mul(4u8, 254u8) == .none);
+    @expect(checked_mul(-3i32, max_int(i32)) == .none);
+    @expect(checked_mul(-1i32, 2) == .of(-2));
 }
 
 const limits_ = core.math.limits;

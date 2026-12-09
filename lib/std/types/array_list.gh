@@ -304,7 +304,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
 
         /// Computes the overflow-checked addition of a and b, returned OOM if overflowed
         const checked_add = fn(a: usize, b: usize): Result(usize) {
-            return math.add(a, b).ok_or(AllocError.out_of_memory);
+            return math.checked_add(a, b).ok_or(AllocError.out_of_memory);
         };
     };
 };

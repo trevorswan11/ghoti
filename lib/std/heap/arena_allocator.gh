@@ -194,13 +194,13 @@ impl mem.AllocatorVTable for ArenaAllocator {
             let buf = addr + node_header;
             prev_capacity = node_capacity(addr);
             let start = aligned_index(buf, node.end_index, alignment)?;
-            let end = math.add(start, len)?;
+            let end = math.checked_add(start, len)?;
             if (end <= prev_capacity) {
                 node.end_index = end;
                 return .some(@ptrFromInt(^mut u8, buf + start));
             }
             // Growing the current block in place keeps everything contiguous.
-            let new_size = math.add(node_header, end)?;
+            let new_size = math.checked_add(node_header, end)?;
             if (self.backing.raw_resize(node_slice(addr), node_alignment, new_size, ret_addr)) {
                 node.size = new_size;
                 node.end_index = end;
@@ -209,9 +209,12 @@ impl mem.AllocatorVTable for ArenaAllocator {
         }
 
         // Room for the request at any alignment, plus half again so the blocks grow geometrically.
-        let min_size = math.add(math.add(node_header, alignment.to_byte_units())?, len)?;
-        let big_enough = math.add(math.add(prev_capacity, min_size)?, 16uz)?;
-        let size = math.add(big_enough, big_enough / 2uz)?;
+        let min_size = math.checked_add(
+            math.checked_add(node_header, alignment.to_byte_units())?,
+            len,
+        )?;
+        let big_enough = math.checked_add(math.checked_add(prev_capacity, min_size)?, 16uz)?;
+        let size = math.checked_add(big_enough, big_enough / 2uz)?;
         let addr = @intFromPtr(self.backing.raw_alloc(size, node_alignment, ret_addr)?);
         let buf = addr + node_header;
         let start = aligned_index(buf, 0uz, alignment)?;
