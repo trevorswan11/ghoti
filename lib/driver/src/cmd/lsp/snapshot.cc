@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <mutex>
 #include <ostream>
 #include <string>
@@ -17,6 +17,7 @@
 #include <fmt/ostream.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -26,6 +27,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/module/parse_cache.hh"
+#include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
@@ -292,15 +294,12 @@ auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
 
     // Only the best are converted, by score and then by name, so the answer stays the same
     const auto best{std::min(matches.size(), MAX_WORKSPACE_SYMBOLS)};
-    std::ranges::partial_sort(matches,
-                              matches.begin() + static_cast<std::ptrdiff_t>(best),
-                              [](const match& a, const match& b) {
-                                  if (a.score != b.score) { return a.score > b.score; }
-                                  if (a.entry->name != b.entry->name) {
-                                      return a.entry->name < b.entry->name;
-                                  }
-                                  return *a.path < *b.path;
-                              });
+    std::ranges::partial_sort(
+        matches, matches.begin() + static_cast<idiff>(best), [](const match& a, const match& b) {
+            if (a.score != b.score) { return a.score > b.score; }
+            if (a.entry->name != b.entry->name) { return a.entry->name < b.entry->name; }
+            return *a.path < *b.path;
+        });
 
     auto                                                             out = json::array();
     ankerl::unordered_dense::map<std::filesystem::path, std::string> uris;

@@ -35,6 +35,8 @@ struct completion_context {
     stdx::option<source_location> receiver_end{};
     // Where the `.` of a `MEMBER` or an `IMPLICIT` is written
     stdx::option<source_location> dot{};
+    // The name `match (name) {` is over, for an `IMPLICIT` that starts one of its arms
+    std::string_view match_subject{};
     // A `FIELD_NAME`'s type as its path is written, and the fields its entries already name
     std::vector<std::string_view> initialized{};
     std::vector<std::string_view> written{};

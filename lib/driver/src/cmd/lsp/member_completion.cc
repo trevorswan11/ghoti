@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +17,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
@@ -25,13 +25,13 @@
 #include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
-#include "support/source_file.hh"
 
 namespace ghoti::lsp {
 
@@ -532,6 +532,34 @@ auto field_name_completions(const mod::module_manager& manager,
         return nullptr;
     }
 
+    return out;
+}
+
+auto match_arm_completions(const mod::module_t&      module,
+                           source_location           target,
+                           const completion_context& context) -> json {
+    PROFILE_FUNCTION();
+    if (context.match_subject.empty()) { return nullptr; }
+    // The statement may not have parsed yet, so the name is found by scope and not in the tree
+    stdx::option<sema::type&> type;
+    for (const auto s : module.index.symbols().visible_at(module, target)) {
+        if (module.ast.get_as<ast::identifier_expr>(s->name).name == context.match_subject) {
+            type = module.get_sema_type_opt(s->name);
+            break;
+        }
+    }
+    if (!type) { return nullptr; }
+
+    const auto& data{read_through(*type).get_data()};
+    const auto  un{data.as_opt<sema::types::union_t>()};
+    const auto  en{data.as_opt<sema::types::enum_t>()};
+    if (!un && !en) { return nullptr; }
+    auto out = json::array();
+    for (const auto name : un ? un->field_names : en->variant_names) {
+        out.push_back(ranked(
+            {{"label", std::string{name}}, {"kind", std::to_underlying(completion_kind::MEMBER)}},
+            completion_rank::MEMBER));
+    }
     return out;
 }
 

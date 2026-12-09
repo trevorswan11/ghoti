@@ -7,6 +7,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
+#include <stdx/types.hh>
 
 namespace ghoti::lsp {
 

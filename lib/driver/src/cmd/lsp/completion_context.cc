@@ -142,8 +142,17 @@ auto read_initializer(gsl::span<const syntax::token_t> before, completion_contex
         return;
     }
 
-    // The type is the path right before the brace, unless a `:` makes that a return type
+    // `match (name) {` opens arms, which start with the variants of what `name` is
     const auto brace{open.back()};
+    if (brace >= 4 && before[brace - 1].type == token_type_t::RPAREN &&
+        before[brace - 2].type == token_type_t::IDENT &&
+        before[brace - 3].type == token_type_t::LPAREN &&
+        before[brace - 4].type == token_type_t::MATCH) {
+        context.match_subject = before[brace - 2].slice;
+        return;
+    }
+
+    // The type is the path right before the brace, unless a `:` makes that a return type
     if (brace == 0 || before[brace - 1].type != token_type_t::IDENT) { return; }
     auto first{brace - 1};
     while (first >= 2 && before[first - 1].type == token_type_t::DOT &&

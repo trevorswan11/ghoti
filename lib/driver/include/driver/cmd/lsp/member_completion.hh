@@ -35,4 +35,9 @@ namespace ghoti::lsp {
                                           const mod::module_t&       module,
                                           const completion_context&  context) -> json;
 
+// At the start of an arm of `match (name) {`: the variants of the type `name` has
+[[nodiscard]] auto match_arm_completions(const mod::module_t&      module,
+                                         source_location           target,
+                                         const completion_context& context) -> json;
+
 } // namespace ghoti::lsp

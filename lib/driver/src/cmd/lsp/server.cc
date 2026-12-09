@@ -29,6 +29,7 @@
 #include "driver/cmd/lsp/builtin_file.hh"
 #include "driver/cmd/lsp/code_actions.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
@@ -40,6 +41,7 @@
 #include "driver/cmd/lsp/line_mapping.hh"
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"
 #include "driver/cmd/lsp/request_pool.hh"
 #include "driver/cmd/lsp/rpc.hh"
@@ -857,10 +859,20 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
         items = lsp::implicit_member_completions(
             snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
     }
+    if (items.is_null() && context.place == lsp::completion_place::IMPLICIT) {
+        items = lsp::match_arm_completions(*at->module, at->target, context);
+    }
     if (context.place == lsp::completion_place::IMPORT_PATH) {
         items = lsp::import_path_completions(*at->module, context);
     }
-    if (items.is_null()) { items = lsp::completion_items(*at->module, at->target, context); }
+    if (items.is_null()) {
+        // An argument's place ranks the names of the type its parameter takes first
+        const auto expected{
+            context.place == lsp::completion_place::NAME
+                ? lsp::expected_argument_type(snap.manager(), *at->module, at->target)
+                : stdx::none};
+        items = lsp::completion_items(*at->module, at->target, context, expected);
+    }
 
     // A name may be one another module declares, found once enough of it is typed to search by
     const bool named{context.place == lsp::completion_place::TYPE ||
