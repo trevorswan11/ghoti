@@ -849,7 +849,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
     if (found) {
         // A method an impl gives is defined where the impl writes it, and hovers as its signature
         if (const auto method{found->as_opt<function_ref>()}) {
-            note_member_decl(src, *method->fn->owner, method->fn->decl);
+            note_method(src, *method->fn);
             note_resolved_member(src, *found);
         }
         return *found;

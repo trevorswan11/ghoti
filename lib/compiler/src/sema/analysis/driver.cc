@@ -309,6 +309,22 @@ auto compilation::run(bool keep) -> outcome {
     return out;
 }
 
+auto compilation::interface_method_name(const mod::module_t& m, ast::node_id signature)
+    -> stdx::option<ast::node_id> {
+    const auto [names, fresh]{interface_method_names_.try_emplace(&m)};
+    if (fresh) {
+        for (const auto id : m.ast.nodes_of<ast::interface_expr>()) {
+            for (const auto& method : m.ast.get_as<ast::interface_expr>(id).methods) {
+                names->second.emplace(ast::node_id{method.signature}.get_index(),
+                                      ast::node_id{method.name});
+            }
+        }
+    }
+    const auto found{names->second.find(signature.get_index())};
+    if (found == names->second.end()) { return stdx::none; }
+    return found->second;
+}
+
 auto compilation::finish_indexes() -> void {
     if (!opts_.index) { return; }
     for (usize i{inherited_units_}; i < units_.size(); ++i) {

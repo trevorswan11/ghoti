@@ -457,6 +457,42 @@ TEST_CASE("A name is defined where it's declared whatever position it's written 
     CHECK(uses_of({12, 16}).size() == 1);
 }
 
+TEST_CASE("A method called through a bound is the interface's, whatever type a caller gives") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_through_bound.gh"};
+    CHECK(loader.add(path,
+                     "const Shape = interface {\n"
+                     "    pub const area = fn(&self): i32;\n"
+                     "    pub const twice = fn(&self): i32 { return self.area() * 2; };\n"
+                     "};\n"
+                     "const Box = struct { w: i32 };\n"
+                     "impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }\n"
+                     "const total = fn(comptime T: type, s: &T): i32 where T: Shape {\n"
+                     "    return s.area();\n"
+                     "};\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let b = Box{ .w = 2 };\n"
+                     "    return total(Box, &b) + b.twice();\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    // `s.area()` names the requirement, not `Box`'s impl of it
+    const auto required{UNWRAP(lsp::definition_location_at(*module, {1, 14}))};
+    const auto through{UNWRAP(lsp::definition_location_at(*module, {7, 13}))};
+    INFO("s.area() is defined at " << through.span.start.line << ":" << through.span.start.column);
+    CHECK(through == required);
+    const auto uses{lsp::find_references(session->get_manager(), required)};
+    CHECK(std::ranges::any_of(
+        uses, [](const located_span& use) { return use.span.start == source_location{7, 13}; }));
+
+    // A default called on a value is defined at the default's name
+    const auto found{UNWRAP(lsp::definition_location_at(*module, {11, 30}))};
+    INFO("b.twice() is defined at " << found.span.start.line << ":" << found.span.start.column);
+    CHECK(found.span.start == source_location{2, 14});
+}
+
 TEST_CASE("A name written as a type is defined where it's declared and listed as a use") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_type_position.gh"};

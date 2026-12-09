@@ -1696,6 +1696,12 @@ class analyzer {
                      ast::node_id              name,
                      stdx::option<sema::type&> type) -> void;
     auto note_member_decl(const source& src, const unit& owner, decl_id decl) -> void;
+    // The declaration of the method `fn` is an instance of, named at `src`
+    auto note_method(const source& src, const instance& fn) -> void;
+    // The interface method whose signature is `func`, named at `src`
+    auto note_interface_method(const source& src, const unit& owner, inst_id func) -> void;
+    // Types a name, which the pass over a generic's declared bounds takes from an instance
+    auto index_type(ast::node_id name, sema::type& type) -> void;
     auto note_field(const source& src, sema::type& type, usize index) -> void;
     // The `.name` the initializer `init` gives the field `index` of `type` with
     auto note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
