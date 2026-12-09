@@ -771,8 +771,6 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
                 note_member(src,
                             en.enclosing,
                             ast::node_id{en.ast_enumerations[index].name},
-                            stdx::none,
-                            stdx::none,
                             owner);
             }
 

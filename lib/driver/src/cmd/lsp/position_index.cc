@@ -1,29 +1,40 @@
 #include "driver/cmd/lsp/position_index.hh"
 
-#include <algorithm>
+#include <string_view>
 
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
+#include "compiler/sema/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 
+auto name_at(const mod::module_t& module, source_location target)
+    -> stdx::option<const sema::index::occurrence&> {
+    return module.index.at(target);
+}
+
 auto identifier_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id> {
-    const auto& positions{module.identifier_positions};
-    const auto  start_of{[&module](ast::node_id id) { return module.ast.location_of(id); }};
+    const auto found{name_at(module, target)};
+    return found ? found->node() : stdx::none;
+}
 
-    // The last identifier starting at or before `target`, then the first of those starting there
-    const auto after{std::ranges::upper_bound(positions, target, {}, start_of)};
-    if (after == positions.begin()) { return stdx::none; }
-    const auto start{start_of(*std::prev(after))};
-    const auto first{std::ranges::lower_bound(positions, start, {}, start_of)};
+auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
+    -> stdx::option<sema::type&> {
+    return name.written.visit([&](auto id) { return module.get_sema_type_opt(id); });
+}
 
-    const auto end{module.ast.end_location_of(*first)};
-    if (start.line != target.line || target.column >= end.column) { return stdx::none; }
-    return *first;
+auto spelling_of(const mod::module_t& module, const sema::index::occurrence& name)
+    -> std::string_view {
+    // A name sits on one line, so its text is as long as its columns are apart
+    return stdx::string::substr(std::string_view{module.source},
+                                module.source.offset_of(name.span.start),
+                                name.span.end.column - name.span.start.column);
 }
 
 } // namespace ghoti::lsp

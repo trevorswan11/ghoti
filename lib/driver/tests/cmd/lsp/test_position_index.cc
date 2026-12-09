@@ -10,6 +10,7 @@
 
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/position_index.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "support/test.hh"
 
@@ -35,7 +36,7 @@ TEST_CASE("identifier_at finds a reference and its declaration through the side 
     CHECK(type.to_string() == "comptime_int");
 
     // get_symbol_span resolves to the declared name itself, not the whole `pub const` statement
-    const auto def_loc{UNWRAP(module->get_identifier_definition(id))};
+    const auto def_loc{UNWRAP(lsp::definition_location_at(*module, {1, 14}))};
     CHECK(def_loc.path == module->path);
     CHECK(def_loc.span.start.line == 0);
     CHECK(def_loc.span.start.column == 10);
@@ -62,7 +63,7 @@ TEST_CASE("hover-style type resolution still works around an unrelated syntax er
     const auto& type{UNWRAP(module->get_sema_type_opt(id))};
     CHECK(type.to_string() == "comptime_int");
 
-    const auto def_loc{UNWRAP(module->get_identifier_definition(id))};
+    const auto def_loc{UNWRAP(lsp::definition_location_at(*module, {1, 14}))};
     CHECK(def_loc.span.start.line == 0);
     CHECK(def_loc.span.start.column == 10);
 }
@@ -85,7 +86,7 @@ TEST_CASE("A local after a statement that fails to parse keeps its type") {
     const auto  id{UNWRAP(lsp::identifier_at(*module, {3, 11}))};
     const auto& type{UNWRAP(module->get_sema_type_opt(id))};
     CHECK(type.to_string() == "i32");
-    CHECK(UNWRAP(module->get_identifier_definition(id)).span.start.line == 2);
+    CHECK(UNWRAP(lsp::definition_location_at(*module, {3, 11})).span.start.line == 2);
 }
 
 TEST_CASE("The value before a `.` with no member yet keeps its type") {

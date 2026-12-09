@@ -73,12 +73,17 @@ auto local_scope_completions(const mod::module_t& module, source_location target
     }
     if (!enclosing) { return out; }
 
-    for (const auto id : module.identifier_positions) {
-        if (module.get_identifier_definition(id)) { continue; } // a reference, not a declaration
-        const auto start{module.ast.location_of(id)};
-        if (!contains(*enclosing, start) || !at_or_before(start, target)) { continue; }
+    for (const auto& name : module.index.occurrences()) {
+        // A use names a symbol declared elsewhere
+        const auto id{name.node()};
+        const bool declares{!name.symbol || (name.symbol->owner.get() == &module && id &&
+                                             name.symbol->name.get_index() == id->get_index())};
+        const auto start{name.span.start};
+        if (!id || !declares || !contains(*enclosing, start) || !at_or_before(start, target)) {
+            continue;
+        }
 
-        const auto ident{module.ast.get_as_opt<ast::identifier_expr>(id)};
+        const auto ident{module.ast.get_as_opt<ast::identifier_expr>(*id)};
         if (!ident) { continue; }
         out.push_back({
             {"label", std::string{ident->name}},

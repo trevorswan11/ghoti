@@ -267,6 +267,7 @@ auto compilation::run(bool keep) -> outcome {
     analyze_roots();
     drain_queue();
     check_bounded_generics();
+    finish_indexes();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
     }
@@ -306,6 +307,19 @@ auto compilation::run(bool keep) -> outcome {
 #endif
     out.gir.emplace(std::move(gir_));
     return out;
+}
+
+auto compilation::finish_indexes() -> void {
+    if (!opts_.index) { return; }
+    for (usize i{inherited_units_}; i < units_.size(); ++i) {
+        auto& m{*units_[i]->source};
+        // Nothing else indexes the names the `builtin` module was lowered with
+        if (prelude_unit_ && units_[i]->index == *prelude_unit_) {
+            astgen::index_names(m, prelude_->names);
+            continue;
+        }
+        m.index.finish(m);
+    }
 }
 
 auto compilation::analyze_roots() -> void {
@@ -450,6 +464,7 @@ auto compilation::freeze() -> void {
     }
     DISCARD(declared_names());
     drain_queue();
+    finish_indexes();
     DISCARD(diagnostics_.split_off(0));
     DISCARD(warnings_.split_off(0));
     DISCARD(logs_.split_off(0));

@@ -115,7 +115,7 @@ auto analyzed_signature(const mod::module_t&       module,
     const auto fn{target->get_data().as_opt<sema::types::function>()};
     if (!fn) { return stdx::none; }
 
-    const auto               declaration{module.get_identifier_declaration(*id)};
+    const auto               declaration{sema::declaration_at(module, *id)};
     const auto               names{declaration ? sema::callable_params(*declaration) : stdx::none};
     std::vector<std::string> params;
     for (usize i{0}; i < fn->params.size(); ++i) {

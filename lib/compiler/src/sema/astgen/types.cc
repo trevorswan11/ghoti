@@ -495,7 +495,7 @@ auto generator::namespace_members(inst_id                           inst,
         const auto  index{add_import_decl(id, import, inst)};
         decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
-            note_declared(ast::node_id{named->first}, stdx::none, stdx::none);
+            note_declared(ast::node_id{named->first});
             DISCARD(declare_member(named->second,
                                    import_location(id, import),
                                    {.kind = binding_kind::DECL, .decl = index}));
@@ -550,14 +550,12 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                                 .u32_field(0),
                             param.name)};
     if (name) {
-        note_declared(param.name, stdx::none, param.explicit_type);
-        DISCARD(declare(name->name,
-                        location_of(param.name),
-                        {.kind       = binding_kind::VALUE,
-                         .value      = added,
-                         .name_node  = ast::node_id{param.name},
-                         .annotation = param.explicit_type},
-                        bodyless));
+        note_declared(param.name);
+        DISCARD(declare(
+            name->name,
+            location_of(param.name),
+            {.kind = binding_kind::VALUE, .value = added, .name_node = ast::node_id{param.name}},
+            bodyless));
     }
     return added;
 }
@@ -743,7 +741,7 @@ auto generator::lower_function(ast::node_id                        id,
             current.captures[slot].init        = inits[i];
             current.captures[slot].reads_value = true;
             const auto value{add_un(tag::capture, {}, slot, entry.name)};
-            note_declared(entry.name, stdx::none, stdx::none);
+            note_declared(entry.name);
             DISCARD(declare(name_of(entry.name),
                             location_of(entry.name),
                             {.kind            = binding_kind::VALUE,

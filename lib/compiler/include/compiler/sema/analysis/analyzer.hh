@@ -1688,12 +1688,10 @@ class analyzer {
     auto note_type(inst_id inst, const operand& value) -> void;
     auto note_type_at(const source& src, const operand& value) -> void;
     auto note_resolved_member(const source& src, const operand& member) -> void;
-    auto note_member(const source&                       src,
-                     mod::module_t&                      owner,
-                     ast::node_id                        name,
-                     stdx::option<ast::node_id>          decl,
-                     stdx::option<ast::explicit_type_id> annotation,
-                     stdx::option<sema::type&>           type) -> void;
+    auto note_member(const source&             src,
+                     const mod::module_t&      owner,
+                     ast::node_id              name,
+                     stdx::option<sema::type&> type) -> void;
     auto note_member_decl(const source& src, const unit& owner, decl_id decl) -> void;
     auto note_field(const source& src, sema::type& type, usize index) -> void;
     // A field's or variant's declared name, found under the cursor with its type

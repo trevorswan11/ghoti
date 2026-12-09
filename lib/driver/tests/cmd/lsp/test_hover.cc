@@ -120,4 +120,15 @@ TEST_CASE("hover names a type its own analysis declared after another root's ana
     CHECK(text.contains("fn(inst: u8): Option(usize)"));
 }
 
+TEST_CASE("hover answers on a name written as a type") {
+    constexpr std::string_view source{"/// A box\n"
+                                      "const Box = struct { w: i32 };\n"
+                                      "pub const widen = fn(b: Box): Box { return b; };\n"};
+    const auto                 parameter{hover_text(source, {2, 24})};
+    INFO(parameter);
+    CHECK(parameter.contains("Box: type"));
+    CHECK(parameter.contains("A box"));
+    CHECK(hover_text(source, {2, 30}) == parameter);
+}
+
 } // namespace ghoti::tests

@@ -161,7 +161,7 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
         const auto  index{add_import_decl(id, import, stdx::none)};
         out_.root_namespace_mut().decls.emplace_back(index);
         if (const auto named{import.get_name(ast_)}) {
-            note_declared(ast::node_id{named->first}, stdx::none, stdx::none);
+            note_declared(ast::node_id{named->first});
             declare_member(named->second,
                            import_location(id, import),
                            {.kind = binding_kind::DECL, .decl = index});
@@ -335,7 +335,7 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
         (decl.attributes && decl.attributes->find(ast::attribute_kind::DEPRECATED))) {
         d.flags |= decl_flags::QUIET_DEPRECATION;
     }
-    if (!synthesized_location(decl)) { note_declared(decl.name, node, stdx::none); }
+    if (!synthesized_location(decl)) { note_declared(decl.name); }
     if (decl.extern_target) {
         d.extern_target = out_.intern(ast_.get_as<ast::string_expr>(*decl.extern_target).value);
     }
@@ -1035,49 +1035,27 @@ auto lower_module(const mod::module_t& mod, const settings& cx) -> lowered {
     return gen.run();
 }
 
-auto index_names(lowered_module& item) -> void {
-    PROFILE_FUNCTION();
-    auto& m{*item.source};
-    for (const auto& name : item.result.names) {
-        const auto declaration{
-            name.decl || name.annotation
-                ? stdx::option<sema::declaration_ref>{sema::declaration_ref{
-                      .owner = &m, .decl = name.decl, .annotation = name.annotation}}
-                : stdx::none};
-        name.use.visit([&](auto id) {
-            if (name.name) {
-                m.set_identifier_definition(id,
-                                            located_span{m.path,
-                                                         {m.ast.location_of(*name.name),
-                                                          m.ast.end_location_of(*name.name)}});
-            }
+auto index_names(lowered_module& item) -> void { index_names(*item.source, item.result.names); }
 
-            // A declared name is found under the cursor like a use
-            if constexpr (std::same_as<decltype(id), ast::node_id>) {
-                m.add_identifier_position(id);
+auto index_names(mod::module_t& m, gsl::span<const name_use> names) -> void {
+    PROFILE_FUNCTION();
+    for (const auto& name : names) {
+        name.use.visit([&](auto id) {
+            // A declared name is found under the cursor like a use, and stands for itself
+            if (name.name) {
+                m.index_name(id, sema::index::symbol_ref{.owner = &m, .name = *name.name});
+            } else if constexpr (std::same_as<decltype(id), ast::node_id>) {
+                m.index_declared(id);
             }
-            if (declaration) { m.set_identifier_declaration(id, *declaration); }
 
             // A use reads its declaration's type, which Sema gave the declared name
-            if constexpr (std::same_as<decltype(id), ast::node_id>) {
-                if (name.name && !m.has_sema_type(id) && m.has_sema_type(*name.name)) {
-                    m.set_sema_type(id, m.get_sema_type(*name.name));
-                }
+            if (name.name && !m.has_sema_type(id) && m.has_sema_type(*name.name)) {
+                m.set_sema_type(id, m.get_sema_type(*name.name));
             }
         });
     }
 
-    order_positions(m);
-}
-
-auto order_positions(mod::module_t& m) -> void {
-    // Lowering and Sema can each find the same identifier in source order
-    auto&      positions{m.identifier_positions};
-    const auto by_position{
-        [&m](ast::node_id id) { return std::pair{m.ast.location_of(id), id.get_index()}; }};
-    std::ranges::sort(positions, {}, by_position);
-    const auto repeated{std::ranges::unique(positions, {}, &ast::node_id::get_index)};
-    positions.erase(repeated.begin(), repeated.end());
+    m.index.finish(m);
 }
 
 auto lower_reachable(mod::module_t& root, const settings& cx) -> std::vector<lowered_module> {

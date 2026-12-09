@@ -14,8 +14,8 @@
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/text_shift.hh"
-#include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -123,46 +123,62 @@ auto carry_results(const mod::module_t&       before,
     if (!pairs) { return false; }
 
     const auto  same{[](auto& value) -> auto& { return value; }};
-    const auto  placed{[&](const located_span& at) { return manager.current(before, at); }};
     const auto& from{before.sema_side_tables};
     auto&       to{after.sema_side_tables};
     carry_table(from.node_types, to.node_types, pairs->old_nodes, pairs->new_nodes, same);
     carry_table(from.explicit_types, to.explicit_types, pairs->old_types, pairs->new_types, same);
-    carry_table(from.identifier_definitions,
-                to.identifier_definitions,
-                pairs->old_nodes,
-                pairs->new_nodes,
-                placed);
-    carry_table(from.explicit_type_definitions,
-                to.explicit_type_definitions,
-                pairs->old_types,
-                pairs->new_types,
-                placed);
-    carry_table(from.identifier_declarations,
-                to.identifier_declarations,
-                pairs->old_nodes,
-                pairs->new_nodes,
-                same);
-    carry_table(from.explicit_type_declarations,
-                to.explicit_type_declarations,
-                pairs->old_types,
-                pairs->new_types,
-                same);
 
-    // An identifier keeps its kind, so its new id differs from the old only by its index
-    ankerl::unordered_dense::map<usize, usize> now_at;
+    // An id keeps its kind and tags, so its new one differs from the old only by its index
+    ankerl::unordered_dense::map<usize, usize> node_now_at;
+    ankerl::unordered_dense::map<usize, usize> type_now_at;
     for (usize i{0}; i < pairs->old_nodes.size(); ++i) {
-        now_at.emplace(pairs->old_nodes[i], pairs->new_nodes[i]);
+        node_now_at.emplace(pairs->old_nodes[i], pairs->new_nodes[i]);
     }
-    auto& positions{after.identifier_positions};
-    for (const auto id : before.identifier_positions) {
-        const auto found{now_at.find(id.get_index())};
-        if (found == now_at.end()) { continue; }
+    for (usize i{0}; i < pairs->old_types.size(); ++i) {
+        type_now_at.emplace(pairs->old_types[i], pairs->new_types[i]);
+    }
+    const auto moved_node{[&](ast::node_id id) -> stdx::option<ast::node_id> {
+        const auto found{node_now_at.find(id.get_index())};
+        if (found == node_now_at.end()) { return stdx::none; }
         ast::node_id moved{id.get_kind(), id.get_token_type(), found->second};
         if (const auto builtin{id.get_builtin()}) { moved.set_builtin(*builtin); }
-        positions.emplace_back(moved);
+        return moved;
+    }};
+    const auto moved_type{[&](ast::explicit_type_id id) -> stdx::option<ast::explicit_type_id> {
+        const auto found{type_now_at.find(id.get_index())};
+        if (found == type_now_at.end()) { return stdx::none; }
+        ast::explicit_type_id moved{
+            id.get_kind(), id.get_modifier(), id.get_token_type(), found->second};
+        if (const auto builtin{id.get_builtin()}) { moved.set_builtin(*builtin); }
+        return moved;
+    }};
+
+    // A name outside the changed bodies stands for what it did, where it's written now
+    std::vector<sema::index::occurrence> kept_names;
+    for (const auto& name : before.index.occurrences()) {
+        const auto written{name.written.visit(
+            [&](ast::node_id id) -> stdx::option<sema::index::written_name> {
+                return moved_node(id).transform(
+                    [](ast::node_id now) { return sema::index::written_name{now}; });
+            },
+            [&](ast::explicit_type_id id) -> stdx::option<sema::index::written_name> {
+                return moved_type(id).transform(
+                    [](ast::explicit_type_id now) { return sema::index::written_name{now}; });
+            })};
+        const auto span{shift.to_after(name.span)};
+        if (!written || !span) { continue; }
+
+        // A symbol of the old text is the same name in the new
+        auto symbol{name.symbol};
+        if (symbol && symbol->owner.get() == &before) {
+            const auto declared{moved_node(symbol->name)};
+            if (!declared) { continue; }
+            symbol = sema::index::symbol_ref{.owner = &after, .name = *declared};
+        }
+        kept_names.emplace_back(
+            sema::index::occurrence{.written = *written, .span = *span, .symbol = symbol});
     }
-    sema::astgen::order_positions(after);
+    after.index.adopt(std::move(kept_names), after);
 
     // What the parent reported outside the changed bodies still holds
     sema::diagnostics kept{};

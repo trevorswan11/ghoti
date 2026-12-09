@@ -57,9 +57,6 @@ struct binding {
     source_location            at{};
     u64                        seq{0}; // declaration order, which a defer copy's view is cut at
     stdx::option<ast::node_id> name_node{}; // Where the LSP finds a local's decl name
-    stdx::option<ast::node_id> decl_node{}; // Where the LSP finds a local's decl node
-    stdx::option<ast::explicit_type_id>
-        annotation{}; // Where the LSP finds a local's decl annotation
     // A capture clause's `n = e`, which the body can't write
     bool is_capture_copy{false};
 };
@@ -384,9 +381,7 @@ class generator {
     // astgen_expr.cc
     // Records what `use` resolved to for the LSP, or that it is a declared name
     auto               note_name(source use, const binding& b) -> void;
-    auto               note_declared(ast::node_id                        name,
-                                     stdx::option<ast::node_id>          decl,
-                                     stdx::option<ast::explicit_type_id> annotation) -> void;
+    auto               note_declared(ast::node_id name) -> void;
     [[nodiscard]] auto expr(ast::expr_handle h) -> ref;
     // None when the operand is absent
     [[nodiscard]] auto optional_expr(stdx::option<ast::expr_handle> h) -> stdx::option<ref>;
