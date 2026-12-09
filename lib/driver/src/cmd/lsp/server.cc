@@ -686,6 +686,16 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
                            .member("workspaceEdit")
                            .value("documentChanges", false);
 
+    // A client that lists the hover formats it shows and leaves markdown out gets plain text
+    const auto formats{params.member("capabilities")
+                           .member("textDocument")
+                           .member("hover")
+                           .member("contentFormat")};
+    markdown_hover_ = !formats.is_array();
+    for (const auto format : formats) {
+        markdown_hover_ = markdown_hover_ || format.get_as_opt<std::string>() == "markdown";
+    }
+
     workspace_roots_.clear();
     if (const auto folders{params.member("workspaceFolders")};
         folders.is_array() && !folders.empty()) {
@@ -799,8 +809,13 @@ auto lsp_server::handle_hover(lsp::json_view message, lsp::analysis_snapshot& sn
     PROFILE_FUNCTION();
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
-    return lsp::hover_at(snap.manager(), snap.ctx().user_type_names, *at->module, at->target)
-        .value_or(lsp::json{});
+    const lsp::hover_context context{
+        .manager   = &snap.manager(),
+        .ctx       = &snap.ctx(),
+        .relations = [&snap] -> const lsp::relation_index& { return snap.relations(); },
+        .markdown  = markdown_hover_,
+    };
+    return lsp::hover_at(context, *at->module, at->target).value_or(lsp::json{});
 }
 
 auto lsp_server::handle_definition(lsp::json_view message, lsp::analysis_snapshot& snap)

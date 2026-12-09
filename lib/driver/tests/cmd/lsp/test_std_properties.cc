@@ -118,7 +118,7 @@ TEST_CASE("hover and definition answer every std identifier without throwing", "
         manager, entry.parent_path(), [&](const mod::module_t& module, const auto& token) {
             ++identifiers;
             const source_location at{token.line, token.column};
-            DISCARD(lsp::hover_at(manager, session->get_ctx().user_type_names, module, at));
+            DISCARD(lsp::hover_at({.manager = &manager, .ctx = &session->get_ctx()}, module, at));
             const auto definition{lsp::definition_location_at(module, at)};
             if (!definition) { return; }
 

@@ -89,7 +89,7 @@ TEST_CASE("hover and go-to-def answer on the probe's identifiers at least as oft
         const auto spelled{fmt::format("{}:{} {}", token.line + 1, token.column + 1, token.slice)};
         ++counts.tokens;
         if (lsp::hover_at(
-                session->get_manager(), session->get_ctx().user_type_names, *module, at)) {
+                {.manager = &session->get_manager(), .ctx = &session->get_ctx()}, *module, at)) {
             ++counts.hovered;
         } else {
             counts.unhovered.emplace_back(spelled);

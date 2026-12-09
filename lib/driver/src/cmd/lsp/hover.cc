@@ -30,9 +30,11 @@
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/completion.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
 #include "driver/cmd/lsp/text_edit.hh"
@@ -42,12 +44,37 @@ namespace ghoti::lsp {
 
 namespace {
 
-[[nodiscard]] auto markdown_hover(std::string value) -> json {
-    return json{{"contents", {{"kind", "markdown"}, {"value", std::move(value)}}}};
+// A type's body lists this many members, then says how many more it has
+constexpr usize MAX_LISTED_MEMBERS{12};
+
+// What one hover shows: a declaration line, its docs, then facts about where it comes from
+struct hover_card {
+    std::string               code;
+    stdx::option<std::string> doc{};
+    std::vector<std::string>  facts{};
+    stdx::option<source_span> range{};
+};
+
+auto render(const hover_card& card, const hover_context& context, const mod::module_t& module)
+    -> json {
+    std::vector<std::string> sections;
+    sections.emplace_back(context.markdown ? fmt::format("```ghoti\n{}\n```", card.code)
+                                           : card.code);
+    if (card.doc) { sections.emplace_back(*card.doc); }
+    if (!card.facts.empty()) {
+        sections.emplace_back(fmt::format("{}", fmt::join(card.facts, "\n\n")));
+    }
+
+    const auto separator{context.markdown ? "\n\n---\n\n" : "\n\n"};
+    json       out{{"contents",
+                    {{"kind", context.markdown ? "markdown" : "plaintext"},
+                     {"value", fmt::format("{}", fmt::join(sections, separator))}}}};
+    if (card.range) { out.set("range", range_of(*card.range, module.source)); }
+    return out;
 }
 
-// The `///` doc for whatever `id` resolves to (following go-to-definition across modules),
-// falling back to an imported module's `//!` doc when `id` is an import alias.
+// The `///` doc for whatever `name` resolves to (following go-to-definition across modules),
+// falling back to an imported module's `//!` doc when `name` is an import alias
 auto doc_comment_for(const mod::module_t&                         entry,
                      const sema::index::occurrence&               name,
                      const stdx::option<sema::index::symbol_ref>& symbol,
@@ -71,19 +98,41 @@ auto doc_comment_for(const mod::module_t&                         entry,
     return stdx::none;
 }
 
+// The token covering `target`, lexing the file up to it
+auto token_at(std::string_view source, source_location target) -> stdx::option<syntax::token_t> {
+    syntax::lexer lexer{source};
+    for (auto token{lexer.advance()};
+         token.type != syntax::token_type_t::END && token.line <= target.line;
+         token = lexer.advance()) {
+        const bool covers{token.line == target.line && token.column <= target.column &&
+                          target.column < token.column + token.slice.size()};
+        if (covers) { return token; }
+    }
+    return stdx::none;
+}
+
+auto span_of(const syntax::token_t& token) -> source_span {
+    return {{token.line, token.column}, {token.line, token.column + token.slice.size()}};
+}
+
 // An attribute's signature and summary when `target` is on its name inside an `@[...]` list
-auto attribute_hover(const mod::module_t& entry, source_location target) -> stdx::option<json> {
+auto attribute_card(const mod::module_t& entry, source_location target)
+    -> stdx::option<hover_card> {
     const auto context{lsp::attribute_context_at(std::string_view{entry.source}, target)};
     if (!context || context->in_args_of || context->after_dot) { return stdx::none; }
     const auto spec{ast::attribute_spec_of(context->word)};
     if (!spec) { return stdx::none; }
-
-    return markdown_hover(
-        fmt::format("```ghoti\n@[{}]\n```\n\n---\n\n{}", spec->signature, spec->doc));
+    const auto token{token_at(std::string_view{entry.source}, target)};
+    return hover_card{
+        .code  = fmt::format("@[{}]", spec->signature),
+        .doc   = std::string{spec->doc},
+        .facts = {},
+        .range = token.transform(span_of),
+    };
 }
 
 // A builtin's signature and documentation when `target` is on its `@name`
-auto builtin_hover(const mod::module_t& entry, source_location target) -> stdx::option<json> {
+auto builtin_card(const mod::module_t& entry, source_location target) -> stdx::option<hover_card> {
     // Only a word written after an `@` is lexed for, since that reads the file up to it
     const std::string_view source{entry.source};
     auto                   start{offset_of(source, target)};
@@ -91,27 +140,15 @@ auto builtin_hover(const mod::module_t& entry, source_location target) -> stdx::
     const bool on_sigil{start < source.size() && source[start] == '@'};
     if (!on_sigil && (start == 0 || source[start - 1] != '@')) { return stdx::none; }
 
-    syntax::lexer lexer{source};
-    for (auto token{lexer.advance()};
-         token.type != syntax::token_type_t::END && token.line <= target.line;
-         token = lexer.advance()) {
-        const bool covers{token.line == target.line && token.column <= target.column &&
-                          target.column < token.column + token.slice.size()};
-        if (!covers) { continue; }
-        const auto doc{syntax::builtin_doc_of(token.slice)};
-        if (!doc) { return stdx::none; }
-        return markdown_hover(
-            fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", doc->signature, doc->doc));
-    }
-
-    return stdx::none;
-}
-
-// The declared parameters of the callable a name refers to (or declares)
-auto callable_params_for(const stdx::option<sema::declaration_ref>& declaration)
-    -> stdx::option<std::vector<sema::callable_param>> {
-    if (!declaration) { return stdx::none; }
-    return sema::callable_params(*declaration);
+    const auto token{token_at(source, target)};
+    const auto doc{token ? syntax::builtin_doc_of(token->slice) : stdx::none};
+    if (!doc) { return stdx::none; }
+    return hover_card{
+        .code  = std::string{doc->signature},
+        .doc   = std::string{doc->doc},
+        .facts = {},
+        .range = span_of(*token),
+    };
 }
 
 // `fn(a: i32, b: i32 = a * 2): i32`, naming each parameter (and its default) when the declaration
@@ -167,7 +204,7 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
     return fmt::format("|{}|", fmt::join(entries, ", "));
 }
 
-// The declaration statement `id` resolves to, with the module that owns it
+// The declaration statement a name resolves to, with the module that owns it
 struct resolved_decl {
     gsl::not_null<const mod::module_t*>  owner;
     gsl::not_null<const ast::decl_stmt*> decl;
@@ -179,6 +216,20 @@ auto statement_of(const stdx::option<sema::declaration_ref>& declaration)
     const auto decl{declaration->owner->ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
     if (!decl) { return stdx::none; }
     return resolved_decl{.owner = declaration->owner.get(), .decl = decl.get()};
+}
+
+// `pub const`, `let mut` and the rest, as the declaration wrote them
+auto keyword_of(const ast::decl_stmt& decl) -> std::string {
+    using enum ast::decl_modifiers;
+    std::string out;
+    if (decl.has_modifier(PUBLIC)) { out += "pub "; }
+    if (decl.has_modifier(EXTERN)) { out += "extern "; }
+    if (decl.has_modifier(EXPORT)) { out += "export "; }
+    if (decl.has_modifier(THREADLOCAL)) { out += "threadlocal "; }
+    const bool comptime{decl.has_modifier(COMPTIME)};
+    const bool mut{decl.has_modifier(MUT)};
+    out += comptime && mut ? "comptime let mut" : comptime ? "const" : mut ? "let mut" : "let";
+    return out;
 }
 
 // `where T: A + B, (cond)` as a generic function's declaration wrote it
@@ -198,7 +249,7 @@ auto where_clause_of(const resolved_decl& found) -> stdx::option<std::string> {
     return collapse_whitespace(stdx::string::substr(text, first, last - first + 1));
 }
 
-// A generic function's header as written, which has no type to render
+// A function's header as written, which a generic has no type to render
 auto written_header_of(const resolved_decl& found) -> stdx::option<std::string> {
     const auto& owner{*found.owner};
     if (!found.decl->value) { return stdx::none; }
@@ -221,6 +272,77 @@ auto derive_list_of(const resolved_decl& found) -> stdx::option<std::string> {
         "@[{})]",
         collapse_whitespace(owner.source_between(owner.ast.location_of(derive->name),
                                                  owner.ast.end_location_of(derive->args.back()))));
+}
+
+// `struct {` with each field, variant or requirement on its own line, as the declaration wrote it
+auto type_body_of(const resolved_decl& found) -> stdx::option<std::string> {
+    const auto& owner{*found.owner};
+    const auto& tree{owner.ast};
+    if (!found.decl->value) { return stdx::none; }
+    const auto value{*found.decl->value};
+
+    std::vector<std::string> lines;
+    const auto written{[&](auto id) { return collapse_whitespace(owner.source_of(id)); }};
+    const auto name_of{[&](ast::identifier_handle name) {
+        return std::string{tree.get_as<ast::identifier_expr>(name).name};
+    }};
+    if (const auto st{tree.get_as_opt<ast::struct_expr>(value)}) {
+        for (const auto& field : st->fields) {
+            lines.emplace_back(fmt::format("{}{}: {},",
+                                           field.is_public() ? "pub " : "",
+                                           name_of(field.name),
+                                           written(field.explicit_type)));
+        }
+    } else if (const auto un{tree.get_as_opt<ast::union_expr>(value)}) {
+        for (const auto& field : un->fields) {
+            lines.emplace_back(
+                fmt::format("{}: {},", name_of(field.name), written(field.explicit_type)));
+        }
+    } else if (const auto en{tree.get_as_opt<ast::enum_expr>(value)}) {
+        for (const auto& variant : en->enumerations) {
+            lines.emplace_back(variant.value ? fmt::format("{} = {},",
+                                                           name_of(variant.name),
+                                                           written(ast::node_id{*variant.value}))
+                                             : fmt::format("{},", name_of(variant.name)));
+        }
+    } else if (const auto iface{tree.get_as_opt<ast::interface_expr>(value)}) {
+        for (const auto& assoc : iface->assoc_types) {
+            lines.emplace_back(
+                fmt::format("{}: {};", name_of(assoc.name), written(assoc.annotation)));
+        }
+        for (const auto& assoc : iface->assoc_consts) {
+            lines.emplace_back(
+                fmt::format("const {}: {};", name_of(assoc.name), written(assoc.explicit_type)));
+        }
+        for (const auto& method : iface->methods) {
+            const auto fn{tree.get_as_opt<ast::function_expr>(method.signature)};
+            if (!fn) { continue; }
+            const auto header{collapse_whitespace(
+                owner.source_between(tree.location_of(method.signature),
+                                     tree.end_location_of(fn->explicit_return_type)))};
+            lines.emplace_back(fmt::format("{}const {} = {};",
+                                           method.is_public() ? "pub " : "",
+                                           name_of(method.name),
+                                           header));
+        }
+    } else {
+        return stdx::none;
+    }
+
+    // `packed struct`, `union(enum)` or `interface : A + B`, as written before the brace
+    const auto source{owner.source_of(value)};
+    auto       head{collapse_whitespace(stdx::string::substr(source, 0, source.find('{')))};
+    head.erase(head.find_last_not_of(' ') + 1);
+    if (lines.empty()) { return fmt::format("{} {{}}", head); }
+
+    std::string out{fmt::format("{} {{\n", head)};
+    for (usize i{0}; i < lines.size() && i < MAX_LISTED_MEMBERS; ++i) {
+        out += fmt::format("    {}\n", lines[i]);
+    }
+    if (lines.size() > MAX_LISTED_MEMBERS) {
+        out += fmt::format("    // {} more\n", lines.size() - MAX_LISTED_MEMBERS);
+    }
+    return out + "}";
 }
 
 // The std path a `builtin` declaration goes by where `entry` imports std
@@ -277,30 +399,47 @@ auto dependent_annotation(const mod::module_t&                         module,
     return collapse_whitespace(text);
 }
 
-// A generic function has no type until a call instantiates it, so it shows its written header
-auto generic_hover(const mod::module_t&                         module,
-                   const sema::index::occurrence&               name,
-                   const stdx::option<sema::index::symbol_ref>& symbol,
-                   const stdx::option<sema::declaration_ref>&   declaration) -> stdx::option<json> {
-    const auto found{statement_of(declaration)};
-    if (!found) { return stdx::none; }
-    const auto header{written_header_of(*found)};
-    if (!header) { return stdx::none; }
-
-    auto signature{fmt::format("{}: {}", spelling_of(module, name), *header)};
-    if (const auto clause{where_clause_of(*found)}) {
-        signature = fmt::format("{} {}", signature, *clause);
+// What kind of thing a symbol is and what holds it: `Field of `Point``
+auto origin_of(const symbol_record& record) -> stdx::option<std::string> {
+    using sema::index::symbol_kind;
+    const auto in{[&](std::string_view what) -> stdx::option<std::string> {
+        if (record.container.empty()) { return std::string{what}; }
+        return fmt::format("{} `{}`", what, record.container);
+    }};
+    switch (record.kind) {
+    case symbol_kind::PARAMETER:        return in("Parameter of");
+    case symbol_kind::FIELD:            return in("Field of");
+    case symbol_kind::VARIANT:          return in("Variant of");
+    case symbol_kind::INTERFACE_MEMBER: return in("Required by");
+    case symbol_kind::BINDING:          return in("Bound in");
+    case symbol_kind::CAPTURE:          return in("Captured in");
+    case symbol_kind::LABEL:            return in("Label in");
+    default:
+        if (record.container.empty()) { return stdx::none; }
+        return fmt::format("In `{}`", record.container);
     }
+}
 
-    const auto doc{doc_comment_for(module, name, symbol, stdx::none)};
-    return markdown_hover(doc ? fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc)
-                              : fmt::format("```ghoti\n{}\n```", signature));
+// The interfaces `symbol`'s type implements through `impl` blocks
+auto implemented_by(const relation_index& relations, const sema::index::symbol_ref& symbol)
+    -> std::vector<std::string> {
+    std::vector<std::string> names;
+    for (const auto& block : relations.impls_for(symbol)) {
+        if (!block.interface) { continue; }
+        auto name{fmt::format(
+            "`{}`",
+            block.interface->owner->ast.get_as<ast::identifier_expr>(block.interface->name).name)};
+        if (!std::ranges::contains(names, name)) { names.emplace_back(std::move(name)); }
+    }
+    // By name, since the blocks come in the order modules were analyzed
+    std::ranges::sort(names);
+    return names;
 }
 
 // A literal's type, which what it's given to decides: `1` is an `i64` where one is wanted
-auto literal_hover(const sema::type_name_map& type_names,
-                   const mod::module_t&       module,
-                   source_location            target) -> stdx::option<json> {
+auto literal_card(const sema::type_name_map& type_names,
+                  const mod::module_t&       module,
+                  source_location            target) -> stdx::option<hover_card> {
     const auto node{expression_at(module, target)};
     if (!node || !node->any<ast::int_literal_expr,
                             ast::float_literal_expr,
@@ -309,75 +448,190 @@ auto literal_hover(const sema::type_name_map& type_names,
                             ast::nullptr_expr>()) {
         return stdx::none;
     }
-    const auto rendered{module.get_sema_type(*node).to_string(type_names)};
-    return json{{"contents", {{"kind", "plaintext"}, {"value", rendered}}}};
+    return hover_card{
+        .code  = module.get_sema_type(*node).to_string(type_names),
+        .doc   = stdx::none,
+        .facts = {},
+        .range = source_span{module.ast.location_of(*node), module.ast.end_location_of(*node)},
+    };
 }
+
+// The card for a name: a declaration line built from what declares it and what analysis found
+class name_card_builder {
+  public:
+    name_card_builder(const hover_context&           context,
+                      const mod::module_t&           module,
+                      const sema::index::occurrence& name)
+        : context_{context}, module_{module}, name_{name},
+          symbol_{name.symbol.and_then([&](const sema::index::symbol_ref& held) {
+              return current_symbol(*context.manager, held);
+          })},
+          declaration_{symbol_.and_then(sema::declaration_of)},
+          record_{symbol_.and_then(record_of)}, found_{statement_of(declaration_)},
+          type_{type_of(module, name)}, spelled_{spelling_of(module, name)} {}
+
+    auto build() -> stdx::option<hover_card> {
+        const auto code{declaration_line()};
+        if (!code) { return stdx::none; }
+        hover_card card{.code = *code, .doc = doc(), .facts = facts(), .range = name_.span};
+        return card;
+    }
+
+  private:
+    [[nodiscard]] auto type_names() const -> const sema::type_name_map& {
+        return context_.ctx->user_type_names;
+    }
+
+    [[nodiscard]] auto declares_with_statement() const -> bool {
+        using sema::index::symbol_kind;
+        return found_ && record_ &&
+               (record_->kind == symbol_kind::CONSTANT || record_->kind == symbol_kind::VARIABLE);
+    }
+
+    // The name a declaration line gives, which is what the declaration itself calls it
+    [[nodiscard]] auto declared_name() const -> std::string_view {
+        return record_ ? record_->name : spelled_;
+    }
+
+    auto declaration_line() const -> stdx::option<std::string> {
+        auto line{declares_with_statement() ? statement_line() : plain_line()};
+        if (!line) { return stdx::none; }
+        if (found_) {
+            if (const auto derives{derive_list_of(*found_)}) {
+                line = fmt::format("{}\n{}", *derives, *line);
+            }
+        }
+        return line;
+    }
+
+    // `pub const LIMIT: i32 = 10`, `let mut acc: i32`, `const Box = struct { ... }`
+    auto statement_line() const -> stdx::option<std::string> {
+        const auto keyword{keyword_of(*found_->decl)};
+        const auto name{declared_name()};
+        if (auto body{type_body_of(*found_)}) {
+            return fmt::format("{} {} = {}", keyword, name, *body);
+        }
+
+        const auto value{found_->decl->value};
+        const bool fn_value{value && found_->owner->ast.get_as_opt<ast::function_expr>(*value)};
+        if (fn_value) {
+            // A generic function has no type until a call instantiates it
+            auto header{type_ ? render_hover_type(
+                                    *type_, sema::callable_params(*declaration_), type_names())
+                              : written_header_of(*found_).value_or("")};
+            if (const auto clause{where_clause_of(*found_)}) {
+                header = fmt::format("{} {}", header, *clause);
+            }
+            if (const auto clause{type_ ? capture_clause_of(*type_) : stdx::none}) {
+                header = fmt::format("{} {}", header, *clause);
+            }
+            return fmt::format("{} {} = {}", keyword, name, header);
+        }
+
+        if (!type_) { return stdx::none; }
+        auto line{fmt::format("{} {}: {}", keyword, name, type_->to_string(type_names()))};
+        if (const auto clause{capture_clause_of(*type_)}) {
+            line = fmt::format("{} {}", line, *clause);
+        }
+        if (record_->value) { line = fmt::format("{} = {}", line, *record_->value); }
+        return line;
+    }
+
+    // `x: T` for a parameter, field, variant or capture, and for a name that declares nothing
+    auto plain_line() const -> stdx::option<std::string> {
+        using sema::index::symbol_kind;
+        if (record_ && record_->kind == symbol_kind::LABEL) {
+            return fmt::format(":{}", record_->name);
+        }
+        if (!type_) { return stdx::none; }
+
+        // A module is its own description
+        if (type_->get_data().is<sema::types::module_t>()) {
+            return type_->to_string(type_names());
+        }
+        auto shown{
+            render_hover_type(*type_, declaration_.and_then(sema::callable_params), type_names())};
+        // One instance typed the name, and its declaration says what every instance has
+        if (auto written{dependent_annotation(module_, name_, symbol_)}) {
+            shown = std::move(*written);
+        }
+        if (const auto clause{capture_clause_of(*type_)}) {
+            shown = fmt::format("{} {}", shown, *clause);
+        }
+        auto line{fmt::format("{}: {}", declared_name(), shown)};
+        if (record_ && record_->value) { line = fmt::format("{} = {}", line, *record_->value); }
+        return line;
+    }
+
+    auto doc() const -> stdx::option<std::string> {
+        auto doc{doc_comment_for(module_, name_, symbol_, type_)};
+        if (record_ && record_->deprecation) {
+            const auto note{record_->deprecation->empty()
+                                ? std::string{"**Deprecated**"}
+                                : fmt::format("**Deprecated**: {}", *record_->deprecation)};
+            doc = doc ? fmt::format("{}\n\n{}", note, *doc) : note;
+        }
+        return doc;
+    }
+
+    auto facts() const -> std::vector<std::string> {
+        std::vector<std::string> out;
+        if (record_) {
+            if (auto origin{origin_of(*record_)}) { out.emplace_back(std::move(*origin)); }
+        }
+
+        // A name declared in another file says which
+        if (symbol_ && symbol_->owner.get() != &module_) {
+            out.emplace_back(fmt::format("From `{}`", symbol_->owner->path.filename().string()));
+        }
+
+        // A `builtin` declaration shows the std path users write, and where it really lives
+        if (const auto std_path{std_path_for(*context_.manager, module_, spelled_, symbol_)}) {
+            out.emplace_back(
+                fmt::format("`{}`, defined in `builtin` as `builtin.{}`", *std_path, spelled_));
+        }
+
+        if (!symbol_) { return out; }
+        if (const auto layout{symbol_->owner->index.layout_of(symbol_->name)}) {
+            out.emplace_back(
+                fmt::format("Size {} bytes, alignment {}", layout->size, layout->align));
+        }
+        const bool names_type{type_ && type_->get_kind() == sema::type_kind::TYPE};
+        if (context_.relations && names_type) {
+            const auto interfaces{implemented_by(context_.relations(), *symbol_)};
+            if (!interfaces.empty()) {
+                out.emplace_back(fmt::format("Implements {}", fmt::join(interfaces, ", ")));
+            }
+        }
+        return out;
+    }
+
+  private:
+    const hover_context&                  context_;
+    const mod::module_t&                  module_;
+    const sema::index::occurrence&        name_;
+    stdx::option<sema::index::symbol_ref> symbol_;
+    stdx::option<sema::declaration_ref>   declaration_;
+    stdx::option<symbol_record>           record_;
+    stdx::option<resolved_decl>           found_;
+    stdx::option<sema::type&>             type_;
+    std::string_view                      spelled_;
+};
 
 } // namespace
 
-auto hover_at(const mod::module_manager& manager,
-              const sema::type_name_map& type_names,
-              const mod::module_t&       module,
-              source_location            target) -> stdx::option<json> {
+auto hover_at(const hover_context& context, const mod::module_t& module, source_location target)
+    -> stdx::option<json> {
     PROFILE_FUNCTION();
-    if (auto attribute{attribute_hover(module, target)}) { return attribute; }
-    if (auto builtin{builtin_hover(module, target)}) { return builtin; }
-    const auto name{name_at(module, target)};
-    if (!name) { return literal_hover(type_names, module, target); }
-
-    // A symbol a revision moved is read where it's written now
-    const auto symbol{name->symbol.and_then(
-        [&](const sema::index::symbol_ref& held) { return current_symbol(manager, held); })};
-    const auto declaration{symbol.and_then(sema::declaration_of)};
-    const auto type{type_of(module, *name)};
-    if (!type) { return generic_hover(module, *name, symbol, declaration); }
-
-    const auto record{symbol.and_then(record_of)};
-    auto       doc{doc_comment_for(module, *name, symbol, type)};
-    if (record && record->deprecation) {
-        const auto note{record->deprecation->empty()
-                            ? std::string{"**Deprecated**"}
-                            : fmt::format("**Deprecated**: {}", *record->deprecation)};
-        doc = doc ? fmt::format("{}\n\n{}", note, *doc) : note;
-    }
-    auto rendered{render_hover_type(*type, callable_params_for(declaration), type_names)};
-    // One instance typed the name, and its declaration says what every instance has
-    if (auto written{dependent_annotation(module, *name, symbol)}) {
-        rendered = std::move(*written);
-    }
-
-    // A constant shows what it evaluated to
-    if (record && record->value) { rendered = fmt::format("{} = {}", rendered, *record->value); }
-
-    // A `builtin` declaration shows the std path users write, and where it really lives
-    std::string signature{rendered};
-    const auto  spelled{spelling_of(module, *name)};
-    if (const auto std_path{std_path_for(manager, module, spelled, symbol)}) {
-        signature = fmt::format("{}: {}", *std_path, signature);
-        const auto origin{fmt::format("Defined in `builtin` as `builtin.{}`", spelled)};
-        doc = doc ? fmt::format("{}\n\n{}", origin, *doc) : origin;
-    } else if (!spelled.empty()) {
-        signature = fmt::format("{}: {}", spelled, signature);
-    }
-    if (const auto clause{capture_clause_of(*type)}) {
-        signature = fmt::format("{} {}", signature, *clause);
-        if (!doc) { rendered = fmt::format("{} {}", rendered, *clause); }
-    }
-
-    // What the declaration adds that its type doesn't show
-    if (const auto found{statement_of(declaration)}) {
-        if (const auto clause{where_clause_of(*found)}) {
-            signature = fmt::format("{} {}", signature, *clause);
-            rendered  = fmt::format("{} {}", rendered, *clause);
-        }
-        if (const auto derives{derive_list_of(*found)}) {
-            signature = fmt::format("{}\n{}", *derives, signature);
-            rendered  = fmt::format("{}\n{}", *derives, rendered);
-        }
-    }
-
-    if (!doc) { return json{{"contents", {{"kind", "plaintext"}, {"value", rendered}}}}; }
-    return markdown_hover(fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc));
+    const auto card{[&] -> stdx::option<hover_card> {
+        if (auto attribute{attribute_card(module, target)}) { return attribute; }
+        if (auto builtin{builtin_card(module, target)}) { return builtin; }
+        const auto name{name_at(module, target)};
+        if (!name) { return literal_card(context.ctx->user_type_names, module, target); }
+        return name_card_builder{context, module, *name}.build();
+    }()};
+    if (!card) { return stdx::none; }
+    return render(*card, context, module);
 }
 
 } // namespace ghoti::lsp

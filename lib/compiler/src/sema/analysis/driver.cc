@@ -24,6 +24,7 @@
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/verifier.hh" // IWYU pragma: keep
 #include "compiler/ip/index.hh"
@@ -348,6 +349,40 @@ auto compilation::finish_indexes() -> void {
         }
         m.index.finish(m);
     }
+
+    const auto layout{codegen::type_layout::resolve(ctx_.target_opts.triple_str)};
+    for (const auto& pending : pending_layouts_) {
+        if (!layout_settled(*pending.type)) { continue; }
+        pending.owner->index.set_layout(pending.name,
+                                        {.size  = gir::size_of(*pending.type, layout),
+                                         .align = gir::align_of(*pending.type, layout)});
+    }
+    pending_layouts_.clear();
+}
+
+auto compilation::layout_settled(const sema::type& type, usize depth) -> bool {
+    // A type holding itself by value is an error reported elsewhere
+    constexpr usize MAX_DEPTH{64};
+    if (depth > MAX_DEPTH) { return false; }
+    const auto& data{type.get_data()};
+    if (const auto arr{data.as_opt<sema::types::array>()}) {
+        return layout_settled(arr->underlying, depth + 1);
+    }
+
+    const auto kind{type.get_kind()};
+    const bool nominal{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
+                       kind == sema::type_kind::ENUM};
+    if (!nominal) { return true; }
+    const auto n{nominal_of(type)};
+    if (!n || n->state != nominal_state::RESOLVED) { return false; }
+    // A field with no type yet leaves the whole layout unknown
+    const auto parts{[&](const auto& fields) {
+        return std::ranges::all_of(
+            fields, [&](const auto field) { return field && layout_settled(*field, depth + 1); });
+    }};
+    if (const auto st{data.as_opt<sema::types::struct_t>()}) { return parts(st->fields); }
+    if (const auto ut{data.as_opt<sema::types::union_t>()}) { return parts(ut->fields); }
+    return data.is<sema::types::enum_t>();
 }
 
 auto compilation::analyze_roots() -> void {

@@ -324,8 +324,14 @@ class edited_workspace {
         std::vector<resolved_use> uses;
         for (const auto& name : module.index.occurrences()) {
             const auto at{name.span.start};
-            const auto hover{
-                lsp::hover_at(snapshot.manager(), snapshot.ctx().user_type_names, module, at)};
+            const lsp::hover_context context{
+                .manager   = &snapshot.manager(),
+                .ctx       = &snapshot.ctx(),
+                .relations = [&snapshot] -> const lsp::relation_index& {
+                    return snapshot.relations();
+                },
+            };
+            const auto hover{lsp::hover_at(context, module, at)};
             // A module under a revision names symbols of the old text of a file revised over it
             const auto definition{lsp::definition_location_at(snapshot.manager(), module, at)};
             uses.emplace_back<resolved_use>({at, definition, hover ? hover->dump() : "none"});
