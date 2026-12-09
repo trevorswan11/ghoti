@@ -122,6 +122,7 @@ constexpr auto TYPE_KIND_NAMES{[] {
     }
     map[type_kind::VOID_]     = string_utils::lowercase_str<32>{"void"};
     map[type_kind::MATCH_ARM] = string_utils::lowercase_str<32>{"match arm"};
+    map[type_kind::ENUM_LITERAL] = string_utils::lowercase_str<32>{"@EnumLiteral()"};
     return map;
 }()};
 
@@ -141,7 +142,6 @@ constexpr auto TYPE_KIND_NAMES{[] {
 } // namespace
 
 auto type_kind_display_name(type_kind kind) noexcept -> std::string_view {
-    if (kind == type_kind::ENUM_LITERAL) { return "@EnumLiteral()"; }
     return TYPE_KIND_NAMES[kind];
 }
 
