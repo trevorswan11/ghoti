@@ -701,7 +701,20 @@ auto generator::lower_function(ast::node_id                        id,
         }
         for (const auto& bound : fn.impl_bounds) {
             std::vector<ref> interfaces;
-            for (const auto iface : bound.interfaces) { interfaces.emplace_back(type(iface)); }
+            for (const auto iface : bound.interfaces) {
+                const auto named{type(iface)};
+                // A parameter is a value, never an interface to bound another parameter by
+                const auto inst{as_inst(named)};
+                if (inst && out_.tag_of(*inst) == tag::param) {
+                    record_reader param{out_, out_.data_of(*inst).pl.extra};
+                    report(ast_.location_of(iface),
+                           sema::error::TYPE_MISMATCH,
+                           "an `impl` parameter bound must name an interface; '{}' is a parameter",
+                           param.str_field());
+                    continue;
+                }
+                interfaces.emplace_back(named);
+            }
             impl_bounds.emplace_back(bound.param_index, std::move(interfaces));
         }
     }

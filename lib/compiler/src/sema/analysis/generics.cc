@@ -1535,6 +1535,10 @@ auto analyzer::check_bound(analyzer&         sig,
     const auto& m{*g.owner->uir};
     auto&       leaf{element_of(type).value_or(type)};
     for (const auto interface_ref : bound.interfaces) {
+        // A bound whose speculative read failed is read again, to report why
+        if (const auto named{as_inst(interface_ref)}; named && !sig.values_.contains(*named)) {
+            TRY(sig.prepare(*named));
+        }
         const auto interface{TRY(sig.value_of(interface_ref, m.src_of(param)))};
         const auto index{comptime_value(interface)};
         auto&      pool{comp_.constants()};

@@ -1,6 +1,9 @@
+#include <algorithm>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
@@ -909,6 +912,41 @@ TEST_CASE("An impl bound must name an interface") {
         const f = fn(xs...): usize { return xs.len; };
         pub const main = fn(): i32 { return @intCast(f(i32, 1)); };
     )") == 2);
+}
+
+TEST_CASE("An impl bound can't name a parameter") {
+    const auto bound{GENERATE(as<std::string_view>{}, "(x + B)", "y", "I")};
+    const auto diags{helpers::type_check_diags(fmt::format(R"(
+        const A = interface {{ pub const a = fn(&self): i32; }};
+        const B = interface {{ pub const b = fn(&self): i32; }};
+        const Dev = struct {{ n: i32 }};
+        impl A for Dev {{ pub const a = fn(&self): i32 {{ return self.n; }}; }}
+        impl B for Dev {{ pub const b = fn(&self): i32 {{ return self.n; }}; }}
+        const sum = fn(comptime I: type, x: &impl {}, y: i32): i32 {{ return A.a() + x.b() + y; }};
+        pub const main = fn(): i32 {{
+            let mut d = Dev{{ .n = 7 }};
+            return sum(A, &d, 1);
+        }};
+    )",
+                                                           bound))};
+    CHECK(std::ranges::contains(diags.codes, sema::error::TYPE_MISMATCH));
+    CHECK(diags.message_contains("is a parameter"));
+}
+
+TEST_CASE("A bodyless method named as an impl target or bound reports its missing body") {
+    const auto use{GENERATE(as<std::string_view>{},
+                            "impl B for Dev { pub const b = fn(&self): i32 { return self.n; }; }",
+                            "const sum = fn(x: &impl (A + B)): i32 { return x.a(); };"
+                            "const k = fn(): i32 { let d = Dev{ .n = 1 }; return sum(&d); };")};
+    const auto diags{helpers::type_check_diags(fmt::format(R"(
+        const A = interface {{ pub const a = fn(&self): i32; }};
+        const B = fn(&self): i32;
+        const Dev = struct {{ n: i32 }};
+        impl A for Dev {{ pub const a = fn(&self): i32 {{ return self.n; }}; }}
+        {}
+    )",
+                                                           use))};
+    CHECK(std::ranges::contains(diags.codes, sema::error::FUNCTION_DECLARATION_MISSING_BODY));
 }
 
 TEST_CASE("Calls report a callee that isn't a function") {
