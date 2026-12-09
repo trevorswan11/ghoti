@@ -1,15 +1,31 @@
 #pragma once
 
+#include <string_view>
+
 #include <stdx/option.hh>
 
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
+#include "compiler/sema/type.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 
-// Finds the identifier_expr reference whose token spans `target`, if any
+// The indexed name whose text holds `target`, written as an expression or as a type
+[[nodiscard]] auto name_at(const mod::module_t& module, source_location target)
+    -> stdx::option<const sema::index::occurrence&>;
+
+// The same, when it's an expression's identifier
 [[nodiscard]] auto identifier_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id>;
+
+// What analysis typed a name as
+[[nodiscard]] auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
+    -> stdx::option<sema::type&>;
+
+// A name as its module spells it
+[[nodiscard]] auto spelling_of(const mod::module_t& module, const sema::index::occurrence& name)
+    -> std::string_view;
 
 } // namespace ghoti::lsp

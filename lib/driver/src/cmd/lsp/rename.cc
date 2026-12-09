@@ -367,9 +367,11 @@ auto rename_target_at(const mod::module_manager& manager,
                       source_location            target,
                       const editable_file& may_edit) -> stdx::result<rename_target, std::string> {
     PROFILE_FUNCTION();
-    const auto id{identifier_at(module, target)};
+    const auto origin{name_at(module, target)};
     const auto definition{definition_location_at(manager, module, target)};
-    if (!id || !definition) { return stdx::err{std::string{"There's no symbol to rename here"}}; }
+    if (!origin || !definition) {
+        return stdx::err{std::string{"There's no symbol to rename here"}};
+    }
 
     if (manager.has_builtin_module() && manager.builtin_module().path == definition->path) {
         return stdx::err{std::string{"It's declared in the compiler's builtin module"}};
@@ -394,10 +396,13 @@ auto rename_target_at(const mod::module_manager& manager,
 
     rename_target out{
         .name       = std::string{owner->ast.get_as<ast::identifier_expr>(*name).name},
-        .origin     = {module.ast.location_of(*id), module.ast.end_location_of(*id)},
+        .origin     = origin->span,
         .definition = *definition,
-        .references = {std::from_range, references.uses_of(*definition)},
+        .references = {},
     };
+    if (const auto symbol{symbol_at(manager, module, target)}) {
+        out.references.assign_range(references.uses_of(*symbol));
+    }
     if (!may_edit(out.definition.path)) {
         return stdx::err{fmt::format("'{}' is declared outside the workspace", out.name)};
     }

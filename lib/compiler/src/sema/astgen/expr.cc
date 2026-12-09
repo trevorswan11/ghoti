@@ -241,8 +241,7 @@ auto generator::note_name(source use, const binding& b) -> void {
         const auto node{out_.decl_at(*b.decl).node};
         if (!node) { return; }
         if (const auto stmt{ast_.get_as_opt<ast::decl_stmt>(*node)}) {
-            names_.emplace_back(
-                name_use{.use = use, .name = ast::node_id{stmt->name}, .decl = node});
+            names_.emplace_back(name_use{.use = use, .name = ast::node_id{stmt->name}});
         } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(*node)}) {
             if (const auto named{import->get_name(ast_)}) {
                 names_.emplace_back(name_use{.use = use, .name = ast::node_id{named->first}});
@@ -252,16 +251,12 @@ auto generator::note_name(source use, const binding& b) -> void {
     }
 
     if (!b.name_node) { return; }
-    names_.emplace_back(
-        name_use{.use = use, .name = b.name_node, .decl = b.decl_node, .annotation = b.annotation});
+    names_.emplace_back(name_use{.use = use, .name = b.name_node});
 }
 
-auto generator::note_declared(ast::node_id                        name,
-                              stdx::option<ast::node_id>          decl,
-                              stdx::option<ast::explicit_type_id> annotation) -> void {
+auto generator::note_declared(ast::node_id name) -> void {
     if (is_synthesized_name(name)) { return; }
-    names_.emplace_back(
-        name_use{.use = source{name}, .name = stdx::none, .decl = decl, .annotation = annotation});
+    names_.emplace_back(name_use{.use = source{name}, .name = stdx::none});
 }
 
 auto generator::identifier(source src, source_location at, std::string_view name, use u)
@@ -900,7 +895,7 @@ auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src
                                 .u32_field(static_cast<u32>(capture.modifier.get_raw())),
                             src)};
     if (!name) { return; }
-    note_declared(ast::node_id{capture.payload}, stdx::none, stdx::none);
+    note_declared(ast::node_id{capture.payload});
     DISCARD(declare(name->name,
                     location_of(*capture.payload),
                     {.kind = binding_kind::VALUE, .value = bound, .name_node = *capture.payload}));
@@ -1163,7 +1158,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
                                .u32_field(static_cast<u32>(named.capture.modifier.get_raw())),
                            ast::node_id{named.capture.payload})};
                 if (!checks_destructuring) {
-                    note_declared(ast::node_id{named.capture.payload}, stdx::none, stdx::none);
+                    note_declared(ast::node_id{named.capture.payload});
                     DISCARD(declare(named.name,
                                     named.at,
                                     {.kind      = binding_kind::VALUE,

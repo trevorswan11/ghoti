@@ -107,14 +107,6 @@ auto compilation::current_of(const unit& u, decl_id decl) const -> placed_decl {
     return current ? placed_decl{rev->after, *current} : placed_decl{&u, decl};
 }
 
-auto compilation::current_span(const mod::module_t& m, source_span span) const -> source_span {
-    for (const auto& rev : revisions_) {
-        if (rev.before->source.get() != &m) { continue; }
-        return rev.shift.to_after(span).value_or(span);
-    }
-    return span;
-}
-
 auto compilation::analyze_revision(const revision& rev) -> void {
     PROFILE_FUNCTION();
     const auto& now{*rev.after->uir};

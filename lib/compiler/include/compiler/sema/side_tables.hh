@@ -23,7 +23,7 @@ namespace ghoti::sema {
 // Where a name was declared, in the declaring module's own AST: a `const`/`let`/`let mut`
 // declaration, or the type annotation of a parameter or aggregate field
 struct declaration_ref {
-    stdx::option<mod::module_t&>        owner;
+    stdx::option<const mod::module_t&>  owner;
     stdx::option<ast::node_id>          decl;
     stdx::option<ast::explicit_type_id> annotation;
 };
@@ -70,25 +70,10 @@ struct side_tables {
     detail::side_table<ast::node_id, stdx::option<sema::type&>>          node_types;
     detail::side_table<ast::explicit_type_id, stdx::option<sema::type&>> explicit_types;
 
-    // Used for LSP go-to-definition
-    detail::side_table<ast::node_id, stdx::option<located_span>> identifier_definitions;
-
-    // Same as `identifier_definitions`, but for identifiers used as explicit type annotations
-    detail::side_table<ast::explicit_type_id, stdx::option<located_span>> explicit_type_definitions;
-
-    // The declaration an identifier (a use, or a declared name itself) resolves to
-    detail::side_table<ast::node_id, stdx::option<declaration_ref>> identifier_declarations;
-    detail::side_table<ast::explicit_type_id, stdx::option<declaration_ref>>
-        explicit_type_declarations;
-
     // Allocates `size` slots in all backing vectors
     constexpr auto resize(const ast::AST::data_pool_sizes& sizes) -> void {
         node_types.values.resize(sizes.nodes_size);
         explicit_types.values.resize(sizes.types_size);
-        identifier_definitions.values.resize(sizes.nodes_size);
-        explicit_type_definitions.values.resize(sizes.types_size);
-        identifier_declarations.values.resize(sizes.nodes_size);
-        explicit_type_declarations.values.resize(sizes.types_size);
     }
 };
 

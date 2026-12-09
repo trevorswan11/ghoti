@@ -1,0 +1,131 @@
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+#include <stdx/variant.hh>
+
+#include "compiler/ast/id.hh"
+#include "support/diagnostic.hh"
+
+namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
+
+namespace ghoti::sema::index {
+
+// What a declared name is, as its declaration writes it
+enum class symbol_kind : u8 {
+    CONSTANT,
+    VARIABLE,
+    PARAMETER,
+    FIELD,
+    VARIANT,
+    INTERFACE_MEMBER,
+    BINDING, // a capture like `|v|`, or a name a pattern binds
+    CAPTURE, // a closure's `|n = e|`
+    LABEL,
+    IMPORT,
+};
+
+// A name a module declares
+struct symbol {
+    ast::node_id                        name;
+    symbol_kind                         kind;
+    stdx::option<ast::node_id>          decl{};
+    stdx::option<ast::explicit_type_id> annotation{};
+    // The symbol whose declaration this one is written in
+    stdx::option<u32> container{};
+    // Hashes the path of names down to this one, so it holds while edits only move the declaration
+    u64 key{0};
+};
+
+// Every name a module's syntax declares, each under the declarations that hold it
+class symbol_table {
+  public:
+    symbol_table() = default;
+    explicit symbol_table(const mod::module_t& m);
+
+    [[nodiscard]] auto all() const noexcept -> gsl::span<const symbol> { return symbols_; }
+    [[nodiscard]] auto find(ast::node_id name) const -> stdx::option<const symbol&>;
+    [[nodiscard]] auto find(u64 key) const -> stdx::option<const symbol&>;
+
+    // The key of the symbol `name` declares, or one made of its position when it declares none
+    [[nodiscard]] auto key_of(const mod::module_t& m, ast::node_id name) const -> u64;
+
+    // `Box.new.w`: the names from the module's top level down to the symbol
+    [[nodiscard]] auto path_of(const mod::module_t& m, const symbol& s) const -> std::string;
+
+  private:
+    std::vector<symbol>                      symbols_;
+    ankerl::unordered_dense::map<usize, u32> by_name_; // a name node's index to its symbol
+    ankerl::unordered_dense::map<u64, u32>   by_key_;
+};
+
+// A declared name, in the module that declares it
+struct symbol_ref {
+    gsl::not_null<const mod::module_t*> owner;
+    ast::node_id                        name;
+
+    [[nodiscard]] auto operator==(const symbol_ref& other) const noexcept -> bool {
+        return owner == other.owner && name.get_index() == other.name.get_index();
+    }
+};
+
+// A name as it's written: an expression's identifier, or a type's
+using written_name = stdx::variant<ast::node_id, ast::explicit_type_id>;
+
+// One name in a module's text and the symbol it stands for, which a name like `.len` has none of
+struct occurrence {
+    written_name             written;
+    source_span              span;
+    stdx::option<symbol_ref> symbol{};
+
+    [[nodiscard]] auto node() const noexcept -> stdx::option<ast::node_id> {
+        return written.as_opt<ast::node_id>().transform([](const auto& id) { return id; });
+    }
+};
+
+// What analysis found out about the names in one module
+class module_index {
+  public:
+    // Records a name, replacing what an earlier record said of the same text
+    auto add(occurrence found) -> void { occurrences_.emplace_back(std::move(found)); }
+
+    // Orders the names by position, each kept once, and reads the module's declarations. Run again
+    // after more names are added
+    auto finish(const mod::module_t& m) -> void;
+
+    // Adds the names of `older` this index has nothing at, as a module carried over an edit does
+    auto adopt(std::vector<occurrence> older, const mod::module_t& m) -> void;
+
+    [[nodiscard]] auto occurrences() const noexcept -> gsl::span<const occurrence> {
+        return occurrences_;
+    }
+    // The name whose text holds `target`
+    [[nodiscard]] auto at(source_location target) const -> stdx::option<const occurrence&>;
+    // The record for the name node `id`, once the index is finished
+    [[nodiscard]] auto of(ast::node_id id, const mod::module_t& m) const
+        -> stdx::option<const occurrence&>;
+    [[nodiscard]] auto of(ast::explicit_type_id id, const mod::module_t& m) const
+        -> stdx::option<const occurrence&>;
+
+    [[nodiscard]] auto symbols() const noexcept -> const symbol_table& { return symbols_; }
+
+  private:
+    auto order() -> void;
+
+  private:
+    std::vector<occurrence> occurrences_;
+    symbol_table            symbols_;
+};
+
+// The span a written name's own identifier covers: a `m.T` type's is its member's
+[[nodiscard]] auto name_span(const mod::module_t& m, const written_name& written)
+    -> stdx::option<source_span>;
+
+} // namespace ghoti::sema::index

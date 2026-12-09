@@ -65,10 +65,6 @@ namespace {
     return stdx::none;
 }
 
-[[nodiscard]] auto name_span(const mod::module_t& m, ast::node_id name) -> located_span {
-    return located_span{m.path, {m.ast.location_of(name), m.ast.end_location_of(name)}};
-}
-
 } // namespace
 
 auto analyzer::note_type(inst_id inst, const operand& value) -> void {
@@ -103,7 +99,7 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
     // A member access is found under the cursor, `.len` too though it declares nothing
     if (const auto node{src.as_opt<ast::node_id>()};
         comp_.indexing(u_) && node && m.ast.get_as_opt<ast::dot_expr>(*node)) {
-        m.add_identifier_position(*name);
+        m.index_name(*name);
     }
 
     // A generic body's first instance stands for the others
@@ -118,25 +114,16 @@ auto analyzer::note_resolved_member(const source& src, const operand& member) ->
     if (name) { m.set_sema_type(*name, type_of(member)); }
 }
 
-auto analyzer::note_member(const source&                       src,
-                           mod::module_t&                      owner,
-                           ast::node_id                        name,
-                           stdx::option<ast::node_id>          decl,
-                           stdx::option<ast::explicit_type_id> annotation,
-                           stdx::option<sema::type&>           type) -> void {
+auto analyzer::note_member(const source&             src,
+                           const mod::module_t&      owner,
+                           ast::node_id              name,
+                           stdx::option<sema::type&> type) -> void {
     if (!comp_.indexing(u_)) { return; }
     auto&      m{*u_.source};
     const auto member{named_identifier(m, src, true)};
     if (!member) { return; }
-    auto definition{name_span(owner, name)};
-    definition.span = comp_.current_span(owner, definition.span);
-    m.set_identifier_definition(*member, std::move(definition));
-    m.add_identifier_position(*member);
-    if (decl || annotation) {
-        m.set_identifier_declaration(
-            *member,
-            sema::declaration_ref{.owner = &owner, .decl = decl, .annotation = annotation});
-    }
+    // A parent's module may hold older text, which the symbol is found in again by its key
+    m.index_name(*member, sema::index::symbol_ref{.owner = &owner, .name = name});
     if (type) { DISCARD(m.set_sema_type_if(*member, *type)); }
 }
 
@@ -146,13 +133,13 @@ auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id de
     if (!d.node) { return; }
     const auto stmt{owner.source->ast.get_as_opt<ast::decl_stmt>(*d.node)};
     if (!stmt) { return; }
-    note_member(src, *owner.source, ast::node_id{stmt->name}, d.node, stdx::none, stdx::none);
+    note_member(src, *owner.source, ast::node_id{stmt->name}, stdx::none);
 }
 
 auto analyzer::note_declared_name(ast::node_id name, sema::type& type) -> void {
     if (!comp_.indexing(u_)) { return; }
     auto& m{*u_.source};
-    m.add_identifier_position(name);
+    m.index_declared(name);
     DISCARD(m.set_sema_type_if(name, type));
 }
 
@@ -164,8 +151,6 @@ auto analyzer::note_field(const source& src, sema::type& type, usize index) -> v
         note_member(src,
                     st->enclosing,
                     ast::node_id{field.name},
-                    stdx::none,
-                    field.explicit_type,
                     st->type_at(index));
     } else if (const auto ut{type.get_data().as_opt<sema::types::union_t>()};
                ut && index < ut->ast_fields.size()) {
@@ -173,8 +158,6 @@ auto analyzer::note_field(const source& src, sema::type& type, usize index) -> v
         note_member(src,
                     ut->enclosing,
                     ast::node_id{field.name},
-                    stdx::none,
-                    field.explicit_type,
                     ut->type_at(index));
     }
 }

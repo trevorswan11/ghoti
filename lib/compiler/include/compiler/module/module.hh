@@ -36,6 +36,7 @@
 #include "compiler/module/source_loader.hh"
 #include "compiler/module/text_shift.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/index.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
 #include "support/diagnostic.hh"
@@ -80,8 +81,8 @@ struct module_t {
     // One per `(I, T)` whose `&dyn I` fat pointer is built in this module
     std::vector<dyn_vtable> dyn_vtables;
 
-    // All LSP-resolved identifiers (refs and decls), sorted by start offset once indexed
-    std::vector<ast::node_id> identifier_positions;
+    // The names analysis resolved and the symbols they stand for, for the LSP
+    sema::index::module_index index;
 
     // `std/start.gh`, the program's entry code
     bool is_start{false};
@@ -199,45 +200,18 @@ struct module_t {
         return true;
     }
 
-    // Records that `id` is an identifier_expr worth indexing by position, for the LSP
-    auto add_identifier_position(ast::node_id id) -> void { identifier_positions.emplace_back(id); }
-
-    // Records where the identifier at `id` resolved to, for LSP go-to-definition
+    // Records the name written at `id` and the symbol it stands for, for the LSP
     template <ast::IndexableID ID>
-    auto set_identifier_definition(ID id, located_span definition) -> void {
-        if constexpr (ast::IndexableNodeID<ID>) {
-            sema_side_tables.identifier_definitions[id].emplace(std::move(definition));
-        } else {
-            sema_side_tables.explicit_type_definitions[id].emplace(std::move(definition));
+    auto index_name(ID id, stdx::option<sema::index::symbol_ref> symbol = stdx::none) -> void {
+        const sema::index::written_name written{id};
+        if (const auto span{sema::index::name_span(*this, written)}) {
+            index.add({.written = written, .span = *span, .symbol = symbol});
         }
     }
 
-    template <ast::IndexableID ID>
-    [[nodiscard]] auto get_identifier_definition(ID id) const -> stdx::option<located_span> {
-        if constexpr (ast::IndexableNodeID<ID>) {
-            return sema_side_tables.identifier_definitions[id];
-        } else {
-            return sema_side_tables.explicit_type_definitions[id];
-        }
-    }
-
-    template <ast::IndexableID ID>
-    auto set_identifier_declaration(ID id, sema::declaration_ref declaration) -> void {
-        if constexpr (ast::IndexableNodeID<ID>) {
-            sema_side_tables.identifier_declarations[id].emplace(declaration);
-        } else {
-            sema_side_tables.explicit_type_declarations[id].emplace(declaration);
-        }
-    }
-
-    template <ast::IndexableID ID>
-    [[nodiscard]] auto get_identifier_declaration(ID id) const
-        -> stdx::option<sema::declaration_ref> {
-        if constexpr (ast::IndexableNodeID<ID>) {
-            return sema_side_tables.identifier_declarations[id];
-        } else {
-            return sema_side_tables.explicit_type_declarations[id];
-        }
+    // Records the name `id` as declaring a symbol of its own
+    auto index_declared(ast::node_id id) -> void {
+        index_name(id, sema::index::symbol_ref{.owner = this, .name = id});
     }
 
     // Given a relative path, returns its absolute rep from the module's perspective

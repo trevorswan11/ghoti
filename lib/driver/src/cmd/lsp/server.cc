@@ -866,7 +866,9 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
     if (message.member("params").member("context").value("includeDeclaration", false)) {
         locations.push_back(location_of(*definition));
     }
-    for (const auto& ref : snap.references().uses_of(*definition)) {
+    const auto symbol{lsp::symbol_at(snap.manager(), *at->module, at->target)};
+    if (!symbol) { return locations; }
+    for (const auto& ref : snap.references().uses_of(*symbol)) {
         if (ref != *definition) { locations.push_back(location_of(ref)); }
     }
     return locations;

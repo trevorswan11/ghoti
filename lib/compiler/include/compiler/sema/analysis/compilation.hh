@@ -584,8 +584,6 @@ class compilation {
     [[nodiscard]] auto is_revised(const unit& u) const noexcept -> bool {
         return revision_of_.contains(u.index);
     }
-    // The module whose text a location in `m` is read against now, which is `m` unless revised
-    [[nodiscard]] auto current_span(const mod::module_t& m, source_span span) const -> source_span;
 
     // Runs `fn` at compile time on interned arguments, memoized when the call is pure
     [[nodiscard]] auto
@@ -850,6 +848,8 @@ class compilation {
     // What tells a type a compile-time call creates apart from the same call's other instances
     [[nodiscard]] static auto call_identity(const comptime_frame& frame) -> std::vector<ip::index>;
     auto                      analyze_roots() -> void;
+    // Orders the names this analysis indexed in each module of its own, the `builtin` one too
+    auto finish_indexes() -> void;
     // Analyzes the member declarations of a type a module-level declaration declared
     auto analyze_members(const unit& u, sema::type& owner) -> void;
     // The type a declaration's value body declares directly

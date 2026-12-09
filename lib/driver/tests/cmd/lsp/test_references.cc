@@ -383,16 +383,45 @@ TEST_CASE("reference_index lists each written use once, and none a default's wra
 
     const lsp::reference_index index{session->get_manager()};
     const auto                 scale{UNWRAP(lsp::definition_location_at(*module, {0, 10}))};
-    const auto                 uses{index.uses_of(scale)};
+    const auto                 uses{index.uses_of(session->get_manager(), scale)};
     REQUIRE(uses.size() == 2);
     CHECK(uses[0].span.start == source_location{1, 41});
     CHECK(uses[1].span.start == source_location{2, 18});
 
     const auto w{UNWRAP(lsp::definition_location_at(*module, {1, 20}))};
-    CHECK(index.uses_of(w).size() == 2);
-    CHECK(std::ranges::equal(index.uses_of(w), lsp::find_references(session->get_manager(), w)));
+    CHECK(index.uses_of(session->get_manager(), w).size() == 2);
+    CHECK(std::ranges::equal(index.uses_of(session->get_manager(), w),
+                             lsp::find_references(session->get_manager(), w)));
 
-    CHECK(index.uses_of(located_span{.path = path, .span = {{9, 0}, {9, 1}}}).empty());
+    const located_span nowhere{.path = path, .span = {{9, 0}, {9, 1}}};
+    CHECK(index.uses_of(session->get_manager(), nowhere).empty());
+}
+
+TEST_CASE("A name written as a type is defined where it's declared and listed as a use") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_type_position.gh"};
+    CHECK(loader.add(path,
+                     "const Box = struct { w: i32 };\n"
+                     "const widen = fn(b: Box): Box { return b; };\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let b: Box = .{ .w = 1 };\n"
+                     "    return widen(b).w;\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    const auto declared{UNWRAP(lsp::definition_location_at(*module, {0, 6}))};
+    for (const source_location written : {source_location{1, 20}, {1, 26}, {3, 11}}) {
+        INFO(written.line << ":" << written.column);
+        CHECK(UNWRAP(lsp::definition_location_at(*module, written)) == declared);
+    }
+
+    const auto uses{lsp::find_references(session->get_manager(), declared)};
+    REQUIRE(uses.size() == 3);
+    CHECK(uses[0].span.start == source_location{1, 20});
+    CHECK(uses[1].span.start == source_location{1, 26});
+    CHECK(uses[2].span.start == source_location{3, 11});
 }
 
 } // namespace ghoti::tests

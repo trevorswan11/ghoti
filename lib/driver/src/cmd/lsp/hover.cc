@@ -21,11 +21,14 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/declaration.hh"
+#include "compiler/sema/index.hh"
+#include "compiler/sema/side_tables.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 
@@ -39,25 +42,19 @@ namespace {
 
 // The `///` doc for whatever `id` resolves to (following go-to-definition across modules),
 // falling back to an imported module's `//!` doc when `id` is an import alias.
-auto doc_comment_for(const mod::module_manager& manager,
-                     const mod::module_t&       entry,
-                     ast::node_id               id,
-                     stdx::option<sema::type&>  type) -> stdx::option<std::string> {
+auto doc_comment_for(const mod::module_t&                         entry,
+                     const sema::index::occurrence&               name,
+                     const stdx::option<sema::index::symbol_ref>& symbol,
+                     stdx::option<sema::type&> type) -> stdx::option<std::string> {
     const auto lookup{[&](const mod::module_t& mod, source_span span) -> stdx::option<std::string> {
         if (const auto doc{mod.ast.doc_for(span)}) { return std::string{*doc}; }
         return stdx::none;
     }};
 
-    if (const auto held{entry.get_identifier_definition(id)}) {
-        const auto def{manager.current(entry, *held)};
-        // Finds the `builtin` module too, which lives outside the module table
-        if (const auto found{manager.find_loaded(def.path)}) { return lookup(*found, def.span); }
-        return lookup(entry, def.span);
-    }
-
-    if (auto own{lookup(entry, {entry.ast.location_of(id), entry.ast.end_location_of(id)})}) {
-        return own;
-    }
+    const bool declares{symbol && symbol->owner.get() == &entry &&
+                        location_of(*symbol).span == name.span};
+    if (symbol && !declares) { return lookup(*symbol->owner, location_of(*symbol).span); }
+    if (auto own{lookup(entry, name.span)}) { return own; }
     if (type) {
         if (const auto mod_type{type->get_data().as_opt<sema::types::module_t>()}) {
             if (const auto md{mod_type->imported.ast.module_doc()}; !md.empty()) {
@@ -80,9 +77,8 @@ auto attribute_hover(const mod::module_t& entry, source_location target) -> stdx
 }
 
 // `**Deprecated**: <message>` when `id` refers to a `@[deprecated]` declaration
-auto deprecation_note_for(const mod::module_t& entry, ast::node_id id)
+auto deprecation_note_for(const stdx::option<sema::declaration_ref>& declaration)
     -> stdx::option<std::string> {
-    const auto declaration{entry.get_identifier_declaration(id)};
     if (!declaration || !declaration->owner || !declaration->decl) { return stdx::none; }
     const auto& owner{*declaration->owner};
     const auto  decl{owner.ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
@@ -94,10 +90,9 @@ auto deprecation_note_for(const mod::module_t& entry, ast::node_id id)
     return fmt::format("**Deprecated**: {}", message ? message->value : std::string_view{});
 }
 
-// The declared parameters of the callable `id` refers to (or declares)
-auto callable_params_for(const mod::module_t& entry, ast::node_id id)
+// The declared parameters of the callable a name refers to (or declares)
+auto callable_params_for(const stdx::option<sema::declaration_ref>& declaration)
     -> stdx::option<std::vector<sema::callable_param>> {
-    const auto declaration{entry.get_identifier_declaration(id)};
     if (!declaration) { return stdx::none; }
     return sema::callable_params(*declaration);
 }
@@ -161,8 +156,8 @@ struct resolved_decl {
     gsl::not_null<const ast::decl_stmt*> decl;
 };
 
-auto declaration_of(const mod::module_t& entry, ast::node_id id) -> stdx::option<resolved_decl> {
-    const auto declaration{entry.get_identifier_declaration(id)};
+auto statement_of(const stdx::option<sema::declaration_ref>& declaration)
+    -> stdx::option<resolved_decl> {
     if (!declaration || !declaration->owner || !declaration->decl) { return stdx::none; }
     const auto decl{declaration->owner->ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
     if (!decl) { return stdx::none; }
@@ -212,34 +207,35 @@ auto derive_list_of(const resolved_decl& found) -> stdx::option<std::string> {
 }
 
 // The std path a `builtin` declaration goes by where `entry` imports std
-auto std_path_for(const mod::module_manager& manager, const mod::module_t& entry, ast::node_id id)
+auto std_path_for(const mod::module_manager&                   manager,
+                  const mod::module_t&                         entry,
+                  std::string_view                             spelled,
+                  const stdx::option<sema::index::symbol_ref>& symbol)
     -> stdx::option<std::string_view> {
-    const auto def{entry.get_identifier_definition(id)};
-    if (!def || !manager.has_builtin_module() || manager.builtin_module().path != def->path) {
-        return stdx::none;
-    }
-    const auto ident{entry.ast.get_as_opt<ast::identifier_expr>(id)};
-    if (!ident || !sema::imports_library(entry, "std")) { return stdx::none; }
-    return sema::std_path_of(ident->name);
+    const bool in_builtin{symbol && manager.has_builtin_module() &&
+                          symbol->owner.get() == &manager.builtin_module()};
+    // A name that declares itself isn't a use of what `builtin` declares
+    if (!in_builtin || &entry == symbol->owner.get()) { return stdx::none; }
+    if (!sema::imports_library(entry, "std")) { return stdx::none; }
+    return sema::std_path_of(spelled);
 }
 
 // A generic function has no type until a call instantiates it, so it shows its written header
-auto generic_hover(const mod::module_manager& manager, const mod::module_t& module, ast::node_id id)
-    -> stdx::option<json> {
-    const auto found{declaration_of(module, id)};
+auto generic_hover(const mod::module_t&                         module,
+                   const sema::index::occurrence&               name,
+                   const stdx::option<sema::index::symbol_ref>& symbol,
+                   const stdx::option<sema::declaration_ref>&   declaration) -> stdx::option<json> {
+    const auto found{statement_of(declaration)};
     if (!found) { return stdx::none; }
     const auto header{written_header_of(*found)};
     if (!header) { return stdx::none; }
 
-    std::string signature{*header};
-    if (const auto ident{module.ast.get_as_opt<ast::identifier_expr>(id)}) {
-        signature = fmt::format("{}: {}", ident->name, signature);
-    }
+    auto signature{fmt::format("{}: {}", spelling_of(module, name), *header)};
     if (const auto clause{where_clause_of(*found)}) {
         signature = fmt::format("{} {}", signature, *clause);
     }
 
-    const auto doc{doc_comment_for(manager, module, id, stdx::none)};
+    const auto doc{doc_comment_for(module, name, symbol, stdx::none)};
     return markdown_hover(doc ? fmt::format("```ghoti\n{}\n```\n\n---\n\n{}", signature, *doc)
                               : fmt::format("```ghoti\n{}\n```", signature));
 }
@@ -252,27 +248,31 @@ auto hover_at(const mod::module_manager& manager,
               source_location            target) -> stdx::option<json> {
     PROFILE_FUNCTION();
     if (auto attribute{attribute_hover(module, target)}) { return attribute; }
-    const auto id{identifier_at(module, target)};
-    if (!id) { return stdx::none; }
+    const auto name{name_at(module, target)};
+    if (!name) { return stdx::none; }
 
-    const auto type{module.get_sema_type_opt(*id)};
-    if (!type) { return generic_hover(manager, module, *id); }
+    // A symbol a revision moved is read where it's written now
+    const auto symbol{name->symbol.and_then(
+        [&](const sema::index::symbol_ref& held) { return current_symbol(manager, held); })};
+    const auto declaration{symbol.and_then(sema::declaration_of)};
+    const auto type{type_of(module, *name)};
+    if (!type) { return generic_hover(module, *name, symbol, declaration); }
 
-    auto doc{doc_comment_for(manager, module, *id, type)};
-    if (const auto note{deprecation_note_for(module, *id)}) {
+    auto doc{doc_comment_for(module, *name, symbol, type)};
+    if (const auto note{deprecation_note_for(declaration)}) {
         doc = doc ? fmt::format("{}\n\n{}", *note, *doc) : *note;
     }
-    auto rendered{render_hover_type(*type, callable_params_for(module, *id), type_names)};
+    auto rendered{render_hover_type(*type, callable_params_for(declaration), type_names)};
 
     // A `builtin` declaration shows the std path users write, and where it really lives
     std::string signature{rendered};
-    const auto  ident{module.ast.get_as_opt<ast::identifier_expr>(*id)};
-    if (const auto std_path{std_path_for(manager, module, *id)}) {
+    const auto  spelled{spelling_of(module, *name)};
+    if (const auto std_path{std_path_for(manager, module, spelled, symbol)}) {
         signature = fmt::format("{}: {}", *std_path, signature);
-        const auto origin{fmt::format("Defined in `builtin` as `builtin.{}`", ident->name)};
+        const auto origin{fmt::format("Defined in `builtin` as `builtin.{}`", spelled)};
         doc = doc ? fmt::format("{}\n\n{}", origin, *doc) : origin;
-    } else if (ident && !ident->name.empty()) {
-        signature = fmt::format("{}: {}", ident->name, signature);
+    } else if (!spelled.empty()) {
+        signature = fmt::format("{}: {}", spelled, signature);
     }
     if (const auto clause{capture_clause_of(*type)}) {
         signature = fmt::format("{} {}", signature, *clause);
@@ -280,7 +280,7 @@ auto hover_at(const mod::module_manager& manager,
     }
 
     // What the declaration adds that its type doesn't show
-    if (const auto found{declaration_of(module, *id)}) {
+    if (const auto found{statement_of(declaration)}) {
         if (const auto clause{where_clause_of(*found)}) {
             signature = fmt::format("{} {}", signature, *clause);
             rendered  = fmt::format("{} {}", rendered, *clause);

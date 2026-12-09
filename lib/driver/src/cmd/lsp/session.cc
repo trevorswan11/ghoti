@@ -212,8 +212,6 @@ auto analysis_session::freeze(std::vector<sema::astgen::lowered_module> lowered,
     PROFILE_FUNCTION();
     if (!check(std::move(lowered), roots, cancel, true)) { return false; }
     layer_->freeze();
-    // Freezing lays out the types nothing asked for, which indexes the names in their fields
-    for (const auto& item : layer_->modules()) { sema::astgen::order_positions(*item.source); }
     return true;
 }
 

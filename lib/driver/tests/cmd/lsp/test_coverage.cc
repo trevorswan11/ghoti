@@ -52,10 +52,10 @@ struct floors {
 };
 
 constexpr std::array FLOORS{
-    floors{.hover = 87, .definition = 92}, // name
-    floors{.hover = 59, .definition = 59}, // member
-    floors{.hover = 38, .definition = 38}, // type
-    floors{.hover = 0, .definition = 0},   // builtin
+    floors{.hover = 90, .definition = 95},  // name
+    floors{.hover = 59, .definition = 59},  // member
+    floors{.hover = 84, .definition = 100}, // type
+    floors{.hover = 0, .definition = 0},    // builtin
 };
 
 } // namespace

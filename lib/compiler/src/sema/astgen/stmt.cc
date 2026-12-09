@@ -72,7 +72,7 @@ auto generator::stmt_inner(ast::stmt_handle h) -> bool {
         const auto  index{add_import(id, import)};
         const auto  value{add_un(tag::import, stdx::none, std::to_underlying(index), id)};
         if (const auto named{import.get_name(ast_)}) {
-            note_declared(ast::node_id{named->first}, stdx::none, stdx::none);
+            note_declared(ast::node_id{named->first});
             DISCARD(declare(named->second,
                             import_location(id, import),
                             {.kind      = binding_kind::VALUE,
@@ -152,13 +152,12 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
     if (!is_mut && initializes_fn) {
         // A local function can call itself, so its name is bound before its body
         const auto inst{reserve(id)};
-        note_declared(decl.name, id, stdx::none);
+        note_declared(decl.name);
         DISCARD(declare(name,
                         location_of(decl.name),
                         {.kind      = binding_kind::VALUE,
                          .value     = inst_ref(inst),
-                         .name_node = ast::node_id{decl.name},
-                         .decl_node = id}));
+                         .name_node = ast::node_id{decl.name}}));
         const ast::node_id value_node{*decl.value};
         if (!is_comptime) {
             const auto init{lower_function(value_node, *initializes_fn, decl)};
@@ -220,8 +219,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
     }
     initializing_.pop_back();
     b.name_node = ast::node_id{decl.name};
-    b.decl_node = id;
-    note_declared(decl.name, id, stdx::none);
+    note_declared(decl.name);
     DISCARD(declare(name, location_of(decl.name), b));
 }
 

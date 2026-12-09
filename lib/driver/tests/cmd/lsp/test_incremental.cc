@@ -322,15 +322,12 @@ class edited_workspace {
     [[nodiscard]] static auto uses_in(lsp::analysis_snapshot& snapshot, const mod::module_t& module)
         -> std::vector<resolved_use> {
         std::vector<resolved_use> uses;
-        for (const auto id : module.identifier_positions) {
-            const auto at{module.ast.location_of(id)};
+        for (const auto& name : module.index.occurrences()) {
+            const auto at{name.span.start};
             const auto hover{
                 lsp::hover_at(snapshot.manager(), snapshot.ctx().user_type_names, module, at)};
-            // A module under a revision points into the old text of a file revised over it
-            const auto definition{
-                module.get_identifier_definition(id).transform([&](const located_span& held) {
-                    return snapshot.manager().current(module, held);
-                })};
+            // A module under a revision names symbols of the old text of a file revised over it
+            const auto definition{lsp::definition_location_at(snapshot.manager(), module, at)};
             uses.emplace_back<resolved_use>({at, definition, hover ? hover->dump() : "none"});
         }
         return uses;
@@ -342,7 +339,7 @@ class edited_workspace {
                                            const lsp::base_layer&  base)
         -> std::vector<std::string> {
         std::vector<std::string> found;
-        for (const auto& use : snapshot.references().uses_of(definition)) {
+        for (const auto& use : snapshot.references().uses_of(snapshot.manager(), definition)) {
             if (base.holds(use.path)) { continue; }
             found.emplace_back(fmt::format("{}:{}:{}",
                                            use.path.filename().string(),

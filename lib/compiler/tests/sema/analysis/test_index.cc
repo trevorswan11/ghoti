@@ -1,4 +1,4 @@
-#include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -6,13 +6,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/declaration.hh"
+#include "compiler/sema/index.hh"
 #include "helpers/analysis.hh"
+#include "support/diagnostic.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -25,26 +30,43 @@ namespace {
     return run;
 }
 
-// The `nth` identifier spelled `name` that the index found, in source order
+// The `nth` name spelled `name` that the index found, in source order
+[[nodiscard]] auto occurrence(const mod::module_t& m, std::string_view name, usize nth = 0)
+    -> const sema::index::occurrence& {
+    std::vector<gsl::not_null<const sema::index::occurrence*>> found;
+    for (const auto& seen : m.index.occurrences()) {
+        if (m.source_between(seen.span.start, seen.span.end) == name) { found.emplace_back(&seen); }
+    }
+    REQUIRE(nth < found.size());
+    return *found[nth];
+}
+
 [[nodiscard]] auto identifier(const mod::module_t& m, std::string_view name, usize nth = 0)
     -> ast::node_id {
-    std::vector<ast::node_id> found;
-    for (const auto id : m.identifier_positions) {
-        const auto ident{m.ast.get_as_opt<ast::identifier_expr>(id)};
-        if (!ident || ident->name != name) { continue; }
-        // A name lowered twice is indexed twice
-        const bool seen{std::ranges::any_of(found, [&](ast::node_id other) {
-            return m.ast.location_of(other) == m.ast.location_of(id);
-        })};
-        if (!seen) { found.emplace_back(id); }
-    }
+    return UNWRAP(occurrence(m, name, nth).node());
+}
 
-    std::ranges::sort(found, {}, [&](ast::node_id id) {
-        const auto at{m.ast.location_of(id)};
-        return std::pair{at.line, at.column};
-    });
+// Where the `nth` name spelled `name` is declared
+[[nodiscard]] auto declared_at(const mod::module_t& m, std::string_view name, usize nth = 0)
+    -> std::pair<gsl::not_null<const mod::module_t*>, source_location> {
+    const auto symbol{UNWRAP(occurrence(m, name, nth).symbol)};
+    return {symbol.owner, symbol.owner->ast.location_of(symbol.name)};
+}
+
+// The `nth` symbol named `name` that the module declares, in source order
+[[nodiscard]] auto declared(const mod::module_t& m, std::string_view name, usize nth = 0)
+    -> const sema::index::symbol& {
+    std::vector<gsl::not_null<const sema::index::symbol*>> found;
+    for (const auto& s : m.index.symbols().all()) {
+        if (m.ast.get_as<ast::identifier_expr>(s.name).name == name) { found.emplace_back(&s); }
+    }
     REQUIRE(nth < found.size());
-    return found[nth];
+    return *found[nth];
+}
+
+[[nodiscard]] auto path_of(const mod::module_t& m, std::string_view name, usize nth = 0)
+    -> std::string {
+    return m.index.symbols().path_of(m, declared(m, name, nth));
 }
 
 [[nodiscard]] auto type_name(const mod::module_t& m, ast::node_id id) -> std::string {
@@ -91,18 +113,15 @@ TEST_CASE("The LSP index resolves fields and module members to their declaration
 
     // `p.y` is defined at the field `y`, on the line that declares `P`
     const auto declared{identifier(m, "y")};
-    const auto field{m.get_identifier_definition(identifier(m, "y", 1))};
-    REQUIRE(field);
-    CHECK(field->path == m.path);
-    CHECK(field->span.start == m.ast.location_of(declared));
-    CHECK(field->span.start.line == m.ast.location_of(identifier(m, "P")).line);
+    const auto field{declared_at(m, "y", 1)};
+    CHECK(field.first == &m);
+    CHECK(field.second == m.ast.location_of(declared));
+    CHECK(field.second.line == m.ast.location_of(identifier(m, "P")).line);
     CHECK(type_name(m, identifier(m, "y", 1)) == "i32");
     CHECK(type_name(m, declared) == "i32");
 
-    const auto member{m.get_identifier_definition(identifier(m, "get"))};
-    REQUIRE(member);
-    CHECK(member->path == lib.path);
-    const auto declaration{m.get_identifier_declaration(identifier(m, "get"))};
+    CHECK(declared_at(m, "get").first == &lib);
+    const auto declaration{sema::declaration_at(m, identifier(m, "get"))};
     REQUIRE(declaration);
     CHECK(&*declaration->owner == &lib);
 }
@@ -122,10 +141,101 @@ TEST_CASE("A field default from another module is indexed in the module that dec
     const auto& dep{*run->modules->find_file_module("dep.gh")};
 
     // The default's `.empty` names the declaration `empty`, in the module that writes it
-    const auto definition{dep.get_identifier_definition(identifier(dep, "empty", 1))};
-    REQUIRE(definition);
-    CHECK(definition->path == dep.path);
-    CHECK(definition->span.start == dep.ast.location_of(identifier(dep, "empty")));
+    const auto definition{declared_at(dep, "empty", 1)};
+    CHECK(definition.first == &dep);
+    CHECK(definition.second == dep.ast.location_of(identifier(dep, "empty")));
+}
+
+TEST_CASE("A symbol goes by the names of the declarations that hold it") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Box = struct {
+            w: i32,
+            pub const scaled = fn(&self, by: i32): i32 {
+                let w = self.w * by;
+                return w;
+            };
+        };
+        impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }
+        const Color = enum { red, green };
+        pub const main = fn(): i32 {
+            let b = Box{ .w = 2 };
+            let c: Color = .green;
+            for (0..2) |i| { _ = i; }
+            return b.scaled(3) + b.area() + (if (c == .green) 1 else 0);
+        };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+    CHECK(path_of(m, "Box") == "Box");
+    CHECK(path_of(m, "w") == "Box.w");
+    CHECK(path_of(m, "scaled") == "Box.scaled");
+    CHECK(path_of(m, "by") == "Box.scaled.by");
+    CHECK(path_of(m, "w", 1) == "Box.scaled.w");
+    CHECK(path_of(m, "i") == "main.i");
+    CHECK(path_of(m, "green") == "Color.green");
+    CHECK(path_of(m, "area") == "Shape.area");
+    CHECK(path_of(m, "area", 1) == "area");
+
+    using enum sema::index::symbol_kind;
+    CHECK(declared(m, "Box").kind == CONSTANT);
+    CHECK(declared(m, "w").kind == FIELD);
+    CHECK(declared(m, "by").kind == PARAMETER);
+    CHECK(declared(m, "w", 1).kind == VARIABLE);
+    CHECK(declared(m, "green").kind == VARIANT);
+    CHECK(declared(m, "i").kind == BINDING);
+    CHECK(declared(m, "area").kind == INTERFACE_MEMBER);
+    CHECK(declared(m, "self", 1).kind == PARAMETER);
+
+    // An impl's member is told from another impl's by the block that holds it
+    CHECK(declared(m, "area").key != declared(m, "area", 1).key);
+
+    // The local `w` is another symbol than the field it's computed from
+    const auto symbol_of{[&](std::string_view name, usize nth) {
+        const auto found{UNWRAP(occurrence(m, name, nth).symbol)};
+        return m.index.symbols().path_of(m, UNWRAP(m.index.symbols().find(found.name)));
+    }};
+    CHECK(symbol_of("w", 1) == "Box.scaled.w");
+    CHECK(symbol_of("w", 2) == "Box.w");
+    CHECK(symbol_of("w", 3) == "Box.scaled.w");
+}
+
+TEST_CASE("A symbol keeps its key when an edit only moves its declaration") {
+    const std::string_view body{R"(
+        const Box = struct {
+            w: i32,
+            pub const get = fn(&self): i32 { let twice = self.w * 2; return twice; };
+        };
+    )"};
+    const auto             keys_of{[&](std::string text) {
+        mod::memory_loader loader;
+        loader.add("main.gh", std::move(text));
+        const auto  run{indexed(loader)};
+        const auto& m{*run->modules->find_file_module("main.gh")};
+        return std::array{declared(m, "Box").key,
+                          declared(m, "w").key,
+                          declared(m, "get").key,
+                          declared(m, "twice").key};
+    }};
+    const auto             before{keys_of(std::string{body})};
+    const auto moved{keys_of(fmt::format("const first = 1;\n\n{}\nconst last = 2;\n", body))};
+    CHECK(before == moved);
+    CHECK(before[0] != before[1]);
+}
+
+TEST_CASE("The LSP index finds a name written as a type") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const Box = struct { w: i32 };
+        const widen = fn(b: Box): Box { return b; };
+        pub const main = fn(): i32 { return widen(.{ .w = 1 }).w; };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+    const auto  declared{m.ast.location_of(identifier(m, "Box"))};
+    CHECK(declared_at(m, "Box", 1).second == declared);
+    CHECK(declared_at(m, "Box", 2).second == declared);
 }
 
 } // namespace ghoti::tests

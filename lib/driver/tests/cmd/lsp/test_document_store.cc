@@ -203,7 +203,7 @@ TEST_CASE("an edit defers its rebuild until something reads the graph") {
     // The edit's rebuild runs on this read, and it must already see the latest text
     store.edit(path, "pub const x = 6; pub const y = 1;\n");
     const auto module{UNWRAP(store.analyze(path))};
-    CHECK(module->identifier_positions.size() > 0);
+    CHECK(!module->index.occurrences().empty());
     CHECK(lsp::has_field(store.workspace_symbols(""), "name", "y"));
     CHECK(find(store.take_pending_diagnostics(), path));
 }
