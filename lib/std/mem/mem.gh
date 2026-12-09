@@ -268,6 +268,22 @@ test Alignment "methods agree with the free functions" {
     };
 }
 
+/// The size and alignment of a type
+pub const Layout = struct {
+    pub size: usize,
+    pub align: usize,
+
+    /// The size and alignment of a type T
+    pub const new = fn(comptime T: type): Layout {
+        return from_size_align(@sizeOf(T), @alignOf(T));
+    };
+
+    /// Construct a `Layout` from an explicit size and alignment
+    pub const from_size_align = fn(size: usize, align: usize): Layout {
+        return .{ .size = size, .align = align };
+    };
+};
+
 /// Returns true if and only if the slices have the same length and all elements
 /// compare true using equality operator.
 pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.PartialEquatable {
