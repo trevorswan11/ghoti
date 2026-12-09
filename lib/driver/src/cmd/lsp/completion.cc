@@ -355,16 +355,50 @@ class pattern_walk {
 }
 
 auto completion_items(const mod::module_t& module, source_location target) -> json {
+    return completion_items(
+        module, target, completion_context_at(std::string_view{module.source}, target));
+}
+
+auto completion_items(const mod::module_t&      module,
+                      source_location           target,
+                      const completion_context& context) -> json {
     PROFILE_FUNCTION();
-    if (const auto context{attribute_context_at(std::string_view{module.source}, target)}) {
-        return attribute_completions(*context);
-    }
-    if (in_capture_clause(module, target)) { return local_scope_completions(module, target); }
-    if (auto variants = pattern_completions(module, target); !variants.is_null()) {
-        return variants;
+    if (context.place == completion_place::NOWHERE) { return json::array(); }
+    if (const auto attribute{attribute_context_at(std::string_view{module.source}, target)}) {
+        return attribute_completions(*attribute);
     }
 
-    auto out = json::array();
+    // A builtin replaces what's typed of it, `@` included, which a client's own word leaves out
+    const std::string_view source{module.source};
+    const json             replaced = {{"start", client_position(source, context.replaced.start)},
+                                       {"end", client_position(source, context.replaced.end)}};
+    auto                   out      = json::array();
+    const auto             add_builtins{[&] {
+        for (const auto& builtin : syntax::all_builtin_docs()) {
+            out.push_back({
+                {"label", std::string{builtin.name}},
+                {"kind", completion_kind::FUNCTION},
+                {"detail", std::string{builtin.signature}},
+                {"documentation", {{"kind", "markdown"}, {"value", std::string{builtin.doc}}}},
+                {"filterText", std::string{builtin.name}},
+                {"textEdit", {{"range", replaced}, {"newText", std::string{builtin.name}}}},
+            });
+        }
+    }};
+
+    switch (context.place) {
+    case completion_place::BUILTIN: add_builtins(); return out;
+    case completion_place::MEMBER:
+    case completion_place::IMPLICIT:
+        // Only what the `.` can name is offered, so nothing is when that isn't known
+        if (auto variants = pattern_completions(module, target); !variants.is_null()) {
+            return variants;
+        }
+        return out;
+    default: break;
+    }
+
+    if (in_capture_clause(module, target)) { return local_scope_completions(module, target); }
 
     for (const auto& keyword : syntax::ALL_KEYWORDS) {
         out.push_back({
@@ -372,15 +406,7 @@ auto completion_items(const mod::module_t& module, source_location target) -> js
             {"kind", completion_kind::KEYWORD},
         });
     }
-
-    for (const auto& builtin : syntax::all_builtin_docs()) {
-        out.push_back({
-            {"label", std::string{builtin.name}},
-            {"kind", completion_kind::FUNCTION},
-            {"detail", std::string{builtin.signature}},
-            {"documentation", {{"kind", "markdown"}, {"value", std::string{builtin.doc}}}},
-        });
-    }
+    add_builtins();
 
     for (const auto root_id : module.ast) {
         const auto decl{module.ast.get_as_opt<ast::decl_stmt>(root_id)};
