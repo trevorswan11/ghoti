@@ -145,6 +145,27 @@ compilation::speculation::~speculation() {
 
 auto compilation::speculate() -> speculation { return speculation{*this}; }
 
+auto compilation::enter_return_type(const instance_key& key, const unit& u, const source& src)
+    -> result<void> {
+    if (std::ranges::contains(return_types_, key)) {
+        return report(u,
+                      src,
+                      sema::error::CYCLIC_DEPENDENCY,
+                      fmt::format("the return type of '{0}' calls the same instance of '{0}', "
+                                  "so it depends on itself",
+                                  key.fn->name));
+    }
+    if (return_types_.size() >= limits_.recursion) {
+        return report(u,
+                      src,
+                      sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                      fmt::format("'{}' recursed past the limit while reading its return type",
+                                  key.fn->name));
+    }
+    return_types_.emplace_back(key);
+    return {};
+}
+
 auto compilation::drop_value_errors(usize from) -> bool {
     auto rest{diagnostics_.split_off(from)};
     bool dropped{false};

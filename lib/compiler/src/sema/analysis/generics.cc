@@ -944,7 +944,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     }
 
     // A `Ctor(auto)` return is inferred, and the result is checked against it
-    auto& returned{*TRY(sig.signature_type(ret, m.src_of(g.func)))};
+    TRY(comp_.enter_return_type(binding.key, u_, src));
+    const auto left{gsl::finally([&] { comp_.leave_return_type(); })};
+    auto&      returned{*TRY(sig.signature_type(ret, m.src_of(g.func)))};
     binding.infers_return = returned.get_data().is<sema::types::ctor_pattern>();
     binding.return_type.emplace(returned);
     return binding;

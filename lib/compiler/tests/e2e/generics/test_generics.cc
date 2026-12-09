@@ -933,6 +933,28 @@ TEST_CASE("An impl bound can't name a parameter") {
     CHECK(diags.message_contains("is a parameter"));
 }
 
+TEST_CASE("A generic called in its own return type reports the cycle") {
+    const auto same{helpers::type_check_diags(R"(
+        const pick = fn(x: auto): @TypeOf(x + pick(0i32)) { return x; };
+        pub const main = fn(): i32 { return pick(1i32); };
+    )")};
+    CHECK(std::ranges::contains(same.codes, sema::error::CYCLIC_DEPENDENCY));
+    CHECK(same.message_contains("the return type of 'pick' calls the same instance of 'pick'"));
+
+    const auto growing{helpers::type_check_diags(R"(
+        const deep = fn(comptime n: comptime_int): @TypeOf(deep(n + 1)) { return n; };
+        pub const main = fn(): i32 { return deep(0); };
+    )")};
+    CHECK(std::ranges::contains(growing.codes, sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+
+    CHECK(helpers::compile_and_run(R"(
+        const mk = fn(comptime n: comptime_int): if (n == 0) u8 else @TypeOf(mk(n - 1)) {
+            return 7;
+        };
+        pub const main = fn(): i32 { return mk(5); };
+    )") == 7);
+}
+
 TEST_CASE("A bodyless method named as an impl target or bound reports its missing body") {
     const auto use{GENERATE(as<std::string_view>{},
                             "impl B for Dev { pub const b = fn(&self): i32 { return self.n; }; }",

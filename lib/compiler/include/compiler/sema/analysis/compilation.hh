@@ -291,6 +291,10 @@ class compilation {
         -> result<gsl::not_null<instance*>>;
     // Whether a compile-time call is running
     [[nodiscard]] auto in_comptime_call() const noexcept -> bool { return !calls_.empty(); }
+    // Starts reading the return type of the instance `key` names, which may call the generic again
+    [[nodiscard]] auto enter_return_type(const instance_key& key, const unit& u, const source& src)
+        -> result<void>;
+    auto               leave_return_type() -> void { return_types_.pop_back(); }
     [[nodiscard]] auto comptime_read() const noexcept -> const comptime_reads& {
         return comptime_read_;
     }
@@ -937,6 +941,8 @@ class compilation {
     // Per declaration being resolved, whether it is a value's initializer rather than a block
     std::vector<bool>           initializers_;
     std::vector<comptime_frame> calls_;
+    // The generic instances whose return types are being read, innermost last
+    std::vector<instance_key> return_types_;
     // How many of `calls_` began outside the declaration being resolved
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
