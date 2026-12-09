@@ -173,7 +173,10 @@ auto compilation::declare_nominal(const unit&            u,
     // A ctor instance's type is named for the call, and its members under the call's symbol
     if (in_call) {
         const auto& call{*calls_.back().key->fn};
-        n.symbol_prefix = call.symbol;
+        // Calls with other arguments make types of their own, whose members are named apart
+        const auto made{call_type_counts_[fmt::format(
+            "{}:{}:{}", call.symbol, u.index, std::to_underlying(inst))]++};
+        n.symbol_prefix = made == 0 ? call.symbol : fmt::format("{}#{}", call.symbol, made);
         n.name          = instance_display_name(call);
         n.creator.emplace(call);
     }
