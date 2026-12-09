@@ -443,6 +443,14 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     }
     if (method == "textDocument/codeAction") { return handle_code_action(message, server); }
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
+    // An item is resolved against whatever analysis there is, since its key outlives an edit
+    if (method == "completionItem/resolve") {
+        const auto item{message.member("params")};
+        const auto snapshot{server.store.shared_snapshot()};
+        if (!snapshot) { return lsp::request_result<lsp::json>{lsp::json{item}}; }
+        return lsp::request_result<lsp::json>{
+            lsp::resolve_completion(snapshot->manager(), snapshot->ctx().user_type_names, item)};
+    }
     if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
         auto       snapshot{server.store.shared_snapshot()};
@@ -665,6 +673,11 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     initialize_received_ = true;
     reports_progress_ =
         params.member("capabilities").member("window").value("workDoneProgress", false);
+    snippets_        = params.member("capabilities")
+                           .member("textDocument")
+                           .member("completion")
+                           .member("completionItem")
+                           .value("snippetSupport", false);
     versioned_edits_ = params.member("capabilities")
                            .member("workspace")
                            .member("workspaceEdit")
@@ -705,7 +718,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"implementationProvider", true},
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
-        {"completionProvider", {{"triggerCharacters", lsp::json::array({".", "@"})}}},
+        {"completionProvider",
+         {{"triggerCharacters", lsp::json::array({".", "@"})}, {"resolveProvider", true}}},
         {"codeActionProvider", true},
         {"referencesProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
@@ -842,7 +856,8 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
             snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
     }
     if (items.is_null()) { items = lsp::completion_items(*at->module, at->target, context); }
-    return items;
+    if (!snippets_) { return items; }
+    return lsp::with_call_snippets(items, std::string_view{at->module->source}, at->target);
 }
 
 auto lsp_server::handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap)

@@ -1,12 +1,15 @@
 #include "driver/cmd/lsp/completion.hh"
 
 #include "driver/cmd/lsp/resolve.hh"
+#include "driver/cmd/lsp/symbol_record.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -28,6 +31,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "support/diagnostic.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -52,6 +56,10 @@ namespace {
 auto at_or_before(source_location a, source_location b) -> bool {
     return a.line < b.line || (a.line == b.line && a.column <= b.column);
 }
+
+// LSP's `CompletionItemTag.Deprecated` and `InsertTextFormat.Snippet`
+constexpr i32 COMPLETION_TAG_DEPRECATED{1};
+constexpr i32 INSERT_TEXT_SNIPPET{2};
 
 // How the signature of a builtin that makes a type ends
 constexpr std::string_view RETURNS_TYPE{"): type"};
@@ -183,12 +191,14 @@ auto local_scope_completions(const mod::module_t& module,
         // A local function or type keeps its kind, and any other local is a variable
         const auto decl{s->decl ? module.ast.get_as_opt<ast::decl_stmt>(*s->decl) : stdx::none};
         const auto kind{decl ? completion_kind_of(module, *decl) : completion_kind::VARIABLE};
-        out.push_back({
+        json       item = {
             {"label", std::string{name}},
             {"kind",
              std::to_underlying(kind == completion_kind::CONSTANT ? completion_kind::VARIABLE
                                                                   : kind)},
-        });
+        };
+        attach_symbol(item, {.owner = &module, .name = s->name});
+        out.push_back(ranked(std::move(item), completion_rank::LOCAL));
     }
     return out;
 }
@@ -488,14 +498,17 @@ auto completion_items(const mod::module_t&      module,
                                        {"end", client_position(source, context.replaced.end)}};
     auto                   out      = json::array();
     const auto             add_builtin{[&](const syntax::builtin_doc& builtin) {
-        out.push_back({
-            {"label", std::string{builtin.name}},
-            {"kind", completion_kind::FUNCTION},
-            {"detail", std::string{builtin.signature}},
-            {"documentation", {{"kind", "markdown"}, {"value", std::string{builtin.doc}}}},
-            {"filterText", std::string{builtin.name}},
-            {"textEdit", {{"range", replaced}, {"newText", std::string{builtin.name}}}},
-        });
+        // Its documentation is long, and comes when the client resolves the item
+        out.push_back(ranked(
+            {
+                {"label", std::string{builtin.name}},
+                {"kind", completion_kind::FUNCTION},
+                {"detail", std::string{builtin.signature}},
+                {"filterText", std::string{builtin.name}},
+                {"textEdit", {{"range", replaced}, {"newText", std::string{builtin.name}}}},
+                {"data", {{"builtin", std::string{builtin.name}}}},
+            },
+            completion_rank::BUILTIN));
     }};
     const auto             add_builtins{[&](bool types_only) {
         for (const auto& builtin : syntax::all_builtin_docs()) {
@@ -522,10 +535,9 @@ auto completion_items(const mod::module_t&      module,
     const bool types_only{place == name_place::TYPE};
     for (const auto& keyword : syntax::ALL_KEYWORDS) {
         if (!keyword_fits(keyword.type, place)) { continue; }
-        out.push_back({
-            {"label", std::string{keyword.name}},
-            {"kind", completion_kind::KEYWORD},
-        });
+        out.push_back(
+            ranked({{"label", std::string{keyword.name}}, {"kind", completion_kind::KEYWORD}},
+                   completion_rank::KEYWORD));
     }
     // A module's top level holds declarations, which name nothing but what `@cfg` gates
     if (place == name_place::TOP) {
@@ -537,12 +549,14 @@ auto completion_items(const mod::module_t&      module,
     add_builtins(types_only);
 
     // A module is named for what's in it, so it fits wherever a path can start
-    out.push_back({{"label", "builtin"}, {"kind", completion_kind::MODULE}});
+    out.push_back(
+        ranked({{"label", "builtin"}, {"kind", completion_kind::MODULE}}, completion_rank::MODULE));
     for (const auto root_id : module.ast) {
         if (const auto import_node{module.ast.get_as_opt<ast::import_stmt>(root_id)}) {
             if (const auto named{import_node->get_name(module.ast)}) {
-                out.push_back(
-                    {{"label", std::string{named->second}}, {"kind", completion_kind::MODULE}});
+                out.push_back(ranked(
+                    {{"label", std::string{named->second}}, {"kind", completion_kind::MODULE}},
+                    completion_rank::MODULE));
             }
             continue;
         }
@@ -550,14 +564,114 @@ auto completion_items(const mod::module_t&      module,
         if (!decl || decl->is_synthesized) { continue; }
         const auto name_ident{module.ast.get_as_opt<ast::identifier_expr>(decl->name)};
         if (!name_ident || (types_only && !declares_type(module, *decl))) { continue; }
-        out.push_back({
+        json item = {
             {"label", std::string{name_ident->name}},
             {"kind", std::to_underlying(completion_kind_of(module, *decl))},
-        });
+        };
+        attach_symbol(item, {.owner = &module, .name = ast::node_id{decl->name}});
+        out.push_back(ranked(std::move(item), completion_rank::DECLARED));
     }
 
     for (const auto item : local_scope_completions(module, target, types_only)) {
         out.push_back(item);
+    }
+    return out;
+}
+
+auto ranked(json item, completion_rank rank) -> json {
+    const auto label{item.value("label", "")};
+    item.set("sortText", fmt::format("{}{}", std::to_underlying(rank), label));
+    return item;
+}
+
+auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void {
+    const auto& owner{*symbol.owner};
+    const auto& symbols{owner.index.symbols()};
+    // A key is 64 bits, which a JSON number doesn't hold exactly
+    item.set("data",
+             {{"path", owner.path.string()},
+              {"key", std::to_string(symbols.key_of(owner, symbol.name))}});
+
+    const auto declared{symbols.find(symbol.name)};
+    const auto decl{declared && declared->decl
+                        ? owner.ast.get_as_opt<ast::decl_stmt>(*declared->decl)
+                        : stdx::none};
+    if (decl && decl->attributes && decl->attributes->find(ast::attribute_kind::DEPRECATED)) {
+        item.set("tags", json::array({COMPLETION_TAG_DEPRECATED}));
+    }
+}
+
+auto resolve_completion(const mod::module_manager& manager,
+                        const sema::type_name_map& type_names,
+                        json_view                  item) -> json {
+    PROFILE_FUNCTION();
+    json       out{item};
+    const auto data{item.member("data")};
+    const auto document{[&](std::string text) {
+        if (!text.empty()) {
+            out.set("documentation", {{"kind", "markdown"}, {"value", std::move(text)}});
+        }
+    }};
+
+    if (const auto builtin{data.member("builtin").get_as_opt<std::string>()}) {
+        if (const auto doc{syntax::builtin_doc_of(*builtin)}) { document(std::string{doc->doc}); }
+        return out;
+    }
+
+    const auto path{data.member("path").get_as_opt<std::string>()};
+    const auto key{data.member("key").get_as_opt<std::string>()};
+    if (!path || !key) { return out; }
+    const auto owner{manager.find_loaded(std::filesystem::path{*path})};
+    const auto parsed{string_utils::parse_int<u64>(*key)};
+    if (!owner || !parsed) { return out; }
+    const auto symbol{owner->index.symbols().find(*parsed)};
+    const auto record{symbol ? record_of({.owner = owner.get(), .name = symbol->name})
+                             : stdx::none};
+    if (!record) { return out; }
+
+    // The list gave a signature where it had one, and anything else shows its type and value
+    if (!item.contains("detail") || item.value("detail", "").empty()) {
+        auto detail{record->type ? record->type->to_string(type_names) : std::string{}};
+        if (record->value) { detail += fmt::format(" = {}", *record->value); }
+        if (!detail.empty()) { out.set("detail", std::move(detail)); }
+    }
+
+    std::string text{record->doc.value_or(std::string_view{})};
+    if (record->deprecation) {
+        text += fmt::format("{}**Deprecated**{}{}",
+                            text.empty() ? "" : "\n\n",
+                            record->deprecation->empty() ? "" : ": ",
+                            *record->deprecation);
+    }
+    document(std::move(text));
+    return out;
+}
+
+auto with_call_snippets(json_view items, std::string_view source, source_location target) -> json {
+    const auto cursor{offset_of(source, target)};
+    const bool called{cursor < source.size() && source[cursor] == '('};
+    auto       out = json::array();
+    for (const auto item : items) {
+        json       copy{item};
+        const auto kind{item.value("kind", 0)};
+        const bool callable{kind == std::to_underlying(completion_kind::FUNCTION) ||
+                            kind == std::to_underlying(completion_kind::METHOD)};
+        const auto label{item.value("label", "")};
+        // A special form such as `@cfg` isn't called with its name's `(`
+        const bool takes_parens{!label.starts_with('@') ||
+                                item.value("detail", "").starts_with(label + "(")};
+        if (callable && takes_parens && !called) {
+            const auto text{fmt::format("{}($0)", label)};
+            if (const auto edit{item.at_opt("textEdit")}) {
+                json replaced{*edit};
+                replaced.set("newText", text);
+                copy.set("textEdit", std::move(replaced));
+            } else {
+                copy.set("insertText", text);
+            }
+            copy.set("insertTextFormat", INSERT_TEXT_SNIPPET);
+        }
+        out.push_back(std::move(copy));
     }
     return out;
 }

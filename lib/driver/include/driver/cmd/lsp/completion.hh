@@ -8,6 +8,8 @@
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
+#include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
@@ -32,6 +34,32 @@ enum class completion_kind : i32 {
 // The kind a declaration completes as, from what its value is written as
 [[nodiscard]] auto completion_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
     -> completion_kind;
+
+// Where an item sorts among the others, the nearest names first
+enum class completion_rank : u8 {
+    LOCAL,     // A local, a parameter or a capture
+    MEMBER,    // What the type before the `.` declares itself
+    INHERITED, // What an interface gives a type
+    DECLARED,  // A declaration of the module
+    MODULE,    // An imported module
+    KEYWORD,
+    BUILTIN,
+};
+
+// `item` with the `sortText` that puts it at `rank`
+[[nodiscard]] auto ranked(json item, completion_rank rank) -> json;
+
+// Marks `item` as `symbol`'s: the key `completionItem/resolve` finds it by, and its deprecation
+auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void;
+
+// `item` with the documentation and detail left out of the list: a symbol's or a builtin's
+[[nodiscard]] auto resolve_completion(const mod::module_manager& manager,
+                                      const sema::type_name_map& type_names,
+                                      json_view                  item) -> json;
+
+// Makes each function of `items` insert its `(` as a snippet, unless one is already written
+[[nodiscard]] auto
+with_call_snippets(json_view items, std::string_view source, source_location target) -> json;
 
 // Where a position sits inside an unclosed `@[...]` attribute list
 struct attribute_context {

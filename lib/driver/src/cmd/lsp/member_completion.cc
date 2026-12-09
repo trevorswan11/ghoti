@@ -125,21 +125,24 @@ auto collect_members(const mod::module_manager& manager,
                      usize                      depth) -> void {
     if (depth > MAX_ALIAS_DEPTH) { return; }
     const auto& owner{*found.owner};
-    const auto  add{[&](std::string_view name, completion_kind kind, std::string detail) {
+    const auto  add{[&](ast::identifier_handle at, completion_kind kind, std::string detail) {
+        const auto name{owner.ast.get_as<ast::identifier_expr>(at).name};
         if (std::ranges::contains(seen, name)) { return; }
         seen.emplace_back(name);
-        out.push_back({
+        json item = {
             {"label", std::string{name}},
             {"kind", std::to_underlying(kind)},
             {"detail", std::move(detail)},
-        });
+        };
+        attach_symbol(item, {.owner = &owner, .name = ast::node_id{at}});
+        out.push_back(ranked(std::move(item), completion_rank::INHERITED));
     }};
 
     for (const auto& method : found.iface->methods) {
         const auto name{owner.ast.get_as_opt<ast::identifier_expr>(method.name)};
         const auto fn{owner.ast.get_as_opt<ast::function_expr>(method.signature)};
         if (!name || !fn) { continue; }
-        add(name->name,
+        add(method.name,
             completion_kind::METHOD,
             std::string{owner.source_between(owner.ast.location_of(method.signature),
                                              owner.ast.end_location_of(fn->explicit_return_type))});
@@ -147,7 +150,7 @@ auto collect_members(const mod::module_manager& manager,
     for (const auto& constant : found.iface->assoc_consts) {
         const auto name{owner.ast.get_as_opt<ast::identifier_expr>(constant.name)};
         if (!name) { continue; }
-        add(name->name,
+        add(constant.name,
             completion_kind::CONSTANT,
             std::string{owner.source_of(constant.explicit_type)});
     }
@@ -199,14 +202,19 @@ class member_list {
 
     [[nodiscard]] auto take() -> json { return std::move(out_); }
 
-    auto add(std::string_view name, completion_kind kind, std::string detail) -> void {
+    auto add(std::string_view                      name,
+             completion_kind                       kind,
+             std::string                           detail,
+             stdx::option<sema::index::symbol_ref> symbol = stdx::none) -> void {
         if (std::ranges::contains(seen_, name)) { return; }
         seen_.emplace_back(name);
-        out_.push_back({
+        json item = {
             {"label", std::string{name}},
             {"kind", std::to_underlying(kind)},
             {"detail", std::move(detail)},
-        });
+        };
+        if (symbol) { attach_symbol(item, *symbol); }
+        out_.push_back(ranked(std::move(item), completion_rank::MEMBER));
     }
 
     auto add_field(std::string_view name, stdx::option<sema::type&> type) -> void {
@@ -226,15 +234,18 @@ class member_list {
                 continue;
             }
             if (&owner != &from_ && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            const sema::index::symbol_ref declared{.owner = &owner,
+                                                   .name  = ast::node_id{decl->name}};
             if (!fn) {
-                add(name->name, completion_kind_of(owner, *decl), {});
+                add(name->name, completion_kind_of(owner, *decl), {}, declared);
                 continue;
             }
             add(name->name,
                 fn->self ? completion_kind::METHOD : completion_kind::FUNCTION,
                 std::string{
                     owner.source_between(owner.ast.location_of(*decl->value),
-                                         owner.ast.end_location_of(fn->explicit_return_type))});
+                                         owner.ast.end_location_of(fn->explicit_return_type))},
+                declared);
         }
     }
 
@@ -262,7 +273,8 @@ class member_list {
                 fn ? std::string{imported.source_between(
                          imported.ast.location_of(*decl->value),
                          imported.ast.end_location_of(fn->explicit_return_type))}
-                   : std::string{});
+                   : std::string{},
+                sema::index::symbol_ref{.owner = &imported, .name = ast::node_id{decl->name}});
         }
     }
 
@@ -383,7 +395,10 @@ class member_list {
     const auto& tree{owner.ast};
     const auto  variant{[&](ast::identifier_handle name) {
         if (const auto ident{tree.get_as_opt<ast::identifier_expr>(name)}) {
-            members.add(ident->name, completion_kind::MEMBER, {});
+            members.add(ident->name,
+                        completion_kind::MEMBER,
+                        {},
+                        sema::index::symbol_ref{.owner = &owner, .name = ast::node_id{name}});
         }
     }};
 
@@ -499,11 +514,13 @@ auto field_name_completions(const mod::module_manager& manager,
     const auto add{[&](const auto& field) {
         const auto name{tree.get_as_opt<ast::identifier_expr>(field.name)};
         if (!name || std::ranges::contains(context.written, name->name)) { return; }
-        out.push_back({
+        json item = {
             {"label", std::string{name->name}},
             {"kind", std::to_underlying(completion_kind::FIELD)},
             {"detail", std::string{owner.source_of(field.explicit_type)}},
-        });
+        };
+        attach_symbol(item, {.owner = &owner, .name = ast::node_id{field.name}});
+        out.push_back(ranked(std::move(item), completion_rank::MEMBER));
     }};
     if (const auto st{tree.get_as_opt<ast::struct_expr>(*found->decl->value)}) {
         for (const auto& field : st->fields) {
