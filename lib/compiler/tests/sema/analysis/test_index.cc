@@ -69,6 +69,18 @@ namespace {
     return m.index.symbols().path_of(m, declared(m, name, nth));
 }
 
+// The type of the `nth` node of one kind, in the order the parser made them. A call or an index
+// starts at its bracket, so its text doesn't pick it out
+template <typename Node>
+[[nodiscard]] auto typed_nth(const mod::module_t& m, usize nth) -> std::string {
+    for (const auto id : m.ast.nodes_of<Node>()) {
+        if (nth-- != 0) { continue; }
+        const auto type{m.get_sema_type_opt(id)};
+        return type ? type->to_string() : std::string{"<none>"};
+    }
+    return "<missing>";
+}
+
 [[nodiscard]] auto type_name(const mod::module_t& m, ast::node_id id) -> std::string {
     const auto type{m.get_sema_type_opt(id)};
     return type ? type->to_string() : std::string{"<none>"};
@@ -222,6 +234,38 @@ TEST_CASE("A symbol keeps its key when an edit only moves its declaration") {
     const auto moved{keys_of(fmt::format("const first = 1;\n\n{}\nconst last = 2;\n", body))};
     CHECK(before == moved);
     CHECK(before[0] != before[1]);
+}
+
+TEST_CASE("The LSP index types expressions that aren't names") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const Box = struct {
+            w: i32,
+            pub const doubled = fn(&self): i64 { return self.w * 2; };
+        };
+        const pick = fn(values: []u8, at: usize): u8 { return values[at]; };
+        pub const main = fn(): i32 {
+            let b = Box{ .w = 2 };
+            let wide = b.doubled() + 1;
+            let small = pick("abc", 1uz);
+            let chosen = if (wide > 3) b.w else 0;
+            _ = small;
+            return chosen;
+        };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+
+    // `b.doubled()`, then `pick("abc", 1uz)`
+    CHECK(typed_nth<ast::call_expr>(m, 0) == "i64");
+    CHECK(typed_nth<ast::call_expr>(m, 1) == "u8");
+    // `self.w * 2` is an `i32` its `return` widens, then `b.doubled() + 1` and `wide > 3`
+    CHECK(typed_nth<ast::binary_expr>(m, 0) == "i32");
+    CHECK(typed_nth<ast::binary_expr>(m, 1) == "i64");
+    CHECK(typed_nth<ast::binary_expr>(m, 2) == "bool");
+    CHECK(typed_nth<ast::index_expr>(m, 0) == "u8");
+    CHECK(typed_nth<ast::if_expr>(m, 0) == "i32");
+    CHECK(typed_nth<ast::initializer_expr>(m, 0) == "struct");
 }
 
 TEST_CASE("The LSP index finds a name written as a type") {

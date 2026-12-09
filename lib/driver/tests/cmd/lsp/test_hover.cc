@@ -134,6 +134,26 @@ TEST_CASE("hover types the names a loop or an `if` binds") {
     CHECK(hover_text(source, {4, 16}) == "i32");
 }
 
+TEST_CASE("hover shows a number literal's own type") {
+    constexpr std::string_view source{"pub const main = fn(): i32 {\n"
+                                      "    let wide: i64 = 7;\n"
+                                      "    let ratio: f32 = 1.5;\n"
+                                      "    let sized = 3u8;\n"
+                                      "    let truth = true;\n"
+                                      "    _ = wide;\n"
+                                      "    _ = ratio;\n"
+                                      "    _ = sized;\n"
+                                      "    _ = truth;\n"
+                                      "    return 0;\n"
+                                      "};\n"};
+    // An unsuffixed literal is untyped until the store that takes it converts it
+    CHECK(hover_text(source, {1, 20}) == "comptime_int");
+    CHECK(hover_text(source, {2, 21}) == "comptime_float");
+    CHECK(hover_text(source, {3, 16}) == "u8");
+    // Nothing answers on a keyword, where no literal is
+    CHECK(hover_text(source, {1, 4}).empty());
+}
+
 TEST_CASE("hover answers on a name written as a type") {
     constexpr std::string_view source{"/// A box\n"
                                       "const Box = struct { w: i32 };\n"

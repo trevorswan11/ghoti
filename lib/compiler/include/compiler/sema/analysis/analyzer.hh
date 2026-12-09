@@ -1687,6 +1687,9 @@ class analyzer {
     // The LSP index (index.cc): a name's type, and the declaration a member access reaches
     auto note_type(inst_id inst, const operand& value) -> void;
     auto note_type_at(const source& src, const operand& value) -> void;
+    [[nodiscard]] auto is_typed(const operand& value) -> bool;
+    // The type of an expression that isn't a name, which its last instruction gives
+    auto note_expression(ast::node_id node, const operand& value) -> void;
     auto note_resolved_member(const source& src, const operand& member) -> void;
     auto note_member(const source&             src,
                      const mod::module_t&      owner,
@@ -2335,6 +2338,8 @@ class analyzer {
     stdx::option<jump> jump_;
     // Per comptime block left by a `break` before its last statement, that `break`
     ankerl::unordered_dense::map<inst_id, inst_id> early_breaks_;
+    // This body's number among the analyses that type expressions for the index
+    stdx::option<u32> index_pass_;
 };
 
 } // namespace ghoti::sema::analysis
