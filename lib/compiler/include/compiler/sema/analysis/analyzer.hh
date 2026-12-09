@@ -1694,6 +1694,11 @@ class analyzer {
                      stdx::option<sema::type&> type) -> void;
     auto note_member_decl(const source& src, const unit& owner, decl_id decl) -> void;
     auto note_field(const source& src, sema::type& type, usize index) -> void;
+    // The `.name` the initializer `init` gives the field `index` of `type` with
+    auto note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
+        -> void;
+    // A variant of `enum_type` named at `src`
+    auto note_variant(const source& src, sema::type& enum_type, std::string_view name) -> void;
     // A field's or variant's declared name, found under the cursor with its type
     auto note_declared_name(ast::node_id name, sema::type& type) -> void;
     // A reference to a `@[testing]` function, which only a test or another one may call directly

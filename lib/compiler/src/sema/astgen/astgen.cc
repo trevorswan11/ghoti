@@ -1044,6 +1044,8 @@ auto index_names(mod::module_t& m, gsl::span<const name_use> names) -> void {
             // A declared name is found under the cursor like a use, and stands for itself
             if (name.name) {
                 m.index_name(id, sema::index::symbol_ref{.owner = &m, .name = *name.name});
+            } else if (name.undeclared) {
+                m.index_name(id);
             } else if constexpr (std::same_as<decltype(id), ast::node_id>) {
                 m.index_declared(id);
             }

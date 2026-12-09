@@ -571,6 +571,11 @@ auto analyzer::call_method(sema::type&               owner,
                            stdx::option<sema::type&> through) -> result<operand> {
     const auto member{through ? TRY(interface_member_of(owner, *through, name, src))
                               : TRY(member_of(owner, name, src))};
+    // The interface's method is found at the call, as a member `member_of` reaches is
+    if (const auto method{through ? member.as_opt<function_ref>() : stdx::none}) {
+        note_member_decl(src, *method->fn->owner, method->fn->decl);
+        note_resolved_member(src, member);
+    }
     if (!member.is<generic_ref>() && !member.is<function_ref>()) {
         return comp_.report(
             u_,

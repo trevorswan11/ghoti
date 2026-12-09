@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <concepts>
+#include <string_view>
 
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -36,9 +38,12 @@ namespace {
     ASSERT(in_module, "an indexed source belongs to the module being indexed");
     if (!in_module) { return stdx::none; }
 
-    // A type written `m.T` names its member
+    // A type written `m.T` names its member, and `m.T(args)` the member it calls
     if (const auto type{src.as_opt<ast::explicit_type_id>()}) {
-        const auto dot{m.ast.get_as_opt<ast::dot_expr>(*type)};
+        auto dot{m.ast.get_as_opt<ast::dot_expr>(*type)};
+        if (const auto call{m.ast.get_as_opt<ast::call_expr>(*type)}) {
+            dot = m.ast.get_as_opt<ast::dot_expr>(call->function);
+        }
         return dot ? stdx::option<ast::node_id>{ast::node_id{dot->member}} : stdx::none;
     }
 
@@ -80,6 +85,8 @@ auto analyzer::note_type_at(const source& src, const operand& value) -> void {
     // A module hovers as the module it names
     if (const auto imported{value.as_opt<module_ref>()}) {
         DISCARD(m.set_sema_type_if(*name, comp_.ctx().get_module(*imported->target->source)));
+        // A module named without an import of its own, like `builtin`, is still found
+        if (comp_.indexing(u_)) { m.index_name(*name); }
         return;
     }
 
@@ -131,9 +138,42 @@ auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id de
     if (!comp_.indexing(u_)) { return; }
     const auto& d{owner.uir->decl_at(decl)};
     if (!d.node) { return; }
-    const auto stmt{owner.source->ast.get_as_opt<ast::decl_stmt>(*d.node)};
-    if (!stmt) { return; }
-    note_member(src, *owner.source, ast::node_id{stmt->name}, stdx::none);
+    const auto& tree{owner.source->ast};
+    if (const auto stmt{tree.get_as_opt<ast::decl_stmt>(*d.node)}) {
+        note_member(src, *owner.source, ast::node_id{stmt->name}, stdx::none);
+        return;
+    }
+    // A module a module imports is a member under the name the import gives it
+    const auto import{tree.get_as_opt<ast::import_stmt>(*d.node)};
+    const auto named{import ? import->get_name(tree) : stdx::none};
+    if (named) { note_member(src, *owner.source, ast::node_id{named->first}, stdx::none); }
+}
+
+auto analyzer::note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
+    -> void {
+    if (!comp_.indexing(u_)) { return; }
+    const auto& tree{u_.source->ast};
+    const auto  node{src_of(init).as_opt<ast::node_id>()};
+    const auto  written{node ? tree.get_as_opt<ast::initializer_expr>(*node) : stdx::none};
+    if (!written) { return; }
+    for (const auto& entry : written->initializers) {
+        if (!entry.member) { continue; }
+        const auto& access{tree.get_as<ast::implicit_access_expr>(*entry.member)};
+        if (tree.get_as<ast::identifier_expr>(access.member).name != name) { continue; }
+        note_field(source{ast::node_id{*entry.member}}, type, index);
+        return;
+    }
+}
+
+auto analyzer::note_variant(const source& src, sema::type& enum_type, std::string_view name)
+    -> void {
+    if (!comp_.indexing(u_)) { return; }
+    const auto en{enum_type.get_data().as_opt<sema::types::enum_t>()};
+    if (!en) { return; }
+    const auto at{std::ranges::find(en->variant_names, name)};
+    const auto index{static_cast<usize>(at - en->variant_names.begin())};
+    if (index >= en->ast_enumerations.size()) { return; }
+    note_member(src, en->enclosing, ast::node_id{en->ast_enumerations[index].name}, enum_type);
 }
 
 auto analyzer::note_declared_name(ast::node_id name, sema::type& type) -> void {

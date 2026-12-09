@@ -314,13 +314,12 @@ TEST_CASE(
     REQUIRE(declared);
     CHECK(declared->get_kind() == sema::type_kind::UNION);
 
-    // So the field's references, which a rename edits, never reach the variable
+    // So the field's references which a rename edits, are the initializer's and never the variable
     const auto field{UNWRAP(lsp::definition_location_at(*module, {0, 24}))};
     CHECK(field.span.start.line == 0);
-    for (const auto& ref : lsp::find_references(session->get_manager(), field)) {
-        CHECK(ref.span.start.line != 2);
-        CHECK(ref.span.start.line != 3);
-    }
+    const auto uses{lsp::find_references(session->get_manager(), field)};
+    REQUIRE(uses.size() == 1);
+    CHECK(uses.front().span.start == source_location{2, 19});
 }
 
 TEST_CASE("a variable initialized from a member constant written `.name` is not indexed as it") {
@@ -395,6 +394,67 @@ TEST_CASE("reference_index lists each written use once, and none a default's wra
 
     const located_span nowhere{.path = path, .span = {{9, 0}, {9, 1}}};
     CHECK(index.uses_of(session->get_manager(), nowhere).empty());
+}
+
+TEST_CASE("A name is defined where it's declared whatever position it's written in") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_every_reference.gh"};
+    CHECK(loader.add(path,
+                     "const Color = enum { red, green };\n"
+                     "const Shape = interface {\n"
+                     "    pub const area = fn(&self): i32;\n"
+                     "    pub const twice = fn(&self): i32 { return self.area() * 2; };\n"
+                     "};\n"
+                     "const Box = struct { w: i32, c: Color };\n"
+                     "impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }\n"
+                     "const U = union(enum) { int: i32, none: void };\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let b = Box{ .w = 2, .c = .green };\n"
+                     "    let u: U = .{ .int = 3 };\n"
+                     "    let n: U = .none;\n"
+                     "    let found = blk: { break :blk b.area(); };\n"
+                     "    if (b.c == .red) { return b.twice(); }\n"
+                     "    _ = u;\n"
+                     "    _ = n;\n"
+                     "    return found;\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    struct written {
+        std::string_view what;
+        source_location  use;
+        source_location  declared;
+    };
+    const auto cases{std::to_array<written>({
+        {.what = "a struct initializer's field", .use = {9, 18}, .declared = {5, 21}},
+        {.what = "its second field", .use = {9, 26}, .declared = {5, 29}},
+        {.what = "an implicit variant", .use = {9, 31}, .declared = {0, 26}},
+        {.what = "a union initializer's field", .use = {10, 19}, .declared = {7, 24}},
+        {.what = "a union's empty field", .use = {11, 16}, .declared = {7, 34}},
+        {.what = "a label a break names", .use = {12, 30}, .declared = {12, 16}},
+        {.what = "a method an impl gives", .use = {12, 36}, .declared = {6, 31}},
+        {.what = "a variant compared against", .use = {13, 16}, .declared = {0, 21}},
+        {.what = "a method a default calls", .use = {3, 51}, .declared = {6, 31}},
+        {.what = "a `self` parameter", .use = {6, 62}, .declared = {6, 42}},
+    })};
+    for (const auto& name : cases) {
+        INFO(name.what);
+        const auto found{lsp::definition_location_at(*module, name.use)};
+        REQUIRE(found);
+        CHECK(found->span.start == name.declared);
+    }
+
+    // Each is listed among the uses of what it names
+    const auto uses_of{[&](source_location declared) {
+        return lsp::find_references(session->get_manager(),
+                                    UNWRAP(lsp::definition_location_at(*module, declared)));
+    }};
+    CHECK(uses_of({5, 21}).size() == 2);
+    CHECK(uses_of({0, 26}).size() == 1);
+    CHECK(uses_of({0, 21}).size() == 1);
+    CHECK(uses_of({12, 16}).size() == 1);
 }
 
 TEST_CASE("A name written as a type is defined where it's declared and listed as a use") {

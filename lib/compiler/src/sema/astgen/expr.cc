@@ -333,7 +333,10 @@ auto generator::identifier(source src, source_location at, std::string_view name
                name);
         return {add(tag::poison, {}, src), false};
     }
-    if (name == "builtin") { return {to_ref(well_known::builtin_module), false}; }
+    if (name == "builtin") {
+        names_.emplace_back(name_use{.use = src, .undeclared = true});
+        return {to_ref(well_known::builtin_module), false};
+    }
     if (prunable_depth_ > 0 || impl_depth_ > 0) {
         return {add_str(tag::undeclared, name, src), false};
     }
@@ -888,12 +891,14 @@ auto generator::arm_value(ast::stmt_handle arm, bool discarded) -> std::vector<i
 
 auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src) -> void {
     const auto name{ast_.get_as_opt<ast::identifier_expr>(capture.payload)};
+    // A named capture is found at its name, which is where its type is hovered
+    const auto at{name ? source{ast::node_id{capture.payload}} : src};
     const auto bound{add_pl(tag::bind,
                             writer()
                                 .str_field(name ? name->name : std::string_view{})
                                 .u32_field(slot)
                                 .u32_field(static_cast<u32>(capture.modifier.get_raw())),
-                            src)};
+                            at)};
     if (!name) { return; }
     note_declared(ast::node_id{capture.payload});
     DISCARD(declare(name->name,
@@ -1209,7 +1214,10 @@ auto generator::lower_node(ast::node_id id, const ast::label_expr& node) -> ref 
                               *label,
                               pending->second);
         }
-        DISCARD(declare(*label, location_of(id), {.kind = binding_kind::LABEL}));
+        DISCARD(declare(*label,
+                        location_of(id),
+                        {.kind = binding_kind::LABEL, .name_node = ast::node_id{*node.name}}));
+        note_declared(ast::node_id{*node.name});
     }
     const ast::node_id body{node.body};
     if (body.any<ast::while_loop_expr,

@@ -766,14 +766,7 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         const auto& en{owner.get_data().as<sema::types::enum_t>()};
         if (const auto at{std::ranges::find(en.variant_names, name)};
             at != en.variant_names.end()) {
-            const auto index{static_cast<usize>(at - en.variant_names.begin())};
-            if (index < en.ast_enumerations.size()) {
-                note_member(src,
-                            en.enclosing,
-                            ast::node_id{en.ast_enumerations[index].name},
-                            owner);
-            }
-
+            note_variant(src, owner, name);
             return enum_constant(owner, name, src);
         }
     }
@@ -854,8 +847,11 @@ auto analyzer::member_of(sema::type& owner, std::string_view name, const source&
         }
     }
     if (found) {
-        // A method an impl gives hovers as its signature too
-        if (found->is<function_ref>()) { note_resolved_member(src, *found); }
+        // A method an impl gives is defined where the impl writes it, and hovers as its signature
+        if (const auto method{found->as_opt<function_ref>()}) {
+            note_member_decl(src, *method->fn->owner, method->fn->decl);
+            note_resolved_member(src, *found);
+        }
         return *found;
     }
 
