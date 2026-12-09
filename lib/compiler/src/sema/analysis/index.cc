@@ -99,6 +99,16 @@ auto analyzer::index_type(ast::node_id name, sema::type& type) -> void {
     }
 }
 
+auto analyzer::note_value(ast::node_id decl, const operand& value) -> void {
+    auto&      m{*u_.source};
+    const auto stmt{m.ast.get_as_opt<ast::decl_stmt>(decl)};
+    const auto known{stmt ? comptime_value(value) : stdx::none};
+    if (!known) { return; }
+    if (auto shown{comp_.shown_value(*known)}) {
+        m.index.set_value(ast::node_id{stmt->name}, std::move(*shown));
+    }
+}
+
 auto analyzer::note_method(const source& src, const instance& fn) -> void {
     if (!comp_.indexing(u_)) { return; }
     // An interface's default carries the interface's declaration, so its signature names it

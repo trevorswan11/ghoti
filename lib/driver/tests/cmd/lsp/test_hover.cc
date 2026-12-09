@@ -190,6 +190,30 @@ TEST_CASE("hover reads a bounded parameter as its bound, not as one caller's typ
     CHECK(hover_text(source, {4, 11}) == "&impl Shape");
 }
 
+TEST_CASE("hover shows what a constant evaluated to") {
+    constexpr std::string_view source{"pub const LIMIT: i32 = 4 + 6;\n"
+                                      "const Mode = enum { fast, small };\n"
+                                      "const MODE: Mode = .small;\n"
+                                      "const NAME = \"ghoti\";\n"
+                                      "const ready = LIMIT > 5;\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    _ = MODE;\n"
+                                      "    _ = NAME;\n"
+                                      "    _ = ready;\n"
+                                      "    return LIMIT;\n"
+                                      "};\n"};
+    CHECK(hover_text(source, {0, 10}) == "i32 = 10");
+    // A use shows it too
+    CHECK(hover_text(source, {9, 11}) == "i32 = 10");
+    CHECK(hover_text(source, {2, 6}) == "Mode = .small");
+    CHECK(hover_text(source, {4, 6}) == "bool = true");
+    // A string's bytes aren't shown, only its type
+    CHECK_FALSE(hover_text(source, {3, 6}).contains(" = "));
+    // A function and a type have no value to show
+    CHECK_FALSE(hover_text(source, {5, 10}).contains(" = "));
+    CHECK(hover_text(source, {1, 6}) == "type");
+}
+
 TEST_CASE("hover answers on a name written as a type") {
     constexpr std::string_view source{"/// A box\n"
                                       "const Box = struct { w: i32 };\n"

@@ -16,6 +16,7 @@
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "driver/cmd/lsp/symbol_record.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 
@@ -121,6 +122,51 @@ TEST_CASE("An impl block is found from the interface it implements and the type 
     // A member of a block with no interface implements nothing
     const auto grow{UNWRAP(lsp::symbol_at(manager, *module, {3, 21}))};
     CHECK_FALSE(lsp::interface_member_of(manager, grow));
+}
+
+TEST_CASE("A symbol's record gathers its value, doc, deprecation, holder and visibility") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_symbol_record.gh"};
+    CHECK(loader.add(path,
+                     "/// How many fit\n"
+                     "pub const LIMIT: i32 = 4 + 6;\n"
+                     "const Box = struct {\n"
+                     "    pub w: i32,\n"
+                     "    @[deprecated(\"use `w`\")]\n"
+                     "    const width = fn(&self): i32 { return self.w; };\n"
+                     "};\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let b = Box{ .w = LIMIT };\n"
+                     "    return b.w;\n"
+                     "};\n"));
+    auto        session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto  module{UNWRAP(session->analyze(path))};
+    const auto& manager{session->get_manager()};
+    const auto  record_at{[&](source_location at) {
+        return UNWRAP(lsp::record_of(UNWRAP(lsp::symbol_at(manager, *module, at))));
+    }};
+
+    // From a use, the record is the declaration's
+    const auto limit{record_at({8, 22})};
+    CHECK(limit.name == "LIMIT");
+    CHECK(limit.kind == sema::index::symbol_kind::CONSTANT);
+    CHECK(limit.value == std::string_view{"10"});
+    CHECK(limit.doc == std::string_view{"How many fit"});
+    CHECK(limit.is_public);
+    CHECK(limit.container.empty());
+    CHECK_FALSE(limit.deprecation);
+    CHECK(UNWRAP(limit.type).to_string() == "i32");
+
+    const auto width{record_at({5, 10})};
+    CHECK(width.container == "Box");
+    CHECK_FALSE(width.is_public);
+    CHECK(width.deprecation == std::string{"use `w`"});
+    CHECK_FALSE(width.value);
+
+    const auto field{record_at({9, 13})};
+    CHECK(field.kind == sema::index::symbol_kind::FIELD);
+    CHECK(field.container == "Box");
+    CHECK(field.is_public);
 }
 
 } // namespace ghoti::tests

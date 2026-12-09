@@ -452,6 +452,24 @@ auto module_index::claim(usize node, u32 pass, bool takes) -> bool {
     return by == pass;
 }
 
+auto module_index::set_value(ast::node_id name, std::string shown) -> void {
+    values_.insert_or_assign(name.get_index(), std::move(shown));
+}
+
+auto module_index::value_of(ast::node_id name) const -> stdx::option<std::string_view> {
+    const auto found{values_.find(name.get_index())};
+    if (found == values_.end()) { return stdx::none; }
+    return std::string_view{found->second};
+}
+
+auto module_index::adopt_values(const module_index&                               older,
+                                const ankerl::unordered_dense::map<usize, usize>& now_at) -> void {
+    for (const auto& [node, shown] : older.values_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { values_.try_emplace(moved->second, shown); }
+    }
+}
+
 auto module_index::at(source_location target) const -> stdx::option<const occurrence&> {
     const auto start_of{[](const occurrence& o) { return o.span.start; }};
     const auto after{std::ranges::upper_bound(occurrences_, target, {}, start_of)};

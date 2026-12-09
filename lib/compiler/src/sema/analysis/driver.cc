@@ -22,6 +22,7 @@
 
 #include "compiler/ast/statement.hh"
 #include "compiler/codegen/target.hh"
+#include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/gir/verifier.hh" // IWYU pragma: keep
@@ -307,6 +308,17 @@ auto compilation::run(bool keep) -> outcome {
 #endif
     out.gir.emplace(std::move(gir_));
     return out;
+}
+
+auto compilation::shown_value(ip::index value) -> stdx::option<std::string> {
+    if (constants().is_type(value)) { return stdx::none; }
+    if (const auto variant{variant_name(value)}) { return fmt::format(".{}", *variant); }
+
+    const auto& data{constants().value_at(value).data};
+    const bool  scalar{data.is<i64>() || data.is<u64>() || data.is<i128>() || data.is<u128>() ||
+                       data.is<big_int>() || data.is<f128>() || data.is<bool>()};
+    if (!scalar) { return stdx::none; }
+    return gir::const_value::from_interned(constants(), value).mangle();
 }
 
 auto compilation::interface_method_name(const mod::module_t& m, ast::node_id signature)

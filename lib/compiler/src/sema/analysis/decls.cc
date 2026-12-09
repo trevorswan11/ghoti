@@ -917,7 +917,10 @@ auto analyzer::comptime_global(const decl& d, const source& src) -> result<opera
 auto analyzer::analyze_decl(decl_id decl) -> result<operand> {
     const auto value{decl_value(decl)};
     if (value && comp_.indexing(u_)) {
-        if (const auto node{mod().decl_at(decl).node}) { note_type_at(source{*node}, *value); }
+        if (const auto node{mod().decl_at(decl).node}) {
+            note_type_at(source{*node}, *value);
+            note_value(*node, *value);
+        }
     }
 
     return value;

@@ -1700,6 +1700,8 @@ class analyzer {
     auto note_method(const source& src, const instance& fn) -> void;
     // The interface method whose signature is `func`, named at `src`
     auto note_interface_method(const source& src, const unit& owner, inst_id func) -> void;
+    // What the constant `decl` declares evaluated to, when it's a value hover can show
+    auto note_value(ast::node_id decl, const operand& value) -> void;
     // Types a name, which the pass over a generic's declared bounds takes from an instance
     auto index_type(ast::node_id name, sema::type& type) -> void;
     auto note_field(const source& src, sema::type& type, usize index) -> void;

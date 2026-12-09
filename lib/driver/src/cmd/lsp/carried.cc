@@ -179,6 +179,7 @@ auto carry_results(const mod::module_t&       before,
             sema::index::occurrence{.written = *written, .span = *span, .symbol = symbol});
     }
     after.index.adopt(std::move(kept_names), after);
+    after.index.adopt_values(before.index, node_now_at);
 
     // What the parent reported outside the changed bodies still holds
     sema::diagnostics kept{};
