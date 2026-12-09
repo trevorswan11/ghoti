@@ -1,7 +1,16 @@
+//! Control group bitmasking through compact tagging and vectorization.
+//!
+//! Based on MIT licensed implementations:
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/control/tag.rs
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/control/bitmask.rs
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/control/group/generic.rs
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/control/group/lsx.rs
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/control/group/neon.rs
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/control/group/sse2.rs
 import std;
 
 /// Single tag in a control group.
-@[derive(std.cmp.PartialEquatable, std.cmp.Equatable)] pub const Tag = packed struct {
+@[derive(std.cmp.PartialEquatable, std.cmp.Equatable)] pub const Tag = packed struct(u8) {
     pub fingerprint: u7,
     pub special: u1,
 
