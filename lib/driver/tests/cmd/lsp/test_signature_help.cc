@@ -122,6 +122,113 @@ TEST_CASE("signature help reads an analyzed callable's type when the path names 
     CHECK(help["activeParameter"] == 1);
 }
 
+TEST_CASE("signature help on a method leaves out the `self` its receiver passes") {
+    constexpr std::string_view point{
+        "const Point = struct {\n"
+        "    x: i32,\n"
+        "    pub const dist = fn(&self, other: Point, scale: i32): i32 {\n"
+        "        return self.x - other.x + scale;\n"
+        "    };\n"
+        "    pub const new = fn(x: i32): Point { return .{ .x = x }; };\n"
+        "};\n"};
+    const auto method =
+        help_at(std::string{point} + "pub const main = fn(): i32 { let p = "
+                                     "Point.new(1); return p.dist(Point.new(2), 3); };\n",
+                {7, 79});
+    INFO(method.dump());
+    REQUIRE(method.is_object());
+    CHECK(method["signatures"][0]["label"] == "dist(other: Point, scale: i32): i32");
+    CHECK(active_parameter(method) == "scale: i32");
+
+    // Through the type, a static method keeps every parameter
+    const auto made =
+        help_at(std::string{point} + "pub const main = fn(): i32 { let p = "
+                                     "Point.new(1); return p.dist(Point.new(2), 3); };\n",
+                {7, 47});
+    REQUIRE(made.is_object());
+    CHECK(made["signatures"][0]["label"] == "new(x: i32): Point");
+
+    // An implicit call names the member of the expected type
+    const auto implicit =
+        help_at(std::string{point} + "pub const main = fn(): i32 { let p: Point = "
+                                     ".new(4); return p.x; };\n",
+                {7, 49});
+    INFO(implicit.dump());
+    REQUIRE(implicit.is_object());
+    CHECK(implicit["signatures"][0]["label"] == "new(x: i32): Point");
+}
+
+TEST_CASE("signature help skips the brackets and commas in a string") {
+    const auto context{lsp::call_context_at("f(\")\", \"(,\", ", {0, 13})};
+    REQUIRE(context);
+    CHECK(context->callee == "f");
+    CHECK(context->active_parameter == 2);
+
+    const auto help = help_at("const add = fn(a: []u8, b: i32): i32 { return b; };\n"
+                              "pub const main = fn(): i32 { return add(\")\", 2); };\n",
+                              {1, 45});
+    INFO(help.dump());
+    REQUIRE(help.is_object());
+    CHECK(active_parameter(help) == "b: i32");
+}
+
+TEST_CASE("signature help reads a closure's type, and a parameter's doc") {
+    const auto closure = help_at("pub const main = fn(): i32 { let clo = fn(n: i32, m: i32): i32 { "
+                                 "return n + m; }; return clo(1, 2); };\n",
+                                 {0, 96});
+    INFO(closure.dump());
+    REQUIRE(closure.is_object());
+    CHECK(active_parameter(closure) == "m: i32");
+
+    const auto documented = help_at("const go = fn(\n"
+                                    "    /// How far to go\n"
+                                    "    by: i32,\n"
+                                    "): i32 { return by; };\n"
+                                    "pub const main = fn(): i32 { return go(2); };\n",
+                                    {4, 39});
+    INFO(documented.dump());
+    REQUIRE(documented.is_object());
+    CHECK(documented["signatures"][0]["parameters"][0]["documentation"]["value"] ==
+          "How far to go");
+}
+
+TEST_CASE("signature help on an impl method offers the interface's signature too") {
+    const auto help = help_at(
+        "const Scale = interface { pub const scaled = fn(&self, by: i32): i32; };\n"
+        "const Box = struct { w: i32 };\n"
+        "impl Scale for Box { pub const scaled = fn(&self, factor: i32): i32 { return self.w * "
+        "factor; }; }\n"
+        "pub const main = fn(): i32 { let b = Box{ .w = 2 }; return b.scaled(3); };\n",
+        {3, 68});
+    INFO(help.dump());
+    REQUIRE(help.is_object());
+    REQUIRE(help["signatures"].size() == 2);
+    CHECK(help["signatures"][0]["label"] == "scaled(factor: i32): i32");
+    CHECK(help["signatures"][1]["label"] == "scaled(by: i32): i32");
+}
+
+TEST_CASE("signature help inside a struct initializer lists its fields") {
+    const std::string_view source{"const Point = struct {\n"
+                                  "    x: i32,\n"
+                                  "    /// Up\n"
+                                  "    y: i32 = 0,\n"
+                                  "};\n"
+                                  "pub const main = fn(): i32 { let p = Point{ .x = 1, .y = 2 }; "
+                                  "return p.x; };\n"};
+    const auto             help = help_at(source, {5, 57});
+    INFO(help.dump());
+    REQUIRE(help.is_object());
+    CHECK(help["signatures"][0]["label"] == "Point{ x: i32, y: i32 = 0 }");
+    CHECK(active_parameter(help) == "y: i32 = 0");
+    CHECK(help["signatures"][0]["parameters"][1]["documentation"]["value"] == "Up");
+
+    const auto context{lsp::initializer_context_at("let p = Point{ .x = 1, .", {0, 24})};
+    REQUIRE(context);
+    CHECK(context->written.size() == 1);
+    CHECK_FALSE(lsp::initializer_context_at("const f = fn(): Box {", {0, 21}));
+    CHECK_FALSE(lsp::initializer_context_at("if (a) { b = 1; ", {0, 16}));
+}
+
 TEST_CASE("signature help is null outside a call") {
     CHECK(help_at("pub const main = fn(): i32 { return 0; };\n", {0, 36}).is_null());
 }

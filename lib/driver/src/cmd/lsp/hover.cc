@@ -752,18 +752,7 @@ class name_card_builder {
 
     // The function declaration an alias like `pub const println = stdio.println;` names
     auto aliased() const -> stdx::option<found_declaration> {
-        const auto value{found_ ? found_->decl->value : stdx::none};
-        if (!value) { return stdx::none; }
-        const auto&  owner{*found_->owner};
-        ast::node_id named{*value};
-        if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(*value)}) { named = dot->member; }
-        const auto use{owner.index.of(named, owner)};
-        const auto target{use && use->symbol ? statement_of(sema::declaration_of(*use->symbol))
-                                             : stdx::none};
-        const bool callable{
-            target && target->decl.get() != found_->decl.get() && target->decl->value &&
-            target->owner->ast.get_as_opt<ast::function_expr>(*target->decl->value)};
-        return callable ? target : stdx::none;
+        return found_ ? aliased_function(*found_) : stdx::none;
     }
 
     auto doc() const -> stdx::option<std::string> {

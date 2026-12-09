@@ -726,7 +726,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"positionEncoding", lsp::position_encoding_name(encoding)},
         {"textDocumentSync", std::to_underlying(lsp::document_sync_kind::INCREMENTAL)},
         {"hoverProvider", true},
-        {"signatureHelpProvider", {{"triggerCharacters", lsp::json::array({"(", ","})}}},
+        {"signatureHelpProvider", {{"triggerCharacters", lsp::json::array({"(", ",", "{"})}}},
         {"definitionProvider", true},
         {"implementationProvider", true},
         {"documentSymbolProvider", true},
