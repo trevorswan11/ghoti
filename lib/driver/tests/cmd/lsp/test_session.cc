@@ -437,6 +437,34 @@ TEST_CASE("ghoti lsp shows progress while it analyzes the workspace after the op
     CHECK(session.progress() == std::vector<std::string>{"begin", "end"});
 }
 
+TEST_CASE(
+    "ghoti lsp resolves a completion item, and writes calls as snippets for a client that asks") {
+    const auto  uri{lsp_session::document_uri("session_completion.gh")};
+    lsp_session session{
+        {.capabilities = {{"textDocument",
+                           {{"completion", {{"completionItem", {{"snippetSupport", true}}}}}}}}}};
+    session.open(uri,
+                 "/// Adds two numbers\n"
+                 "const add = fn(a: i32, b: i32): i32 { return a + b; };\n"
+                 "pub const main = fn(): i32 {\n"
+                 "    return ${here}1;\n"
+                 "};\n");
+
+    const auto listed = session.request("textDocument/completion", session.at(uri, "here"));
+    stdx::option<lsp::json> add;
+    for (const auto& item : listed["result"]) {
+        if (item.value("label", "") == "add") { add.emplace(item); }
+    }
+    REQUIRE(add);
+    CHECK(add->value("insertText", "") == "add($0)");
+    CHECK_FALSE(add->contains("documentation"));
+
+    const auto resolved = session.request("completionItem/resolve", *add);
+    const auto result{resolved.member("result")};
+    CHECK(result.member("documentation").value("value", "") == "Adds two numbers");
+    CHECK(result.value("insertText", "") == "add($0)");
+}
+
 TEST_CASE("ghoti lsp goes from an interface and its member to what implements them, and back") {
     const auto  uri{lsp_session::document_uri("session_implementation.gh")};
     lsp_session session;

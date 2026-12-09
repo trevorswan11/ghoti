@@ -117,6 +117,114 @@ TEST_CASE("completion_items offers the keywords and names that fit where the cur
     CHECK_FALSE(has(type, "@as"));
 }
 
+TEST_CASE("completion items are ranked, tagged, and resolved to their documentation") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_rich.gh"};
+    CHECK(loader.add("util.gh", "pub const LIMIT = 10;\n"));
+    CHECK(loader.add(path,
+                     "import \"util.gh\" as util;\n"
+                     "/// Adds two numbers\n"
+                     "const add = fn(a: i32, b: i32): i32 { return a + b; };\n"
+                     "@[deprecated(\"use add\")]\n"
+                     "const old = fn(): i32 { return 0; };\n"
+                     "const LIMIT: i32 = 3;\n"
+                     "pub const main = fn(): i32 {\n"
+                     "    let local = 1;\n"
+                     "    \n"
+                     "    return local + add(1, 2);\n"
+                     "};\n"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto items = lsp::completion_items(*module, {8, 4});
+    const auto item{[&](std::string_view label) {
+        for (const auto candidate : items) {
+            if (read<std::string>(candidate["label"]) == label) { return lsp::json{candidate}; }
+        }
+        FAIL("no item is labeled " << label);
+        return lsp::json{};
+    }};
+    const auto sorts{[&](std::string_view label) { return item(label).value("sortText", ""); }};
+    const auto resolved{[&](std::string_view label) {
+        const auto found = item(label);
+        return lsp::resolve_completion(
+            session->get_manager(), session->get_ctx().user_type_names, found.view());
+    }};
+
+    // The nearest names sort first: a local, a declaration, a module, a keyword, a builtin
+    CHECK(sorts("local") < sorts("add"));
+    CHECK(sorts("add") < sorts("util"));
+    CHECK(sorts("util") < sorts("return"));
+    CHECK(sorts("return") < sorts("@as"));
+
+    const auto doc_of{[&](std::string_view label) {
+        const auto found = resolved(label);
+        return found.member("documentation").value("value", "");
+    }};
+    const auto detail_of{[&](std::string_view label) {
+        const auto found = resolved(label);
+        return found.value("detail", "");
+    }};
+
+    // Only what's deprecated is tagged so
+    const auto old = item("old");
+    const auto add = item("add");
+    const auto as  = item("@as");
+    CHECK(old.member("tags").size() == 1);
+    CHECK_FALSE(add.contains("tags"));
+
+    // Documentation isn't in the list, and comes when an item is resolved
+    CHECK_FALSE(add.contains("documentation"));
+    CHECK_FALSE(as.contains("documentation"));
+    CHECK(doc_of("add") == "Adds two numbers");
+    CHECK(doc_of("old") == "**Deprecated**: use add");
+    CHECK(doc_of("@as").contains("Coerces"));
+    CHECK(detail_of("LIMIT") == "i32 = 3");
+    CHECK(detail_of("local") == "comptime_int");
+    // A keyword has nothing to add
+    CHECK(doc_of("return").empty());
+}
+
+TEST_CASE("a function's completion inserts its parenthesis as a snippet") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_snippets.gh"};
+    constexpr std::string_view  source{"const add = fn(a: i32, b: i32): i32 { return a + b; };\n"
+                                       "const LIMIT = 3;\n"
+                                       "pub const main = fn(): i32 {\n"
+                                       "    return LIMIT + (1);\n"
+                                       "};\n"};
+    CHECK(loader.add(path, std::string{source}));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto at{[&](source_location target, std::string_view label) {
+        const auto listed = lsp::completion_items(*module, target);
+        const auto items  = lsp::with_call_snippets(listed.view(), source, target);
+        for (const auto candidate : items) {
+            if (read<std::string>(candidate["label"]) == label) { return lsp::json{candidate}; }
+        }
+        FAIL("no item is labeled " << label);
+        return lsp::json{};
+    }};
+
+    // Before `LIMIT`, where nothing is called yet
+    const auto add = at({3, 11}, "add");
+    CHECK(add.value("insertText", "") == "add($0)");
+    CHECK(add.value("insertTextFormat", 0) == 2);
+    const auto as = at({3, 11}, "@as");
+    CHECK(as.member("textEdit").value("newText", "") == "@as($0)");
+
+    // A constant isn't called, and neither is a special form by its name alone
+    const auto limit = at({3, 11}, "LIMIT");
+    const auto cfg   = at({3, 11}, "@cfg");
+    CHECK_FALSE(limit.contains("insertText"));
+    CHECK(cfg.member("textEdit").value("newText", "") == "@cfg");
+
+    // Right before a `(` that's already written
+    const auto called = at({3, 19}, "add");
+    CHECK_FALSE(called.contains("insertText"));
+}
+
 TEST_CASE("completion_items still surfaces valid top-level declarations around a syntax error") {
     constexpr std::string_view source{"pub const before = 1;\n"
                                       "pub const broken = before.;\n"

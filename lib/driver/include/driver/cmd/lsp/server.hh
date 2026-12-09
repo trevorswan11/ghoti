@@ -165,6 +165,7 @@ class lsp_server final : public command {
     bool shutdown_received_{false};
     // Whether the client takes `documentChanges` in a workspace edit, which carry versions
     bool versioned_edits_{false};
+    bool snippets_{false}; // The client inserts a completion written as a snippet
     // Whether the client shows the server's work in progress
     bool                          reports_progress_{false};
     stdx::option<progress_report> progress_;
