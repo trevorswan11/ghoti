@@ -504,7 +504,8 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                            sema::declared_names(ctx.arena, *u_.source, fields),
                                            gsl::span<const bool>{},
                                            markers,
-                                           backing);
+                                           backing,
+                                           src.as_opt<ast::node_id>().materialize());
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
@@ -633,7 +634,8 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
                                           tag_enum,
                                           sema::declared_names(ctx.arena, *u_.source, fields),
                                           markers,
-                                          backing);
+                                          backing,
+                                          src.as_opt<ast::node_id>().materialize());
     for (usize i{0}; i < fields.size() && i < count; ++i) {
         note_declared_name(ast::node_id{fields[i].name}, *field_types[i]);
     }
@@ -705,7 +707,8 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
                                          ctx.pool.get_many_pending(0),
                                          *u_.source,
                                          gsl::span<const gsl::not_null<sema::type*>>{},
-                                         sema::declared_names(ctx.arena, *u_.source, values));
+                                         sema::declared_names(ctx.arena, *u_.source, values),
+                                         src.as_opt<ast::node_id>().materialize());
     for (const auto& value : values) { note_declared_name(ast::node_id{value.name}, *n.type); }
     return {};
 }

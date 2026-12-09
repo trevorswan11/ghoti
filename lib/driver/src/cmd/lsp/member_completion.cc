@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/option.hh>
@@ -20,8 +21,13 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/declaration.hh"
+#include "compiler/sema/index.hh"
+#include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/position_index.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -175,7 +181,156 @@ auto members_from(const mod::module_manager& manager,
     return out;
 }
 
+// The members a value of one type has, once each by name
+class member_list {
+  public:
+    member_list(const mod::module_manager& manager,
+                const sema::type_name_map& type_names,
+                const mod::module_t&       from)
+        : manager_{manager}, type_names_{type_names}, from_{from} {}
+
+    [[nodiscard]] auto take() -> json { return std::move(out_); }
+
+    auto add(std::string_view name, completion_kind kind, std::string detail) -> void {
+        if (std::ranges::contains(seen_, name)) { return; }
+        seen_.emplace_back(name);
+        out_.push_back({
+            {"label", std::string{name}},
+            {"kind", std::to_underlying(kind)},
+            {"detail", std::move(detail)},
+        });
+    }
+
+    auto add_field(std::string_view name, stdx::option<sema::type&> type) -> void {
+        add(name, completion_kind::FIELD, type ? type->to_string(type_names_) : std::string{});
+    }
+
+    // The methods among `members`, which a value reaches only when they take `self`
+    auto add_methods(const mod::module_t& owner, const ast::member_list& members) -> void {
+        for (const auto member : members) {
+            const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(member)};
+            if (!decl || !decl->value) { continue; }
+            const auto name{owner.ast.get_as_opt<ast::identifier_expr>(decl->name)};
+            const auto fn{owner.ast.get_as_opt<ast::function_expr>(*decl->value)};
+            if (!name || !fn || !fn->self) { continue; }
+            if (&owner != &from_ && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            add(name->name,
+                completion_kind::METHOD,
+                std::string{
+                    owner.source_between(owner.ast.location_of(*decl->value),
+                                         owner.ast.end_location_of(fn->explicit_return_type))});
+        }
+    }
+
+    // The methods of each `impl` block written for the type `node` declares in `owner`
+    auto add_impls(const relation_index& relations, const mod::module_t& owner, ast::node_id node)
+        -> void {
+        const auto& symbols{owner.index.symbols()};
+        const auto  declares{[&](const sema::index::symbol& s) {
+            const auto decl{s.decl ? owner.ast.get_as_opt<ast::decl_stmt>(*s.decl) : stdx::none};
+            return decl && decl->value && decl->value->get_index() == node.get_index();
+        }};
+        const auto  all{symbols.all()};
+        const auto  symbol{std::ranges::find_if(all, declares)};
+        if (symbol == all.end()) { return; }
+
+        const auto impls{relations.impls_for({.owner = &owner, .name = symbol->name})};
+        for (const auto& impl : impls) {
+            add_methods(*impl.owner, impl.owner->ast.get_as<ast::impl_stmt>(impl.block).members);
+        }
+        // What a block leaves to its interface's defaults is still a method of the type
+        for (const auto& impl : impls) {
+            const auto declared{impl.interface.and_then(sema::declaration_of)};
+            if (!declared || !declared->owner || !declared->decl) { continue; }
+            const auto& home{*declared->owner};
+            const auto  decl{home.ast.get_as_opt<ast::decl_stmt>(*declared->decl)};
+            const auto  iface{decl && decl->value
+                                  ? home.ast.get_as_opt<ast::interface_expr>(*decl->value)
+                                  : stdx::none};
+            if (!iface) { continue; }
+            collect_members(manager_, {.owner = &home, .iface = iface.get()}, seen_, out_, 0);
+        }
+    }
+
+  private:
+    const mod::module_manager& manager_;
+    const sema::type_name_map& type_names_;
+    const mod::module_t&       from_;
+    std::vector<std::string>   seen_{};
+    json                       out_ = json::array();
+};
+
+// A value's type with the references and pointers a member access reads through taken off
+[[nodiscard]] auto read_through(const sema::type& type) -> const sema::type& {
+    gsl::not_null<const sema::type*> at{&type};
+    for (;;) {
+        if (const auto ref{at->get_data().as_opt<sema::types::reference>()}) {
+            at = &ref->underlying;
+        } else if (const auto ptr{at->get_data().as_opt<sema::types::pointer>()}) {
+            at = &ptr->underlying;
+        } else {
+            return *at;
+        }
+    }
+}
+
 } // namespace
+
+auto receiver_member_completions(const mod::module_manager& manager,
+                                 const relation_index&      relations,
+                                 const sema::type_name_map& type_names,
+                                 const mod::module_t&       module,
+                                 const completion_context&  context) -> json {
+    PROFILE_FUNCTION();
+    if (!context.receiver_end) { return nullptr; }
+    const auto receiver{expression_at(module, *context.receiver_end)};
+    const auto typed{receiver ? module.get_sema_type_opt(*receiver) : stdx::none};
+    if (!typed) { return nullptr; }
+
+    const auto& type{read_through(*typed)};
+    const auto& data{type.get_data()};
+    member_list members{manager, type_names, module};
+    if (const auto st{data.as_opt<sema::types::struct_t>()}) {
+        const bool foreign{&st->enclosing != &module};
+        for (usize i{0}; i < st->field_names.size(); ++i) {
+            if (foreign && !st->is_field_public(i)) { continue; }
+            members.add_field(st->field_names[i], st->fields[i]);
+        }
+        if (st->node) {
+            const auto& expr{st->enclosing.ast.get_as<ast::struct_expr>(*st->node)};
+            members.add_methods(st->enclosing, expr.members);
+            members.add_impls(relations, st->enclosing, *st->node);
+        }
+    } else if (const auto un{data.as_opt<sema::types::union_t>()}) {
+        for (usize i{0}; i < un->field_names.size(); ++i) {
+            members.add_field(un->field_names[i], un->fields[i]);
+        }
+        if (un->node) {
+            const auto& expr{un->enclosing.ast.get_as<ast::union_expr>(*un->node)};
+            members.add_methods(un->enclosing, expr.members);
+            members.add_impls(relations, un->enclosing, *un->node);
+        }
+    } else if (const auto en{data.as_opt<sema::types::enum_t>()}) {
+        if (!en->node) { return nullptr; }
+        const auto& expr{en->enclosing.ast.get_as<ast::enum_expr>(*en->node)};
+        members.add_methods(en->enclosing, expr.members);
+        members.add_impls(relations, en->enclosing, *en->node);
+    } else if (const auto slice{data.as_opt<sema::types::slice>()}) {
+        members.add("len", completion_kind::FIELD, "usize");
+        members.add("ptr",
+                    completion_kind::FIELD,
+                    fmt::format("^{}", slice->underlying.to_string(type_names)));
+    } else if (const auto array{data.as_opt<sema::types::array>()}) {
+        members.add("len", completion_kind::FIELD, "usize");
+        members.add("ptr",
+                    completion_kind::FIELD,
+                    fmt::format("^{}", array->underlying.to_string(type_names)));
+    } else {
+        return nullptr;
+    }
+
+    return members.take();
+}
 
 auto bound_member_completions(const mod::module_manager& manager,
                               const mod::module_t&       module,

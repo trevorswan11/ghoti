@@ -16,6 +16,7 @@ namespace ghoti::lsp {
 // There's no dedicated Union kind, so unions map to Struct
 enum class completion_kind : i32 {
     METHOD   = 2,
+    FIELD    = 5,
     FUNCTION = 3,
     VARIABLE = 6,
     KEYWORD  = 14,
