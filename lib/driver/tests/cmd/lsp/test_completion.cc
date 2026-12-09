@@ -38,6 +38,10 @@ TEST_CASE("completion_items lists keywords and top-level declarations") {
     CHECK(lsp::has_field(items, "label", "@typeName")); // builtin
     CHECK(lsp::has_field(items, "label", "@as"));       // builtin
     CHECK(lsp::has_field(items, "label", "@cfg"));      // special-form builtin
+
+    // A builtin carries its signature and documentation from the builtin table
+    CHECK(lsp::has_field(items, "detail", "@as(comptime T: type, expression: auto): T"));
+    CHECK(lsp::has_field(items, "detail", "@cfgValue(predicate): bool"));
 }
 
 TEST_CASE("completion_items still surfaces valid top-level declarations around a syntax error") {

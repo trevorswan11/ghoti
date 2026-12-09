@@ -56,6 +56,33 @@ TEST_CASE("call_context_at finds the open call and the argument the cursor is on
     CHECK_FALSE(lsp::call_context_at("f(a); b", {0, 7}));
 }
 
+TEST_CASE("signature help on a builtin reads the builtin table") {
+    const auto context{lsp::call_context_at("let x = @intCast(u8, ", {0, 21})};
+    REQUIRE(context);
+    CHECK(context->callee == "@intCast");
+
+    const auto help = help_at("pub const main = fn(): i32 {\n"
+                              "    let big: i64 = 7;\n"
+                              "    return @intCast(i32, big);\n"
+                              "};\n",
+                              {2, 25});
+    REQUIRE_FALSE(help.is_null());
+    const auto& sig{help["signatures"][0]};
+    CHECK(read<std::string>(sig["label"]) == "@intCast(comptime T: type, expression: auto): T");
+    CHECK(active_parameter(help) == "expression: auto");
+    CHECK(read<std::string>(sig["documentation"]["value"]).contains("keeping its value"));
+
+    // A default holding a call and a variadic tail each stay one parameter
+    const auto pointer = help_at("const P = @Pointer(u8, true, false, );\n", {0, 35});
+    REQUIRE_FALSE(pointer.is_null());
+    CHECK(active_parameter(pointer) == "alignment: Option(usize) = .empty");
+    const auto call = help_at("const f = fn(a: i32, b: i32): i32 { return a + b; };\n"
+                              "const r = @call(.auto, f, 1, 2);\n",
+                              {1, 30});
+    REQUIRE_FALSE(call.is_null());
+    CHECK(active_parameter(call) == "args: auto...");
+}
+
 TEST_CASE("signature help shows a generic function as written, marking the argument") {
     const auto help = help_at("/// The larger of two values\n"
                               "const pick = fn(comptime T: type, a: T, b: T = a): T where T: "

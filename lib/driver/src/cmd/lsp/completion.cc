@@ -373,16 +373,12 @@ auto completion_items(const mod::module_t& module, source_location target) -> js
         });
     }
 
-    for (const auto& builtin : syntax::ALL_BUILTINS) {
+    for (const auto& builtin : syntax::all_builtin_docs()) {
         out.push_back({
             {"label", std::string{builtin.name}},
             {"kind", completion_kind::FUNCTION},
-        });
-    }
-    for (const auto& form : syntax::builtins::SPECIAL_FORMS) {
-        out.push_back({
-            {"label", std::string{form.name}},
-            {"kind", completion_kind::FUNCTION},
+            {"detail", std::string{builtin.signature}},
+            {"documentation", {{"kind", "markdown"}, {"value", std::string{builtin.doc}}}},
         });
     }
 

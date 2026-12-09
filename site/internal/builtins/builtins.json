@@ -1,0 +1,1051 @@
+{
+  "intro": [
+    "Ghoti has the following builtin functions that are provided by the compiler and can be called from any scope. They are typically functions that facilitate low-level control and often make use of dedicated hardware instructions when available."
+  ],
+  "sections": [
+    {
+      "title": "Casting",
+      "builtins": [
+        {
+          "name": "@alignCast",
+          "signature": "@alignCast(comptime T: type, expression: auto): T",
+          "doc": [
+            "Casts the alignment of the expression's pointer value to that of the provided type. Both `T` and `expression` must be pointer types."
+          ]
+        },
+        {
+          "name": "@ptrCast",
+          "signature": "@ptrCast(comptime T: type, expression: auto): T",
+          "doc": [
+            "Casts the pointer result of `expression` to pointer `T`. Both `T` and `expression` must be pointer types."
+          ]
+        },
+        {
+          "name": "@bitCast",
+          "signature": "@bitCast(comptime T: type, expression: auto): T",
+          "doc": [
+            "Reinterprets the bits of a value as another type of the same bit width. `T` can be omitted when inferable from context."
+          ]
+        },
+        {
+          "name": "@constCast",
+          "signature": "@constCast(expression: auto): auto",
+          "doc": [
+            "Casts away top-level `const`-ness of the expression, preserving all other aspects of the type."
+          ]
+        },
+        {
+          "name": "@volatileCast",
+          "signature": "@volatileCast(expression: auto): auto",
+          "doc": [
+            "Casts away top-level `volatile`-ness of the expression, preserving all other aspects of the type."
+          ]
+        },
+        {
+          "name": "@as",
+          "signature": "@as(comptime T: type, expression: auto): T",
+          "doc": [
+            "Coerces the value of `expression` into a value of type `T`, which can be omitted when inferable from context. Conversions that have a dedicated builtin are rejected: use `@boolFromInt` / `@intFromBool` for `bool`, `@backingInt` / `@fromBackingInt` for enums, and `@intFromFloat` / `@floatFromInt` for float ↔ integer conversions that could lose information, and `@floatCast` to narrow a float. An integer whose every value the float represents exactly (e.g. `i32` to `f64`) still converts with `@as`, or implicitly."
+          ]
+        },
+        {
+          "name": "@intCast",
+          "signature": "@intCast(comptime T: type, expression: auto): T",
+          "doc": [
+            "Converts an integer to the integer type `T`, keeping its value. `T` can be omitted when inferable from context. A compile-time-known operand that doesn't fit `T` is a compile error; at runtime, under runtime safety, an out-of-range operand panics. To keep the low bits instead, use `@truncate`."
+          ]
+        },
+        {
+          "name": "@truncate",
+          "signature": "@truncate(comptime T: type, expression: auto): T",
+          "doc": [
+            "Converts an integer to the integer type `T` by keeping its low bits and dropping the rest, so the value wraps instead of being checked. `T` can be omitted when inferable from context, and can't be `comptime_int`, which has no width to truncate to."
+          ]
+        },
+        {
+          "name": "@intFromFloat",
+          "signature": "@intFromFloat(comptime T: type, expression: auto): T",
+          "doc": [
+            "Converts a float to the integer type `T`, truncating toward zero. `T` can be omitted when inferable from context. A compile-time-known operand that doesn't fit `T` is a compile error; at runtime, under runtime safety, an out-of-range or NaN operand panics."
+          ]
+        },
+        {
+          "name": "@floatFromInt",
+          "signature": "@floatFromInt(comptime T: type, expression: auto): T",
+          "doc": [
+            "Converts an integer to the float type `T`, rounding to the nearest representable value when it isn't exact (e.g. `16777217` becomes `16777216.0` as an `f32`). `T` can be omitted when inferable from context."
+          ]
+        },
+        {
+          "name": "@floatCast",
+          "signature": "@floatCast(comptime T: type, expression: auto): T",
+          "doc": [
+            "Converts a float to the float type `T`, whether that narrows, widens, or keeps the type, rounding to the nearest representable value. `T` can be omitted when inferable from context. A compile-time-known finite operand that overflows `T` is a compile error; at runtime the conversion follows IEEE 754 and an overflow rounds to infinity, with no runtime safety check. An integer operand is rejected; use `@floatFromInt`."
+          ]
+        },
+        {
+          "name": "@intFromBool",
+          "signature": "@intFromBool(comptime T: type, expression: bool): T",
+          "doc": [
+            "Converts a `bool` to the integer type `T`: `false` is `0` and `true` is `1`. `T` can be omitted when inferable from context, and is `u1` where the context names no type (`let bit = @intFromBool(b);`). A `bool` vector converts lane by lane, to `u1` lanes when untyped. Its inverse is `@boolFromInt`."
+          ]
+        },
+        {
+          "name": "@boolFromInt",
+          "signature": "@boolFromInt(expression: auto): bool",
+          "doc": [
+            "Converts an integer to a `bool`: `0` is `false` and any other value is `true`. An integer vector converts lane by lane. Its inverse is `@intFromBool`."
+          ]
+        },
+        {
+          "name": "@backingInt",
+          "signature": "@backingInt(expression: auto): BackingInt(@TypeOf(expression))",
+          "doc": [
+            "Returns the integer a value is stored as: an enum's underlying type (`enum : u8 { ... }` gives a `u8`), the `uN` holding every bit of a `packed struct` or `packed union`, or the `i32` index of a tagged union's active field. Folds at compile time for a compile-time-known enum value."
+          ]
+        },
+        {
+          "name": "@fromBackingInt",
+          "signature": "@fromBackingInt(comptime T: type, expression: BackingInt(T)): T",
+          "doc": [
+            "The inverse of `@backingInt` for an enum, `packed struct`, or `packed union` `T`, which can be omitted when inferable from context (`const c: Color = @fromBackingInt(n);`). `expression` must be implicitly convertible to `T`'s backing integer, which an inferred cast inside it takes as its target (`@fromBackingInt(Color, @truncate(wide))`). Under runtime safety, a value that names no variant of an exhaustive enum panics; a non-exhaustive enum (`_`) accepts every value. A tagged union can't be built this way because its payload would be undefined."
+          ]
+        },
+        {
+          "name": "@dynCast",
+          "signature": "@dynCast(comptime T: type, expression: auto): T",
+          "doc": [
+            "**Unsafe.** Recovers a concrete pointer or reference from a `&dyn I` / `^dyn I` fat pointer: `T` must be a pointer/reference type and `expression` a `&dyn` / `^dyn`. It reinterprets the erased `data` pointer with **no runtime type check**. If `expression` does not actually point at the underlying type of `T`, behavior is undefined. The caller acknowledges the risk."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Pointer Operations",
+      "builtins": [
+        {
+          "name": "@intFromPtr",
+          "signature": "@intFromPtr(expression: auto): usize",
+          "doc": [
+            "Returns the memory address as a `usize` integer."
+          ]
+        },
+        {
+          "name": "@ptrFromInt",
+          "signature": "@ptrFromInt(comptime T: type, expression: usize): T",
+          "doc": [
+            "Returns a pointer type `T` at the memory address represented by the `usize` integer. `T` must be a pointer type."
+          ]
+        },
+        {
+          "name": "@sliceFromPtr",
+          "signature": "@sliceFromPtr(expression: auto, len: usize): auto",
+          "doc": [
+            "Constructs a slice from the pointer-yielding expression and length."
+          ]
+        },
+        {
+          "name": "@fieldParentPtr",
+          "signature": "@fieldParentPtr(comptime Parent: type, field: [:0]u8, ptr: auto): ^Parent",
+          "doc": [
+            "Given a pointer to the `field` member of a `Parent` struct, returns a pointer to the enclosing `Parent`. `field` must be a string literal naming a field of `Parent`, and `ptr` must be a pointer. The result mirrors the mutability of `ptr`. Behaviour is undefined if `ptr` does not actually point at that field of a live `Parent`."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Introspection & Metadata",
+      "intro": [
+        "`@alignOf`, `@sizeOf`, and `@bitSizeOf` return a `comptime_int`, so the result takes the integer type its use site asks for, like a literal: `const n: u8 = @sizeOf(u32);` and `i + @sizeOf(T)` with an `i32` `i` need no cast."
+      ],
+      "builtins": [
+        {
+          "name": "@alignOf",
+          "signature": "@alignOf(expression: auto): comptime_int",
+          "doc": [
+            "Computes the alignment of the provided expression in bytes."
+          ]
+        },
+        {
+          "name": "@sizeOf",
+          "signature": "@sizeOf(expression: auto): comptime_int",
+          "doc": [
+            "Computes the size of the provided expression in bytes (its ABI allocation size, so a 9-bit `u9` reports `2`)."
+          ]
+        },
+        {
+          "name": "@bitSizeOf",
+          "signature": "@bitSizeOf(expression: auto): comptime_int",
+          "doc": [
+            "Computes the exact bit width of the provided type or value, which is distinct from `@sizeOf`'s ABI byte size:",
+            "- `iN` / `uN` → `N`\n- `usize` / `isize` → the target pointer width\n- `bool` → `1`\n- `f16` / `f32` / `f64` / `f80` / `f128` → `16` / `32` / `64` / `80` / `128`\n- a bit-packed `packed struct` / `packed union` → the backing-integer width\n- anything else → `@sizeOf(T) * 8`"
+          ]
+        },
+        {
+          "name": "@TypeOf",
+          "signature": "@TypeOf(expressions: auto...): type",
+          "doc": [
+            "Returns the type of the provided expression. Given several, returns their [peer type](/doc/syntax/types): the one type they would all convert to where they meet, such as `i64` for `@TypeOf(an_i32, an_i64)`. Operands with no peer type are a compile error. The operands are never evaluated."
+          ]
+        },
+        {
+          "name": "@This",
+          "signature": "@This(): type",
+          "doc": [
+            "Returns the type of the current enclosing structural type (i.e. struct, enum, union). Invalid in all other contexts."
+          ]
+        },
+        {
+          "name": "@tagName",
+          "signature": "@tagName(expression: auto): [:0]u8",
+          "doc": [
+            "Returns a null-terminated static string representing the name of the enum or active union tag yielded by the expression."
+          ]
+        },
+        {
+          "name": "@typeName",
+          "signature": "@typeName(comptime T: type): [N:0]u8",
+          "doc": [
+            "Folds at compile time to a fixed-length, null-terminated byte array naming the type `T`."
+          ]
+        },
+        {
+          "name": "@typeInfo",
+          "signature": "@typeInfo(comptime T: type): builtin.TypeInfo",
+          "doc": [
+            "Describes the type `T` as a `builtin.TypeInfo`, a tagged union with one field per kind of type: `@typeInfo(u17).int.bits` is `17`. The payload of each field is the descriptor struct the matching type-construction builtin takes, so a type read here can be rebuilt with `@Int`, `@Struct`, and the rest. The result is known at compile time."
+          ]
+        },
+        {
+          "name": "@hasField",
+          "signature": "@hasField(comptime T: type, comptime name: []u8): bool",
+          "doc": [
+            "Whether the type `T` has a field called `name`, a string known at compile time. Any type can be asked, and one with no fields gives `false`. Folds at compile time."
+          ]
+        },
+        {
+          "name": "@fieldType",
+          "signature": "@fieldType(comptime T: type, comptime name: []u8): type",
+          "doc": [
+            "The type of the field of `T` called `name`, a string known at compile time. An unknown field is a compile error."
+          ]
+        },
+        {
+          "name": "@fieldDefault",
+          "signature": "@fieldDefault(comptime T: type, comptime name: []u8): @fieldType(T, name)",
+          "doc": [
+            "The default value of the field of the struct `T` called `name`, a string known at compile time. A field with no default is a compile error."
+          ]
+        },
+        {
+          "name": "@field",
+          "signature": "@field(value: auto, comptime name: []u8): auto",
+          "doc": [
+            "Accesses the field of `value` called `name`, a string known at compile time, as `value.name` would. It can be read or assigned to, which is how an `unroll for` over a type's fields reaches each one: `@field(value, f.name)`."
+          ]
+        },
+        {
+          "name": "@implements",
+          "signature": "@implements(T_or_value: auto, comptime I: type): bool",
+          "doc": [
+            "A compile-time is-a predicate. The first argument may be a type or a value (a value is treated as `@TypeOf(value)`); `I` is an interface or an intersection `(A + B)`. Folds to `true` when the type implements every interface named, `false` otherwise."
+          ]
+        },
+        {
+          "name": "@instanceOf",
+          "signature": "@instanceOf(T_or_value: auto, comptime Ctor: auto): bool",
+          "doc": [
+            "Whether a call of the type constructor `Ctor` made the type: `@instanceOf(Box(i32), Box)` is `true`, and so is it through an alias of `Box`. As with `@implements`, a value stands for its type. `Ctor` must be a function of `comptime` parameters returning `type`. It folds at compile time, so it works in `if comptime` and in a `where` condition: `where (@instanceOf(B, Box))`."
+          ]
+        },
+        {
+          "name": "@src",
+          "signature": "@src(): builtin.SourceLocation",
+          "doc": [
+            "The source location of the call itself: its `file`, `line`, `column`, and the `function` it is in, empty outside of one."
+          ]
+        },
+        {
+          "name": "@returnAddress",
+          "signature": "@returnAddress(): usize",
+          "doc": [
+            "The address the current function returns to, as a `usize`. Only valid inside a function, and only at runtime."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Type Construction",
+      "intro": [
+        "Each of these builds a type from the fields of its descriptor struct in the `builtin` module, the same struct `@typeInfo` returns. The fields can be given as arguments, in the order the descriptor declares them, and the trailing ones with defaults left out. One `.{ ... }` literal or descriptor value is taken whole instead, which is how a type read with `@typeInfo` is rebuilt. Every argument must be known at compile time.",
+        "```ghoti\nconst U12 = @Int(.unsigned, 12);\nconst Bytes = @Slice(u8, true);                            // [:0]u8\nconst Same = @Int(@typeInfo(i7).int);                      // a descriptor value, whole\nconst Wide = @Int(.{ .signedness = .signed, .bits = 40 }); // a literal, whole\n```"
+      ],
+      "builtins": [
+        {
+          "name": "@Int",
+          "signature": "@Int(signedness: Signedness, bits: u16): type",
+          "doc": [
+            "An integer type of the given signedness and width, from the fields of `builtin.IntInfo`: `@Int(.unsigned, 12)` is `u12`."
+          ]
+        },
+        {
+          "name": "@Float",
+          "signature": "@Float(bits: u16): type",
+          "doc": [
+            "The float type of the given width, from the field of `builtin.FloatInfo`: `@Float(64)` is `f64`."
+          ]
+        },
+        {
+          "name": "@Pointer",
+          "signature": "@Pointer(child: type, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .empty): type",
+          "doc": [
+            "A pointer type to `child`, from the fields of `builtin.PointerInfo`: `@Pointer(u8, true)` is `^mut u8`."
+          ]
+        },
+        {
+          "name": "@Reference",
+          "signature": "@Reference(child: type, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .empty): type",
+          "doc": [
+            "A reference type to `child`, from the fields of `builtin.PointerInfo`: `@Reference(u8, true)` is `&mut u8`. A reference keeps its pointee's natural alignment."
+          ]
+        },
+        {
+          "name": "@Slice",
+          "signature": "@Slice(child: type, sentinel: bool = false, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .empty): type",
+          "doc": [
+            "A slice type of `child` elements, from the fields of `builtin.SliceInfo`: `@Slice(u8, true)` is `[:0]u8`."
+          ]
+        },
+        {
+          "name": "@Array",
+          "signature": "@Array(len: usize, child: type, sentinel: bool = false, is_mut: bool = false, is_volatile: bool = false): type",
+          "doc": [
+            "An array type of `len` `child` elements, from the fields of `builtin.ArrayInfo`: `@Array(4, f32)` is `[4]f32`."
+          ]
+        },
+        {
+          "name": "@Vector",
+          "signature": "@Vector(len: usize, child: type): type",
+          "doc": [
+            "A SIMD vector type of `len` lanes of `child`, from the fields of `builtin.VectorInfo`. Operators work lane by lane and a scalar operand broadcasts. A vector may have up to 4096 lanes."
+          ]
+        },
+        {
+          "name": "@Fn",
+          "signature": "@Fn(params: []type, return_type: type, variadic: bool = false, has_self: bool = false, ...): type",
+          "doc": [
+            "A function type, from the fields of `builtin.FnInfo`, whose trailing fields carry the calling convention and the function's attributes."
+          ]
+        },
+        {
+          "name": "@Struct",
+          "signature": "@Struct(fields: []StructFieldInfo, is_extern: bool = false, is_packed: bool = false, backing_bits: Option(u32) = .empty): type",
+          "doc": [
+            "A new struct type with the given fields, from the fields of `builtin.StructInfo`."
+          ]
+        },
+        {
+          "name": "@Union",
+          "signature": "@Union(fields: []UnionFieldInfo, tagged: bool, tag_type: Option(type) = .empty, is_extern: bool = false, is_packed: bool = false): type",
+          "doc": [
+            "A new union type with the given fields, from the fields of `builtin.UnionInfo`."
+          ]
+        },
+        {
+          "name": "@Enum",
+          "signature": "@Enum(tag_type: type, fields: []EnumFieldInfo, exhaustive: bool = true): type",
+          "doc": [
+            "A new enum type with the given variants, from the fields of `builtin.EnumInfo`."
+          ]
+        },
+        {
+          "name": "@EnumLiteral",
+          "signature": "@EnumLiteral(): type",
+          "doc": [
+            "The type of a bare enum literal such as `.fast` before it takes an enum's type. Like `comptime_int` it exists only at compile time, so a parameter of this type must be `comptime`."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Target Information",
+      "intro": [
+        "These describe the target being compiled for and how, as compile-time constants for ordinary code. The enums they return are declared in the `builtin` module. To keep or drop whole declarations by target, use `@cfg` instead."
+      ],
+      "builtins": [
+        {
+          "name": "@targetOs",
+          "signature": "@targetOs(): builtin.Os",
+          "doc": [
+            "The operating system of the compilation target (e.g. `.windows`, `.linux`, `.macos`)."
+          ]
+        },
+        {
+          "name": "@targetArch",
+          "signature": "@targetArch(): builtin.Arch",
+          "doc": [
+            "The architecture of the compilation target (e.g. `.x86_64`, `.aarch64`)."
+          ]
+        },
+        {
+          "name": "@targetAbi",
+          "signature": "@targetAbi(): builtin.Abi",
+          "doc": [
+            "The ABI of the compilation target, the last part of its triple."
+          ]
+        },
+        {
+          "name": "@targetFamily",
+          "signature": "@targetFamily(): builtin.Family",
+          "doc": [
+            "The family the target's operating system belongs to: `.unix`, `.windows`, `.wasm`, or `.other`."
+          ]
+        },
+        {
+          "name": "@targetEndian",
+          "signature": "@targetEndian(): builtin.Endian",
+          "doc": [
+            "The byte order of the compilation target: `.little` or `.big`."
+          ]
+        },
+        {
+          "name": "@targetPtrBits",
+          "signature": "@targetPtrBits(): comptime_int",
+          "doc": [
+            "The width of a pointer on the compilation target, in bits."
+          ]
+        },
+        {
+          "name": "@targetTriple",
+          "signature": "@targetTriple(): [:0]u8",
+          "doc": [
+            "A null-terminated string holding the target triple (e.g. `\"x86_64-pc-windows-msvc\"`)."
+          ]
+        },
+        {
+          "name": "@optimizeMode",
+          "signature": "@optimizeMode(): builtin.OptimizeMode",
+          "doc": [
+            "The build mode `--mode` selected: `.debug`, `.release_safe`, `.release_fast`, or `.release_small`."
+          ]
+        },
+        {
+          "name": "@runtimeSafety",
+          "signature": "@runtimeSafety(): bool",
+          "doc": [
+            "Whether runtime safety checks are on where the call is written: the build's setting, or what an enclosing `@setRuntimeSafety` made it."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Conditional Compilation",
+      "intro": [
+        "A predicate is written with bare atoms rather than values: `os`, `arch`, `abi`, `family`, `endian`, `ptr_bits`, `optimize`, `safety`, and `testing`, as in `os == .windows` or `testing`."
+      ],
+      "builtins": [
+        {
+          "name": "@cfg",
+          "signature": "@cfg (predicate) { ... } else @cfg (predicate) { ... }",
+          "doc": [
+            "Keeps the declarations in its block when `predicate` holds for the target and drops them otherwise, with an optional `else` chain. The choice is made before names are collected, so a dropped arm may refer to things that don't exist on the current target. `@cfg (testing)` gates test-only code."
+          ]
+        },
+        {
+          "name": "@cfgValue",
+          "signature": "@cfgValue(predicate): bool",
+          "doc": [
+            "Turns a `@cfg` predicate into a `bool` constant: `const IS_WINDOWS = @cfgValue(os == .windows);`."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "C Variadics",
+      "builtins": [
+        {
+          "name": "@cVaStart",
+          "signature": "@cVaStart(ap: ^mut u8): void",
+          "doc": [
+            "Initializes a C variadic argument list pointer `ap` for interop with C variadic functions. Only valid inside a C-variadic `fn(..., ...)`."
+          ]
+        },
+        {
+          "name": "@cVaArg",
+          "signature": "@cVaArg(ap: ^mut u8, comptime T: type): T",
+          "doc": [
+            "Extracts the next argument of type `T` from the C variadic argument list `ap`."
+          ]
+        },
+        {
+          "name": "@cVaCopy",
+          "signature": "@cVaCopy(dest: ^mut u8, src: ^mut u8): void",
+          "doc": [
+            "Copies state from C variadic argument list `src` to `dest`."
+          ]
+        },
+        {
+          "name": "@cVaEnd",
+          "signature": "@cVaEnd(ap: ^mut u8): void",
+          "doc": [
+            "Cleans up the C variadic argument list pointer `ap`."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Memory Operations",
+      "builtins": [
+        {
+          "name": "@memcpy",
+          "signature": "@memcpy(dest: auto, src: auto): void",
+          "doc": [
+            "Copies all bytes from `src` to `dest`. Requires the two memory regions to be unique."
+          ]
+        },
+        {
+          "name": "@memset",
+          "signature": "@memset(mem: auto, expression: auto): void",
+          "doc": [
+            "Sets all values in the array or slice to the expression."
+          ]
+        },
+        {
+          "name": "@memmove",
+          "signature": "@memmove(dest: auto, src: auto): void",
+          "doc": [
+            "Moves all bytes from `src` to `dest`. Allows the two memory regions to overlap."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Math",
+      "intro": [
+        "`@min`, `@max`, the division builtins, and the overflow builtins convert their operands to their [peer type](/doc/syntax/types) `T` first."
+      ],
+      "builtins": [
+        {
+          "name": "@mulAdd",
+          "signature": "@mulAdd(comptime T: type, a: T, b: T, c: T): T",
+          "doc": [
+            "Fused multiply-add, similar to `(a * b) + c`, except it only rounds once, and is thus more accurate. `T` must be a floating point type."
+          ]
+        },
+        {
+          "name": "@clz",
+          "signature": "@clz(expression: auto): uN",
+          "doc": [
+            "Counts the number of leading zeros in the expression's bit representation. The result is the narrowest unsigned integer that holds the operand's bit width: `u4` for an 8-bit operand, `u7` for a 64-bit one. A zero operand gives the full width."
+          ]
+        },
+        {
+          "name": "@ctz",
+          "signature": "@ctz(expression: auto): uN",
+          "doc": [
+            "Counts the number of trailing zeros in the expression's bit representation. The result is the narrowest unsigned integer that holds the operand's bit width: `u4` for an 8-bit operand, `u7` for a 64-bit one. A zero operand gives the full width."
+          ]
+        },
+        {
+          "name": "@popCount",
+          "signature": "@popCount(expression: auto): uN",
+          "doc": [
+            "Computes the number of set bits in the expression's binary representation. The result is the narrowest unsigned integer that holds the operand's bit width: `u4` for an 8-bit operand, `u7` for a 64-bit one."
+          ]
+        },
+        {
+          "name": "@byteSwap",
+          "signature": "@byteSwap(expression: auto): @TypeOf(expression)",
+          "doc": [
+            "Reverses the bytes of an integer, or of each lane of an integer vector. The operand's width must be a whole number of bytes; an untyped constant is rejected, so give it a type with `@as` first."
+          ]
+        },
+        {
+          "name": "@bitReverse",
+          "signature": "@bitReverse(expression: auto): @TypeOf(expression)",
+          "doc": [
+            "Reverses the bits of an integer of any width, or of each lane of an integer vector: bit `0` becomes bit `N - 1`. A signed operand reverses its two's complement bits. An untyped constant is rejected, so give it a type with `@as` first."
+          ]
+        },
+        {
+          "name": "@abs",
+          "signature": "@abs(expression: auto): @TypeOf(expression)",
+          "doc": [
+            "Computes the absolute value of the passed expression. For a signed integer, `@abs(MIN)` has no result: it is a compile error when folded and a panic under runtime safety."
+          ]
+        },
+        {
+          "name": "@min",
+          "signature": "@min(a: T, b: T): T",
+          "doc": [
+            "The smallest of two integer or floating-point operands. For floats this is IEEE `minimumNumber`: a NaN operand loses to a number, and `-0.0` is less than `+0.0`."
+          ]
+        },
+        {
+          "name": "@max",
+          "signature": "@max(a: T, b: T): T",
+          "doc": [
+            "The largest of two integer or floating-point operands. For floats this is IEEE `maximumNumber`: a NaN operand loses to a number, and `-0.0` is less than `+0.0`."
+          ]
+        },
+        {
+          "name": "@divTrunc",
+          "signature": "@divTrunc(a: T, b: T): T",
+          "doc": [
+            "Integer division truncated toward zero. A zero divisor, or `MIN` divided by `-1` for a signed type, is a compile error when folded and a panic under runtime safety."
+          ]
+        },
+        {
+          "name": "@divFloor",
+          "signature": "@divFloor(a: T, b: T): T",
+          "doc": [
+            "Integer division rounded toward negative infinity. A zero divisor, or `MIN` divided by `-1` for a signed type, is a compile error when folded and a panic under runtime safety."
+          ]
+        },
+        {
+          "name": "@divExact",
+          "signature": "@divExact(a: T, b: T): T",
+          "doc": [
+            "Integer division the caller guarantees leaves no remainder. A zero divisor, `MIN` divided by `-1` for a signed type, or a nonzero remainder is a compile error when folded and a panic under runtime safety. With safety off a remainder is undefined behavior, which lets the optimizer assume the division is exact."
+          ]
+        },
+        {
+          "name": "@rem",
+          "signature": "@rem(a: T, b: T): T",
+          "doc": [
+            "Integer remainder, whose sign follows the dividend. A zero divisor, or `MIN` divided by `-1` for a signed type, is a compile error when folded and a panic under runtime safety."
+          ]
+        },
+        {
+          "name": "@mod",
+          "signature": "@mod(a: T, b: T): T",
+          "doc": [
+            "Integer modulo, whose sign follows the divisor. A zero divisor, or `MIN` divided by `-1` for a signed type, is a compile error when folded and a panic under runtime safety."
+          ]
+        },
+        {
+          "name": "@addWithOverflow",
+          "signature": "@addWithOverflow(a: T, b: T, result: &mut T): bool",
+          "doc": [
+            "Integer-only. Writes the wrapped sum through `result`, which must point at the operands' peer type `T`, and returns whether the addition overflowed. For the same wrapped value without the overflow flag, use the wrapping operator `+%` (see the [types](/doc/syntax/types) page), which never traps under `--runtime-safety`. To clamp to the type's range on overflow instead, use the saturating operator `+|`."
+          ]
+        },
+        {
+          "name": "@subWithOverflow",
+          "signature": "@subWithOverflow(a: T, b: T, result: &mut T): bool",
+          "doc": [
+            "Integer-only. Writes the wrapped difference through `result`, which must point at the operands' peer type `T`, and returns whether the subtraction overflowed. The wrapping operator is `-%` and the saturating one `-|`."
+          ]
+        },
+        {
+          "name": "@mulWithOverflow",
+          "signature": "@mulWithOverflow(a: T, b: T, result: &mut T): bool",
+          "doc": [
+            "Integer-only. Writes the wrapped product through `result`, which must point at the operands' peer type `T`, and returns whether the multiplication overflowed. The wrapping operator is `*%` and the saturating one `*|`."
+          ]
+        },
+        {
+          "name": "@shlWithOverflow",
+          "signature": "@shlWithOverflow(a: T, b: auto, result: &mut T): bool",
+          "doc": [
+            "Integer-only. Writes the wrapped left shift through `result`, which must point at `a`'s type, and returns whether any set bit was shifted out. The shift count keeps its own type. The wrapping operator is `<<%` and the saturating one `<<|`."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Float Math",
+      "intro": [
+        "Each of these takes a float of any type, or a float vector, and returns the same type; an integer is rejected, so convert it with `@floatFromInt` first. An untyped constant takes the float type its context asks for, or stays an untyped float.",
+        "At compile time every result is **correctly rounded**: the exact mathematical value rounded once to the nearest value of the result type, whatever the argument's size (`@sin(1e300)` reduces the argument exactly). An untyped result that later lands in a narrower type is computed again in that type rather than rounded twice. Special values follow IEEE 754: `@log(0.0)` is negative infinity, `@sqrt(-1.0)` is NaN, and a finite `@exp` result past the type's range is a compile error.",
+        "At runtime `@sqrt`, `@floor`, `@ceil`, and `@trunc` use the target's instructions where it has them. The others call the target's math routines from compiler_rt (`sinf`, `sin`, ...; `f16` goes through the `f32` routine), so their accuracy is whatever those routines provide."
+      ],
+      "builtins": [
+        {
+          "name": "@sqrt",
+          "signature": "@sqrt(x: T): T",
+          "doc": [
+            "The square root of `x`. A negative operand gives NaN."
+          ]
+        },
+        {
+          "name": "@sin",
+          "signature": "@sin(x: T): T",
+          "doc": [
+            "The sine of `x`, in radians."
+          ]
+        },
+        {
+          "name": "@cos",
+          "signature": "@cos(x: T): T",
+          "doc": [
+            "The cosine of `x`, in radians."
+          ]
+        },
+        {
+          "name": "@tan",
+          "signature": "@tan(x: T): T",
+          "doc": [
+            "The tangent of `x`, in radians."
+          ]
+        },
+        {
+          "name": "@exp",
+          "signature": "@exp(x: T): T",
+          "doc": [
+            "`e` raised to the power `x`."
+          ]
+        },
+        {
+          "name": "@exp2",
+          "signature": "@exp2(x: T): T",
+          "doc": [
+            "`2` raised to the power `x`."
+          ]
+        },
+        {
+          "name": "@log",
+          "signature": "@log(x: T): T",
+          "doc": [
+            "The natural logarithm of `x`."
+          ]
+        },
+        {
+          "name": "@log2",
+          "signature": "@log2(x: T): T",
+          "doc": [
+            "The base-2 logarithm of `x`."
+          ]
+        },
+        {
+          "name": "@log10",
+          "signature": "@log10(x: T): T",
+          "doc": [
+            "The base-10 logarithm of `x`."
+          ]
+        },
+        {
+          "name": "@floor",
+          "signature": "@floor(x: T): T",
+          "doc": [
+            "`x` rounded down to a whole number."
+          ]
+        },
+        {
+          "name": "@ceil",
+          "signature": "@ceil(x: T): T",
+          "doc": [
+            "`x` rounded up to a whole number."
+          ]
+        },
+        {
+          "name": "@trunc",
+          "signature": "@trunc(x: T): T",
+          "doc": [
+            "`x` rounded toward zero to a whole number."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Vectors",
+      "intro": [
+        "These work on the lanes of `@Vector(N, T)` values. The math builtins and the casts also accept vectors and apply lane by lane."
+      ],
+      "builtins": [
+        {
+          "name": "@splat",
+          "signature": "@splat(comptime V: type, x: auto): V",
+          "doc": [
+            "A vector with every lane set to `x`. `V` can be omitted when inferable from context, which is the usual form: `let b: V = @splat(10);`."
+          ]
+        },
+        {
+          "name": "@reduce",
+          "signature": "@reduce(comptime op: builtin.ReduceOp, v: @Vector(N, T)): T",
+          "doc": [
+            "Folds the lanes of `v` into one value with `op`: `.add`, `.mul`, `.and`, `.or`, `.xor`, `.min`, or `.max`. Over floats, `.add` and `.mul` guarantee no order, and `.min` and `.max` skip NaN lanes."
+          ]
+        },
+        {
+          "name": "@shuffle",
+          "signature": "@shuffle(a: @Vector(N, T), b: @Vector(N, T), comptime mask: @Vector(M, i32)): @Vector(M, T)",
+          "doc": [
+            "Builds a vector by picking lanes from `a` and `b`. Each `mask` entry, known at compile time, selects one lane: `i` takes lane `i` of `a`, a negative `~i` takes lane `i` of `b`, and `undefined` leaves the lane unspecified."
+          ]
+        },
+        {
+          "name": "@select",
+          "signature": "@select(pred: @Vector(N, bool), a: @Vector(N, T), b: @Vector(N, T)): @Vector(N, T)",
+          "doc": [
+            "Picks each lane from `a` where `pred` is `true` and from `b` where it is `false`."
+          ]
+        },
+        {
+          "name": "@maskedLoad",
+          "signature": "@maskedLoad(ptr: auto, mask: @Vector(N, bool), kept: @Vector(N, T)): @Vector(N, T)",
+          "doc": [
+            "Loads `N` lanes starting at `ptr`, reading memory only where `mask` is `true`. The other lanes come from `kept`, or are unspecified when `kept` is `undefined`. A `bool` lane has no memory form; load `u8` lanes and compare them instead. Only at runtime."
+          ]
+        },
+        {
+          "name": "@maskedStore",
+          "signature": "@maskedStore(ptr: auto, value: @Vector(N, T), mask: @Vector(N, bool)): void",
+          "doc": [
+            "Stores the lanes of `value` starting at `ptr`, writing memory only where `mask` is `true`. `ptr` must point to mutable memory. Only at runtime."
+          ]
+        },
+        {
+          "name": "@gather",
+          "signature": "@gather(ptrs: @Vector(N, ^T), mask: @Vector(N, bool), kept: @Vector(N, T)): @Vector(N, T)",
+          "doc": [
+            "Loads one lane through each pointer of `ptrs` where `mask` is `true`. The other lanes come from `kept`, or are unspecified when `kept` is `undefined`. Only at runtime."
+          ]
+        },
+        {
+          "name": "@scatter",
+          "signature": "@scatter(value: @Vector(N, T), ptrs: @Vector(N, ^mut T), mask: @Vector(N, bool)): void",
+          "doc": [
+            "Stores each lane of `value` through the matching pointer of `ptrs` where `mask` is `true`. Only at runtime."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Atomics",
+      "intro": [
+        "The order and (for `@atomicRmw`) op arguments below are `MemoryOrder` / `AtomicRmwOp` members, both compiler-provided enums in the `builtin` module. The argument already has that type, so a bare variant names it: `.seq_cst` and `.add` mean `builtin.MemoryOrder.seq_cst` and `builtin.AtomicRmwOp.add`, the same way `@Int(.unsigned, 8)` takes an implicit `Signedness`. Either way the argument must be a compile-time constant; a runtime value is a compile error.",
+        "```ghoti\npub const MemoryOrder = enum { relaxed, acquire, release, acq_rel, seq_cst };\npub const AtomicRmwOp = enum {\n    xchg, add, sub, band, nand, bor, bxor, max, min, umax, umin,\n};\n```",
+        "`ptr` is the atomic memory location itself (e.g. `^mut i32`), evaluated as a normal expression, so no `&` is needed. Every operand's width must be a native atomic width for the target: 8/16/32/64 bits always, 128 only on x86_64/aarch64. `ptr` must be aligned to the operand's size, even where the ABI aligns that type less (a `u64` on i686 Linux). A target with no instruction for a width (64 bits on riscv32 or thumb) calls compiler_rt's `__atomic_*` routines instead."
+      ],
+      "builtins": [
+        {
+          "name": "@atomicLoad",
+          "signature": "@atomicLoad(comptime T: type, ptr: auto, order: MemoryOrder): T",
+          "doc": [
+            "Atomically reads `*ptr`. Accepts `relaxed`, `acquire`, or `seq_cst`; any other order is a compile error."
+          ]
+        },
+        {
+          "name": "@atomicStore",
+          "signature": "@atomicStore(ptr: auto, val: auto, order: MemoryOrder): void",
+          "doc": [
+            "Atomically writes `val` to `*ptr`. Accepts `relaxed`, `release`, or `seq_cst`; any other order is a compile error."
+          ]
+        },
+        {
+          "name": "@atomicRmw",
+          "signature": "@atomicRmw(comptime T: type, ptr: auto, op: AtomicRmwOp, val: auto, order: MemoryOrder): T",
+          "doc": [
+            "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted."
+          ]
+        },
+        {
+          "name": "@cmpxchgWeak",
+          "signature": "@cmpxchgWeak(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
+          "doc": [
+            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s bool, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, which follows the same `&mut T` / `^mut T` convention as `@addWithOverflow`'s result slot.",
+            "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`. The weak form may spuriously fail even when `*ptr` does equal `expected`, which is typically cheaper in a retry loop on some targets."
+          ]
+        },
+        {
+          "name": "@cmpxchgStrong",
+          "signature": "@cmpxchgStrong(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
+          "doc": [
+            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**), and otherwise stores nothing and returns `false`. Either way, `*ptr`'s current value is written through `out`. Unlike `@cmpxchgWeak` it never fails spuriously.",
+            "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`."
+          ]
+        },
+        {
+          "name": "@fence",
+          "signature": "@fence(order: MemoryOrder): void",
+          "doc": [
+            "A standalone memory fence. Any `MemoryOrder` is accepted; a `relaxed` fence is a legal no-op."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Compiler Directives",
+      "intro": [
+        "Explicit alignment is an attribute, not a builtin: write `@[align(N)]` before a field or declaration (`@[align(16)] data: [4]f32`). See the attributes section of the [declarations](/doc/syntax/declarations) page."
+      ],
+      "builtins": [
+        {
+          "name": "@setEvalRecursionLimit",
+          "signature": "@setEvalRecursionLimit(limit: usize): void",
+          "doc": [
+            "Sets the maximum recursion depth limit for compile-time expression evaluation, for the rest of the enclosing block. The default is 256, and a limit above 1000 is held at 1000, since each compile-time call nests on the compiler's own stack. The same limit bounds a chain of generic instances each made by the one before, as `f(n)` calling `f(n + 1)`."
+          ]
+        },
+        {
+          "name": "@setEvalUnrollLimit",
+          "signature": "@setEvalUnrollLimit(limit: usize): void",
+          "doc": [
+            "Caps the number of iterations a loop evaluated at compile time may run, for the rest of the enclosing block, so a condition that never turns false is a compile error instead of a hang."
+          ]
+        },
+        {
+          "name": "@setRuntimeSafety",
+          "signature": "@setRuntimeSafety(comptime enabled: bool): void",
+          "doc": [
+            "Turns runtime safety checks on or off for the rest of the body holding the call, and what it contains, overriding the build's setting. Only valid inside a function body. `@runtimeSafety` reads the setting back."
+          ]
+        },
+        {
+          "name": "@branchHint",
+          "signature": "@branchHint(comptime hint: builtin.BranchHint): void",
+          "doc": [
+            "Tells the optimizer how likely the branch it opens is to run: `.none`, `.likely`, `.unlikely`, `.cold`, or `.unpredictable`. It must be the first statement of an `if` / `else` branch, a `match` arm, or a function body, and a function body only accepts `.cold`."
+          ]
+        },
+        {
+          "name": "@compileError",
+          "signature": "@compileError(message: []u8 = \"compilation aborted by @compileError\"): noreturn",
+          "doc": [
+            "Fails the build with `message`, a string known at compile time, when the compiler analyzes the call. Inside a function the message names it. A call in a branch that compile-time evaluation doesn't take is never reached, which is how a generic rejects the types it doesn't support."
+          ]
+        },
+        {
+          "name": "@compileLog",
+          "signature": "@compileLog(message: []u8): void",
+          "doc": [
+            "Prints `message`, a string known at compile time, as an `info` diagnostic at the call when the compiler analyzes it. Unlike `@compileError`, the build goes on. A call in a generic function logs once for each instantiation that reaches it, and a call reached again with the same text logs once. Build the message with `++`, `@typeName`, or `std.fmt.comptime_print`:",
+            "```ghoti\nconst Pair = fn(comptime T: type): type {\n    @compileLog(std.fmt.comptime_print(\"Pair({}) is {} bytes\", @typeName(T), 2 * @sizeOf(T)));\n    return struct { a: T, b: T };\n};\n```"
+          ]
+        },
+        {
+          "name": "@embed",
+          "signature": "@embed(comptime path: []u8): [N:0]u8",
+          "doc": [
+            "The contents of the file at `path`, a string known at compile time, as a constant null-terminated byte array. A relative path is resolved against the directory of the source file holding the call."
+          ]
+        },
+        {
+          "name": "@export",
+          "signature": "@export(function: auto, options: builtin.ExportOptions): void",
+          "doc": [
+            "Defines `function`, a function declared with `const`, under the symbol `options.name`. `options.linkage` is `.strong` (the default) or `.weak`, which lets another definition of the symbol replace this one at link time, and `options.visibility` is `.default`, `.hidden`, or `.protected` (ELF only), as for the `@[visibility(...)]` attribute.",
+            "```ghoti\nconst add = fn(a: f128, b: f128): f128 { ... };\n@export(add, .{ .name = \"__addtf3\", .linkage = .weak, .visibility = .hidden });\n@cfg(arch == .arm) { @export(add, .{ .name = \"__aeabi_addtf3\", .linkage = .weak, .visibility = .hidden }); }\n```",
+            "Export one function as many times as it needs names; each extra export is an alias of the same code. Every symbol name can be exported once, a generic function can't be exported (export a wrapper around one instantiation), and a declaration written `export(\"...\")` already has its symbol, so it can't also use `@export`. An exported function is kept even when nothing in the program calls it, in any module.",
+            "`@export` also takes a function passed to a `comptime` parameter, so one helper can fix the options for a whole library:",
+            "```ghoti\npub const symbol = fn(comptime f: auto, comptime name: [:0]u8): void {\n    @export(f, .{ .name = name, .linkage = .weak, .visibility = .hidden });\n};\nsymbol(addtf3, \"__addtf3\");\n```",
+            "Exporting a function as `main` makes it the program's entry point instead of `pub const main`; it needn't be `pub`. Only the root module can do this, and not while it also declares `main`."
+          ]
+        },
+        {
+          "name": "@call",
+          "signature": "@call(comptime modifier: builtin.CallModifier, function: auto, args: auto...): auto",
+          "doc": [
+            "Calls `function` with `args`, made the way `modifier` says: `.auto` is an ordinary call, `.never_tail` and `.never_inline` forbid a tail call or inlining at this call site, `.always_tail` and `.always_inline` require one, and `.compile_time` evaluates the call at compile time. A requirement that can't be met is a compile error, as is a modifier that conflicts with the function's own `@[inline(...)]`. `.always_tail` needs the call to be returned directly and the function's signature to match the caller's."
+          ]
+        },
+        {
+          "name": "@llvmIntrinsic",
+          "signature": "@llvmIntrinsic(comptime name: []u8, comptime R: type, args: auto...): R",
+          "doc": [
+            "Calls the LLVM intrinsic called `name`, a string known at compile time, returning `R`: `@llvmIntrinsic(\"llvm.x86.ssse3.pshuf.b.128\", @Vector(16, u8), a, b)`. The name is checked against LLVM's intrinsics for the current target, and the arguments and return type against its signature. It is the escape hatch for instructions no other builtin reaches. Only at runtime."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Control Flow",
+      "builtins": [
+        {
+          "name": "@panic",
+          "signature": "@panic(message: []u8 = \"panic\"): noreturn",
+          "doc": [
+            "Immediately terminates execution, calling the weak `builtin.panic_handler` hook with the message and source location. The message may be built at runtime; one known at compile time is passed as a constant."
+          ]
+        },
+        {
+          "name": "@trap",
+          "signature": "@trap(): noreturn",
+          "doc": [
+            "Stops the program at once with the target's trap instruction, calling no handler and printing nothing. Only at runtime."
+          ]
+        },
+        {
+          "name": "@assert",
+          "signature": "@assert(cond: bool, msg: []u8 = \"assertion failed\"): void",
+          "doc": [
+            "An advisory assertion. A comptime-known-false `cond` is a compile error; a comptime-known-true one emits nothing. Otherwise it emits a runtime check that, on failure, calls the weak `builtin.assert_handler` hook with source location and the message. The message may be any `[]u8`, built at runtime or not, and is computed only when the check fails. `@assert` is stripped by `--unsafe` and its false path carries no semantic guarantee."
+          ]
+        },
+        {
+          "name": "@verify",
+          "signature": "@verify(cond: bool, msg: []u8 = \"verification failed\"): void",
+          "doc": [
+            "An enforced assertion. Same front end as `@assert` (comptime-known-false is a compile error), but the runtime check is **never** elided. On failure it delegates to the same weak `builtin.panic_handler` that `@panic` uses; a `@verify` failure *is* a panic. Use it for invariants the program's correctness or safety depends on."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Testing",
+      "intro": [
+        "These are only valid inside a `test` block or a `@[testing]` function. See the testing statements section of the [declarations](/doc/syntax/declarations) page."
+      ],
+      "builtins": [
+        {
+          "name": "@expect",
+          "signature": "@expect(cond: bool, message: []u8 = \"\"): bool",
+          "doc": [
+            "Fails the test when `cond` is `false` and keeps going, returning `cond`. A failure calls the weak `builtin.expect_handler` hook with the message and source location. A condition known to be false at compile time fails the build."
+          ]
+        },
+        {
+          "name": "@require",
+          "signature": "@require(cond: bool, message: []u8 = \"\"): void",
+          "doc": [
+            "Fails the test when `cond` is `false` and stops it. In a helper it stops the test that called it, through any helpers in between. A failure calls the weak `builtin.require_handler` hook with the message and source location."
+          ]
+        },
+        {
+          "name": "@fail",
+          "signature": "@fail(message: []u8 = \"\"): noreturn",
+          "doc": [
+            "Fails the test and stops it, as a failed `@require` does."
+          ]
+        },
+        {
+          "name": "@skip",
+          "signature": "@skip(message: []u8 = \"\"): noreturn",
+          "doc": [
+            "Stops the test without failing it and reports it as skipped, calling the weak `builtin.skip_handler` hook with the message and source location."
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Program Entry",
+      "intro": [
+        "These are only valid in the program's entry code, `std/start.gh`, which uses them to reach what the root module declares."
+      ],
+      "builtins": [
+        {
+          "name": "@entryMain",
+          "signature": "@entryMain(): auto",
+          "doc": [
+            "The root module's `main` function, checked to have a signature the entry code can call."
+          ]
+        },
+        {
+          "name": "@entryTestRunner",
+          "signature": "@entryTestRunner(): auto",
+          "doc": [
+            "The test runner a test build calls: the program's own when it declares one, then `std.testing`'s, then the default in the `builtin` module."
+          ]
+        },
+        {
+          "name": "@testFunctions",
+          "signature": "@testFunctions(): []builtin.Test",
+          "doc": [
+            "Every test function in the build as a `builtin.Test`: its `name`, its `loc`, and the `func` to call. Only at runtime."
+          ]
+        }
+      ]
+    }
+  ]
+}
