@@ -87,12 +87,10 @@ auto type_translator::translate(const sema::type& type) -> llvm::Type* {
     case sema::type_kind::TYPE:
     case sema::type_kind::MODULE:
     case sema::type_kind::LABEL:
-    case sema::type_kind::BLOCK:
-    case sema::type_kind::MATCH_ARM:
     case sema::type_kind::AUTO:      return get_void_ty();
-    // These should never survive to codegen; treat reaching here as an internal-compiler error.
     // An untyped `undefined` passed to an `auto` parameter carries nothing, like `void`
     case sema::type_kind::UNDEFINED: return get_void_ty();
+    // These should never survive to codegen; treat reaching here as an internal-compiler error.
     case sema::type_kind::POISON:    UNREACHABLE("POISON type reached codegen");
     default:                         UNREACHABLE("Unhandled type kind in codegen::type_translator");
     }

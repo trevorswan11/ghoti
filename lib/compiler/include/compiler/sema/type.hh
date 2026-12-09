@@ -69,8 +69,6 @@ enum class type_kind : u8 {
     FUNCTION,
     CLOSURE,
     LABEL,
-    BLOCK,
-    MATCH_ARM,
     MODULE,
     // A where-bounded type parameter while its generic's body is checked against the bounds
     STAND_IN,
@@ -152,10 +150,8 @@ constexpr u16 CHAR_CONSTANT_BITS{21};
     case type_kind::OPAQUE:
     case type_kind::INTERFACE:
     case type_kind::DYN:
-    case type_kind::BLOCK:
     case type_kind::MODULE:
     case type_kind::LABEL:
-    case type_kind::MATCH_ARM:
     case type_kind::POISON:
     case type_kind::UNDEFINED: return false;
     default:                   return true;

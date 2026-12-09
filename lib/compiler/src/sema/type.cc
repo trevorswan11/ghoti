@@ -120,8 +120,7 @@ constexpr auto TYPE_KIND_NAMES{[] {
     for (const auto kind : stdx::enum_range<type_kind>()) {
         map[kind] = string_utils::lowercase_str<32>{magic_enum::enum_name(kind)};
     }
-    map[type_kind::VOID_]     = string_utils::lowercase_str<32>{"void"};
-    map[type_kind::MATCH_ARM] = string_utils::lowercase_str<32>{"match arm"};
+    map[type_kind::VOID_]        = string_utils::lowercase_str<32>{"void"};
     map[type_kind::ENUM_LITERAL] = string_utils::lowercase_str<32>{"@EnumLiteral()"};
     return map;
 }()};
