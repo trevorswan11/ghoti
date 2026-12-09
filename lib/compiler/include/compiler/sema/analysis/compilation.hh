@@ -962,9 +962,9 @@ class compilation {
     // Per module, each interface method's name by the index of its signature's node
     ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
                                  ankerl::unordered_dense::map<usize, ast::node_id>>
-                                                                      interface_method_names_;
-    u32                                                               literal_globals_{0};
-    std::vector<gsl::not_null<nominal*>>                              nominals_;
+                                         interface_method_names_;
+    u32                                  literal_globals_{0};
+    std::vector<gsl::not_null<nominal*>> nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow
     u64 nominal_base_{0};
     ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;

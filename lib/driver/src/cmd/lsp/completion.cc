@@ -387,7 +387,7 @@ auto completion_items(const mod::module_t&      module,
     }};
 
     switch (context.place) {
-    case completion_place::BUILTIN: add_builtins(); return out;
+    case completion_place::BUILTIN:  add_builtins(); return out;
     case completion_place::MEMBER:
     case completion_place::IMPLICIT:
     case completion_place::FIELD_NAME:
