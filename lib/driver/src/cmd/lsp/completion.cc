@@ -387,9 +387,10 @@ auto completion_items(const mod::module_t&      module,
     }};
 
     switch (context.place) {
-    case completion_place::BUILTIN: add_builtins(); return out;
+    case completion_place::BUILTIN:  add_builtins(); return out;
     case completion_place::MEMBER:
     case completion_place::IMPLICIT:
+    case completion_place::FIELD_NAME:
         // Only what the `.` can name is offered, so nothing is when that isn't known
         if (auto variants = pattern_completions(module, target); !variants.is_null()) {
             return variants;

@@ -639,6 +639,7 @@ auto analyzer::call_function(instance&            target,
     }
 
     if (!variadic && args.size() != target.params.size()) {
+        note_expected_arguments(target.type->get_data().as<sema::types::function>().params, args);
         return comp_.report(
             u_,
             callee_src,

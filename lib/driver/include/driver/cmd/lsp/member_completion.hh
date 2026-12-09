@@ -23,4 +23,16 @@ namespace ghoti::lsp {
                                                const mod::module_t&       module,
                                                const completion_context&  context) -> json;
 
+// After a `.` with no receiver: the variants and static members of the type expected there
+[[nodiscard]] auto implicit_member_completions(const mod::module_manager& manager,
+                                               const relation_index&      relations,
+                                               const sema::type_name_map& type_names,
+                                               const mod::module_t&       module,
+                                               const completion_context&  context) -> json;
+
+// After the `.` opening an entry of `Type{ ... }`: the fields of `Type` no entry names yet
+[[nodiscard]] auto field_name_completions(const mod::module_manager& manager,
+                                          const mod::module_t&       module,
+                                          const completion_context&  context) -> json;
+
 } // namespace ghoti::lsp

@@ -395,6 +395,7 @@ auto call_expr::parse(syntax::parser& parser, expr_handle function)
     };
 
     bool force_break{false};
+    bool closed{true};
     while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
            !parser.peek_token_is(syntax::token_type_t::END)) {
         if (parser.peek_token_is(syntax::token_type_t::COMMA)) {
@@ -428,13 +429,17 @@ auto call_expr::parse(syntax::parser& parser, expr_handle function)
             parser.advance();
             pack_expansions.back() = true;
         }
+        if (parser.ends_arguments()) {
+            closed = false;
+            break;
+        }
         if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
             TRY(parser.expect_peek(syntax::token_type_t::COMMA));
             // A comma right before `)` is a trailing comma: keep one argument per line.
             force_break = parser.peek_token_is(syntax::token_type_t::RPAREN);
         }
     }
-    TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
+    if (closed) { TRY(parser.expect_peek(syntax::token_type_t::RPAREN)); }
 
     // `@call(modifier, f, args...)` is a call of `f`; everything else about calls applies to it
     if (builtin == syntax::builtin_t::CALL) {
@@ -2809,6 +2814,20 @@ auto implicit_access_expr::parse(syntax::parser& parser)
         return make_syntax_err("Prefix expressions require an operand",
                                syntax::error::PREFIX_MISSING_OPERAND,
                                prefix_token);
+    }
+
+    // A `.` with its name still to be written keeps its place, so analysis knows what it expects
+    const auto& next{parser.get_peek_token()};
+    const bool  named{next.type == syntax::token_type_t::IDENT ||
+                      (is_keyword_member(next) && next.line == prefix_token.line)};
+    if (parser.recovers() && !named) {
+        parser.note_recovered(parser.peek_error(syntax::token_type_t::IDENT));
+        parser.mark_cut_short();
+        auto unnamed{prefix_token};
+        unnamed.type = syntax::token_type_t::IDENT;
+        const identifier_handle missing{
+            parser.add_expr<identifier_expr>(unnamed, parser.get_ast().intern(""))};
+        return parser.add_expr<implicit_access_expr>(prefix_token, missing);
     }
 
     parser.advance();

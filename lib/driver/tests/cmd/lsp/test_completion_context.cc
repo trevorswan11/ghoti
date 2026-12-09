@@ -1,4 +1,5 @@
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -70,6 +71,25 @@ TEST_CASE("a completion context tells a receiver's member from an implicit acces
     CHECK(at_end("let c: Color = .re").place == completion_place::IMPLICIT);
     CHECK(at_end("f(a, .").place == completion_place::IMPLICIT);
     CHECK(at_end("return .").place == completion_place::IMPLICIT);
+    CHECK(at_end("match (v) { .").place == completion_place::IMPLICIT);
+}
+
+TEST_CASE("a completion context finds the type an initializer's entry is for") {
+    const auto first{at_end("let b = Box{ .")};
+    CHECK(first.place == completion_place::FIELD_NAME);
+    CHECK(first.initialized == std::vector<std::string_view>{"Box"});
+    CHECK(first.written.empty());
+
+    // Through a path, after entries whose values hold brackets of their own
+    const auto later{at_end("let p = util.Point{ .x = f(1, 2), .inner = .{ .a = 1 }, .y")};
+    CHECK(later.place == completion_place::FIELD_NAME);
+    CHECK(later.initialized == std::vector<std::string_view>{"util", "Point"});
+    CHECK(later.written == std::vector<std::string_view>{"x", "inner"});
+    CHECK(later.word == "y");
+
+    // A value's `.`, a function's body and a match's arms aren't entries
+    CHECK(at_end("let b = Box{ .w = .").place == completion_place::IMPLICIT);
+    CHECK(at_end("const f = fn(): Box { .").place == completion_place::IMPLICIT);
     CHECK(at_end("match (v) { .").place == completion_place::IMPLICIT);
 }
 

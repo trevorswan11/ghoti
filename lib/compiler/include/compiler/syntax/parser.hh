@@ -519,6 +519,10 @@ class parser {
 
     // Reports an error the parser goes on past, unless one is already reported at its place
     auto note_recovered(diagnostic error) -> void;
+    // Says the statement ends unfinished at the current token, so its missing `;` isn't reported
+    auto mark_cut_short() noexcept -> void { unreadable_end_ = current_token_.slice.data(); }
+    // Whether a recovering parser ends an argument list before the peek token, reporting its `)`
+    [[nodiscard]] auto ends_arguments() -> bool;
 
     // Whether the peek token can't continue an expression
     [[nodiscard]] auto expression_ends() const noexcept -> bool;

@@ -183,11 +183,11 @@ class pool {
     [[nodiscard]] auto find_value(std::string_view key) const -> stdx::option<index>;
 
   private:
-    ghoti::arena&             arena_;
-    stdx::option<const pool&> parent_;
-    usize                     base_size_{0};
-    bool                      frozen_{false};
-    std::vector<entry>        entries_;
+    ghoti::arena&                      arena_;
+    stdx::option<const pool&>          parent_;
+    usize                              base_size_{0};
+    bool                               frozen_{false};
+    std::vector<entry>                 entries_;
     std::vector<gsl::not_null<value*>> values_;
     type_key_map_t                     type_keys_;
     value_key_map_t                    value_keys_;

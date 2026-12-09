@@ -181,14 +181,21 @@ auto members_from(const mod::module_manager& manager,
     return out;
 }
 
-// The members a value of one type has, once each by name
+// How a type's members are being reached, which decides the ones that can be named
+enum class member_reach : u8 {
+    VALUE,    // `value.`: fields and methods taking `self`
+    TYPE,     // `Type.`: variants and everything declared
+    IMPLICIT, // `.`: variants and what's declared without `self`
+};
+
+// The members reached one way through one type, once each by name
 class member_list {
   public:
     member_list(const mod::module_manager& manager,
                 const sema::type_name_map& type_names,
                 const mod::module_t&       from,
-                bool                       of_type)
-        : manager_{manager}, type_names_{type_names}, from_{from}, of_type_{of_type} {}
+                member_reach               reach)
+        : manager_{manager}, type_names_{type_names}, from_{from}, reach_{reach} {}
 
     [[nodiscard]] auto take() -> json { return std::move(out_); }
 
@@ -206,14 +213,18 @@ class member_list {
         add(name, completion_kind::FIELD, type ? type->to_string(type_names_) : std::string{});
     }
 
-    // What `members` declare: on a value only the methods taking `self`, on a type all of them
+    // The ones of `members` that `reach_` can name
     auto add_declared(const mod::module_t& owner, const ast::member_list& members) -> void {
         for (const auto member : members) {
             const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(member)};
             if (!decl || !decl->value) { continue; }
             const auto name{owner.ast.get_as_opt<ast::identifier_expr>(decl->name)};
             const auto fn{owner.ast.get_as_opt<ast::function_expr>(*decl->value)};
-            if (!name || (!of_type_ && (!fn || !fn->self))) { continue; }
+            const bool takes_self{fn && fn->self};
+            if (!name || (reach_ == member_reach::VALUE && !takes_self) ||
+                (reach_ == member_reach::IMPLICIT && takes_self)) {
+                continue;
+            }
             if (&owner != &from_ && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
             if (!fn) {
                 add(name->name, completion_kind_of(owner, *decl), {});
@@ -262,6 +273,7 @@ class member_list {
             add_declared(*impl.owner, impl.owner->ast.get_as<ast::impl_stmt>(impl.block).members);
         }
         // What a block leaves to its interface's defaults is still a method of the type
+        if (reach_ == member_reach::IMPLICIT) { return; }
         for (const auto& impl : impls) {
             const auto declared{impl.interface.and_then(sema::declaration_of)};
             if (!declared || !declared->owner || !declared->decl) { continue; }
@@ -279,7 +291,7 @@ class member_list {
     const mod::module_manager& manager_;
     const sema::type_name_map& type_names_;
     const mod::module_t&       from_;
-    bool                       of_type_; // Named through its type, not a value of it
+    member_reach               reach_;
     std::vector<std::string>   seen_{};
     json                       out_ = json::array();
 };
@@ -410,7 +422,7 @@ auto receiver_member_completions(const mod::module_manager& manager,
     if (named && named->owner && named->decl) {
         const auto& owner{*named->owner};
         if (const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(*named->decl)}) {
-            member_list members{manager, type_names, module, true};
+            member_list members{manager, type_names, module, member_reach::TYPE};
             if (add_type_members(members, relations, owner, *decl)) { return members.take(); }
             const auto path{decl->value ? path_of(owner.ast, *decl->value) : stdx::none};
             const auto aliased{path ? resolve_declaration(manager, owner, *path) : stdx::none};
@@ -424,16 +436,86 @@ auto receiver_member_completions(const mod::module_manager& manager,
     const auto typed{receiver ? module.get_sema_type_opt(*receiver) : stdx::none};
     if (!typed) { return nullptr; }
     if (const auto imported{typed->get_data().as_opt<sema::types::module_t>()}) {
-        member_list members{manager, type_names, module, true};
+        member_list members{manager, type_names, module, member_reach::TYPE};
         members.add_module(imported->imported);
         return members.take();
     }
 
-    member_list members{manager, type_names, module, false};
+    member_list members{manager, type_names, module, member_reach::VALUE};
     if (!add_value_members(members, relations, type_names, module, read_through(*typed))) {
         return nullptr;
     }
     return members.take();
+}
+
+auto implicit_member_completions(const mod::module_manager& manager,
+                                 const relation_index&      relations,
+                                 const sema::type_name_map& type_names,
+                                 const mod::module_t&       module,
+                                 const completion_context&  context) -> json {
+    PROFILE_FUNCTION();
+    if (!context.dot) { return nullptr; }
+    const auto&               tree{module.ast};
+    stdx::option<sema::type&> expected;
+    for (const auto id : tree.nodes_of<ast::implicit_access_expr>()) {
+        if (tree.location_of(id) == *context.dot) { expected = module.get_sema_type_opt(id); }
+    }
+    if (!expected) { return nullptr; }
+
+    // The type is found where it's declared, which lists its variants as written
+    const auto& data{expected->get_data()};
+    const auto  home{[&]() -> stdx::option<std::pair<const mod::module_t&, ast::node_id>> {
+        const auto found{[](const auto& aggregate) {
+            return aggregate.node.transform([&](ast::node_id node) {
+                return std::pair<const mod::module_t&, ast::node_id>{aggregate.enclosing, node};
+            });
+        }};
+        if (const auto st{data.as_opt<sema::types::struct_t>()}) { return found(*st); }
+        if (const auto un{data.as_opt<sema::types::union_t>()}) { return found(*un); }
+        if (const auto en{data.as_opt<sema::types::enum_t>()}) { return found(*en); }
+        return stdx::none;
+    }()};
+    if (!home) { return nullptr; }
+    const auto symbol{declaring_symbol(home->first, home->second)};
+    const auto decl{symbol.and_then(sema::declaration_of)};
+    if (!decl || !decl->decl) { return nullptr; }
+
+    member_list members{manager, type_names, module, member_reach::IMPLICIT};
+    const auto& stmt{home->first.ast.get_as<ast::decl_stmt>(*decl->decl)};
+    if (!add_type_members(members, relations, home->first, stmt)) { return nullptr; }
+    return members.take();
+}
+
+auto field_name_completions(const mod::module_manager& manager,
+                            const mod::module_t&       module,
+                            const completion_context&  context) -> json {
+    PROFILE_FUNCTION();
+    const auto found{resolve_declaration(manager, module, context.initialized)};
+    if (!found || !found->decl->value) { return nullptr; }
+    const auto& owner{*found->owner};
+    const auto& tree{owner.ast};
+
+    auto       out = json::array();
+    const auto add{[&](const auto& field) {
+        const auto name{tree.get_as_opt<ast::identifier_expr>(field.name)};
+        if (!name || std::ranges::contains(context.written, name->name)) { return; }
+        out.push_back({
+            {"label", std::string{name->name}},
+            {"kind", std::to_underlying(completion_kind::FIELD)},
+            {"detail", std::string{owner.source_of(field.explicit_type)}},
+        });
+    }};
+    if (const auto st{tree.get_as_opt<ast::struct_expr>(*found->decl->value)}) {
+        for (const auto& field : st->fields) {
+            if (&owner == &module || field.is_public()) { add(field); }
+        }
+    } else if (const auto un{tree.get_as_opt<ast::union_expr>(*found->decl->value)}) {
+        for (const auto& field : un->fields) { add(field); }
+    } else {
+        return nullptr;
+    }
+
+    return out;
 }
 
 auto bound_member_completions(const mod::module_manager& manager,

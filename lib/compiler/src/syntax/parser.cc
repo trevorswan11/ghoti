@@ -498,6 +498,17 @@ auto parser::expect_peek(token_type_t expected) -> stdx::result<void, diagnostic
     return stdx::err{peek_error(expected)};
 }
 
+auto parser::ends_arguments() -> bool {
+    // An argument that ends its line with no `,` is the last one written of a call left open
+    if (!recovers_ || speculation_depth_ > 0 || peek_token_.line <= current_token_.line ||
+        peek_token_is(token_type_t::COMMA) || peek_token_is(token_type_t::RPAREN)) {
+        return false;
+    }
+    note_recovered(peek_error(token_type_t::RPAREN));
+    mark_cut_short();
+    return true;
+}
+
 auto parser::inserts(token_type_t expected) const noexcept -> bool {
     // A speculative parse fails so that another reading is tried
     if (!recovers_ || speculation_depth_ > 0) { return false; }
