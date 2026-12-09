@@ -540,8 +540,7 @@ class name_card_builder {
         const auto value{found_->decl->value};
         const bool fn_value{value && found_->owner->ast.get_as_opt<ast::function_expr>(*value)};
         if (fn_value) {
-            // A generic has no type until a call instantiates it, and inside one the header as
-            // written holds for every instance
+            // A generic has no type until a call instantiates it
             const bool written{!type_ || inside_generic(module_, name_, symbol_)};
             auto header{written ? written_header_of(*found_).value_or("")
                                 : render_hover_type(
