@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -245,6 +246,58 @@ TEST_CASE("A symbol table says what a position is written in and what a declarat
     CHECK(held == std::vector<std::string_view>{"w", "scaled"});
     CHECK(name_of(UNWRAP(table.container(declared(m, "by")))) == "scaled");
     CHECK_FALSE(table.container(declared(m, "Box")));
+}
+
+TEST_CASE("A symbol table says which names a position can use") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const limit = 10;
+        const Box = struct { w: i32 };
+        pub const main = fn(count: i32): i32 {
+            let total = count;
+            if (total > 1) {
+                let inner = total;
+                _ = inner;
+            }
+            for (0..2) |step| { _ = step; }
+            let sum = total + limit;
+            return sum;
+        };
+        const after = 1;
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+    const auto& table{m.index.symbols()};
+    const auto  visible_at{[&](source_location at) {
+        std::vector<std::string_view> names;
+        for (const auto s : table.visible_at(m, at)) {
+            names.emplace_back(m.ast.get_as<ast::identifier_expr>(s->name).name);
+        }
+        return names;
+    }};
+
+    // Inside the `if`: its local, then the function's, then the module's in any order
+    const auto inner{visible_at(m.ast.location_of(identifier(m, "inner", 1)))};
+    CHECK(inner.front() == "inner");
+    CHECK(std::ranges::contains(inner, "total"));
+    CHECK(std::ranges::contains(inner, "count"));
+    CHECK(std::ranges::contains(inner, "limit"));
+    CHECK(std::ranges::contains(inner, "after"));
+    CHECK_FALSE(std::ranges::contains(inner, "step"));
+    CHECK_FALSE(std::ranges::contains(inner, "w"));
+
+    // At the `return`: neither block's names, and the function's locals latest first
+    const auto last{visible_at(m.ast.location_of(identifier(m, "sum", 1)))};
+    CHECK_FALSE(std::ranges::contains(last, "inner"));
+    CHECK_FALSE(std::ranges::contains(last, "step"));
+    REQUIRE(last.size() > 2);
+    CHECK(last[0] == "sum");
+    CHECK(last[1] == "total");
+
+    // A local isn't in scope in its own initializer
+    const auto initializing{visible_at(m.ast.location_of(identifier(m, "limit", 1)))};
+    CHECK_FALSE(std::ranges::contains(initializing, "sum"));
+    CHECK(std::ranges::contains(initializing, "total"));
 }
 
 TEST_CASE("A symbol keeps its key when an edit only moves its declaration") {

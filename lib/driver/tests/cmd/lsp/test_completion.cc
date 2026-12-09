@@ -85,6 +85,47 @@ TEST_CASE("completion_items surfaces function parameters and preceding locals in
     CHECK_FALSE(lsp::has_field(items, "label", "other_param"));
 }
 
+TEST_CASE("completion_items offers a local only where it's in scope") {
+    constexpr std::string_view source{"pub const main = fn(count: i32): i32 {\n"
+                                      "    let total = count;\n"
+                                      "    if (total > 1) {\n"
+                                      "        let inner = total;\n"
+                                      "        _ = inner;\n"
+                                      "    }\n"
+                                      "    let sum = total + 1;\n"
+                                      "    let later = sum;\n"
+                                      "    return later;\n"
+                                      "};\n"};
+
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_completion_scopes.gh"};
+    CHECK(loader.add(path, std::string{source}));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+
+    const auto count_of{[](const lsp::json& items, std::string_view label) {
+        usize found{0};
+        for (const auto& item : items) {
+            if (item["label"].dump() == fmt::format("\"{}\"", label)) { ++found; }
+        }
+        return found;
+    }};
+
+    // Inside the `if`, its local is offered with the function's
+    const auto inside = lsp::completion_items(*module, {4, 8});
+    CHECK(count_of(inside, "inner") == 1);
+    CHECK(count_of(inside, "total") == 1);
+    CHECK(count_of(inside, "count") == 1);
+    CHECK(count_of(inside, "later") == 0);
+
+    // After it, the block's local is gone, and a local isn't offered in its own initializer
+    const auto after = lsp::completion_items(*module, {7, 16});
+    CHECK(count_of(after, "inner") == 0);
+    CHECK(count_of(after, "total") == 1);
+    CHECK(count_of(after, "sum") == 1);
+    CHECK(count_of(after, "later") == 0);
+}
+
 TEST_CASE("completion_items offers attribute names inside an attribute list") {
     constexpr std::string_view source{
         "@[vis] export const f = fn(): i32 { return 1; };\n"
