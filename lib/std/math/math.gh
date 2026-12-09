@@ -17,53 +17,29 @@ pub const rad_per_deg = constants_.rad_per_deg;
 pub const deg_per_rad = constants_.deg_per_rad;
 
 const float = core.math.float;
-
 pub const is_nan = float.is_nan;
-
 pub const reconstruct_float = float.reconstruct_float;
-
 pub const mantissa_one = float.mantissa_one;
-
 pub const float_fractional_bits = float.float_fractional_bits;
-
 pub const float_mantissa_bits = float.float_mantissa_bits;
-
 pub const float_exponent_bits = float.float_exponent_bits;
-
 pub const float_exponent_min = float.float_exponent_min;
-
 pub const float_exponent_max = float.float_exponent_max;
-
 pub const nan = float.nan;
-
 pub const snan = float.snan;
-
 pub const inf = float.inf;
-
 pub const float_min = float.float_min;
-
 pub const float_true_min = float.float_true_min;
-
 pub const float_max = float.float_max;
-
 pub const float_eps = float.float_eps;
-
 pub const approx_eq_abs = float.approx_eq_abs;
-
 pub const approx_eq_rel = float.approx_eq_rel;
-
 pub const @"f80" = float.f80;
-
 pub const is_finite = float.is_finite;
-
 pub const is_snan = float.is_snan;
-
 pub const signbit = float.signbit;
-
 pub const sign_exponent = float.sign_exponent;
-
 pub const mantissa_top = float.mantissa_top;
-
 pub const long_double = float.long_double;
 
 const fenv_ = core.math.fenv;
@@ -76,35 +52,23 @@ pub const raise_inexact = fenv_.raise_inexact;
 pub const round = float.round;
 
 const log2_ = core.math.log2;
-
 pub const log2 = log2_.log2;
-
 pub const Log2Int = log2_.Log2Int;
-
 pub const log2_int = log2_.log2_int;
-
 pub const Log2IntCeil = log2_.Log2IntCeil;
-
 pub const log2_int_ceil = log2_.log2_int_ceil;
 
 const sqrt_ = core.math.sqrt;
-
 pub const sqrt = sqrt_.sqrt;
-
 pub const sqrt_int = sqrt_.sqrt_int;
 
 const ldexp_ = core.math.ldexp;
-
 pub const ldexp = ldexp_.ldexp;
-
 pub const scalbn = ldexp; // TODO: Real impl if ghoti ever supports more than binary base IEEE-754 floats
 
 const ilogb_ = core.math.ilogb;
-
 pub const ilogb = ilogb_.ilogb;
-
 pub const fp_ilogbnan = ilogb_.fp_ilogbnan;
-
 pub const fp_ilogb0 = ilogb_.fp_ilogb0;
 
 import "copysign.gh" as copysign_;
@@ -123,6 +87,12 @@ pub const frexp = frexp_.frexp;
 
 test {
     import "frexp.gh";
+}
+
+import "extensions.gh" as _;
+
+test {
+    import "extensions.gh";
 }
 
 /// Shifts left. Overflowed bits are truncated.
@@ -230,6 +200,7 @@ pub const checked_add = fn(
 
 test checked_add {
     @expect(checked_add(4u8, 254u8) == .none);
+    @expect(checked_add(4u8, max_int(u8)) == .none);
     @expect(checked_add(4i32, 254) == .of(258));
 }
 
