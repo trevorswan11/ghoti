@@ -446,6 +446,7 @@
       "builtins": [
         {
           "name": "@cfg",
+          "special": true,
           "signature": "@cfg (predicate) { ... } else @cfg (predicate) { ... }",
           "doc": [
             "Keeps the declarations in its block when `predicate` holds for the target and drops them otherwise, with an optional `else` chain. The choice is made before names are collected, so a dropped arm may refer to things that don't exist on the current target. `@cfg (testing)` gates test-only code."
@@ -453,6 +454,7 @@
         },
         {
           "name": "@cfgValue",
+          "special": true,
           "signature": "@cfgValue(predicate): bool",
           "doc": [
             "Turns a `@cfg` predicate into a `bool` constant: `const IS_WINDOWS = @cfgValue(os == .windows);`."

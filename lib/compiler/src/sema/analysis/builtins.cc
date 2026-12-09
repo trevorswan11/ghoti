@@ -72,7 +72,7 @@ namespace {
     case builtin_t::MUL_ADD:                  return 1UZ;
     case builtin_t::CLZ:
     case builtin_t::CTZ:
-    case builtin_t::POPCOUNT:
+    case builtin_t::POP_COUNT:
     case builtin_t::BYTE_SWAP:
     case builtin_t::BIT_REVERSE:
     case builtin_t::SQRT:
@@ -197,7 +197,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::INT:                      return builtin_int_type(args, src);
     case builtin_t::CLZ:
     case builtin_t::CTZ:
-    case builtin_t::POPCOUNT:
+    case builtin_t::POP_COUNT:
     case builtin_t::BYTE_SWAP:
     case builtin_t::BIT_REVERSE:              return builtin_bit_count(which, args, src);
     case builtin_t::ABS:                      return builtin_abs(args, src);

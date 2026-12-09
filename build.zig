@@ -15,6 +15,7 @@ const LLVMBuilder = @import("third-party/llvm/LLVMBuilder.zig");
 const ClangBuilder = @import("third-party/llvm/ClangBuilder.zig");
 const LLDBuilder = @import("third-party/llvm/LLDBuilder.zig");
 const SiteBuilder = @import("third-party/go/SiteBuilder.zig");
+const build_helper = @import("tools/build_helper.zig");
 
 pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{
@@ -595,6 +596,8 @@ fn addArtifacts(
     });
     config.lld.build();
 
+    const builtin_names_inc = try builtinNamesInclude(b);
+
     // The compiler's implementation & static library
     const llvm_includes = config.llvm.allIncludePaths();
     const llvm_artifacts = config.llvm.allTargetArtifacts();
@@ -618,6 +621,7 @@ fn addArtifacts(
             .optimize = config.optimize,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
+                builtin_names_inc,
                 b.path(ProjectPaths.support.inc),
             },
             .system_include_paths = compiler_system_includes.wrapped.items,
@@ -643,6 +647,7 @@ fn addArtifacts(
             .optimize = config.optimize,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
+                builtin_names_inc,
                 b.path(ProjectPaths.support.inc),
                 BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
             },
@@ -678,6 +683,7 @@ fn addArtifacts(
             .include_paths = &.{
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.compiler.inc),
+                builtin_names_inc,
                 b.path(ProjectPaths.support.inc),
             },
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
@@ -700,6 +706,7 @@ fn addArtifacts(
         .include_paths = &.{
             b.path(ProjectPaths.driver.inc),
             b.path(ProjectPaths.compiler.inc),
+            builtin_names_inc,
             b.path(ProjectPaths.support.inc),
         },
         .cxx = .{
@@ -774,6 +781,7 @@ fn addArtifacts(
             .profile = config.profile,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
+                builtin_names_inc,
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.compiler.tests),
             },
@@ -832,6 +840,7 @@ fn addArtifacts(
             .profile = config.profile,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
+                builtin_names_inc,
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.driver.tests),
@@ -1011,6 +1020,20 @@ fn addPackageStep(b: *std.Build, config: struct {
             .output_dir_basename = package_artifact_dirname,
         });
     }
+}
+
+/// An include directory holding the builtin table's names, whose path changes only when they do
+fn builtinNamesInclude(b: *std.Build) !std.Build.LazyPath {
+    const io = b.graph.io;
+    const path = ProjectPaths.builtin_table;
+    b.dependOnFileContents(b.path(path));
+    var dir = try b.root.openDir(io, std.fs.path.dirname(path).?, .{});
+    defer dir.close(io);
+    const table = try dir.readFileAlloc(io, std.fs.path.basename(path), b.allocator, .unlimited);
+
+    const files = b.addWriteFiles();
+    _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, path, table));
+    return files.getDirectory();
 }
 
 /// Defines a hash for the builtin module to force recompiles of INCBIN translation units
