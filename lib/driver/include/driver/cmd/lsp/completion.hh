@@ -6,6 +6,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -17,6 +18,7 @@ namespace ghoti::lsp {
 enum class completion_kind : i32 {
     METHOD   = 2,
     FIELD    = 5,
+    MODULE   = 9,
     FUNCTION = 3,
     VARIABLE = 6,
     KEYWORD  = 14,
@@ -26,6 +28,10 @@ enum class completion_kind : i32 {
     PROPERTY = 10,
     MEMBER   = 20,
 };
+
+// The kind a declaration completes as, from what its value is written as
+[[nodiscard]] auto completion_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
+    -> completion_kind;
 
 // Where a position sits inside an unclosed `@[...]` attribute list
 struct attribute_context {

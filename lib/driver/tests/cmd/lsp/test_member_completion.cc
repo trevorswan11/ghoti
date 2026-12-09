@@ -44,7 +44,11 @@ namespace {
         "    pub const dist = fn(self): i32 { return self.x + self.y; };\n"
         "    const secret = fn(self): i32 { return self.hidden; };\n"
         "    pub const zero = fn(): Point { return .{ .x = 0, .y = 0, .hidden = 0 }; };\n"
-        "};\n"};
+        "};\n"
+        "pub const Shade = enum { dark, light };\n"
+        "pub const LIMIT = 10;\n"
+        "pub const add = fn(a: i32, b: i32): i32 { return a + b; };\n"
+        "const internal = 3;\n"};
     constexpr std::string_view head{
         "import \"util.gh\" as util;\n"
         "const Shape = interface {\n"
@@ -160,6 +164,83 @@ TEST_CASE("a call's result, a generic instance, an enum and a slice offer their 
     CHECK(lsp::has_field(slice, "label", "ptr"));
     CHECK(lsp::has_field(slice, "detail", "^i32"));
     CHECK(lsp::has_field(typed_in_main("xs."), "label", "len"));
+}
+
+TEST_CASE("a module's name offers its public declarations") {
+    const auto items = typed_in_main("util.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "Point"));
+    CHECK(lsp::has_field(items, "label", "Shade"));
+    CHECK(lsp::has_field(items, "label", "add"));
+    CHECK(lsp::has_field(items, "label", "LIMIT"));
+    CHECK(lsp::has_field(items, "detail", "fn(a: i32, b: i32): i32"));
+    CHECK_FALSE(lsp::has_field(items, "label", "internal"));
+    CHECK(items.size() == 4);
+
+    CHECK(lsp::has_field(typed_in_main("util.Po"), "label", "Point"));
+}
+
+TEST_CASE("std and a module it imports offer their public names") {
+    const auto offered{[](std::string_view typed) {
+        mod::overlay_loader         loader;
+        const std::filesystem::path path{"test_std_members.gh"};
+        const auto                  source{
+            fmt::format("import std;\npub const main = fn(): i32 {{\n    {}\n}};\n", typed)};
+        CHECK(loader.add(path, source));
+
+        auto                      session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+        const auto                module{UNWRAP(session->analyze(path))};
+        const lsp::relation_index relations{session->get_manager()};
+        return lsp::receiver_member_completions(
+            session->get_manager(),
+            relations,
+            session->get_ctx().user_type_names,
+            *module,
+            lsp::completion_context_at(std::string_view{module->source}, {2, 4 + typed.size()}));
+    }};
+
+    const auto top = offered("std.");
+    REQUIRE(top.is_array());
+    CHECK(lsp::has_field(top, "label", "mem"));
+    CHECK(lsp::has_field(top, "label", "Option"));
+    // An import std keeps to itself
+    CHECK_FALSE(lsp::has_field(top, "label", "array_list"));
+
+    const auto mem = offered("std.mem.");
+    REQUIRE(mem.is_array());
+    CHECK(lsp::has_field(mem, "label", "is_valid_align"));
+}
+
+TEST_CASE("a type's name offers its variants and everything its body and impl blocks declare") {
+    const auto box = typed_in_main("Box.");
+    INFO(box.dump());
+    REQUIRE(box.is_array());
+    CHECK(lsp::has_field(box, "label", "new"));
+    CHECK(lsp::has_field(box, "label", "scaled"));
+    CHECK(lsp::has_field(box, "label", "area"));
+    CHECK_FALSE(lsp::has_field(box, "label", "w"));
+
+    // Through a module, where only what is pub can be named
+    const auto point = typed_in_main("util.Point.");
+    INFO(point.dump());
+    REQUIRE(point.is_array());
+    CHECK(lsp::has_field(point, "label", "zero"));
+    CHECK(lsp::has_field(point, "label", "dist"));
+    CHECK_FALSE(lsp::has_field(point, "label", "secret"));
+
+    const auto shade = typed_in_main("util.Shade.");
+    INFO(shade.dump());
+    REQUIRE(shade.is_array());
+    CHECK(lsp::has_field(shade, "label", "dark"));
+    CHECK(lsp::has_field(shade, "label", "light"));
+
+    const auto color = typed_in_main("Color.");
+    INFO(color.dump());
+    REQUIRE(color.is_array());
+    CHECK(lsp::has_field(color, "label", "red"));
+    CHECK(lsp::has_field(color, "label", "green"));
+    CHECK(lsp::has_field(color, "label", "is_red"));
 }
 
 TEST_CASE("self inside a method offers the type's own members") {
