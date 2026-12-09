@@ -194,8 +194,8 @@ TEST_CASE("hover shows a number literal's own type") {
     CHECK(hover_code(source, {1, 20}) == "comptime_int");
     CHECK(hover_code(source, {2, 21}) == "comptime_float");
     CHECK(hover_code(source, {3, 16}) == "u8");
-    // Nothing answers on a keyword, where no literal is
-    CHECK(hover_text(source, {1, 4}).empty());
+    // A keyword, where no literal is, describes the keyword
+    CHECK(hover_code(source, {1, 4}) == "let");
 }
 
 TEST_CASE("hover reads a generic's parameters and fields as they're declared") {
@@ -267,6 +267,63 @@ TEST_CASE("hover answers on a name written as a type") {
     CHECK(parameter.contains("const Box = struct {\n    w: i32,\n}"));
     CHECK(parameter.contains("A box"));
     CHECK(hover_text(source, {2, 30}) == parameter);
+}
+
+TEST_CASE("hover answers on the names analysis gives no type, keywords and operators") {
+    constexpr std::string_view source{
+        "import std;\n"
+        "const Shape = interface { pub const area = fn(&self): i32; };\n"
+        "const Pair = fn(comptime T: type): type { return struct { first: T }; };\n"
+        "const C = builtin.Comparable;\n"
+        "pub const main = fn(): i32 {\n"
+        "    defer {}\n"
+        "    let n: u8 = 3;\n"
+        "    let s = \"defer\";\n"
+        "    _ = s;\n"
+        "    std.io.println(\"{}\", n)!;\n"
+        "    return 0;\n"
+        "};\n"};
+
+    // An interface's requirement and its receiver
+    const auto area{hover_text(source, {1, 36})};
+    INFO(area);
+    CHECK(area.contains("pub const area = fn(&self): i32"));
+    CHECK(area.contains("Required by `Shape`"));
+    CHECK(hover_code(source, {1, 47}) == "&self");
+
+    // A generic's parameter in its own signature and where a type goes
+    CHECK(hover_code(source, {2, 25}) == "comptime T: type");
+    CHECK(hover_code(source, {2, 65}) == "comptime T: type");
+
+    // The module named without an import
+    CHECK(hover_code(source, {3, 10}) == "module builtin");
+
+    // A keyword, an integer type and an operator, but not a word in a string
+    CHECK(hover_text(source, {5, 4}).contains("when the enclosing block exits"));
+    CHECK(hover_text(source, {6, 11}).contains("unsigned integer of `N` bits"));
+    CHECK(hover_text(source, {9, 27}).contains("panics when there's no payload"));
+    CHECK_FALSE(hover_text(source, {7, 13}).contains("enclosing block"));
+
+    // An alias of a generic function shows the function it names
+    const auto println{hover_text(source, {9, 11})};
+    INFO(println);
+    CHECK(println.contains("pub const println = fn(comptime fmt: []u8, args...)"));
+    CHECK(println.contains("Alias of `println`"));
+}
+
+TEST_CASE("hover on a comparison of structs names the interface method it calls") {
+    constexpr std::string_view source{
+        "@[derive(builtin.Comparable)]\n"
+        "const Point = struct { x: i32 };\n"
+        "pub const same = fn(a: Point, b: Point): bool { return a == b and !(a < b); };\n"
+        "pub const main = fn(): i32 { return if (1 == 2) 1 else 0; };\n"};
+    const auto equal{hover_text(source, {2, 57})};
+    INFO(equal);
+    CHECK(equal.contains("pub const eq = fn(&self, other: &@This()): bool"));
+    CHECK(equal.contains("calls `builtin.PartialEquatable.eq`"));
+    CHECK(hover_text(source, {2, 70}).contains("calls `builtin.PartialComparable.partial_cmp`"));
+    // Numbers compare natively
+    CHECK_FALSE(hover_text(source, {3, 41}).contains("calls"));
 }
 
 TEST_CASE("hover inside a generic shows a method and a local as they're written") {

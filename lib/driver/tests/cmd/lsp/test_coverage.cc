@@ -58,9 +58,9 @@ struct floors {
 };
 
 constexpr std::array FLOORS{
-    floors{.hover = 94, .definition = 100},  // name
+    floors{.hover = 100, .definition = 100}, // name
     floors{.hover = 100, .definition = 100}, // member
-    floors{.hover = 73, .definition = 100},  // type
+    floors{.hover = 100, .definition = 100}, // type
     floors{.hover = 100, .definition = 0},   // builtin
 };
 

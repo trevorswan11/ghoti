@@ -1,0 +1,100 @@
+{
+  "intro": [
+    "Every reserved word of Ghoti, with the integer types and the operators that read like words. The language server shows these when hovering a keyword."
+  ],
+  "sections": [
+    {
+      "title": "Declarations",
+      "keywords": [
+        { "name": "const", "doc": ["Declares a name whose value is fixed at compile time: `const LIMIT = 10;`. A `const` holding a function or a type is how both are declared."] },
+        { "name": "let", "doc": ["Declares a runtime binding that can't be reassigned: `let n = parse(text);`. `let mut` makes one that can."] },
+        { "name": "mut", "doc": ["Makes a binding, pointer, slice or capture mutable: `let mut total = 0;`, `&mut T`, `[]mut u8`, `|&mut item|`."] },
+        { "name": "fn", "doc": ["A function literal or function type: `const add = fn(a: i32, b: i32): i32 { return a + b; };`. `move fn` gives a closure its own copies of what it captures."] },
+        { "name": "pub", "doc": ["Makes a declaration, field or interface member visible to the modules that import this one."] },
+        { "name": "import", "doc": ["Brings in another module by library name or path: `import std;`, `import \"util.gh\" as util;`."] },
+        { "name": "as", "doc": ["Names what an `import` brings in: `import \"util.gh\" as util;`, or `as _` to import a module only for its side effects."] },
+        { "name": "test", "doc": ["Declares a test block that `ghoti test` runs: `test \"parses numbers\" { ... }`. `test Name \"...\"` files it under a declaration."] },
+        { "name": "impl", "doc": ["Adds methods to a type, or implements an interface for it: `impl Shape for Box { ... }`. In a parameter type, `impl I` accepts any type implementing `I`."] },
+        { "name": "interface", "doc": ["Declares the methods, associated types and constants a type must provide: `const Shape = interface { pub const area = fn(&self): f64; };`."] },
+        { "name": "where", "doc": ["Bounds a generic's parameters: `fn(comptime T: type, x: T): T where T: builtin.Comparable`, or a compile-time condition in parentheses."] }
+      ]
+    },
+    {
+      "title": "Types",
+      "keywords": [
+        { "name": "struct", "doc": ["A type made of named fields, with members of its own: `const Point = struct { x: i32, y: i32 };`."] },
+        { "name": "enum", "doc": ["A type whose values are named variants: `const Color = enum { red, green };`. `enum : u8` picks its backing integer."] },
+        { "name": "union", "doc": ["A type holding one of several fields at a time. `union(enum)` is tagged by its own fields, `union(E)` by an enum, and `extern union` has no tag."] },
+        { "name": "opaque", "doc": ["A type of unknown size and layout, used behind a pointer for foreign handles: `const Handle = ^mut opaque;`."] },
+        { "name": "packed", "doc": ["Lays a struct or union's fields out bit by bit with no padding: `packed struct { a: u3, b: u5 }`."] },
+        { "name": "dyn", "doc": ["A value of some type implementing an interface, called through a table of its methods: `&dyn Writer`."] },
+        { "name": "isize", "doc": ["The signed integer the size of a pointer on the target."] },
+        { "name": "usize", "doc": ["The unsigned integer the size of a pointer on the target, the type of lengths and indexes."] },
+        { "name": "iN", "keyword": false, "doc": ["A signed integer of `N` bits, from `i0` up to `i65535`: `i8`, `i32`, `i64`."] },
+        { "name": "uN", "keyword": false, "doc": ["An unsigned integer of `N` bits, from `u0` up to `u65535`: `u8`, `u32`, `u64`."] },
+        { "name": "f16", "doc": ["A 16-bit IEEE-754 floating-point number."] },
+        { "name": "f32", "doc": ["A 32-bit IEEE-754 floating-point number."] },
+        { "name": "f64", "doc": ["A 64-bit IEEE-754 floating-point number."] },
+        { "name": "f80", "doc": ["An 80-bit x87 extended-precision floating-point number."] },
+        { "name": "f128", "doc": ["A 128-bit IEEE-754 floating-point number."] },
+        { "name": "comptime_int", "doc": ["The type of an untyped integer literal: exact, any size, and known only at compile time until it's converted to a sized integer."] },
+        { "name": "comptime_float", "doc": ["The type of an untyped float literal, known only at compile time until it's converted to a sized float."] },
+        { "name": "bool", "doc": ["`true` or `false`."] },
+        { "name": "void", "doc": ["The type with one value and no storage, what a function returns when it returns nothing."] },
+        { "name": "noreturn", "doc": ["The type of an expression that never finishes, such as `unreachable`, `return` or a call that exits."] },
+        { "name": "type", "doc": ["The type of types, known only at compile time: `comptime T: type`."] },
+        { "name": "auto", "doc": ["Lets the compiler infer a type: a parameter written `x: auto` takes any type, making the function generic."] }
+      ]
+    },
+    {
+      "title": "Control flow",
+      "keywords": [
+        { "name": "if", "doc": ["Runs a branch when its condition holds, and is an expression: `let m = if (a > b) a else b;`. A capture unwraps an `Option` or a `Result`: `if (found) |v| { ... }`."] },
+        { "name": "else", "doc": ["The branch an `if`, a loop or a destructuring `let` takes when the first one doesn't."] },
+        { "name": "match", "doc": ["Picks the arm whose pattern fits a value: `match (shape) { .circle => |r| ..., .square => ..., }`. The arms must cover every case."] },
+        { "name": "for", "doc": ["Loops over a slice, an array or a range: `for (items, 0..) |item, i| { ... }`."] },
+        { "name": "while", "doc": ["Loops while its condition holds: `while (i < n) : (i += 1) { ... }`. A capture unwraps the condition each time."] },
+        { "name": "do", "doc": ["A loop that runs its body before testing: `do { a; } while (b != c);`."] },
+        { "name": "loop", "doc": ["Loops until a `break` leaves it: `loop { ... }`."] },
+        { "name": "unroll", "doc": ["Unrolls the loop after it at compile time, up to the unroll limit: `unroll for (fields) |f| { ... }`."] },
+        { "name": "break", "doc": ["Leaves the innermost loop, or the labeled block or loop named, with an optional value: `break :search i;`."] },
+        { "name": "continue", "doc": ["Skips to the next iteration of the innermost loop, or of the labeled loop named."] },
+        { "name": "return", "doc": ["Leaves the function, with a value unless it returns `void`."] },
+        { "name": "defer", "doc": ["Runs a statement when the enclosing block exits, however it exits: `defer list.deinit(allocator);`."] },
+        { "name": "errdefer", "doc": ["Runs a statement when the enclosing block exits because the function is returning a failure, such as a `Result` error: `errdefer allocator.free(buf);`."] },
+        { "name": "comptime", "doc": ["Runs an expression or block at compile time, or marks a parameter as known at compile time: `comptime T: type`."] },
+        { "name": "asm", "doc": ["Inline assembly: `asm { ... }` with its outputs, inputs and clobbers."] },
+        { "name": "unreachable", "doc": ["Asserts this point is never reached. A safe build panics if it is, and an optimized one assumes it isn't."] }
+      ]
+    },
+    {
+      "title": "Linkage and storage",
+      "keywords": [
+        { "name": "extern", "doc": ["Declares something defined outside this module, or a type with the C layout: `extern(\"System\", \"write\") const sys_write: fn(fd: Handle, buf: ^u8, count: usize): isize;`, `extern struct { ... }`."] },
+        { "name": "export", "doc": ["Gives a declaration a symbol other objects can link to."] },
+        { "name": "weak", "doc": ["Makes a declaration's symbol replaceable by another definition, as `builtin`'s `panic_handler` is."] },
+        { "name": "threadlocal", "doc": ["Gives each thread its own copy of a `let` or `let mut` declaration."] },
+        { "name": "callconv", "doc": ["Picks a function's calling convention: `fn() callconv(.c): void`."] },
+        { "name": "volatile", "doc": ["Marks a pointer whose loads and stores must all happen, in order, as for memory-mapped hardware: `^volatile u32`."] },
+        { "name": "move", "doc": ["Before a closure, `move fn` gives it its own copies of what it captures, so it can outlive the frame it was made in."] }
+      ]
+    },
+    {
+      "title": "Values",
+      "keywords": [
+        { "name": "true", "doc": ["The `bool` that holds."] },
+        { "name": "false", "doc": ["The `bool` that doesn't hold."] },
+        { "name": "nullptr", "doc": ["The null value of a nullable pointer."] },
+        { "name": "undefined", "doc": ["Leaves a value uninitialized: `let mut buf: [64]u8 = undefined;`. Reading it before writing it is illegal."] }
+      ]
+    },
+    {
+      "title": "Operators",
+      "keywords": [
+        { "name": "?", "keyword": false, "doc": ["Unwraps an `Option` or a `Result`, returning its empty or error value from the enclosing function when there's no payload: `let v = parse(text)?;`."] },
+        { "name": "!", "keyword": false, "doc": ["After an expression, unwraps an `Option` or a `Result` and panics when there's no payload: `std.io.println(\"done\")!;`. Before one, it negates a `bool`."] },
+        { "name": "||", "keyword": false, "doc": ["Between two enums or error sets, the merge holding the variants of both. Between two `bool`s, logical or."] }
+      ]
+    }
+  ]
+}

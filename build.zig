@@ -221,6 +221,10 @@ pub const ProjectPaths = struct {
     const builtin_table = site ++ "internal/builtins/builtins.json";
     const builtin_table_reader = "lib/compiler/src/syntax/builtin_docs.cc";
 
+    // The keyword table the docs site renders, and the one file that includes its rows
+    const keyword_table = site ++ "internal/keywords/keywords.json";
+    const keyword_table_reader = "lib/compiler/src/syntax/keyword_docs.cc";
+
     // Header roots each artifact can see, hashed into its dependency stamp
     const support_deps = [_][]const u8{ support.inc, support.src };
     const compiler_deps = support_deps ++ [_][]const u8{ compiler.inc, compiler.src };
@@ -478,6 +482,16 @@ pub const BuildHelper = struct {
         return dir;
     }
 
+    /// An include directory holding `include_path`, the rows of the keyword table in `table`
+    pub fn keywordRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("keywords");
+        const dir = run.addOutputDirectoryArg("include");
+        run.addArg(include_path);
+        run.addFileArg2(table, .{ .make_absolute = true });
+        return dir;
+    }
+
     /// An include directory holding `include_path`, the rows of the builtin table in `table`
     pub fn builtinRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
@@ -632,6 +646,7 @@ fn addArtifacts(
                     .dropped_files = &.{
                         std.fs.path.basename(ProjectPaths.builtin_embedder),
                         std.fs.path.basename(ProjectPaths.builtin_table_reader),
+                        std.fs.path.basename(ProjectPaths.keyword_table_reader),
                     },
                 }),
                 .flags = config.cxx_flags,
@@ -650,12 +665,13 @@ fn addArtifacts(
                 builtin_names_inc,
                 b.path(ProjectPaths.support.inc),
                 BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
+                BuildHelper.keywordRows(b, "ghoti/keyword_rows.inc", b.path(ProjectPaths.keyword_table)),
             },
             .system_include_paths = &.{ boost_int128_inc, incbin_inc },
             .config_headers = &.{config_h},
             .link_libraries = &.{libstdx},
             .cxx = .{
-                .files = &.{ProjectPaths.builtin_table_reader},
+                .files = &.{ ProjectPaths.builtin_table_reader, ProjectPaths.keyword_table_reader },
                 .flags = config.cxx_flags,
             },
         }),

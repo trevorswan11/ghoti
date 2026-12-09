@@ -26,6 +26,8 @@
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/builtins.hh"
+#include "compiler/syntax/keyword_docs.hh"
+#include "compiler/syntax/keywords.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
@@ -151,6 +153,92 @@ auto builtin_card(const mod::module_t& entry, source_location target) -> stdx::o
     };
 }
 
+// A keyword, integer type or worded operator, described by the table shared with the docs site
+auto keyword_card(const mod::module_t& entry, source_location target) -> stdx::option<hover_card> {
+    const auto token{token_at(std::string_view{entry.source}, target)};
+    if (!token) { return stdx::none; }
+    using syntax::token_type_t;
+    const auto slice{token->slice};
+    const auto doc{[&] -> stdx::option<const syntax::keyword_doc&> {
+        if (syntax::get_keyword_opt(slice) == token->type) { return syntax::keyword_doc_of(slice); }
+        // `i32` and `u8` are names of a family the table writes `iN` and `uN`
+        if (token->type == token_type_t::INT_TYPE && !slice.empty()) {
+            return syntax::keyword_doc_of(slice.front() == 'i' ? "iN" : "uN");
+        }
+        const bool worded{
+            token->type == token_type_t::QUESTION || token->type == token_type_t::BANG ||
+            token->type == token_type_t::PIPE_PIPE || token->type == token_type_t::BOOLEAN_OR};
+        return worded ? syntax::keyword_doc_of(slice) : stdx::none;
+    }()};
+    if (!doc) { return stdx::none; }
+    return hover_card{
+        .code  = std::string{slice},
+        .doc   = std::string{doc->doc},
+        .facts = {},
+        .range = span_of(*token),
+    };
+}
+
+// A comparison of two structs or unions, which calls a method of `builtin`'s comparison interfaces
+auto operator_card(const mod::module_manager& manager,
+                   const sema::type_name_map& type_names,
+                   const mod::module_t&       module,
+                   source_location            target) -> stdx::option<hover_card> {
+    const auto token{token_at(std::string_view{module.source}, target)};
+    if (!token || !manager.has_builtin_module()) { return stdx::none; }
+    using syntax::token_type_t;
+    const bool equality{token->type == token_type_t::EQ || token->type == token_type_t::NEQ};
+    const bool ordering{token->type == token_type_t::LT || token->type == token_type_t::LT_EQ ||
+                        token->type == token_type_t::GT || token->type == token_type_t::GT_EQ};
+    if (!equality && !ordering) { return stdx::none; }
+
+    // Primitive operands compare natively, an aggregate through its impl or the default
+    const auto node{expression_at(module, target)};
+    const auto binary{node ? module.ast.get_as_opt<ast::binary_expr>(*node) : stdx::none};
+    const auto operand{binary ? module.get_sema_type_opt(binary->lhs) : stdx::none};
+    const auto kind{operand ? operand->get_kind() : sema::type_kind::VOID_};
+    if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION) { return stdx::none; }
+
+    const auto  interface_name{equality ? std::string_view{"PartialEquatable"}
+                                        : std::string_view{"PartialComparable"}};
+    const auto  method_name{equality ? std::string_view{"eq"} : std::string_view{"partial_cmp"}};
+    const auto& builtin{manager.builtin_module()};
+    const auto& tree{builtin.ast};
+    for (const auto root : tree.get_roots()) {
+        const auto decl{tree.get_as_opt<ast::decl_stmt>(root)};
+        const auto iface{decl && decl->value ? tree.get_as_opt<ast::interface_expr>(*decl->value)
+                                             : stdx::none};
+        if (!iface || tree.get_as<ast::identifier_expr>(decl->name).name != interface_name) {
+            continue;
+        }
+        for (const auto& method : iface->methods) {
+            const auto fn{tree.get_as_opt<ast::function_expr>(method.signature)};
+            if (!fn || tree.get_as<ast::identifier_expr>(method.name).name != method_name) {
+                continue;
+            }
+            const source_span name_span{tree.location_of(method.name),
+                                        tree.end_location_of(method.name)};
+            const auto        doc{tree.doc_for(name_span)};
+            return hover_card{
+                .code  = fmt::format("pub const {} = {}",
+                                     method_name,
+                                     collapse_whitespace(builtin.source_between(
+                                         tree.location_of(method.signature),
+                                         tree.end_location_of(fn->explicit_return_type)))),
+                .doc   = doc.transform([](std::string_view text) { return std::string{text}; }),
+                .facts = {fmt::format("`{}` on `{}` calls `builtin.{}.{}`, from an `impl` or the "
+                                      "interface's default",
+                                      token->slice,
+                                      operand->to_string(type_names),
+                                      interface_name,
+                                      method_name)},
+                .range = span_of(*token),
+            };
+        }
+    }
+    return stdx::none;
+}
+
 // `fn(a: i32, b: i32 = a * 2): i32`, naming each parameter (and its default) when the declaration
 // wrote the names down
 auto render_hover_type(const sema::type&                                      type,
@@ -205,17 +293,12 @@ auto capture_clause_of(const sema::type& type) -> stdx::option<std::string> {
 }
 
 // The declaration statement a name resolves to, with the module that owns it
-struct resolved_decl {
-    gsl::not_null<const mod::module_t*>  owner;
-    gsl::not_null<const ast::decl_stmt*> decl;
-};
-
 auto statement_of(const stdx::option<sema::declaration_ref>& declaration)
-    -> stdx::option<resolved_decl> {
+    -> stdx::option<found_declaration> {
     if (!declaration || !declaration->owner || !declaration->decl) { return stdx::none; }
     const auto decl{declaration->owner->ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
     if (!decl) { return stdx::none; }
-    return resolved_decl{.owner = declaration->owner.get(), .decl = decl.get()};
+    return found_declaration{.owner = declaration->owner.get(), .decl = decl.get()};
 }
 
 // `pub const`, `let mut` and the rest, as the declaration wrote them
@@ -233,7 +316,7 @@ auto keyword_of(const ast::decl_stmt& decl) -> std::string {
 }
 
 // `where T: A + B, (cond)` as a generic function's declaration wrote it
-auto where_clause_of(const resolved_decl& found) -> stdx::option<std::string> {
+auto where_clause_of(const found_declaration& found) -> stdx::option<std::string> {
     const auto& owner{*found.owner};
     if (!found.decl->value) { return stdx::none; }
     const auto fn{owner.ast.get_as_opt<ast::function_expr>(*found.decl->value)};
@@ -250,7 +333,7 @@ auto where_clause_of(const resolved_decl& found) -> stdx::option<std::string> {
 }
 
 // A function's header as written, which a generic has no type to render
-auto written_header_of(const resolved_decl& found) -> stdx::option<std::string> {
+auto written_header_of(const found_declaration& found) -> stdx::option<std::string> {
     const auto& owner{*found.owner};
     if (!found.decl->value) { return stdx::none; }
     const auto fn{owner.ast.get_as_opt<ast::function_expr>(*found.decl->value)};
@@ -261,7 +344,7 @@ auto written_header_of(const resolved_decl& found) -> stdx::option<std::string> 
 }
 
 // `@[derive(A, B)]` as a type's declaration wrote it
-auto derive_list_of(const resolved_decl& found) -> stdx::option<std::string> {
+auto derive_list_of(const found_declaration& found) -> stdx::option<std::string> {
     if (!found.decl->attributes) { return stdx::none; }
     const auto derive{found.decl->attributes->find(ast::attribute_kind::DERIVE)};
     if (!derive || derive->args.empty()) { return stdx::none; }
@@ -275,7 +358,7 @@ auto derive_list_of(const resolved_decl& found) -> stdx::option<std::string> {
 }
 
 // `struct {` with each field, variant or requirement on its own line, as the declaration wrote it
-auto type_body_of(const resolved_decl& found) -> stdx::option<std::string> {
+auto type_body_of(const found_declaration& found) -> stdx::option<std::string> {
     const auto& owner{*found.owner};
     const auto& tree{owner.ast};
     if (!found.decl->value) { return stdx::none; }
@@ -424,6 +507,46 @@ auto inside_generic(const mod::module_t&                         module,
     return false;
 }
 
+// An interface's requirement as its body writes it: `pub const area = fn(&self): i32`
+auto interface_member_line(const mod::module_t& owner, const sema::index::symbol& member)
+    -> stdx::option<std::string> {
+    const auto& table{owner.index.symbols()};
+    const auto& tree{owner.ast};
+    const auto  holder{table.container(member)};
+    const auto  decl{holder && holder->decl ? tree.get_as_opt<ast::decl_stmt>(*holder->decl)
+                                            : stdx::none};
+    const auto  iface{decl && decl->value ? tree.get_as_opt<ast::interface_expr>(*decl->value)
+                                          : stdx::none};
+    if (!iface) { return stdx::none; }
+
+    const auto is_member{[&](ast::identifier_handle name) {
+        return ast::node_id{name}.get_index() == member.name.get_index();
+    }};
+    const auto written{[&](auto id) { return collapse_whitespace(owner.source_of(id)); }};
+    const auto name_of{[&](ast::identifier_handle name) {
+        return std::string{tree.get_as<ast::identifier_expr>(name).name};
+    }};
+    for (const auto& method : iface->methods) {
+        const auto fn{tree.get_as_opt<ast::function_expr>(method.signature)};
+        if (!is_member(method.name) || !fn) { continue; }
+        const auto header{collapse_whitespace(owner.source_between(
+            tree.location_of(method.signature), tree.end_location_of(fn->explicit_return_type)))};
+        return fmt::format(
+            "{}const {} = {}", method.is_public() ? "pub " : "", name_of(method.name), header);
+    }
+    for (const auto& assoc : iface->assoc_types) {
+        if (is_member(assoc.name)) {
+            return fmt::format("{}: {}", name_of(assoc.name), written(assoc.annotation));
+        }
+    }
+    for (const auto& assoc : iface->assoc_consts) {
+        if (is_member(assoc.name)) {
+            return fmt::format("const {}: {}", name_of(assoc.name), written(assoc.explicit_type));
+        }
+    }
+    return stdx::none;
+}
+
 // What kind of thing a symbol is and what holds it: `Field of `Point``
 auto origin_of(const symbol_record& record) -> stdx::option<std::string> {
     using sema::index::symbol_kind;
@@ -554,7 +677,17 @@ class name_card_builder {
             return fmt::format("{} {} = {}", keyword, name, header);
         }
 
-        if (!type_) { return stdx::none; }
+        // An alias of a generic function has no type either, and shows the function it names
+        if (!type_) {
+            const auto target{aliased()};
+            const auto header{target ? written_header_of(*target) : stdx::none};
+            if (!header) { return stdx::none; }
+            auto line{fmt::format("{} {} = {}", keyword, name, *header)};
+            if (const auto clause{where_clause_of(*target)}) {
+                line = fmt::format("{} {}", line, *clause);
+            }
+            return line;
+        }
         const auto shown{
             dependent_annotation(module_, name_, symbol_).value_or(type_->to_string(type_names()))};
         auto line{fmt::format("{} {}: {}", keyword, name, shown)};
@@ -571,7 +704,7 @@ class name_card_builder {
         if (record_ && record_->kind == symbol_kind::LABEL) {
             return fmt::format(":{}", record_->name);
         }
-        if (!type_) { return stdx::none; }
+        if (!type_) { return untyped_line(); }
 
         // A module is its own description
         if (type_->get_data().is<sema::types::module_t>()) {
@@ -591,8 +724,67 @@ class name_card_builder {
         return line;
     }
 
+    // A name analysis gave no type: a generic's parameter, a receiver, an interface's requirement
+    auto untyped_line() const -> stdx::option<std::string> {
+        using sema::index::symbol_kind;
+        if (!symbol_) {
+            const bool builtin{spelled_ == "builtin" && context_.manager->has_builtin_module()};
+            return builtin ? stdx::option<std::string>{"module builtin"} : stdx::none;
+        }
+        const auto& owner{*symbol_->owner};
+        const auto  declared{owner.index.symbols().find(symbol_->name)};
+        if (!declared) { return stdx::none; }
+        if (declared->kind == symbol_kind::INTERFACE_MEMBER) {
+            return interface_member_line(owner, *declared);
+        }
+        if (declared->kind != symbol_kind::PARAMETER) { return stdx::none; }
+
+        // `T: type` is always `comptime`
+        if (declared->annotation) {
+            const auto written{collapse_whitespace(owner.source_of(*declared->annotation))};
+            return fmt::format(
+                "{}{}: {}", written == "type" ? "comptime " : "", declared_name(), written);
+        }
+
+        // A receiver is written `self`, `&self` or `&mut self`
+        const auto before{owner.source_between({0, 0}, owner.ast.location_of(symbol_->name))};
+        const auto prefix{before.ends_with("&mut ") ? "&mut " : before.ends_with('&') ? "&" : ""};
+        return fmt::format("{}{}", prefix, declared_name());
+    }
+
+    // The function declaration an alias like `pub const println = stdio.println;` names
+    auto aliased() const -> stdx::option<found_declaration> {
+        const auto value{found_ ? found_->decl->value : stdx::none};
+        if (!value) { return stdx::none; }
+        const auto&  owner{*found_->owner};
+        ast::node_id named{*value};
+        if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(*value)}) { named = dot->member; }
+        const auto use{owner.index.of(named, owner)};
+        const auto target{use && use->symbol ? statement_of(sema::declaration_of(*use->symbol))
+                                             : stdx::none};
+        const bool callable{
+            target && target->decl.get() != found_->decl.get() && target->decl->value &&
+            target->owner->ast.get_as_opt<ast::function_expr>(*target->decl->value)};
+        return callable ? target : stdx::none;
+    }
+
     auto doc() const -> stdx::option<std::string> {
         auto doc{doc_comment_for(module_, name_, symbol_, type_)};
+        // The `builtin` module is named without an import, so nothing typed it
+        if (!doc && !symbol_ && spelled_ == "builtin" && context_.manager->has_builtin_module()) {
+            if (const auto md{context_.manager->builtin_module().ast.module_doc()}; !md.empty()) {
+                doc = std::string{md};
+            }
+        }
+        // An alias without docs of its own reads the function's
+        if (!doc && !type_) {
+            if (const auto target{aliased()}) {
+                const auto&       owner{*target->owner};
+                const source_span span{owner.ast.location_of(target->decl->name),
+                                       owner.ast.end_location_of(target->decl->name)};
+                if (const auto found{owner.ast.doc_for(span)}) { doc = std::string{*found}; }
+            }
+        }
         if (record_ && record_->deprecation) {
             const auto note{record_->deprecation->empty()
                                 ? std::string{"**Deprecated**"}
@@ -606,6 +798,13 @@ class name_card_builder {
         std::vector<std::string> out;
         if (record_) {
             if (auto origin{origin_of(*record_)}) { out.emplace_back(std::move(*origin)); }
+        }
+
+        if (const auto target{type_ ? stdx::none : aliased()}) {
+            out.emplace_back(fmt::format(
+                "Alias of `{}` in `{}`",
+                target->owner->ast.get_as<ast::identifier_expr>(target->decl->name).name,
+                target->owner->path.filename().string()));
         }
 
         // A name declared in another file says which
@@ -641,7 +840,7 @@ class name_card_builder {
     stdx::option<sema::index::symbol_ref> symbol_;
     stdx::option<sema::declaration_ref>   declaration_;
     stdx::option<symbol_record>           record_;
-    stdx::option<resolved_decl>           found_;
+    stdx::option<found_declaration>       found_;
     stdx::option<sema::type&>             type_;
     std::string_view                      spelled_;
 };
@@ -654,9 +853,17 @@ auto hover_at(const hover_context& context, const mod::module_t& module, source_
     const auto card{[&] -> stdx::option<hover_card> {
         if (auto attribute{attribute_card(module, target)}) { return attribute; }
         if (auto builtin{builtin_card(module, target)}) { return builtin; }
-        const auto name{name_at(module, target)};
-        if (!name) { return literal_card(context.ctx->user_type_names, module, target); }
-        return name_card_builder{context, module, *name}.build();
+        if (const auto name{name_at(module, target)}) {
+            if (auto named{name_card_builder{context, module, *name}.build()}) { return named; }
+        }
+        if (auto literal{literal_card(context.ctx->user_type_names, module, target)}) {
+            return literal;
+        }
+        if (auto op{
+                operator_card(*context.manager, context.ctx->user_type_names, module, target)}) {
+            return op;
+        }
+        return keyword_card(module, target);
     }()};
     if (!card) { return stdx::none; }
     return render(*card, context, module);
