@@ -227,6 +227,15 @@ auto generator::find_target(ast::node_id                                id,
                             const stdx::option<ast::identifier_handle>& label,
                             bool                                        loops_only,
                             std::string_view stmt_name) -> stdx::option<jump_target> {
+    // A label a jump names is a use of the block or loop that declares it
+    if (label) {
+        const auto found{lookup(name_of(*label))};
+        const auto hit{found.as_opt<lookup_hit>()};
+        if (hit && hit->found.kind == binding_kind::LABEL) {
+            note_name(ast::node_id{*label}, hit->found);
+        }
+    }
+
     const auto& state{functions_.back()};
     const auto  report_unknown{[&] {
         // A defer body runs at an exit, where no loop of its own is open

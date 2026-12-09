@@ -54,6 +54,40 @@ const describe = fn(v: Value): i32 {
     };
 };
 
+const Sized = interface {
+    pub const size = fn(&self): i32;
+    pub const double = fn(&self): i32 {
+        return self.size() * 2;
+    };
+};
+
+impl Sized for Box {
+    pub const size = fn(&self): i32 {
+        return self.w;
+    };
+}
+
+const Alloc = std.mem.Allocator;
+const Cmp = builtin.Comparable;
+
+const larger = fn(comptime T: type, a: T, b: T): T where T: builtin.Comparable {
+    return if (a < b) b else a;
+};
+
+const labeled = fn(n: i32): i32 {
+    let found = blk: {
+        if (n > 2) {
+            break :blk n;
+        }
+        break :blk 0;
+    };
+    return found;
+};
+
+const both = fn(s: &impl (Shape + Sized)): i32 {
+    return s.area() + s.double();
+};
+
 pub const main = fn(): i32 {
     let b = Box.new(2, 3);
     let bigger = b.scaled(2);
@@ -83,6 +117,7 @@ pub const main = fn(): i32 {
     if (c == .green) {
         acc += 1;
     }
+    acc += larger(i32, 1, 2) + labeled(3) + both(&bigger);
     acc += @as(i32, @intCast(sl.len));
     return acc;
 };

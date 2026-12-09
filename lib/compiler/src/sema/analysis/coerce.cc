@@ -245,6 +245,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             const auto  at{std::ranges::find(ut.field_names, name)};
             const usize index{static_cast<usize>(at - ut.field_names.begin())};
             if (ut.type_at(index).get_kind() != sema::type_kind::VOID_) { return stdx::none; }
+            if (comp_.indexing(u_)) { note_field(name_src, target, index); }
             return operand{TRY(union_of(target, index, void_value(), src))};
         }
 
@@ -259,6 +260,7 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         }
 
         if (target.get_kind() != sema::type_kind::ENUM) { return stdx::none; }
+        note_variant(name_src, target, name);
         return enum_constant(target, name, src);
     }
 

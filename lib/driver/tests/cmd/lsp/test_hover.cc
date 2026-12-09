@@ -120,6 +120,20 @@ TEST_CASE("hover names a type its own analysis declared after another root's ana
     CHECK(text.contains("fn(inst: u8): Option(usize)"));
 }
 
+TEST_CASE("hover types the names a loop or an `if` binds") {
+    constexpr std::string_view source{
+        "import std;\n"
+        "pub const sum = fn(values: []i32, extra: std.Option(i32)): i32 {\n"
+        "    let mut total: i32 = 0;\n"
+        "    for (values) |each| { total += each; }\n"
+        "    if (extra) |more| { total += more; }\n"
+        "    return total;\n"
+        "};\n"};
+    CHECK(hover_text(source, {3, 18}) == "i32");
+    CHECK(hover_text(source, {3, 35}) == "i32");
+    CHECK(hover_text(source, {4, 16}) == "i32");
+}
+
 TEST_CASE("hover answers on a name written as a type") {
     constexpr std::string_view source{"/// A box\n"
                                       "const Box = struct { w: i32 };\n"

@@ -168,6 +168,7 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
         } else {
             indices.emplace_back(static_cast<usize>(found - st.field_names.begin()));
             warn_deprecated_field(type, indices.back(), src);
+            note_init_field(inst, entry.name, type, indices.back());
         }
     }
 
@@ -389,6 +390,7 @@ auto analyzer::init_union(inst_id inst, sema::type& type, const source& src) -> 
 
     // Looked up at initializer, as `src` may be the target decl (recorded as the field)
     const auto index{TRY(field_index(type, entries.front().name, src_of(inst)))};
+    note_init_field(inst, entries.front().name, type, index);
     const auto given{TRY(resolve_value(entries.front().value, src))};
     return union_of(type, index, given, src);
 }

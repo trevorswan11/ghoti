@@ -191,7 +191,10 @@ auto analyzer::range_value(inst_id inst, stdx::option<sema::type&> elem, const s
 
 auto analyzer::analyze_bind(inst_id inst) -> result<operand> {
     // What a construct binds is set before its body runs
-    if (const auto found{values_.find(inst)}; found != values_.end()) { return found->second; }
+    if (const auto found{values_.find(inst)}; found != values_.end()) {
+        if (comp_.indexing(u_)) { note_type(inst, found->second); }
+        return found->second;
+    }
     UNREACHABLE("AstGen only places a binding inside its construct");
 }
 

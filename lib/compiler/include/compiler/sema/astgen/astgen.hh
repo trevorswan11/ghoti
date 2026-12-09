@@ -31,6 +31,8 @@ struct settings {
 struct name_use {
     uir::source                use; // names what `name` declares orelse is a declared name itself
     stdx::option<ast::node_id> name{};
+    // A name nothing in the module declares, as `builtin` is
+    bool undeclared{false};
 };
 
 // A module's UIR and every diagnostic lowering reported

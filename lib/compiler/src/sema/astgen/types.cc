@@ -384,6 +384,7 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
     };
     std::vector<assoc_record> types;
     for (const auto& assoc : node.assoc_types) {
+        note_declared(ast::node_id{assoc.name});
         types.emplace_back<assoc_record>({
             name_of(assoc.name),
             type_body(assoc.annotation),
@@ -392,6 +393,7 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
     }
     std::vector<assoc_record> consts;
     for (const auto& assoc : node.assoc_consts) {
+        note_declared(ast::node_id{assoc.name});
         consts.emplace_back<assoc_record>({
             name_of(assoc.name),
             type_body(assoc.explicit_type),
@@ -426,6 +428,7 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
             continue;
         }
         named.emplace_back(name, location_of(method.name));
+        note_declared(ast::node_id{method.name});
 
         method_record record{
             .name = name_of(method.name),
@@ -686,6 +689,7 @@ auto generator::lower_function(ast::node_id                        id,
                              .value     = added,
                              .name_node = ast::node_id{fn.self->name}},
                             bodyless));
+            note_declared(ast::node_id{fn.self->name});
         }
         for (const auto& param : fn.parameters) {
             // A `type` is only known at compile time, and saying so spells every such one alike

@@ -1,11 +1,14 @@
 #include <array>
 #include <filesystem>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
@@ -36,6 +39,9 @@ struct tally {
     usize tokens{0};
     usize hovered{0};
     usize defined{0};
+    // The tokens nothing answered on, shown with `-s` to say what to index next
+    std::vector<std::string> unhovered{};
+    std::vector<std::string> undefined{};
 
     [[nodiscard]] auto hover_percent() const -> usize {
         return tokens == 0 ? 100 : hovered * 100 / tokens;
@@ -52,10 +58,10 @@ struct floors {
 };
 
 constexpr std::array FLOORS{
-    floors{.hover = 90, .definition = 95},  // name
-    floors{.hover = 59, .definition = 59},  // member
-    floors{.hover = 84, .definition = 100}, // type
-    floors{.hover = 0, .definition = 0},    // builtin
+    floors{.hover = 94, .definition = 100},  // name
+    floors{.hover = 100, .definition = 100}, // member
+    floors{.hover = 73, .definition = 100},  // type
+    floors{.hover = 0, .definition = 0},     // builtin
 };
 
 } // namespace
@@ -80,12 +86,19 @@ TEST_CASE("hover and go-to-def answer on the probe's identifiers at least as oft
 
         const source_location at{token.line, token.column};
         auto&                 counts{tallies[static_cast<usize>(place)]};
+        const auto spelled{fmt::format("{}:{} {}", token.line + 1, token.column + 1, token.slice)};
         ++counts.tokens;
         if (lsp::hover_at(
                 session->get_manager(), session->get_ctx().user_type_names, *module, at)) {
             ++counts.hovered;
+        } else {
+            counts.unhovered.emplace_back(spelled);
         }
-        if (lsp::definition_location_at(*module, at)) { ++counts.defined; }
+        if (lsp::definition_location_at(*module, at)) {
+            ++counts.defined;
+        } else {
+            counts.undefined.emplace_back(spelled);
+        }
     }
 
     for (usize i{0}; i < tallies.size(); ++i) {
@@ -95,6 +108,8 @@ TEST_CASE("hover and go-to-def answer on the probe's identifiers at least as oft
                          counts.tokens,
                          counts.hover_percent(),
                          counts.definition_percent()));
+        INFO(fmt::format("no hover: {}", fmt::join(counts.unhovered, ", ")));
+        INFO(fmt::format("no definition: {}", fmt::join(counts.undefined, ", ")));
         CHECK(counts.tokens > 0);
         CHECK(counts.hover_percent() >= FLOORS[i].hover);
         CHECK(counts.definition_percent() >= FLOORS[i].definition);
