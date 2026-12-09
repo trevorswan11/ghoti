@@ -12,6 +12,7 @@
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "helpers/json_read.hh"
 #include "support/diagnostic.hh"
@@ -21,18 +22,39 @@ namespace ghoti::tests {
 
 namespace {
 
-// The hover text at `target` in `source`, empty when there's no hover
-[[nodiscard]] auto hover_text(std::string_view source, source_location target) -> std::string {
+// The whole hover at `target` in `source`, null when there's no hover
+[[nodiscard]] auto hover_json(std::string_view source, source_location target, bool markdown = true)
+    -> lsp::json {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_hover.gh"};
     CHECK(loader.add(path, std::string{source}));
 
-    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    const auto module{UNWRAP(session->analyze(path))};
-    const auto hover{
-        lsp::hover_at(session->get_manager(), session->get_ctx().user_type_names, *module, target)};
-    if (!hover) { return {}; }
-    return read<std::string>((*hover)["contents"]["value"]);
+    auto                      session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                module{UNWRAP(session->analyze(path))};
+    const lsp::relation_index relations{session->get_manager()};
+    const lsp::hover_context  context{
+        .manager   = &session->get_manager(),
+        .ctx       = &session->get_ctx(),
+        .relations = [&] -> const lsp::relation_index& { return relations; },
+        .markdown  = markdown,
+    };
+    return lsp::hover_at(context, *module, target).value_or(lsp::json{});
+}
+
+// The hover text at `target` in `source`, empty when there's no hover
+[[nodiscard]] auto hover_text(std::string_view source, source_location target) -> std::string {
+    const auto hover = hover_json(source, target);
+    if (hover.is_null()) { return {}; }
+    return read<std::string>(hover["contents"]["value"]);
+}
+
+// The fenced declaration a hover leads with
+[[nodiscard]] auto hover_code(std::string_view source, source_location target) -> std::string {
+    const auto                 text{hover_text(source, target)};
+    constexpr std::string_view open{"```ghoti\n"};
+    if (!text.starts_with(open)) { return {}; }
+    const auto end{text.find("\n```", open.size())};
+    return text.substr(open.size(), end - open.size());
 }
 
 } // namespace
@@ -42,14 +64,13 @@ TEST_CASE("hover names a builtin declaration by its std path where std is import
                                    "pub const C = builtin.Comparable;\n",
                                    {1, 25})};
     INFO(with_std);
-    CHECK(with_std.contains("std.cmp.Comparable: type"));
-    CHECK(with_std.contains("Defined in `builtin` as `builtin.Comparable`"));
+    CHECK(with_std.contains("pub const Comparable = interface"));
+    CHECK(with_std.contains("`std.cmp.Comparable`, defined in `builtin` as `builtin.Comparable`"));
 
     const auto without{hover_text("pub const C = builtin.Comparable;\n", {0, 25})};
     INFO(without);
-    CHECK(without.contains("Comparable: type"));
-    CHECK_FALSE(without.contains("std.cmp.Comparable: type"));
-    CHECK_FALSE(without.contains("Defined in `builtin`"));
+    CHECK(without.contains("pub const Comparable = interface"));
+    CHECK_FALSE(without.contains("std.cmp.Comparable"));
 }
 
 TEST_CASE("hover on a builtin shows its signature and documentation") {
@@ -97,7 +118,7 @@ TEST_CASE("hover shows the interfaces a type derives") {
 }
 
 TEST_CASE("hover names a value copied out of a mutable array by its type") {
-    const auto text{hover_text(R"(const V = struct { a: u32 };
+    const auto text{hover_code(R"(const V = struct { a: u32 };
 pub const main = fn(): i32 {
     let vs = [_]mut V{ .{ .a = 1 } };
     let p = vs[0];
@@ -105,8 +126,7 @@ pub const main = fn(): i32 {
 };
 )",
                                {3, 8})};
-    INFO(text);
-    CHECK(text == "V");
+    CHECK(text == "let p: V");
 }
 
 } // namespace ghoti::tests
@@ -136,7 +156,7 @@ TEST_CASE("hover names a type its own analysis declared after another root's ana
     DISCARD(UNWRAP(session->analyze("hover_skip.gh")));
 
     const auto hover{lsp::hover_at(
-        session->get_manager(), session->get_ctx().user_type_names, *module, {7, 15})};
+        {.manager = &session->get_manager(), .ctx = &session->get_ctx()}, *module, {7, 15})};
     REQUIRE(hover);
     const auto text{read<std::string>((*hover)["contents"]["value"])};
     INFO(text);
@@ -152,9 +172,10 @@ TEST_CASE("hover types the names a loop or an `if` binds") {
         "    if (extra) |more| { total += more; }\n"
         "    return total;\n"
         "};\n"};
-    CHECK(hover_text(source, {3, 18}) == "i32");
-    CHECK(hover_text(source, {3, 35}) == "i32");
-    CHECK(hover_text(source, {4, 16}) == "i32");
+    CHECK(hover_code(source, {3, 18}) == "each: i32");
+    CHECK(hover_code(source, {3, 35}) == "each: i32");
+    CHECK(hover_code(source, {4, 16}) == "more: i32");
+    CHECK(hover_text(source, {3, 18}).contains("Bound in `sum`"));
 }
 
 TEST_CASE("hover shows a number literal's own type") {
@@ -170,9 +191,9 @@ TEST_CASE("hover shows a number literal's own type") {
                                       "    return 0;\n"
                                       "};\n"};
     // An unsuffixed literal is untyped until the store that takes it converts it
-    CHECK(hover_text(source, {1, 20}) == "comptime_int");
-    CHECK(hover_text(source, {2, 21}) == "comptime_float");
-    CHECK(hover_text(source, {3, 16}) == "u8");
+    CHECK(hover_code(source, {1, 20}) == "comptime_int");
+    CHECK(hover_code(source, {2, 21}) == "comptime_float");
+    CHECK(hover_code(source, {3, 16}) == "u8");
     // Nothing answers on a keyword, where no literal is
     CHECK(hover_text(source, {1, 4}).empty());
 }
@@ -190,11 +211,11 @@ TEST_CASE("hover reads a generic's parameters and fields as they're declared") {
         "    return identity(i32, p.first) + @intCast(i32, identity(i64, 2));\n"
         "};\n"};
     // Not the `i32` of the first instance analyzed
-    CHECK(hover_text(source, {0, 38}) == "T");
-    CHECK(hover_text(source, {1, 11}) == "T");
-    CHECK(hover_text(source, {4, 20}) == "T");
+    CHECK(hover_code(source, {0, 38}) == "x: T");
+    CHECK(hover_code(source, {1, 11}) == "x: T");
+    CHECK(hover_code(source, {4, 20}) == "first: T");
     // A use outside the generic has the type its own instance gives it
-    CHECK(hover_text(source, {8, 27}) == "i32");
+    CHECK(hover_code(source, {8, 27}) == "first: i32");
 }
 
 TEST_CASE("hover reads a bounded parameter as its bound, not as one caller's type") {
@@ -209,8 +230,8 @@ TEST_CASE("hover reads a bounded parameter as its bound, not as one caller's typ
         "    let b = Box{ .w = 2 };\n"
         "    return total(&b);\n"
         "};\n"};
-    CHECK(hover_text(source, {3, 17}) == "&impl Shape");
-    CHECK(hover_text(source, {4, 11}) == "&impl Shape");
+    CHECK(hover_code(source, {3, 17}) == "s: &impl Shape");
+    CHECK(hover_code(source, {4, 11}) == "s: &impl Shape");
 }
 
 TEST_CASE("hover shows what a constant evaluated to") {
@@ -225,16 +246,16 @@ TEST_CASE("hover shows what a constant evaluated to") {
                                       "    _ = ready;\n"
                                       "    return LIMIT;\n"
                                       "};\n"};
-    CHECK(hover_text(source, {0, 10}) == "i32 = 10");
+    CHECK(hover_code(source, {0, 10}) == "pub const LIMIT: i32 = 10");
     // A use shows it too
-    CHECK(hover_text(source, {9, 11}) == "i32 = 10");
-    CHECK(hover_text(source, {2, 6}) == "Mode = .small");
-    CHECK(hover_text(source, {4, 6}) == "bool = true");
+    CHECK(hover_code(source, {9, 11}) == "pub const LIMIT: i32 = 10");
+    CHECK(hover_code(source, {2, 6}) == "const MODE: Mode = .small");
+    CHECK(hover_code(source, {4, 6}) == "const ready: bool = true");
     // A string's bytes aren't shown, only its type
-    CHECK_FALSE(hover_text(source, {3, 6}).contains(" = "));
-    // A function and a type have no value to show
-    CHECK_FALSE(hover_text(source, {5, 10}).contains(" = "));
-    CHECK(hover_text(source, {1, 6}) == "type");
+    CHECK_FALSE(hover_code(source, {3, 6}).contains(" = "));
+    // A function shows its signature, and a type its body
+    CHECK(hover_code(source, {5, 10}) == "pub const main = fn(): i32");
+    CHECK(hover_code(source, {1, 6}) == "const Mode = enum {\n    fast,\n    small,\n}");
 }
 
 TEST_CASE("hover answers on a name written as a type") {
@@ -243,9 +264,103 @@ TEST_CASE("hover answers on a name written as a type") {
                                       "pub const widen = fn(b: Box): Box { return b; };\n"};
     const auto                 parameter{hover_text(source, {2, 24})};
     INFO(parameter);
-    CHECK(parameter.contains("Box: type"));
+    CHECK(parameter.contains("const Box = struct {\n    w: i32,\n}"));
     CHECK(parameter.contains("A box"));
     CHECK(hover_text(source, {2, 30}) == parameter);
+}
+
+TEST_CASE("hover leads with the declaration as its statement writes it") {
+    constexpr std::string_view source{"pub const main = fn(): i32 {\n"
+                                      "    let mut acc: i32 = 0;\n"
+                                      "    let step = 2;\n"
+                                      "    const twice = step * 2;\n"
+                                      "    acc += twice;\n"
+                                      "    return acc;\n"
+                                      "};\n"};
+    CHECK(hover_code(source, {1, 12}) == "let mut acc: i32");
+    CHECK(hover_code(source, {5, 11}) == "let mut acc: i32");
+    CHECK(hover_code(source, {2, 8}) == "let step: comptime_int");
+    CHECK(hover_code(source, {3, 10}).starts_with("const twice: "));
+    // A local says which declaration holds it
+    CHECK(hover_text(source, {1, 12}).contains("In `main`"));
+}
+
+TEST_CASE("hover always carries the range of the name it describes") {
+    constexpr std::string_view source{"pub const LIMIT: i32 = 10;\n"
+                                      "pub const main = fn(): i32 { return LIMIT + 1; };\n"};
+    const auto                 use = hover_json(source, {1, 39});
+    REQUIRE_FALSE(use.is_null());
+    CHECK(read<i64>(use["range"]["start"]["line"]) == 1);
+    CHECK(read<i64>(use["range"]["start"]["character"]) == 36);
+    CHECK(read<i64>(use["range"]["end"]["character"]) == 41);
+
+    // A literal's range is the literal's
+    const auto literal = hover_json(source, {1, 44});
+    REQUIRE_FALSE(literal.is_null());
+    CHECK(read<i64>(literal["range"]["start"]["character"]) == 44);
+    CHECK(read<i64>(literal["range"]["end"]["character"]) == 45);
+}
+
+TEST_CASE("hover is markdown, or plain text for a client that can't show it") {
+    constexpr std::string_view source{"/// The most\n"
+                                      "pub const LIMIT: i32 = 10;\n"};
+    const auto                 markdown = hover_json(source, {1, 12});
+    CHECK(read<std::string>(markdown["contents"]["kind"]) == "markdown");
+    CHECK(read<std::string>(markdown["contents"]["value"]) ==
+          "```ghoti\npub const LIMIT: i32 = 10\n```\n\n---\n\nThe most");
+
+    const auto plain = hover_json(source, {1, 12}, false);
+    CHECK(read<std::string>(plain["contents"]["kind"]) == "plaintext");
+    CHECK(read<std::string>(plain["contents"]["value"]) == "pub const LIMIT: i32 = 10\n\nThe most");
+}
+
+TEST_CASE("hover says what kind of member a name is and what holds it") {
+    constexpr std::string_view source{
+        "const Point = struct { x: i32, y: i32 };\n"
+        "const Color = enum { red, green };\n"
+        "const Shape = interface { pub const area = fn(&self): i32; };\n"
+        "const scale = fn(p: Point, by: i32): i32 { return p.x * by; };\n"
+        "pub const main = fn(): i32 {\n"
+        "    let c: Color = .red;\n"
+        "    _ = c;\n"
+        "    return scale(.{ .x = 1, .y = 2 }, 3);\n"
+        "};\n"};
+    const auto field{hover_text(source, {0, 23})};
+    INFO(field);
+    CHECK(field.contains("x: i32"));
+    CHECK(field.contains("Field of `Point`"));
+    CHECK(hover_text(source, {3, 27}).contains("Parameter of `scale`"));
+    CHECK(hover_text(source, {1, 21}).contains("Variant of `Color`"));
+}
+
+TEST_CASE("hover on a type shows its body, layout and the interfaces it implements") {
+    constexpr std::string_view source{
+        "const Shape = interface { pub const area = fn(&self): i32; };\n"
+        "/// A box\n"
+        "const Box = struct { w: i32, pub h: u8 };\n"
+        "impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }\n"
+        "const Many = struct { a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8, i: u8, "
+        "j: u8, k: u8, l: u8, m: u8, n: u8 };\n"
+        "pub const main = fn(): i32 {\n"
+        "    let b = Box{ .w = 2, .h = 1 };\n"
+        "    let m: Many = undefined;\n"
+        "    _ = m;\n"
+        "    return b.area();\n"
+        "};\n"};
+    const auto box{hover_text(source, {2, 7})};
+    INFO(box);
+    CHECK(box.contains("const Box = struct {\n    w: i32,\n    pub h: u8,\n}"));
+    CHECK(box.contains("A box"));
+    CHECK(box.contains("Size 8 bytes, alignment 4"));
+    CHECK(box.contains("Implements `Shape`"));
+
+    const auto shape{hover_code(source, {0, 7})};
+    CHECK(shape == "const Shape = interface {\n    pub const area = fn(&self): i32;\n}");
+
+    // A long body is cut
+    const auto many{hover_code(source, {4, 7})};
+    INFO(many);
+    CHECK(many.contains("    l: u8,\n    // 2 more\n}"));
 }
 
 } // namespace ghoti::tests

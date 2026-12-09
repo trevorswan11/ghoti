@@ -106,7 +106,8 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int = 5");
+    CHECK(read<std::string>(hover_resp["result"]["contents"]["value"])
+              .contains(": comptime_int = 5"));
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
@@ -248,18 +249,18 @@ pub const run = fn(): i32 { let mut w = wrap(.hi); return w.bump(); };
     CHECK(hover_at(4, 3, 5).contains("the cool one"));
     CHECK(hover_at(5, 6, 5).contains("device id"));
     // A local of a declared struct type hovers as the type's name (#704)
-    CHECK(hover_at(6, 12, 35) == "Stat");
+    CHECK(hover_at(6, 12, 35).contains("const s: Stat"));
     // A local set by `.of(...)` hovers as its own type, and `.of` as the member it calls (#730)
-    CHECK(hover_at(7, 18, 36) == "Pt");
+    CHECK(hover_at(7, 18, 36).contains("const t: Pt"));
     const auto member{hover_at(8, 18, 45)};
     CHECK(member.contains("Builds a Pt."));
     CHECK(member.contains("fn(a: i32, b: i32)"));
     // An untyped `let mut` hovers as the type its initializer gives it, a type constructor's
     // enum argument as its variant, and a method call as the method (#733)
-    CHECK(hover_at(10, 28, 36) == "Wrap(.hi)");
+    CHECK(hover_at(10, 28, 36).contains("let mut w: Wrap(.hi)"));
     const auto method{hover_at(11, 28, 60)};
     CHECK(method.contains("Bumps n."));
-    CHECK(method.contains("bump: fn(self: &mut Wrap(.hi)): i32"));
+    CHECK(method.contains("pub const bump = fn(self: &mut Wrap(.hi)): i32"));
 
     // `.of(...)`'s argument count is reported on the call, not the whole statement
     constexpr std::string_view bad_uri{"file:///test_e2e_implicit_call.gh"};
@@ -445,10 +446,10 @@ pub const main = fn(): i32 {
     };
 
     // The call site names the declaration, defaults and all
-    CHECK(hover_at(2, 3, 12) == "fn(w: i32, h: i32 = w * scale): i32");
+    CHECK(hover_at(2, 3, 12).contains("const area = fn(w: i32, h: i32 = w * scale): i32"));
     // A name inside a default resolves like any other use, and an untyped constant shows its own
     // type
-    CHECK(hover_at(3, 1, 39) == "comptime_int = 3");
+    CHECK(hover_at(3, 1, 39).contains("const scale: comptime_int = 3"));
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -543,10 +544,10 @@ pub const main = fn(): i32 { return 0; };
 
     // A function literal, an erased `fn`-typed param, a field typed through an alias, and a
     // field typed by an inline `fn(...)` all keep the names their declarations wrote
-    CHECK(hover_at(2, 5, 10) == "fn(lhs: i32, rhs: i32): i32");
-    CHECK(hover_at(3, 4, 25) == "fn(n: i32): i32");
-    CHECK(hover_at(4, 4, 16) == "fn(code: i32): bool");
-    CHECK(hover_at(5, 5, 6) == "fn(value: i32): void");
+    CHECK(hover_at(2, 5, 10).contains("const add = fn(lhs: i32, rhs: i32): i32"));
+    CHECK(hover_at(3, 4, 25).contains("cb: fn(n: i32): i32"));
+    CHECK(hover_at(4, 4, 16).contains("on_event: fn(code: i32): bool"));
+    CHECK(hover_at(5, 5, 6).contains("raw: fn(value: i32): void"));
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 9}, {"method", "shutdown"}});
@@ -846,7 +847,8 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int = 5");
+    CHECK(read<std::string>(hover_resp["result"]["contents"]["value"])
+              .contains(": comptime_int = 5"));
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1955,7 +1957,7 @@ TEST_CASE("ghoti lsp answers a query right after an edit without waiting out the
     CHECK(published["method"] == "textDocument/publishDiagnostics");
     const auto hover = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
     CHECK(hover["id"] == 2);
-    CHECK(hover["result"]["contents"]["value"] == "comptime_int = 5");
+    CHECK(read<std::string>(hover["result"]["contents"]["value"]).contains(": comptime_int = 5"));
 
     shut_down(*proc);
 }

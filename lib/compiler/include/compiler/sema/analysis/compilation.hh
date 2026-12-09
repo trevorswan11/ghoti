@@ -502,6 +502,10 @@ class compilation {
     // The name an interface in `m` writes beside the method whose signature is `signature`
     [[nodiscard]] auto interface_method_name(const mod::module_t& m, ast::node_id signature)
         -> stdx::option<ast::node_id>;
+    // Sizes the type declared at `name` once analysis ends, if its fields were resolved by then
+    auto note_layout(mod::module_t& m, ast::node_id name, const sema::type& type) -> void {
+        pending_layouts_.emplace_back(&m, name, &type);
+    }
     // A number no other body's analysis has, which says who typed an expression in the index
     [[nodiscard]] auto next_index_pass() noexcept -> u32 { return ++index_passes_; }
     // Whether names in `u` are recorded: a parent's module already holds its own
@@ -857,6 +861,8 @@ class compilation {
     auto                      analyze_roots() -> void;
     // Orders the names this analysis indexed in each module of its own, the `builtin` one too
     auto finish_indexes() -> void;
+    // Whether every by-value part of `type` had its fields resolved, so it can be sized
+    [[nodiscard]] auto layout_settled(const sema::type& type, usize depth = 0) -> bool;
     // Analyzes the member declarations of a type a module-level declaration declared
     auto analyze_members(const unit& u, sema::type& owner) -> void;
     // The type a declaration's value body declares directly
@@ -963,6 +969,13 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
                                  ankerl::unordered_dense::map<usize, ast::node_id>>
                                          interface_method_names_;
+    // The type declarations `finish_indexes` sizes
+    struct pending_layout {
+        gsl::not_null<mod::module_t*>    owner;
+        ast::node_id                     name;
+        gsl::not_null<const sema::type*> type;
+    };
+    std::vector<pending_layout>          pending_layouts_;
     u32                                  literal_globals_{0};
     std::vector<gsl::not_null<nominal*>> nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow

@@ -112,6 +112,12 @@ struct occurrence {
     }
 };
 
+// A type's size and alignment in bytes on the analyzed target
+struct shown_layout {
+    u64 size;
+    u64 align;
+};
+
 // What analysis found out about the names in one module
 class module_index {
   public:
@@ -140,7 +146,11 @@ class module_index {
     // Records what the constant declared at the name node `name` evaluated to, as hover shows it
     auto               set_value(ast::node_id name, std::string shown) -> void;
     [[nodiscard]] auto value_of(ast::node_id name) const -> stdx::option<std::string_view>;
-    // Takes each value of `older` this index lacks, at the node `now_at` says its name is now
+    // Records the layout of the type declared at the name node `name`
+    auto               set_layout(ast::node_id name, shown_layout layout) -> void;
+    [[nodiscard]] auto layout_of(ast::node_id name) const -> stdx::option<shown_layout>;
+    // Takes each value and layout of `older` this index lacks, at the node `now_at` says its name
+    // is now
     auto adopt_values(const module_index&                               older,
                       const ankerl::unordered_dense::map<usize, usize>& now_at) -> void;
 
@@ -156,6 +166,8 @@ class module_index {
     std::vector<u32>        typed_by_; // per node, the pass that typed it, none when zero
     // Per constant's name node, the value it evaluated to
     ankerl::unordered_dense::map<usize, std::string> values_;
+    // Per type declaration's name node, its layout
+    ankerl::unordered_dense::map<usize, shown_layout> layouts_;
 };
 
 // The span a written name's own identifier covers: a `m.T` type's is its member's

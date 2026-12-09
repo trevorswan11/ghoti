@@ -123,6 +123,10 @@ auto analyzer::note_value(ast::node_id decl, const operand& value) -> void {
     const auto stmt{m.ast.get_as_opt<ast::decl_stmt>(decl)};
     const auto known{stmt ? comptime_value(value) : stdx::none};
     if (!known) { return; }
+    if (comp_.constants().is_type(*known)) {
+        comp_.note_layout(m, ast::node_id{stmt->name}, comp_.constants().type_at(*known));
+        return;
+    }
     if (auto shown{comp_.shown_value(*known)}) {
         m.index.set_value(ast::node_id{stmt->name}, std::move(*shown));
     }

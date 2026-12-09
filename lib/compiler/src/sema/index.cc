@@ -462,11 +462,25 @@ auto module_index::value_of(ast::node_id name) const -> stdx::option<std::string
     return std::string_view{found->second};
 }
 
+auto module_index::set_layout(ast::node_id name, shown_layout layout) -> void {
+    layouts_.insert_or_assign(name.get_index(), layout);
+}
+
+auto module_index::layout_of(ast::node_id name) const -> stdx::option<shown_layout> {
+    const auto found{layouts_.find(name.get_index())};
+    if (found == layouts_.end()) { return stdx::none; }
+    return found->second;
+}
+
 auto module_index::adopt_values(const module_index&                               older,
                                 const ankerl::unordered_dense::map<usize, usize>& now_at) -> void {
     for (const auto& [node, shown] : older.values_) {
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { values_.try_emplace(moved->second, shown); }
+    }
+    for (const auto& [node, layout] : older.layouts_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { layouts_.try_emplace(moved->second, layout); }
     }
 }
 
