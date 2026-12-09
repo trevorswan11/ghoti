@@ -44,6 +44,7 @@ enum class completion_rank : u8 {
     MODULE,    // An imported module
     KEYWORD,
     BUILTIN,
+    IMPORTABLE, // A declaration of a module the file doesn't name yet
 };
 
 // `item` with the `sortText` that puts it at `rank`
@@ -60,6 +61,9 @@ auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void;
 // Makes each function of `items` insert its `(` as a snippet, unless one is already written
 [[nodiscard]] auto
 with_call_snippets(json_view items, std::string_view source, source_location target) -> json;
+
+// Whether a declaration names a type, by analysis or else by what its value is written as
+[[nodiscard]] auto declares_type(const mod::module_t& module, const ast::decl_stmt& decl) -> bool;
 
 // Where a position sits inside an unclosed `@[...]` attribute list
 struct attribute_context {

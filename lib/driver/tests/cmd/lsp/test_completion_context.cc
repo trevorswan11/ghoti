@@ -119,6 +119,28 @@ TEST_CASE("a completion context tells a type from a statement's start from an ex
     CHECK_FALSE(inner.top_level);
 }
 
+TEST_CASE("a completion context finds an import's path and its library name") {
+    const auto bare{at_end("import \"")};
+    CHECK(bare.place == completion_place::IMPORT_PATH);
+    CHECK(bare.import_folder.empty());
+    CHECK(bare.word.empty());
+
+    const auto nested{at_end("import \"shapes/inner/bo")};
+    CHECK(nested.place == completion_place::IMPORT_PATH);
+    CHECK(nested.import_folder == "shapes/inner/");
+    CHECK(nested.word == "bo");
+    CHECK(nested.replaced == source_span{{0, 21}, {0, 23}});
+
+    // Inside a closed string too, and in no other string
+    CHECK(lsp::completion_context_at("import \"ut\" as u;", {0, 10}).place ==
+          completion_place::IMPORT_PATH);
+    CHECK(at_end("const s = \"ut").place == completion_place::NOWHERE);
+
+    CHECK(at_end("import ").import_name);
+    CHECK(at_end("import st").import_name);
+    CHECK_FALSE(at_end("const a = st").import_name);
+}
+
 TEST_CASE("a completion context is a name anywhere else") {
     const auto name{at_end("let a = de")};
     CHECK(name.place == completion_place::NAME);

@@ -12,13 +12,14 @@ namespace ghoti::lsp {
 
 // What can be written at a position, which decides the items completion offers there
 enum class completion_place : u8 {
-    NOWHERE,    // Inside a comment, a string, a character or a number
-    BUILTIN,    // An `@name` being typed
-    MEMBER,     // After the `.` of a receiver, as `value.`
-    IMPLICIT,   // After a `.` with no receiver, as `= .variant`
-    FIELD_NAME, // After the `.` that opens an entry of `Type{ ... }`
-    TYPE,       // Where a type is written, as after the `:` of a declaration
-    NAME,       // Anywhere a bare name can go
+    NOWHERE,     // Inside a comment, a string, a character or a number
+    BUILTIN,     // An `@name` being typed
+    MEMBER,      // After the `.` of a receiver, as `value.`
+    IMPLICIT,    // After a `.` with no receiver, as `= .variant`
+    FIELD_NAME,  // After the `.` that opens an entry of `Type{ ... }`
+    TYPE,        // Where a type is written, as after the `:` of a declaration
+    IMPORT_PATH, // Inside the string of an `import`
+    NAME,        // Anywhere a bare name can go
 };
 
 struct completion_context {
@@ -27,6 +28,9 @@ struct completion_context {
     source_span      replaced{}; // What an accepted item replaces, a builtin's `@` included
     bool             statement_start{false}; // A `NAME` that begins a statement
     bool             top_level{false};       // Outside every brace
+    bool             import_name{false};     // A `NAME` right after `import`, naming a library
+    // An `IMPORT_PATH`'s folders written so far, which `word` is the next part after
+    std::string_view import_folder{};
     // The last character of a `MEMBER`'s receiver
     stdx::option<source_location> receiver_end{};
     // Where the `.` of a `MEMBER` or an `IMPLICIT` is written

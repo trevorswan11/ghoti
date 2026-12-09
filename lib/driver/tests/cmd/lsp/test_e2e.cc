@@ -2022,7 +2022,7 @@ const total = fn(s: &impl Shape): i32 {
             response = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
         }
         CHECK(response["id"] == id);
-        return response["result"];
+        return lsp::json{response["result"]["items"]};
     }};
     const auto labels_of{[](lsp::json_view items) {
         std::vector<std::string> labels;
