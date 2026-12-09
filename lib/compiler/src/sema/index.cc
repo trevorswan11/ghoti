@@ -289,6 +289,40 @@ symbol_table::symbol_table(const mod::module_t& m) {
         by_key_.emplace(s.key, index);
         symbols_.emplace_back(s);
     }
+
+    // The holders after the last name are placed under their parents too
+    if (!holders.empty()) { open_until(holders.back().span.start); }
+    scopes_.reserve(holders.size());
+    for (const auto& h : holders) {
+        scopes_.emplace_back(scope{.span = h.span, .symbol = h.symbol, .parent = h.parent});
+    }
+}
+
+auto symbol_table::enclosing(source_location at) const -> stdx::option<const symbol&> {
+    // The last scope starting at or before the position, then outward to one that holds it
+    const auto after{
+        std::ranges::upper_bound(scopes_, at, {}, [](const scope& s) { return s.span.start; })};
+    if (after == scopes_.begin()) { return stdx::none; }
+    for (stdx::opt_size i{static_cast<usize>(after - scopes_.begin()) - 1}; i;
+         i = scopes_[*i].parent) {
+        const auto& held{scopes_[*i]};
+        if (at < held.span.end && held.symbol) { return symbols_[*held.symbol]; }
+    }
+    return stdx::none;
+}
+
+auto symbol_table::children(const symbol& s) const -> std::vector<gsl::not_null<const symbol*>> {
+    const auto                                index{static_cast<u32>(&s - symbols_.data())};
+    std::vector<gsl::not_null<const symbol*>> held;
+    for (const auto& other : symbols_) {
+        if (other.container && *other.container == index) { held.emplace_back(&other); }
+    }
+    return held;
+}
+
+auto symbol_table::container(const symbol& s) const -> stdx::option<const symbol&> {
+    if (!s.container) { return stdx::none; }
+    return symbols_[*s.container];
 }
 
 auto symbol_table::find(ast::node_id name) const -> stdx::option<const symbol&> {

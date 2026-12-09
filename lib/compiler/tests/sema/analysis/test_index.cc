@@ -213,6 +213,40 @@ TEST_CASE("A symbol goes by the names of the declarations that hold it") {
     CHECK(symbol_of("w", 3) == "Box.scaled.w");
 }
 
+TEST_CASE("A symbol table says what a position is written in and what a declaration holds") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const Box = struct {
+            w: i32,
+            pub const scaled = fn(&self, by: i32): i32 {
+                let grown = self.w * by;
+                return grown;
+            };
+        };
+        pub const main = fn(): i32 { return 0; };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+    const auto& table{m.index.symbols()};
+    const auto  name_of{[&](const sema::index::symbol& s) {
+        return m.ast.get_as<ast::identifier_expr>(s.name).name;
+    }};
+
+    // The use of `grown` is written in the local's own function, past the local itself
+    const auto use{m.ast.location_of(identifier(m, "grown", 1))};
+    CHECK(name_of(UNWRAP(table.enclosing(use))) == "scaled");
+    CHECK(name_of(UNWRAP(table.enclosing(m.ast.location_of(identifier(m, "w"))))) == "Box");
+    CHECK_FALSE(table.enclosing({0, 0}));
+
+    std::vector<std::string_view> held;
+    for (const auto child : table.children(declared(m, "Box"))) {
+        held.emplace_back(name_of(*child));
+    }
+    CHECK(held == std::vector<std::string_view>{"w", "scaled"});
+    CHECK(name_of(UNWRAP(table.container(declared(m, "by")))) == "scaled");
+    CHECK_FALSE(table.container(declared(m, "Box")));
+}
+
 TEST_CASE("A symbol keeps its key when an edit only moves its declaration") {
     const std::string_view body{R"(
         const Box = struct {

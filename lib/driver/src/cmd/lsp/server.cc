@@ -127,13 +127,14 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/documentSymbol" || method == "workspace/symbol" ||
            method == "textDocument/completion" || method == "textDocument/references" ||
            method == "textDocument/rename" || method == "textDocument/prepareRename" ||
-           method == "textDocument/signatureHelp";
+           method == "textDocument/signatureHelp" || method == "textDocument/implementation";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
 auto needs_complete(std::string_view method) -> bool {
     return method == "textDocument/references" || method == "textDocument/prepareRename" ||
-           method == "textDocument/rename" || method == "workspace/symbol";
+           method == "textDocument/rename" || method == "workspace/symbol" ||
+           method == "textDocument/implementation";
 }
 
 // The client's answer to a request the server sent it
@@ -473,6 +474,7 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
     if (method == "textDocument/completion") { return handle_completion(message, snap); }
     if (method == "textDocument/references") { return handle_references(message, snap); }
+    if (method == "textDocument/implementation") { return handle_implementation(message, snap); }
     if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
     ASSERT(method == "textDocument/rename", "Only an analysis query is answered from one");
     return handle_rename(message, snap);
@@ -700,6 +702,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"hoverProvider", true},
         {"signatureHelpProvider", {{"triggerCharacters", lsp::json::array({"(", ","})}}},
         {"definitionProvider", true},
+        {"implementationProvider", true},
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
         {"completionProvider", {{"triggerCharacters", lsp::json::array({"."})}}},
@@ -870,6 +873,27 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
     if (!symbol) { return locations; }
     for (const auto& ref : snap.references().uses_of(*symbol)) {
         if (ref != *definition) { locations.push_back(location_of(ref)); }
+    }
+    return locations;
+}
+
+auto lsp_server::handle_implementation(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
+    const auto symbol{lsp::symbol_at(snap.manager(), *at->module, at->target)};
+    if (!symbol) { return lsp::json{}; }
+
+    // An interface or its member goes to what implements it, and an impl's member back to it
+    location_writer location_of{snap};
+    auto            locations = lsp::json::array();
+    for (const auto& found : snap.relations().implementations_of(*symbol)) {
+        locations.push_back(location_of(found));
+    }
+    if (!locations.empty()) { return locations; }
+    if (const auto required{lsp::interface_member_of(snap.manager(), *symbol)}) {
+        locations.push_back(location_of(lsp::location_of(*required)));
     }
     return locations;
 }

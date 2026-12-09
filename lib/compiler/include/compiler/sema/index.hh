@@ -60,7 +60,24 @@ class symbol_table {
     // `Box.new.w`: the names from the module's top level down to the symbol
     [[nodiscard]] auto path_of(const mod::module_t& m, const symbol& s) const -> std::string;
 
+    // The symbol whose declaration holds `at` most closely, which a name at `at` is written in
+    [[nodiscard]] auto enclosing(source_location at) const -> stdx::option<const symbol&>;
+    // The symbols declared directly in `s`'s declaration: a type's fields and members
+    [[nodiscard]] auto children(const symbol& s) const -> std::vector<gsl::not_null<const symbol*>>;
+    // The symbol `s` is declared in
+    [[nodiscard]] auto container(const symbol& s) const -> stdx::option<const symbol&>;
+
   private:
+    // A declaration that holds names: where it's written, the symbol it declares if it does, and
+    // the holder around it
+    struct scope {
+        source_span       span;
+        stdx::option<u32> symbol;
+        stdx::opt_size    parent;
+    };
+
+  private:
+    std::vector<scope>                       scopes_; // by where each starts, outer before inner
     std::vector<symbol>                      symbols_;
     ankerl::unordered_dense::map<usize, u32> by_name_; // a name node's index to its symbol
     ankerl::unordered_dense::map<u64, u32>   by_key_;

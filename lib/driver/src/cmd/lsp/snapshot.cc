@@ -29,6 +29,7 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
@@ -266,6 +267,11 @@ auto analysis_snapshot::source_of(const std::filesystem::path& path)
 auto analysis_snapshot::references() -> const reference_index& {
     std::call_once(references_found_, [this] { references_.emplace(manager()); });
     return *references_;
+}
+
+auto analysis_snapshot::relations() -> const relation_index& {
+    std::call_once(relations_found_, [this] { relations_.emplace(manager()); });
+    return *relations_;
 }
 
 auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {

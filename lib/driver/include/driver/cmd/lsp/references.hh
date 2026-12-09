@@ -39,6 +39,22 @@ namespace ghoti::lsp {
                                           const mod::module_t&       module,
                                           source_location target) -> stdx::option<located_span>;
 
+// A symbol whatever module object holds it: its file and its key there
+struct symbol_id {
+    std::filesystem::path path;
+    u64                   key;
+
+    [[nodiscard]] auto operator==(const symbol_id&) const noexcept -> bool = default;
+};
+
+struct symbol_id_hash {
+    [[nodiscard]] static auto operator()(const symbol_id& id) noexcept -> u64 {
+        return stdx::hasher{std::filesystem::hash_value(id.path)}.combine(id.key).finalize();
+    }
+};
+
+[[nodiscard]] auto id_of(const sema::index::symbol_ref& symbol) -> symbol_id;
+
 // Every use of each symbol in a module graph, found in one pass over its names
 class reference_index {
   public:
@@ -51,24 +67,6 @@ class reference_index {
     [[nodiscard]] auto uses_of(const mod::module_manager& manager,
                                const located_span&        definition) const
         -> gsl::span<const located_span>;
-
-  private:
-    // A symbol whatever module object holds it: its file and its key there
-    struct symbol_id {
-        std::filesystem::path path;
-        u64                   key;
-
-        [[nodiscard]] auto operator==(const symbol_id&) const noexcept -> bool = default;
-    };
-
-    struct symbol_id_hash {
-        [[nodiscard]] static auto operator()(const symbol_id& id) noexcept -> u64 {
-            return stdx::hasher{std::filesystem::hash_value(id.path)}.combine(id.key).finalize();
-        }
-    };
-
-  private:
-    [[nodiscard]] static auto id_of(const sema::index::symbol_ref& symbol) -> symbol_id;
 
   private:
     ankerl::unordered_dense::map<symbol_id, std::vector<located_span>, symbol_id_hash> uses_;
