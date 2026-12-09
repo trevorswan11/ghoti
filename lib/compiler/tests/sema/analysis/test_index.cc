@@ -69,8 +69,8 @@ namespace {
     return m.index.symbols().path_of(m, declared(m, name, nth));
 }
 
-// The type of the `nth` node of one kind, in the order the parser made them. A call or an index
-// starts at its bracket, so its text doesn't pick it out
+// The type of the `nth` node of one kind, in the order the parser made them.
+// A call or an index starts at its bracket, so its text doesn't pick it out
 template <typename Node>
 [[nodiscard]] auto typed_nth(const mod::module_t& m, usize nth) -> std::string {
     for (const auto id : m.ast.nodes_of<Node>()) {

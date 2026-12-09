@@ -116,8 +116,7 @@ class module_index {
 
     [[nodiscard]] auto symbols() const noexcept -> const symbol_table& { return symbols_; }
 
-    // Whether analysis pass `pass` types the expression node at `node`. The first pass to reach a
-    // node keeps it, so a generic body's first instance stands for the others
+    // Whether analysis pass `pass` types the expression node at `node`, kept by the first pass
     [[nodiscard]] auto claim(usize node, u32 pass) -> bool;
 
   private:
