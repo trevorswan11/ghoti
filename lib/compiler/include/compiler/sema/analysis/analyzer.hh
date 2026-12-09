@@ -1685,8 +1685,8 @@ class analyzer {
     auto warn_deprecated_field(sema::type& type, usize index, const source& src) -> void;
     [[nodiscard]] auto quiet_deprecation() const -> bool;
     // The LSP index (index.cc): a name's type, and the declaration a member access reaches
-    auto note_type(inst_id inst, const operand& value) -> void;
-    auto note_type_at(const source& src, const operand& value) -> void;
+    auto               note_type(inst_id inst, const operand& value) -> void;
+    auto               note_type_at(const source& src, const operand& value) -> void;
     [[nodiscard]] auto is_typed(const operand& value) -> bool;
     // The type of an expression that isn't a name, which its last instruction gives
     auto note_expression(ast::node_id node, const operand& value) -> void;

@@ -783,8 +783,8 @@ auto analyzer::compare_tag(const binary_info& info,
     const auto name{literal_name(literal)};
     const auto index{TRY(field_index(union_type, name, src))};
     if (comp_.indexing(u_)) { note_field(src_of(literal.inst), union_type, index); }
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    auto&      pool{comp_.constants()};
+    auto& bool_type{builtin(sema::type_kind::BOOL)};
+    auto& pool{comp_.constants()};
 
     if (const auto known{comptime_value(tagged)}) {
         const auto un{known_as<ip::union_value>(pool, *known)};

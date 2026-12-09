@@ -64,8 +64,7 @@ class relation_index {
     [[nodiscard]] auto impls_for(const sema::index::symbol_ref& symbol) const
         -> gsl::span<const impl_block>;
 
-    // What implements `symbol`: each block's target for an interface, and each block's member of
-    // the same name for an interface's member
+    // What implements `symbol`: block targets for an interface, or matching members for its items
     [[nodiscard]] auto implementations_of(const sema::index::symbol_ref& symbol) const
         -> std::vector<located_span>;
 

@@ -215,17 +215,11 @@ auto analyzer::note_field(const source& src, sema::type& type, usize index) -> v
     if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
         st && index < st->ast_fields.size()) {
         const auto& field{st->ast_fields[index]};
-        note_member(src,
-                    st->enclosing,
-                    ast::node_id{field.name},
-                    st->type_at(index));
+        note_member(src, st->enclosing, ast::node_id{field.name}, st->type_at(index));
     } else if (const auto ut{type.get_data().as_opt<sema::types::union_t>()};
                ut && index < ut->ast_fields.size()) {
         const auto& field{ut->ast_fields[index]};
-        note_member(src,
-                    ut->enclosing,
-                    ast::node_id{field.name},
-                    ut->type_at(index));
+        note_member(src, ut->enclosing, ast::node_id{field.name}, ut->type_at(index));
     }
 }
 
