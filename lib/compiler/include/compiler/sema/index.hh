@@ -68,12 +68,11 @@ class symbol_table {
     [[nodiscard]] auto container(const symbol& s) const -> stdx::option<const symbol&>;
 
   private:
-    // A declaration that holds names: where it's written, the symbol it declares if it does, and
-    // the holder around it
+    // A declaration that holds names
     struct scope {
-        source_span       span;
-        stdx::option<u32> symbol;
-        stdx::opt_size    parent;
+        source_span       span;   // Where the declaration is written
+        stdx::option<u32> symbol; // The symbol it declares if it does
+        stdx::opt_size    parent; // The holder around the symbol
     };
 
   private:
@@ -113,8 +112,7 @@ class module_index {
     // Records a name, replacing what an earlier record said of the same text
     auto add(occurrence found) -> void { occurrences_.emplace_back(std::move(found)); }
 
-    // Orders the names by position, each kept once, and reads the module's declarations. Run again
-    // after more names are added
+    // Orders the names by position, each kept once, and reads the module's declarations
     auto finish(const mod::module_t& m) -> void;
 
     // Adds the names of `older` this index has nothing at, as a module carried over an edit does
