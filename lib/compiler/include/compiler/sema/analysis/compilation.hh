@@ -497,6 +497,8 @@ class compilation {
                               const stdx::option<diagnostic_note>& note = stdx::none)
         -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
+    // A number, a `bool` or a variant as it's written, none for anything else
+    [[nodiscard]] auto shown_value(ip::index value) -> stdx::option<std::string>;
     // The name an interface in `m` writes beside the method whose signature is `signature`
     [[nodiscard]] auto interface_method_name(const mod::module_t& m, ast::node_id signature)
         -> stdx::option<ast::node_id>;

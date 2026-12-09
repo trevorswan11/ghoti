@@ -29,6 +29,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/symbol_record.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 
@@ -74,20 +75,6 @@ auto attribute_hover(const mod::module_t& entry, source_location target) -> stdx
 
     return markdown_hover(
         fmt::format("```ghoti\n@[{}]\n```\n\n---\n\n{}", spec->signature, spec->doc));
-}
-
-// `**Deprecated**: <message>` when `id` refers to a `@[deprecated]` declaration
-auto deprecation_note_for(const stdx::option<sema::declaration_ref>& declaration)
-    -> stdx::option<std::string> {
-    if (!declaration || !declaration->owner || !declaration->decl) { return stdx::none; }
-    const auto& owner{*declaration->owner};
-    const auto  decl{owner.ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
-    if (!decl || !decl->attributes) { return stdx::none; }
-    const auto deprecation{decl->attributes->find(ast::attribute_kind::DEPRECATED)};
-    if (!deprecation) { return stdx::none; }
-    if (deprecation->args.empty()) { return std::string{"**Deprecated**"}; }
-    const auto message{owner.ast.get_as_opt<ast::string_expr>(deprecation->args.front())};
-    return fmt::format("**Deprecated**: {}", message ? message->value : std::string_view{});
 }
 
 // The declared parameters of the callable a name refers to (or declares)
@@ -314,15 +301,22 @@ auto hover_at(const mod::module_manager& manager,
     const auto type{type_of(module, *name)};
     if (!type) { return generic_hover(module, *name, symbol, declaration); }
 
-    auto doc{doc_comment_for(module, *name, symbol, type)};
-    if (const auto note{deprecation_note_for(declaration)}) {
-        doc = doc ? fmt::format("{}\n\n{}", *note, *doc) : *note;
+    const auto record{symbol.and_then(record_of)};
+    auto       doc{doc_comment_for(module, *name, symbol, type)};
+    if (record && record->deprecation) {
+        const auto note{record->deprecation->empty()
+                            ? std::string{"**Deprecated**"}
+                            : fmt::format("**Deprecated**: {}", *record->deprecation)};
+        doc = doc ? fmt::format("{}\n\n{}", note, *doc) : note;
     }
     auto rendered{render_hover_type(*type, callable_params_for(declaration), type_names)};
     // One instance typed the name, and its declaration says what every instance has
     if (auto written{dependent_annotation(module, *name, symbol)}) {
         rendered = std::move(*written);
     }
+
+    // A constant shows what it evaluated to
+    if (record && record->value) { rendered = fmt::format("{} = {}", rendered, *record->value); }
 
     // A `builtin` declaration shows the std path users write, and where it really lives
     std::string signature{rendered};

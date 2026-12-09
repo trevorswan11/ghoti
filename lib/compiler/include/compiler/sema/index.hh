@@ -137,6 +137,13 @@ class module_index {
 
     [[nodiscard]] auto symbols() const noexcept -> const symbol_table& { return symbols_; }
 
+    // Records what the constant declared at the name node `name` evaluated to, as hover shows it
+    auto               set_value(ast::node_id name, std::string shown) -> void;
+    [[nodiscard]] auto value_of(ast::node_id name) const -> stdx::option<std::string_view>;
+    // Takes each value of `older` this index lacks, at the node `now_at` says its name is now
+    auto adopt_values(const module_index&                               older,
+                      const ankerl::unordered_dense::map<usize, usize>& now_at) -> void;
+
     // Whether `pass` types the node: the first pass keeps it unless one `takes` it over
     [[nodiscard]] auto claim(usize node, u32 pass, bool takes = false) -> bool;
 
@@ -147,6 +154,8 @@ class module_index {
     std::vector<occurrence> occurrences_;
     symbol_table            symbols_;
     std::vector<u32>        typed_by_; // per node, the pass that typed it, none when zero
+    // Per constant's name node, the value it evaluated to
+    ankerl::unordered_dense::map<usize, std::string> values_;
 };
 
 // The span a written name's own identifier covers: a `m.T` type's is its member's

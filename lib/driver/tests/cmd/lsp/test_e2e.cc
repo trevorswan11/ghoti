@@ -106,7 +106,7 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int");
+    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int = 5");
 
     lsp::write_message(proc.stdin_stream(),
                        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "shutdown"}});
@@ -448,7 +448,7 @@ pub const main = fn(): i32 {
     CHECK(hover_at(2, 3, 12) == "fn(w: i32, h: i32 = w * scale): i32");
     // A name inside a default resolves like any other use, and an untyped constant shows its own
     // type
-    CHECK(hover_at(3, 1, 39) == "comptime_int");
+    CHECK(hover_at(3, 1, 39) == "comptime_int = 3");
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -846,7 +846,7 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                            },
                        });
     const auto hover_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int");
+    CHECK(hover_resp["result"]["contents"]["value"] == "comptime_int = 5");
 
     lsp::write_message(proc.stdin_stream(),
                        {
@@ -1955,7 +1955,7 @@ TEST_CASE("ghoti lsp answers a query right after an edit without waiting out the
     CHECK(published["method"] == "textDocument/publishDiagnostics");
     const auto hover = UNWRAP(lsp::read_message(proc->stdout_stream(), std::cerr));
     CHECK(hover["id"] == 2);
-    CHECK(hover["result"]["contents"]["value"] == "comptime_int");
+    CHECK(hover["result"]["contents"]["value"] == "comptime_int = 5");
 
     shut_down(*proc);
 }
