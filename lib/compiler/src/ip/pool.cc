@@ -173,7 +173,7 @@ auto pool::intern(value_data data, stdx::option<sema::type&> type) -> index {
 
     const auto at{next_index()};
     entries_.emplace_back(stdx::none, static_cast<u32>(values_.size()));
-    values_.emplace_back(std::move(data), type);
+    values_.emplace_back(arena_.make<value>(std::move(data), type));
     value_keys_.emplace(std::move(key), at);
     return at;
 }
@@ -182,7 +182,7 @@ auto pool::value_at(index i) const noexcept -> const value& {
     if (in_parent(i)) { return parent_->value_at(i); }
     const auto& e{own(i)};
     ASSERT(!e.type_entry, "The intern pool entry is a type, not a value");
-    return values_[e.value_slot];
+    return *values_[e.value_slot];
 }
 
 } // namespace ghoti::ip

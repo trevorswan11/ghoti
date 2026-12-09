@@ -188,9 +188,9 @@ class pool {
     usize                     base_size_{0};
     bool                      frozen_{false};
     std::vector<entry>        entries_;
-    std::vector<value>        values_;
-    type_key_map_t            type_keys_;
-    value_key_map_t           value_keys_;
+    std::vector<gsl::not_null<value*>> values_;
+    type_key_map_t                     type_keys_;
+    value_key_map_t                    value_keys_;
 };
 
 } // namespace ghoti::ip

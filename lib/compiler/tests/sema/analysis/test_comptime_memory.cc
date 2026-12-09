@@ -288,6 +288,18 @@ TEST_CASE("Range copies and memory builtins write compile-time memory") {
     CHECK(run.int_value("filled_digits") == 712);
 }
 
+TEST_CASE("A `@bitCast` of an array a range copy filled reads every copied byte") {
+    const auto run{helpers::analyze_accepted(R"(
+        const via_cast = fn(bytes: []u8): u64 {
+            let mut buf: [8]mut u8 = undefined;
+            @memcpy(buf[0..], bytes[0..8]);
+            return @bitCast(u64, buf);
+        };
+        const folded = via_cast("ABCDEFGH");
+    )")};
+    CHECK(run.int_text("folded") == "5208208757389214273"); // 0x4847464544434241
+}
+
 TEST_CASE("A range copy takes an untyped `.{...}` source and a dereferenced range") {
     const auto outcome{built_source(R"(
         pub const main = fn(): i32 {

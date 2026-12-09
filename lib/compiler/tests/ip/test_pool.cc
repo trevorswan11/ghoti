@@ -5,6 +5,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
 #include "compiler/gir/const_value.hh"
@@ -93,6 +94,23 @@ TEST_CASE("Strings, markers, and composite values each get their own entry") {
     CHECK(pool.intern(ip::aggregate_value{{one, stdx::none}}) != pair);
     CHECK(pool.intern(ip::union_value{"a", {one}}) != pool.intern(ip::union_value{"b", {one}}));
     CHECK(pool.intern(ip::address_value{"g", {}}) != pool.intern(ip::address_value{"g", {one}}));
+}
+
+TEST_CASE("A value read from the pool stays put while more are interned") {
+    ghoti::arena    arena;
+    sema::type_pool types{arena};
+    auto&           pool{types.intern()};
+    auto&           u8_type{*types[int_key(8, false)]};
+
+    // Short enough to sit inline in the string, so a moved value would leave nothing behind
+    const auto  text{pool.intern(std::string{"ABCDEFGH"})};
+    const auto& held{pool.value_at(text)};
+    const auto* chars{held.data.as<std::string>().data()};
+    for (u64 i{0}; i < 4'096; ++i) { DISCARD(pool.intern(i, u8_type)); }
+
+    CHECK(&pool.value_at(text) == &held);
+    CHECK(held.data.as<std::string>().data() == chars);
+    CHECK(held.data.as<std::string>() == "ABCDEFGH");
 }
 
 TEST_CASE("Evaluator values come back from the pool as they went in") {
