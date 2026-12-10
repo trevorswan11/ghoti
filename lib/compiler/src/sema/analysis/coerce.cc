@@ -328,7 +328,10 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
             return stdx::none;
         }
 
-        return operand{TRY(init_as(init->inst, target, src))};
+        // `.{ ... }` has a type only once it meets one, which is when hover and hints learn it
+        auto value{operand{TRY(init_as(init->inst, target, src))}};
+        note_type(init->inst, value);
+        return value;
     }
 
     auto& from{type_of(op)};

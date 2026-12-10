@@ -80,6 +80,7 @@ TEST_CASE("ghoti lsp reads which inlay hints to show from initializationOptions"
                                                       {"implicitTypes", true}}}}}};
     session.open(URI, SOURCE);
     CHECK(hints_of(session, URI) == std::vector<std::string>{
+                                        "2:47 Point",
                                         "13:4 &mut ",
                                     });
 }
@@ -96,7 +97,7 @@ TEST_CASE("ghoti lsp hints only the range asked for") {
     CHECK(response["result"].size() == 2);
 }
 
-TEST_CASE("ghoti lsp hints the enum an implicit access names") {
+TEST_CASE("ghoti lsp hints the type an implicit access or initializer stands for") {
     lsp_session session{
         {.initialization_options = {{"inlayHints",
                                      {{"variableTypes", false}, {"implicitTypes", true}}}}}};
@@ -109,7 +110,7 @@ pub const main = fn(): i32 {
     return p.a;
 };
 )");
-    CHECK(hints_of(session, URI) == std::vector<std::string>{"3:21 Color"});
+    CHECK(hints_of(session, URI) == std::vector<std::string>{"3:21 Color", "4:20 Pair"});
 }
 
 TEST_CASE("ghoti lsp leaves a generic body's types unhinted, since analysis typed one instance") {

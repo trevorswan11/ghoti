@@ -305,7 +305,7 @@ class hint_writer {
         }
     }
 
-    // `.red` reads `Color.red`, a field name of an initializer left out
+    // `.red` reads `Color.red`, `.{ ... }` reads `Point.{ ... }`
     auto implicit_types() -> void {
         ankerl::unordered_dense::set<usize> field_names;
         for (const auto id : tree_.nodes_of<ast::initializer_expr>()) {
@@ -313,6 +313,7 @@ class hint_writer {
             for (const auto& entry : init.initializers) {
                 if (entry.member) { field_names.insert(ast::node_id{*entry.member}.get_index()); }
             }
+            if (!init.object_type) { implicit_type(id); }
         }
         for (const auto id : tree_.nodes_of<ast::implicit_access_expr>()) {
             if (!field_names.contains(id.get_index())) { implicit_type(id); }
@@ -320,7 +321,12 @@ class hint_writer {
     }
 
     auto implicit_type(ast::node_id id) -> void {
-        const auto at{tree_.location_of(id)};
+        // An untyped initializer's node starts at its `{`, after the `.` the hint goes before
+        auto at{tree_.location_of(id)};
+        if (id.is<ast::initializer_expr>() && at.column > 0 &&
+            module_.source_between({at.line, at.column - 1}, at) == ".") {
+            at.column -= 1;
+        }
         if (!in_range(at) || in_generic(at)) { return; }
         const auto type{module_.get_sema_type_opt(id)};
         if (!type || type->get_kind() == sema::type_kind::ENUM_LITERAL) { return; }
