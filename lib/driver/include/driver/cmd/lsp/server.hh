@@ -150,6 +150,8 @@ class lsp_server final : public command {
         -> lsp::request_result<lsp::json>;
     auto handle_code_lens(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
+    auto handle_semantic_tokens(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
     auto handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -219,6 +221,13 @@ class lsp_server final : public command {
     ankerl::unordered_dense::map<u64, document_versions> versions_analyzed_;
     // What each file's diagnostics were last published as, by its canonical path
     ankerl::unordered_dense::map<std::string, lsp::json> published_;
+    // Each open document's last whole semantic tokens, which a delta request edits
+    struct semantic_result {
+        std::string      id;
+        std::vector<u32> data;
+    };
+    ankerl::unordered_dense::map<std::string, semantic_result> semantic_results_;
+    u64                                                        next_semantic_result_{0};
     // What each file's diagnostics are now, for a client that asks for them
     lsp::diagnostic_reports reports_;
     // The client asks for diagnostics itself, so none are pushed to it

@@ -1457,6 +1457,10 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
         read<bool>(init_resp["result"]["capabilities"]["codeLensProvider"]["resolveProvider"]));
     CHECK(init_resp["result"]["capabilities"]["executeCommandProvider"]["commands"][0] ==
           "ghoti.showReferences");
+    const auto tokens{init_resp["result"]["capabilities"]["semanticTokensProvider"]};
+    CHECK(read<bool>(tokens["range"]));
+    CHECK(read<bool>(tokens["full"]["delta"]));
+    CHECK(tokens["legend"]["tokenModifiers"].size() == 6);
     CHECK(init_resp["result"]["capabilities"]["documentOnTypeFormattingProvider"]
                    ["firstTriggerCharacter"] == "}");
     lsp::write_message(

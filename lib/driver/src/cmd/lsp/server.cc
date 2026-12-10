@@ -55,6 +55,7 @@
 #include "driver/cmd/lsp/rename.hh"
 #include "driver/cmd/lsp/request_pool.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "driver/cmd/lsp/semantic_tokens.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/source_actions.hh"
@@ -164,7 +165,7 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "workspace/willRenameFiles" || is_hierarchy(method) ||
            method == "textDocument/diagnostic" || method == "workspace/diagnostic" ||
            method == "textDocument/codeAction" || method == "textDocument/inlayHint" ||
-           method == "textDocument/codeLens";
+           method == "textDocument/codeLens" || method.starts_with("textDocument/semanticTokens/");
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -596,6 +597,9 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (method == "textDocument/documentLink") { return handle_document_link(message, snap); }
     if (method == "textDocument/inlayHint") { return handle_inlay_hint(message, snap); }
     if (method == "textDocument/codeLens") { return handle_code_lens(message, snap); }
+    if (method.starts_with("textDocument/semanticTokens/")) {
+        return handle_semantic_tokens(message, snap);
+    }
     if (method == "textDocument/signatureHelp") { return handle_signature_help(message, snap); }
     if (method == "textDocument/documentSymbol") { return handle_document_symbol(message, snap); }
     if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
@@ -920,6 +924,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"selectionRangeProvider", true},
         {"inlayHintProvider", true},
         {"codeLensProvider", {{"resolveProvider", false}}},
+        {"semanticTokensProvider",
+         {{"legend", lsp::semantic_tokens_legend()}, {"range", true}, {"full", {{"delta", true}}}}},
         {"executeCommandProvider", {{"commands", lsp::json::array({SHOW_REFERENCES})}}},
         {"diagnosticProvider",
          {{"identifier", "ghoti"},
@@ -1008,6 +1014,7 @@ auto lsp_server::handle_did_close(lsp::json_view message, state& server)
     PROFILE_FUNCTION();
     if (const auto path{TRY(document_path(message.member("params")))}) {
         versions_.erase(document_key(*path));
+        semantic_results_.erase(document_key(*path));
         server.store.close(*path);
         note_edit(server);
     }
@@ -1105,6 +1112,42 @@ auto lsp_server::handle_code_lens(lsp::json_view message, lsp::analysis_snapshot
         }
     }
     return lenses;
+}
+
+auto lsp_server::handle_semantic_tokens(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    const auto module{path ? snap.module_of(*path) : stdx::none};
+    const auto method{message.value("method", "")};
+    if (method == "textDocument/semanticTokens/range") {
+        if (!module) { return lsp::json{{"data", lsp::json::array()}}; }
+        const auto range{params.member("range")};
+        const auto start{TRY(lsp::source_position(module->source, range.member("start")))};
+        const auto end{TRY(lsp::source_position(module->source, range.member("end")))};
+        return lsp::json{{"data",
+                          lsp::token_data(lsp::semantic_tokens(
+                              snap.manager(), *module, source_span{start, end}))}};
+    }
+    if (!module) { return lsp::json{{"data", lsp::json::array()}}; }
+
+    // A delta from the result the client holds, or the whole of it when the server has lost that
+    auto       data{lsp::semantic_tokens(snap.manager(), *module, stdx::none)};
+    const auto key{document_key(*path)};
+    const auto id{std::to_string(++next_semantic_result_)};
+    const auto previous{params.member("previousResultId").get_as_opt<std::string>()};
+    const auto held{semantic_results_.find(key)};
+    lsp::json  result;
+    if (method == "textDocument/semanticTokens/full/delta" && previous &&
+        held != semantic_results_.end() && held->second.id == *previous) {
+        result = lsp::json{{"resultId", id},
+                           {"edits", lsp::semantic_token_edits(held->second.data, data)}};
+    } else {
+        result = lsp::json{{"resultId", id}, {"data", lsp::token_data(data)}};
+    }
+    semantic_results_.insert_or_assign(key, semantic_result{.id = id, .data = std::move(data)});
+    return result;
 }
 
 auto lsp_server::handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
