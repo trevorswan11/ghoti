@@ -100,6 +100,38 @@ auto doc_comment_for(const mod::module_t&                         entry,
     return stdx::none;
 }
 
+// The doc an alias like `const math = std.math;` takes from what its path names: that symbol's
+// `///`, then the doc of what it aliases in turn, then a module's `//!`
+auto alias_doc(const found_declaration& alias, usize depth = 0) -> stdx::option<std::string> {
+    constexpr usize MAX_ALIAS_DEPTH{8};
+    const auto&     owner{*alias.owner};
+    if (depth > MAX_ALIAS_DEPTH || !alias.decl->value) { return stdx::none; }
+    ast::node_id named{*alias.decl->value};
+    if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(named)}) {
+        named = dot->member;
+    } else if (!owner.ast.get_as_opt<ast::identifier_expr>(named)) {
+        return stdx::none;
+    }
+    const auto use{owner.index.of(named, owner)};
+    if (!use) { return stdx::none; }
+
+    if (use->symbol) {
+        const auto& home{*use->symbol->owner};
+        if (const auto doc{home.ast.doc_for(location_of(*use->symbol).span)}) {
+            return std::string{*doc};
+        }
+        if (const auto next{statement_of(*use->symbol)}) {
+            if (auto doc{alias_doc(*next, depth + 1)}) { return doc; }
+        }
+    }
+    const auto type{type_of(owner, *use)};
+    const auto module{type ? type->get_data().as_opt<sema::types::module_t>() : stdx::none};
+    if (module && !module->imported.ast.module_doc().empty()) {
+        return std::string{module->imported.ast.module_doc()};
+    }
+    return stdx::none;
+}
+
 // The token covering `target`, lexing the file up to it
 auto token_at(std::string_view source, source_location target) -> stdx::option<syntax::token_t> {
     syntax::lexer lexer{source};
@@ -796,6 +828,14 @@ class name_card_builder {
         return found_ ? aliased_function(*found_) : stdx::none;
     }
 
+    // Whether the declaration has a `///` of its own
+    auto written_doc() const -> bool {
+        const auto&       tree{found_->owner->ast};
+        const source_span span{tree.location_of(found_->decl->name),
+                               tree.end_location_of(found_->decl->name)};
+        return tree.doc_for(span).has_value();
+    }
+
     auto doc() const -> stdx::option<std::string> {
         auto doc{doc_comment_for(module_, name_, symbol_, type_)};
         // The `builtin` module is named without an import, so nothing typed it
@@ -814,14 +854,11 @@ class name_card_builder {
                 }
             }
         }
-        // An alias without docs of its own reads the function's
-        if (!doc && !type_) {
-            if (const auto target{aliased()}) {
-                const auto&       owner{*target->owner};
-                const source_span span{owner.ast.location_of(target->decl->name),
-                                       owner.ast.end_location_of(target->decl->name)};
-                if (const auto found{owner.ast.doc_for(span)}) { doc = std::string{*found}; }
-            }
+        // An alias without a `///` of its own reads what it names, before any module's `//!`
+        const bool constant{found_ && found_->decl->has_modifier(ast::decl_modifiers::COMPTIME) &&
+                            !found_->decl->has_modifier(ast::decl_modifiers::MUT)};
+        if (constant && !written_doc()) {
+            if (auto inherited{alias_doc(*found_)}) { doc = std::move(inherited); }
         }
         if (record_ && record_->deprecation) {
             const auto note{record_->deprecation->empty()
