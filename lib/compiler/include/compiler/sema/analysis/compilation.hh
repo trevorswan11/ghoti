@@ -359,6 +359,8 @@ class compilation {
     // Compares the impls of each interface once all are registered: one whose pattern another's
     // covers wins for the types it names, and any other overlap is reported where it's written
     auto check_impl_coherence() -> void;
+    // Records that `entry`'s block applies to `target`, for completion to list its members
+    auto note_applied_impl(const impl_entry& entry, const sema::type& target) -> void;
     // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
     [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
         return specific_over_.contains({&more, &less});

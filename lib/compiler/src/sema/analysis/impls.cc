@@ -1124,8 +1124,18 @@ auto compilation::apply_impl(const impl_entry&                           entry,
     if (is_derived(entry) && !TRY(derived_fields_hold(applied))) { return {}; }
     if (!applied.params.empty() && !checking_bounds()) { note_bounded_impl(entry); }
     impl_instances_.insert_or_assign(key, applied);
+    if (opts_.index) { note_applied_impl(entry, target); }
     found.emplace_back(&applied);
     return {};
+}
+
+auto compilation::note_applied_impl(const impl_entry& entry, const sema::type& target) -> void {
+    // A derive has no block of its own to list members from
+    const auto node{entry.owner->uir->decl_at(entry.decl).node};
+    if (!node || !node->is<ast::impl_stmt>()) { return; }
+    auto&                    held{ctx_.applied_impls[&target]};
+    const sema::applied_impl site{.owner = entry.owner->source, .block = *node};
+    if (!std::ranges::contains(held, site)) { held.emplace_back(site); }
 }
 
 auto compilation::derived_requirement(const impl_entry& entry, sema::type& required)

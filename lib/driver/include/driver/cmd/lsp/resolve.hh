@@ -9,6 +9,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
@@ -34,9 +35,7 @@ struct found_declaration {
     gsl::not_null<const ast::decl_stmt*> decl;
 };
 
-// Follows `path` from `from`'s top level through `builtin`, imports and aliases like
-// `pub const Comparable = builtin.Comparable;` to the declaration it names. This reads only syntax,
-// so it works in bodies Sema hasn't analyzed
+// Resolves `path` from `from`'s top level via `builtin`, imports, and aliases (syntax-only)
 [[nodiscard]] auto resolve_declaration(const mod::module_manager&        manager,
                                        const mod::module_t&              from,
                                        gsl::span<const std::string_view> path)
@@ -52,9 +51,12 @@ struct found_declaration {
 [[nodiscard]] auto statement_of(const sema::index::symbol_ref& symbol)
     -> stdx::option<found_declaration>;
 
-// The function an alias like `pub const println = stdio.println;` names, followed through the
-// index, so it's found where syntax alone can't reach, like inside an `@cfg` block
+// Function named by an alias via the index, reaching targets syntax alone misses (e.g., `@cfg`)
 [[nodiscard]] auto aliased_function(const found_declaration& alias)
     -> stdx::option<found_declaration>;
+
+// Interface in `owner` declaring `member`'s name, wherever written (e.g., in a constructor)
+[[nodiscard]] auto interface_holding(const mod::module_t& owner, ast::node_id member)
+    -> stdx::option<const ast::interface_expr&>;
 
 } // namespace ghoti::lsp

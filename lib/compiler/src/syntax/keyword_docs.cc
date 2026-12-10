@@ -8,7 +8,6 @@
 
 #include <stdx/option.hh>
 
-
 namespace ghoti::syntax {
 
 namespace {

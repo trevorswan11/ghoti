@@ -1,5 +1,6 @@
 #include "driver/cmd/lsp/resolve.hh"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <string_view>
@@ -136,6 +137,24 @@ auto aliased_function(const found_declaration& alias) -> stdx::option<found_decl
     const bool callable{target && target->decl.get() != alias.decl.get() && target->decl->value &&
                         target->owner->ast.get_as_opt<ast::function_expr>(*target->decl->value)};
     return callable ? target : stdx::none;
+}
+
+auto interface_holding(const mod::module_t& owner, ast::node_id member)
+    -> stdx::option<const ast::interface_expr&> {
+    const auto is_member{[&](ast::identifier_handle name) {
+        return ast::node_id{name}.get_index() == member.get_index();
+    }};
+    for (const auto id : owner.ast.nodes_of<ast::interface_expr>()) {
+        const auto& iface{owner.ast.get_as<ast::interface_expr>(id)};
+        const bool  holds{
+            std::ranges::any_of(iface.methods, [&](const auto& m) { return is_member(m.name); }) ||
+            std::ranges::any_of(iface.assoc_types,
+                                [&](const auto& a) { return is_member(a.name); }) ||
+            std::ranges::any_of(iface.assoc_consts,
+                                [&](const auto& a) { return is_member(a.name); })};
+        if (holds) { return iface; }
+    }
+    return stdx::none;
 }
 
 } // namespace ghoti::lsp

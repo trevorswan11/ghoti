@@ -1,6 +1,9 @@
 #pragma once
 
+#include <stdx/option.hh>
+
 #include "compiler/module/module.hh"
+#include "compiler/sema/context.hh"
 #include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -9,19 +12,20 @@
 
 namespace ghoti::lsp {
 
-// After `x.` in a generic function whose parameter `x` has a type bounded by `where T: I` or
-// written `impl I`: the methods and constants of `I` and of every interface it requires. Null when
-// `target` isn't after such a receiver
+// Members after `x.` for `where T: I` or `impl I` params: `I` + required items; null if not
 [[nodiscard]] auto bound_member_completions(const mod::module_manager& manager,
                                             const mod::module_t&       module,
                                             source_location            target) -> json;
 
-// After `x.` where analysis typed `x`: the members of its type, null when it has no listable type
-[[nodiscard]] auto receiver_member_completions(const mod::module_manager& manager,
-                                               const relation_index&      relations,
-                                               const sema::type_name_map& type_names,
-                                               const mod::module_t&       module,
-                                               const completion_context&  context) -> json;
+// Members after `x.` if typed: own type plus `applied` impls (including blanket)
+[[nodiscard]] auto
+receiver_member_completions(const mod::module_manager&                  manager,
+                            const relation_index&                       relations,
+                            const sema::type_name_map&                  type_names,
+                            const mod::module_t&                        module,
+                            const completion_context&                   context,
+                            stdx::option<const sema::applied_impl_map&> applied = stdx::none)
+    -> json;
 
 // After a `.` with no receiver: the variants and static members of the type expected there
 [[nodiscard]] auto implicit_member_completions(const mod::module_manager& manager,

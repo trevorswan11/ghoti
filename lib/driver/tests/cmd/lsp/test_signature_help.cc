@@ -229,6 +229,55 @@ TEST_CASE("signature help inside a struct initializer lists its fields") {
     CHECK_FALSE(lsp::initializer_context_at("if (a) { b = 1; ", {0, 16}));
 }
 
+TEST_CASE(
+    "signature help inside an anonymous initializer lists the fields of the type it's given") {
+    const std::string_view source{
+        "const Point = struct { x: i32, y: i32 = 0 };\n"
+        "const draw = fn(p: Point): i32 { return p.x; };\n"
+        "pub const main = fn(): i32 { let q: Point = .{ .x = 1, .y = 2 }; return draw(.{ .x = 3, "
+        ".y = 4 }) + q.x; };\n"};
+
+    // An annotation names the type, and so does the parameter an argument fills
+    const auto declared = help_at(source, {2, 60});
+    INFO(declared.dump());
+    REQUIRE(declared.is_object());
+    CHECK(declared["signatures"][0]["label"] == "Point{ x: i32, y: i32 = 0 }");
+    CHECK(active_parameter(declared) == "y: i32 = 0");
+
+    const auto argument = help_at(source, {2, 93});
+    INFO(argument.dump());
+    REQUIRE(argument.is_object());
+    CHECK(argument["signatures"][0]["label"] == "Point{ x: i32, y: i32 = 0 }");
+    CHECK(active_parameter(argument) == "y: i32 = 0");
+
+    const auto context{lsp::initializer_context_at("let p: Point = .{ .x = 1, .", {0, 27})};
+    REQUIRE(context);
+    CHECK(context->anonymous);
+    CHECK(context->type_at);
+    // A positional `.{ a, b }` isn't a struct's initializer
+    CHECK_FALSE(lsp::initializer_context_at("let a = .{ 1, ", {0, 14}));
+}
+
+TEST_CASE("signature help on a generic impl's method shows it as written and as instantiated") {
+    const auto help =
+        help_at("const Ext = fn(comptime T: type): type {\n"
+                "    return interface {\n"
+                "        /// Twice the value.\n"
+                "        pub const twice = fn(self, b: T): T;\n"
+                "    };\n"
+                "};\n"
+                "impl(T: type) Ext(T) for T where (@typeInfo(@TypeOf(T)) == .int) {\n"
+                "    pub const twice = fn(self, b: T): T { return self + self + b; };\n"
+                "}\n"
+                "pub const main = fn(): i32 { let x: i32 = 3; return x.twice(1); };\n",
+                {9, 60});
+    INFO(help.dump());
+    REQUIRE(help.is_object());
+    REQUIRE(help["signatures"].size() == 2);
+    CHECK(help["signatures"][0]["label"] == "twice(b: T): T");
+    CHECK(help["signatures"][1]["label"] == "twice(b: i32): i32");
+}
+
 TEST_CASE("signature help is null outside a call") {
     CHECK(help_at("pub const main = fn(): i32 { return 0; };\n", {0, 36}).is_null());
 }

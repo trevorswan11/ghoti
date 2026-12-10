@@ -72,6 +72,22 @@ constexpr usize MAX_ALIAS_DEPTH{16};
     return stdx::none;
 }
 
+// The interface a declaration holds, or the one a constructor like returns
+[[nodiscard]] auto interface_declared_by(const mod::module_t& owner, ast::node_id decl_node)
+    -> stdx::option<const ast::interface_expr&> {
+    const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(decl_node)};
+    if (!decl || !decl->value) { return stdx::none; }
+    if (const auto iface{owner.ast.get_as_opt<ast::interface_expr>(*decl->value)}) { return iface; }
+    if (!owner.ast.get_as_opt<ast::function_expr>(*decl->value)) { return stdx::none; }
+    const source_span span{owner.ast.location_of(*decl->value),
+                           owner.ast.end_location_of(*decl->value)};
+    for (const auto id : owner.ast.nodes_of<ast::interface_expr>()) {
+        const auto at{owner.ast.location_of(id)};
+        if (span.start <= at && at < span.end) { return owner.ast.get_as<ast::interface_expr>(id); }
+    }
+    return stdx::none;
+}
+
 // An interface declaration with the module that holds it
 struct found_interface {
     gsl::not_null<const mod::module_t*>       owner;
@@ -280,22 +296,29 @@ class member_list {
 
     // The methods of each `impl` block written for the type `symbol` declares
     auto add_impls(const relation_index& relations, const sema::index::symbol_ref& symbol) -> void {
-        const auto impls{relations.impls_for(symbol)};
-        for (const auto& impl : impls) {
-            add_declared(*impl.owner, impl.owner->ast.get_as<ast::impl_stmt>(impl.block).members);
+        for (const auto& impl : relations.impls_for(symbol)) { add_block(*impl.owner, impl.block); }
+    }
+
+    // The methods of `block`, then what it leaves to its interface's defaults
+    auto add_block(const mod::module_t& owner, ast::node_id block) -> void {
+        const auto& written{owner.ast.get_as<ast::impl_stmt>(block)};
+        add_declared(owner, written.members);
+        if (reach_ == member_reach::IMPLICIT || !written.interface_type) { return; }
+
+        // The interface is the head of what the block names, `I` of `I(T)`
+        auto use{owner.index.of(*written.interface_type, owner)};
+        if (const auto call{owner.ast.get_as_opt<ast::call_expr>(*written.interface_type)}) {
+            ast::node_id callee{call->function};
+            if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(callee)}) {
+                callee = dot->member;
+            }
+            use = owner.index.of(callee, owner);
         }
-        // What a block leaves to its interface's defaults is still a method of the type
-        if (reach_ == member_reach::IMPLICIT) { return; }
-        for (const auto& impl : impls) {
-            const auto declared{impl.interface.and_then(sema::declaration_of)};
-            if (!declared || !declared->owner || !declared->decl) { continue; }
-            const auto& home{*declared->owner};
-            const auto  decl{home.ast.get_as_opt<ast::decl_stmt>(*declared->decl)};
-            const auto  iface{decl && decl->value
-                                  ? home.ast.get_as_opt<ast::interface_expr>(*decl->value)
-                                  : stdx::none};
-            if (!iface) { continue; }
-            collect_members(manager_, {.owner = &home, .iface = iface.get()}, seen_, out_, 0);
+        const auto declared{use && use->symbol ? sema::declaration_of(*use->symbol) : stdx::none};
+        if (!declared || !declared->owner || !declared->decl) { return; }
+        const auto& home{*declared->owner};
+        if (const auto iface{interface_declared_by(home, *declared->decl)}) {
+            collect_members(manager_, {.owner = &home, .iface = &*iface}, seen_, out_, 0);
         }
     }
 
@@ -423,11 +446,12 @@ class member_list {
 
 } // namespace
 
-auto receiver_member_completions(const mod::module_manager& manager,
-                                 const relation_index&      relations,
-                                 const sema::type_name_map& type_names,
-                                 const mod::module_t&       module,
-                                 const completion_context&  context) -> json {
+auto receiver_member_completions(const mod::module_manager&                  manager,
+                                 const relation_index&                       relations,
+                                 const sema::type_name_map&                  type_names,
+                                 const mod::module_t&                        module,
+                                 const completion_context&                   context,
+                                 stdx::option<const sema::applied_impl_map&> applied) -> json {
     PROFILE_FUNCTION();
     if (!context.receiver_end) { return nullptr; }
 
@@ -457,9 +481,17 @@ auto receiver_member_completions(const mod::module_manager& manager,
     }
 
     member_list members{manager, type_names, module, member_reach::VALUE};
-    if (!add_value_members(members, relations, type_names, module, read_through(*typed))) {
-        return nullptr;
+    const auto& value_type{read_through(*typed)};
+    bool        listed{add_value_members(members, relations, type_names, module, value_type)};
+
+    // An impl analysis applied to the type gives its methods to any type
+    if (applied) {
+        if (const auto sites{applied->find(&value_type)}; sites != applied->end()) {
+            for (const auto& site : sites->second) { members.add_block(*site.owner, site.block); }
+            listed = listed || !sites->second.empty();
+        }
     }
+    if (!listed) { return nullptr; }
     return members.take();
 }
 

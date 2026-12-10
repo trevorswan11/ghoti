@@ -440,6 +440,11 @@ auto std_path_for(const mod::module_manager&                   manager,
     return sema::std_path_of(spelled);
 }
 
+auto generic_impl_around(const mod::module_t&                         module,
+                         const sema::index::occurrence&               hovered,
+                         const stdx::option<sema::index::symbol_ref>& symbol)
+    -> stdx::option<const ast::impl_stmt&>;
+
 // A generic's parameter or field as declared (`x: T`, `&impl I`), for a name written inside it
 auto dependent_annotation(const mod::module_t&                         module,
                           const sema::index::occurrence&               hovered,
@@ -454,6 +459,11 @@ auto dependent_annotation(const mod::module_t&                         module,
         (declared->kind == symbol_kind::PARAMETER || declared->kind == symbol_kind::FIELD ||
          declared->kind == symbol_kind::VARIABLE || declared->kind == symbol_kind::CONSTANT)};
     if (!annotated) { return stdx::none; }
+
+    // Inside a generic impl every annotation is read as written
+    if (generic_impl_around(module, hovered, symbol)) {
+        return collapse_whitespace(module.source_of(*declared->annotation));
+    }
 
     // Whether the hovered name is written in the function that declares the parameter `of`
     const auto inside{[&](const sema::index::symbol& of) {
@@ -481,11 +491,31 @@ auto dependent_annotation(const mod::module_t&                         module,
     return collapse_whitespace(text);
 }
 
+// The `impl(T: type) ... for T` block holding both `symbol`'s declaration and `hovered`
+auto generic_impl_around(const mod::module_t&                         module,
+                         const sema::index::occurrence&               hovered,
+                         const stdx::option<sema::index::symbol_ref>& symbol)
+    -> stdx::option<const ast::impl_stmt&> {
+    if (!symbol || symbol->owner.get() != &module) { return stdx::none; }
+    const auto& tree{module.ast};
+    const auto  declared_at{tree.location_of(symbol->name)};
+    for (const auto id : tree.nodes_of<ast::impl_stmt>()) {
+        const auto&       block{tree.get_as<ast::impl_stmt>(id)};
+        const source_span span{tree.location_of(id), tree.end_location_of(id)};
+        const auto holds{[&](source_location at) { return span.start <= at && at < span.end; }};
+        if (!block.impl_params.empty() && holds(declared_at) && holds(hovered.span.start)) {
+            return block;
+        }
+    }
+    return stdx::none;
+}
+
 // Whether `hovered` is written inside a generic function or type constructor holding `symbol`
 auto inside_generic(const mod::module_t&                         module,
                     const sema::index::occurrence&               hovered,
                     const stdx::option<sema::index::symbol_ref>& symbol) -> bool {
     if (!symbol || symbol->owner.get() != &module) { return false; }
+    if (generic_impl_around(module, hovered, symbol)) { return true; }
     const auto& table{module.index.symbols()};
     const auto& tree{module.ast};
     const auto  declared{table.find(symbol->name)};
@@ -508,13 +538,8 @@ auto inside_generic(const mod::module_t&                         module,
 // An interface's requirement as its body writes it: `pub const area = fn(&self): i32`
 auto interface_member_line(const mod::module_t& owner, const sema::index::symbol& member)
     -> stdx::option<std::string> {
-    const auto& table{owner.index.symbols()};
     const auto& tree{owner.ast};
-    const auto  holder{table.container(member)};
-    const auto  decl{holder && holder->decl ? tree.get_as_opt<ast::decl_stmt>(*holder->decl)
-                                            : stdx::none};
-    const auto  iface{decl && decl->value ? tree.get_as_opt<ast::interface_expr>(*decl->value)
-                                          : stdx::none};
+    const auto  iface{interface_holding(owner, member.name)};
     if (!iface) { return stdx::none; }
 
     const auto is_member{[&](ast::identifier_handle name) {
@@ -702,6 +727,7 @@ class name_card_builder {
         if (record_ && record_->kind == symbol_kind::LABEL) {
             return fmt::format(":{}", record_->name);
         }
+        if (auto receiver{generic_receiver()}) { return receiver; }
         if (!type_) { return untyped_line(); }
 
         // A module is its own description
@@ -720,6 +746,21 @@ class name_card_builder {
         auto line{fmt::format("{}: {}", declared_name(), shown)};
         if (record_ && record_->value) { line = fmt::format("{} = {}", line, *record_->value); }
         return line;
+    }
+
+    // `self` in a generic impl's method, typed as the block's target is written: `self: &T`
+    auto generic_receiver() const -> stdx::option<std::string> {
+        using sema::index::symbol_kind;
+        if (!record_ || record_->kind != symbol_kind::PARAMETER) { return stdx::none; }
+        const auto block{generic_impl_around(module_, name_, symbol_)};
+        const auto declared{module_.index.symbols().find(symbol_->name)};
+        if (!block || !declared || declared->annotation) { return stdx::none; }
+        const auto before{module_.source_between({0, 0}, module_.ast.location_of(symbol_->name))};
+        const auto prefix{before.ends_with("&mut ") ? "&mut " : before.ends_with('&') ? "&" : ""};
+        return fmt::format("{}: {}{}",
+                           declared_name(),
+                           prefix,
+                           collapse_whitespace(module_.source_of(block->target_type)));
     }
 
     // A name analysis gave no type: a generic's parameter, a receiver, an interface's requirement
@@ -761,6 +802,16 @@ class name_card_builder {
         if (!doc && !symbol_ && spelled_ == "builtin" && context_.manager->has_builtin_module()) {
             if (const auto md{context_.manager->builtin_module().ast.module_doc()}; !md.empty()) {
                 doc = std::string{md};
+            }
+        }
+        // An impl's method without docs of its own reads the interface member it implements
+        const bool method{found_ && found_->decl->value &&
+                          found_->owner->ast.get_as_opt<ast::function_expr>(*found_->decl->value)};
+        if (!doc && method) {
+            if (const auto required{interface_member_of(*context_.manager, *symbol_)}) {
+                if (const auto found{required->owner->ast.doc_for(location_of(*required).span)}) {
+                    doc = std::string{*found};
+                }
             }
         }
         // An alias without docs of its own reads the function's
