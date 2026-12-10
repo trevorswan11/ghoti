@@ -131,8 +131,7 @@ struct found_interface {
     return {};
 }
 
-// The members of `first` and of every interface it requires, once each by name. Each interface is
-// read once, so requirements that name each other end
+// The members of `first` and of every interface it requires, once each by name
 auto collect_members(const mod::module_manager& manager,
                      const found_interface&     first,
                      std::vector<std::string>&  seen,
@@ -337,7 +336,7 @@ class member_list {
 // A value's type with the references and pointers a member access reads through taken off
 [[nodiscard]] auto read_through(const sema::type& type) -> const sema::type& {
     gsl::not_null<const sema::type*> at{&type};
-    for (;;) {
+    while (true) {
         if (const auto ref{at->get_data().as_opt<sema::types::reference>()}) {
             at = &ref->underlying;
         } else if (const auto ptr{at->get_data().as_opt<sema::types::pointer>()}) {

@@ -799,6 +799,10 @@ class compilation {
         gsl::not_null<const sema::type*> type;
     };
 
+    // The pairs of types still being unified, innermost last
+    using pair_stack =
+        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
+
   private:
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
@@ -910,9 +914,6 @@ class compilation {
     // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
     [[nodiscard]] auto
     unify_patterns(sema::type& a, sema::type& b, const type_set_t& vars, var_vec_t& bound) -> bool;
-    // The pairs of types still being unified, innermost last
-    using pair_stack =
-        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
     [[nodiscard]] auto unify_patterns(sema::type&       a,
                                       sema::type&       b,
                                       const type_set_t& vars,

@@ -26,8 +26,7 @@ namespace ghoti::lsp {
 
 namespace {
 
-// Follows `path` from `start` through `builtin`, imports and aliases. Each alias is followed once,
-// so aliases that name each other, or themselves like `const A = A.x;`, end the search
+// Follows `path` from `start` through `builtin`, imports and aliases
 [[nodiscard]] auto resolve_from(const mod::module_manager&        manager,
                                 const mod::module_t&              start,
                                 gsl::span<const std::string_view> path)

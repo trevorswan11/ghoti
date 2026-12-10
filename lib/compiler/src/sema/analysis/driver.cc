@@ -393,8 +393,6 @@ auto compilation::layout_settled(const sema::type& type) -> bool {
             return parts;
         }};
 
-    // Depth first: a type met again while it's still open holds itself by value, an error reported
-    // elsewhere, and a type already checked isn't checked again
     struct frame {
         gsl::not_null<const sema::type*>              type;
         std::vector<gsl::not_null<const sema::type*>> parts;
@@ -403,13 +401,17 @@ auto compilation::layout_settled(const sema::type& type) -> bool {
     std::vector<frame>                                             stack;
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> open;
     ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> settled;
-    const auto                                                     enter{[&](const sema::type& t) {
+
+    const auto enter{[&](const sema::type& t) {
+        // Prevent a cycle by not rechecking a type
         if (settled.contains(&t)) { return true; }
+
+        // Must hold itself by value if its still open, which is reported as an error elsewhere
         if (open.contains(&t)) { return false; }
         auto parts{parts_of(t)};
         if (!parts) { return false; }
         open.insert(&t);
-        stack.push_back({.type = &t, .parts = std::move(*parts)});
+        stack.emplace_back<frame>({.type = &t, .parts = std::move(*parts)});
         return true;
     }};
 

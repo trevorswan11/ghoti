@@ -76,8 +76,7 @@ auto render(const hover_card& card, const hover_context& context, const mod::mod
     return out;
 }
 
-// The `///` doc for whatever `name` resolves to (following go-to-definition across modules),
-// falling back to an imported module's `//!` doc when `name` is an import alias
+// The `///` doc for whatever `name` resolves to or `//!` doc when `name` is an import alias
 auto doc_comment_for(const mod::module_t&                         entry,
                      const sema::index::occurrence&               name,
                      const stdx::option<sema::index::symbol_ref>& symbol,
@@ -101,9 +100,7 @@ auto doc_comment_for(const mod::module_t&                         entry,
     return stdx::none;
 }
 
-// The doc an alias like `const math = std.math;` takes from what its path names: the first `///`
-// along the chain of aliases, else the `//!` of the last module one names. Each declaration is
-// read once, so aliases that name each other end
+// The doc an alias like `const math = std.math;` takes from what its path names
 auto alias_doc(const found_declaration& alias) -> stdx::option<std::string> {
     stdx::option<std::string>                                          module_doc;
     ankerl::unordered_dense::set<gsl::not_null<const ast::decl_stmt*>> read;

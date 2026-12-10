@@ -128,8 +128,7 @@ auto compilation::display_value(ip::index value) -> std::string {
         return fn->source_name.empty() ? fn->symbol : fn->source_name;
     }
 
-    // A struct names the fields it sets apart from their defaults, as `.{ .safety = false }`. An
-    // interned value holds only values interned before it, so the nesting always ends
+    // A struct names the fields it sets apart from their defaults
     const auto& held{constants().value_at(value)};
     const auto  aggregate{held.data.as_opt<ip::aggregate_value>()};
     const auto  st{held.type ? held.type->get_data().as_opt<sema::types::struct_t>() : stdx::none};

@@ -171,12 +171,11 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
 
 namespace {
 
-// The requirement indices from `iface` to the nearest interface `wanted` accepts. Depth first in
-// requirement order, each interface's own requirements checked before any deeper one. Each
-// interface is searched once, so one requiring itself back, reported where it's declared, ends
+// The requirement indices from `iface` to the nearest interface `wanted` accepts
 template <typename Wanted>
 [[nodiscard]] auto requirement_path(compilation& comp, nominal& iface, Wanted&& wanted)
     -> stdx::option<std::vector<usize>> {
+    // Search depth first in requirement order
     struct frame {
         gsl::not_null<nominal*> iface;
         usize                   next{0};
