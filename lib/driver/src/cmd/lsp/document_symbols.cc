@@ -310,6 +310,23 @@ auto to_json(const outline_node& node, const mod::module_t& module) -> json {
     return out;
 }
 
+// `node` and everything under it as `SymbolInformation`, each naming the entry holding it
+auto flatten(const outline_node&  node,
+             const mod::module_t& module,
+             std::string_view     uri,
+             std::string_view     container,
+             json&                out) -> void {
+    json entry = {
+        {"name", node.name},
+        {"kind", std::to_underlying(node.kind)},
+        {"location", {{"uri", uri}, {"range", range_of(node.whole, module.source)}}},
+    };
+    if (!container.empty()) { entry.set("containerName", container); }
+    if (node.deprecated) { entry.set("tags", json::array({DEPRECATED_TAG})); }
+    out.push_back(std::move(entry));
+    for (const auto& child : node.children) { flatten(child, module, uri, node.name, out); }
+}
+
 } // namespace
 
 auto symbol_kind_of(const mod::module_t& module, const ast::decl_stmt& decl) -> symbol_kind {
@@ -338,6 +355,13 @@ auto outline_of(const mod::module_t& module) -> std::vector<outline_node> {
     outliner                  build{module};
     std::vector<outline_node> out;
     for (const auto root : module.ast) { build.statement(root, out); }
+    return out;
+}
+
+auto flat_document_symbols(const mod::module_t& module, std::string_view uri) -> json {
+    PROFILE_FUNCTION();
+    auto out = json::array();
+    for (const auto& node : outline_of(module)) { flatten(node, module, uri, {}, out); }
     return out;
 }
 

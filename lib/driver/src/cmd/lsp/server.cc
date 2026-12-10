@@ -589,8 +589,8 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         const auto item{message.member("params")};
         const auto snapshot{server.store.shared_snapshot()};
         if (!snapshot) { return lsp::request_result<lsp::json>{lsp::json{item}}; }
-        return lsp::request_result<lsp::json>{
-            lsp::resolve_completion(snapshot->manager(), snapshot->ctx().user_type_names, item)};
+        return lsp::request_result<lsp::json>{lsp::resolve_completion(
+            snapshot->manager(), snapshot->ctx().user_type_names, item, markdown_completion_)};
     }
     if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
@@ -895,6 +895,20 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     definition_links_      = document.member("definition").value("linkSupport", false);
     declaration_links_     = document.member("declaration").value("linkSupport", false);
     type_definition_links_ = document.member("typeDefinition").value("linkSupport", false);
+
+    // A client that lists the formats it shows and leaves markdown out gets plain text
+    const auto takes_markdown{[](lsp::json_view formats) {
+        return !formats.is_array() || std::ranges::any_of(formats, [](lsp::json_view format) {
+            return format.get_as_opt<std::string>() == "markdown";
+        });
+    }};
+    markdown_completion_ = takes_markdown(
+        document.member("completion").member("completionItem").member("documentationFormat"));
+    const auto signature{document.member("signatureHelp").member("signatureInformation")};
+    markdown_signature_ = takes_markdown(signature.member("documentationFormat"));
+    label_offsets_ = signature.member("parameterInformation").value("labelOffsetSupport", false);
+    hierarchical_symbols_ =
+        document.member("documentSymbol").value("hierarchicalDocumentSymbolSupport", false);
 
     // A client that lists the hover formats it shows and leaves markdown out gets plain text
     const auto formats{params.member("capabilities")
@@ -1321,6 +1335,10 @@ auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_sn
     const auto path{TRY(document_path(message.member("params")))};
     const auto module{path ? snap.module_of(*path) : stdx::none};
     if (!module) { return lsp::json{}; }
+    if (!hierarchical_symbols_) {
+        return lsp::flat_document_symbols(
+            *module, message.member("params").member("textDocument").value("uri", std::string{}));
+    }
     return lsp::document_symbols(*module);
 }
 
@@ -1402,12 +1420,51 @@ auto lsp_server::handle_signature_help(lsp::json_view message, lsp::analysis_sna
     PROFILE_FUNCTION();
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
-    return lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *at->module, at->target);
+    return lsp::signature_help(snap.manager(),
+                               snap.ctx().user_type_names,
+                               *at->module,
+                               at->target,
+                               {.markdown = markdown_signature_, .label_offsets = label_offsets_});
 }
 
 auto lsp_server::handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
     -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
+    auto found = TRY(code_actions_for(message, snap));
+    if (!versioned_edits_) { return found; }
+
+    // Versioned when the client takes it, so an edit computed for an older buffer is refused
+    auto actions = lsp::json::array();
+    for (const auto action : found) {
+        lsp::json versioned{action};
+        if (action.member("edit").contains("changes")) {
+            versioned.set("edit", versioned_edit(action.member("edit").member("changes")));
+        }
+        actions.push_back(std::move(versioned));
+    }
+    return actions;
+}
+
+auto lsp_server::versioned_edit(lsp::json_view changes) const -> lsp::json {
+    auto document_changes = lsp::json::array();
+    for (const auto [uri, edits] : changes.items()) {
+        const auto path{path_utils::uri_to_path(std::string{uri})};
+        const auto version{path ? versions_.find(document_key(*path)) : versions_.end()};
+        document_changes.push_back({
+            {"textDocument",
+             {
+                 {"uri", std::string{uri}},
+                 {"version",
+                  version == versions_.end() ? lsp::json{nullptr} : lsp::json{version->second}},
+             }},
+            {"edits", lsp::json{edits}},
+        });
+    }
+    return lsp::json{{"documentChanges", std::move(document_changes)}};
+}
+
+auto lsp_server::code_actions_for(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     const auto params{message.member("params")};
     const auto uri{TRY(document_uri(params))};
     const auto diagnostics{params.member("context").member("diagnostics")};

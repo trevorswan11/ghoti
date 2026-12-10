@@ -487,19 +487,22 @@ auto initializer_signature(const mod::module_manager& manager,
     return stdx::none;
 }
 
-auto to_json(const signature& sig) -> json {
-    auto parameters = json::array();
+auto to_json(const signature& sig, signature_format format) -> json {
+    const auto kind{format.markdown ? "markdown" : "plaintext"};
+    auto       parameters = json::array();
     for (usize i{0}; i < sig.parameters.size(); ++i) {
         const auto& [start, end]{sig.parameters[i]};
-        json parameter = {{"label", json::array({start, end})}};
+        json parameter = {{"label",
+                           format.label_offsets
+                               ? json::array({start, end})
+                               : json{std::string{sig.label.substr(start, end - start)}}}};
         if (i < sig.parameter_docs.size() && !sig.parameter_docs[i].empty()) {
-            parameter.set("documentation",
-                          {{"kind", "markdown"}, {"value", sig.parameter_docs[i]}});
+            parameter.set("documentation", {{"kind", kind}, {"value", sig.parameter_docs[i]}});
         }
         parameters.push_back(std::move(parameter));
     }
     json out = {{"label", sig.label}, {"parameters", std::move(parameters)}};
-    if (!sig.doc.empty()) { out.set("documentation", {{"kind", "markdown"}, {"value", sig.doc}}); }
+    if (!sig.doc.empty()) { out.set("documentation", {{"kind", kind}, {"value", sig.doc}}); }
     return out;
 }
 
@@ -607,7 +610,8 @@ auto initializer_context_at(std::string_view source, source_location target)
 auto signature_help(const mod::module_manager& manager,
                     const sema::type_name_map& type_names,
                     const mod::module_t&       module,
-                    source_location            target) -> json {
+                    source_location            target,
+                    signature_format           format) -> json {
     PROFILE_FUNCTION();
     const std::string_view source{module.source};
     std::vector<signature> signatures;
@@ -624,7 +628,7 @@ auto signature_help(const mod::module_manager& manager,
     if (signatures.empty()) { return nullptr; }
 
     auto list = json::array();
-    for (const auto& sig : signatures) { list.push_back(to_json(sig)); }
+    for (const auto& sig : signatures) { list.push_back(to_json(sig, format)); }
     return {
         {"signatures", std::move(list)},
         {"activeSignature", 0},

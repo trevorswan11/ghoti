@@ -674,13 +674,15 @@ auto symbol_of_data(const mod::module_manager& manager, json_view data)
 
 auto resolve_completion(const mod::module_manager& manager,
                         const sema::type_name_map& type_names,
-                        json_view                  item) -> json {
+                        json_view                  item,
+                        bool                       markdown) -> json {
     PROFILE_FUNCTION();
     json       out{item};
     const auto data{item.member("data")};
     const auto document{[&](std::string text) {
         if (!text.empty()) {
-            out.set("documentation", {{"kind", "markdown"}, {"value", std::move(text)}});
+            out.set("documentation",
+                    {{"kind", markdown ? "markdown" : "plaintext"}, {"value", std::move(text)}});
         }
     }};
 

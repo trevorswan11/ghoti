@@ -60,7 +60,8 @@ auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void;
 // `item` with the documentation and detail left out of the list: a symbol's or a builtin's
 [[nodiscard]] auto resolve_completion(const mod::module_manager& manager,
                                       const sema::type_name_map& type_names,
-                                      json_view                  item) -> json;
+                                      json_view                  item,
+                                      bool                       markdown = true) -> json;
 
 // Makes each function of `items` insert its `(` as a snippet, unless one is already written
 [[nodiscard]] auto
