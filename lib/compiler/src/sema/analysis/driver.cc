@@ -60,7 +60,9 @@ constexpr usize DEFAULT_RECURSION_LIMIT{256};
 compilation::compilation(sema::context& ctx, const program& prog, const analyze_options& opts)
     : ctx_{ctx}, prog_{prog}, opts_{opts}, gir_{*prog.root, ctx.arena, ctx.pool.intern()},
       ptr_bits_{codegen::target_facts::resolve(ctx.target_opts.triple_str).ptr_bits},
-      limits_{.recursion = DEFAULT_RECURSION_LIMIT, .unroll = ctx.eval_unroll_limit},
+      limits_{.recursion = DEFAULT_RECURSION_LIMIT,
+              .unroll    = ctx.eval_unroll_limit,
+              .steps     = ctx.eval_step_limit},
       nominal_base_{ctx.nominals_declared} {
     // The builtin types are resolved when the prelude is injected
     ctx_.inject_prelude();
@@ -89,8 +91,9 @@ compilation::compilation(sema::context&         ctx,
       instances_by_key_{parent.instances_by_key_},
       instances_by_symbol_{parent.instances_by_symbol_},
       gir_{*prog.root, ctx.arena, ctx.pool.intern()}, ptr_bits_{parent.ptr_bits_},
-      allocs_{parent.allocs_}, memo_{parent.memo_},
-      limits_{.recursion = DEFAULT_RECURSION_LIMIT, .unroll = ctx.eval_unroll_limit},
+      allocs_{parent.allocs_}, memo_{parent.memo_}, limits_{.recursion = DEFAULT_RECURSION_LIMIT,
+                                                            .unroll    = ctx.eval_unroll_limit,
+                                                            .steps     = ctx.eval_step_limit},
       break_origins_{parent.break_origins_}, next_frame_{parent.next_frame_},
       literal_globals_{parent.literal_globals_}, nominals_{parent.nominals_},
       nominal_base_{parent.nominal_base_}, merges_{parent.merges_},

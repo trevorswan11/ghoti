@@ -49,6 +49,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     ctx_.runtime_safety    = cmd::build::mode_has_runtime_safety(config.mode);
     ctx_.deprecated_policy = config.deprecated;
     ctx_.unused_policy     = config.unused;
+    ctx_.eval_step_limit   = config.comptime_step_limit;
     if (const auto checked{mod::check_overrides()}; !checked) {
         fmt::println(error_stream, "{}", checked.error());
         return;

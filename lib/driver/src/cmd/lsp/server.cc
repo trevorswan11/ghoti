@@ -429,10 +429,18 @@ auto lsp_server::execute() -> stdx::result<void, clap::error> {
     }};
 
     while (true) {
-        auto first{rebuild_due_ ? server.events.pop_until(*rebuild_due_)
-                                : stdx::option<lsp::server_event>{server.events.pop()}};
+        // Woken for the debounced analysis, or for the watchdog on the one underway
+        const auto watchdog{watchdog_due(server)};
+        auto       deadline{rebuild_due_};
+        if (watchdog && (!deadline || *watchdog < *deadline)) { deadline = watchdog; }
+        auto first{deadline ? server.events.pop_until(*deadline)
+                            : stdx::option<lsp::server_event>{server.events.pop()}};
         if (!first) {
-            start_analysis(server);
+            if (watchdog && std::chrono::steady_clock::now() >= *watchdog) {
+                stop_runaway(server);
+            } else {
+                start_analysis(server);
+            }
             continue;
         }
 
@@ -602,6 +610,11 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         // An older analysis answers when the edits since stayed clear of what the answer reads
         if (auto stale{snapshot ? answer_stale(message, snapshot, server) : stdx::none}) {
             return std::move(*stale);
+        }
+        // A revision the watchdog gave up on is answered from the last analysis that finished
+        if (abandoned_revision_ == server.store.revision()) {
+            if (snapshot) { return answer_query(message, snapshot, server); }
+            return refuse(lsp::error_code::REQUEST_FAILED, "the analysis ran too long");
         }
         parked_queries_.emplace_back(message, server.store.revision());
         start_analysis(server);
@@ -839,6 +852,39 @@ auto lsp_server::handle_finished_request(lsp::finished_request finished) -> void
     respond(finished.message, std::move(finished.result));
 }
 
+auto lsp_server::watchdog_due(state& server) const
+    -> stdx::option<std::chrono::steady_clock::time_point> {
+    const auto timeout{settings_.analysis_timeout};
+    const bool finished{server.store.is_current() && server.store.is_complete()};
+    if (timeout.count() == 0 || !analyzing_revision_ || finished) { return stdx::none; }
+    return analysis_started_ + timeout;
+}
+
+auto lsp_server::stop_runaway(state& server) -> void {
+    PROFILE_FUNCTION();
+    server.worker.cancel();
+    abandoned_revision_ = std::exchange(analyzing_revision_, stdx::none);
+    if (log_) {
+        log_->show(lsp::message_type::WARNING,
+                   fmt::format("Analysis ran past {} s and was stopped. Answers come from the last "
+                               "analysis that finished until the next edit. Raise "
+                               "`analysisTimeoutSeconds` if this code takes that long.",
+                               settings_.analysis_timeout.count()));
+    }
+
+    // What waited on it is answered from what there is
+    const auto installed{server.store.shared_snapshot()};
+    for (auto& query : std::exchange(parked_queries_, {})) {
+        if (installed) {
+            guarded(query.message, [&] { return answer_query(query.message, installed, server); });
+        } else {
+            respond(query.message,
+                    stdx::make_err<lsp::request_error>(lsp::error_code::REQUEST_FAILED,
+                                                       "the analysis ran too long"));
+        }
+    }
+}
+
 auto lsp_server::note_edit(state& server) -> void {
     // Whatever is underway analyzes text the editor no longer has
     server.worker.cancel();
@@ -855,7 +901,8 @@ auto lsp_server::start_analysis(state& server) -> void {
     PROFILE_FUNCTION();
     rebuild_due_ = stdx::none;
     const auto revision{server.store.revision()};
-    if (server.store.is_current() || (analyzing_revision_ && *analyzing_revision_ == revision)) {
+    if (server.store.is_current() || (analyzing_revision_ && *analyzing_revision_ == revision) ||
+        abandoned_revision_ == revision) {
         return;
     }
     server.worker.schedule(server.store.inputs());

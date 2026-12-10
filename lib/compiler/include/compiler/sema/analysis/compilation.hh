@@ -539,6 +539,14 @@ class compilation {
         constexpr usize INTERVAL{4'096};
         return ++evaluated_ % INTERVAL == 0 ? cancelled() : cancelled_;
     }
+    // Whether compile-time evaluation ran past `eval_limits::steps`, which it does once
+    [[nodiscard]] auto over_step_limit() const noexcept -> bool {
+        return limits_.steps && evaluated_ > *limits_.steps;
+    }
+    // Whether going over the step limit was already reported, marking it reported
+    [[nodiscard]] auto take_step_limit_report() noexcept -> bool {
+        return !std::exchange(step_limit_reported_, true);
+    }
     // Whether `u` is the program's root module, whose own items are kept whatever reaches them
     [[nodiscard]] auto is_root(const unit& u) const noexcept -> bool;
     // Whether one of the programs analyzed together holds both units, so their names can meet
@@ -991,6 +999,7 @@ class compilation {
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
     eval_limits                                                       limits_;
+    bool                                                              step_limit_reported_{false};
     stdx::option<runtime_site>                                        runtime_site_;
     ankerl::unordered_dense::map<u64, diagnostic_note>                break_origins_;
     stdx::option<origin_hint>                                         origin_hint_;

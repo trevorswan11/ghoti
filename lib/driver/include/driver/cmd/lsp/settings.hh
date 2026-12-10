@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -22,6 +23,8 @@ struct server_settings {
     std::vector<std::string>        workspace_excludes{DEFAULT_WORKSPACE_EXCLUDES};
     usize                           workspace_file_cap{DEFAULT_WORKSPACE_FILE_CAP};
     u16                             max_width{100};
+    // How long an analysis may run before it's stopped, unbounded when zero
+    std::chrono::seconds analysis_timeout{30};
 
     // Applies `options` over this, keeping values for omitted keys, resolving paths from `root`
     [[nodiscard]] auto read(json_view options, const std::filesystem::path& root) const

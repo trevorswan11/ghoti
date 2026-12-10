@@ -367,6 +367,17 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     for (const auto inst : body) {
         // A cancelled evaluation unwinds as a failure, which its analysis never reports
         if (is_comptime() && comp_.evaluation_cancelled()) { return stdx::err{stop::POISON}; }
+        if (is_comptime() && comp_.over_step_limit()) {
+            if (!comp_.take_step_limit_report()) { return stdx::err{stop::POISON}; }
+            return comp_.report(
+                u_,
+                src_of(inst),
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("Compile-time evaluation ran past the editor's limit of "
+                            "{} instructions; raise `comptimeStepLimit` if it is "
+                            "meant to run this long",
+                            *comp_.limits().steps));
+        }
         if (mod().tag_of(inst) == tag::str) { continue; }
         if (mod().tag_of(inst) == tag::yield) {
             const auto& d{mod().data_of(inst)};

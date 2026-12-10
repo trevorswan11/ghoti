@@ -6,6 +6,7 @@
 
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/codegen/target.hh"
 #include "compiler/sema/context.hh"
@@ -22,6 +23,8 @@ struct analysis_config {
     stdx::option<std::filesystem::path>     std_path{};
     sema::deprecation_policy                deprecated{sema::deprecation_policy::WARN};
     sema::deprecation_policy                unused{sema::deprecation_policy::WARN};
+    // How many compile-time instructions one analysis may run, unbounded when none
+    stdx::option<u64> comptime_step_limit{50'000'000};
 
     [[nodiscard]] auto target_options() const -> codegen::target_options;
     [[nodiscard]] auto operator==(const analysis_config& other) const -> bool;
