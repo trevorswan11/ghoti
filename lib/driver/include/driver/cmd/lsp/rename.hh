@@ -36,9 +36,7 @@ struct rename_target {
     usize unresolved_field_strings{0};
 };
 
-// The symbol at `target` and what renaming it edits, or why it can't, for the client to show.
-// A name with no symbol, one declared in `builtin` or named by an `@cfg` condition, and one with a
-// declaration or use in a file `may_edit` rejects are refused
+// The symbol at `target` and what renaming it edits, or why it can't, for the client to show
 [[nodiscard]] auto rename_target_at(const mod::module_manager& manager,
                                     const reference_index&     references,
                                     const relation_index&      relations,
@@ -47,9 +45,7 @@ struct rename_target {
                                     const editable_file&       may_edit)
     -> stdx::result<rename_target, std::string>;
 
-// Why renaming `target` to `new_name` would change what a name means, if it would: a name the
-// declaration's container already has, a use another symbol would capture, or a use of another
-// symbol the renamed one would capture
+// Why renaming `target` to `new_name` would change what a name means, if it would
 [[nodiscard]] auto rename_conflict(const mod::module_manager& manager,
                                    const relation_index&      relations,
                                    const rename_target&       target,

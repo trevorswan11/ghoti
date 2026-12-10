@@ -2,6 +2,8 @@
 #include <concepts>
 #include <string_view>
 
+#include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -9,10 +11,13 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/kind.hh"
+#include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/index.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
@@ -230,13 +235,14 @@ auto analyzer::note_member(const source&             src,
     if (!comp_.indexing(u_)) { return; }
     auto& m{*u_.source};
 
-    // `@field(x, "name")` names the member by a written string's text, and a computed name
-    // names nothing written there, so the `@field` itself isn't indexed as the member
+    // `@field(x, "name")` names the member by a written string's text
     if (const auto call{field_call_of(m, src)}) {
         const auto arg{call->arguments[1].as_opt<ast::expr_handle>()};
         const auto written{arg && m.ast.get_as_opt<ast::string_expr>(*arg)
                                ? stdx::option<ast::node_id>{ast::node_id{*arg}}
                                : stdx::none};
+
+        // A computed name names nothing of use here
         if (!written) { return; }
         const auto start{m.ast.location_of(*written)};
         const auto end{m.ast.end_location_of(*written)};

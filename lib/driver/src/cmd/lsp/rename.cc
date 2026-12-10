@@ -365,8 +365,7 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
     return m.ast.get_as<ast::identifier_expr>(name).name;
 }
 
-// The symbols a rename changes together: an interface member and every method implementing it,
-// whichever end the rename starts from
+// The symbols a rename changes together
 [[nodiscard]] auto family_of(const mod::module_manager&     manager,
                              const relation_index&          relations,
                              const sema::index::symbol_ref& symbol)
@@ -391,8 +390,7 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
     return stdx::none;
 }
 
-// The symbols sharing a namespace with `member`: its scope's, its container's and, for a type's
-// member or an impl's method, the type's fields and every impl's methods
+// The symbols sharing a namespace with `member`
 [[nodiscard]] auto siblings_of(const relation_index&          relations,
                                const sema::index::symbol_ref& member)
     -> std::vector<sema::index::symbol_ref> {
@@ -464,8 +462,7 @@ class member_names {
         held_;
 };
 
-// The symbols a bare name at `at` can reach: locals and parameters in scope, the module's top
-// level, and a type's members only inside the type
+// The symbols a bare name at `at` can reach
 [[nodiscard]] auto reachable_at(const mod::module_t& m, source_location at)
     -> std::vector<gsl::not_null<const sema::index::symbol*>> {
     const auto& table{m.index.symbols()};
@@ -516,8 +513,7 @@ auto backticked_in(const mod::module_t&                       m,
     }
 }
 
-// The backticked mentions of the old name in the doc comments of each family member, of what
-// shares its container, and of each declaration a use is written in
+// The backticked mentions of the old name in the doc comments of each family member
 [[nodiscard]] auto doc_mentions(const mod::module_manager&               manager,
                                 gsl::span<const sema::index::symbol_ref> family,
                                 gsl::span<const located_span>            names,
