@@ -111,6 +111,10 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
         {.typed = "util.Point.zero().", .wanted = {"x", "y", "dist"}},
         // A struct pattern's `.|` offers the fields its other entries leave out
         {.typed = "let .{ .y = |yy|, .|x$here| } = p;", .wanted = {"x"}, .unwanted = {"y"}},
+        // So does a `with`'s override list
+        {.typed    = "let moved = p with .{ .x = 3, .y$here = 4 };",
+         .wanted   = {"y"},
+         .unwanted = {"x"}},
         // Through a path
         {.typed = "util.", .wanted = {"add", "Point", "Color", "LIMIT"}},
         {.typed = "std.", .wanted = {"mem", "Option"}, .first_five = false},

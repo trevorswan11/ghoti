@@ -569,7 +569,7 @@ auto field_name_completions(const mod::module_manager& manager,
     return out;
 }
 
-auto pattern_field_completions(const mod::module_t& module, const completion_context& context)
+auto struct_field_completions(const mod::module_t& module, const completion_context& context)
     -> json {
     PROFILE_FUNCTION();
     if (!context.dot) { return nullptr; }

@@ -852,6 +852,33 @@ auto generator::lower_node(ast::node_id id, const ast::initializer_expr& node) -
     return add_pl(tag::init_struct, record, id);
 }
 
+auto generator::lower_node(ast::node_id id, const ast::with_expr& node) -> ref {
+    // The base runs once, before the overrides, which run in the order written
+    const auto  base{expr(node.base)};
+    const auto& overrides{ast_.get_as<ast::initializer_expr>(ast::node_id{node.overrides})};
+    if (overrides.initializers.empty()) {
+        report(location_of(ast::node_id{node.overrides}),
+               sema::error::ARITY_MISMATCH,
+               "`with .{{}}` replaces no field; write the value itself to copy it");
+        return to_ref(well_known::undefined);
+    }
+    std::vector<std::pair<std::string_view, ref>> fields;
+    for (const auto& init : overrides.initializers) {
+        if (!init.member) {
+            report(location_of(ast::node_id{init.value}),
+                   sema::error::TYPE_MISMATCH,
+                   "`with` replaces fields by name: `.{{ .x = ... }}`");
+            return to_ref(well_known::undefined);
+        }
+        fields.emplace_back(name_of(ast_.get_as<ast::implicit_access_expr>(*init.member).member),
+                            expr(init.value));
+    }
+    auto record{writer()};
+    record.ref_field(base).count(fields.size());
+    for (const auto& [name, value] : fields) { record.str_field(name).ref_field(value); }
+    return add_pl(tag::with_init, record, id);
+}
+
 auto generator::lower_node(ast::node_id id, const ast::array_expr& node) -> ref {
     u32 bits{0};
     if (node.mut_elements) { bits |= flags::MUT; }

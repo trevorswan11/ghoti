@@ -156,6 +156,24 @@ const make = fn(hi: bool): Point {
 };` }
 		</code>
 	</pre>
+	<h2>Copying with changes</h2>
+	<ul>
+		<li><code>{ "p with .{ .x = 3 }" }</code> is a copy of the struct <code>p</code> with the listed fields replaced, the rest kept</li>
+		<li>The value runs once, before the replacements, which run in the order written. A reference is read and the struct it points at copied</li>
+		<li>Each replacement takes its field's type, so <code>{ ".tag = .{ .some = 1 }" }</code> and enum literals work as they do in an initializer</li>
+		<li>Each field must exist, be named once, and be writable from where the <code>with</code> is, as in an initializer. <code>{ "with .{}" }</code> replaces nothing, so it's an error</li>
+		<li>It binds as tightly as a call: <code>{ "p with .{ .x = 1 }.len()" }</code> calls <code>len</code> on the copy, <code>{ "-p with .{}" }</code> negates it, and <code>with</code> chains left to right</li>
+		<li>Known values fold at compile time, so a module-level <code>const</code> can be built from another</li>
+		<li>Only a <code>with</code> followed by <code>.{</code> is the operator, so <code>with</code> stays free as a name</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Config = struct { safety: bool, slab_len: usize };
+
+const debug = Config{ .safety = true, .slab_len = 4096 };
+const release = debug with .{ .safety = false };` }
+		</code>
+	</pre>
 	<h2>Field markers</h2>
 	<ul>
 		<li><code>{ "@[mark(M)]" }</code> tags a field with a type <code>M</code>, for code that walks a type's fields; a field may carry several, as <code>{ "@[mark(A), mark(B)]" }</code></li>

@@ -264,4 +264,19 @@ TEST_CASE("rename splits a `.|name|` field once the field and the binding part w
     CHECK(field.text.contains("    return size + p.other;\n"));
 }
 
+TEST_CASE("rename takes a field into the overrides of a `with`") {
+    constexpr std::string_view source{"const P = struct { x: i32, y: i32 };\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    const p = P{ .x = 1, .y = 2 };\n"
+                                      "    const q = p with .{ .x = 3 };\n"
+                                      "    return q.x + q.y;\n"
+                                      "};\n"};
+    const auto                 renamed{rename_in(source, "x", "left", 0)};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK(renamed.text.contains("    const q = p with .{ .left = 3 };\n"));
+    CHECK(renamed.text.contains("    return q.left + q.y;\n"));
+}
+
 } // namespace ghoti::tests

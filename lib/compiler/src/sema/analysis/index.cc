@@ -278,9 +278,15 @@ auto analyzer::note_member_decl(const source& src, const unit& owner, decl_id de
 auto analyzer::note_init_field(inst_id init, std::string_view name, sema::type& type, usize index)
     -> void {
     if (!comp_.indexing(u_)) { return; }
-    const auto& tree{u_.source->ast};
-    const auto  node{src_of(init).as_opt<ast::node_id>()};
-    const auto  written{node ? tree.get_as_opt<ast::initializer_expr>(*node) : stdx::none};
+    const auto&                tree{u_.source->ast};
+    stdx::option<ast::node_id> node;
+    if (const auto written_at{src_of(init).as_opt<ast::node_id>()}) { node = *written_at; }
+    // `base with .{ ... }` names the fields in its literal
+    if (const auto with{node ? tree.get_as_opt<ast::with_expr>(*node) : stdx::none}) {
+        node = ast::node_id{with->overrides};
+        note_expected(source{*node}, type);
+    }
+    const auto written{node ? tree.get_as_opt<ast::initializer_expr>(*node) : stdx::none};
     if (!written) { return; }
     for (const auto& entry : written->initializers) {
         if (!entry.member) { continue; }

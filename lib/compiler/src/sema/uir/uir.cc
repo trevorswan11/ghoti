@@ -166,6 +166,7 @@ constexpr std::array CONST_LOCAL{
     field{STR, "name"}, field{REF, "type"}, field{BODY, "value"}, field{BODY, "attrs"}};
 constexpr std::array REF_OF{field{REF, "operand"}, field{U32, "flags", {}, PTR_FLAGS}};
 constexpr std::array INIT_STRUCT{field{REF, "type"}, field{LIST, "fields", INIT_ITEMS}};
+constexpr std::array WITH_INIT{field{REF, "base"}, field{LIST, "fields", INIT_ITEMS}};
 constexpr std::array INIT_ARRAY{field{REF, "type"}, field{REFS, "values"}};
 constexpr std::array ARRAY_LIT{field{REF, "len"},
                                field{REF, "elem"},
@@ -335,6 +336,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::ref_of:
     case tag::address_of:         return REF_OF;
     case tag::init_struct:        return INIT_STRUCT;
+    case tag::with_init:          return WITH_INIT;
     case tag::init_array:         return INIT_ARRAY;
     case tag::array_lit:          return ARRAY_LIT;
     case tag::range:              return RANGE;

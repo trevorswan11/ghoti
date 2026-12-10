@@ -86,6 +86,7 @@ UIR_TAG(ref_of, PL)               // `&x` / `&mut x`
 UIR_TAG(address_of, PL)           // `^x` / `^mut x`
 UIR_TAG(deref, UN)
 UIR_TAG(init_struct, PL)          // `T{ .a = x }`, or `.{ .a = x }` with no type
+UIR_TAG(with_init, PL)            // `base with .{ .a = x }`: `base` copied with fields replaced
 UIR_TAG(init_array, PL)           // `T{ a, b }`, or `.{ a, b }` with no type
 UIR_TAG(array_lit, PL)            // `[N]T{ a, b }`
 UIR_TAG(range, PL)

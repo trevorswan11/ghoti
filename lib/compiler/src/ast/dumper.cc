@@ -700,6 +700,19 @@ auto dumper::visit(node_id id, const unwrap_expr& node) -> void {
     dump(node.operand);
 }
 
+auto dumper::visit(node_id, const with_expr& node) -> void {
+    PROFILE_FUNCTION();
+    fmt::println(out_, "WithExpression");
+    {
+        const indent::guard g{indent_, false};
+        fmt::print(out_, "{}Base: ", indent_.current_branch());
+        dump(node.base);
+    }
+    const indent::guard g{indent_, true};
+    fmt::print(out_, "{}Overrides: ", indent_.current_branch());
+    dump(node.overrides);
+}
+
 auto dumper::visit(node_id id, const step_expr& node) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_,

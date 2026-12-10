@@ -2336,6 +2336,17 @@ auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
     return parser.add_expr<unwrap_expr>(lhs_start, op_token, lhs);
 }
 
+auto with_expr::parse(syntax::parser& parser, expr_handle base)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    PROFILE_FUNCTION();
+    const auto op_token{parser.get_current_token()};
+    const auto base_start{parser.get_location_of(*base)};
+    TRY(parser.expect_peek(syntax::token_type_t::DOT));
+    TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
+    const auto overrides{TRY(initializer_expr::parse(parser, stdx::none))};
+    return parser.add_expr<with_expr>(base_start, op_token, base, overrides);
+}
+
 auto step_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FUNCTION();
     const auto op_token{parser.get_current_token()};

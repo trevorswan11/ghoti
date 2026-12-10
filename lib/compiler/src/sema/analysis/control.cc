@@ -603,6 +603,13 @@ auto analyzer::closures_reached(ref written) -> std::vector<inst_id> {
                 pending.emplace_back(*rec.ref_field());
             }
             break;
+        case tag::with_init:
+            pending.emplace_back(*rec.ref_field());
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                rec.skip_str();
+                pending.emplace_back(*rec.ref_field());
+            }
+            break;
         case tag::init_array: {
             rec.skip_ref();
             const auto values{rec.refs_field()};

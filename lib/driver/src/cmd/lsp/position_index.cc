@@ -73,6 +73,9 @@ auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span {
             if (const auto e{tree.get_as_opt<ast::unwrap_expr>(node)}) {
                 return ast::node_id{e->operand};
             }
+            if (const auto e{tree.get_as_opt<ast::with_expr>(node)}) {
+                return ast::node_id{e->base};
+            }
             if (const auto e{tree.get_as_opt<ast::initializer_expr>(node)}) {
                 return e->object_type.transform(
                     [](ast::expr_handle typed) { return ast::node_id{typed}; });

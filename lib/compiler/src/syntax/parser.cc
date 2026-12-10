@@ -604,8 +604,21 @@ auto parser::plus_plus_ends_expression() -> bool {
     return !get_prefix_fn_opt(peek_token_.type);
 }
 
+auto parser::peek_is_with() -> bool {
+    if (!peek_token_is(token_type_t::IDENT) || peek_token_.slice != "with" || in_pattern_) {
+        return false;
+    }
+    const transaction tx{*this};
+    advance(); // current == with
+    if (!peek_token_is(token_type_t::DOT)) { return false; }
+    advance();
+    return peek_token_is(token_type_t::LBRACE);
+}
+
 auto parser::peek_binding_precedence() -> bind_precedence {
     if (plus_plus_ends_expression()) { return bind_precedence::GROUP_CALL_IDX; }
+    // `base with .{ ... }` binds as tightly as a call
+    if (peek_is_with()) { return bind_precedence::GROUP_CALL_IDX; }
     return get_peek_precedence().first;
 }
 
@@ -720,7 +733,8 @@ auto parser::parse_expression(bind_precedence precedence)
             (colon_ends_ && peek_token_is(token_type_t::COLON))) {
             break;
         }
-        const auto infix{get_poll_infix_fn_opt(peek_token_.type)};
+        const auto infix{peek_is_with() ? stdx::option<infix_fn>{ast::with_expr::parse}
+                                        : get_poll_infix_fn_opt(peek_token_.type)};
         if (!infix) { break; }
         if (++chain_length > MAX_OPERATOR_CHAIN) {
             return make_syntax_err(

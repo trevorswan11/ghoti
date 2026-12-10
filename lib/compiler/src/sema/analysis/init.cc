@@ -288,6 +288,109 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
     return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
 }
 
+auto analyzer::analyze_with_init(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    auto        base{TRY(resolve_value(*rec.ref_field(), src))};
+    // A reference's struct is copied
+    if (type_of(base).get_kind() == sema::type_kind::REFERENCE) {
+        base = TRY(read_through_reference(base, src));
+    }
+    auto& type{type_of(base)};
+    TRY(comp_.require_fields(u_, src, type));
+    const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+    if (!st) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("`with` copies a struct with fields replaced, but '{}' is {}",
+                        comp_.ctx().type_display_name(type),
+                        type.get_kind() == sema::type_kind::UNION
+                            ? "a union; assign it a new value to change its active field"
+                            : "not a struct"));
+    }
+
+    // Each field is replaced once, exists, and may be written here
+    const auto                                     entries{named_values(rec)};
+    ankerl::unordered_dense::set<std::string_view> seen;
+    std::vector<usize>                             indices;
+    for (const auto& entry : entries) {
+        if (!seen.insert(entry.name).second) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::DUPLICATE_FIELD,
+                                fmt::format("Field '{}' is replaced twice", entry.name));
+        }
+        const auto found{std::ranges::find(st->field_names, entry.name)};
+        if (found == st->field_names.end()) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::UNKNOWN_FIELD,
+                                fmt::format("'{}' has no field '{}'",
+                                            comp_.ctx().type_display_name(type),
+                                            entry.name));
+        }
+        indices.emplace_back(static_cast<usize>(found - st->field_names.begin()));
+        warn_deprecated_field(type, indices.back(), src);
+        note_init_field(inst, entry.name, type, indices.back());
+    }
+    const auto n{comp_.nominal_of(type)};
+    if (!(n && n->in_call) && !may_read_private(st->enclosing)) {
+        for (const auto at : indices) {
+            if (st->is_field_public(at)) { continue; }
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_PRIVATE_ACCESS,
+                                fmt::format("Field '{}' of '{}' is private",
+                                            st->field_names[at],
+                                            comp_.ctx().type_display_name(type)));
+        }
+    }
+
+    const auto replacement{[&](usize i) -> result<operand> {
+        const auto value{TRY(resolve_value(entries[i].value, src))};
+        return coerce_to(value, st->type_at(indices[i]), src, {.what = use_site::kind::STORE});
+    }};
+
+    // Known values fold into a new aggregate of the base's fields and the replacements
+    if (is_comptime()) {
+        const auto                           whole{TRY(require_comptime(base, src))};
+        std::vector<stdx::option<ip::index>> elements(st->fields.size());
+        for (usize i{0}; i < entries.size(); ++i) {
+            elements[indices[i]] = TRY(require_comptime(TRY(replacement(i)), src));
+        }
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (elements[i]) { continue; }
+            const auto kept{TRY(comptime_field(whole, st->field_names[i], src))};
+            elements[i] = TRY(require_comptime(kept, src));
+        }
+        return comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type);
+    }
+
+    // A copy of the base, then each replacement stored over its field
+    const auto slot{builder_.emit_alloca(type)};
+    builder_.emit_store(gir::value{slot, type}, TRY(as_runtime(base, src))).is_initializer = true;
+    if (st->is_bit_packed()) {
+        const place whole{.address = gir::value{slot, type}, .pointee = &type, .is_mutable = true};
+        for (usize i{0}; i < entries.size(); ++i) {
+            const auto given{TRY(replacement(i))};
+            packed_store(packed_place(whole, indices[i], st->type_at(indices[i])),
+                         TRY(as_runtime(given, src)));
+        }
+        return load(place{.address = whole.address, .pointee = &type, .is_mutable = false});
+    }
+    for (usize i{0}; i < entries.size(); ++i) {
+        auto& field_type{st->type_at(indices[i])};
+        if (field_type.get_kind() == sema::type_kind::TYPE) { continue; }
+        const auto at{builder_.emit_get_element_ptr(
+            gir::value{slot, type}, {usize_constant(indices[i])}, field_type)};
+        const auto value{TRY(as_runtime(TRY(replacement(i)), src))};
+        builder_.emit_store(gir::value{at, field_type}, value);
+    }
+    return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+}
+
 auto analyzer::field_defaults(sema::type& type) -> result<std::vector<default_source>> {
     const auto n{comp_.nominal_of(type)};
     ASSERT(n, "Sema declares every nominal type it reaches");

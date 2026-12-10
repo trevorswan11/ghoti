@@ -196,6 +196,19 @@ auto keyword_card(const mod::module_t& entry, source_location target) -> stdx::o
         if (token->type == token_type_t::INT_TYPE && !slice.empty()) {
             return syntax::keyword_doc_of(slice.front() == 'i' ? "iN" : "uN");
         }
+        // `with` is the operator only between a value and its `.{ ... }`, and a name elsewhere
+        if (token->type == token_type_t::IDENT && slice == "with") {
+            const auto& tree{entry.ast};
+            for (const auto id : tree.nodes_of<ast::with_expr>()) {
+                const auto& with{tree.get_as<ast::with_expr>(id)};
+                const auto  after_base{tree.end_location_of(with.base)};
+                const auto  overrides{tree.location_of(ast::node_id{with.overrides})};
+                if (!(target < after_base) && target < overrides) {
+                    return syntax::keyword_doc_of(slice);
+                }
+            }
+            return stdx::none;
+        }
         const bool worded{
             token->type == token_type_t::QUESTION || token->type == token_type_t::BANG ||
             token->type == token_type_t::PIPE_PIPE || token->type == token_type_t::BOOLEAN_OR};

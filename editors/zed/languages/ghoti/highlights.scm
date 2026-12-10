@@ -150,7 +150,7 @@
 ] @keyword
 
 ; Boolean/logical operators spelled as words
-["and" "or"] @keyword
+["and" "or" "with"] @keyword
 
 ; `asm { ... }` clause keys and options
 [
