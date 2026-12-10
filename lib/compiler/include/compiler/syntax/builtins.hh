@@ -13,8 +13,6 @@
 
 namespace ghoti::syntax {
 
-// Every `@builtin` but the special forms `@cfg` / `@cfgValue`, which the parser handles itself.
-// They all lex as one `token_type_t::BUILTIN`; the spelling says which
 enum class builtin_t : u8 {
 #define GHOTI_BUILTIN(id, spelling) id,
 #include "ghoti/builtin_names.inc"
@@ -36,7 +34,6 @@ constexpr std::array SPECIAL_FORMS{CFG, CFG_VALUE};
 
 } // namespace builtins
 
-// Every `@builtin` spelling, generated from the builtin table the docs site renders
 constexpr std::array ALL_BUILTINS{
 #define GHOTI_BUILTIN(id, spelling) builtin_def{spelling, builtin_t::id},
 #include "ghoti/builtin_names.inc"

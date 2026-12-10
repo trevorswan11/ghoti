@@ -221,6 +221,10 @@ pub const ProjectPaths = struct {
     const builtin_table = site ++ "internal/builtins/builtins.json";
     const builtin_table_reader = "lib/compiler/src/syntax/builtin_docs.cc";
 
+    // The keyword table the docs site renders, and the one file that includes its rows
+    const keyword_table = site ++ "internal/keywords/keywords.json";
+    const keyword_table_reader = "lib/compiler/src/syntax/keyword_docs.cc";
+
     // Header roots each artifact can see, hashed into its dependency stamp
     const support_deps = [_][]const u8{ support.inc, support.src };
     const compiler_deps = support_deps ++ [_][]const u8{ compiler.inc, compiler.src };
@@ -478,6 +482,16 @@ pub const BuildHelper = struct {
         return dir;
     }
 
+    /// An include directory holding `include_path`, the rows of the keyword table in `table`
+    pub fn keywordRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("keywords");
+        const dir = run.addOutputDirectoryArg("include");
+        run.addArg(include_path);
+        run.addFileArg2(table, .{ .make_absolute = true });
+        return dir;
+    }
+
     /// An include directory holding `include_path`, the rows of the builtin table in `table`
     pub fn builtinRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
@@ -596,7 +610,7 @@ fn addArtifacts(
     });
     config.lld.build();
 
-    const builtin_names_inc = try builtinNamesInclude(b);
+    const name_tables_inc = try nameTablesInclude(b);
 
     // The compiler's implementation & static library
     const llvm_includes = config.llvm.allIncludePaths();
@@ -621,7 +635,7 @@ fn addArtifacts(
             .optimize = config.optimize,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
             },
             .system_include_paths = compiler_system_includes.wrapped.items,
@@ -632,6 +646,7 @@ fn addArtifacts(
                     .dropped_files = &.{
                         std.fs.path.basename(ProjectPaths.builtin_embedder),
                         std.fs.path.basename(ProjectPaths.builtin_table_reader),
+                        std.fs.path.basename(ProjectPaths.keyword_table_reader),
                     },
                 }),
                 .flags = config.cxx_flags,
@@ -647,15 +662,16 @@ fn addArtifacts(
             .optimize = config.optimize,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
                 BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
+                BuildHelper.keywordRows(b, "ghoti/keyword_rows.inc", b.path(ProjectPaths.keyword_table)),
             },
             .system_include_paths = &.{ boost_int128_inc, incbin_inc },
             .config_headers = &.{config_h},
             .link_libraries = &.{libstdx},
             .cxx = .{
-                .files = &.{ProjectPaths.builtin_table_reader},
+                .files = &.{ ProjectPaths.builtin_table_reader, ProjectPaths.keyword_table_reader },
                 .flags = config.cxx_flags,
             },
         }),
@@ -683,7 +699,7 @@ fn addArtifacts(
             .include_paths = &.{
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
             },
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
@@ -706,7 +722,7 @@ fn addArtifacts(
         .include_paths = &.{
             b.path(ProjectPaths.driver.inc),
             b.path(ProjectPaths.compiler.inc),
-            builtin_names_inc,
+            name_tables_inc,
             b.path(ProjectPaths.support.inc),
         },
         .cxx = .{
@@ -781,7 +797,7 @@ fn addArtifacts(
             .profile = config.profile,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.compiler.tests),
             },
@@ -840,7 +856,7 @@ fn addArtifacts(
             .profile = config.profile,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.driver.tests),
@@ -1022,18 +1038,21 @@ fn addPackageStep(b: *std.Build, config: struct {
     }
 }
 
-/// An include directory holding the builtin table's names, whose path changes only when they do
-fn builtinNamesInclude(b: *std.Build) !std.Build.LazyPath {
+/// An include directory holding the builtin and keyword tables' names
+fn nameTablesInclude(b: *std.Build) !std.Build.LazyPath {
+    const files = b.addWriteFiles();
+    _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, ProjectPaths.builtin_table, try readTable(b, ProjectPaths.builtin_table)));
+    _ = files.add("ghoti/keyword_names.inc", try build_helper.keywordNames(b.allocator, ProjectPaths.keyword_table, try readTable(b, ProjectPaths.keyword_table)));
+    return files.getDirectory();
+}
+
+/// A table under the build root, read at configure time and rerun when it changes
+fn readTable(b: *std.Build, path: []const u8) ![]const u8 {
     const io = b.graph.io;
-    const path = ProjectPaths.builtin_table;
     b.dependOnFileContents(b.path(path));
     var dir = try b.root.openDir(io, std.fs.path.dirname(path).?, .{});
     defer dir.close(io);
-    const table = try dir.readFileAlloc(io, std.fs.path.basename(path), b.allocator, .unlimited);
-
-    const files = b.addWriteFiles();
-    _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, path, table));
-    return files.getDirectory();
+    return dir.readFileAlloc(io, std.fs.path.basename(path), b.allocator, .unlimited);
 }
 
 /// Defines a hash for the builtin module to force recompiles of INCBIN translation units

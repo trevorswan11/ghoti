@@ -5,6 +5,7 @@
 //!   build_helper env [KEY=VALUE]... -- <exe> [arg]...
 //!   build_helper header <out-dir> <include-path> [NAME=VALUE]...
 //!   build_helper builtins <out-dir> <include-path> <table.json>
+//!   build_helper keywords <out-dir> <include-path> <table.json>
 const std = @import("std");
 const Io = std.Io;
 
@@ -24,6 +25,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, command, "builtins")) {
         if (rest.len != 3) usage();
         try writeBuiltinRows(gpa, io, rest[0], rest[1], rest[2]);
+    } else if (std.mem.eql(u8, command, "keywords")) {
+        if (rest.len != 3) usage();
+        try writeKeywordRows(gpa, io, rest[0], rest[1], rest[2]);
     } else usage();
 }
 
@@ -158,6 +162,82 @@ fn writeBuiltinRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include
     try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
 }
 
+/// The keyword table the compiler and the docs site share, as its JSON file spells it
+const KeywordTable = struct {
+    intro: []const []const u8 = &.{},
+    sections: []const Section,
+
+    const Section = struct {
+        title: []const u8,
+        keywords: []const Keyword,
+    };
+
+    const Keyword = struct {
+        name: []const u8,
+        doc: []const []const u8,
+        /// An integer type family or an operator, which the lexer has no keyword for
+        keyword: bool = true,
+        /// The `keywords::` constant's name, when it isn't the spelling in capitals
+        id: ?[]const u8 = null,
+        /// The `token_type_t` member it lexes as, when it isn't the constant's name
+        token: ?[]const u8 = null,
+    };
+};
+
+/// One `GHOTI_KEYWORD(FN, "fn", FUNCTION)` line per keyword in the table `json`, read from `json_path`
+pub fn keywordNames(gpa: std.mem.Allocator, json_path: []const u8, json: []const u8) ![]const u8 {
+    const table = std.json.parseFromSliceLeaky(KeywordTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed keyword table: {t}", .{ json_path, err });
+
+    var out: std.ArrayList(u8) = .empty;
+    for (table.sections) |section| {
+        for (section.keywords) |keyword| {
+            if (!keyword.keyword) continue;
+            for (keyword.name) |c| {
+                if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_') {
+                    std.process.fatal("{s}: keyword '{s}' must be lowercase letters, digits and '_'", .{ json_path, keyword.name });
+                }
+            }
+
+            const id = keyword.id orelse try std.ascii.allocUpperString(gpa, keyword.name);
+            try out.print(gpa, "GHOTI_KEYWORD({s}, \"{s}\", {s})\n", .{ id, keyword.name, keyword.token orelse id });
+        }
+    }
+    return out.items;
+}
+
+/// Writes `<out-dir>/<include-path>` holding one `{name, section, doc, keyword},` row per entry
+fn writeKeywordRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path: []const u8, json_path: []const u8) !void {
+    const json = try Io.Dir.cwd().readFileAlloc(io, json_path, gpa, .unlimited);
+    const table = std.json.parseFromSliceLeaky(KeywordTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed keyword table: {t}", .{ json_path, err });
+
+    var contents: std.Io.Writer.Allocating = .init(gpa);
+    const w = &contents.writer;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (table.sections) |section| {
+        for (section.keywords) |keyword| {
+            if (keyword.doc.len == 0) std.process.fatal("{s}: '{s}' has no doc", .{ json_path, keyword.name });
+            if ((try seen.getOrPut(gpa, keyword.name)).found_existing) {
+                std.process.fatal("{s}: '{s}' is listed twice", .{ json_path, keyword.name });
+            }
+
+            try w.writeByte('{');
+            try writeCxxString(w, keyword.name);
+            try w.writeAll(", ");
+            try writeCxxString(w, section.title);
+            try w.writeAll(", ");
+            try writeCxxString(w, try plainDoc(gpa, keyword.doc));
+            try w.print(", {}}},\n", .{keyword.keyword});
+        }
+    }
+
+    var dir = try Io.Dir.cwd().createDirPathOpen(io, out_dir, .{});
+    defer dir.close(io);
+    if (std.fs.path.dirname(include_path)) |parent| try dir.createDirPath(io, parent);
+    try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
+}
+
 /// `blocks` as one markdown text, each `[text](target)` link cut to its text since an editor can't follow a site path
 fn plainDoc(gpa: std.mem.Allocator, blocks: []const []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -202,5 +282,6 @@ fn usage() noreturn {
         \\  build_helper env [KEY=VALUE]... -- <exe> [arg]...
         \\  build_helper header <out-dir> <include-path> [NAME=VALUE]...
         \\  build_helper builtins <out-dir> <include-path> <table.json>
+        \\  build_helper keywords <out-dir> <include-path> <table.json>
     , .{});
 }
