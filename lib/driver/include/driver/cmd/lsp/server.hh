@@ -232,11 +232,13 @@ class lsp_server final : public command {
     bool change_annotations_{false};
     bool snippets_{false}; // The client inserts a completion written as a snippet
     bool markdown_hover_{true};
-    // Completion and signature docs in markdown, signature parameters as label offsets, and an
-    // outline as a tree, each only when the client takes it
+    // Send completion docs as markdown if the client supports it.
     bool markdown_completion_{true};
+    // Send signature docs as markdown if the client supports it.
     bool markdown_signature_{true};
+    // Send signature parameter labels as `[start, end)` offsets if supported.
     bool label_offsets_{false};
+    // Send document outline as a tree if the client supports it.
     bool hierarchical_symbols_{false};
     // Per navigation request, whether the client takes `LocationLink`s
     bool definition_links_{false};
