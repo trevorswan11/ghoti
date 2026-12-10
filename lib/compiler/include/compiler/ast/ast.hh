@@ -183,6 +183,10 @@ class AST {
         -> const source_location& {
         return *explicit_types_.locations[index];
     }
+    [[nodiscard]] constexpr auto type_end_location_at(usize index) const noexcept
+        -> const source_location& {
+        return *explicit_types_.end_locations[index];
+    }
 
     // The position just past the node's last token; see `data_pool_base::emplace_back`
     template <IndexableID ID>

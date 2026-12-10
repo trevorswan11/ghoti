@@ -121,6 +121,7 @@ class lsp_server final : public command {
     auto handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_formatting(lsp::json_view message, state& server) -> lsp::reply;
+    auto handle_syntax_ranges(lsp::json_view message, state& server) -> lsp::reply;
 
     // Answers `message` with `work`'s result once the request pool has run it
     auto answer_later(lsp::json_view                                  message,
