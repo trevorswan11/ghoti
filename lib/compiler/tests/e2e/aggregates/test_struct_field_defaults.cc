@@ -101,7 +101,7 @@ TEST_CASE("A field default reads the struct-valued comptime param its type was m
         const Config = struct { safety: bool = true, slab: usize = 64 };
         const Pool = fn(comptime c: Config): type { return struct { n: usize = c.slab }; };
     )"};
-    const auto run{[&](std::string_view config) {
+    const auto                 run{[&](std::string_view config) {
         return helpers::compile_and_run(std::string{prelude} + "pub const main = fn(): i32 {\n" +
                                         "    let p: Pool(" + std::string{config} + ") = .{};\n" +
                                         "    return @intCast(p.n);\n};\n");

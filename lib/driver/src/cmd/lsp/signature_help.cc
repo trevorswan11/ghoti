@@ -544,7 +544,7 @@ auto initializer_context_at(std::string_view source, source_location target)
     const auto tokens{tokens_before(source, target)};
     const auto open{innermost_open(tokens)};
     if (!open || tokens[open->index].type != token_type_t::LBRACE) { return stdx::none; }
-    const auto path{path_before(tokens, open->index)};
+    const auto          path{path_before(tokens, open->index)};
     const bool          anonymous{path.empty() && open->index > 0 &&
                                   tokens[open->index - 1].type == token_type_t::DOT};
     initializer_context out{.open_at = location_of(tokens[open->index])};
@@ -574,8 +574,8 @@ auto initializer_context_at(std::string_view source, source_location target)
     }
 
     // Every entry starts with a `.name`, which a block's statements don't
-    i32                 depth{0};
-    usize               entry{open->index + 1};
+    i32   depth{0};
+    usize entry{open->index + 1};
     for (usize i{open->index + 1}; i <= tokens.size(); ++i) {
         const bool ends{i == tokens.size() ||
                         (depth == 0 && tokens[i].type == token_type_t::COMMA)};

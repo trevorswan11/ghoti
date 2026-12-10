@@ -12,8 +12,8 @@ namespace ghoti::lsp {
 
 // Where a name leads
 struct navigation_target {
-    located_span name; // The name it's declared by
-    located_span whole; // The whole declaration around that name
+    located_span name;   // The name it's declared by
+    located_span whole;  // The whole declaration around that name
     source_span  origin; // The span of the name asked about
 };
 

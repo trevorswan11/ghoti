@@ -323,7 +323,7 @@ class edited_workspace {
         -> std::vector<resolved_use> {
         std::vector<resolved_use> uses;
         for (const auto& name : module.index.occurrences()) {
-            const auto at{name.span.start};
+            const auto               at{name.span.start};
             const lsp::hover_context context{
                 .manager   = &snapshot.manager(),
                 .ctx       = &snapshot.ctx(),
