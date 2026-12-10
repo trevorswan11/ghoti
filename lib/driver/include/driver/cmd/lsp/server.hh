@@ -83,6 +83,12 @@ class lsp_server final : public command {
         u64       revision;
     };
 
+    // One replacement of a span's text
+    struct text_replacement {
+        located_span at;
+        std::string  text;
+    };
+
   private:
     // Handles events in order, answering in-batch cancelled requests unrun; false on `exit`
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
@@ -138,11 +144,6 @@ class lsp_server final : public command {
     auto handle_will_rename_files(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
 
-    // One replacement of a span's text
-    struct text_replacement {
-        located_span at;
-        std::string  text;
-    };
     // A `WorkspaceEdit` making `replacements`, versioned when the client takes it, every edit
     // annotated with `annotation` for a client to confirm
     auto workspace_edit(lsp::analysis_snapshot&           snap,

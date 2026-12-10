@@ -23,8 +23,7 @@ struct import_edit {
     std::string  text;
 };
 
-// Where `path` ends up after `moves`: the destination of a moved file, or the same place under a
-// moved folder's destination
+// Where `path` ends up after `moves` of the file itself or its parent directories
 [[nodiscard]] auto moved_to(const std::filesystem::path& path, gsl::span<const moved_path> moves)
     -> std::filesystem::path;
 
