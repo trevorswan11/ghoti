@@ -11,6 +11,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
@@ -43,20 +44,45 @@ auto compilation::module_member(const module_ref& m,
         const auto& d{uir.decl_at(decl)};
         if (uir.string(d.name) != name) { continue; }
         if (target.index != user.index && !d.has(decl_flags::PUBLIC)) {
+            // The declaration is in another file, which is where `pub` goes
+            std::vector<diagnostic_fix> fixes;
+            const auto written{d.node ? target.source->ast.get_as_opt<ast::decl_stmt>(*d.node)
+                                      : stdx::none};
+            if (auto fix{written
+                             ? sema::public_fix(*target.source, ast::node_id{written->name}, name)
+                             : stdx::none}) {
+                fixes.emplace_back(std::move(*fix));
+            }
             return report(user,
                           src,
                           sema::error::ILLEGAL_PRIVATE_ACCESS,
-                          fmt::format("Symbol '{}' is private to module '{}'", name, m.name));
+                          fmt::format("Symbol '{}' is private to module '{}'", name, m.name),
+                          stdx::none,
+                          std::move(fixes));
         }
 
         // A use from another module is located at the declaration it reaches
         return analyze_decl(target, decl, target.index == user.index ? src : source{*d.node});
     }
 
+    // The declarations `user` could have named instead
+    std::vector<std::string_view> candidates;
+    for (const auto decl : uir.root_namespace().decls) {
+        const auto& d{uir.decl_at(decl)};
+        if (target.index == user.index || d.has(decl_flags::PUBLIC)) {
+            candidates.emplace_back(uir.string(d.name));
+        }
+    }
+    const auto node{src.as_opt<ast::node_id>()};
+    auto       help{node ? sema::spelling_help_for(
+                               name, sema::name_span_of(user.source->ast, *node), candidates)
+                         : sema::spelling_help{}};
     return report(user,
                   src,
                   sema::error::UNDECLARED_IDENTIFIER,
-                  fmt::format("Module '{}' has no member named '{}'", m.name, name));
+                  fmt::format("Module '{}' has no member named '{}'", m.name, name),
+                  help.note,
+                  std::move(help.fixes));
 }
 
 auto analyzer::analyze_import(inst_id inst) -> result<operand> {

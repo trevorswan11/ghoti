@@ -28,6 +28,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
@@ -1551,8 +1552,24 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
             }
         }
 
-        return comp_.report(
-            u_, src, sema::error::ASSIGNMENT_TO_CONST, read_only_target(d.bin.lhs, target));
+        // A `let` written by name is one `mut` away from taking the write
+        std::vector<diagnostic_fix> fixes;
+        const auto                  node{src.as_opt<ast::node_id>()};
+        const auto&                 tree{u_.source->ast};
+        const auto written{node ? tree.get_as_opt<ast::assignment_expr>(*node) : stdx::none};
+        const auto named{written ? tree.get_as_opt<ast::identifier_expr>(written->lhs)
+                                 : stdx::none};
+        if (named) {
+            if (auto fix{sema::mutable_fix(*u_.source, named->name, tree.location_of(*node))}) {
+                fixes.emplace_back(std::move(*fix));
+            }
+        }
+        return comp_.report(u_,
+                            src,
+                            sema::error::ASSIGNMENT_TO_CONST,
+                            read_only_target(d.bin.lhs, target),
+                            stdx::none,
+                            std::move(fixes));
     }
 
     if (!destination.address.type) {

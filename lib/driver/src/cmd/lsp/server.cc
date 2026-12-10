@@ -152,7 +152,8 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/rename" || method == "textDocument/prepareRename" ||
            method == "textDocument/signatureHelp" || method == "textDocument/implementation" ||
            method == "workspace/willRenameFiles" || is_hierarchy(method) ||
-           method == "textDocument/diagnostic" || method == "workspace/diagnostic";
+           method == "textDocument/diagnostic" || method == "workspace/diagnostic" ||
+           method == "textDocument/codeAction";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -529,7 +530,6 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         handle_watched_files(message, server);
         return stdx::none;
     }
-    if (method == "textDocument/codeAction") { return handle_code_action(message); }
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
     // An item is resolved against whatever analysis there is, since its key outlives an edit
     if (method == "completionItem/resolve") {
@@ -565,6 +565,7 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     const auto method{message.value("method", "")};
     if (method == "textDocument/diagnostic") { return handle_document_diagnostic(message); }
     if (method == "workspace/diagnostic") { return handle_workspace_diagnostic(message); }
+    if (method == "textDocument/codeAction") { return handle_code_action(message, snap); }
     if (method == "textDocument/hover") { return handle_hover(message, snap); }
     if (is_navigation(method)) { return handle_navigation(message, snap); }
     if (method == "textDocument/documentLink") { return handle_document_link(message, snap); }
@@ -1095,13 +1096,22 @@ auto lsp_server::handle_signature_help(lsp::json_view message, lsp::analysis_sna
     return lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *at->module, at->target);
 }
 
-auto lsp_server::handle_code_action(lsp::json_view message) -> lsp::request_result<lsp::json> {
+auto lsp_server::handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto params{message.member("params")};
     const auto uri{TRY(document_uri(params))};
     const auto diagnostics{params.member("context").member("diagnostics")};
+    auto       actions = TRY(lsp::code_actions(uri, diagnostics));
 
-    return lsp::code_actions(uri, diagnostics);
+    // What a diagnostic doesn't carry is found in the analysis of the text as it is now
+    const auto path{path_utils::uri_to_path(uri)};
+    const auto module{path ? snap.module_of(*path) : stdx::none};
+    if (!module) { return actions; }
+    for (const auto action : lsp::import_actions(snap.manager(), *module, uri, diagnostics)) {
+        actions.push_back(lsp::json{action});
+    }
+    return actions;
 }
 
 auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)

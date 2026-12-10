@@ -1,14 +1,24 @@
 #include "compiler/sema/fixes.hh"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/statement.hh"
+#include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
 #include "support/diagnostic.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::sema {
 
@@ -35,6 +45,270 @@ auto copy_capture_edit(const ast::AST& tree, const ast::closure_capture& capture
                         tree.end_location_of(ast::node_id{capture.name})},
         .replacement = std::string{tree.get_as<ast::identifier_expr>(capture.name).name},
     };
+}
+
+auto closest_name(std::string_view name, gsl::span<const std::string_view> candidates)
+    -> stdx::option<std::string_view> {
+    // A short name is one edit from too many others for a guess to mean much
+    constexpr usize SHORT_NAME{2};
+    constexpr usize MEDIUM_NAME{4};
+    const usize     limit{name.size() <= SHORT_NAME ? 0U : name.size() <= MEDIUM_NAME ? 1U : 2U};
+
+    stdx::option<std::string_view> best;
+    usize                          best_distance{limit + 1};
+    for (const auto candidate : candidates) {
+        if (candidate == name || candidate.empty()) { continue; }
+        const auto distance{string_utils::edit_distance(name, candidate)};
+        if (distance < best_distance) {
+            best_distance = distance;
+            best          = candidate;
+        }
+    }
+    return best;
+}
+
+auto spelling_help_for(std::string_view                  name,
+                       source_span                       written,
+                       gsl::span<const std::string_view> candidates) -> spelling_help {
+    const auto meant{closest_name(name, candidates)};
+    if (!meant) { return {}; }
+    spelling_help help;
+    help.note.emplace(fmt::format("did you mean '{}'?", *meant), stdx::none);
+    help.fixes.emplace_back<diagnostic_fix>({
+        .title = fmt::format("Change it to '{}'", *meant),
+        .edits = {{.span = written, .replacement = std::string{*meant}}},
+    });
+    return help;
+}
+
+auto name_span_of(const ast::AST& tree, ast::node_id node) -> source_span {
+    const auto named{[&]() -> ast::node_id {
+        if (const auto dot{tree.get_as_opt<ast::dot_expr>(node)}) {
+            return ast::node_id{dot->member};
+        }
+        if (const auto implicit{tree.get_as_opt<ast::implicit_access_expr>(node)}) {
+            return ast::node_id{implicit->member};
+        }
+        return node;
+    }()};
+    return {tree.location_of(named), tree.end_location_of(named)};
+}
+
+auto names_visible_at(const mod::module_t& m, source_location at) -> std::vector<std::string_view> {
+    std::vector<std::string_view> names;
+    const index::symbol_table     symbols{m};
+    for (const auto s : symbols.visible_at(m, at)) {
+        names.emplace_back(m.ast.get_as<ast::identifier_expr>(s->name).name);
+    }
+    // A module's own declarations are in scope everywhere in it, whatever order they're in
+    for (const auto root : m.ast.get_roots()) {
+        if (const auto decl{m.ast.get_as_opt<ast::decl_stmt>(root)}) {
+            if (const auto name{m.ast.get_as_opt<ast::identifier_expr>(decl->name)}) {
+                names.emplace_back(name->name);
+            }
+        } else if (const auto import_node{m.ast.get_as_opt<ast::import_stmt>(root)}) {
+            if (const auto named{import_node->get_name(m.ast)}) {
+                names.emplace_back(named->second);
+            }
+        }
+    }
+    return names;
+}
+
+auto mutable_fix(const mod::module_t& m, std::string_view name, source_location at)
+    -> stdx::option<diagnostic_fix> {
+    constexpr std::string_view LET{"let"};
+    const index::symbol_table  symbols{m};
+    for (const auto s : symbols.visible_at(m, at)) {
+        if (m.ast.get_as<ast::identifier_expr>(s->name).name != name) { continue; }
+        const auto decl{s->decl ? m.ast.get_as_opt<ast::decl_stmt>(*s->decl) : stdx::none};
+        if (!decl || !decl->has_modifier(ast::decl_modifiers::LET) ||
+            decl->has_modifier(ast::decl_modifiers::MUT)) {
+            return stdx::none;
+        }
+
+        // `mut` follows the `let` the declaration starts with, which a destructuring doesn't have
+        const auto        start{m.ast.location_of(*s->decl)};
+        const source_span keyword{start, {start.line, start.column + LET.size()}};
+        if (m.source_between(keyword.start, keyword.end) != LET) { return stdx::none; }
+        return diagnostic_fix{
+            .title         = fmt::format("Make '{}' a 'let mut'", name),
+            .edits         = {{.span = {keyword.end, keyword.end}, .replacement = " mut"}},
+            .applicability = fix_applicability::MACHINE,
+        };
+    }
+    return stdx::none;
+}
+
+namespace {
+
+constexpr std::string_view INDENT{"    "};
+
+// Where a line goes to be the last inside the braces `node` ends with, and how far it's indented
+struct last_line {
+    source_location at;
+    std::string     indent;
+    bool            own_line; // Whether the closing brace starts its line
+};
+
+[[nodiscard]] auto last_line_of(const mod::module_t& m, ast::node_id node)
+    -> stdx::option<last_line> {
+    const auto end{m.ast.end_location_of(node)};
+    if (end.column == 0) { return stdx::none; }
+    const source_location brace{end.line, end.column - 1};
+    const auto            line{m.source.line_text(brace.line)};
+    if (!line || brace.column >= line->size() || (*line)[brace.column] != '}') {
+        return stdx::none;
+    }
+
+    const auto before{line->substr(0, brace.column)};
+    const bool own_line{before.find_first_not_of(" \t") == std::string_view::npos};
+    const auto opener{m.source.line_text(m.ast.location_of(node).line).value_or("")};
+    const auto outer{opener.substr(0, std::min(opener.find_first_not_of(" \t"), opener.size()))};
+    return last_line{
+        .at       = own_line ? source_location{brace.line, 0} : brace,
+        .indent   = fmt::format("{}{}", own_line ? before : outer, INDENT),
+        .own_line = own_line,
+    };
+}
+
+// `lines` as the last ones inside `node`'s braces
+[[nodiscard]] auto appended_edit(const last_line& into, gsl::span<const std::string> lines)
+    -> fix_edit {
+    std::string text{into.own_line ? "" : "\n"};
+    for (const auto& line : lines) { text += fmt::format("{}{}\n", into.indent, line); }
+    if (!into.own_line) { text += into.indent.substr(0, into.indent.size() - INDENT.size()); }
+    return {.span = {into.at, into.at}, .replacement = std::move(text)};
+}
+
+} // namespace
+
+auto import_edit(const mod::module_t& m, std::string_view statement) -> fix_edit {
+    usize line{0};
+    for (const auto root : m.ast.get_roots()) {
+        if (m.ast.get_as_opt<ast::import_stmt>(root)) {
+            line = std::max(line, m.ast.end_location_of(root).line + 1);
+        }
+    }
+    const source_location at{line, 0};
+    return {.span = {at, at}, .replacement = fmt::format("{}\n", statement)};
+}
+
+auto missing_arms_fix(const mod::module_t&         m,
+                      ast::node_id                 node,
+                      gsl::span<const std::string> missing) -> stdx::option<diagnostic_fix> {
+    const auto match{m.ast.get_as_opt<ast::match_expr>(node)};
+    const auto into{match ? last_line_of(m, node) : stdx::none};
+    if (!into || missing.empty()) { return stdx::none; }
+
+    std::vector<std::string> arms;
+    for (const auto& pattern : missing) {
+        arms.emplace_back(fmt::format("{} => unreachable,", pattern));
+    }
+    diagnostic_fix fix{.title = "Add the missing arms", .edits = {}};
+    // The arm before them needs the `,` it may have left off as the last
+    const auto before{m.source.offset_of(into->at)};
+    const auto text{std::string_view{m.source}.substr(0, before)};
+    const auto last{text.find_last_not_of(" \t\r\n")};
+    if (last != std::string_view::npos && text[last] != ',' && text[last] != '{') {
+        const auto after{m.source.location_of(last + 1)};
+        fix.edits.emplace_back<fix_edit>({.span = {after, after}, .replacement = ","});
+    }
+    fix.edits.emplace_back(appended_edit(*into, arms));
+    return fix;
+}
+
+auto impl_stub_fix(const mod::module_t& m,
+                   ast::node_id         block,
+                   const mod::module_t& declared,
+                   std::string_view     method) -> stdx::option<diagnostic_fix> {
+    const auto into{m.ast.get_as_opt<ast::impl_stmt>(block) ? last_line_of(m, block) : stdx::none};
+    if (!into) { return stdx::none; }
+
+    // The method as its interface declares it, which is ambiguous when two interfaces have one
+    stdx::option<std::string> header;
+    for (const auto id : declared.ast.nodes_of<ast::interface_expr>()) {
+        for (const auto& candidate : declared.ast.get_as<ast::interface_expr>(id).methods) {
+            const auto name{declared.ast.get_as_opt<ast::identifier_expr>(candidate.name)};
+            const auto fn{declared.ast.get_as_opt<ast::function_expr>(candidate.signature)};
+            if (!name || !fn || name->name != method) { continue; }
+            if (header) { return stdx::none; }
+            const auto start{declared.ast.location_of(ast::node_id{candidate.name})};
+            const auto line{declared.source.line_text(start.line).value_or("")};
+            const auto first{std::min(line.find_first_not_of(" \t"), line.size())};
+            header = std::string{declared.source_between(
+                {start.line, first}, declared.ast.end_location_of(fn->explicit_return_type))};
+        }
+    }
+    if (!header) { return stdx::none; }
+
+    const std::vector<std::string> lines{
+        fmt::format("{} {{", *header), fmt::format("{}unreachable;", INDENT), "};"};
+    return diagnostic_fix{.title = fmt::format("Implement '{}'", method),
+                          .edits = {appended_edit(*into, lines)}};
+}
+
+auto public_fix(const mod::module_t& owner, ast::node_id name, std::string_view spelled)
+    -> stdx::option<diagnostic_fix> {
+    // `pub` leads the line's declaration, which starts at its first word
+    const auto at{owner.ast.location_of(name)};
+    const auto line{owner.source.line_text(at.line)};
+    if (!line) { return stdx::none; }
+    const auto first{line->find_first_not_of(" \t")};
+    if (first == std::string_view::npos || line->substr(first).starts_with("pub ")) {
+        return stdx::none;
+    }
+    const source_location start{at.line, first};
+    return diagnostic_fix{
+        .title = fmt::format("Make '{}' pub", spelled),
+        .edits = {{.span = {start, start}, .replacement = "pub ", .file = owner.path}},
+    };
+}
+
+auto bound_fix(const mod::module_t& m, source_span bound, std::string_view needed)
+    -> stdx::option<diagnostic_fix> {
+    const auto holds{[&](source_span outer) {
+        const auto before{[](source_location a, source_location b) {
+            return a.line < b.line || (a.line == b.line && a.column <= b.column);
+        }};
+        return before(outer.start, bound.start) && before(bound.end, outer.end);
+    }};
+    for (const auto id : m.ast.nodes_of<ast::function_expr>()) {
+        for (const auto& item : m.ast.get_as<ast::function_expr>(id).where_clause) {
+            if (!item.subject || item.interfaces.empty()) { continue; }
+            const source_span written{m.ast.location_of(*item.subject),
+                                      m.ast.end_location_of(item.interfaces.back())};
+            if (!holds(written)) { continue; }
+            return diagnostic_fix{
+                .title = fmt::format("Bound it by '{}' too", needed),
+                .edits = {{.span        = {written.end, written.end},
+                           .replacement = fmt::format(" + {}", needed)}},
+            };
+        }
+    }
+    return stdx::none;
+}
+
+auto unused_result_fixes(const mod::module_t& m, source_span value, bool unwrappable)
+    -> std::vector<diagnostic_fix> {
+    // A statement's span takes in its `;`, which an unwrap goes before
+    const auto start{value.start};
+    auto       end{value.end};
+    if (end.column > 0 && m.source_between({end.line, end.column - 1}, end) == ";") {
+        --end.column;
+    }
+
+    std::vector<diagnostic_fix> fixes;
+    if (unwrappable) {
+        fixes.emplace_back<diagnostic_fix>({.title = "Pass its failure on with '?'",
+                                            .edits = {{.span = {end, end}, .replacement = "?"}}});
+        fixes.emplace_back<diagnostic_fix>({.title = "Panic on its failure with '!'",
+                                            .edits = {{.span = {end, end}, .replacement = "!"}}});
+    }
+    fixes.emplace_back<diagnostic_fix>(
+        {.title = "Discard it with '_ ='",
+         .edits = {{.span = {start, start}, .replacement = "_ = "}}});
+    return fixes;
 }
 
 } // namespace ghoti::sema

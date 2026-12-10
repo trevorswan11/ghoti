@@ -1,9 +1,16 @@
 #pragma once
 
+#include <string>
 #include <string_view>
+#include <vector>
+
+#include <gsl/span>
+#include <stdx/option.hh>
 
 #include "compiler/ast/ast.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema {
@@ -16,5 +23,56 @@ namespace ghoti::sema {
 // The edit turning a `&n` or `&mut n` capture into the copy `n`
 [[nodiscard]] auto copy_capture_edit(const ast::AST& tree, const ast::closure_capture& capture)
     -> fix_edit;
+
+// The candidate nearest `name`, when one is close enough to be what was meant
+[[nodiscard]] auto closest_name(std::string_view name, gsl::span<const std::string_view> candidates)
+    -> stdx::option<std::string_view>;
+
+// What a misspelled name gets when a candidate is close: a note asking, and the fix writing it
+struct spelling_help {
+    stdx::option<diagnostic_note> note{};
+    std::vector<diagnostic_fix>   fixes{};
+};
+[[nodiscard]] auto spelling_help_for(std::string_view                  name,
+                                     source_span                       written,
+                                     gsl::span<const std::string_view> candidates) -> spelling_help;
+
+// Where `node` writes the name it is an error about: a member access's member, or all of it
+[[nodiscard]] auto name_span_of(const ast::AST& tree, ast::node_id node) -> source_span;
+
+// Every name a bare identifier written at `at` in `m` could have been
+[[nodiscard]] auto names_visible_at(const mod::module_t& m, source_location at)
+    -> std::vector<std::string_view>;
+
+// The fix making the `let` that declares `name`, as seen from `at`, a `let mut`
+[[nodiscard]] auto mutable_fix(const mod::module_t& m, std::string_view name, source_location at)
+    -> stdx::option<diagnostic_fix>;
+
+// The edit adding `statement` after `m`'s last import, or on its first line
+[[nodiscard]] auto import_edit(const mod::module_t& m, std::string_view statement) -> fix_edit;
+
+// The fix adding an arm for each of `missing` to the `match` written at `node`
+[[nodiscard]] auto
+missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std::string> missing)
+    -> stdx::option<diagnostic_fix>;
+
+// The fix writing `method` into the `impl` block at `block` from an interface of `declared`
+[[nodiscard]] auto impl_stub_fix(const mod::module_t& m,
+                                 ast::node_id         block,
+                                 const mod::module_t& declared,
+                                 std::string_view     method) -> stdx::option<diagnostic_fix>;
+
+// The fix making the declaration or field whose name is written at `name` in `owner` `pub`
+[[nodiscard]] auto public_fix(const mod::module_t& owner,
+                              ast::node_id         name,
+                              std::string_view     spelled) -> stdx::option<diagnostic_fix>;
+
+// The fix adding `needed` to the `where` item of `m` written over `bound`
+[[nodiscard]] auto bound_fix(const mod::module_t& m, source_span bound, std::string_view needed)
+    -> stdx::option<diagnostic_fix>;
+
+// The fixes for a value written over `value` and left unused: discard it, or unwrap it
+[[nodiscard]] auto unused_result_fixes(const mod::module_t& m, source_span value, bool unwrappable)
+    -> std::vector<diagnostic_fix>;
 
 } // namespace ghoti::sema

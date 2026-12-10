@@ -26,6 +26,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 
@@ -325,8 +326,10 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
     return body.analyze_function();
 }
 
-auto analyzer::exceeds_bounds(const sema::type& stand_in, std::string message, const source& src)
-    -> stdx::err<stop> {
+auto analyzer::exceeds_bounds(const sema::type&         stand_in,
+                              std::string               message,
+                              const source&             src,
+                              stdx::option<std::string> needed) -> stdx::err<stop> {
     // A use inside a default wrapper is the caller's, made where it left the argument off
     if (const auto site{comp_.check_site_here()}) {
         analyzer   at_site{comp_, *site->u};
@@ -350,11 +353,20 @@ auto analyzer::exceeds_bounds(const sema::type& stand_in, std::string message, c
     const auto note{fmt::format("'{}' is bounded here by {}",
                                 comp_.ctx().type_display_name(stand_in),
                                 fmt::join(names, ", "))};
+    // The bound that would allow the use goes beside the ones the `where` clause wrote
+    std::vector<diagnostic_fix> fixes;
+    if (needed && info->owner == &u_) {
+        const auto bound{comp_.span_of(*info->owner, *info->bound_at)};
+        if (auto fix{sema::bound_fix(*u_.source, bound, *needed)}) {
+            fixes.emplace_back(std::move(*fix));
+        }
+    }
     return comp_.report(u_,
                         src,
                         sema::error::BODY_EXCEEDS_BOUNDS,
                         std::move(message),
-                        comp_.located_note(*info->owner, *info->bound_at, note));
+                        comp_.located_note(*info->owner, *info->bound_at, note),
+                        std::move(fixes));
 }
 
 auto analyzer::follow_default_wrapper(generic_fn& g, generic_binding binding, const source& src)
@@ -516,7 +528,8 @@ auto analyzer::stand_in_binary(tag t, const operand& lhs, const operand& rhs, co
                                           comp_.ctx().type_display_name(*side),
                                           spelled(t),
                                           needed),
-                              src);
+                              src,
+                              fmt::format("builtin.{}", needed));
     }
 
     return exceeds_bounds(*side,

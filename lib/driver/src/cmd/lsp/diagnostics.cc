@@ -81,8 +81,15 @@ class diagnostic_converter {
             for (const auto& fix : d.fixes) {
                 auto edits = json::array();
                 for (const auto& edit : fix.edits) {
-                    edits.push_back({{"range", range_of(edit.span, module_.source)},
-                                     {"newText", edit.replacement}});
+                    // An edit in another file is read against that file's text
+                    const auto other{edit.file && lookup_ ? lookup_(*edit.file) : stdx::none};
+                    if (edit.file && !other) { continue; }
+                    json entry_edit = {
+                        {"range", range_of(edit.span, other ? *other : module_.source)},
+                        {"newText", edit.replacement},
+                    };
+                    if (edit.file) { entry_edit.set("uri", path_utils::path_to_uri(*edit.file)); }
+                    edits.push_back(std::move(entry_edit));
                 }
                 fixes.push_back({
                     {"title", fix.title},
