@@ -297,7 +297,6 @@ const mul_f128 = fn(a: f128, b: f128): f128 {
     const Z = @Int(.unsigned, type_width);
     const ZSignificand = PowerOfTwoSignificandZ(T); // Large enough to contain the significand, including an explicit integer bit
     const ZSignificandBits = @typeInfo(ZSignificand).int.bits;
-    const ZExp = if comptime (type_width >= 32) u32 else Z;
 
     const round_bit = 1 << (ZSignificandBits - 1);
     const sign_bit = @as(Z, 1) << (significand_bits + exponent_bits);
