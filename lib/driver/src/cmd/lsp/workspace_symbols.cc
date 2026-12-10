@@ -19,7 +19,7 @@ auto flatten(const std::vector<outline_node>&     nodes,
         // An import or a test isn't something to jump to by name
         const bool test{node.kind == symbol_kind::FUNCTION && node.detail == "test"};
         if (node.kind == symbol_kind::MODULE || test) { continue; }
-        out.push_back(
+        out.emplace_back<workspace_symbol_entry>(
             {.name = node.name, .kind = node.kind, .range = node.named, .container = container});
         flatten(node.children, node.name, out);
     }

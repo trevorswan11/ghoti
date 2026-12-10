@@ -1,0 +1,213 @@
+#include "compiler/sema/unused.hh"
+
+#include <algorithm>
+#include <limits>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <ankerl/unordered_dense.h>
+#include <stdx/option.hh>
+#include <stdx/profiler.hh>
+#include <stdx/types.hh>
+
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/ast/statement.hh"
+#include "compiler/module/module.hh"
+#include "compiler/syntax/lexer.hh"
+#include "compiler/syntax/token_type.hh"
+#include "support/diagnostic.hh"
+
+namespace ghoti::sema {
+
+namespace {
+
+// Where each identifier is spelled, a member after a `.` left out
+class spellings {
+  public:
+    explicit spellings(std::string_view source) {
+        syntax::lexer lexer{source};
+        auto          previous{syntax::token_type_t::END};
+        for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
+             previous = token.type, token = lexer.advance()) {
+            if (token.type == syntax::token_type_t::IDENT &&
+                previous != syntax::token_type_t::DOT) {
+                at_[token.slice].emplace_back<source_location>({token.line, token.column});
+            }
+        }
+    }
+
+    // Whether `name` is spelled in `[from, to)` anywhere but at `declared`
+    [[nodiscard]] auto used(std::string_view name,
+                            source_location  declared,
+                            source_location  from,
+                            source_location  to) const -> bool {
+        const auto found{at_.find(name)};
+        if (found == at_.end()) { return false; }
+        return std::ranges::any_of(found->second, [&](source_location at) {
+            return at != declared && from <= at && at < to;
+        });
+    }
+
+  private:
+    ankerl::unordered_dense::map<std::string_view, std::vector<source_location>> at_;
+};
+
+[[nodiscard]] auto exempt(std::string_view name) -> bool {
+    return name.empty() || name.starts_with('_');
+}
+
+// Builds the list for one module
+class finder {
+  public:
+    explicit finder(const mod::module_t& m) : tree_{m.ast}, spelled_{std::string_view{m.source}} {
+        collect_members();
+    }
+
+    auto run() -> std::vector<unused_name> {
+        for (const auto root : tree_) { top_level(root); }
+        functions();
+        return std::move(out_);
+    }
+
+  private:
+    [[nodiscard]] auto span_of(ast::node_id id) const -> source_span {
+        return {tree_.location_of(id), tree_.end_location_of(id)};
+    }
+
+    // A type's or an impl's member declarations, which aren't locals however deep they sit
+    auto collect_members() -> void {
+        const auto add{[&](const auto& list) {
+            for (const auto member : list) { members_.insert(ast::node_id{member}.get_index()); }
+        }};
+        const auto add_groups{[&](const auto& groups) {
+            for (const auto& group : groups) {
+                for (const auto& arm : group.arms) { add(arm.items); }
+            }
+        }};
+        for (const auto id : tree_.nodes_of<ast::struct_expr>()) {
+            const auto& st{tree_.get_as<ast::struct_expr>(id)};
+            add(st.members);
+            add_groups(st.member_cfg_groups);
+        }
+        for (const auto id : tree_.nodes_of<ast::union_expr>()) {
+            const auto& un{tree_.get_as<ast::union_expr>(id)};
+            add(un.members);
+            add_groups(un.member_cfg_groups);
+        }
+        for (const auto id : tree_.nodes_of<ast::enum_expr>()) {
+            const auto& en{tree_.get_as<ast::enum_expr>(id)};
+            add(en.members);
+            add_groups(en.member_cfg_groups);
+        }
+        for (const auto id : tree_.nodes_of<ast::impl_stmt>()) {
+            add(tree_.get_as<ast::impl_stmt>(id).members);
+        }
+    }
+
+    auto report(std::string_view name, unused_kind kind, source_span named, source_span statement)
+        -> void {
+        out_.emplace_back<unused_name>(
+            {.name = name, .kind = kind, .named = named, .statement = statement});
+    }
+
+    // A private top-level declaration or an import nothing else in the file names
+    auto top_level(ast::node_id id) -> void {
+        if (const auto cfg{tree_.get_as_opt<ast::cfg_stmt>(id)}) {
+            for (const auto& arm : cfg->arms) {
+                for (const auto item : arm.items) { top_level(ast::node_id{item}); }
+            }
+            return;
+        }
+        if (const auto import_node{tree_.get_as_opt<ast::import_stmt>(id)}) {
+            const auto named{import_node->get_name(tree_)};
+            if (!named || exempt(named->second) || ast::import_stmt::is_public(id)) { return; }
+
+            // Loading std alone brings its panic handlers and test runner
+            const auto library{tree_.get_as_opt<ast::identifier_expr>(import_node->payload)};
+            if (library && library->name == "std") { return; }
+
+            const auto at{span_of(ast::node_id{named->first})};
+            if (!spelled_.used(named->second, at.start, {0, 0}, file_end_)) {
+                report(named->second, unused_kind::IMPORT, at, span_of(id));
+                out_.back().aliased = import_node->alias.has_value();
+            }
+            return;
+        }
+
+        const auto decl{tree_.get_as_opt<ast::decl_stmt>(id)};
+        if (!decl || decl->is_synthesized || decl->destructure) { return; }
+        using enum ast::decl_modifiers;
+        if (decl->has_modifier(PUBLIC) || decl->has_modifier(EXTERN) ||
+            decl->has_modifier(EXPORT) || decl->has_modifier(WEAK)) {
+            return;
+        }
+        const auto name{tree_.get_as_opt<ast::identifier_expr>(decl->name)};
+        if (!name || exempt(name->name)) { return; }
+        const auto at{span_of(ast::node_id{decl->name})};
+        if (!spelled_.used(name->name, at.start, {0, 0}, file_end_)) {
+            report(name->name, unused_kind::DECLARATION, at, span_of(id));
+        }
+    }
+
+    // Each function's parameters and locals, and each test's locals
+    auto functions() -> void {
+        std::vector<source_span> bodies;
+        for (const auto id : tree_.nodes_of<ast::function_expr>()) {
+            const auto& fn{tree_.get_as<ast::function_expr>(id)};
+            if (!fn.body) { continue; }
+            bodies.emplace_back(span_of(ast::node_id{*fn.body}));
+            // A parameter is in scope over later parameters, the return type and the body
+            const auto inside{span_of(id)};
+            for (const auto& param : fn.parameters) {
+                const auto name{tree_.get_as_opt<ast::identifier_expr>(ast::node_id{param.name})};
+                if (!name || exempt(name->name)) { continue; }
+                const auto at{span_of(ast::node_id{param.name})};
+                if (!spelled_.used(name->name, at.start, inside.start, inside.end)) {
+                    report(name->name, unused_kind::PARAMETER, at, {});
+                }
+            }
+        }
+        for (const auto id : tree_.nodes_of<ast::test_stmt>()) {
+            bodies.emplace_back(span_of(ast::node_id{tree_.get_as<ast::test_stmt>(id).block}));
+        }
+
+        // A local is in scope from its declaration to the end of the body around it
+        for (const auto id : tree_.nodes_of<ast::decl_stmt>()) {
+            if (members_.contains(id.get_index())) { continue; }
+            const auto& decl{tree_.get_as<ast::decl_stmt>(id)};
+            if (decl.is_synthesized || decl.destructure) { continue; }
+            const auto                statement{span_of(id)};
+            stdx::option<source_span> around;
+            // The innermost body holding the statement
+            for (const auto held : bodies) {
+                const bool holds{held.start <= statement.start && statement.end <= held.end};
+                if (holds && (!around || around->start <= held.start)) { around = held; }
+            }
+            if (!around) { continue; }
+            const auto name{tree_.get_as_opt<ast::identifier_expr>(decl.name)};
+            if (!name || exempt(name->name)) { continue; }
+            const auto at{span_of(ast::node_id{decl.name})};
+            if (!spelled_.used(name->name, at.start, at.start, around->end)) {
+                report(name->name, unused_kind::LOCAL, at, statement);
+            }
+        }
+    }
+
+    const ast::AST& tree_;
+    spellings       spelled_;
+    // Past every position in the file
+    source_location                     file_end_{std::numeric_limits<usize>::max(), 0};
+    ankerl::unordered_dense::set<usize> members_;
+    std::vector<unused_name>            out_;
+};
+
+} // namespace
+
+auto unused_names(const mod::module_t& m) -> std::vector<unused_name> {
+    PROFILE_FUNCTION();
+    return finder{m}.run();
+}
+
+} // namespace ghoti::sema

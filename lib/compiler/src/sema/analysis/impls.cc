@@ -833,7 +833,7 @@ auto compilation::unify_patterns(sema::type&       a,
     const auto pair{
         std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>{x, y}};
     if (std::ranges::contains(open, pair)) { return false; }
-    open.push_back(pair);
+    open.emplace_back(pair);
     const auto closes{gsl::finally([&] { open.pop_back(); })};
     if (vars.contains(x)) {
         bound.emplace_back(x, y);

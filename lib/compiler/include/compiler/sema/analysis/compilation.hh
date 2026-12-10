@@ -882,6 +882,8 @@ class compilation {
     auto                      analyze_roots() -> void;
     // Orders the names this analysis indexed in each module of its own, the `builtin` one too
     auto finish_indexes() -> void;
+    // Reports the unused names of each module this analysis owns, a library's left out
+    auto report_unused() -> void;
     // Whether every by-value part of `type` had its fields resolved, so it can be sized
     [[nodiscard]] auto layout_settled(const sema::type& type) -> bool;
     // Analyzes the member declarations of a type a module-level declaration declared

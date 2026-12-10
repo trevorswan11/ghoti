@@ -15,7 +15,9 @@
 
 namespace ghoti::lsp {
 
+// LSP's DiagnosticTag
 enum class diagnostic_tag {
+    UNNECESSARY    = 1, // clients render as a faded
     DEPRECATED_USE = 2, // clients render as a strikethrough
 };
 

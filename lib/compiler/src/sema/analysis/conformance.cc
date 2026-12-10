@@ -224,7 +224,7 @@ auto compilation::check_impls(sema::type&                                    tar
     if (const auto n{nominal_of(target)}) {
         if (const auto ns{n->owner->uir->namespace_of(n->inst)}) {
             for (const auto decl : ns->decls) {
-                names.push_back(
+                names.emplace_back<member_name>(
                     {n->owner->uir->string(n->owner->uir->decl_at(decl).name), n->owner, decl});
             }
         }
@@ -300,7 +300,7 @@ auto compilation::check_impls(sema::type&                                    tar
                                             "the other member is here")));
                 continue;
             }
-            names.push_back({name, &u, decl});
+            names.emplace_back<member_name>({name, &u, decl});
         }
     }
 

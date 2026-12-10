@@ -196,7 +196,7 @@ auto compilation::resolve_decl(
     if (const auto type{declared_type(u, d.value_body, *value)}) {
         name_nominal(*type, u.uir->string(d.name));
         if (resolving_fields()) {
-            pending_fields_.push_back({.u = &u, .use = use, .type = &*type});
+            pending_fields_.emplace_back<pending_fields>({.u = &u, .use = use, .type = &*type});
         } else {
             DISCARD(require_fields(u, use, *type));
         }

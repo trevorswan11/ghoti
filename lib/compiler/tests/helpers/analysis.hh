@@ -32,6 +32,8 @@ struct analysis_settings {
     // The program's entry code is attached, for an executable or, with `testing`, its tests
     bool                     entry{false};
     sema::deprecation_policy deprecated_policy{sema::deprecation_policy::WARN};
+    // Snippets leave names unused freely, so only the tests about them report them
+    sema::deprecation_policy unused_policy{sema::deprecation_policy::ALLOW};
     // Records names and types into the modules' LSP tables, as the language server asks
     bool index{false};
     // Every declaration is analyzed, not only what the program's roots reach

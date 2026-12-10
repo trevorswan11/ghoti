@@ -99,13 +99,20 @@ auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void {
         ->default_val(opts.mode);
 }
 
-auto add_deprecated_option(CLI::App* subcmd, raw_options& opts) -> void {
+auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd
         ->add_option("--deprecated",
                      opts.deprecated,
                      "How a use of a @[deprecated] declaration is reported (warn, error, ignore)")
         ->check(CLI::IsMember({"warn", "error", "ignore"}))
         ->default_val(opts.deprecated);
+    subcmd
+        ->add_option("--unused",
+                     opts.unused,
+                     "How an unused local, parameter, private declaration or import is reported "
+                     "(warn, error, ignore)")
+        ->check(CLI::IsMember({"warn", "error", "ignore"}))
+        ->default_val(opts.unused);
 }
 
 auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void {
@@ -203,6 +210,7 @@ auto options::process_raw(const raw_options&   raw,
         .mode              = *mode,
         .runtime_safety    = mode_has_runtime_safety(*mode),
         .deprecated_policy = parse_deprecation_policy(raw.deprecated),
+        .unused_policy     = parse_deprecation_policy(raw.unused),
         .error_limit       = error_limit_of(raw.error_limit),
         .output_explicit   = !raw.output.empty(),
         .emit_gir_path     = std::move(emit_gir_path),
@@ -232,6 +240,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
       ctx_{manager_, error_stream_, true, opts_.target_opts} {
     ctx_.runtime_safety    = opts_.runtime_safety;
     ctx_.deprecated_policy = opts_.deprecated_policy;
+    ctx_.unused_policy     = opts_.unused_policy;
     ctx_.build_mode        = opts_.mode;
     manager_.set_error_limit(opts_.error_limit);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first
@@ -487,7 +496,7 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd->add_option("--target", opts.target, "Target triple");
     add_cpu_options(subcmd, opts);
     add_mode_option(subcmd, opts);
-    add_deprecated_option(subcmd, opts);
+    add_policy_options(subcmd, opts);
     add_error_limit_option(subcmd, opts);
     subcmd
         ->add_option("--emit-gir", opts.emit_gir_path, "Write the GIR dump to the given file path")

@@ -73,7 +73,7 @@ class call_groups {
                 index_.erase(id_of(symbol));
                 return;
             }
-            groups_.push_back({.entry = *entry, .at = {}});
+            groups_.emplace_back<hierarchy_call>({.entry = *entry, .at = {}});
         }
         groups_[slot->second].at.emplace_back(at);
     }

@@ -455,9 +455,9 @@ auto typed_fields(const sema::type&          type,
             continue;
         }
         const auto shown{st->fields[i] ? st->fields[i]->to_string(type_names) : std::string{}};
-        fields.push_back({.text = fmt::format("{}: {}", st->field_names[i], shown),
-                          .name = st->field_names[i],
-                          .doc  = {}});
+        fields.emplace_back<field_entry>({.text = fmt::format("{}: {}", st->field_names[i], shown),
+                                          .name = st->field_names[i],
+                                          .doc  = {}});
     }
     return fields_signature(type.to_string(type_names), fields, context);
 }

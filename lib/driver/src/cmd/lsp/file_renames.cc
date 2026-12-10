@@ -53,9 +53,9 @@ auto import_edits(const mod::module_manager& manager, gsl::span<const moved_path
             if (text.empty() || text == file->value) { continue; }
 
             const auto start{m.ast.location_of(ast::node_id{import_node.payload})};
-            const auto end{m.ast.end_location_of(ast::node_id{import_node.payload})};
+            const auto end{m.ast.end_location_of(import_node.payload)};
             if (start.line != end.line || end.column < start.column + 2) { continue; }
-            out.push_back(
+            out.emplace_back<import_edit>(
                 {.at   = {.path = path,
                           .span = {{start.line, start.column + 1}, {end.line, end.column - 1}}},
                  .text = text});

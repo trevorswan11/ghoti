@@ -400,7 +400,7 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
     if (!declared) { return {}; }
     std::vector<sema::index::symbol_ref> out;
     const auto                           add{[&](const mod::module_t& owner, ast::node_id name) {
-        out.push_back({.owner = &owner, .name = name});
+        out.emplace_back<sema::index::symbol_ref>({.owner = &owner, .name = name});
     }};
     const auto                           add_type{[&](const sema::index::symbol_ref& type) {
         const auto& home{*type.owner};
@@ -507,7 +507,8 @@ auto backticked_in(const mod::module_t&                       m,
                                (i + old_name.size() >= text.size() ||
                                 !string_utils::is_word(text[i + old_name.size()]))};
             if (!at_word) { continue; }
-            into.push_back({.path = m.path, .span = {{line, i}, {line, i + old_name.size()}}});
+            into.emplace_back<located_span>(
+                {.path = m.path, .span = {{line, i}, {line, i + old_name.size()}}});
             i += old_name.size() - 1;
         }
     }
@@ -533,19 +534,19 @@ auto backticked_in(const mod::module_t&                       m,
         const auto  declared{table.find(member.name)};
         if (!declared) { continue; }
         auto& into{by_module[&m]};
-        into.starts.push_back(start_of(m, *declared));
+        into.starts.emplace_back(start_of(m, *declared));
         const auto holder{table.container(*declared)};
         into.module_doc = into.module_doc || !holder;
         for (const auto& other : table.all()) {
             if (!other.scope && other.container == declared->container) {
-                into.starts.push_back(start_of(m, other));
+                into.starts.emplace_back(start_of(m, other));
             }
         }
     }
     for (const auto& at : names) {
         const auto m{manager.find_loaded(at.path)};
         const auto around{m ? m->index.symbols().enclosing(at.span.start) : stdx::none};
-        if (around) { by_module[m.get()].starts.push_back(start_of(*m, *around)); }
+        if (around) { by_module[m.get()].starts.emplace_back(start_of(*m, *around)); }
     }
 
     std::vector<located_span> out;

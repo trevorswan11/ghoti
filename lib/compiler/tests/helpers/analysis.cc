@@ -34,6 +34,7 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
     ctx.build_mode        = settings.build_mode;
     ctx.entry_point       = settings.entry && !settings.testing;
     ctx.deprecated_policy = settings.deprecated_policy;
+    ctx.unused_policy     = settings.unused_policy;
     ctx.target_opts       = settings.target_opts;
     ctx.runtime_safety    = settings.runtime_safety;
 }

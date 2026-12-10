@@ -11,9 +11,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/module/overlay_loader.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
@@ -37,7 +39,7 @@ TEST_CASE("to_lsp_diagnostics reports a bounded body using more than its bounds 
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_diagnostics_bounded.gh"};
     CHECK(loader.add(path, R"(
-const heaviest = fn(comptime T: type, items: []T): T where T: builtin.Comparable {
+pub const heaviest = fn(comptime T: type, items: []T): T where T: builtin.Comparable {
     _ = items[0].weight();
     return items[0];
 };
@@ -90,6 +92,72 @@ pub const x = older();
     CHECK(diag["tags"] == lsp::json::array({lsp::diagnostic_tag::DEPRECATED_USE}));
     CHECK(diag["message"] == "'older' is deprecated: use `newer`");
     CHECK(diag["range"]["start"]["line"] == 3);
+}
+
+TEST_CASE("to_lsp_diagnostics fades an unused name and offers to remove it") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_diagnostics_unused.gh"};
+    CHECK(loader.add(path, R"(
+pub const run = fn(): i32 {
+    const spare = 1;
+    return 0;
+};
+)"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    CHECK(module->is_ok());
+
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    REQUIRE(diagnostics.size() == 1);
+    const auto& diag{diagnostics[0]};
+    CHECK(diag["severity"] == 2);
+    CHECK(diag["code"] == "UNUSED_DECLARATION");
+    CHECK(diag["tags"] == lsp::json::array({lsp::diagnostic_tag::UNNECESSARY}));
+    CHECK(diag["message"] == "Local 'spare' is never used");
+    CHECK(diag["range"]["start"]["line"] == 2);
+    CHECK(diag["data"]["fixes"][0]["title"] == "Remove 'spare'");
+    CHECK(diag["data"]["fixes"][1]["title"] == "Rename it '_spare'");
+}
+
+TEST_CASE("An error in an imported module's code is placed at the import that leads to it") {
+    mod::overlay_loader loader;
+    CHECK(loader.add(std::filesystem::path{"test_diagnostics_dep.gh"}, "pub const one = 1;\n"));
+    const std::filesystem::path path{"test_diagnostics_user.gh"};
+    CHECK(loader.add(path, R"(
+import "test_diagnostics_dep.gh" as dep;
+pub const x = dep.one;
+)"));
+
+    auto session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    auto module{UNWRAP(session->analyze(path))};
+
+    // The imported module, as the alias's type names it
+    stdx::option<mod::module_t&> dep;
+    for (const auto id : module->ast.nodes_of<ast::import_stmt>()) {
+        const auto named{module->ast.get_as<ast::import_stmt>(id).get_name(module->ast)};
+        REQUIRE(named);
+        const auto type{module->get_sema_type_opt(named->first)};
+        REQUIRE(type);
+        dep = type->get_data().as<sema::types::module_t>().imported;
+    }
+    REQUIRE(dep);
+
+    // An error written in the imported file, which that file doesn't report itself
+    sema::diagnostics list;
+    sema::diagnostic  foreign{"wrong", sema::error::TYPE_MISMATCH, source_span{{0, 10}, {0, 13}}};
+    foreign.set_origin(*dep);
+    list.push_back(foreign);
+    module->diagnostics.emplace<sema::diagnostics>(std::move(list));
+
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    REQUIRE(diagnostics.size() == 1);
+    const auto& diag{diagnostics[0]};
+    CHECK(read<std::string>(diag["message"]).ends_with("test_diagnostics_dep.gh:1:11: wrong"));
+    CHECK(diag["range"]["start"]["line"] == 1);
+    const auto& related{diag["relatedInformation"][0]};
+    CHECK(read<std::string>(related["location"]["uri"]).ends_with("test_diagnostics_dep.gh"));
+    CHECK(related["location"]["range"]["start"]["character"] == 10);
 }
 
 TEST_CASE("to_lsp_diagnostics reports a `@compileLog` as information") {
@@ -216,7 +284,7 @@ TEST_CASE("to_lsp_diagnostics sorts and carries labels and notes") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_diagnostics_related.gh"};
     const std::filesystem::path other{"test_diagnostics_related_other.gh"};
-    CHECK(loader.add(path, "const a = 1;\nconst b = 2;\n"));
+    CHECK(loader.add(path, "pub const a = 1;\npub const b = 2;\n"));
 
     auto session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     auto module{UNWRAP(session->analyze(path))};
