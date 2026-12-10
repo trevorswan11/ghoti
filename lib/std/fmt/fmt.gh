@@ -106,13 +106,8 @@ pub const alloc_print = fn(
     args...,
 ): Result([]mut u8, AllocPrintError) {
     let buf = allocator.alloc(u8, count(fmt, args...))?;
-    match (buf_print(buf, fmt, args...)) {
-        .ok => {},
-        .err => |e| {
-            allocator.free(buf);
-            return .fail(e);
-        },
-    }
+    errdefer allocator.free(buf);
+    _ = buf_print(buf, fmt, args...)?;
     return .of(buf);
 };
 
@@ -161,7 +156,7 @@ pub const format_value = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result
         .slice => |info| if comptime (info.child == u8) format_text(w, value, spec)
             else format_list(w, value, spec),
         // `{:p}` is where the reference points, anything else what it points at
-        .reference => if (has_kind(spec, .p)) format_address(w, @intFromPtr(^*value), spec)
+        .reference => if (spec.kind == .of(.p)) format_address(w, @intFromPtr(^*value), spec)
             else format_value(w, *value, spec),
         .pointer => format_address(w, @intFromPtr(value), spec),
         .struct => format_struct(w, value, spec),
@@ -221,7 +216,7 @@ const format_wrapped = fn(
 
 /// Formats a string. `{:?}` quotes it and escapes what isn't printable
 const format_text = fn(w: &mut dyn Writer, text: []u8, spec: Spec): Result(void, Error) {
-    if (!has_kind(spec, .@"?")) return format_str(w, text, spec);
+    if (spec.kind != .of(.@"?")) return format_str(w, text, spec);
 
     let len = match (spec.precision) {
         .some => |max| @min(max, text.len),

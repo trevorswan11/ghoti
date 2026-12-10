@@ -4,13 +4,9 @@
 //! `@[target_features(...)]` function can be called only where it is safe to.
 import std;
 
-/// A CPU model and the features code for it may use
 pub const Cpu = builtin.Cpu;
-/// One CPU feature of the target's architecture family
 pub const CpuFeature = builtin.CpuFeature;
 pub const CpuFeatureSet = builtin.CpuFeatureSet;
-
-/// The CPU code is compiled for; `detect` asks the machine running it
 pub const target = builtin.cpu;
 
 /// A well-informed estimate of the cache line size for the CPU the compiled for
@@ -69,7 +65,7 @@ pub const detect = fn(): builtin.CpuFeatureSet {
     return set;
 };
 
-// Whether bit `n` of `word` is set
+/// Whether bit `n` of `word` is set
 const bit = fn(word: u64, n: u6): bool {
     return ((word >> @as(u64, n)) & 1) != 0;
 };

@@ -59,8 +59,10 @@ pub const Family = enum { unix, windows, wasm, other, _ };
 
 pub const Endian = enum { little, big };
 
+/// How an atomic operation orders against others, as `@atomicLoad` and the rest take it
 pub const MemoryOrder = enum { relaxed, acquire, release, acq_rel, seq_cst };
 
+/// The read-modify-write `@atomicRmw` performs
 pub const AtomicRmwOp = enum {
     xchg,
     add,
@@ -75,6 +77,7 @@ pub const AtomicRmwOp = enum {
     umin,
 };
 
+/// Where code is
 pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
@@ -82,6 +85,7 @@ pub const SourceLocation = struct {
     pub function: Option([:0]u8) = .empty, /// The function it's in formatted as `module.Type.name`
 };
 
+/// A test the test runner runs
 pub const Test = struct {
     pub name: []u8,
     pub loc: SourceLocation,
@@ -910,8 +914,18 @@ const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
     return o != .lt;
 };
 
+/// Whether a type T is callable
+pub const callable = fn(comptime T: type): bool {
+    return match comptime (@typeInfo(T)) {
+        .function => true,
+        .pointer => |ptr| @typeInfo(ptr.child) == .function,
+        .reference => |ref| @typeInfo(ref.child) == .function,
+        _ => false,
+    };
+};
+
 /// The return type of a callable type, directly or through a `^` / `&`
-const return_type = fn(comptime T: type): type {
+pub const return_type = fn(comptime T: type): type where (callable(T)) {
     const info = @typeInfo(T);
     if comptime (info == .pointer) return return_type(info.pointer.child);
     if comptime (info == .reference) return return_type(info.reference.child);

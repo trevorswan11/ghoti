@@ -1,6 +1,5 @@
 import std;
 
-/// A value of type `T`, or none. Declared in `builtin`, where `?` and the compiler find it.
 pub const Option = builtin.Option;
 
 test Option "unwrap_or returns the default when disengaged" {

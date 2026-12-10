@@ -466,7 +466,7 @@ test ends_with {
 
 /// Reads an integer from the leading bytes of `bytes` in the given byte order.
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
-pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): T {
+pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian): T {
     const bits = @typeInfo(T).int.bits;
     if comptime (bits == 0) return 0;
     const U = @Int(.unsigned, bits);
@@ -481,7 +481,8 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: builtin.Endian): 
     return @bitCast(T, @truncate(U, native));
 };
 
-const native_endian: builtin.Endian = if comptime (@cfgValue(endian == .little)) .little else .big;
+const native_endian: std.target.Endian =
+    if comptime (@cfgValue(endian == .little)) .little else .big;
 
 test read_int {
     @expect(read_int(u0, "", .little) == 0);
@@ -512,7 +513,7 @@ pub const read_packed_int = fn(
     comptime T: type,
     bytes: []u8,
     bit_offset: usize,
-    endian: builtin.Endian,
+    endian: std.target.Endian,
 ): T {
     const bit_count = @typeInfo(T).int.bits;
     const UN = @Int(.unsigned, bit_count);

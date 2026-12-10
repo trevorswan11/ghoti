@@ -1,10 +1,4 @@
 //! The protocols behind postfix `?` and `!`.
-
-/// What `branch` gives back: the value to keep going with, or the residual to leave with
 pub const Flow = builtin.Flow;
-
-/// A type `?` and `!` unwrap, through `branch`
 pub const Unwrappable = builtin.Unwrappable;
-
-/// A return type `?` builds an early return of from a residual
 pub const Rewrappable = builtin.Rewrappable;

@@ -279,7 +279,6 @@ test min {
     }
 }
 
-/// How one value orders against another, with combinators like `then` and `reverse`
 pub const Order = builtin.Order;
 
 /// Given two numbers, this function returns the order they are with respect to each other.
@@ -453,9 +452,11 @@ pub const numeric_eq = fn(payload: auto, val: auto): bool {
 };
 
 /// Returns the smallest integer type that can hold both from and to.
-pub const IntFittingRange = fn(comptime from: comptime_int, comptime to: comptime_int): type {
-    @assert(from <= to);
-    const signedness: builtin.Signedness = if comptime (from < 0) .signed else .unsigned;
+pub const IntFittingRange = fn(
+    comptime from: comptime_int,
+    comptime to: comptime_int,
+): type where (from <= to) {
+    const signedness: std.meta.Signedness = if comptime (from < 0) .signed else .unsigned;
     return @Int(
         signedness,
         @intFromBool(u16, signedness == .signed) +

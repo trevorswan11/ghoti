@@ -4,7 +4,6 @@
 //! per-lane operators are the core.
 import std;
 
-/// The operation `@reduce` folds a vector's lanes with
 pub const ReduceOp = builtin.ReduceOp;
 
 @cfg (arch == .x86_64 or arch == .x86) {
@@ -145,7 +144,7 @@ pub const store = fn(s: []mut auto, v: auto): void {
 
 /// `@reduce(op, v)` with a float sum or product folded strictly from the first lane to the last,
 /// so it rounds the same everywhere. `@reduce` itself adds in any order.
-pub const reduce_ordered = fn(comptime op: builtin.ReduceOp, v: auto): Lane(@TypeOf(v)) {
+pub const reduce_ordered = fn(comptime op: ReduceOp, v: auto): Lane(@TypeOf(v)) {
     const ordered = (op == .add or op == .mul) and @typeInfo(Lane(@TypeOf(v))) == .float;
     if comptime (!ordered) {
         return @reduce(op, v);

@@ -1,6 +1,5 @@
 import std;
 
-/// A success value of type `T` or an error of type `E`. Declared in `builtin`, where `?` and the compiler find it.
 pub const Result = builtin.Result;
 
 test Result "constructors build each variant" {

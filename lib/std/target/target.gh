@@ -1,11 +1,9 @@
 //! What the program is compiled for, as the enums `@targetOs()` and the other target builtins
 //! return. `std.cpu.target` is the CPU.
-
 pub const Os = builtin.Os;
 pub const Arch = builtin.Arch;
 pub const Abi = builtin.Abi;
 pub const Family = builtin.Family;
 pub const Endian = builtin.Endian;
 
-/// The build mode
 pub const OptimizeMode = builtin.OptimizeMode;

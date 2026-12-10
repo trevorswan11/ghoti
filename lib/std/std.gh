@@ -11,7 +11,6 @@ pub const ArrayList = array_list.ArrayList;
 pub const AnyError = any_error.AnyError;
 pub const ErrorInfo = any_error.ErrorInfo;
 
-/// Where code is: its file, line, column and function, as `@src()` gives it
 pub const SourceLocation = builtin.SourceLocation;
 
 test {
@@ -62,18 +61,18 @@ test {
 }
 
 @cfg (os.HAS_BACKEND) {
-    pub const panic_handler = fn(msg: []u8, loc: builtin.SourceLocation): noreturn {
+    pub const panic_handler = fn(msg: []u8, loc: SourceLocation): noreturn {
         report_failure(msg, loc);
         @trap();
     };
 
-    pub const assert_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
+    pub const assert_handler = fn(msg: []u8, loc: SourceLocation): void {
         report_failure(msg, loc);
         @trap();
     };
 
     /// Prints `function (file:line:column): msg`, or just the place outside a function
-    const report_failure = fn(msg: []u8, loc: builtin.SourceLocation): void {
+    const report_failure = fn(msg: []u8, loc: SourceLocation): void {
         if (loc.function) |function| {
             _ = io.eprintln("{} ({}:{}:{}): {}", function, loc.file, loc.line, loc.column, msg);
         } else {

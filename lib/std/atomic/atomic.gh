@@ -1,7 +1,3 @@
 //! The orderings and operations the atomic builtins take.
-
-/// How an atomic operation orders against others, as `@atomicLoad` and the rest take it
 pub const MemoryOrder = builtin.MemoryOrder;
-
-/// The read-modify-write `@atomicRmw` performs
 pub const AtomicRmwOp = builtin.AtomicRmwOp;

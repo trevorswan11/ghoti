@@ -1,10 +1,6 @@
 import std;
 
-/// Any error enum's value, with the enum it came from. Every error enum converts to it
-/// implicitly, so `?` passes any error up through a function returning `Result(T, AnyError)`.
 pub const AnyError = builtin.AnyError;
-
-/// The static table naming the enum an `AnyError` came from.
 pub const ErrorInfo = builtin.ErrorInfo;
 
 const IoError = enum : u8 { not_found = 1, denied };

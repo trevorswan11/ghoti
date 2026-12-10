@@ -8,7 +8,6 @@ test {
     import "failing_allocator.gh";
 }
 
-/// A test the test runner runs: its name, location and function
 pub const Test = builtin.Test;
 
 extern const __ghoti_test_take_skipped: fn(): bool;
@@ -242,7 +241,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     ///       at file:line:column in function
     ///
     /// A check that fails again right after itself is only counted.
-    const report = fn(label: []u8, msg: []u8, loc: builtin.SourceLocation): void {
+    const report = fn(label: []u8, msg: []u8, loc: std.SourceLocation): void {
         if (loc.line == last_line and loc.column == last_column and
             std.mem.eql(u8, loc.file, last_file) and std.mem.eql(u8, msg, last_msg)) {
             repeats += 1;
@@ -278,15 +277,15 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
     };
 
-    pub const expect_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
+    pub const expect_handler = fn(msg: []u8, loc: std.SourceLocation): void {
         report("expect failed", msg, loc);
     };
 
-    pub const require_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
+    pub const require_handler = fn(msg: []u8, loc: std.SourceLocation): void {
         report("require failed", msg, loc);
     };
 
-    pub const skip_handler = fn(msg: []u8, loc: builtin.SourceLocation): void {
+    pub const skip_handler = fn(msg: []u8, loc: std.SourceLocation): void {
         print_header("SKIP");
         if (msg.len > 0) {
             std.io.eprintln("  skipped: {}", msg)!;

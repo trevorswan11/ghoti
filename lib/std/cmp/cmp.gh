@@ -1,18 +1,8 @@
 //! Comparing values: how one orders against another.
-
-/// How one value orders against another, with combinators like `then` and `reverse`
 pub const Order = builtin.Order;
-
-/// `==` and `!=`: symmetric and transitive. Floats implement it, NaN equal to nothing.
 pub const PartialEquatable = builtin.PartialEquatable;
-
-/// `a == a` for every `a`, so the type is safe as a hash map key or in a sort
 pub const Equatable = builtin.Equatable;
-
-/// `<`, `<=`, `>` and `>=`, with `.none` for values that can't be ordered
 pub const PartialComparable = builtin.PartialComparable;
-
-/// A total order, with `max`, `min` and `clamp`
 pub const Comparable = builtin.Comparable;
 
 test Order "then chains keys and reverse flips" {
