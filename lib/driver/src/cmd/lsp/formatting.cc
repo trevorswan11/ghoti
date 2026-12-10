@@ -111,8 +111,7 @@ struct root_lines {
     return out;
 }
 
-// The declarations `first..=last` of `roots` with what's written before them back to the one
-// before, as a range of lines with the end left out
+// Line range `[start, end)` for `roots[first..=last]` plus leading text after the prior decl
 [[nodiscard]] auto
 region_of(const std::vector<root_lines>& roots, usize first, usize last, usize line_count)
     -> std::pair<usize, usize> {

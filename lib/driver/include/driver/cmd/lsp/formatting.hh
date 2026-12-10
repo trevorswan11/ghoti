@@ -17,8 +17,7 @@ struct formatting_options {
 // Produces a TextEdit[] JSON array for `textDocument/formatting`, or nullptr if formatting fails
 [[nodiscard]] auto format(std::string_view source_code, formatting_options opts = {}) -> json;
 
-// The edits formatting makes to the top-level declarations on lines `first_line..=last_line`,
-// for `textDocument/rangeFormatting` and `onTypeFormatting`, or nullptr if formatting fails
+// The edits formatting makes to the top-level declarations on lines `first_line..=last_line`
 [[nodiscard]] auto format_range(std::string_view   source_code,
                                 usize              first_line,
                                 usize              last_line,
