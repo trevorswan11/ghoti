@@ -655,8 +655,8 @@ fn addArtifacts(
     });
 
     // A library of its own, so a changed table recompiles one file and not the compiler
-    const libbuiltin_docs = b.addLibrary(.{
-        .name = "builtin_docs",
+    const libdoc_tables = b.addLibrary(.{
+        .name = "doc_tables",
         .root_module = stdx.utils.createModule(b, .{
             .target = target,
             .optimize = config.optimize,
@@ -676,10 +676,10 @@ fn addArtifacts(
             },
         }),
     });
-    try stdx.DepStamp.add(b, libbuiltin_docs, &ProjectPaths.compiler_deps);
-    if (config.auto_install) b.installArtifact(libbuiltin_docs);
-    if (config.cdb_steps) |cdb_steps| cdb_steps.append(&libbuiltin_docs.step);
-    libcompiler.root_module.linkLibrary(libbuiltin_docs);
+    try stdx.DepStamp.add(b, libdoc_tables, &ProjectPaths.compiler_deps);
+    if (config.auto_install) b.installArtifact(libdoc_tables);
+    if (config.cdb_steps) |cdb_steps| cdb_steps.append(&libdoc_tables.step);
+    libcompiler.root_module.linkLibrary(libdoc_tables);
     libcompiler.root_module.addCSourceFile(.{
         .file = b.path(ProjectPaths.builtin_embedder),
         .flags = try builtinEmbedderFlags(b, config.cxx_flags),
