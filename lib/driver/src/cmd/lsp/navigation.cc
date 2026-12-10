@@ -58,11 +58,11 @@ namespace {
     return stdx::none;
 }
 
-// What a pointer, reference, slice or array holds, down to a type that holds nothing
+// What a pointer, reference, slice or array holds, down to a type that holds nothing. Each wrapper
+// holds a type built before it, so the chain always ends
 [[nodiscard]] auto held_type(const sema::type& type) -> const sema::type& {
-    constexpr usize                  MAX_DEPTH{16};
     gsl::not_null<const sema::type*> at{&type};
-    for (usize i{0}; i < MAX_DEPTH; ++i) {
+    for (;;) {
         const auto& data{at->get_data()};
         if (const auto ptr{data.as_opt<sema::types::pointer>()}) {
             at = &ptr->underlying;

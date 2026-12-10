@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
@@ -100,36 +101,37 @@ auto doc_comment_for(const mod::module_t&                         entry,
     return stdx::none;
 }
 
-// The doc an alias like `const math = std.math;` takes from what its path names: that symbol's
-// `///`, then the doc of what it aliases in turn, then a module's `//!`
-auto alias_doc(const found_declaration& alias, usize depth = 0) -> stdx::option<std::string> {
-    constexpr usize MAX_ALIAS_DEPTH{8};
-    const auto&     owner{*alias.owner};
-    if (depth > MAX_ALIAS_DEPTH || !alias.decl->value) { return stdx::none; }
-    ast::node_id named{*alias.decl->value};
-    if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(named)}) {
-        named = dot->member;
-    } else if (!owner.ast.get_as_opt<ast::identifier_expr>(named)) {
-        return stdx::none;
-    }
-    const auto use{owner.index.of(named, owner)};
-    if (!use) { return stdx::none; }
+// The doc an alias like `const math = std.math;` takes from what its path names: the first `///`
+// along the chain of aliases, else the `//!` of the last module one names. Each declaration is
+// read once, so aliases that name each other end
+auto alias_doc(const found_declaration& alias) -> stdx::option<std::string> {
+    stdx::option<std::string>                                          module_doc;
+    ankerl::unordered_dense::set<gsl::not_null<const ast::decl_stmt*>> read;
+    for (stdx::option<found_declaration> at{alias}; at && read.insert(at->decl).second;) {
+        const auto& owner{*at->owner};
+        if (!at->decl->value) { break; }
+        ast::node_id named{*at->decl->value};
+        if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(named)}) {
+            named = dot->member;
+        } else if (!owner.ast.get_as_opt<ast::identifier_expr>(named)) {
+            break;
+        }
+        const auto use{owner.index.of(named, owner)};
+        if (!use) { break; }
 
-    if (use->symbol) {
+        const auto type{type_of(owner, *use)};
+        const auto module{type ? type->get_data().as_opt<sema::types::module_t>() : stdx::none};
+        if (module && !module->imported.ast.module_doc().empty()) {
+            module_doc = std::string{module->imported.ast.module_doc()};
+        }
+        if (!use->symbol) { break; }
         const auto& home{*use->symbol->owner};
         if (const auto doc{home.ast.doc_for(location_of(*use->symbol).span)}) {
             return std::string{*doc};
         }
-        if (const auto next{statement_of(*use->symbol)}) {
-            if (auto doc{alias_doc(*next, depth + 1)}) { return doc; }
-        }
+        at = statement_of(*use->symbol);
     }
-    const auto type{type_of(owner, *use)};
-    const auto module{type ? type->get_data().as_opt<sema::types::module_t>() : stdx::none};
-    if (module && !module->imported.ast.module_doc().empty()) {
-        return std::string{module->imported.ast.module_doc()};
-    }
-    return stdx::none;
+    return module_doc;
 }
 
 // The token covering `target`, lexing the file up to it

@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -24,42 +26,63 @@ namespace ghoti::lsp {
 
 namespace {
 
-// Paths that alias each other can't send resolution around forever
-constexpr usize MAX_ALIAS_DEPTH{16};
-
+// Follows `path` from `start` through `builtin`, imports and aliases. Each alias is followed once,
+// so aliases that name each other, or themselves like `const A = A.x;`, end the search
 [[nodiscard]] auto resolve_from(const mod::module_manager&        manager,
-                                const mod::module_t&              from,
-                                gsl::span<const std::string_view> path,
-                                usize depth) -> stdx::option<found_declaration> {
-    if (path.empty() || depth > MAX_ALIAS_DEPTH) { return stdx::none; }
-    const auto head{path.front()};
-    const auto rest{path.subspan(1)};
-    if (head == "builtin" && manager.has_builtin_module() && &manager.builtin_module() != &from) {
-        return resolve_from(manager, manager.builtin_module(), rest, depth + 1);
-    }
-
-    for (const auto root : from.ast.get_roots()) {
-        if (const auto import_node{from.ast.get_as_opt<ast::import_stmt>(root)}) {
-            const auto named{import_node->get_name(from.ast)};
-            if (!named || named->second != head) { continue; }
-            const auto target{imported_module(manager, from, *import_node)};
-            if (!target) { return stdx::none; }
-            return resolve_from(manager, *target, rest, depth + 1);
+                                const mod::module_t&              start,
+                                gsl::span<const std::string_view> path)
+    -> stdx::option<found_declaration> {
+    gsl::not_null<const mod::module_t*> from{&start};
+    std::vector<std::string_view>       remaining{path.begin(), path.end()};
+    ankerl::unordered_dense::set<gsl::not_null<const ast::decl_stmt*>> followed;
+    while (!remaining.empty()) {
+        const auto                          head{remaining.front()};
+        const std::vector<std::string_view> rest{remaining.begin() + 1, remaining.end()};
+        if (head == "builtin" && manager.has_builtin_module() &&
+            &manager.builtin_module() != from.get()) {
+            from      = &manager.builtin_module();
+            remaining = rest;
+            continue;
         }
 
-        const auto decl{from.ast.get_as_opt<ast::decl_stmt>(root)};
-        if (!decl || !decl->value) { continue; }
-        const auto name{from.ast.get_as_opt<ast::identifier_expr>(decl->name)};
-        if (!name || name->name != head) { continue; }
+        // The declaration or import the path's head names, if `from` has one
+        stdx::option<const ast::decl_stmt&> named_decl;
+        stdx::option<const mod::module_t&>  named_module;
+        bool                                found{false};
+        for (const auto root : from->ast.get_roots()) {
+            if (const auto import_node{from->ast.get_as_opt<ast::import_stmt>(root)}) {
+                const auto named{import_node->get_name(from->ast)};
+                if (!named || named->second != head) { continue; }
+                named_module = imported_module(manager, *from, *import_node);
+                found        = true;
+                break;
+            }
+            const auto decl{from->ast.get_as_opt<ast::decl_stmt>(root)};
+            const auto name{decl && decl->value
+                                ? from->ast.get_as_opt<ast::identifier_expr>(decl->name)
+                                : stdx::none};
+            if (!name || name->name != head) { continue; }
+            named_decl = decl;
+            found      = true;
+            break;
+        }
+        if (!found) { return stdx::none; }
+        if (!named_decl) {
+            if (!named_module) { return stdx::none; }
+            from      = &*named_module;
+            remaining = rest;
+            continue;
+        }
 
         // An alias goes on from what it names; anything else ends the path
-        auto aliased{path_of(from.ast, *decl->value)};
+        auto aliased{path_of(from->ast, *named_decl->value)};
         if (!aliased) {
             if (!rest.empty()) { return stdx::none; }
-            return found_declaration{.owner = &from, .decl = decl.get()};
+            return found_declaration{.owner = from, .decl = &*named_decl};
         }
+        if (!followed.insert(&*named_decl).second) { return stdx::none; }
         aliased->insert(aliased->end(), rest.begin(), rest.end());
-        return resolve_from(manager, from, *aliased, depth + 1);
+        remaining = std::move(*aliased);
     }
     return stdx::none;
 }
@@ -105,7 +128,7 @@ auto resolve_declaration(const mod::module_manager&        manager,
                          gsl::span<const std::string_view> path)
     -> stdx::option<found_declaration> {
     PROFILE_FUNCTION();
-    return resolve_from(manager, from, path, 0);
+    return resolve_from(manager, from, path);
 }
 
 auto imported_module(const mod::module_manager& manager,

@@ -360,29 +360,72 @@ auto compilation::finish_indexes() -> void {
     pending_layouts_.clear();
 }
 
-auto compilation::layout_settled(const sema::type& type, usize depth) -> bool {
-    // A type holding itself by value is an error reported elsewhere
-    constexpr usize MAX_DEPTH{64};
-    if (depth > MAX_DEPTH) { return false; }
-    const auto& data{type.get_data()};
-    if (const auto arr{data.as_opt<sema::types::array>()}) {
-        return layout_settled(arr->underlying, depth + 1);
-    }
+auto compilation::layout_settled(const sema::type& type) -> bool {
+    // The types a by-value part reaches, or none when one's fields aren't resolved yet
+    const auto parts_of{
+        [&](const sema::type& t) -> stdx::option<std::vector<gsl::not_null<const sema::type*>>> {
+            const auto& data{t.get_data()};
+            if (const auto arr{data.as_opt<sema::types::array>()}) {
+                return std::vector<gsl::not_null<const sema::type*>>{&arr->underlying};
+            }
+            const auto kind{t.get_kind()};
+            const bool nominal{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
+                               kind == sema::type_kind::ENUM};
+            if (!nominal) { return std::vector<gsl::not_null<const sema::type*>>{}; }
+            const auto n{nominal_of(t)};
+            if (!n || n->state != nominal_state::RESOLVED) { return stdx::none; }
 
-    const auto kind{type.get_kind()};
-    const bool nominal{kind == sema::type_kind::STRUCT || kind == sema::type_kind::UNION ||
-                       kind == sema::type_kind::ENUM};
-    if (!nominal) { return true; }
-    const auto n{nominal_of(type)};
-    if (!n || n->state != nominal_state::RESOLVED) { return false; }
-    // A field with no type yet leaves the whole layout unknown
-    const auto parts{[&](const auto& fields) {
-        return std::ranges::all_of(
-            fields, [&](const auto field) { return field && layout_settled(*field, depth + 1); });
+            std::vector<gsl::not_null<const sema::type*>> parts;
+            const auto                                    add{[&](const auto& fields) {
+                for (const auto field : fields) {
+                    if (!field) { return false; }
+                    parts.emplace_back(&*field);
+                }
+                return true;
+            }};
+            if (const auto st{data.as_opt<sema::types::struct_t>()}) {
+                if (!add(st->fields)) { return stdx::none; }
+            } else if (const auto ut{data.as_opt<sema::types::union_t>()}) {
+                if (!add(ut->fields)) { return stdx::none; }
+            } else if (!data.is<sema::types::enum_t>()) {
+                return stdx::none;
+            }
+            return parts;
+        }};
+
+    // Depth first: a type met again while it's still open holds itself by value, an error reported
+    // elsewhere, and a type already checked isn't checked again
+    struct frame {
+        gsl::not_null<const sema::type*>              type;
+        std::vector<gsl::not_null<const sema::type*>> parts;
+        usize                                         next{0};
+    };
+    std::vector<frame>                                             stack;
+    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> open;
+    ankerl::unordered_dense::set<gsl::not_null<const sema::type*>> settled;
+    const auto                                                     enter{[&](const sema::type& t) {
+        if (settled.contains(&t)) { return true; }
+        if (open.contains(&t)) { return false; }
+        auto parts{parts_of(t)};
+        if (!parts) { return false; }
+        open.insert(&t);
+        stack.push_back({.type = &t, .parts = std::move(*parts)});
+        return true;
     }};
-    if (const auto st{data.as_opt<sema::types::struct_t>()}) { return parts(st->fields); }
-    if (const auto ut{data.as_opt<sema::types::union_t>()}) { return parts(ut->fields); }
-    return data.is<sema::types::enum_t>();
+
+    if (!enter(type)) { return false; }
+    while (!stack.empty()) {
+        auto& top{stack.back()};
+        if (top.next == top.parts.size()) {
+            open.erase(top.type);
+            settled.insert(top.type);
+            stack.pop_back();
+            continue;
+        }
+        const auto part{top.parts[top.next++]};
+        if (!enter(*part)) { return false; }
+    }
+    return true;
 }
 
 auto compilation::analyze_roots() -> void {
