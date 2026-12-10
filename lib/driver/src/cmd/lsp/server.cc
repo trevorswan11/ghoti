@@ -45,6 +45,7 @@
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/navigation.hh"
 #include "driver/cmd/lsp/occurrences.hh"
+#include "driver/cmd/lsp/refactors.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"
@@ -861,7 +862,12 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
           {"resolveProvider", true}}},
         {"codeActionProvider",
          {{"codeActionKinds",
-           lsp::json::array({"quickfix", lsp::ORGANIZE_IMPORTS_KIND, lsp::FIX_ALL_KIND})}}},
+           lsp::json::array({"quickfix",
+                             "refactor.extract",
+                             "refactor.inline",
+                             "refactor.rewrite",
+                             lsp::ORGANIZE_IMPORTS_KIND,
+                             lsp::FIX_ALL_KIND})}}},
         {"referencesProvider", true},
         {"documentHighlightProvider", true},
         {"callHierarchyProvider", true},
@@ -1125,6 +1131,19 @@ auto lsp_server::handle_code_action(lsp::json_view message, lsp::analysis_snapsh
     if (wants("quickfix")) {
         for (const auto action : lsp::import_actions(snap.manager(), *module, uri, diagnostics)) {
             actions.push_back(lsp::json{action});
+        }
+    }
+
+    // A refactor is about what's selected, in the text as the analysis read it
+    if (wants("refactor")) {
+        const auto range{params.member("range")};
+        const auto start{lsp::source_position(module->source, range.member("start"))};
+        const auto end{lsp::source_position(module->source, range.member("end"))};
+        if (start && end) {
+            for (const auto action : lsp::refactor_actions(
+                     snap.manager(), snap.ctx().user_type_names, *module, uri, {*start, *end})) {
+                actions.push_back(lsp::json{action});
+            }
         }
     }
 
