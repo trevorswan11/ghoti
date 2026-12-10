@@ -57,6 +57,18 @@ auto document_store::add_known_roots(std::vector<std::filesystem::path> paths) -
     ++revision_;
 }
 
+auto document_store::disk_changed(const std::vector<std::filesystem::path>& created,
+                                  const std::vector<std::filesystem::path>& deleted) -> void {
+    for (const auto& path : created) { register_known_root(path); }
+    const auto open{loader_.overlaid_paths()};
+    for (const auto& path : deleted) {
+        const auto normalized{loader_.normalize(path)};
+        if (!normalized || std::ranges::contains(open, *normalized)) { continue; }
+        std::erase(known_roots_, *normalized);
+    }
+    ++revision_;
+}
+
 auto document_store::close(const std::filesystem::path& path) -> void {
     loader_.remove(path);
     ++revision_;

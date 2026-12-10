@@ -77,13 +77,17 @@ auto lsp_session::document_uri(std::string_view name) -> std::string {
 }
 
 auto lsp_session::open(std::string_view uri, std::string_view marked_text) -> void {
-    versions_.insert_or_assign(std::string{uri}, 1);
     expect_diagnostics(uri);
+    send_open(uri, marked_text);
+    await_diagnostics(uri);
+}
+
+auto lsp_session::send_open(std::string_view uri, std::string_view marked_text) -> void {
+    versions_.insert_or_assign(std::string{uri}, 1);
     notify(
         "textDocument/didOpen",
         {{"textDocument",
           {{"uri", uri}, {"languageId", "ghoti"}, {"version", 1}, {"text", unmark(marked_text)}}}});
-    await_diagnostics(uri);
 }
 
 auto lsp_session::change(std::string_view uri, std::string_view marked_text) -> void {
@@ -196,6 +200,9 @@ auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
 }
 
 auto lsp_session::keep(const lsp::json& notification) -> void {
+    if (notification.contains("id") && notification.contains("method")) {
+        server_requests_.emplace_back(notification.value("method", ""));
+    }
     if (notification.member("method") == "window/workDoneProgress/create") {
         send({{"jsonrpc", "2.0"}, {"id", notification["id"]}, {"result", nullptr}});
         return;

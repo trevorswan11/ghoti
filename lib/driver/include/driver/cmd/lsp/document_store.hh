@@ -47,8 +47,12 @@ class document_store {
     // Registers every path as a known root with no overlay text, leaving the analysis stale
     auto add_known_roots(std::vector<std::filesystem::path> paths) -> void;
 
-    // Drops the overlay for `path`, reverting future analysis to its on-disk contents. Does NOT
-    // remove `path` from the known-roots set
+    // Notes that files changed on disk: `created` become roots and `deleted` stop being ones
+    auto disk_changed(const std::vector<std::filesystem::path>& created,
+                      const std::vector<std::filesystem::path>& deleted) -> void;
+
+    // Drops the overlay for `path`, reverting future analysis to its on-disk contents.
+    // Does NOT remove `path` from the known-roots set
     auto close(const std::filesystem::path& path) -> void;
 
     // Current overlay (or on-disk fallback) text for `path`, if it resolves
