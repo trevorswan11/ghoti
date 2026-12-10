@@ -1,12 +1,16 @@
 #include "compiler/sema/unused.hh"
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
 #include <limits>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -15,6 +19,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/error.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
@@ -208,6 +213,57 @@ class finder {
 auto unused_names(const mod::module_t& m) -> std::vector<unused_name> {
     PROFILE_FUNCTION();
     return finder{m}.run();
+}
+
+auto unused_reports(const mod::module_t& m, gsl::span<const std::string_view> kept)
+    -> std::vector<unused_report> {
+    // A file with syntax errors has names cut off from their uses, so it waits until it parses
+    if (m.is_start || !m.parse_diagnostics.empty()) { return {}; }
+
+    std::vector<unused_report> reports;
+    for (const auto& found : unused_names(m)) {
+        if (found.kind == unused_kind::DECLARATION &&
+            std::ranges::find(kept, found.name) != kept.end()) {
+            continue;
+        }
+        const auto what{[&] {
+            switch (found.kind) {
+            case unused_kind::LOCAL:       return "Local";
+            case unused_kind::PARAMETER:   return "Parameter";
+            case unused_kind::DECLARATION: return "Declaration";
+            case unused_kind::IMPORT:      return "Import";
+            }
+            return "Name";
+        }()};
+        diagnostic d{fmt::format("{} '{}' is never used", what, found.name),
+                     error::UNUSED_DECLARATION,
+                     found.named};
+        d.set_origin(m);
+        if (found.statement != source_span{}) {
+            d.with_fix(fmt::format("Remove '{}'", found.name),
+                       {{.span = found.statement, .replacement = ""}});
+        }
+        if (found.kind == unused_kind::IMPORT) {
+            d.with_fix("Discard it with 'as _'",
+                       {{.span        = found.named,
+                         .replacement = found.aliased ? "_" : fmt::format("{} as _", found.name)}});
+        } else {
+            d.with_fix(fmt::format("Rename it '_{}'", found.name),
+                       {{.span = found.named, .replacement = fmt::format("_{}", found.name)}});
+        }
+        reports.emplace_back<unused_report>({std::move(d), found.named});
+    }
+    return reports;
+}
+
+auto in_library(const mod::module_manager& modules, const std::filesystem::path& path) -> bool {
+    constexpr std::array<std::string_view, 3> libraries{"std", "core", "compiler_rt"};
+    return std::ranges::any_of(libraries, [&](std::string_view name) {
+        const auto root{modules.find_loaded_library_module(name)};
+        if (!root) { return false; }
+        const auto folder{root->path.parent_path()};
+        return std::ranges::mismatch(folder, path).in1 == folder.end();
+    });
 }
 
 } // namespace ghoti::sema

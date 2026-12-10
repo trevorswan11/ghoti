@@ -41,7 +41,10 @@ base_layer::base_layer(mod::overlay_loader files,
                        std::ostream&       error_stream,
                        mod::parse_cache&   cache) noexcept
     : files_{std::move(files)},
-      session_{stdx::make_box<analysis_session>(files_, error_stream, cache)} {}
+      session_{stdx::make_box<analysis_session>(files_, error_stream, cache)} {
+    // The base is std whoever's workspace it serves, so it can't say which of its files are theirs
+    session_->defer_library_unused();
+}
 
 auto base_layer::build(const mod::overlay_loader&             files,
                        mod::parse_cache&                      cache,

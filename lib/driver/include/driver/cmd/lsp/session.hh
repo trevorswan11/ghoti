@@ -89,6 +89,9 @@ class analysis_session {
     // A hash of what a session over this frozen one must leave alone
     [[nodiscard]] auto digest() const -> u64;
 
+    // Leaves a library's unused names to the session over this one, which knows a user's files
+    auto defer_library_unused() noexcept -> void { ctx_.defers_library_unused = true; }
+
     [[nodiscard]] auto parent_reports_of() const noexcept -> const parent_report_map& {
         return parent_reports_;
     }
@@ -107,6 +110,9 @@ class analysis_session {
     // Sema's analysis, recording names and types into each module's LSP tables
     auto run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel, bool keep)
         -> void;
+
+    // Reports the unused names of `library`, a root whose own session left them to this one
+    auto report_left_unused(const mod::module_t& library) -> void;
 
     // Sema over `lowered`, a layer when a parent is under it or `keep` holds on to the result
     [[nodiscard]] auto check(std::vector<sema::astgen::lowered_module> lowered,
@@ -128,6 +134,8 @@ class analysis_session {
     parent_report_map               parent_reports_;
     // Every module an analysis checked in full, which later roots only analyze where reached
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_;
+    // The parent's library roots whose unused names this session reported
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> unused_reported_;
     // Boxed so a revision reads one while another module's are added
     lexed_token_map lexed_;
 };
