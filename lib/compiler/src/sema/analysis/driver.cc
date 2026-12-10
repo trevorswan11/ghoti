@@ -1095,7 +1095,13 @@ auto compilation::report_unused() -> void {
             (in_library(m.path) && !rooted) || !m.parse_diagnostics.empty()) {
             continue;
         }
+        // Start reads the entry points by name
+        const bool entry_file{u.source.get() == root_unit().source.get()};
         for (const auto& found : sema::unused_names(m)) {
+            if (entry_file && found.kind == sema::unused_kind::DECLARATION &&
+                (found.name == ctx_.user_main_name || found.name == "test_runner")) {
+                continue;
+            }
             const auto       what{[&] {
                 switch (found.kind) {
                 case sema::unused_kind::LOCAL:       return "Local";
@@ -1113,8 +1119,15 @@ auto compilation::report_unused() -> void {
                 d.with_fix(fmt::format("Remove '{}'", found.name),
                            {{.span = found.statement, .replacement = ""}});
             }
-            d.with_fix(fmt::format("Rename it '_{}'", found.name),
-                       {{.span = found.named, .replacement = fmt::format("_{}", found.name)}});
+            if (found.kind == sema::unused_kind::IMPORT) {
+                d.with_fix(
+                    "Discard it with 'as _'",
+                    {{.span        = found.named,
+                      .replacement = found.aliased ? "_" : fmt::format("{} as _", found.name)}});
+            } else {
+                d.with_fix(fmt::format("Rename it '_{}'", found.name),
+                           {{.span = found.named, .replacement = fmt::format("_{}", found.name)}});
+            }
 
             if (ctx_.unused_policy == sema::deprecation_policy::DENY) {
                 diagnostics_.emplace_back(std::move(d));

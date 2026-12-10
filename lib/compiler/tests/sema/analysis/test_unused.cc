@@ -21,13 +21,16 @@ namespace {
 
 using sema::deprecation_policy;
 
-// `source`'s diagnostics with a library `lib` to import
+// `source`'s diagnostics with libraries `lib`, `extra` and a stand-in std to import
 [[nodiscard]] auto analyzed(std::string_view source, deprecation_policy policy)
     -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
     loader.add("lib.gh", "pub const one = 1;");
-    const std::vector<std::pair<std::string, std::filesystem::path>> libraries{{"lib", "lib.gh"}};
+    loader.add("extra.gh", "pub const two = 2;");
+    loader.add("std.gh", "pub const three = 3;");
+    const std::vector<std::pair<std::string, std::filesystem::path>> libraries{
+        {"lib", "lib.gh"}, {"extra", "extra.gh"}, {"std", "std.gh"}};
     return helpers::diagnostics_of(
         loader, helpers::TEST_FILENAME, {.testing = true, .unused_policy = policy}, libraries);
 }
@@ -129,6 +132,34 @@ pub const run = fn(a: i32): void {
             CHECK(fixes.front().edits.front().replacement.empty());
         }
     }
+}
+
+TEST_CASE("An unused import offers to discard it with 'as _'") {
+    const auto found{analyzed(R"(
+import lib;
+import extra as named;
+)",
+                              deprecation_policy::WARN)};
+    REQUIRE(found.warnings.size() == 2);
+    std::vector<std::string> replacements;
+    for (const auto& warning : found.warnings) {
+        const auto fixes{warning.get_fixes()};
+        REQUIRE(fixes.size() == 2);
+        CHECK(fixes.back().title == "Discard it with 'as _'");
+        replacements.push_back(fixes.back().edits.front().replacement);
+    }
+    std::ranges::sort(replacements);
+    CHECK(replacements == std::vector<std::string>{"_", "lib as _"});
+}
+
+TEST_CASE("Importing std, main and test_runner are never unused") {
+    CHECK(unused_of(R"(
+import std;
+import lib as _;
+const main = fn(): i32 { return 0; };
+const test_runner = fn(): i32 { return 0; };
+)")
+              .empty());
 }
 
 TEST_CASE("--unused=error makes unused names errors and ignore drops them") {

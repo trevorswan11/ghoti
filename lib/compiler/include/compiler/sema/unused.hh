@@ -24,12 +24,13 @@ struct unused_name {
     unused_kind      kind;
     source_span      named;     // the name itself
     source_span      statement; // what removing it deletes, empty for a parameter
+    bool             aliased{}; // an import spelled `as name`
 };
 
 // The unused locals, parameters, private top-level declarations and imports of `m`. Read from its
 // tokens, so a use in an inactive `@cfg` arm or a test counts, and a name after a `.` doesn't. A
 // name starting with `_` is never unused, and neither is anything `pub`, `extern`, `export` or
-// `weak`
+// `weak`, nor an import of std
 [[nodiscard]] auto unused_names(const mod::module_t& m) -> std::vector<unused_name>;
 
 } // namespace ghoti::sema

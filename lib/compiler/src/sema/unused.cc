@@ -120,9 +120,15 @@ class finder {
         if (const auto import_node{tree_.get_as_opt<ast::import_stmt>(id)}) {
             const auto named{import_node->get_name(tree_)};
             if (!named || exempt(named->second) || ast::import_stmt::is_public(id)) { return; }
+
+            // Loading std alone brings its panic handlers and test runner
+            const auto library{tree_.get_as_opt<ast::identifier_expr>(import_node->payload)};
+            if (library && library->name == "std") { return; }
+
             const auto at{span_of(ast::node_id{named->first})};
             if (!spelled_.used(named->second, at.start, {0, 0}, file_end_)) {
                 report(named->second, unused_kind::IMPORT, at, span_of(id));
+                out_.back().aliased = import_node->alias.has_value();
             }
             return;
         }
