@@ -325,24 +325,23 @@ template <stdx::ScopedEnum E> class diagnostic {
     }
 
     auto with_label(located_span at, std::string text) -> diagnostic& {
-        labels_.push_back({std::move(at), std::move(text)});
+        labels_.emplace_back<diagnostic_label>({std::move(at), std::move(text)});
         return *this;
     }
 
     auto with_note(std::string text, stdx::option<located_span> at = stdx::none) -> diagnostic& {
-        notes_.push_back({std::move(text), std::move(at)});
+        notes_.emplace_back<diagnostic_note>({std::move(text), std::move(at)});
         return *this;
     }
 
     auto with_fix(std::string           title,
                   std::vector<fix_edit> edits,
                   fix_applicability     applicability = fix_applicability::MAYBE) -> diagnostic& {
-        fixes_.push_back({std::move(title), std::move(edits), applicability});
+        fixes_.emplace_back<diagnostic_fix>({std::move(title), std::move(edits), applicability});
         return *this;
     }
 
-    // The module whose source `location` points into, when it isn't the one whose list holds
-    // this diagnostic (a compile-time call that evaluated another module's function)
+    // The module whose source `location` points into when it isn't the one who holds this diag
     [[nodiscard]] auto origin() const noexcept -> stdx::option<const mod::module_t&> {
         return origin_;
     }

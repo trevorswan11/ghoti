@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -22,8 +21,7 @@ namespace {
 
 constexpr std::string_view URI{"file:///code_actions.gh"};
 
-// The quick fixes offered for every diagnostic analyzing `source` reports, as a client would
-// send them back
+// The quick fixes offered for every diagnostic analyzing `source` reports
 [[nodiscard]] auto actions_for(std::string_view source) -> lsp::json {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"code_actions.gh"};
