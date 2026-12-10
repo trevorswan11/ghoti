@@ -177,8 +177,34 @@ const KeywordTable = struct {
         doc: []const []const u8,
         /// An integer type family or an operator, which the lexer has no keyword for
         keyword: bool = true,
+        /// The `keywords::` constant's name, when it isn't the spelling in capitals
+        id: ?[]const u8 = null,
+        /// The `token_type_t` member it lexes as, when it isn't the constant's name
+        token: ?[]const u8 = null,
     };
 };
+
+/// One `GHOTI_KEYWORD(FN, "fn", FUNCTION)` line per keyword in the table `json`, read from `json_path`
+pub fn keywordNames(gpa: std.mem.Allocator, json_path: []const u8, json: []const u8) ![]const u8 {
+    const table = std.json.parseFromSliceLeaky(KeywordTable, gpa, json, .{}) catch |err|
+        std.process.fatal("{s}: malformed keyword table: {t}", .{ json_path, err });
+
+    var out: std.ArrayList(u8) = .empty;
+    for (table.sections) |section| {
+        for (section.keywords) |keyword| {
+            if (!keyword.keyword) continue;
+            for (keyword.name) |c| {
+                if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_') {
+                    std.process.fatal("{s}: keyword '{s}' must be lowercase letters, digits and '_'", .{ json_path, keyword.name });
+                }
+            }
+
+            const id = keyword.id orelse try std.ascii.allocUpperString(gpa, keyword.name);
+            try out.print(gpa, "GHOTI_KEYWORD({s}, \"{s}\", {s})\n", .{ id, keyword.name, keyword.token orelse id });
+        }
+    }
+    return out.items;
+}
 
 /// Writes `<out-dir>/<include-path>` holding one `{name, section, doc, keyword},` row per entry
 fn writeKeywordRows(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path: []const u8, json_path: []const u8) !void {

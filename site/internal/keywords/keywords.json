@@ -6,11 +6,11 @@
     {
       "title": "Declarations",
       "keywords": [
-        { "name": "const", "doc": ["Declares a name whose value is fixed at compile time: `const LIMIT = 10;`. A `const` holding a function or a type is how both are declared."] },
+        { "name": "const", "id": "CONSTANT", "doc": ["Declares a name whose value is fixed at compile time: `const LIMIT = 10;`. A `const` holding a function or a type is how both are declared."] },
         { "name": "let", "doc": ["Declares a runtime binding that can't be reassigned: `let n = parse(text);`. `let mut` makes one that can."] },
         { "name": "mut", "doc": ["Makes a binding, pointer, slice or capture mutable: `let mut total = 0;`, `&mut T`, `[]mut u8`, `|&mut item|`."] },
-        { "name": "fn", "doc": ["A function literal or function type: `const add = fn(a: i32, b: i32): i32 { return a + b; };`. `move fn` gives a closure its own copies of what it captures."] },
-        { "name": "pub", "doc": ["Makes a declaration, field or interface member visible to the modules that import this one."] },
+        { "name": "fn", "token": "FUNCTION", "doc": ["A function literal or function type: `const add = fn(a: i32, b: i32): i32 { return a + b; };`. `move fn` gives a closure its own copies of what it captures."] },
+        { "name": "pub", "id": "PUBLIC", "doc": ["Makes a declaration, field or interface member visible to the modules that import this one."] },
         { "name": "import", "doc": ["Brings in another module by library name or path: `import std;`, `import \"util.gh\" as util;`."] },
         { "name": "as", "doc": ["Names what an `import` brings in: `import \"util.gh\" as util;`, or `as _` to import a module only for its side effects."] },
         { "name": "test", "doc": ["Declares a test block that `ghoti test` runs: `test \"parses numbers\" { ... }`. `test Name \"...\"` files it under a declaration."] },
@@ -25,25 +25,25 @@
         { "name": "struct", "doc": ["A type made of named fields, with members of its own: `const Point = struct { x: i32, y: i32 };`."] },
         { "name": "enum", "doc": ["A type whose values are named variants: `const Color = enum { red, green };`. `enum : u8` picks its backing integer."] },
         { "name": "union", "doc": ["A type holding one of several fields at a time. `union(enum)` is tagged by its own fields, `union(E)` by an enum, and `extern union` has no tag."] },
-        { "name": "opaque", "doc": ["A type of unknown size and layout, used behind a pointer for foreign handles: `const Handle = ^mut opaque;`."] },
+        { "name": "opaque", "token": "OPAQUE_TYPE", "doc": ["A type of unknown size and layout, used behind a pointer for foreign handles: `const Handle = ^mut opaque;`."] },
         { "name": "packed", "doc": ["Lays a struct or union's fields out bit by bit with no padding: `packed struct { a: u3, b: u5 }`."] },
         { "name": "dyn", "doc": ["A value of some type implementing an interface, called through a table of its methods: `&dyn Writer`."] },
-        { "name": "isize", "doc": ["The signed integer the size of a pointer on the target."] },
-        { "name": "usize", "doc": ["The unsigned integer the size of a pointer on the target, the type of lengths and indexes."] },
+        { "name": "isize", "token": "ISIZE_TYPE", "doc": ["The signed integer the size of a pointer on the target."] },
+        { "name": "usize", "token": "USIZE_TYPE", "doc": ["The unsigned integer the size of a pointer on the target, the type of lengths and indexes."] },
         { "name": "iN", "keyword": false, "doc": ["A signed integer of `N` bits, from `i0` up to `i65535`: `i8`, `i32`, `i64`."] },
         { "name": "uN", "keyword": false, "doc": ["An unsigned integer of `N` bits, from `u0` up to `u65535`: `u8`, `u32`, `u64`."] },
-        { "name": "f16", "doc": ["A 16-bit IEEE-754 floating-point number."] },
-        { "name": "f32", "doc": ["A 32-bit IEEE-754 floating-point number."] },
-        { "name": "f64", "doc": ["A 64-bit IEEE-754 floating-point number."] },
-        { "name": "f80", "doc": ["An 80-bit x87 extended-precision floating-point number."] },
-        { "name": "f128", "doc": ["A 128-bit IEEE-754 floating-point number."] },
-        { "name": "comptime_int", "doc": ["The type of an untyped integer literal: exact, any size, and known only at compile time until it's converted to a sized integer."] },
-        { "name": "comptime_float", "doc": ["The type of an untyped float literal, known only at compile time until it's converted to a sized float."] },
-        { "name": "bool", "doc": ["`true` or `false`."] },
-        { "name": "void", "doc": ["The type with one value and no storage, what a function returns when it returns nothing."] },
+        { "name": "f16", "token": "F16_TYPE", "doc": ["A 16-bit IEEE-754 floating-point number."] },
+        { "name": "f32", "token": "F32_TYPE", "doc": ["A 32-bit IEEE-754 floating-point number."] },
+        { "name": "f64", "token": "F64_TYPE", "doc": ["A 64-bit IEEE-754 floating-point number."] },
+        { "name": "f80", "token": "F80_TYPE", "doc": ["An 80-bit x87 extended-precision floating-point number."] },
+        { "name": "f128", "token": "F128_TYPE", "doc": ["A 128-bit IEEE-754 floating-point number."] },
+        { "name": "comptime_int", "token": "COMPTIME_INT_TYPE", "doc": ["The type of an untyped integer literal: exact, any size, and known only at compile time until it's converted to a sized integer."] },
+        { "name": "comptime_float", "token": "COMPTIME_FLOAT_TYPE", "doc": ["The type of an untyped float literal, known only at compile time until it's converted to a sized float."] },
+        { "name": "bool", "token": "BOOL_TYPE", "doc": ["`true` or `false`."] },
+        { "name": "void", "token": "VOID_TYPE", "doc": ["The type with one value and no storage, what a function returns when it returns nothing."] },
         { "name": "noreturn", "doc": ["The type of an expression that never finishes, such as `unreachable`, `return` or a call that exits."] },
-        { "name": "type", "doc": ["The type of types, known only at compile time: `comptime T: type`."] },
-        { "name": "auto", "doc": ["Lets the compiler infer a type: a parameter written `x: auto` takes any type, making the function generic."] }
+        { "name": "type", "token": "TYPE_TYPE", "doc": ["The type of types, known only at compile time: `comptime T: type`."] },
+        { "name": "auto", "token": "AUTO_TYPE", "doc": ["Lets the compiler infer a type: a parameter written `x: auto` takes any type, making the function generic."] }
       ]
     },
     {
@@ -82,8 +82,8 @@
     {
       "title": "Values",
       "keywords": [
-        { "name": "true", "doc": ["The `bool` that holds."] },
-        { "name": "false", "doc": ["The `bool` that doesn't hold."] },
+        { "name": "true", "id": "BOOLEAN_TRUE", "doc": ["The `bool` that holds."] },
+        { "name": "false", "id": "BOOLEAN_FALSE", "doc": ["The `bool` that doesn't hold."] },
         { "name": "nullptr", "doc": ["The null value of a nullable pointer."] },
         { "name": "undefined", "doc": ["Leaves a value uninitialized: `let mut buf: [64]u8 = undefined;`. Reading it before writing it is illegal."] }
       ]

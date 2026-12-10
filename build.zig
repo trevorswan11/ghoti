@@ -610,7 +610,7 @@ fn addArtifacts(
     });
     config.lld.build();
 
-    const builtin_names_inc = try builtinNamesInclude(b);
+    const name_tables_inc = try nameTablesInclude(b);
 
     // The compiler's implementation & static library
     const llvm_includes = config.llvm.allIncludePaths();
@@ -635,7 +635,7 @@ fn addArtifacts(
             .optimize = config.optimize,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
             },
             .system_include_paths = compiler_system_includes.wrapped.items,
@@ -662,7 +662,7 @@ fn addArtifacts(
             .optimize = config.optimize,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
                 BuildHelper.builtinRows(b, "ghoti/builtin_rows.inc", b.path(ProjectPaths.builtin_table)),
                 BuildHelper.keywordRows(b, "ghoti/keyword_rows.inc", b.path(ProjectPaths.keyword_table)),
@@ -699,7 +699,7 @@ fn addArtifacts(
             .include_paths = &.{
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
             },
             .system_include_paths = &.{ cli11_inc, boost_int128_inc, incbin_inc },
@@ -722,7 +722,7 @@ fn addArtifacts(
         .include_paths = &.{
             b.path(ProjectPaths.driver.inc),
             b.path(ProjectPaths.compiler.inc),
-            builtin_names_inc,
+            name_tables_inc,
             b.path(ProjectPaths.support.inc),
         },
         .cxx = .{
@@ -797,7 +797,7 @@ fn addArtifacts(
             .profile = config.profile,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.compiler.tests),
             },
@@ -856,7 +856,7 @@ fn addArtifacts(
             .profile = config.profile,
             .include_paths = &.{
                 b.path(ProjectPaths.compiler.inc),
-                builtin_names_inc,
+                name_tables_inc,
                 b.path(ProjectPaths.driver.inc),
                 b.path(ProjectPaths.support.inc),
                 b.path(ProjectPaths.driver.tests),
@@ -1038,18 +1038,21 @@ fn addPackageStep(b: *std.Build, config: struct {
     }
 }
 
-/// An include directory holding the builtin table's names, whose path changes only when they do
-fn builtinNamesInclude(b: *std.Build) !std.Build.LazyPath {
+/// An include directory holding the builtin and keyword tables' names
+fn nameTablesInclude(b: *std.Build) !std.Build.LazyPath {
+    const files = b.addWriteFiles();
+    _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, ProjectPaths.builtin_table, try readTable(b, ProjectPaths.builtin_table)));
+    _ = files.add("ghoti/keyword_names.inc", try build_helper.keywordNames(b.allocator, ProjectPaths.keyword_table, try readTable(b, ProjectPaths.keyword_table)));
+    return files.getDirectory();
+}
+
+/// A table under the build root, read at configure time and rerun when it changes
+fn readTable(b: *std.Build, path: []const u8) ![]const u8 {
     const io = b.graph.io;
-    const path = ProjectPaths.builtin_table;
     b.dependOnFileContents(b.path(path));
     var dir = try b.root.openDir(io, std.fs.path.dirname(path).?, .{});
     defer dir.close(io);
-    const table = try dir.readFileAlloc(io, std.fs.path.basename(path), b.allocator, .unlimited);
-
-    const files = b.addWriteFiles();
-    _ = files.add("ghoti/builtin_names.inc", try build_helper.builtinNames(b.allocator, path, table));
-    return files.getDirectory();
+    return dir.readFileAlloc(io, std.fs.path.basename(path), b.allocator, .unlimited);
 }
 
 /// Defines a hash for the builtin module to force recompiles of INCBIN translation units

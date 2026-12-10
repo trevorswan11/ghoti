@@ -8,27 +8,14 @@
 
 #include <stdx/option.hh>
 
-#include "compiler/syntax/keywords.hh"
 
 namespace ghoti::syntax {
 
 namespace {
 
-// One row per entry, generated from the table the docs site renders
 constexpr auto KEYWORD_DOCS{std::to_array<keyword_doc>({
 #include "ghoti/keyword_rows.inc"
 })};
-
-[[nodiscard]] constexpr auto documented(std::string_view name) noexcept -> bool {
-    return std::ranges::any_of(
-        KEYWORD_DOCS, [&](const keyword_doc& row) { return row.keyword && row.name == name; });
-}
-
-static_assert(std::ranges::all_of(ALL_KEYWORDS, documented, &keyword_t::name),
-              "Every keyword needs an entry in keywords.json");
-static_assert(std::ranges::count(KEYWORD_DOCS, true, &keyword_doc::keyword) ==
-                  static_cast<std::ptrdiff_t>(ALL_KEYWORDS.size()),
-              "keywords.json describes a keyword the lexer doesn't have");
 
 } // namespace
 

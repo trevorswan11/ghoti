@@ -16,6 +16,10 @@ type Keyword struct {
 	Doc  []string `json:"doc"`
 	// Keyword is false for an entry the lexer has no keyword for, like `iN` or `?`
 	Keyword *bool `json:"keyword"`
+	// ID names the compiler's constant when it isn't the spelling in capitals
+	ID string `json:"id"`
+	// Token names the compiler's token type when it isn't the constant's name
+	Token string `json:"token"`
 }
 
 // IsKeyword reports whether the lexer reserves the name.
