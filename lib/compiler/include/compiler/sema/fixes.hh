@@ -51,6 +51,11 @@ struct spelling_help {
 // The edit adding `statement` after `m`'s last import, or on its first line
 [[nodiscard]] auto import_edit(const mod::module_t& m, std::string_view statement) -> fix_edit;
 
+// The edit writing `lines` as the last ones inside the braces `node` ends with
+[[nodiscard]] auto append_lines_edit(const mod::module_t&         m,
+                                     ast::node_id                 node,
+                                     gsl::span<const std::string> lines) -> stdx::option<fix_edit>;
+
 // The fix adding an arm for each of `missing` to the `match` written at `node`
 [[nodiscard]] auto
 missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std::string> missing)

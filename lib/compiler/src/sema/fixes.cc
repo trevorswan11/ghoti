@@ -183,6 +183,13 @@ struct last_line {
 
 } // namespace
 
+auto append_lines_edit(const mod::module_t&         m,
+                       ast::node_id                 node,
+                       gsl::span<const std::string> lines) -> stdx::option<fix_edit> {
+    return last_line_of(m, node).transform(
+        [&](const last_line& into) { return appended_edit(into, lines); });
+}
+
 auto import_edit(const mod::module_t& m, std::string_view statement) -> fix_edit {
     usize line{0};
     for (const auto root : m.ast.get_roots()) {
