@@ -324,8 +324,7 @@ class refactoring {
         bool             reachable; // Whether this module may name it
     };
 
-    // The fields of the struct `node` initializes: as its type is written when it names one, since
-    // an initializer missing fields is an error analysis gives no type, or else as analysis has it
+    // The fields of the struct `node` initializes: as its type is written when it names one
     [[nodiscard]] auto fields_of(ast::node_id node) const -> std::vector<field> {
         std::vector<field> out;
         const auto&        init{tree().get_as<ast::initializer_expr>(node)};
