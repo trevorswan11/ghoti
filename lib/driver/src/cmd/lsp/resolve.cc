@@ -15,6 +15,8 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/ast/type.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/declaration.hh"
+#include "compiler/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -116,6 +118,26 @@ auto resolve_declaration(const mod::module_manager&        manager,
     -> stdx::option<found_declaration> {
     PROFILE_FUNCTION();
     return resolve_from(manager, from, path, 0);
+}
+
+auto statement_of(const sema::index::symbol_ref& symbol) -> stdx::option<found_declaration> {
+    const auto declaration{sema::declaration_of(symbol)};
+    if (!declaration || !declaration->owner || !declaration->decl) { return stdx::none; }
+    const auto decl{declaration->owner->ast.get_as_opt<ast::decl_stmt>(*declaration->decl)};
+    if (!decl) { return stdx::none; }
+    return found_declaration{.owner = declaration->owner.get(), .decl = decl.get()};
+}
+
+auto aliased_function(const found_declaration& alias) -> stdx::option<found_declaration> {
+    const auto& owner{*alias.owner};
+    if (!alias.decl->value) { return stdx::none; }
+    ast::node_id named{*alias.decl->value};
+    if (const auto dot{owner.ast.get_as_opt<ast::dot_expr>(named)}) { named = dot->member; }
+    const auto use{owner.index.of(named, owner)};
+    const auto target{use && use->symbol ? statement_of(*use->symbol) : stdx::none};
+    const bool callable{target && target->decl.get() != alias.decl.get() && target->decl->value &&
+                        target->owner->ast.get_as_opt<ast::function_expr>(*target->decl->value)};
+    return callable ? target : stdx::none;
 }
 
 } // namespace ghoti::lsp

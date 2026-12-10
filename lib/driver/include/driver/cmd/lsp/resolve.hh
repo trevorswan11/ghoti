@@ -12,6 +12,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -39,6 +40,15 @@ struct found_declaration {
 [[nodiscard]] auto resolve_declaration(const mod::module_manager&        manager,
                                        const mod::module_t&              from,
                                        gsl::span<const std::string_view> path)
+    -> stdx::option<found_declaration>;
+
+// The declaration statement `symbol` names, with the module that holds it
+[[nodiscard]] auto statement_of(const sema::index::symbol_ref& symbol)
+    -> stdx::option<found_declaration>;
+
+// The function an alias like `pub const println = stdio.println;` names, followed through the
+// index, so it's found where syntax alone can't reach, like inside an `@cfg` block
+[[nodiscard]] auto aliased_function(const found_declaration& alias)
     -> stdx::option<found_declaration>;
 
 } // namespace ghoti::lsp
