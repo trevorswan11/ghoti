@@ -1,0 +1,130 @@
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <stdx/types.hh>
+
+#include "driver/cmd/lsp/json.hh"
+#include "helpers/json_read.hh"
+#include "helpers/lsp_session.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+const auto URI{lsp_session::document_uri("inlay_hints.gh")};
+
+// Each hint as `line:character label`, in the order the server gave them
+[[nodiscard]] auto hints_of(lsp_session& session, std::string_view uri) -> std::vector<std::string> {
+    const auto response = session.request(
+        "textDocument/inlayHint",
+        {{"textDocument", {{"uri", uri}}},
+         {"range",
+          {{"start", {{"line", 0}, {"character", 0}}},
+           {"end", {{"line", 1000}, {"character", 0}}}}}});
+    std::vector<std::string> out;
+    const auto               hints{response["result"]};
+    for (usize i{0}; i < hints.size(); ++i) {
+        const auto hint{hints[i]};
+        out.push_back(std::to_string(read<usize>(hint["position"]["line"])) + ":" +
+                      std::to_string(read<usize>(hint["position"]["character"])) + " " +
+                      read<std::string>(hint["label"]));
+    }
+    return out;
+}
+
+constexpr std::string_view SOURCE{R"(const Point = struct {
+    x: i32,
+    pub const new = fn(x: i32): Point { return .{ .x = x }; };
+    pub const grow = fn(&mut self, by: i32): void { self.x += by; };
+};
+
+const area = fn(width: i32, height: i32): i32 { return width * height; };
+const set_width = fn(width: i32): i32 { return width; };
+
+pub const main = fn(): i32 {
+    let mut p = Point.new(1);
+    const width = 2;
+    const sum = area(width, 3) + set_width(4);
+    p.grow(sum);
+    const items = [_]i32{ 1, 2 };
+    for (items) |item| { _ = item; }
+    const flag: bool = true;
+    _ = flag;
+    return p.x;
+};
+)"};
+
+} // namespace
+
+TEST_CASE("ghoti lsp hints local types, parameter names and capture types") {
+    lsp_session session;
+    session.open(URI, SOURCE);
+    CHECK(hints_of(session, URI) == std::vector<std::string>{
+                                        "11:15 : comptime_int",
+                                        "12:13 : i32",
+                                        "12:28 height:",
+                                        "13:11 by:",
+                                        "14:15 : [2]i32",
+                                        "15:21 : i32",
+                                    });
+}
+
+TEST_CASE("ghoti lsp reads which inlay hints to show from initializationOptions") {
+    lsp_session session{{.initialization_options = {{"inlayHints",
+                                                     {{"variableTypes", false},
+                                                      {"parameterNames", false},
+                                                      {"captureTypes", false},
+                                                      {"selfReference", true},
+                                                      {"implicitTypes", true}}}}}};
+    session.open(URI, SOURCE);
+    CHECK(hints_of(session, URI) == std::vector<std::string>{
+                                        "13:4 &mut ",
+                                    });
+}
+
+TEST_CASE("ghoti lsp hints only the range asked for") {
+    lsp_session session;
+    session.open(URI, SOURCE);
+    const auto response = session.request(
+        "textDocument/inlayHint",
+        {{"textDocument", {{"uri", URI}}},
+         {"range",
+          {{"start", {{"line", 12}, {"character", 0}}},
+           {"end", {{"line", 12}, {"character", 100}}}}}});
+    CHECK(response["result"].size() == 2);
+}
+
+TEST_CASE("ghoti lsp hints the enum an implicit access names") {
+    lsp_session session{
+        {.initialization_options = {{"inlayHints",
+                                     {{"variableTypes", false}, {"implicitTypes", true}}}}}};
+    session.open(URI, R"(const Color = enum { red, green };
+const Pair = struct { a: i32, b: i32 };
+pub const main = fn(): i32 {
+    const c: Color = .green;
+    const p: Pair = .{ .a = 1, .b = 2 };
+    _ = c;
+    return p.a;
+};
+)");
+    CHECK(hints_of(session, URI) == std::vector<std::string>{"3:21 Color"});
+}
+
+TEST_CASE("ghoti lsp leaves a generic body's types unhinted, since analysis typed one instance") {
+    lsp_session session;
+    session.open(URI, R"(pub const first = fn(comptime T: type, items: []T): T {
+    const head = items[0];
+    return head;
+};
+
+pub const main = fn(): i32 {
+    const xs = [_]i32{ 4 };
+    return first(i32, xs[0..]);
+};
+)");
+    CHECK(hints_of(session, URI) == std::vector<std::string>{"6:12 : [1]i32", "7:22 items:"});
+}
+
+} // namespace ghoti::tests

@@ -26,6 +26,8 @@ class lsp_session {
         std::string debounce_ms{"0"};
         // The client's `capabilities` in `initialize`
         lsp::json capabilities = lsp::json::object();
+        // The `initializationOptions` in `initialize`, sent when set
+        lsp::json initialization_options{};
         // A folder the client opens as its workspace
         stdx::option<std::filesystem::path> workspace{};
         // False to drive `initialize` from the test

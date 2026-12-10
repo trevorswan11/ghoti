@@ -1451,6 +1451,7 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
     CHECK(read<bool>(init_resp["result"]["capabilities"]["documentFormattingProvider"]));
     CHECK(read<bool>(init_resp["result"]["capabilities"]["foldingRangeProvider"]));
     CHECK(read<bool>(init_resp["result"]["capabilities"]["selectionRangeProvider"]));
+    CHECK(read<bool>(init_resp["result"]["capabilities"]["inlayHintProvider"]));
     lsp::write_message(
         proc.stdin_stream(),
         {{"jsonrpc", "2.0"}, {"method", "initialized"}, {"params", lsp::json::object()}});

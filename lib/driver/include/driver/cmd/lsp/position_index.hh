@@ -4,6 +4,7 @@
 
 #include <stdx/option.hh>
 
+#include "compiler/ast/ast.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/index.hh"
@@ -23,6 +24,10 @@ namespace ghoti::lsp {
 // The innermost expression analysis typed whose text holds `target`
 [[nodiscard]] auto expression_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id>;
+
+// The text an expression covers, which for one written after its first operand starts at that
+// operand rather than at the operator the tree records
+[[nodiscard]] auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span;
 
 // What analysis typed a name as
 [[nodiscard]] auto type_of(const mod::module_t& module, const sema::index::occurrence& name)
