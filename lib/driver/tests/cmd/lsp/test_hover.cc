@@ -178,6 +178,17 @@ TEST_CASE("hover types the names a loop or an `if` binds") {
     CHECK(hover_text(source, {3, 18}).contains("Bound in `sum`"));
 }
 
+TEST_CASE("hover on an untyped initializer shows the type it initializes") {
+    constexpr std::string_view source{"const Pair = struct { a: i32, b: i32 };\n"
+                                      "const make = fn(): Pair { return .{ .a = 1, .b = 2 }; };\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    const p: Pair = .{ .a = 3, .b = 4 };\n"
+                                      "    return p.a + make().b;\n"
+                                      "};\n"};
+    CHECK(hover_code(source, {1, 33}) == "Pair");
+    CHECK(hover_code(source, {3, 20}) == "Pair");
+}
+
 TEST_CASE("hover shows a number literal's own type") {
     constexpr std::string_view source{"pub const main = fn(): i32 {\n"
                                       "    let wide: i64 = 7;\n"

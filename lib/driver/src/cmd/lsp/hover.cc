@@ -642,12 +642,17 @@ auto implemented_by(const relation_index& relations, const sema::index::symbol_r
 auto literal_card(const sema::type_name_map& type_names,
                   const mod::module_t&       module,
                   source_location            target) -> stdx::option<hover_card> {
-    const auto node{expression_at(module, target)};
-    if (!node || !node->any<ast::int_literal_expr,
-                            ast::float_literal_expr,
-                            ast::string_expr,
-                            ast::bool_expr,
-                            ast::nullptr_expr>()) {
+    // `.{ ... }` is whatever type it initializes, its node starting at the `{`
+    const bool at_dot{module.source_between(target, {target.line, target.column + 2}) == ".{"};
+    const auto node{
+        expression_at(module, at_dot ? source_location{target.line, target.column + 1} : target)};
+    const auto init{node ? module.ast.get_as_opt<ast::initializer_expr>(*node) : stdx::none};
+    const bool untyped_init{init && !init->object_type};
+    if (!node || (!untyped_init && !node->any<ast::int_literal_expr,
+                                              ast::float_literal_expr,
+                                              ast::string_expr,
+                                              ast::bool_expr,
+                                              ast::nullptr_expr>())) {
         return stdx::none;
     }
     return hover_card{
