@@ -390,6 +390,50 @@ TEST_CASE("hover names an instance by the struct fields its argument changes") {
     CHECK(hover_code(source, {4, 8}) == "let fast: Pool(.{ .safety = false })");
 }
 
+TEST_CASE("an alias without docs of its own takes the docs of what it names") {
+    mod::overlay_loader loader;
+    CHECK(loader.add("alias_geo.gh",
+                     "//! Shapes and their measures.\n"
+                     "/// A point in the plane.\n"
+                     "pub const Point = struct { x: i32 };\n"
+                     "/// The origin.\n"
+                     "pub const origin = fn(): Point { return .{ .x = 0 }; };\n"));
+    CHECK(loader.add("alias_main.gh",
+                     "import \"alias_geo.gh\" as geo;\n"
+                     "const shapes = geo;\n"
+                     "const P = geo.Point;\n"
+                     "/// Our own words.\n"
+                     "const O = geo.origin;\n"
+                     "const Q = P;\n"
+                     "pub const main = fn(): i32 { let p: P = shapes.origin(); _ = Q; return p.x + "
+                     "O().x; };\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze("alias_main.gh"))};
+    const auto text_at{[&](source_location at) -> std::string {
+        const auto hover{lsp::hover_at(
+            {.manager = &session->get_manager(), .ctx = &session->get_ctx()}, *module, at)};
+        if (!hover) { return {}; }
+        return read<std::string>((*hover)["contents"]["value"]);
+    }};
+
+    // A module alias reads the module's `//!`, at its declaration and at a use
+    CHECK(text_at({1, 6}).contains("Shapes and their measures."));
+    CHECK(text_at({6, 40}).contains("Shapes and their measures."));
+
+    // A symbol's alias reads the symbol's `///`, through another alias too
+    CHECK(text_at({2, 6}).contains("A point in the plane."));
+    CHECK(text_at({6, 36}).contains("A point in the plane."));
+    CHECK(text_at({5, 6}).contains("A point in the plane."));
+    CHECK(text_at({6, 61}).contains("A point in the plane."));
+
+    // The alias's own `///` wins
+    const auto own{text_at({4, 6})};
+    INFO(own);
+    CHECK(own.contains("Our own words."));
+    CHECK_FALSE(own.contains("The origin."));
+    CHECK(text_at({6, 77}).contains("Our own words."));
+}
+
 TEST_CASE("hover leads with the declaration as its statement writes it") {
     constexpr std::string_view source{"pub const main = fn(): i32 {\n"
                                       "    let mut acc: i32 = 0;\n"

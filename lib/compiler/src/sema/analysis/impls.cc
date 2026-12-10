@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
@@ -797,21 +798,43 @@ auto compilation::impl_for(sema::type& target, sema::type& iface)
     return stdx::option<impl_instance&>{};
 }
 
-auto compilation::unify_patterns(
-    sema::type& a, sema::type& b, const type_set_t& vars, var_vec_t& bound, u32 depth) -> bool {
-    constexpr u32 MAX_DEPTH{64};
-    if (depth > MAX_DEPTH) { return true; }
-    const auto resolved{[&](sema::type* t) {
-        for (u32 hops{0}; hops < MAX_DEPTH && t->get_kind() == sema::type_kind::STAND_IN; ++hops) {
+auto compilation::unify_patterns(sema::type&       a,
+                                 sema::type&       b,
+                                 const type_set_t& vars,
+                                 var_vec_t&        bound) -> bool {
+    pair_stack open;
+    return unify_patterns(a, b, vars, bound, open);
+}
+
+auto compilation::unify_patterns(sema::type&       a,
+                                 sema::type&       b,
+                                 const type_set_t& vars,
+                                 var_vec_t&        bound,
+                                 pair_stack&       open) -> bool {
+    // What a stand-in is bound to, through stand-ins bound to stand-ins; none when they loop
+    const auto resolved{[&](sema::type* t) -> stdx::option<sema::type&> {
+        type_set_t seen;
+        while (t->get_kind() == sema::type_kind::STAND_IN) {
+            if (!seen.insert(t).second) { return stdx::none; }
             const auto at{std::ranges::find(bound, t, [](const auto& b) { return b.first; })};
             if (at == bound.end()) { break; }
             t = at->second;
         }
-        return t;
+        return *t;
     }};
-    auto*      x{resolved(&a)};
-    auto*      y{resolved(&b)};
+    const auto left{resolved(&a)};
+    const auto right{resolved(&b)};
+    if (!left || !right) { return false; }
+    auto* x{&*left};
+    auto* y{&*right};
     if (x == y) { return true; }
+
+    // A pair met again while it's still being unified is a binding holding its own stand-in
+    const auto pair{
+        std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>{x, y}};
+    if (std::ranges::contains(open, pair)) { return false; }
+    open.push_back(pair);
+    const auto closes{gsl::finally([&] { open.pop_back(); })};
     if (vars.contains(x)) {
         bound.emplace_back(x, y);
         return true;
@@ -839,7 +862,7 @@ auto compilation::unify_patterns(
             if (!vx || !vy || *vx == *vy) { continue; }
             auto& pool{constants()};
             if (pool.is_type(*vx) && pool.is_type(*vy)) {
-                if (!unify_patterns(pool.type_at(*vx), pool.type_at(*vy), vars, bound, depth + 1)) {
+                if (!unify_patterns(pool.type_at(*vx), pool.type_at(*vy), vars, bound, open)) {
                     return false;
                 }
                 continue;
@@ -859,26 +882,26 @@ auto compilation::unify_patterns(
     const auto& dy{y->get_data()};
     if (const auto px{dx.as_opt<sema::types::pointer>()}) {
         return unify_patterns(
-            px->underlying, dy.as<sema::types::pointer>().underlying, vars, bound, depth + 1);
+            px->underlying, dy.as<sema::types::pointer>().underlying, vars, bound, open);
     }
     if (const auto rx{dx.as_opt<sema::types::reference>()}) {
         return unify_patterns(
-            rx->underlying, dy.as<sema::types::reference>().underlying, vars, bound, depth + 1);
+            rx->underlying, dy.as<sema::types::reference>().underlying, vars, bound, open);
     }
     if (const auto sx{dx.as_opt<sema::types::slice>()}) {
         const auto& sy{dy.as<sema::types::slice>()};
         return sx->null_terminated == sy.null_terminated &&
-               unify_patterns(sx->underlying, sy.underlying, vars, bound, depth + 1);
+               unify_patterns(sx->underlying, sy.underlying, vars, bound, open);
     }
     if (const auto ax{dx.as_opt<sema::types::array>()}) {
         const auto& ay{dy.as<sema::types::array>()};
         return ax->len == ay.len && ax->null_terminated == ay.null_terminated &&
-               unify_patterns(ax->underlying, ay.underlying, vars, bound, depth + 1);
+               unify_patterns(ax->underlying, ay.underlying, vars, bound, open);
     }
     if (const auto vx{dx.as_opt<sema::types::vector>()}) {
         const auto& vy{dy.as<sema::types::vector>()};
         return vx->len == vy.len &&
-               unify_patterns(vx->underlying, vy.underlying, vars, bound, depth + 1);
+               unify_patterns(vx->underlying, vy.underlying, vars, bound, open);
     }
     return false;
 }

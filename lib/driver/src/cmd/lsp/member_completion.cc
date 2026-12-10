@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -36,9 +37,6 @@
 namespace ghoti::lsp {
 
 namespace {
-
-// Paths that alias each other can't send resolution around forever
-constexpr usize MAX_ALIAS_DEPTH{16};
 
 // The identifier before the `.` the cursor follows, skipping the word being typed after it
 [[nodiscard]] auto receiver_at(std::string_view source, source_location target)
@@ -133,49 +131,53 @@ struct found_interface {
     return {};
 }
 
-// The members of `found` and of every interface it requires, once each by name
+// The members of `first` and of every interface it requires, once each by name
 auto collect_members(const mod::module_manager& manager,
-                     const found_interface&     found,
+                     const found_interface&     first,
                      std::vector<std::string>&  seen,
-                     json&                      out,
-                     usize                      depth) -> void {
-    if (depth > MAX_ALIAS_DEPTH) { return; }
-    const auto& owner{*found.owner};
-    const auto  add{[&](ast::identifier_handle at, completion_kind kind, std::string detail) {
-        const auto name{owner.ast.get_as<ast::identifier_expr>(at).name};
-        if (std::ranges::contains(seen, name)) { return; }
-        seen.emplace_back(name);
-        json item = {
-            {"label", std::string{name}},
-            {"kind", std::to_underlying(kind)},
-            {"detail", std::move(detail)},
-        };
-        attach_symbol(item, {.owner = &owner, .name = ast::node_id{at}});
-        out.push_back(ranked(std::move(item), completion_rank::INHERITED));
-    }};
+                     json&                      out) -> void {
+    std::vector<found_interface>                                            pending{first};
+    ankerl::unordered_dense::set<gsl::not_null<const ast::interface_expr*>> read;
+    for (usize at{0}; at < pending.size(); ++at) {
+        const auto found{pending[at]};
+        if (!read.insert(found.iface).second) { continue; }
+        const auto& owner{*found.owner};
+        const auto  add{
+            [&](ast::identifier_handle name_at, completion_kind kind, std::string detail) {
+                const auto name{owner.ast.get_as<ast::identifier_expr>(name_at).name};
+                if (std::ranges::contains(seen, name)) { return; }
+                seen.emplace_back(name);
+                json item = {
+                    {"label", std::string{name}},
+                    {"kind", std::to_underlying(kind)},
+                    {"detail", std::move(detail)},
+                };
+                attach_symbol(item, {.owner = &owner, .name = ast::node_id{name_at}});
+                out.push_back(ranked(std::move(item), completion_rank::INHERITED));
+            }};
 
-    for (const auto& method : found.iface->methods) {
-        const auto name{owner.ast.get_as_opt<ast::identifier_expr>(method.name)};
-        const auto fn{owner.ast.get_as_opt<ast::function_expr>(method.signature)};
-        if (!name || !fn) { continue; }
-        add(method.name,
-            completion_kind::METHOD,
-            std::string{owner.source_between(owner.ast.location_of(method.signature),
-                                             owner.ast.end_location_of(fn->explicit_return_type))});
-    }
-    for (const auto& constant : found.iface->assoc_consts) {
-        const auto name{owner.ast.get_as_opt<ast::identifier_expr>(constant.name)};
-        if (!name) { continue; }
-        add(constant.name,
-            completion_kind::CONSTANT,
-            std::string{owner.source_of(constant.explicit_type)});
-    }
+        for (const auto& method : found.iface->methods) {
+            const auto name{owner.ast.get_as_opt<ast::identifier_expr>(method.name)};
+            const auto fn{owner.ast.get_as_opt<ast::function_expr>(method.signature)};
+            if (!name || !fn) { continue; }
+            add(method.name,
+                completion_kind::METHOD,
+                std::string{
+                    owner.source_between(owner.ast.location_of(method.signature),
+                                         owner.ast.end_location_of(fn->explicit_return_type))});
+        }
+        for (const auto& constant : found.iface->assoc_consts) {
+            const auto name{owner.ast.get_as_opt<ast::identifier_expr>(constant.name)};
+            if (!name) { continue; }
+            add(constant.name,
+                completion_kind::CONSTANT,
+                std::string{owner.source_of(constant.explicit_type)});
+        }
 
-    for (const auto required : found.iface->requirements) {
-        const auto path{type_path_of(owner.ast, required)};
-        if (!path) { continue; }
-        if (const auto next{resolve_interface(manager, owner, *path)}) {
-            collect_members(manager, *next, seen, out, depth + 1);
+        for (const auto required : found.iface->requirements) {
+            const auto path{type_path_of(owner.ast, required)};
+            const auto next{path ? resolve_interface(manager, owner, *path) : stdx::none};
+            if (next) { pending.emplace_back(*next); }
         }
     }
 }
@@ -194,7 +196,7 @@ auto members_from(const mod::module_manager& manager,
         const auto path{type_path_of(module.ast, bound)};
         if (!path) { continue; }
         if (const auto found{resolve_interface(manager, module, *path)}) {
-            collect_members(manager, *found, seen, out, 0);
+            collect_members(manager, *found, seen, out);
         }
     }
     return out;
@@ -318,7 +320,7 @@ class member_list {
         if (!declared || !declared->owner || !declared->decl) { return; }
         const auto& home{*declared->owner};
         if (const auto iface{interface_declared_by(home, *declared->decl)}) {
-            collect_members(manager_, {.owner = &home, .iface = &*iface}, seen_, out_, 0);
+            collect_members(manager_, {.owner = &home, .iface = &*iface}, seen_, out_);
         }
     }
 
@@ -334,7 +336,7 @@ class member_list {
 // A value's type with the references and pointers a member access reads through taken off
 [[nodiscard]] auto read_through(const sema::type& type) -> const sema::type& {
     gsl::not_null<const sema::type*> at{&type};
-    for (;;) {
+    while (true) {
         if (const auto ref{at->get_data().as_opt<sema::types::reference>()}) {
             at = &ref->underlying;
         } else if (const auto ptr{at->get_data().as_opt<sema::types::pointer>()}) {

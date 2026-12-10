@@ -799,6 +799,10 @@ class compilation {
         gsl::not_null<const sema::type*> type;
     };
 
+    // The pairs of types still being unified, innermost last
+    using pair_stack =
+        std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
+
   private:
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
@@ -815,7 +819,7 @@ class compilation {
     // How `@typeName` names a type a ctor instance creates: `Box(u8)`
     [[nodiscard]] auto instance_display_name(const instance& call) -> std::string;
     // A compile-time argument as a call would write it, a struct naming only its changed fields
-    [[nodiscard]] auto display_value(ip::index value, usize depth = 0) -> std::string;
+    [[nodiscard]] auto display_value(ip::index value) -> std::string;
     // Whether a plain impl names a declaration whose value is still resolving
     [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
@@ -879,7 +883,7 @@ class compilation {
     // Orders the names this analysis indexed in each module of its own, the `builtin` one too
     auto finish_indexes() -> void;
     // Whether every by-value part of `type` had its fields resolved, so it can be sized
-    [[nodiscard]] auto layout_settled(const sema::type& type, usize depth = 0) -> bool;
+    [[nodiscard]] auto layout_settled(const sema::type& type) -> bool;
     // Analyzes the member declarations of a type a module-level declaration declared
     auto analyze_members(const unit& u, sema::type& owner) -> void;
     // The type a declaration's value body declares directly
@@ -908,11 +912,13 @@ class compilation {
     // Makes a unit for `uir` in the arena, with its declarations unanalyzed
     auto add_unit(mod::module_t& source, const module_t& uir, bool late = false) -> const unit&;
     // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
+    [[nodiscard]] auto
+    unify_patterns(sema::type& a, sema::type& b, const type_set_t& vars, var_vec_t& bound) -> bool;
     [[nodiscard]] auto unify_patterns(sema::type&       a,
                                       sema::type&       b,
                                       const type_set_t& vars,
                                       var_vec_t&        bound,
-                                      u32               depth = 0) -> bool;
+                                      pair_stack&       open) -> bool;
     // Lines `revised`'s units up with their old ones. False when one doesn't fit
     [[nodiscard]] auto add_revision(const body_revision& revised) -> bool;
     // Analyzes the changed bodies of `rev` as the functions the parent made of them

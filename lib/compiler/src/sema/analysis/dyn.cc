@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
@@ -170,24 +171,51 @@ auto compilation::vtable_for(impl_instance& applied) -> result<std::string_view>
 
 namespace {
 
-// The requirement indices from `iface` to the nearest interface `wanted` accepts, nearest first
+// The requirement indices from `iface` to the nearest interface `wanted` accepts
 template <typename Wanted>
-[[nodiscard]] auto requirement_path(compilation& comp, nominal& iface, Wanted&& wanted, usize depth)
+[[nodiscard]] auto requirement_path(compilation& comp, nominal& iface, Wanted&& wanted)
     -> stdx::option<std::vector<usize>> {
-    // An interface requiring itself back is reported where it's declared
-    constexpr usize MAX_DEPTH{64};
-    if (depth > MAX_DEPTH) { return stdx::none; }
-    const auto required{comp.interface_requirements(iface)};
-    for (usize k{0}; k < required.size(); ++k) {
-        const auto n{comp.nominal_of(*required[k].type)};
-        if (n && wanted(*n)) { return std::vector<usize>{k}; }
-    }
-    for (usize k{0}; k < required.size(); ++k) {
-        const auto n{comp.nominal_of(*required[k].type)};
-        if (!n) { continue; }
-        if (auto rest{requirement_path(comp, *n, wanted, depth + 1)}) {
-            rest->insert(rest->begin(), k);
-            return rest;
+    // Search depth first in requirement order
+    struct frame {
+        gsl::not_null<nominal*> iface;
+        usize                   next{0};
+    };
+    std::vector<frame>                                          stack;
+    std::vector<usize>                                          path; // per frame above the first
+    ankerl::unordered_dense::set<gsl::not_null<const nominal*>> searched;
+
+    // The index of a requirement of `n` that `wanted` accepts, else `n` is searched deeper later
+    const auto enter{[&](nominal& n) -> stdx::option<usize> {
+        const auto required{comp.interface_requirements(n)};
+        for (usize k{0}; k < required.size(); ++k) {
+            const auto r{comp.nominal_of(*required[k].type)};
+            if (r && wanted(*r)) { return k; }
+        }
+        searched.insert(&n);
+        stack.push_back({.iface = &n});
+        return stdx::none;
+    }};
+
+    if (const auto hit{enter(iface)}) { return std::vector<usize>{*hit}; }
+    while (!stack.empty()) {
+        auto&      top{stack.back()};
+        const auto required{comp.interface_requirements(*top.iface)};
+        while (top.next < required.size()) {
+            const auto r{comp.nominal_of(*required[top.next].type)};
+            if (r && !searched.contains(&*r)) { break; }
+            ++top.next;
+        }
+        if (top.next == required.size()) {
+            stack.pop_back();
+            if (!path.empty()) { path.pop_back(); }
+            continue;
+        }
+
+        const auto k{top.next++};
+        path.push_back(k);
+        if (const auto hit{enter(*comp.nominal_of(*required[k].type))}) {
+            path.push_back(*hit);
+            return path;
         }
     }
     return stdx::none;
@@ -201,18 +229,14 @@ auto compilation::is_builtin_unit(const unit& u) const -> bool {
 
 auto compilation::method_requirement_path(nominal& iface, std::string_view name)
     -> stdx::option<std::vector<usize>> {
-    return requirement_path(
-        *this,
-        iface,
-        [&](nominal& n) {
-            return std::ranges::contains(interface_methods(n), name, &interface_method::name);
-        },
-        0);
+    return requirement_path(*this, iface, [&](nominal& n) {
+        return std::ranges::contains(interface_methods(n), name, &interface_method::name);
+    });
 }
 
 auto compilation::interface_requirement_path(nominal& iface, const sema::type& wanted)
     -> stdx::option<std::vector<usize>> {
-    return requirement_path(*this, iface, [&](nominal& n) { return n.type.get() == &wanted; }, 0);
+    return requirement_path(*this, iface, [&](nominal& n) { return n.type.get() == &wanted; });
 }
 
 auto compilation::declares_associated_items(const nominal& iface) -> bool {

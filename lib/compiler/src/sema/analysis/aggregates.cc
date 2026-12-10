@@ -120,7 +120,7 @@ auto compilation::instance_display_name(const instance& call) -> std::string {
     return fmt::format("{}({})", name, fmt::join(args, ", "));
 }
 
-auto compilation::display_value(ip::index value, usize depth) -> std::string {
+auto compilation::display_value(ip::index value) -> std::string {
     if (constants().is_type(value)) { return ctx_.type_display_name(constants().type_at(value)); }
     // An enum value reads as the variant it's written as, not its integer
     if (const auto variant{variant_name(value)}) { return fmt::format(".{}", *variant); }
@@ -128,12 +128,11 @@ auto compilation::display_value(ip::index value, usize depth) -> std::string {
         return fn->source_name.empty() ? fn->symbol : fn->source_name;
     }
 
-    // A struct names the fields it sets apart from their defaults, as `.{ .safety = false }`
-    constexpr usize MAX_DEPTH{4};
-    const auto&     held{constants().value_at(value)};
-    const auto      aggregate{held.data.as_opt<ip::aggregate_value>()};
-    const auto st{held.type ? held.type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
-    if (!aggregate || !st || depth >= MAX_DEPTH) { return mangle_value(value); }
+    // A struct names the fields it sets apart from their defaults
+    const auto& held{constants().value_at(value)};
+    const auto  aggregate{held.data.as_opt<ip::aggregate_value>()};
+    const auto  st{held.type ? held.type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
+    if (!aggregate || !st) { return mangle_value(value); }
 
     const auto               defaults{field_defaults_.find(held.type.get())};
     std::vector<std::string> fields;
@@ -143,8 +142,7 @@ auto compilation::display_value(ip::index value, usize depth) -> std::string {
                              defaults->second[i] == element};
         if (!element || defaulted) { continue; }
         if (i >= st->field_names.size()) { return mangle_value(value); }
-        fields.emplace_back(
-            fmt::format(".{} = {}", st->field_names[i], display_value(*element, depth + 1)));
+        fields.emplace_back(fmt::format(".{} = {}", st->field_names[i], display_value(*element)));
     }
     if (fields.empty()) { return ".{}"; }
     return fmt::format(".{{ {} }}", fmt::join(fields, ", "));

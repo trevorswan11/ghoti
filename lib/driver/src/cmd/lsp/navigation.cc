@@ -1,6 +1,5 @@
 #include "driver/cmd/lsp/navigation.hh"
 
-#include <filesystem>
 #include <vector>
 
 #include <gsl/pointers>
@@ -60,9 +59,8 @@ namespace {
 
 // What a pointer, reference, slice or array holds, down to a type that holds nothing
 [[nodiscard]] auto held_type(const sema::type& type) -> const sema::type& {
-    constexpr usize                  MAX_DEPTH{16};
     gsl::not_null<const sema::type*> at{&type};
-    for (usize i{0}; i < MAX_DEPTH; ++i) {
+    while (true) {
         const auto& data{at->get_data()};
         if (const auto ptr{data.as_opt<sema::types::pointer>()}) {
             at = &ptr->underlying;
@@ -73,10 +71,9 @@ namespace {
         } else if (const auto arr{data.as_opt<sema::types::array>()}) {
             at = &arr->underlying;
         } else {
-            break;
+            return *at;
         }
     }
-    return *at;
 }
 
 // The module and expression that declare a struct, union or enum type
