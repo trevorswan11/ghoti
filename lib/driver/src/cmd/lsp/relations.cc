@@ -160,14 +160,27 @@ auto relation_index::implementations_of(const symbol_ref& symbol) const
         return found;
     }
 
+    for (const auto& member : implementing_members(symbol)) {
+        found.emplace_back(location_of(member));
+    }
+    return found;
+}
+
+auto relation_index::implementing_members(const symbol_ref& symbol) const
+    -> std::vector<symbol_ref> {
+    const auto& owner{*symbol.owner};
+    const auto& table{owner.index.symbols()};
+    const auto  declared{table.find(symbol.name)};
+    const auto  iface{declared ? table.container(*declared) : stdx::none};
+    if (!declared || declared->kind != symbol_kind::INTERFACE_MEMBER || !iface) { return {}; }
+
     // An interface's member is implemented by the member each of its blocks gives that name
-    const auto iface{table.container(*declared)};
-    if (declared->kind != symbol_kind::INTERFACE_MEMBER || !iface) { return {}; }
-    const auto name{spelled(owner, symbol.name)};
+    std::vector<symbol_ref> found;
+    const auto              name{spelled(owner, symbol.name)};
     for (const auto& block : impls_of(symbol_ref{.owner = &owner, .name = iface->name})) {
         const auto& m{*block.owner};
         const auto  member{member_named(m, m.ast.get_as<ast::impl_stmt>(block.block), name)};
-        if (member) { found.emplace_back(location_of(symbol_ref{.owner = &m, .name = *member})); }
+        if (member) { found.emplace_back(symbol_ref{.owner = &m, .name = *member}); }
     }
     return found;
 }

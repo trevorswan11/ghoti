@@ -42,6 +42,7 @@
 #include "driver/cmd/lsp/line_mapping.hh"
 #include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/navigation.hh"
+#include "driver/cmd/lsp/occurrences.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"
@@ -135,11 +136,11 @@ auto is_navigation(std::string_view method) -> bool {
 // Requests answered from an analysis, which must cover the text as it was when they arrived
 auto is_analysis_query(std::string_view method) -> bool {
     return method == "textDocument/hover" || is_navigation(method) ||
-           method == "textDocument/documentLink" || method == "textDocument/documentSymbol" ||
-           method == "workspace/symbol" || method == "textDocument/completion" ||
-           method == "textDocument/references" || method == "textDocument/rename" ||
-           method == "textDocument/prepareRename" || method == "textDocument/signatureHelp" ||
-           method == "textDocument/implementation";
+           method == "textDocument/documentLink" || method == "textDocument/documentHighlight" ||
+           method == "textDocument/documentSymbol" || method == "workspace/symbol" ||
+           method == "textDocument/completion" || method == "textDocument/references" ||
+           method == "textDocument/rename" || method == "textDocument/prepareRename" ||
+           method == "textDocument/signatureHelp" || method == "textDocument/implementation";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -278,6 +279,22 @@ auto relocated(lsp::json               reply,
         links.push_back(std::move(link));
     }
     return links;
+}
+
+// Shifts each highlight, all in the file `asked` names, across untouched edits
+auto relocated_highlights(lsp::json               reply,
+                          std::string_view        asked,
+                          lsp::analysis_snapshot& snap,
+                          lsp::document_store&    store) -> stdx::option<lsp::json> {
+    auto out = lsp::json::array();
+    for (const auto held : reply) {
+        auto highlight = lsp::json{held};
+        if (!shift_ranges(highlight, std::string{asked}, {"/range"}, snap, store)) {
+            return stdx::none;
+        }
+        out.push_back(std::move(highlight));
+    }
+    return out;
 }
 
 // Converts locations into a client's, finding each file's URI and source once
@@ -536,6 +553,9 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
     if (method == "textDocument/completion") { return handle_completion(message, snap); }
     if (method == "textDocument/references") { return handle_references(message, snap); }
+    if (method == "textDocument/documentHighlight") {
+        return handle_document_highlight(message, snap);
+    }
     if (method == "textDocument/implementation") { return handle_implementation(message, snap); }
     if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
     ASSERT(method == "textDocument/rename", "Only an analysis query is answered from one");
@@ -549,7 +569,8 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
     const auto method{message.value("method", "")};
     const bool positioned{method == "textDocument/hover" || is_navigation(method) ||
                           method == "textDocument/completion" ||
-                          method == "textDocument/signatureHelp"};
+                          method == "textDocument/signatureHelp" ||
+                          method == "textDocument/documentHighlight"};
     const bool whole_document{method == "textDocument/documentSymbol" ||
                               method == "textDocument/documentLink"};
     if (!positioned && !whole_document) { return stdx::none; }
@@ -571,12 +592,16 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
     auto asked = lsp::json{message};
     if (!asked.set_at("/params/position/line", *asked_line)) { return stdx::none; }
 
-    auto reply{answer_query(asked, snap, server)};
-    if (!is_navigation(method) || !reply || !*reply || (*reply)->is_null()) { return reply; }
+    auto       reply{answer_query(asked, snap, server)};
+    const bool highlights{method == "textDocument/documentHighlight"};
+    if ((!is_navigation(method) && !highlights) || !reply || !*reply || (*reply)->is_null()) {
+        return reply;
+    }
 
-    // A definition found in a document edited since moves with the edits, or the query waits
+    // What an answer points at in a document edited since moves with the edits, or the query waits
     const auto asked_uri{params.member("textDocument").value("uri", std::string{})};
-    auto       moved{relocated(std::move(**reply), asked_uri, *snap, server.store)};
+    auto moved{highlights ? relocated_highlights(std::move(**reply), asked_uri, *snap, server.store)
+                          : relocated(std::move(**reply), asked_uri, *snap, server.store)};
     if (!moved) { return stdx::none; }
     return lsp::reply{std::move(*moved)};
 }
@@ -796,6 +821,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
           {"resolveProvider", true}}},
         {"codeActionProvider", true},
         {"referencesProvider", true},
+        {"documentHighlightProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
         {"documentFormattingProvider", true},
     };
@@ -1029,18 +1055,29 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
     const auto definition{lsp::definition_location_at(snap.manager(), *at->module, at->target)};
     if (!definition) { return lsp::json{}; }
 
-    // The declaration can also be in its own index entry, so a location is listed once
+    // A name with no symbol, like `.len`, is only itself
+    const bool declarations{
+        message.member("params").member("context").value("includeDeclaration", false)};
     location_writer location_of{snap};
     auto            locations = lsp::json::array();
-    if (message.member("params").member("context").value("includeDeclaration", false)) {
-        locations.push_back(location_of(*definition));
+    const auto      symbol{lsp::symbol_at(snap.manager(), *at->module, at->target)};
+    if (!symbol) {
+        if (declarations) { locations.push_back(location_of(*definition)); }
+        return locations;
     }
-    const auto symbol{lsp::symbol_at(snap.manager(), *at->module, at->target)};
-    if (!symbol) { return locations; }
-    for (const auto& ref : snap.references().uses_of(*symbol)) {
-        if (ref != *definition) { locations.push_back(location_of(ref)); }
+    for (const auto& ref : lsp::related_references(
+             snap.manager(), snap.references(), snap.relations(), *symbol, declarations)) {
+        locations.push_back(location_of(ref));
     }
     return locations;
+}
+
+auto lsp_server::handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    const auto at{TRY(query_target(message, snap))};
+    if (!at) { return lsp::json{}; }
+    return lsp::document_highlights(snap.manager(), *at->module, at->target);
 }
 
 auto lsp_server::handle_implementation(lsp::json_view message, lsp::analysis_snapshot& snap)
