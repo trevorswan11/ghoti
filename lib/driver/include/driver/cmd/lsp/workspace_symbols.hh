@@ -18,12 +18,15 @@ struct workspace_symbol_entry {
     std::string name;
     symbol_kind kind;
     source_span range;
+    // The declaration holding it, empty at the top level
+    std::string container{};
 };
 
 using workspace_map =
     ankerl::unordered_dense::map<std::filesystem::path, std::vector<workspace_symbol_entry>>;
 
-// Every top-level declaration in `module`, for accumulation into a workspace-wide index
+// Every declaration in `module` and every member, field and variant of its types, without its
+// imports and tests, for accumulation into a workspace-wide index
 [[nodiscard]] auto module_workspace_symbols(const mod::module_t& module)
     -> std::vector<workspace_symbol_entry>;
 

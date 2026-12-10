@@ -308,7 +308,7 @@ auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
         if (uri == uris.end()) {
             uri = uris.try_emplace(*found.path, path_utils::path_to_uri(*found.path)).first;
         }
-        out.push_back({
+        json symbol = {
             {"name", found.entry->name},
             {"kind", std::to_underlying(found.entry->kind)},
             {
@@ -319,7 +319,11 @@ auto analysis_snapshot::workspace_symbols(std::string_view query) -> json {
                      range_of(found.entry->range, source_of(*found.path).value_or(empty_source()))},
                 },
             },
-        });
+        };
+        if (!found.entry->container.empty()) {
+            symbol.set("containerName", found.entry->container);
+        }
+        out.push_back(std::move(symbol));
     }
     return out;
 }

@@ -1,10 +1,14 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include <stdx/types.hh>
 
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 
@@ -25,11 +29,26 @@ enum class symbol_kind : i32 {
     TYPE_PARAMETER = 26,
 };
 
-// Classifies a top-level decl_stmt for both document and workspace symbol responses
+// Classifies a declaration by what its value is, for document and workspace symbols
 [[nodiscard]] auto symbol_kind_of(const mod::module_t& module, const ast::decl_stmt& decl)
     -> symbol_kind;
 
-// Builds a flat, top-level-only `DocumentSymbol[]` outline of a module
+// One entry of a module's outline and what it holds
+struct outline_node {
+    std::string               name;
+    symbol_kind               kind;
+    std::string               detail;
+    source_span               whole;
+    source_span               named;
+    bool                      deprecated{false};
+    std::vector<outline_node> children;
+};
+
+// A module's outline: declarations, impl blocks, tests and imports, with each type's fields,
+// variants, members and requirements under it
+[[nodiscard]] auto outline_of(const mod::module_t& module) -> std::vector<outline_node>;
+
+// The outline as `DocumentSymbol[]`
 [[nodiscard]] auto document_symbols(const mod::module_t& module) -> json;
 
 } // namespace ghoti::lsp
