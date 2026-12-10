@@ -12,8 +12,7 @@
 
 namespace ghoti::lsp {
 
-// What each file's diagnostics are now, each under an id that changes only when they do, which
-// is what a client pulling them names to be told nothing changed
+// What each file's diagnostics are now, each under an id that changes only when they do
 class diagnostic_reports {
   public:
     // Records `items` for the file at `key`, returning whether they differ from what it had
