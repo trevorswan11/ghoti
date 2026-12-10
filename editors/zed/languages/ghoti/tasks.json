@@ -1,0 +1,18 @@
+[
+  {
+    "label": "ghoti test $ZED_STEM: $ZED_CUSTOM_ghoti_test_filter",
+    "command": "ghoti test \"$ZED_FILE\" --filter $ZED_CUSTOM_ghoti_test_filter",
+    "tags": ["ghoti-test"]
+  },
+  {
+    "label": "ghoti test $ZED_STEM",
+    "command": "ghoti",
+    "args": ["test", "$ZED_FILE"]
+  },
+  {
+    "label": "ghoti run $ZED_STEM",
+    "command": "ghoti",
+    "args": ["run", "$ZED_FILE"],
+    "tags": ["ghoti-main"]
+  }
+]

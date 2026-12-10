@@ -25,6 +25,8 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "compiler/ast/expression.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/builtin_file.hh"
@@ -69,6 +71,9 @@
 namespace ghoti::cmd {
 
 namespace {
+
+// The command a code lens names, which only says what the lens counted
+constexpr std::string_view SHOW_REFERENCES{"ghoti.showReferences"};
 
 auto make_response(lsp::json id, lsp::json result) -> lsp::json {
     return {
@@ -158,7 +163,8 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/signatureHelp" || method == "textDocument/implementation" ||
            method == "workspace/willRenameFiles" || is_hierarchy(method) ||
            method == "textDocument/diagnostic" || method == "workspace/diagnostic" ||
-           method == "textDocument/codeAction" || method == "textDocument/inlayHint";
+           method == "textDocument/codeAction" || method == "textDocument/inlayHint" ||
+           method == "textDocument/codeLens";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -167,7 +173,8 @@ auto needs_complete(std::string_view method) -> bool {
            method == "textDocument/rename" || method == "workspace/symbol" ||
            method == "textDocument/implementation" || method == "workspace/willRenameFiles" ||
            method == "callHierarchy/incomingCalls" || method == "typeHierarchy/supertypes" ||
-           method == "typeHierarchy/subtypes" || method == "workspace/diagnostic";
+           method == "typeHierarchy/subtypes" || method == "workspace/diagnostic" ||
+           method == "textDocument/codeLens";
 }
 
 // The client's answer to a request the server sent it
@@ -535,6 +542,13 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         handle_watched_files(message, server);
         return stdx::none;
     }
+    // A lens's command only names what it counts, which a client shows itself
+    if (method == "workspace/executeCommand") {
+        if (message.member("params").value("command", "") != SHOW_REFERENCES) {
+            return refuse(lsp::error_code::INVALID_PARAMS, "unknown command");
+        }
+        return lsp::request_result<lsp::json>{lsp::json{}};
+    }
     if (method == "textDocument/formatting" || method == "textDocument/rangeFormatting" ||
         method == "textDocument/onTypeFormatting") {
         return handle_formatting(message, server);
@@ -581,6 +595,7 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (is_navigation(method)) { return handle_navigation(message, snap); }
     if (method == "textDocument/documentLink") { return handle_document_link(message, snap); }
     if (method == "textDocument/inlayHint") { return handle_inlay_hint(message, snap); }
+    if (method == "textDocument/codeLens") { return handle_code_lens(message, snap); }
     if (method == "textDocument/signatureHelp") { return handle_signature_help(message, snap); }
     if (method == "textDocument/documentSymbol") { return handle_document_symbol(message, snap); }
     if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
@@ -904,6 +919,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"foldingRangeProvider", true},
         {"selectionRangeProvider", true},
         {"inlayHintProvider", true},
+        {"codeLensProvider", {{"resolveProvider", false}}},
+        {"executeCommandProvider", {{"commands", lsp::json::array({SHOW_REFERENCES})}}},
         {"diagnosticProvider",
          {{"identifier", "ghoti"},
           {"interFileDependencies", true},
@@ -1043,6 +1060,51 @@ auto lsp_server::handle_inlay_hint(lsp::json_view message, lsp::analysis_snapsho
     const auto start{TRY(lsp::source_position(module->source, range.member("start")))};
     const auto end{TRY(lsp::source_position(module->source, range.member("end")))};
     return lsp::inlay_hints(*module, snap.ctx().user_type_names, {start, end}, inlay_kinds_);
+}
+
+auto lsp_server::handle_code_lens(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    const auto module{path ? snap.module_of(*path) : stdx::none};
+    auto       lenses = lsp::json::array();
+    if (!module) { return lenses; }
+
+    location_writer location_of{snap};
+    const auto      uri{params.member("textDocument").value("uri", std::string{})};
+    const auto      lens{[&](const sema::index::symbol& declared,
+                             std::vector<located_span>  found,
+                             std::string_view           noun) {
+        const source_span name{module->ast.location_of(declared.name),
+                               module->ast.end_location_of(declared.name)};
+        auto              locations = lsp::json::array();
+        for (const auto& at : found) { locations.push_back(location_of(at)); }
+        lenses.push_back(
+            {{"range", lsp::range_of(name, module->source)},
+             {"command",
+              {{"title", fmt::format("{} {}{}", found.size(), noun, found.size() == 1 ? "" : "s")},
+               {"command", SHOW_REFERENCES},
+               {"arguments",
+                lsp::json::array(
+                    {uri, lsp::client_position(module->source, name.start), locations})}}}});
+    }};
+
+    // Each `pub` declaration counts its uses, and an interface what implements it
+    for (const auto& declared : module->index.symbols().all()) {
+        const auto decl{declared.decl ? module->ast.get_as_opt<ast::decl_stmt>(*declared.decl)
+                                      : stdx::none};
+        if (!decl || !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+        const sema::index::symbol_ref symbol{.owner = module.get(), .name = declared.name};
+        lens(declared,
+             lsp::related_references(
+                 snap.manager(), snap.references(), snap.relations(), symbol, false),
+             "reference");
+        if (decl->value && module->ast.get_as_opt<ast::interface_expr>(*decl->value)) {
+            lens(declared, snap.relations().implementations_of(symbol), "implementation");
+        }
+    }
+    return lenses;
 }
 
 auto lsp_server::handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)

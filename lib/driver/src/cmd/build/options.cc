@@ -205,6 +205,7 @@ auto options::process_raw(const raw_options&   raw,
         .library_paths     = std::move(library_paths),
         .libraries         = raw.libraries,
         .forwarded_args    = raw.forwarded_args,
+        .test_filters      = raw.test_filters,
         .dynamic           = raw.dynamic,
         .compiler_rt       = !raw.no_compiler_rt,
         .mode              = *mode,
@@ -241,6 +242,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
     ctx_.runtime_safety    = opts_.runtime_safety;
     ctx_.deprecated_policy = opts_.deprecated_policy;
     ctx_.unused_policy     = opts_.unused_policy;
+    ctx_.test_filters      = opts_.test_filters;
     ctx_.build_mode        = opts_.mode;
     manager_.set_error_limit(opts_.error_limit);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first

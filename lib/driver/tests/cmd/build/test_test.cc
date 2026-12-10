@@ -68,6 +68,24 @@ TEST_CASE("test command execution") {
         REQUIRE(cmd.execute());
     }
 
+    SECTION("--filter builds only the tests whose name contains one of its texts") {
+        codegen::llvm_scope scope;
+        tempfile            src_file{"test_driver_filter.gh"};
+
+        {
+            std::ofstream out{src_file.path};
+            fmt::print(out, R"(
+                test "adds numbers" {{ @expect(1 + 1 == 2); }}
+                test "fails on purpose" {{ @expect(false); }}
+            )");
+        }
+
+        cmd::test_cmd kept{{.input_path = src_file, .test_filters = {"adds"}}};
+        CHECK(kept.execute());
+        cmd::test_cmd both{{.input_path = src_file, .test_filters = {"adds", "purpose"}}};
+        CHECK_FALSE(both.execute());
+    }
+
     SECTION("Source file with no test blocks compiles, runs, and exits cleanly") {
         codegen::llvm_scope scope;
         tempfile            src_file{"test_driver_no_tests.gh"};

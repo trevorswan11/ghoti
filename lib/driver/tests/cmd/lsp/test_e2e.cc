@@ -1453,6 +1453,10 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
     CHECK(read<bool>(init_resp["result"]["capabilities"]["selectionRangeProvider"]));
     CHECK(read<bool>(init_resp["result"]["capabilities"]["inlayHintProvider"]));
     CHECK(read<bool>(init_resp["result"]["capabilities"]["documentRangeFormattingProvider"]));
+    CHECK_FALSE(
+        read<bool>(init_resp["result"]["capabilities"]["codeLensProvider"]["resolveProvider"]));
+    CHECK(init_resp["result"]["capabilities"]["executeCommandProvider"]["commands"][0] ==
+          "ghoti.showReferences");
     CHECK(init_resp["result"]["capabilities"]["documentOnTypeFormattingProvider"]
                    ["firstTriggerCharacter"] == "}");
     lsp::write_message(

@@ -90,6 +90,8 @@ struct context {
     bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports
     bool               testing{false};
+    // A test build keeps only the tests whose name contains one of these, when there are any
+    std::vector<std::string> test_filters;
     optimize_mode      build_mode{optimize_mode::DEBUG};
     deprecation_policy deprecated_policy{deprecation_policy::WARN};
     // What an unused local, parameter, private declaration or import reports

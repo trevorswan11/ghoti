@@ -320,6 +320,16 @@ TEST_CASE("test subcommand parser") {
         CHECK_FALSE(opts.output_explicit);
     }
 
+    SECTION("--filter repeats, each taking one text, before the input or after it") {
+        mock_argv    args{"ghoti", "test", "--filter", "a", "my_test.gh", "--filter", "b c"};
+        clap::parser p{args.argc(), args.argv(), std::cerr, false};
+        auto         cmd{UNWRAP(p.parse())};
+        const auto&  opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        CHECK(opts.input_path == "my_test.gh");
+        CHECK(opts.test_filters == std::vector<std::string>{"a", "b c"});
+        CHECK(opts.forwarded_args.empty());
+    }
+
     SECTION("args after -- are forwarded to the test binary") {
         mock_argv    args{"ghoti", "test", "my_test.gh", "--", "alpha", "--beta"};
         clap::parser p{args.argc(), args.argv(), std::cerr, false};

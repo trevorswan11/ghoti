@@ -230,6 +230,11 @@ auto parser::setup_test_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_option("input_file", test_opts_.input, "Root source file (.gh)")->required();
     cmd::build::setup_flags(sub, test_opts_, "Output test binary path");
     cmd::build::add_compiler_rt_option(sub, test_opts_);
+    sub->add_option("--filter",
+                    test_opts_.test_filters,
+                    "Build only the tests whose name contains this text; repeatable")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     sub->add_option(
         "test_args", test_opts_.forwarded_args, "Arguments forwarded to the test executable");
     return sub;

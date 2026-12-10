@@ -322,6 +322,14 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
     auto&       fn_type{ctx_.get_function({}, bool_type, false, ast::calling_convention::C, false)};
     const auto  body{m.body(d.value_body)};
     if (body.empty()) { return; }
+    auto        desc{d.name.len != 0 ? std::string{m.string(d.name)}
+                                     : fmt::format("anonymous_test{}", anonymous_tests_++)};
+    const auto& filters{ctx_.test_filters};
+    if (!filters.empty() && std::ranges::none_of(filters, [&](const std::string& filter) {
+            return desc.contains(filter);
+        })) {
+        return;
+    }
 
     // Every test is a `fn(): bool` of its own
     auto& fn{*instances_.emplace_back(arena_.make<instance>(instance{
@@ -338,8 +346,7 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
     }))};
     fn.is_test = true;
     auto& gir_fn{gir_.add_function(fn.symbol, fn_type, true)};
-    gir_fn.set_test_desc(d.name.len != 0 ? std::string{m.string(d.name)}
-                                         : fmt::format("anonymous_test{}", anonymous_tests_++));
+    gir_fn.set_test_desc(std::move(desc));
     const auto at{location_of(u, *d.node).one_based()};
     gir_fn.set_test_location(
         u.source->path.string(), static_cast<u32>(at.line), static_cast<u32>(at.column));
