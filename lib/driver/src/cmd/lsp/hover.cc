@@ -491,7 +491,6 @@ auto dependent_annotation(const mod::module_t&                         module,
     return collapse_whitespace(text);
 }
 
-// Whether `hovered` is written inside a generic function or type constructor holding `symbol`
 // The `impl(T: type) ... for T` block holding both `symbol`'s declaration and `hovered`
 auto generic_impl_around(const mod::module_t&                         module,
                          const sema::index::occurrence&               hovered,
@@ -511,6 +510,7 @@ auto generic_impl_around(const mod::module_t&                         module,
     return stdx::none;
 }
 
+// Whether `hovered` is written inside a generic function or type constructor holding `symbol`
 auto inside_generic(const mod::module_t&                         module,
                     const sema::index::occurrence&               hovered,
                     const stdx::option<sema::index::symbol_ref>& symbol) -> bool {
