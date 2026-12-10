@@ -64,9 +64,9 @@ auto value::retyped(ip::pool& pool, stdx::option<sema::type&> t) const -> value 
 namespace {
 
 constexpr auto INSTRUCTION_KIND_NAMES{[] {
-    stdx::fixed::enum_map<instruction_kind, string_utils::lowercase_str<32>> map{};
+    stdx::fixed::enum_map<instruction_kind, string_utils::fixed_str<32>> map{};
     for (const auto kind : stdx::enum_range<instruction_kind>()) {
-        map[kind] = string_utils::lowercase_str<32>{magic_enum::enum_name(kind)};
+        map[kind] = string_utils::lowercase_str<32>(magic_enum::enum_name(kind));
     }
     return map;
 }()};

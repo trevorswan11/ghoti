@@ -768,15 +768,15 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     initialize_received_ = true;
     reports_progress_ =
         params.member("capabilities").member("window").value("workDoneProgress", false);
-    snippets_        = params.member("capabilities")
-                           .member("textDocument")
-                           .member("completion")
-                           .member("completionItem")
-                           .value("snippetSupport", false);
-    versioned_edits_ = params.member("capabilities")
-                           .member("workspace")
-                           .member("workspaceEdit")
-                           .value("documentChanges", false);
+    snippets_           = params.member("capabilities")
+                              .member("textDocument")
+                              .member("completion")
+                              .member("completionItem")
+                              .value("snippetSupport", false);
+    versioned_edits_    = params.member("capabilities")
+                              .member("workspace")
+                              .member("workspaceEdit")
+                              .value("documentChanges", false);
     change_annotations_ = params.member("capabilities")
                               .member("workspace")
                               .member("workspaceEdit")

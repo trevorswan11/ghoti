@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <string>
@@ -20,14 +21,15 @@
 
 namespace ghoti::string_utils {
 
-template <usize MaxLen = 32> struct lowercase_str {
+template <usize MaxLen = 32> struct fixed_str {
     std::array<char, MaxLen> data{};
     usize                    len{0};
 
-    constexpr lowercase_str() noexcept = default;
-    constexpr explicit lowercase_str(std::string_view sv) noexcept : len{sv.size()} {
+    constexpr fixed_str() noexcept = default;
+    constexpr explicit fixed_str(usize len) noexcept : len{len} {}
+    constexpr explicit fixed_str(std::string_view sv) noexcept : fixed_str{sv.size()} {
         ASSERT(sv.size() < MaxLen, "Enum name exceeds buffer size");
-        for (usize i{0}; i < sv.size(); ++i) { data[i] = stdx::string::to_lower(sv[i]); }
+        for (usize i{0}; i < sv.size(); ++i) { data[i] = sv[i]; }
     }
 
     [[nodiscard]] constexpr auto view() const noexcept -> std::string_view {
@@ -35,6 +37,14 @@ template <usize MaxLen = 32> struct lowercase_str {
     }
     [[nodiscard]] constexpr operator std::string_view() const noexcept { return view(); }
 };
+
+template <usize MaxLen = 32>
+constexpr auto lowercase_str(std::string_view sv) noexcept -> fixed_str<MaxLen> {
+    ASSERT(sv.size() < MaxLen, "Enum name exceeds buffer size");
+    fixed_str<MaxLen> str{sv.size()};
+    for (usize i{0}; i < sv.size(); ++i) { str.data[i] = stdx::string::to_lower(sv[i]); }
+    return str;
+}
 
 template <typename Value, usize Size>
 using constexpr_map_t =

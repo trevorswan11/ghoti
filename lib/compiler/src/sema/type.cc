@@ -116,12 +116,12 @@ auto leaf_qualifier(const type& leaf) -> std::string_view {
 }
 
 constexpr auto TYPE_KIND_NAMES{[] {
-    stdx::fixed::enum_map<type_kind, string_utils::lowercase_str<32>> map{};
+    stdx::fixed::enum_map<type_kind, string_utils::fixed_str<32>> map{};
     for (const auto kind : stdx::enum_range<type_kind>()) {
-        map[kind] = string_utils::lowercase_str<32>{magic_enum::enum_name(kind)};
+        map[kind] = string_utils::lowercase_str<32>(magic_enum::enum_name(kind));
     }
-    map[type_kind::VOID_]        = string_utils::lowercase_str<32>{"void"};
-    map[type_kind::ENUM_LITERAL] = string_utils::lowercase_str<32>{"@EnumLiteral()"};
+    map[type_kind::VOID_]        = string_utils::fixed_str<32>{"void"};
+    map[type_kind::ENUM_LITERAL] = string_utils::fixed_str<32>{"@EnumLiteral()"};
     return map;
 }()};
 
