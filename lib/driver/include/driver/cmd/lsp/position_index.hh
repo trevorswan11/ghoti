@@ -25,8 +25,7 @@ namespace ghoti::lsp {
 [[nodiscard]] auto expression_at(const mod::module_t& module, source_location target)
     -> stdx::option<ast::node_id>;
 
-// The text an expression covers, which for one written after its first operand starts at that
-// operand rather than at the operator the tree records
+// The text an expression covers
 [[nodiscard]] auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span;
 
 // What analysis typed a name as
