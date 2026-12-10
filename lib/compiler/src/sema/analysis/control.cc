@@ -675,7 +675,7 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
                 const auto listed{std::ranges::find_if(fn.captures, [&](const auto& entry) {
                     return tree.get_as<ast::identifier_expr>(entry.name).name == name;
                 })};
-                fixes.push_back({
+                fixes.emplace_back<diagnostic_fix>({
                     .title = fmt::format("Copy '{}' into the closure", name),
                     .edits = {listed == fn.captures.end() ? add_capture_edit(tree, fn, name)
                                                           : copy_capture_edit(tree, *listed)},
