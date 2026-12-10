@@ -12,6 +12,7 @@
 #include <stdx/types.hh>
 
 #include "compiler/ast/ast.hh"
+#include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
@@ -269,6 +270,41 @@ auto public_fix(const mod::module_t& owner, ast::node_id name, std::string_view 
     return diagnostic_fix{
         .title = fmt::format("Make '{}' pub", spelled),
         .edits = {{.span = {start, start}, .replacement = "pub ", .file = owner.path}},
+    };
+}
+
+auto derive_fix(const mod::module_t& owner, ast::node_id decl, std::string_view spelled)
+    -> stdx::option<diagnostic_fix> {
+    const auto written{owner.ast.get_as_opt<ast::decl_stmt>(decl)};
+    if (!written) { return stdx::none; }
+    const auto title{fmt::format("Derive '{}'", spelled)};
+
+    // A written list takes one more entry after its last
+    if (written->attributes) {
+        if (const auto derive{written->attributes->find(ast::attribute_kind::DERIVE)};
+            derive && !derive->args.empty()) {
+            const auto end{owner.ast.end_location_of(derive->args.back())};
+            return diagnostic_fix{
+                .title = title,
+                .edits = {{.span        = {end, end},
+                           .replacement = fmt::format(", {}", spelled),
+                           .file        = owner.path}},
+            };
+        }
+    }
+
+    // Otherwise a list leads the line the declaration's name is on
+    const auto at{owner.ast.location_of(ast::node_id{written->name})};
+    const auto line{owner.source.line_text(at.line)};
+    if (!line) { return stdx::none; }
+    const auto first{line->find_first_not_of(" \t")};
+    if (first == std::string_view::npos) { return stdx::none; }
+    const source_location start{at.line, first};
+    return diagnostic_fix{
+        .title = title,
+        .edits = {{.span        = {start, start},
+                   .replacement = fmt::format("@[derive({})] ", spelled),
+                   .file        = owner.path}},
     };
 }
 

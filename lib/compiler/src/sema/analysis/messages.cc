@@ -29,23 +29,35 @@ reason_suffix(const sema::context& ctx, const sema::type& from, const sema::type
     return {};
 }
 
+// Said of two types that print alike, as two modules' `Error`s do, so the message isn't `'T' is
+// not assignable to 'T'`
+[[nodiscard]] auto same_name_suffix(const std::string& from, const std::string& to) -> std::string {
+    if (from != to) { return {}; }
+    return fmt::format("; these are two different types named '{}'", from);
+}
+
 } // namespace
 
 auto store_mismatch(const sema::context& ctx,
                     const sema::type&    from,
                     const sema::type&    to,
                     u32                  ptr_bits) -> std::string {
-    return ctx.store_mismatch_message(from, to, ptr_bits);
+    return ctx.store_mismatch_message(from, to, ptr_bits) +
+           same_name_suffix(ctx.type_display_name(from), ctx.type_display_name(to));
 }
 
 auto return_mismatch(const sema::context& ctx,
                      const sema::type&    from,
                      const sema::type&    to,
                      u32                  ptr_bits) -> std::string {
-    return fmt::format("Return value of type '{}' is not assignable to function return type '{}'{}",
-                       ctx.type_display_name(from),
-                       ctx.type_display_name(to),
-                       reason_suffix(ctx, from, to, ptr_bits));
+    const auto from_name{ctx.type_display_name(from)};
+    const auto to_name{ctx.type_display_name(to)};
+    return fmt::format(
+        "Return value of type '{}' is not assignable to function return type '{}'{}{}",
+        from_name,
+        to_name,
+        reason_suffix(ctx, from, to, ptr_bits),
+        same_name_suffix(from_name, to_name));
 }
 
 auto argument_mismatch(const sema::context& ctx,
@@ -54,13 +66,16 @@ auto argument_mismatch(const sema::context& ctx,
                        const sema::type&    to,
                        std::string_view     callee,
                        u32                  ptr_bits) -> std::string {
+    const auto from_name{ctx.type_display_name(from)};
+    const auto to_name{ctx.type_display_name(to)};
     return fmt::format(
-        "Argument {} of type '{}' is not assignable to parameter type '{}' in call to '{}'{}",
+        "Argument {} of type '{}' is not assignable to parameter type '{}' in call to '{}'{}{}",
         index,
-        ctx.type_display_name(from),
-        ctx.type_display_name(to),
+        from_name,
+        to_name,
         callee,
-        reason_suffix(ctx, from, to, ptr_bits));
+        reason_suffix(ctx, from, to, ptr_bits),
+        same_name_suffix(from_name, to_name));
 }
 
 auto operator_mismatch(const sema::context& ctx,

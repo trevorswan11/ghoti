@@ -1237,6 +1237,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
 - `ghoti fmt` opens a struct literal argument on the call's line in a type, as in `GeneralPurposeAllocator(.{` with the fields below and `})` closing it, as it already did in an expression, and a last literal argument does the same after the arguments before it when they fit there flat: `make(a, .{`. A call written with its own trailing comma keeps one argument per line (#985)
 - Fixed: a name used only through its raw spelling, as `@"plain"()` or `@"a b"`, was reported as never used
+- A type that doesn't implement an `impl I` parameter's interface gets a fix deriving `I` when every member of `I` has a default and the type is the program's own struct, union or enum: added to its `@[derive(...)]` list, or a new list on its declaration's line (#987)
+- Fixed: the compiler crashed when a call made at compile time passed a reference into compile-time memory to a parameter its body read at compile time (#987)
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file
@@ -1673,7 +1675,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `Hasher` requires `new(seed: u64)`, so every hasher is made the same way. A seed of 0 gives the algorithm's reference output
     - The same sequence of writes gives the same hash, and nothing more is promised: writing `a` then `b` may differ from writing `a ++ b`, which lets a hasher mix an integer straight in
     - `Hashable` requires `std.cmp.Equatable`. Integers of every width, `bool`, `void`, pointers (by address), and slices and arrays of `Hashable` types implement it, as do `Option`, `Result` and `std.cmp.Order`
-    - Structs, tagged unions and enums take `@[derive(std.hash.Hashable)]`, which hashes each field, leaving out `@[mark(std.meta.Skip)]` fields as equality does
+    - Structs, tagged unions and enums take `@[derive(std.hash.Hashable)]`, which hashes each field, leaving out `@[mark(std.cmp.Skip)]` fields as equality does
 - `std.hash.Fnv1a_32` and `Fnv1a_64` (FNV-1a), and `std.hash.Crc32` and `Crc64` (CRC-32/ISO-HDLC and CRC-64/ECMA-182), from a lookup table built at compile time
 - `std.hash.Wyhash` (wyhash final 4.3) and `std.hash.Rapidhash`, `RapidhashMicro` and `RapidhashNano` (rapidhash V3) are fast, seeded hashers made for hash maps
     - Each `write` is hashed in one go and folded into a single `u64` of state, and integers are mixed in with one multiply, so hashing a key does no buffering
@@ -1683,3 +1685,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.random.os_seed()` gives a fresh `u64` seed from it, for a generator or a keyed hasher
 - `std.hash.random_seed()` gives a fresh seed on each call, from any thread, for a hash map's hasher: the OS is asked once per process and each seed is the next output of a SplitMix64 stream over its key
 - `std.mem.read_int` folds at compile time
+- **Breaking:** `std.fmt.Format` is split into `std.fmt.Display`, for `{}`, and `std.fmt.Debug`, for `{:?}`, and both take a `&mut std.fmt.Formatter` in place of the spec and the writer (#987)
+    - `Formatter` holds the placeholder's `spec` and the writer: `write_all` and `write_byte` write as they are, `print` formats a nested format string into the same writer, `value` formats another value with the same spec (or `value_with` with another), `debug` and `display` pick the interface, `pad` writes text honoring fill, alignment, width and precision, `padded` pads what a callback writes by measuring it first, and `writer` gives the `dyn Writer`
+    - `debug_struct` and `debug_list` build `.{ .a = 1, .b = 2 }` and `[a, b]` as the derived impls do; `{:#?}` puts each field or element on a line of its own, indented by how deep it nests
+    - `Display` is always written by hand. `Debug` has a default, so structs, unions and enums take `@[derive(std.fmt.Debug)]`, including type constructors, whose instances derive where their fields allow; `@[mark(std.fmt.Skip)]` leaves a field out
+    - A struct or union with no impl is an error rather than printed by reflection. Under `{:?}` the error offers a fix that derives `std.fmt.Debug`, and a `{}` on a type with only `Debug` says to use `{:?}`
+    - Integers, floats, `bool`, `void`, pointers, and slices and arrays of either kind implement both, as `Option` and `Result` implement `Debug` and `std.AnyError` both. An enum without an impl still prints its tag's name, but needs a derive to be a field of a derived type
+    - `?` is no longer a kind: it follows any kind and picks `Debug`, so `{:x?}`, `{:>8?}` and `{:#?}` work. Strings quote and escape only under it
+    - `std.fmt.format_value` is removed; call `value` on a `Formatter`
+- **Breaking:** `std.meta.Skip` is `std.cmp.Skip`, as the docs already named it. A derive honors a `Skip` declared in its interface's own module in place of it, which is how `std.fmt.Skip` leaves `std.cmp.Skip`'d fields in `Debug`

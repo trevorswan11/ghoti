@@ -41,8 +41,10 @@ namespace {
 // The notes a diagnostic names its compile-time call stack with, past which they are counted
 constexpr usize MAX_CALL_NOTES{8};
 
+} // namespace
+
 // Whether a value holds a compile-time address, whose memory a call may read or change
-[[nodiscard]] auto holds_memory(const ip::pool& pool, ip::index at) -> bool {
+auto holds_memory(const ip::pool& pool, ip::index at) -> bool {
     if (pool.is_type(at)) { return false; }
     const auto& data{pool.value_at(at).data};
     if (data.is<ip::memory_value>()) { return true; }
@@ -57,8 +59,6 @@ constexpr usize MAX_CALL_NOTES{8};
 
     return false;
 }
-
-} // namespace
 
 auto memo_key_hash::operator()(const memo_key& key) const noexcept -> u64 {
     stdx::hasher h{static_cast<u64>(std::bit_cast<uptr>(key.fn))};

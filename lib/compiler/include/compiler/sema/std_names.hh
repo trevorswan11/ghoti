@@ -52,7 +52,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Visibility", "std.meta.Visibility"},
     std_name{"Linkage", "std.meta.Linkage"},
     std_name{"ExportOptions", "std.meta.ExportOptions"},
-    std_name{"Skip", "std.meta.Skip"},
+    std_name{"Skip", "std.cmp.Skip"},
     std_name{"has_marker", "std.meta.has_marker"},
     std_name{"require_tagged", "std.meta.require_tagged"},
     std_name{"tag_index", "std.meta.tag_index"},

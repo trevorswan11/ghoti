@@ -49,14 +49,64 @@ const Result = std.Result;
 pub const Error =
     ParseIntError || std.io.Error || enum { overflow, bad_spec, bad_arg, unsupported };
 
-/// Implemented by types that format themselves inside a `{}`
-pub const Format = interface {
-    const format = fn(
-        &self,
-        spec: Spec,
-        w: &mut dyn Writer,
-    ): Result(void, Error);
+import "formatter.gh" as formatter_;
+
+pub const Formatter = formatter_.Formatter;
+pub const DebugStruct = formatter_.DebugStruct;
+pub const DebugList = formatter_.DebugList;
+
+test {
+    import "formatter.gh";
+}
+
+/// How a value reads inside a `{}`: user-facing text, always written by hand.
+/// The language's own types implement it, and `std.fmt.format` asks a struct or union for it
+pub const Display =
+    interface { pub const format = fn(&self, f: &mut Formatter): Result(void, Error); };
+
+/// How a value reads inside a `{:?}`: for developers, and derivable.
+/// The default writes a struct as `.{ .a = 1, .b = 2 }`, a tagged union as `.{ .tag = payload }`,
+/// an untagged union as `.{ ... }`, and an enum as its tag's name. `{:#?}` puts each field on a
+/// line of its own.
+/// - Fields marked with `std.fmt.Skip` are left out
+/// - The spec reaches every field, so `{:x?}` writes a struct's integers in hex
+pub const Debug = interface {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        const T = @This();
+        const info = @typeInfo(T);
+        if comptime (info == .struct) {
+            let mut s = f.debug_struct();
+            unroll for (info.struct.fields) |field| {
+                if comptime (!std.meta.has_marker(field, Skip)) {
+                    s.field(field.name, @field(self, field.name));
+                }
+            }
+            return s.finish();
+        } else if comptime (info == .union) {
+            if comptime (!info.union.tagged) return f.write_all(".{ ... }");
+
+            let tag = @tagName(*self);
+            unroll for (info.union.fields) |field| {
+                if (tag == field.name) {
+                    if comptime (std.meta.has_marker(field, Skip)) {
+                        f.write_all(".{ .")?;
+                        f.write_all(field.name)?;
+                        return f.write_all(" = ... }");
+                    }
+                    let mut s = f.debug_struct();
+                    s.field(field.name, @field(self, field.name));
+                    return s.finish();
+                }
+            }
+            unreachable;
+        } else if comptime (info == .enum) {
+            return f.pad(@tagName(*self));
+        } else @compileError(@typeName(T) ++ " can't take the default `format`; write it");
+    };
 };
+
+/// A field marker that leaves the field out of a derived `Debug`
+pub const Skip = struct {};
 
 pub const Case = enum : u1 { lower, upper };
 
@@ -81,7 +131,12 @@ pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(
         if comptime (parsed.spec.arg_idx == .none) {
             next_implicit += 1;
         }
-        format_value(dyn_w, args[arg_idx], parsed.spec)?;
+        let mut f: Formatter = .new(dyn_w, parsed.spec);
+        if comptime (parsed.spec.debug) {
+            f.debug(args[arg_idx])?;
+        } else {
+            f.display(args[arg_idx])?;
+        }
         cursor = parsed.next;
     }
     return .done;
@@ -130,227 +185,204 @@ pub const comptime_print = fn(comptime fmt: []u8, comptime args...): [count(fmt,
     return buf;
 };
 
-/// Formats one value according to `spec`, dispatching on its type.
-/// Types that implement `Format` take precedence over the builtin formatting
-pub const format_value = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result(void, Error) {
-    const T = @TypeOf(value);
-    if comptime (@implements(T, Format)) {
-        return value.format(spec, w);
-    }
+// The language's own types implement both interfaces, formatting as `std.fmt.format` does them
 
-    return match comptime (@typeInfo(T)) {
-        .int => int.format(w, value, spec),
-        // Through the narrowest integer type that holds it
-        .comptime_int => int.format(
-            w,
-            @as(std.math.IntFittingRange(@min(value, 0), @max(value, 1)), value),
-            spec,
-        ),
-        .float, .comptime_float => float.format(w, value, spec),
-        .bool => format_str(w, if (value) "true" else "false", spec),
-        .enum => format_str(w, @tagName(value), spec),
-        .void => format_str(w, "void", spec),
-        .array => |info| if comptime (info.child == u8) format_text(w, value[..], spec)
-            else format_list(w, value[..], spec),
-        .slice => |info| if comptime (info.child == u8) format_text(w, value, spec)
-            else format_list(w, value, spec),
-        // `{:p}` is where the reference points, anything else what it points at
-        .reference => if (spec.kind == .of(.p)) format_address(w, @intFromPtr(^*value), spec)
-            else format_value(w, *value, spec),
-        .pointer => format_address(w, @intFromPtr(value), spec),
-        .struct => format_struct(w, value, spec),
-        .union => format_union(w, value, spec),
-        _ => @compileError("no formatter for " ++ @typeName(T)),
+impl(s: std.meta.Signedness, n: u16) Display for @Int(s, n) {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
     };
-};
+}
+
+impl(s: std.meta.Signedness, n: u16) Debug for @Int(s, n) {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for usize {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for usize {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for isize {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for isize {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for f16 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for f16 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for f32 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for f32 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for f64 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for f64 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for f80 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for f80 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for f128 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for f128 {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for bool {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for bool {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl Display for void {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl Debug for void {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+// Text under `{}`, and a list of its elements otherwise. `{:?}` quotes text
+impl(T: type) Display for []T where T: Display {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl(T: type) Debug for []T where T: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+impl(T: type, n: usize) Display for [n]T where T: Display {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl(T: type, n: usize) Debug for [n]T where T: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+// The address it holds
+impl(T: type) Debug for ^T {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
 
 // Formats `.some` as `some(value)` and `.none` as `none`
-impl(T: type) Format for std.Option(T) {
-    const format = fn(&self, spec: Spec, w: &mut dyn Writer): Result(void, Error) {
+impl(T: type) Debug for std.Option(T) where T: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return match (self) {
-            .some => |inner| format_wrapped(w, "some(", inner, spec),
-            .none => format_str(w, "none", spec),
+            .some => |inner| wrapped(f, "some(", inner),
+            .none => f.pad("none"),
         };
     };
 }
 
-// Formats `.ok` as `ok(value)` and `.err` as `err(error)`
-impl(T: type, E: type) Format for Result(T, E) {
-    const format = fn(&self, spec: Spec, w: &mut dyn Writer): Result(void, Error) {
+// Formats `.ok` as `ok(value)` and `.err` as `err(error)`. An error set is an enum built by `||`,
+// which can't be derived for, so the error takes its tag's name
+impl(T: type, E: type) Debug for Result(T, E) where T: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return match (self) {
-            .ok => |inner| format_wrapped(w, "ok(", inner, spec),
-            .err => |e| format_wrapped(w, "err(", e, spec),
+            .ok => |inner| wrapped(f, "ok(", inner),
+            .err => |e| wrapped(f, "err(", e),
         };
     };
 }
 
-impl Format for std.AnyError {
-    const format = fn(&self, _: Spec, w: &mut dyn Writer): Result(void, Error) {
-        w.write_all(self.type_name())?;
-        w.write_byte('.')?;
-        w.write_all(self.name())?;
-        return .done;
+// Formats as `Type.name`
+impl Display for std.AnyError {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        f.write_all(self.type_name())?;
+        f.write_byte('.')?;
+        return f.write_all(self.name());
     };
 }
 
-const format_wrapped = fn(
-    w: &mut dyn Writer,
-    open: []u8,
-    inner: auto,
-    spec: Spec,
-): Result(void, Error) {
-    w.write_all(open)?;
-    format_value(w, inner, spec)?;
-    w.write_byte(')')?;
-    return .done;
-};
-
-/// Formats a string. `{:?}` quotes it and escapes what isn't printable
-const format_text = fn(w: &mut dyn Writer, text: []u8, spec: Spec): Result(void, Error) {
-    if (spec.kind != .of(.@"?")) return format_str(w, text, spec);
-
-    let len = match (spec.precision) {
-        .some => |max| @min(max, text.len),
-        .none => text.len,
+impl Debug for std.AnyError {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return Display.format(self, f);
     };
-    let body = text[..len];
-    let mut quoted_len: usize = 2;
-    for (body) |c| {
-        quoted_len += escaped_len(c);
-    }
-    let width = spec.width.unwrap_or(0);
-    let padding = if (width > quoted_len) width - quoted_len else 0;
-    let left = match (spec.align.unwrap_or(.left)) {
-        .left => 0uz,
-        .right => padding,
-        .center => padding / 2,
-    };
+}
 
-    write_fill_n(w, spec.fill, left)?;
-    w.write_byte('"')?;
-    for (body) |c| {
-        write_escaped(w, c)?;
-    }
-    w.write_byte('"')?;
-    write_fill_n(w, spec.fill, padding - left)?;
-    return .done;
-};
+impl Debug for std.cmp.Order {}
 
-/// How many bytes `write_escaped` writes for `c`
-const escaped_len = fn(c: u8): usize {
-    return match (c) {
-        '\n', '\r', '\t', '\\', '"' => 2,
-        0..=0x1f, 0x7f => 4,
-        _ => 1,
-    };
-};
+impl Debug for Case {}
 
-/// Writes `c` as it reads inside a quoted string: a backslash escape, `\xNN`, or itself
-const write_escaped = fn(w: &mut dyn Writer, c: u8): Result(void, Error) {
-    match (c) {
-        '\n' => w.write_all("\\n")?,
-        '\r' => w.write_all("\\r")?,
-        '\t' => w.write_all("\\t")?,
-        '\\' => w.write_all("\\\\")?,
-        '"' => w.write_all("\\\"")?,
-        0..=0x1f, 0x7f => {
-            w.write_all("\\x")?;
-            w.write_byte(int.digit_to_char(c >> 4, .lower))?;
-            w.write_byte(int.digit_to_char(c & 0xf, .lower))?;
-        },
-        _ => w.write_byte(c)?,
-    }
-    return .done;
-};
-
-/// Formats text, where a precision caps how many bytes are written
-const format_str = fn(w: &mut dyn Writer, text: []u8, spec: Spec): Result(void, Error) {
-    match (spec.kind.unwrap_or(.s)) {
-        .s, .@"?" => {},
-        _ => return .fail(.bad_spec),
-    }
-    let len = match (spec.precision) {
-        .some => |max| @min(max, text.len),
-        .none => text.len,
-    };
-    return pad(w, spec, text[..len], .left);
-};
-
-/// Formats an address as `0x` followed by lowercase hex digits
-const format_address = fn(w: &mut dyn Writer, address: usize, spec: Spec): Result(void, Error) {
-    match (spec.kind.unwrap_or(.p)) {
-        .p, .x, .@"?" => {},
-        _ => return .fail(.bad_spec),
-    }
-    let mut hex_spec = spec;
-    hex_spec.alt = true;
-    hex_spec.kind = .of(.x);
-    return int.format(w, address, hex_spec);
-};
-
-/// Formats each element with `spec`, written as `[a, b, c]`
-const format_list = fn(w: &mut dyn Writer, items: auto, spec: Spec): Result(void, Error) {
-    w.write_byte('[')?;
-    for (items, 0..) |item, i| {
-        if (i > 0) {
-            w.write_all(", ")?;
-        }
-        format_value(w, item, spec)?;
-    }
-    w.write_byte(']')?;
-    return .done;
-};
-
-/// Formats each field with `spec`, written as `.{ .a = 1, .b = 2 }`
-const format_struct = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result(void, Error) {
-    const fields = @typeInfo(@TypeOf(value)).struct.fields;
-    if comptime (fields.len == 0) {
-        w.write_all(".{ }")?;
-        return .done;
-    }
-
-    w.write_all(".{ ")?;
-    unroll for (fields, 0..) |field, i| {
-        if comptime (i > 0) {
-            w.write_all(", ")?;
-        }
-        format_field(w, field.name, @field(value, field.name), spec)?;
-    }
-    w.write_all(" }")?;
-    return .done;
-};
-
-/// Formats the active variant and its payload, written as `.{ .tag = payload }`.
-/// An untagged union can't tell which variant is live, so it is written as `.{ ... }`
-const format_union = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result(void, Error) {
-    if comptime (!@typeInfo(@TypeOf(value)).union.tagged) {
-        w.write_all(".{ ... }")?;
-        return .done;
-    }
-
-    let tag = @tagName(value);
-    unroll for (@typeInfo(@TypeOf(value)).union.fields) |field| {
-        if (tag == field.name) {
-            w.write_all(".{ ")?;
-            format_field(w, field.name, @field(value, field.name), spec)?;
-            w.write_all(" }")?;
-            return .done;
-        }
-    }
-    unreachable;
-};
-
-/// Formats one named member as `.name = value`
-const format_field = fn(
-    w: &mut dyn Writer,
-    name: []u8,
-    value: auto,
-    spec: Spec,
-): Result(void, Error) {
-    w.write_byte('.')?;
-    w.write_all(name)?;
-    w.write_all(" = ")?;
-    return format_value(w, value, spec);
+const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Error) {
+    f.write_all(open)?;
+    f.debug(inner)?;
+    return f.write_byte(')');
 };
 
 /// Formats with `format` into a scratch buffer and expects `expected`
@@ -418,11 +450,12 @@ test format "keeps a comptime_int argument's full range" {
     check("0 1 ff", "{} {} {:x}", 0, 1, 255);
 }
 
-test format_value "keeps a comptime_int's full range" {
+test Formatter "keeps a comptime_int's full range" {
     let mut backing: [64]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
-    @expect(format_value(&mut stream, 340282366920938463463374607431768211455, .{}) == .ok);
-    @expect(format_value(&mut stream, -9223372036854775809, .{}) == .ok);
+    let mut f: Formatter = .new(&mut stream, .{});
+    @expect(f.value(340282366920938463463374607431768211455) == .ok);
+    @expect(f.value(-9223372036854775809) == .ok);
     @expect(backing[..stream.pos] == "340282366920938463463374607431768211455-9223372036854775809");
 }
 
@@ -457,6 +490,8 @@ test format "quotes and escapes text under {:?}" {
     check("\"ab\"", "{:.2?}", "abc");
     // Words that aren't strings stay bare
     check("true green", "{:?} {:?}", true, Color.green);
+    // `?` follows a kind
+    check("ff", "{:x?}", 255u8);
 }
 
 test format "options and results" {
@@ -464,9 +499,10 @@ test format "options and results" {
     let none: std.Option(i32) = .empty;
     let ok: std.Result(u8, Error) = .of(7);
     let err: std.Result(u8, Error) = .fail(.bad_spec);
-    check("some(5) none", "{} {}", some, none);
-    check("ok(7) err(bad_spec)", "{} {}", ok, err);
-    check("some(0x5)", "{:#x}", some);
+    check("some(5) none", "{:?} {:?}", some, none);
+    check("ok(7) err(bad_spec)", "{:?} {:?}", ok, err);
+    check("some(0x5)", "{:#x?}", some);
+    check("some(\"hi\")", "{:?}", std.Option([]u8).of("hi"));
 }
 
 test alloc_print "allocates exactly the formatted output" {
@@ -545,72 +581,202 @@ test format "reports runtime spec errors" {
 }
 
 @cfg (testing) {
-    const Point = struct {
+    @[derive(Debug)] const Point = struct {
         pub x: i32,
         pub y: i32,
     };
 
-    impl Format for Point {
-        const format = fn(&self, spec: Spec, w: &mut dyn Writer): Result(void, Error) {
-            w.write_byte('(')?;
-            format_value(w, self.x, spec)?;
-            w.write_all(", ")?;
-            format_value(w, self.y, spec)?;
-            w.write_byte(')')?;
-            return .done;
+    // The spec reaches the fields, so `{:+}` signs both
+    impl Display for Point {
+        pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+            f.write_byte('(')?;
+            f.value(self.x)?;
+            f.write_all(", ")?;
+            f.value(self.y)?;
+            return f.write_byte(')');
         };
     }
-}
 
-test Format "formats a user type" {
-    let p: Point = .{ .x = 3, .y = -4 };
-    check("(3, -4)", "{}", p);
-    check("(+3, -4)", "{:+}", p);
-    check("at (3, -4)!", "at {}!", p);
-}
+    // Only `Debug`, and through the builder its derive would use
+    const Celsius = struct {
+        pub degrees: i32,
+    };
 
-@cfg (testing) {
-    const Slot = struct {
+    impl Debug for Celsius {
+        pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+            let mut s = f.debug_struct();
+            return s.field("degrees", self.degrees).field("unit", "C").finish();
+        };
+    }
+
+    // Nested format strings, and padding the whole of what they write
+    const Span = struct {
+        pub lo: u32,
+        pub hi: u32,
+    };
+
+    impl Display for Span {
+        pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+            return f.padded(
+                self,
+                fn(span: &Span, inner: &mut Formatter): Result(void, Error) {
+                    return inner.print("{}..{}", span.lo, span.hi);
+                },
+            );
+        };
+    }
+
+    @[derive(Debug)] const Slot = struct {
         pub num: u32,
         pub count: i32,
     };
 
-    const Shelf = struct {
+    @[derive(Debug)] const Shelf = struct {
         pub slot: Slot,
         pub label: []u8,
         pub at: Point,
     };
 
-    const Shape = union(enum) {
+    @[derive(Debug)] const Shape = union(enum) {
         circle: u32,
         rect: Slot,
         empty: void,
     };
+
+    @[derive(Debug)] const Raw = union(void) { a: u32, b: f32 };
+
+    @[derive(Debug)] const Empty = struct {};
+
+    @[derive(Debug)] const Hue = enum { red, green };
+
+    // `Span` has no `Debug`, which a skipped field doesn't need
+    @[derive(Debug)] const Cached = struct {
+        pub key: u32,
+        @[mark(Skip)] pub scratch: Span,
+        @[mark(std.cmp.Skip)] pub hits: u32,
+    };
+
+    @[derive(Debug)] const Boxed = fn(comptime T: type): type {
+        return struct { pub inner: T };
+    };
+
+    // A writer with room for nothing, so every write fails
+    const Full = struct {};
+
+    impl std.io.Writer for Full {
+        const Error = std.io.Error;
+        pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
+            _ = self;
+            _ = bytes;
+            return .fail(.no_space);
+        };
+    }
 }
 
-test format "a struct without an impl through reflection" {
-    let s: Slot = .{ .num = 3, .count = 2 };
-    check(".{ .num = 3, .count = 2 }", "{}", s);
-    check(".{ .num = 0x3, .count = 0x2 }", "{:#x}", s);
-    check(".{ }", "{}", struct {}{});
+test Display "formats a user type" {
+    let p: Point = .{ .x = 3, .y = -4 };
+    check("(3, -4)", "{}", p);
+    check("(+3, -4)", "{:+}", p);
+    check("at (3, -4)!", "at {}!", p);
+    check(".{ .x = 3, .y = -4 }", "{:?}", p);
 }
 
-test format "nested structs and fields with their own impl" {
+test Formatter "print nests a format string and padded pads what it writes" {
+    let span: Span = .{ .lo = 2, .hi = 10 };
+    check("2..10", "{}", span);
+    check("   2..10", "{:>8}", span);
+    check("*2..10**", "{:*^8}", span);
+    check("2..10", "{:2}", span);
+}
+
+test Formatter "the builders a hand-written impl uses" {
+    let c: Celsius = .{ .degrees = -3 };
+    check(".{ .degrees = -3, .unit = \"C\" }", "{:?}", c);
+    check(".{\n    .degrees = -3,\n    .unit = \"C\",\n}", "{:#?}", c);
+}
+
+test Debug "derived for a struct" {
+    let s: Slot = .{ .num = 10, .count = 2 };
+    check(".{ .num = 10, .count = 2 }", "{:?}", s);
+    check(".{ .num = a, .count = 2 }", "{:x?}", s);
+    check(".{ }", "{:?}", Empty{});
+    check(".{ }", "{:#?}", Empty{});
+}
+
+test Debug "derived for nested structs, with the fields' own impls" {
     let shelf: Shelf =
         .{ .slot = .{ .num = 1, .count = -1 }, .label = "top", .at = .{ .x = 3, .y = -4 } };
-    check(".{ .slot = .{ .num = 1, .count = -1 }, .label = top, .at = (3, -4) }", "{}", shelf);
+    check(
+        ".{ .slot = .{ .num = 1, .count = -1 }, .label = \"top\", .at = .{ .x = 3, .y = -4 } }",
+        "{:?}",
+        shelf,
+    );
+    check(
+        \\.{
+        \\    .slot = .{
+        \\        .num = 1,
+        \\        .count = -1,
+        \\    },
+        \\    .label = "top",
+        \\    .at = .{
+        \\        .x = 3,
+        \\        .y = -4,
+        \\    },
+        \\}
+        ,
+        "{:#?}",
+        shelf,
+    );
 }
 
-test format "unions through reflection" {
+test Debug "derived for unions and enums" {
     let circle: Shape = .{ .circle = 5 };
     let rect: Shape = .{ .rect = .{ .num = 2, .count = 4 } };
     let empty: Shape = .{ .empty = {} };
-    check(".{ .circle = 5 }", "{}", circle);
-    check(".{ .rect = .{ .num = 2, .count = 4 } }", "{}", rect);
-    check(".{ .empty = void }", "{}", empty);
-
-    const Raw = union(void) { a: u32, b: f32 };
+    check(".{ .circle = 5 }", "{:?}", circle);
+    check(".{ .rect = .{ .num = 2, .count = 4 } }", "{:?}", rect);
+    check(".{ .empty = void }", "{:?}", empty);
 
     let raw: Raw = .{ .a = 1 };
-    check(".{ ... }", "{}", raw);
+    check(".{ ... }", "{:?}", raw);
+    check("green", "{:?}", Hue.green);
+    check("[red, green]", "{:?}", [_]Hue{ .red, .green });
+}
+
+test Skip "leaves a field out of a derived Debug, where std.cmp.Skip doesn't" {
+    let c: Cached = .{ .key = 1, .scratch = .{ .lo = 0, .hi = 1 }, .hits = 3 };
+    check(".{ .key = 1, .hits = 3 }", "{:?}", c);
+}
+
+test Debug "derived for a type constructor's instances whose fields allow it" {
+    let b: Boxed(i32) = .{ .inner = 4 };
+    check(".{ .inner = 4 }", "{:?}", b);
+    @expect(comptime @implements(Boxed(Slot), Debug));
+    @expect(comptime !@implements(Boxed(Span), Debug));
+}
+
+test Display "is what {} needs, and Debug what {:?} needs" {
+    @expect(comptime @implements(Point, Display) and @implements(Point, Debug));
+    @expect(comptime !@implements(Celsius, Display) and @implements(Celsius, Debug));
+    @expect(comptime @implements(i32, Display) and @implements([]u8, Debug));
+    @expect(comptime @implements(std.Option(i32), Debug) and !@implements(std.Option(Span), Debug));
+}
+
+test Formatter "value takes the interface a type has" {
+    let mut backing: [64]mut u8 = undefined;
+    let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
+    let mut f: Formatter = .new(&mut stream, .{});
+    let c: Celsius = .{ .degrees = 1 };
+    @expect(f.value(c) == .ok);
+    @expect(f.value(" ") == .ok);
+    @expect(f.value_with("q", .{ .debug = true }) == .ok);
+    @expect(backing[..stream.pos] == ".{ .degrees = 1, .unit = \"C\" } \"q\"");
+}
+
+test format "a failing writer's error reaches the caller" {
+    let mut full: Full = .{};
+    @expect(format(&mut full, "{}", 1) == .fail(.no_space));
+    @expect(format(&mut full, "{:?}", Slot{ .num = 1, .count = 2 }) == .fail(.no_space));
+    let c: Celsius = .{ .degrees = 1 };
+    @expect(format(&mut full, "x{:#?}", c) == .fail(.no_space));
 }

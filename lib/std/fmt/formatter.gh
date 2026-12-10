@@ -1,0 +1,416 @@
+//! What a `std.fmt.Display` or `std.fmt.Debug` impl writes through: the writer, the placeholder's
+//! spec, and the builders that lay out a struct or a list the way the derived impls do.
+import std;
+
+const fmt = std.fmt;
+const int = std.fmt.int;
+const float = std.fmt.float;
+const Writer = std.io.Writer;
+const Result = std.Result;
+const Spec = fmt.Spec;
+const Error = fmt.Error;
+
+/// The writer a value is formatted into and the spec of the placeholder it fills
+pub const Formatter = struct {
+    pub spec: Spec,
+    w: &mut dyn Writer,
+    /// How deep the `{:#?}` builders have nested, each level one indent further in
+    depth: usize = 0,
+
+    pub const new = fn(w: &mut dyn Writer, spec: Spec): Formatter {
+        return .{ .spec = spec, .w = w };
+    };
+
+    /// Writes `bytes` as they are
+    pub const write_all = fn(&mut self, bytes: []u8): Result(void, Error) {
+        self.w.write_all(bytes)?;
+        return .done;
+    };
+
+    /// Writes one byte as it is
+    pub const write_byte = fn(&mut self, b: u8): Result(void, Error) {
+        self.w.write_byte(b)?;
+        return .done;
+    };
+
+    /// Formats `fmt_str` into the same writer, each placeholder with its own spec
+    pub const print = fn(&mut self, comptime fmt_str: []u8, args...): Result(void, Error) {
+        let mut sink: DynSink = .{ .w = self.w };
+        return fmt.format(&mut sink, fmt_str, args...);
+    };
+
+    /// Formats `v` through `Debug` under `{:?}` and `Display` otherwise. A type that implements
+    /// only one of the two always goes through that one
+    pub const value = fn(&mut self, v: auto): Result(void, Error) {
+        const T = @TypeOf(v);
+        const as_debug = supports(T, .debug);
+        const as_display = supports(T, .display);
+        if comptime (as_debug and as_display) {
+            return if (self.spec.debug) write_value(self, v, .debug)
+                else write_value(self, v, .display);
+        }
+        if comptime (as_display) return write_value(self, v, .display);
+        return write_value(self, v, .debug);
+    };
+
+    /// Formats `v` with `spec` in place of this formatter's own, as `value` does
+    pub const value_with = fn(&mut self, v: auto, spec: Spec): Result(void, Error) {
+        let saved = self.spec;
+        self.spec = spec;
+        let written = self.value(v);
+        self.spec = saved;
+        return written;
+    };
+
+    /// Formats `v` through `Debug`, with this formatter's spec
+    pub const debug = fn(&mut self, v: auto): Result(void, Error) {
+        return write_value(self, v, .debug);
+    };
+
+    /// Formats `v` through `Display`, with this formatter's spec
+    pub const display = fn(&mut self, v: auto): Result(void, Error) {
+        return write_value(self, v, .display);
+    };
+
+    /// Writes `text` honoring the spec's fill, alignment, width, and precision, which caps how
+    /// many bytes are written
+    pub const pad = fn(&mut self, text: []u8): Result(void, Error) {
+        let len = match (self.spec.precision) {
+            .some => |max| @min(max, text.len),
+            .none => text.len,
+        };
+        return fmt.pad(self.w, self.spec, text[..len], .left);
+    };
+
+    /// Pads what `body(v, inner)` writes to the spec's width, measuring it in a first pass.
+    /// `inner` has no width, so `body` can format fields with the rest of the spec
+    pub const padded = fn(&mut self, v: auto, body: auto): Result(void, Error) {
+        let mut inner = self.spec;
+        inner.width = .empty;
+        let width = self.spec.width.unwrap_or(0);
+        if (width == 0) {
+            let mut plain: Formatter = .{ .spec = inner, .w = self.w, .depth = self.depth };
+            return body(v, &mut plain);
+        }
+
+        let mut counter: std.io.CountingWriter = .{};
+        let mut measure: Formatter = .{ .spec = inner, .w = &mut counter, .depth = self.depth };
+        body(v, &mut measure)?;
+
+        let padding = if (width > counter.count) width - counter.count else 0;
+        let left = match (self.spec.align.unwrap_or(.left)) {
+            .left => 0uz,
+            .right => padding,
+            .center => padding / 2,
+        };
+        fmt.write_fill_n(self.w, self.spec.fill, left)?;
+        let mut written: Formatter = .{ .spec = inner, .w = self.w, .depth = self.depth };
+        body(v, &mut written)?;
+        fmt.write_fill_n(self.w, self.spec.fill, padding - left)?;
+        return .done;
+    };
+
+    /// The writer, for code that wants the `dyn Writer` itself
+    pub const writer = fn(&mut self): &mut dyn Writer {
+        return self.w;
+    };
+
+    /// A builder that writes `.{ .a = 1, .b = 2 }`, or one field per line under `{:#?}`
+    pub const debug_struct = fn(&mut self): DebugStruct {
+        return .{ .f = self };
+    };
+
+    /// A builder that writes `[a, b, c]`, or one element per line under `{:#?}`
+    pub const debug_list = fn(&mut self): DebugList {
+        return .{ .f = self };
+    };
+
+    /// Ends a `{:#?}` builder's line and indents the next to the current depth
+    const new_line = fn(&mut self): Result(void, Error) {
+        self.w.write_byte('\n')?;
+        fmt.write_fill_n(self.w, ' ', self.depth * 4)?;
+        return .done;
+    };
+};
+
+// A `dyn Writer` as an `impl Writer`, which `std.fmt.format` takes
+const DynSink = struct {
+    w: &mut dyn Writer,
+};
+
+impl Writer for DynSink {
+    const Error = std.io.Error;
+    pub const write = fn(&mut self, bytes: []u8): Result(usize, std.io.Error) {
+        return self.w.write(bytes);
+    };
+}
+
+/// Writes a struct's fields, each formatted with the spec of the formatter it came from.
+/// A failed write is kept and returned by `finish`, so calls chain
+pub const DebugStruct = struct {
+    f: &mut Formatter,
+    fields: usize = 0,
+    failed: std.Option(Error) = .empty,
+
+    /// Writes `.name = v`
+    @[discardable] pub const field = fn(&mut self, name: []u8, v: auto): &mut DebugStruct {
+        if (self.failed == .none) {
+            match (self.write_field(name, v)) {
+                .ok => {},
+                .err => |e| self.failed = .of(e),
+            }
+        }
+        self.fields += 1;
+        return self;
+    };
+
+    /// Closes the struct, returning the first write that failed
+    pub const finish = fn(&mut self): Result(void, Error) {
+        match (self.failed) {
+            .some => |e| return .fail(e),
+            .none => {},
+        }
+        if (self.fields == 0) return self.f.write_all(".{ }");
+        if (self.f.spec.pretty()) {
+            self.f.depth -= 1;
+            self.f.new_line()?;
+            return self.f.write_byte('}');
+        }
+        return self.f.write_all(" }");
+    };
+
+    const write_field = fn(&mut self, name: []u8, v: auto): Result(void, Error) {
+        let f = self.f;
+        if (f.spec.pretty()) {
+            if (self.fields == 0) {
+                f.write_all(".{")?;
+                f.depth += 1;
+            }
+            f.new_line()?;
+        } else {
+            f.write_all(if (self.fields == 0) ".{ " else ", ")?;
+        }
+        f.write_byte('.')?;
+        f.write_all(name)?;
+        f.write_all(" = ")?;
+        f.debug(v)?;
+        if (f.spec.pretty()) f.write_byte(',')?;
+        return .done;
+    };
+};
+
+/// Writes a list's elements, each formatted with the spec of the formatter it came from.
+/// A failed write is kept and returned by `finish`, so calls chain
+pub const DebugList = struct {
+    f: &mut Formatter,
+    entries: usize = 0,
+    failed: std.Option(Error) = .empty,
+
+    /// Writes one element
+    @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugList {
+        if (self.failed == .none) {
+            match (self.write_entry(v)) {
+                .ok => {},
+                .err => |e| self.failed = .of(e),
+            }
+        }
+        self.entries += 1;
+        return self;
+    };
+
+    /// Closes the list, returning the first write that failed
+    pub const finish = fn(&mut self): Result(void, Error) {
+        match (self.failed) {
+            .some => |e| return .fail(e),
+            .none => {},
+        }
+        if (self.entries == 0) return self.f.write_all("[]");
+        if (self.f.spec.pretty()) {
+            self.f.depth -= 1;
+            self.f.new_line()?;
+        }
+        return self.f.write_byte(']');
+    };
+
+    const write_entry = fn(&mut self, v: auto): Result(void, Error) {
+        let f = self.f;
+        if (self.entries == 0) {
+            f.write_byte('[')?;
+            if (f.spec.pretty()) f.depth += 1;
+        } else if (!f.spec.pretty()) {
+            f.write_all(", ")?;
+        }
+        if (f.spec.pretty()) f.new_line()?;
+        f.debug(v)?;
+        if (f.spec.pretty()) f.write_byte(',')?;
+        return .done;
+    };
+};
+
+/// Which of the two interfaces a value is formatted through
+const Mode = enum { display, debug };
+
+/// Whether `T` can be formatted through `mode`'s interface: the language's own types always can,
+/// a list or reference when what it holds can, and a struct or union when it implements it
+const supports = fn(comptime T: type, comptime mode: Mode): bool {
+    return match comptime (@typeInfo(T)) {
+        .array => |info| supports(info.child, mode),
+        .slice => |info| supports(info.child, mode),
+        .reference => |info| supports(info.child, mode),
+        .struct, .union => if comptime (mode == .debug) @implements(T, fmt.Debug)
+            else @implements(T, fmt.Display),
+        _ => true,
+    };
+};
+
+/// Formats one value according to the formatter's spec. The language's own types format
+/// themselves; a struct or union goes through its `mode` impl, and an enum through one if it has it
+const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Result(void, Error) {
+    const T = @TypeOf(value);
+    let spec = f.spec;
+    return match comptime (@typeInfo(T)) {
+        .int => int.format(f.w, value, spec),
+        // Through the narrowest integer type that holds it
+        .comptime_int => int.format(
+            f.w,
+            @as(std.math.IntFittingRange(@min(value, 0), @max(value, 1)), value),
+            spec,
+        ),
+        .float, .comptime_float => float.format(f.w, value, spec),
+        .bool => format_str(f, if (value) "true" else "false"),
+        .void => format_str(f, "void"),
+        // An enum's own impl wins, and its tag's name stands in without one
+        .enum => if comptime (mode == .debug and @implements(T, fmt.Debug)) debug_of(&value, f)
+            else if comptime (mode == .display and @implements(T, fmt.Display))
+                display_of(&value, f)
+            else format_str(f, @tagName(value)),
+        .array => |info| if comptime (info.child == u8) format_text(f, value[..], mode)
+            else format_list(f, value[..], mode),
+        .slice => |info| if comptime (info.child == u8) format_text(f, value, mode)
+            else format_list(f, value, mode),
+        // `{:p}` is where the reference points, anything else what it points at
+        .reference => if (spec.kind == .of(.p)) format_address(f, @intFromPtr(^*value))
+            else write_value(f, *value, mode),
+        .pointer => format_address(f, @intFromPtr(value)),
+        .struct, .union => if comptime (mode == .debug) debug_of(&value, f)
+            else if comptime (!@implements(T, fmt.Display) and @implements(T, fmt.Debug))
+                @compileError(@typeName(T) ++
+                    " implements only `std.fmt.Debug`; format it with `{:?}`")
+            else display_of(&value, f),
+        _ => @compileError("no formatter for " ++ @typeName(T)),
+    };
+};
+
+/// A struct or union's `Debug` impl, which the bound asks it to have
+const debug_of = fn(value: &impl fmt.Debug, f: &mut Formatter): Result(void, Error) {
+    return fmt.Debug.format(value, f);
+};
+
+/// A struct or union's `Display` impl, which the bound asks it to have
+const display_of = fn(value: &impl fmt.Display, f: &mut Formatter): Result(void, Error) {
+    return fmt.Display.format(value, f);
+};
+
+/// Formats a string. `{:?}` quotes it and escapes what isn't printable
+const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Result(void, Error) {
+    let spec = f.spec;
+    if comptime (mode == .display) return format_str(f, text);
+    match (spec.kind.unwrap_or(.s)) {
+        .s => {},
+        _ => return .fail(.bad_spec),
+    }
+
+    let len = match (spec.precision) {
+        .some => |max| @min(max, text.len),
+        .none => text.len,
+    };
+    let body = text[..len];
+    let mut quoted_len: usize = 2;
+    for (body) |c| {
+        quoted_len += escaped_len(c);
+    }
+    let width = spec.width.unwrap_or(0);
+    let padding = if (width > quoted_len) width - quoted_len else 0;
+    let left = match (spec.align.unwrap_or(.left)) {
+        .left => 0uz,
+        .right => padding,
+        .center => padding / 2,
+    };
+
+    fmt.write_fill_n(f.w, spec.fill, left)?;
+    f.write_byte('"')?;
+    for (body) |c| {
+        write_escaped(f, c)?;
+    }
+    f.write_byte('"')?;
+    fmt.write_fill_n(f.w, spec.fill, padding - left)?;
+    return .done;
+};
+
+/// How many bytes `write_escaped` writes for `c`
+const escaped_len = fn(c: u8): usize {
+    return match (c) {
+        '\n', '\r', '\t', '\\', '"' => 2,
+        0..=0x1f, 0x7f => 4,
+        _ => 1,
+    };
+};
+
+/// Writes `c` as it reads inside a quoted string: a backslash escape, `\xNN`, or itself
+const write_escaped = fn(f: &mut Formatter, c: u8): Result(void, Error) {
+    match (c) {
+        '\n' => f.write_all("\\n")?,
+        '\r' => f.write_all("\\r")?,
+        '\t' => f.write_all("\\t")?,
+        '\\' => f.write_all("\\\\")?,
+        '"' => f.write_all("\\\"")?,
+        0..=0x1f, 0x7f => {
+            f.write_all("\\x")?;
+            f.write_byte(int.digit_to_char(c >> 4, .lower))?;
+            f.write_byte(int.digit_to_char(c & 0xf, .lower))?;
+        },
+        _ => f.write_byte(c)?,
+    }
+    return .done;
+};
+
+/// Formats text, where a precision caps how many bytes are written
+const format_str = fn(f: &mut Formatter, text: []u8): Result(void, Error) {
+    match (f.spec.kind.unwrap_or(.s)) {
+        .s => {},
+        _ => return .fail(.bad_spec),
+    }
+    return f.pad(text);
+};
+
+/// Formats an address as `0x` followed by lowercase hex digits
+const format_address = fn(f: &mut Formatter, address: usize): Result(void, Error) {
+    match (f.spec.kind.unwrap_or(.p)) {
+        .p, .x => {},
+        _ => return .fail(.bad_spec),
+    }
+    let mut hex_spec = f.spec;
+    hex_spec.alt = true;
+    hex_spec.kind = .of(.x);
+    return int.format(f.w, address, hex_spec);
+};
+
+/// Formats each element with the formatter's spec, written as `[a, b, c]`
+const format_list = fn(f: &mut Formatter, items: auto, comptime mode: Mode): Result(void, Error) {
+    if comptime (mode == .debug) {
+        let mut list = f.debug_list();
+        for (items) |item| {
+            list.entry(item);
+        }
+        return list.finish();
+    }
+
+    f.write_byte('[')?;
+    for (items, 0..) |item, i| {
+        if (i > 0) {
+            f.write_all(", ")?;
+        }
+        write_value(f, item, .display)?;
+    }
+    return f.write_byte(']');
+};

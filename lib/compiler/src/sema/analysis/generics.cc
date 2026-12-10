@@ -1572,16 +1572,22 @@ auto analyzer::check_bound(analyzer&         sig,
         auto& iface{pool.type_at(*index)};
         if (TRY(comp_.implements(leaf, iface))) { continue; }
 
-        record_reader p{m, m.data_of(param).pl.extra};
-        const auto    name{p.str_field()};
-        const auto    at{arg.written.and_then(as_inst)};
+        record_reader               p{m, m.data_of(param).pl.extra};
+        const auto                  name{p.str_field()};
+        const auto                  at{arg.written.and_then(as_inst)};
+        std::vector<diagnostic_fix> fixes;
+        if (auto fix{TRY(comp_.derive_fix_for(leaf, iface))}) {
+            fixes.emplace_back(std::move(*fix));
+        }
         return comp_.report(u_,
                             at ? src_of(*at) : src,
                             sema::error::UNSATISFIED_BOUND,
                             fmt::format("`{}` does not implement `{}` required by parameter `{}`",
                                         comp_.ctx().type_display_name(leaf),
                                         comp_.ctx().type_display_name(iface),
-                                        name));
+                                        name),
+                            stdx::none,
+                            std::move(fixes));
     }
 
     return {};
