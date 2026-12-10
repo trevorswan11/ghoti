@@ -12,6 +12,7 @@
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "driver/cmd/lsp/workspace_symbols.hh"
 #include "helpers/json_read.hh"
 #include "support/test.hh"
 
@@ -52,6 +53,112 @@ TEST_CASE("document_symbols outlines every top-level declaration with the right 
 
     CHECK(symbols[4]["name"] == "Color");
     CHECK(symbols[4]["kind"] == 10); // Enum
+}
+
+namespace {
+
+constexpr std::string_view TREE{
+    "import std;\n"
+    "const Shape = interface { pub const area = fn(&self): i32; Unit: type; };\n"
+    "const Box = struct { w: i32, pub const new = fn(w: i32): Box { return .{ .w = w }; }; };\n"
+    "impl Shape for Box { pub const Unit = i32; pub const area = fn(&self): i32 { return self.w; "
+    "}; }\n"
+    "const Color = enum { red = 1, green };\n"
+    "const Value = union(enum) { int: i32, flt: f64 };\n"
+    "const Raw = extern union { a: u32, b: f32 };\n"
+    "const List = fn(comptime T: type): type { return struct { items: []T, pub const count = "
+    "fn(&self): usize { return self.items.len; }; }; };\n"
+    "@[deprecated(\"use Box\")]\n"
+    "const OldBox = Box;\n"
+    "test Box \"makes one\" { _ = Box.new(1); }\n"};
+
+// The outline entry named `name` among `nodes`
+[[nodiscard]] auto named(const std::vector<lsp::outline_node>& nodes, std::string_view name)
+    -> const lsp::outline_node& {
+    const auto found{std::ranges::find(nodes, name, &lsp::outline_node::name)};
+    REQUIRE(found != nodes.end());
+    return *found;
+}
+
+[[nodiscard]] auto children_named(const lsp::outline_node& node) -> std::vector<std::string> {
+    std::vector<std::string> names;
+    for (const auto& child : node.children) { names.emplace_back(child.name); }
+    return names;
+}
+
+} // namespace
+
+TEST_CASE("document symbols are a tree with each kind of declaration and what it holds") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_document_symbols_tree.gh"};
+    CHECK(loader.add(path, std::string{TREE}));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto outline{lsp::outline_of(*module)};
+
+    CHECK(named(outline, "std").kind == lsp::symbol_kind::MODULE);
+
+    const auto& shape{named(outline, "Shape")};
+    CHECK(shape.kind == lsp::symbol_kind::INTERFACE);
+    CHECK(named(shape.children, "area").kind == lsp::symbol_kind::METHOD);
+    CHECK(named(shape.children, "area").detail == "fn(&self): i32");
+    CHECK(named(shape.children, "Unit").kind == lsp::symbol_kind::TYPE_PARAMETER);
+
+    const auto& box{named(outline, "Box")};
+    CHECK(box.kind == lsp::symbol_kind::STRUCT);
+    CHECK(children_named(box) == std::vector<std::string>{"w", "new"});
+    CHECK(named(box.children, "w").kind == lsp::symbol_kind::FIELD);
+    CHECK(named(box.children, "w").detail == "i32");
+    CHECK(named(box.children, "new").kind == lsp::symbol_kind::FUNCTION);
+
+    const auto& impl{named(outline, "impl Shape for Box")};
+    CHECK(children_named(impl) == std::vector<std::string>{"Unit", "area"});
+    CHECK(named(impl.children, "area").kind == lsp::symbol_kind::METHOD);
+
+    const auto& color{named(outline, "Color")};
+    CHECK(color.kind == lsp::symbol_kind::ENUM);
+    CHECK(named(color.children, "red").kind == lsp::symbol_kind::ENUM_MEMBER);
+    CHECK(named(color.children, "red").detail == "1");
+
+    // A tagged union reads as an enum of its fields, an untagged one as a struct
+    CHECK(named(outline, "Value").kind == lsp::symbol_kind::ENUM);
+    CHECK(named(outline, "Value").detail == "union(enum)");
+    CHECK(named(outline, "Raw").kind == lsp::symbol_kind::STRUCT);
+    CHECK(named(outline, "Raw").detail == "union");
+
+    // A type constructor holds the type it returns
+    const auto& list{named(outline, "List")};
+    CHECK(list.kind == lsp::symbol_kind::CLASS);
+    CHECK(list.detail == "fn(comptime T: type): type");
+    CHECK(children_named(list) == std::vector<std::string>{"items", "count"});
+
+    CHECK(named(outline, "OldBox").deprecated);
+    CHECK(named(outline, "Box makes one").detail == "test");
+}
+
+TEST_CASE("workspace symbols include members with the declaration holding them") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_workspace_members.gh"};
+    CHECK(loader.add(path, std::string{TREE}));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto entries{lsp::module_workspace_symbols(*module)};
+
+    const auto entry{[&](std::string_view name, std::string_view container) {
+        return std::ranges::any_of(entries, [&](const auto& found) {
+            return found.name == name && found.container == container;
+        });
+    }};
+    CHECK(entry("Box", ""));
+    CHECK(entry("new", "Box"));
+    CHECK(entry("w", "Box"));
+    CHECK(entry("red", "Color"));
+    CHECK(entry("area", "impl Shape for Box"));
+    CHECK(entry("count", "List"));
+    // Imports and tests aren't jumped to by name
+    CHECK_FALSE(entry("std", ""));
+    CHECK_FALSE(std::ranges::any_of(
+        entries, [](const auto& found) { return found.name.contains("makes one"); }));
 }
 
 TEST_CASE("document_symbols lists what a destructuring binds, not its hidden value") {

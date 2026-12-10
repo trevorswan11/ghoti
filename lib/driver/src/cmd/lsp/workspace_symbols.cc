@@ -1,37 +1,36 @@
 #include "driver/cmd/lsp/workspace_symbols.hh"
 
-#include <cctype>
 #include <string>
 #include <vector>
 
-#include <stdx/option.hh>
 #include <stdx/profiler.hh>
-#include <stdx/string.hh>
 
-#include "compiler/ast/expression.hh"
-#include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 
 namespace ghoti::lsp {
 
+namespace {
+
+auto flatten(const std::vector<outline_node>&     nodes,
+             const std::string&                   container,
+             std::vector<workspace_symbol_entry>& out) -> void {
+    for (const auto& node : nodes) {
+        // An import or a test isn't something to jump to by name
+        const bool test{node.kind == symbol_kind::FUNCTION && node.detail == "test"};
+        if (node.kind == symbol_kind::MODULE || test) { continue; }
+        out.push_back(
+            {.name = node.name, .kind = node.kind, .range = node.named, .container = container});
+        flatten(node.children, node.name, out);
+    }
+}
+
+} // namespace
+
 auto module_workspace_symbols(const mod::module_t& module) -> std::vector<workspace_symbol_entry> {
     PROFILE_FUNCTION();
     std::vector<workspace_symbol_entry> out;
-
-    for (const auto root_id : module.ast) {
-        const auto decl{module.ast.get_as_opt<ast::decl_stmt>(root_id)};
-        if (!decl || decl->is_synthesized) { continue; }
-        const auto name_ident{module.ast.get_as_opt<ast::identifier_expr>(decl->name)};
-        if (!name_ident) { continue; }
-
-        out.emplace_back<workspace_symbol_entry>({
-            .name  = std::string{name_ident->name},
-            .kind  = symbol_kind_of(module, *decl),
-            .range = {module.ast.location_of(decl->name), module.ast.end_location_of(decl->name)},
-        });
-    }
-
+    flatten(outline_of(module), {}, out);
     return out;
 }
 
