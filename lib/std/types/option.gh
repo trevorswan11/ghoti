@@ -22,7 +22,7 @@ test Option "map transforms the some variant" {
 
 test Option "map keeps none as none" {
     let a: Option(i32) = .empty;
-    let mapped = a.map(fn(val: i32): []u8 {
+    let mapped = a.map(fn(_: i32): []u8 {
         return "unreachable";
     });
     @expect(mapped == .none);
@@ -30,7 +30,7 @@ test Option "map keeps none as none" {
 
 test Option "map changes the payload type" {
     let a: Option(i32) = .of(1);
-    let mapped = a.map(fn(val: i32): []u8 {
+    let mapped = a.map(fn(_: i32): []u8 {
         return "Hello, World!";
     });
     @expect(match (mapped) {

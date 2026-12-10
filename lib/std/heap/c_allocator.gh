@@ -5,7 +5,6 @@
 import std;
 
 const mem = std.mem;
-const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
 
 /// The alignment every `malloc` result has, whatever its size.

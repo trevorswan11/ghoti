@@ -149,7 +149,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         return leaked;
     };
 
-    pub const test_runner = fn(args: [][:0]u8, tests: []Test): i32 {
+    pub const test_runner = fn(_args: [][:0]u8, tests: []Test): i32 {
         let mut failures: usize = 0;
         let mut skipped: usize = 0;
         for (tests) |entry| {
