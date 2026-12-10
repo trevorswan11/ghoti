@@ -57,10 +57,10 @@ struct token {
         const auto bits{read<usize>(data[i + 4])};
         for (usize bit{0}; bit < legend["tokenModifiers"].size(); ++bit) {
             if ((bits >> bit) & 1U) {
-                found.modifiers.push_back(read<std::string>(legend["tokenModifiers"][bit]));
+                found.modifiers.emplace_back(read<std::string>(legend["tokenModifiers"][bit]));
             }
         }
-        out.push_back(std::move(found));
+        out.emplace_back(std::move(found));
     }
     return out;
 }

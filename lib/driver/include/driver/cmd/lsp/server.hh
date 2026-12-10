@@ -91,6 +91,12 @@ class lsp_server final : public command {
         std::string  text;
     };
 
+    // Each open document's last whole semantic tokens, which a delta request edits
+    struct semantic_result {
+        std::string      id;
+        std::vector<u32> data;
+    };
+
   private:
     // Handles events in order, answering in-batch cancelled requests unrun; false on `exit`
     auto handle_batch(std::vector<lsp::server_event> batch, state& server) -> bool;
@@ -221,11 +227,6 @@ class lsp_server final : public command {
     ankerl::unordered_dense::map<u64, document_versions> versions_analyzed_;
     // What each file's diagnostics were last published as, by its canonical path
     ankerl::unordered_dense::map<std::string, lsp::json> published_;
-    // Each open document's last whole semantic tokens, which a delta request edits
-    struct semantic_result {
-        std::string      id;
-        std::vector<u32> data;
-    };
     ankerl::unordered_dense::map<std::string, semantic_result> semantic_results_;
     u64                                                        next_semantic_result_{0};
     // What each file's diagnostics are now, for a client that asks for them
