@@ -30,8 +30,7 @@ namespace {
 
 constexpr std::string_view URI{"file:///refactors.gh"};
 
-// What `source` reports as errors, and the refactors offered where `selected` is written: over
-// all of it, or at its start when `cursor` is set
+// What `source` reports as errors, and the refactors offered where `selected` is written
 struct refactored {
     std::string              source;
     std::vector<std::string> errors;

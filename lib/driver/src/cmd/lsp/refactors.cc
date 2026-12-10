@@ -72,7 +72,7 @@ class refactoring {
 
     // Where an expression starts, which for one written after its first operand is that operand's
     [[nodiscard]] auto start_of(ast::node_id node) const -> source_location {
-        for (;;) {
+        while (true) {
             const auto first{[&]() -> stdx::option<ast::node_id> {
                 if (const auto e{tree().get_as_opt<ast::call_expr>(node)}) {
                     return ast::node_id{e->function};
