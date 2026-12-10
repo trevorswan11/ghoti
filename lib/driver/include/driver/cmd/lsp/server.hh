@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <gsl/span>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -134,6 +135,19 @@ class lsp_server final : public command {
         -> lsp::request_result<lsp::json>;
     auto handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
+    auto handle_will_rename_files(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+
+    // One replacement of a span's text
+    struct text_replacement {
+        located_span at;
+        std::string  text;
+    };
+    // A `WorkspaceEdit` making `replacements`, versioned when the client takes it, every edit
+    // annotated with `annotation` for a client to confirm
+    auto workspace_edit(lsp::analysis_snapshot&           snap,
+                        gsl::span<const text_replacement> replacements,
+                        stdx::option<lsp::json>           annotation) -> lsp::json;
     auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_workspace_symbol(lsp::json_view                          message,
