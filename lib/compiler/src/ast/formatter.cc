@@ -1982,6 +1982,10 @@ auto formatter::visit(node_id id, const initializer_expr& node) -> syntax::doc_i
         [&](usize i) {
             const auto& init{inits[i]};
             if (!init.member) { return format(init.value); }
+            // `.|name|` keeps its short spelling
+            if (init.shorthand) {
+                return doc_manager_.concat({doc_manager_.text("."), format(init.value)});
+            }
             return doc_manager_.concat(
                 {format(*init.member),
                  assigned_value(ast_.end_location_of(*init.member).line, init.value)});

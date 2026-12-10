@@ -22,28 +22,30 @@ namespace ghoti::tests {
                                           const lsp::rename_target&  rename,
                                           std::string_view           new_name)
     -> std::vector<std::pair<std::filesystem::path, std::string>> {
-    ankerl::unordered_dense::map<std::string, std::vector<source_span>> spans_by_file;
-    const auto add{[&](const located_span& at) {
-        auto& spans{spans_by_file[path_utils::display(at.path)]};
-        if (!std::ranges::contains(spans, at.span)) { spans.emplace_back(at.span); }
-    }};
-    for (const auto& name : rename.names) { add(name); }
-    for (const auto& mention : rename.doc_mentions) { add(mention); }
+    using change = std::pair<source_span, std::string>;
+    ankerl::unordered_dense::map<std::string, std::vector<change>> changes_by_file;
+    for (auto& edit : lsp::rename_edits(rename, new_name)) {
+        auto&      changes{changes_by_file[path_utils::display(edit.at.path)]};
+        const bool seen{
+            std::ranges::any_of(changes, [&](const change& c) { return c.first == edit.at.span; })};
+        if (!seen) { changes.emplace_back(edit.at.span, std::move(edit.text)); }
+    }
 
     std::vector<std::pair<std::filesystem::path, std::string>> out;
     for (const auto& [path, module] : manager) {
-        const auto spans{spans_by_file.find(path_utils::display(path))};
-        if (spans == spans_by_file.end()) { continue; }
+        const auto changes{changes_by_file.find(path_utils::display(path))};
+        if (changes == changes_by_file.end()) { continue; }
         std::string text{std::string_view{module->source}};
-        auto        ordered{spans->second};
+        auto        ordered{changes->second};
         // Last first, so each replacement leaves the earlier offsets alone
-        std::ranges::sort(ordered, [](const source_span& a, const source_span& b) {
-            return a.start.line != b.start.line ? a.start.line > b.start.line
-                                                : a.start.column > b.start.column;
+        std::ranges::sort(ordered, [](const change& a, const change& b) {
+            return a.first.start.line != b.first.start.line
+                       ? a.first.start.line > b.first.start.line
+                       : a.first.start.column > b.first.start.column;
         });
-        for (const auto& span : ordered) {
+        for (const auto& [span, replacement] : ordered) {
             const auto start{lsp::offset_of(text, span.start)};
-            text.replace(start, lsp::offset_of(text, span.end) - start, new_name);
+            text.replace(start, lsp::offset_of(text, span.end) - start, replacement);
         }
         out.emplace_back(path, std::move(text));
     }

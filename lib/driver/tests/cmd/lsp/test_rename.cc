@@ -73,18 +73,19 @@ struct outcome {
     usize       diagnostics{0};
 };
 
-[[nodiscard]] auto rename(std::string_view word, std::string_view new_name, usize nth = 0)
+[[nodiscard]] auto
+rename_in(std::string_view source, std::string_view word, std::string_view new_name, usize nth = 0)
     -> outcome {
     const std::filesystem::path path{"rename_main.gh"};
     mod::overlay_loader         loader;
-    CHECK(loader.add(path, std::string{SOURCE}));
+    CHECK(loader.add(path, std::string{source}));
     auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto                 module{UNWRAP(session->analyze(path))};
     const auto&                manager{session->get_manager()};
     const lsp::reference_index references{manager};
     const lsp::relation_index  relations{manager};
     const auto                 target{lsp::rename_target_at(
-        manager, references, relations, *module, position_of(SOURCE, word, nth), [](const auto&) {
+        manager, references, relations, *module, position_of(source, word, nth), [](const auto&) {
             return true;
         })};
     if (!target) { return {.text = {}, .refusal = target.error()}; }
@@ -103,6 +104,11 @@ struct outcome {
     const auto renamed_module{UNWRAP(renamed_session->analyze(path))};
     return {
         .text = text, .refusal = {}, .diagnostics = renamed_module->printable_diagnostics().size()};
+}
+
+[[nodiscard]] auto rename(std::string_view word, std::string_view new_name, usize nth = 0)
+    -> outcome {
+    return rename_in(SOURCE, word, new_name, nth);
 }
 
 } // namespace
@@ -229,6 +235,33 @@ TEST_CASE("rename refuses a name an @cfg condition uses, since conditions aren't
         })};
     REQUIRE_FALSE(target);
     CHECK(target.error().contains("@cfg"));
+}
+
+TEST_CASE("rename splits a `.|name|` field once the field and the binding part ways") {
+    constexpr std::string_view source{"const P = struct { size: i32, other: i32 };\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    const p = P{ .size = 1, .other = 2 };\n"
+                                      "    let .{ .|size| } = p;\n"
+                                      "    return size + p.other;\n"
+                                      "};\n"};
+
+    // The binding, renamed from a use, keeps the field's name
+    const auto binding{rename_in(source, "size", "sz", 3)};
+    INFO(binding.refusal);
+    INFO(binding.text);
+    CHECK(binding.diagnostics == 0);
+    CHECK(binding.text.contains("    let .{ .size = |sz| } = p;\n"));
+    CHECK(binding.text.contains("    return sz + p.other;\n"));
+    CHECK(binding.text.contains("P{ .size = 1, .other = 2 }"));
+
+    // The field keeps the binding's name
+    const auto field{rename_in(source, "size", "cap", 0)};
+    INFO(field.refusal);
+    INFO(field.text);
+    CHECK(field.diagnostics == 0);
+    CHECK(field.text.contains("struct { cap: i32, other: i32 }"));
+    CHECK(field.text.contains("    let .{ .cap = |size| } = p;\n"));
+    CHECK(field.text.contains("    return size + p.other;\n"));
 }
 
 } // namespace ghoti::tests

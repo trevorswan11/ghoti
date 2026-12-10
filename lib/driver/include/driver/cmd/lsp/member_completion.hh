@@ -35,6 +35,10 @@ receiver_member_completions(const mod::module_manager&                  manager,
                                                const completion_context&  context) -> json;
 
 // After the `.` opening an entry of `Type{ ... }`: the fields of `Type` no entry names yet
+// The fields a struct pattern's `.|` can bind that its other entries leave out
+[[nodiscard]] auto pattern_field_completions(const mod::module_t&      module,
+                                             const completion_context& context) -> json;
+
 [[nodiscard]] auto field_name_completions(const mod::module_manager& manager,
                                           const mod::module_t&       module,
                                           const completion_context&  context) -> json;

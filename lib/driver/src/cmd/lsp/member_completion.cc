@@ -569,6 +569,49 @@ auto field_name_completions(const mod::module_manager& manager,
     return out;
 }
 
+auto pattern_field_completions(const mod::module_t& module, const completion_context& context)
+    -> json {
+    PROFILE_FUNCTION();
+    if (!context.dot) { return nullptr; }
+    const auto& tree{module.ast};
+
+    // The innermost pattern around the `.` whose struct type analysis noted
+    const auto                                 before{[](source_location a, source_location b) {
+        return a.line < b.line || (a.line == b.line && a.column <= b.column);
+    }};
+    stdx::option<const sema::types::struct_t&> found;
+    stdx::option<source_location>              found_start;
+    for (const auto id : tree.nodes_of<ast::initializer_expr>()) {
+        const auto start{tree.location_of(id)};
+        if (!before(start, *context.dot) || !before(*context.dot, tree.end_location_of(id))) {
+            continue;
+        }
+        if (found_start && before(start, *found_start)) { continue; }
+        const auto type{module.get_sema_type_opt(id)};
+        const auto st{type ? type->get_data().as_opt<sema::types::struct_t>() : stdx::none};
+        if (!st) { continue; }
+        found.emplace(*st);
+        found_start = start;
+    }
+    if (!found) { return nullptr; }
+
+    auto out = json::array();
+    for (usize i{0}; i < found->field_names.size(); ++i) {
+        const auto name{found->field_names[i]};
+        if (std::ranges::contains(context.written, name)) { continue; }
+        if (&found->enclosing != &module && !found->is_field_public(i)) { continue; }
+        json item = {
+            {"label", std::string{name}},
+            {"kind", std::to_underlying(completion_kind::FIELD)},
+        };
+        if (i < found->fields.size() && found->fields[i]) {
+            item.set("detail", found->fields[i]->to_string());
+        }
+        out.push_back(ranked(std::move(item), completion_rank::MEMBER));
+    }
+    return out;
+}
+
 auto match_arm_completions(const mod::module_t&      module,
                            source_location           target,
                            const completion_context& context) -> json {

@@ -1240,6 +1240,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A type that doesn't implement an `impl I` parameter's interface gets a fix deriving `I` when every member of `I` has a default and the type is the program's own struct, union or enum: added to its `@[derive(...)]` list, or a new list on its declaration's line (#987)
 - Fixed: the compiler crashed when a call made at compile time passed a reference into compile-time memory to a parameter its body read at compile time (#987)
 - Fixed: the language server's analysis threads ran on the platform's default thread stack, 512 KB on macOS, so deep compile-time evaluation that the command line handled crashed the server. They now get the 64 MB stack the `ghoti` executable's main thread has (#987)
+- The language server handles `.|name|` pattern fields: completion after `.|` offers the fields the pattern's other entries leave out, rename splits one into `.field = |binding|` when the field or the binding is renamed and the other isn't, and the field is found at its `.` by hover, definition and references (#986)
+- Fixed: renaming a field, or finding its references, missed the field names written in struct patterns (#986)
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file
@@ -1597,6 +1599,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `.{}` didn't initialize a zero-length array
 - An array read from memory as a vector, as `let v: @Vector(16, u8) = *p;`, is one vector load instead of a load and an insert per lane, which aarch64 didn't fold back together
 
+- A struct pattern binds a field to a name of its own with `.|name|`, which is `.name = |name|`: `let .{ .|size|, .ctrl = .some(|c|) } = self;`. The capture's modifier comes along, as `.|&mut size|`, and a raw name works, as `.|@"type"|`. It names a field, so an array pattern rejects it, suggesting `|name|`, and a duplicate or private field is reported at its `.` (#986)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
     - A message known at compile time is still a constant; any other is passed to `panic_handler` or `assert_handler` as it is

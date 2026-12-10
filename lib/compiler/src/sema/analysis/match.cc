@@ -805,7 +805,27 @@ auto analyzer::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_co
     }};
     const auto named{
         std::ranges::count_if(entries, [](const auto& e) { return !e.first.empty(); })};
+
+    // A `.|x|` entry is reported at its `.`, the start of what was written
+    const auto written{src.as_opt<ast::node_id>().and_then(
+        [&](ast::node_id id) { return u_.source->ast.get_as_opt<ast::initializer_expr>(id); })};
+    const auto shorthand_at{[&](usize i) -> stdx::option<ast::node_id> {
+        if (!written || i >= written->initializers.size()) { return stdx::none; }
+        const auto& entry{written->initializers[i]};
+        if (!entry.shorthand || !entry.member) { return stdx::none; }
+        return ast::node_id{*entry.member};
+    }};
+
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
+        for (usize i{0}; i < entries.size(); ++i) {
+            if (const auto member{shorthand_at(i)}) {
+                return mismatch(*member,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                fmt::format("An array pattern lists its elements by position; "
+                                            "write `|{}|` to bind this one",
+                                            entries[i].first));
+            }
+        }
         if (named != 0) {
             return mismatch(src,
                             sema::error::ILLEGAL_MATCH_PATTERN,
@@ -846,10 +866,14 @@ auto analyzer::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_co
     }
 
     TRY(comp_.require_fields(u_, src, type));
+    // The fields a pattern names are the type's, which completion offers
+    note_expected(src, type);
     auto                                           out{make_node(pattern::node_kind::RECORD, type)};
     ankerl::unordered_dense::set<std::string_view> seen;
-    for (const auto& [name, sub_pat] : entries) {
-        const auto& at{src_of(sub_pat)};
+    for (usize i{0}; i < entries.size(); ++i) {
+        const auto& [name, sub_pat]{entries[i]};
+        const auto  member{shorthand_at(i)};
+        const auto& at{member ? source{*member} : src_of(sub_pat)};
         if (name.empty()) {
             return mismatch(at,
                             sema::error::ILLEGAL_MATCH_PATTERN,
@@ -897,6 +921,8 @@ auto analyzer::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_co
                                         comp_.ctx().type_display_name(type)));
         }
 
+        // The name is a use of the field, which references and rename find
+        note_init_field(pat, name, type, *index);
         auto&      field_type{st->type_at(*index)};
         auto       sub{TRY(pattern_node(sub_pat, field_type, place_is_const, false))};
         const bool bit_packed{st->is_bit_packed()};
