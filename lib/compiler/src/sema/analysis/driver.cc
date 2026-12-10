@@ -915,7 +915,8 @@ auto compilation::report(const unit&                          u,
                          const source&                        src,
                          sema::error                          code,
                          std::string                          message,
-                         const stdx::option<diagnostic_note>& note) -> stdx::err<stop> {
+                         const stdx::option<diagnostic_note>& note,
+                         std::vector<diagnostic_fix>          fixes) -> stdx::err<stop> {
     auto        span{span_of(u, src)};
     const auto* origin{u.source.get()};
     ++reports_;
@@ -928,6 +929,8 @@ auto compilation::report(const unit&                          u,
                 "{} (required by {}:{})", message, u.source->path.generic_string(), span.start);
             span   = span_of(root_unit(), source{*main->node});
             origin = root_unit().source.get();
+            // A fix edits the text it was written for, which isn't `main`'s
+            fixes.clear();
         }
     }
 
@@ -941,6 +944,9 @@ auto compilation::report(const unit&                          u,
     sema::diagnostic d{std::move(message), code, span};
     d.set_origin(*origin);
     if (note) { d.with_note(note->text, note->at); }
+    for (auto& fix : fixes) {
+        d.with_fix(std::move(fix.title), std::move(fix.edits), fix.applicability);
+    }
     if (origin_hint_ && code == sema::error::TYPE_MISMATCH &&
         origin_hint_->origin.get() == origin && origin_hint_->span == span) {
         d.with_note(origin_hint_->note.text, origin_hint_->note.at);

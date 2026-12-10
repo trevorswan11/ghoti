@@ -73,6 +73,25 @@ class diagnostic_converter {
         };
         if (const auto severity{severity_of(d.level)}) { entry.set("severity", *severity); }
         if (!related.empty()) { entry.set("relatedInformation", std::move(related)); }
+
+        // Fixes ride in `data`, which a client sends back when it asks for code actions; one
+        // written for another module's text is left to that module
+        if (!d.fixes.empty() && !origin) {
+            auto fixes = json::array();
+            for (const auto& fix : d.fixes) {
+                auto edits = json::array();
+                for (const auto& edit : fix.edits) {
+                    edits.push_back({{"range", range_of(edit.span, module_.source)},
+                                     {"newText", edit.replacement}});
+                }
+                fixes.push_back({
+                    {"title", fix.title},
+                    {"preferred", fix.applicability == fix_applicability::MACHINE},
+                    {"edits", std::move(edits)},
+                });
+            }
+            entry.set("data", {{"fixes", std::move(fixes)}});
+        }
         return entry;
     }
 

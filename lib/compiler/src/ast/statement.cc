@@ -340,8 +340,18 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
     }
 
     if (auto msg{validate_modifiers(modifiers)}) {
-        return make_syntax_err(
-            std::move(msg).value(), syntax::error::ILLEGAL_DECL_MODIFIERS, start_token);
+        syntax::diagnostic error{
+            std::move(msg).value(), syntax::error::ILLEGAL_DECL_MODIFIERS, start_token};
+        // A declaration with no binding keyword takes whichever one it means
+        if ((modifiers & (decl_modifiers::MUT | decl_modifiers::LET | decl_modifiers::COMPTIME)) ==
+            decl_modifiers{}) {
+            const auto at{source_span::point({start_token.line, start_token.column})};
+            for (const std::string_view keyword : {"const", "let", "let mut"}) {
+                error.with_fix(fmt::format("Add '{}'", keyword),
+                               {{.span = at, .replacement = fmt::format("{} ", keyword)}});
+            }
+        }
+        return stdx::err{std::move(error)};
     }
 
     if (starts_destructure_pattern(parser)) {

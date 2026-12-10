@@ -30,6 +30,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 
@@ -658,6 +659,33 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
     }};
     const bool generic{comp_.closure_generic(type_of(value)).has_value()};
 
+    // Copying each borrowed name into the literal written in the escaping expression
+    const auto copy_fixes{[&](const std::vector<std::string_view>& names) {
+        std::vector<diagnostic_fix> fixes;
+        const auto                  node{src.as_opt<ast::node_id>()};
+        if (!node) { return fixes; }
+        const auto& tree{u_.source->ast};
+        const auto  start{tree.location_of(*node)};
+        const auto  end{tree.end_location_of(*node)};
+        for (const auto id : tree.nodes_of<ast::function_expr>()) {
+            const auto& fn{tree.get_as<ast::function_expr>(id)};
+            const auto  at{tree.location_of(id)};
+            if (!fn.body || at < start || end < at) { continue; }
+            for (const auto name : names) {
+                const auto listed{std::ranges::find_if(fn.captures, [&](const auto& entry) {
+                    return tree.get_as<ast::identifier_expr>(entry.name).name == name;
+                })};
+                fixes.push_back({
+                    .title = fmt::format("Copy '{}' into the closure", name),
+                    .edits = {listed == fn.captures.end() ? add_capture_edit(tree, fn, name)
+                                                          : copy_capture_edit(tree, *listed)},
+                });
+            }
+            break;
+        }
+        return fixes;
+    }};
+
     // Frame-borrowing literals cannot escape via returns, `let`s, `fn(...)`, or aggregates
     for (const auto literal : closures_reached(written)) {
         const auto made{values_.find(literal)};
@@ -679,7 +707,9 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
                    : fmt::format("The returned value holds a closure that borrows {} from its "
                                  "enclosing function; {}",
                                  listed,
-                                 advice(names)));
+                                 advice(names)),
+            stdx::none,
+            copy_fixes(names));
     }
 
     // An erased callable borrows its closure's environment from this frame

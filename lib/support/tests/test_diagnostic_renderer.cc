@@ -77,6 +77,23 @@ TEST_CASE("A span underlines its whole extent with its label inline") {
 )");
 }
 
+TEST_CASE("A fix prints as help below the snippet") {
+    const source_file file{std::string_view{"const x = 1\n"}};
+    test_diagnostic   diag{
+        "Expected ';', found the end of input", render_error::UNKNOWN_NAME, span(0, 11, 11)};
+    diag.with_fix("Insert missing ';'",
+                  {{.span = span(0, 11, 11), .replacement = ";"}},
+                  fix_applicability::MACHINE);
+    CHECK(render(diag, file) == R"(error[UNKNOWN_NAME]: Expected ';', found the end of input
+  --> src/a.gh:1:12
+   |
+ 1 | const x = 1
+   |            ^
+   |
+   = help: Insert missing ';'
+)");
+}
+
 TEST_CASE("A secondary label to the left hangs below on a pipe") {
     const source_file file{std::string_view{
         "const id = fn(comptime T: type, x: u64): usize { return @sizeOf(T) + x - x; };\n"}};

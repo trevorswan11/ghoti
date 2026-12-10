@@ -639,6 +639,13 @@ auto render_diagnostic(std::ostream&                         os,
         section sec{source, {{note->at->span, "", false}}};
         snippets.render(sec, "-->");
     }
+    // Like a note, a fix sits below a bar when nothing else did
+    if (!diag.fixes.empty() && plain_notes.empty() && located_notes.empty() && !sections.empty()) {
+        snippets.write_bar();
+    }
+    for (const auto& fix : diag.fixes) {
+        os << ' ' << std::string(gutter, ' ') << paint.bold(" = help") << ": " << fix.title << '\n';
+    }
     return os;
 }
 
