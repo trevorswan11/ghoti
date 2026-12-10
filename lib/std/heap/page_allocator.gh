@@ -20,7 +20,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
     pub const resize = fn(
         &mut self,
         memory: []mut u8,
-        alignment: std.mem.Alignment,
+        _: std.mem.Alignment,
         new_len: usize,
         _: usize,
     ): bool {

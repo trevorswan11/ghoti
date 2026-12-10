@@ -28,6 +28,7 @@
 #include "compiler/module/module.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/builtin_file.hh"
+#include "driver/cmd/lsp/cfg_hints.hh"
 #include "driver/cmd/lsp/code_actions.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
@@ -1461,10 +1462,19 @@ auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 rev
     std::erase_if(versions_analyzed_,
                   [revision](const auto& entry) { return entry.first < revision; });
 
-    bool changed{false};
+    bool       changed{false};
+    const auto snapshot{store.shared_snapshot()};
     for (auto& [touched_path, diagnostics] : store.take_pending_diagnostics()) {
         const auto key{document_key(touched_path)};
         const auto version{versions.find(key)};
+        // An open document also fades the `@cfg` arms this configuration leaves out
+        const auto shown{version != versions.end() && snapshot ? snapshot->module_of(touched_path)
+                                                               : stdx::none};
+        if (shown) {
+            for (const auto hint : lsp::inactive_cfg_hints(*shown, snapshot->ctx())) {
+                diagnostics.push_back(lsp::json{hint});
+            }
+        }
         changed |= reports_.record(key,
                                    touched_path,
                                    lsp::json{diagnostics.view()},

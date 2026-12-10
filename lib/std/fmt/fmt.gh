@@ -11,7 +11,6 @@ pub const write_literal = spec_.write_literal;
 const validate = spec_.validate;
 const next_placeholder = spec_.next_placeholder;
 const Placeholder = spec_.Placeholder;
-const Kind = spec_.Kind;
 
 test {
     import "spec.gh";
@@ -162,14 +161,6 @@ pub const format_value = fn(w: &mut dyn Writer, value: auto, spec: Spec): Result
         .struct => format_struct(w, value, spec),
         .union => format_union(w, value, spec),
         _ => @compileError("no formatter for " ++ @typeName(T)),
-    };
-};
-
-/// Whether `spec` names `kind` explicitly
-const has_kind = fn(spec: Spec, kind: Kind): bool {
-    return match (spec.kind) {
-        .some => |k| k == kind,
-        .none => false,
     };
 };
 

@@ -5,7 +5,7 @@ import std;
 
 import "verify.gh" as verify;
 
-const Fnv1a = fn(comptime T: type, comptime prime: T, comptime offset: T): type {
+const Fnv1a = fn(comptime T: type, comptime _prime: T, comptime _offset: T): type {
     return struct { value: T };
 };
 

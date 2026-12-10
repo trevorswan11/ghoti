@@ -42,7 +42,7 @@ test Result "== against a success value, an error and another result" {
 
 test Result "map transforms ok variant" {
     let a: Result(i32, bool) = .{ .ok = 1 };
-    let mapped = a.map(fn(val: i32): []u8 {
+    let mapped = a.map(fn(_: i32): []u8 {
         return "Hello, World!";
     });
 
@@ -54,7 +54,7 @@ test Result "map transforms ok variant" {
 
 test Result "map_err transforms error variant" {
     let a: Result(void, i32) = .{ .err = 1 };
-    let mapped = a.map_err(fn(val: i32): bool {
+    let mapped = a.map_err(fn(_: i32): bool {
         return false;
     });
 
@@ -97,7 +97,7 @@ test Result "is_ok, is_err and their predicate forms" {
     @expect(err.is_err_and(fn(e: &u8): bool {
         return *e == 2;
     }));
-    @expect(!err.is_ok_and(fn(v: &i32): bool {
+    @expect(!err.is_ok_and(fn(_: &i32): bool {
         return true;
     }));
 }
@@ -122,7 +122,7 @@ test Result "unwrap, expect, unwrap_err, unwrap_or and unwrap_or_else" {
     @expect(err.unwrap_or_else(fn(e: u8): i32 {
         return @as(i32, e) * 10;
     }) == 20);
-    @expect(ok.unwrap_or_else(fn(e: u8): i32 {
+    @expect(ok.unwrap_or_else(fn(_: u8): i32 {
         return 0;
     }) == 4);
 }
@@ -155,7 +155,7 @@ test Result "inspect and inspect_err" {
     _ = err.inspect_err(fn(e: &u8): void |&mut seen_err| {
         seen_err = *e;
     });
-    _ = err.inspect(fn(v: &i32): void |&mut seen| {
+    _ = err.inspect(fn(_: &i32): void |&mut seen| {
         seen = 100;
     });
     @expect(seen == 4 and seen_err == 2);
