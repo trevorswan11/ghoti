@@ -170,6 +170,8 @@ class lsp_server final : public command {
     bool shutdown_received_{false};
     // Whether the client takes `documentChanges` in a workspace edit, which carry versions
     bool versioned_edits_{false};
+    // The client confirms an edit annotated as needing it
+    bool change_annotations_{false};
     bool snippets_{false}; // The client inserts a completion written as a snippet
     bool markdown_hover_{true};
     // Per navigation request, whether the client takes `LocationLink`s

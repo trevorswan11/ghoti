@@ -762,6 +762,11 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
                            .member("workspace")
                            .member("workspaceEdit")
                            .value("documentChanges", false);
+    change_annotations_ = params.member("capabilities")
+                              .member("workspace")
+                              .member("workspaceEdit")
+                              .member("changeAnnotationSupport")
+                              .is_object();
 
     const auto document{params.member("capabilities").member("textDocument")};
     definition_links_      = document.member("definition").value("linkSupport", false);
@@ -1107,10 +1112,13 @@ auto lsp_server::handle_prepare_rename(lsp::json_view message, lsp::analysis_sna
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    const auto target{lsp::rename_target_at(
-        snap.manager(), snap.references(), *at->module, at->target, [this](const auto& path) {
-            return is_editable(path);
-        })};
+    const auto target{
+        lsp::rename_target_at(snap.manager(),
+                              snap.references(),
+                              snap.relations(),
+                              *at->module,
+                              at->target,
+                              [this](const auto& path) { return is_editable(path); })};
     if (!target) { return lsp::request_failed(target.error()); }
     return lsp::json{
         {"range", lsp::range_of(target->origin, at->module->source)},
@@ -1130,11 +1138,22 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         return lsp::request_failed(std::move(*invalid));
     }
 
-    const auto target{lsp::rename_target_at(
-        snap.manager(), snap.references(), *at->module, at->target, [this](const auto& path) {
-            return is_editable(path);
-        })};
+    const auto target{
+        lsp::rename_target_at(snap.manager(),
+                              snap.references(),
+                              snap.relations(),
+                              *at->module,
+                              at->target,
+                              [this](const auto& path) { return is_editable(path); })};
     if (!target) { return lsp::request_failed(target.error()); }
+    if (auto conflict{lsp::rename_conflict(snap.manager(), snap.relations(), *target, *new_name)}) {
+        return lsp::request_failed(std::move(*conflict));
+    }
+
+    // Strings analysis couldn't tie to the field are left alone, which the client confirms
+    constexpr std::string_view FIELD_STRINGS{"unresolved-field-strings"};
+    const bool                 annotated{target->unresolved_field_strings > 0 && versioned_edits_ &&
+                                         change_annotations_};
 
     // Grouped by file, in the order each file is first reached
     std::vector<std::pair<std::filesystem::path, lsp::json>> edits_by_file;
@@ -1145,15 +1164,15 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         if (file == edits_by_file.end()) {
             file = edits_by_file.emplace(edits_by_file.end(), loc.path, lsp::json::array());
         }
-        file->second.push_back({
+        lsp::json edit = {
             {"range", locations.range_of(loc)},
             {"newText", *new_name},
-        });
+        };
+        if (annotated) { edit.set("annotationId", FIELD_STRINGS); }
+        file->second.push_back(std::move(edit));
     };
-    add_edit(target->definition);
-    for (const auto& ref : target->references) {
-        if (ref != target->definition) { add_edit(ref); }
-    }
+    for (const auto& name : target->names) { add_edit(name); }
+    for (const auto& mention : target->doc_mentions) { add_edit(mention); }
 
     // Versioned when the client takes it, so an edit computed for an older buffer is refused
     if (versioned_edits_) {
@@ -1170,7 +1189,21 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
                 {"edits", std::move(edits)},
             });
         }
-        return lsp::json{{"documentChanges", std::move(document_changes)}};
+        lsp::json edit{{"documentChanges", std::move(document_changes)}};
+        if (annotated) {
+            edit.set("changeAnnotations",
+                     {{FIELD_STRINGS,
+                       {
+                           {"label", "Rename"},
+                           {"needsConfirmation", true},
+                           {"description",
+                            fmt::format("{} `@field` string(s) spelling '{}' couldn't be tied to "
+                                        "the field and are left unchanged",
+                                        target->unresolved_field_strings,
+                                        target->name)},
+                       }}});
+        }
+        return edit;
     }
 
     auto changes = lsp::json::object();

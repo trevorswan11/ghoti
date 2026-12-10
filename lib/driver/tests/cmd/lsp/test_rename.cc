@@ -3,59 +3,212 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/memory.hh>
+#include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
+#include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "helpers/rename_edits.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-constexpr std::string_view SOURCE{"import \"rename_helper.gh\";\n"
-                                  "pub const main = fn(xs: []i32): i32 {\n"
-                                  "    let mut total: i32 = @intCast(xs.len);\n"
-                                  "    for (xs) |each| {\n"
-                                  "        total += each;\n"
-                                  "    }\n"
-                                  "    let maybe: builtin.Option(i32) = .of(3);\n"
-                                  "    if (maybe) |inner| {\n"
-                                  "        total += inner;\n"
-                                  "    }\n"
-                                  "    return total + rename_helper.value;\n"
-                                  "};\n"};
+constexpr std::string_view SOURCE{
+    "/// Uses `Shape` and `Box`.\n"
+    "const Shape = interface { pub const area = fn(&self): i32; };\n"
+    "/// A `Box` with width `w`.\n"
+    "const Box = struct {\n"
+    "    w: i32,\n"
+    "    pub const new = fn(w: i32): Box { return .{ .w = w }; };\n"
+    "};\n"
+    "impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }\n"
+    "const Color = enum { red, green };\n"
+    "const Pair = fn(comptime T: type): type { return struct { a: T, b: T }; };\n"
+    "const total = fn(s: &impl Shape): i32 { return s.area(); };\n"
+    "pub const main = fn(xs: []i32): i32 {\n"
+    "    let b = Box.new(2);\n"
+    "    let c: Color = .red;\n"
+    "    let p: Pair(i32) = .{ .a = 1, .b = 2 };\n"
+    "    let w = @field(b, \"w\");\n"
+    "    const r = blk: { break :blk b.area(); };\n"
+    "    let n: i32 = @intCast(xs.len);\n"
+    "    return total(&b) + p.a + w + r + n + (if (c == Color.green) 1 else 0);\n"
+    "};\n"};
 
-// What renaming the symbol at `at` in `SOURCE` says: its name, or why it's refused
-[[nodiscard]] auto rename_at(source_location at) -> std::string {
-    mod::overlay_loader loader;
-    CHECK(loader.add("rename_helper.gh", "pub const value = 1;\n"));
-    CHECK(loader.add("rename_main.gh", std::string{SOURCE}));
+// Where the `nth` whole word `word` starts in `text`
+[[nodiscard]] auto position_of(std::string_view text, std::string_view word, usize nth = 0)
+    -> source_location {
+    usize line{0};
+    usize column{0};
+    usize seen{0};
+    for (usize i{0}; i < text.size(); ++i) {
+        const auto word_char{
+            [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }};
+        const bool starts{text.substr(i).starts_with(word) && (i == 0 || !word_char(text[i - 1])) &&
+                          (i + word.size() == text.size() || !word_char(text[i + word.size()]))};
+        if (starts && seen++ == nth) { return {line, column}; }
+        if (text[i] == '\n') {
+            ++line;
+            column = 0;
+        } else {
+            ++column;
+        }
+    }
+    FAIL("no such word");
+    return {};
+}
+
+// A rename of the `nth` `word` in `SOURCE` to `new_name`: the text after it, or why it's refused
+struct outcome {
+    std::string text;
+    std::string refusal;
+    usize       diagnostics{0};
+};
+
+[[nodiscard]] auto rename(std::string_view word, std::string_view new_name, usize nth = 0)
+    -> outcome {
+    const std::filesystem::path path{"rename_main.gh"};
+    mod::overlay_loader         loader;
+    CHECK(loader.add(path, std::string{SOURCE}));
     auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    const auto                 module{UNWRAP(session->analyze("rename_main.gh"))};
-    const lsp::reference_index references{session->get_manager()};
+    const auto                 module{UNWRAP(session->analyze(path))};
+    const auto&                manager{session->get_manager()};
+    const lsp::reference_index references{manager};
+    const lsp::relation_index  relations{manager};
     const auto                 target{lsp::rename_target_at(
-        session->get_manager(), references, *module, at, [](const auto&) { return true; })};
-    return target ? target->name : "refused: " + target.error();
+        manager, references, relations, *module, position_of(SOURCE, word, nth), [](const auto&) {
+            return true;
+        })};
+    if (!target) { return {.text = {}, .refusal = target.error()}; }
+    if (const auto conflict{lsp::rename_conflict(manager, relations, *target, new_name)}) {
+        return {.text = {}, .refusal = *conflict};
+    }
+
+    // The renamed program analyzes as cleanly as the original
+    mod::overlay_loader renamed_loader;
+    std::string         text;
+    for (const auto& [file, renamed] : renamed_sources(manager, *target, new_name)) {
+        CHECK(renamed_loader.add(file, renamed));
+        if (file.filename() == path.filename()) { text = renamed; }
+    }
+    auto       renamed_session{stdx::make_box<lsp::analysis_session>(renamed_loader, std::cerr)};
+    const auto renamed_module{UNWRAP(renamed_session->analyze(path))};
+    return {
+        .text = text, .refusal = {}, .diagnostics = renamed_module->printable_diagnostics().size()};
 }
 
 } // namespace
 
-TEST_CASE("rename takes locals, parameters and captures") {
-    CHECK(rename_at({2, 12}) == "total");
-    CHECK(rename_at({1, 20}) == "xs");
-    CHECK(rename_at({3, 14}) == "each");
-    CHECK(rename_at({4, 17}) == "each");
-    CHECK(rename_at({7, 16}) == "inner");
+TEST_CASE("rename takes a type, its uses in type position, its impl and its docs") {
+    const auto renamed{rename("Box", "Crate", 2)};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK_FALSE(renamed.text.contains("Box"));
+    CHECK(renamed.text.contains("/// A `Crate` with width `w`."));
+    CHECK(renamed.text.contains("impl Shape for Crate"));
 }
 
-TEST_CASE("rename refuses names whose uses it can't all find") {
-    // `.len` on a slice is its own declaration in the index, and declares nothing a rename knows
-    CHECK(rename_at({2, 37}).starts_with("refused"));
-    // `import "x.gh";` names its module without an alias, and type positions can use it
-    CHECK(rename_at({10, 19}).starts_with("refused"));
+TEST_CASE("rename takes a field, its initializers, its accesses and the @field string naming it") {
+    const auto renamed{rename("w", "width", 1)};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK(renamed.text.contains("width: i32,"));
+    CHECK(renamed.text.contains(".{ .width = w }"));
+    CHECK(renamed.text.contains("self.width"));
+    CHECK(renamed.text.contains("@field(b, \"width\")"));
+    // The parameter of the same name is another symbol
+    CHECK(renamed.text.contains("fn(w: i32)"));
+}
+
+TEST_CASE("rename takes a variant, a type constructor, a generic parameter, a method and a label") {
+    for (const auto& [word, new_name, nth] : {std::tuple{"red", "crimson", 0},
+                                              std::tuple{"Pair", "Couple", 0},
+                                              std::tuple{"T", "U", 0},
+                                              std::tuple{"new", "make", 0},
+                                              std::tuple{"blk", "outer", 0}}) {
+        const auto renamed{rename(word, new_name, static_cast<usize>(nth))};
+        INFO(word);
+        INFO(renamed.refusal);
+        INFO(renamed.text);
+        CHECK(renamed.refusal.empty());
+        CHECK(renamed.diagnostics == 0);
+        CHECK_FALSE(renamed.text.contains(std::string{" "} + word + "("));
+    }
+}
+
+TEST_CASE("rename of an impl's method renames the interface member and every call") {
+    const auto renamed{rename("area", "size", 1)};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK_FALSE(renamed.text.contains("area"));
+}
+
+TEST_CASE("rename refuses a name that would change what another name means") {
+    // `b` renamed to `c` would make the later uses of `b` refer to the `c` declared after it
+    CHECK_FALSE(rename("b", "c", 1).refusal.empty());
+    // A struct can't have two members named `new`
+    CHECK(rename("w", "new", 1).refusal.contains("already names"));
+}
+
+TEST_CASE("a computed @field name isn't a use of the field, so rename leaves the @field alone") {
+    mod::overlay_loader loader;
+    const std::string source{"const P = struct { x: i32, y: i32 };\n"
+                             "const sum = fn(p: P): i32 {\n"
+                             "    let mut total: i32 = 0;\n"
+                             "    unroll for (@typeInfo(P).@\"struct\".fields) |f| { total += "
+                             "@field(p, f.name); }\n"
+                             "    return total;\n"
+                             "};\n"
+                             "pub const main = fn(): i32 { return sum(.{ .x = 1, .y = 2 }); };\n"};
+    CHECK(loader.add("rename_computed.gh", source));
+    auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                 module{UNWRAP(session->analyze("rename_computed.gh"))};
+    const auto&                manager{session->get_manager()};
+    const lsp::reference_index references{manager};
+    const lsp::relation_index  relations{manager};
+    const auto                 target{lsp::rename_target_at(
+        manager, references, relations, *module, position_of(source, "y"), [](const auto&) {
+            return true;
+        })};
+    REQUIRE(target);
+    const auto at_field{position_of(source, "field")};
+    CHECK(std::ranges::none_of(
+        target->names, [&](const auto& name) { return name.span.start.line == at_field.line; }));
+}
+
+TEST_CASE("rename refuses names it can't edit every use of") {
+    // `.len` on a slice declares nothing a rename knows
+    CHECK_FALSE(rename("len", "size").refusal.empty());
+}
+
+TEST_CASE("rename refuses an import named by what it imports") {
+    mod::overlay_loader loader;
+    CHECK(loader.add("rename_import.gh",
+                     "import std;\n"
+                     "const mem = std.mem;\n"
+                     "pub const main = fn(): i32 { return 0; };\n"));
+    auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto                 module{UNWRAP(session->analyze("rename_import.gh"))};
+    const lsp::reference_index references{session->get_manager()};
+    const lsp::relation_index  relations{session->get_manager()};
+    const auto                 target{lsp::rename_target_at(
+        session->get_manager(), references, relations, *module, {1, 13}, [](const auto&) {
+            return true;
+        })};
+    REQUIRE_FALSE(target);
+    INFO(target.error());
+    CHECK(target.error().contains("alias"));
 }
 
 TEST_CASE("rename refuses a name an @cfg condition uses, since conditions aren't indexed") {
@@ -69,8 +222,11 @@ TEST_CASE("rename refuses a name an @cfg condition uses, since conditions aren't
     auto                       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto                 module{UNWRAP(session->analyze("rename_cfg.gh"))};
     const lsp::reference_index references{session->get_manager()};
+    const lsp::relation_index  relations{session->get_manager()};
     const auto                 target{lsp::rename_target_at(
-        session->get_manager(), references, *module, {0, 10}, [](const auto&) { return true; })};
+        session->get_manager(), references, relations, *module, {0, 10}, [](const auto&) {
+            return true;
+        })};
     REQUIRE_FALSE(target);
     CHECK(target.error().contains("@cfg"));
 }

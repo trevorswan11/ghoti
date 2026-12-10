@@ -2,11 +2,17 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
+#include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
@@ -17,11 +23,15 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/sema/index.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
+#include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
 #include "support/string_utils.hh"
@@ -44,24 +54,6 @@ enum class name_role : u8 {
     LABEL,
     UNKNOWN,
 };
-
-// The roles whose uses the index doesn't all record yet, so a rename would leave some behind
-[[nodiscard]] auto refusal_for(name_role role) -> stdx::option<std::string_view> {
-    switch (role) {
-    case name_role::RENAMEABLE:        return stdx::none;
-    case name_role::TYPE:              return "a type";
-    case name_role::TYPE_CONSTRUCTOR:  return "a type constructor";
-    case name_role::GENERIC_PARAMETER: return "a generic parameter";
-    case name_role::FIELD:             return "a field";
-    case name_role::VARIANT:           return "an enum variant";
-    case name_role::INTERFACE_MEMBER:  return "an interface member";
-    case name_role::MEMBER:            return "a member of a type or impl";
-    case name_role::IMPORT:            return "an import alias";
-    case name_role::LABEL:             return "a label";
-    case name_role::UNKNOWN:           return "this symbol";
-    }
-    return "this symbol";
-}
 
 // Ids carry their tag token too, so a node is known by its index
 [[nodiscard]] auto same_node(ast::node_id a, ast::node_id b) -> bool {
@@ -359,17 +351,279 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
     return found;
 }
 
+// The identifier around `target` in `source`
+[[nodiscard]] auto word_at(std::string_view source, source_location target) -> std::string_view {
+    auto start{offset_of(source, target)};
+    auto end{start};
+    while (start > 0 && string_utils::is_word(source[start - 1])) { --start; }
+    while (end < source.size() && string_utils::is_word(source[end])) { ++end; }
+    return source.substr(start, end - start);
+}
+
+// The name a symbol's node spells
+[[nodiscard]] auto spelling(const mod::module_t& m, ast::node_id name) -> std::string_view {
+    return m.ast.get_as<ast::identifier_expr>(name).name;
+}
+
+// The symbols a rename changes together: an interface member and every method implementing it,
+// whichever end the rename starts from
+[[nodiscard]] auto family_of(const mod::module_manager&     manager,
+                             const relation_index&          relations,
+                             const sema::index::symbol_ref& symbol)
+    -> std::vector<sema::index::symbol_ref> {
+    const auto root{interface_member_of(manager, symbol).value_or(symbol)};
+    auto       members{relations.implementing_members(root)};
+    if (members.empty()) { return {symbol}; }
+    members.insert(members.begin(), root);
+    return members;
+}
+
+// The `impl` block whose members declare the name `name`
+[[nodiscard]] auto impl_declaring(const mod::module_t& m, ast::node_id name)
+    -> stdx::option<const ast::impl_stmt&> {
+    for (const auto id : m.ast.nodes_of<ast::impl_stmt>()) {
+        const auto& block{m.ast.get_as<ast::impl_stmt>(id)};
+        for (const auto member : block.members) {
+            const auto decl{m.ast.get_as_opt<ast::decl_stmt>(member)};
+            if (decl && same_node(ast::node_id{decl->name}, name)) { return block; }
+        }
+    }
+    return stdx::none;
+}
+
+// The symbols sharing a namespace with `member`: its scope's, its container's and, for a type's
+// member or an impl's method, the type's fields and every impl's methods
+[[nodiscard]] auto siblings_of(const relation_index&          relations,
+                               const sema::index::symbol_ref& member)
+    -> std::vector<sema::index::symbol_ref> {
+    const auto& m{*member.owner};
+    const auto& table{m.index.symbols()};
+    const auto  declared{table.find(member.name)};
+    if (!declared) { return {}; }
+    std::vector<sema::index::symbol_ref> out;
+    const auto                           add{[&](const mod::module_t& owner, ast::node_id name) {
+        out.push_back({.owner = &owner, .name = name});
+    }};
+    const auto                           add_type{[&](const sema::index::symbol_ref& type) {
+        const auto& home{*type.owner};
+        if (const auto held{home.index.symbols().find(type.name)}) {
+            for (const auto child : home.index.symbols().children(*held)) {
+                add(home, child->name);
+            }
+        }
+        for (const auto& impl : relations.impls_for(type)) {
+            for (const auto decl_id : impl.owner->ast.get_as<ast::impl_stmt>(impl.block).members) {
+                const auto decl{impl.owner->ast.get_as_opt<ast::decl_stmt>(decl_id)};
+                if (decl) { add(*impl.owner, ast::node_id{decl->name}); }
+            }
+        }
+    }};
+
+    // An impl's method shares the namespace of the type it's written for
+    if (const auto block{impl_declaring(m, member.name)}) {
+        const auto use{m.index.of(block->target_type, m)};
+        if (use && use->symbol) { add_type(*use->symbol); }
+        for (const auto decl_id : block->members) {
+            if (const auto decl{m.ast.get_as_opt<ast::decl_stmt>(decl_id)}) {
+                add(m, ast::node_id{decl->name});
+            }
+        }
+        return out;
+    }
+
+    const auto holder{table.container(*declared)};
+    for (const auto& other : table.all()) {
+        const bool same_scope{declared->scope && other.scope == declared->scope};
+        const bool same_holder{!declared->scope && !other.scope &&
+                               other.container == declared->container};
+        if (same_scope || same_holder) { add(m, other.name); }
+    }
+    if (holder && !declared->scope) { add_type({.owner = &m, .name = holder->name}); }
+    return out;
+}
+
+// The member names a node is written as: after a `.`, in an initializer entry, or a field's own
+class member_names {
+  public:
+    [[nodiscard]] auto contains(const mod::module_t& m, ast::node_id name) -> bool {
+        auto [slot, fresh]{held_.try_emplace(&m)};
+        if (fresh) {
+            for (const auto id : m.ast.nodes_of<ast::dot_expr>()) {
+                slot->second.insert(m.ast.get_as<ast::dot_expr>(id).member.get_index());
+            }
+            for (const auto id : m.ast.nodes_of<ast::implicit_access_expr>()) {
+                slot->second.insert(m.ast.get_as<ast::implicit_access_expr>(id).member.get_index());
+            }
+        }
+        return slot->second.contains(name.get_index());
+    }
+
+  private:
+    ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
+                                 ankerl::unordered_dense::set<usize>>
+        held_;
+};
+
+// The symbols a bare name at `at` can reach: locals and parameters in scope, the module's top
+// level, and a type's members only inside the type
+[[nodiscard]] auto reachable_at(const mod::module_t& m, source_location at)
+    -> std::vector<gsl::not_null<const sema::index::symbol*>> {
+    const auto& table{m.index.symbols()};
+    auto        visible{table.visible_at(m, at)};
+    std::erase_if(visible, [&](const auto s) {
+        const auto holder{table.container(*s)};
+        if (s->scope || !holder || !holder->decl) { return false; }
+        const auto& tree{m.ast};
+        return at < tree.location_of(*holder->decl) || tree.end_location_of(*holder->decl) <= at;
+    });
+    return visible;
+}
+
+// Where the doc comment lines above and beside the declaration starting at `start` are
+auto doc_lines_at(const ankerl::unordered_dense::set<usize>& doc_lines,
+                  source_location                            start,
+                  ankerl::unordered_dense::set<usize>&       into) -> void {
+    if (doc_lines.contains(start.line)) { into.insert(start.line); }
+    for (auto line{start.line}; line > 0 && doc_lines.contains(line - 1); --line) {
+        into.insert(line - 1);
+    }
+}
+
+// The old name inside backticks on the given lines, whole words only
+auto backticked_in(const mod::module_t&                       m,
+                   const ankerl::unordered_dense::set<usize>& lines,
+                   std::string_view                           old_name,
+                   std::vector<located_span>&                 into) -> void {
+    const std::string_view source{m.source};
+    for (const auto line : lines) {
+        const auto start{m.source.offset_of({line, 0})};
+        const auto end{std::min(source.find('\n', start), source.size())};
+        const auto text{source.substr(start, end - start)};
+        bool       inside{false};
+        for (usize i{0}; i < text.size(); ++i) {
+            if (text[i] == '`') {
+                inside = !inside;
+                continue;
+            }
+            const bool at_word{inside && text.substr(i).starts_with(old_name) &&
+                               (i == 0 || !string_utils::is_word(text[i - 1])) &&
+                               (i + old_name.size() >= text.size() ||
+                                !string_utils::is_word(text[i + old_name.size()]))};
+            if (!at_word) { continue; }
+            into.push_back({.path = m.path, .span = {{line, i}, {line, i + old_name.size()}}});
+            i += old_name.size() - 1;
+        }
+    }
+}
+
+// The backticked mentions of the old name in the doc comments of each family member, of what
+// shares its container, and of each declaration a use is written in
+[[nodiscard]] auto doc_mentions(const mod::module_manager&               manager,
+                                gsl::span<const sema::index::symbol_ref> family,
+                                gsl::span<const located_span>            names,
+                                std::string_view old_name) -> std::vector<located_span> {
+    // Per module, the declarations whose docs count, and whether its `//!` does
+    struct wanted {
+        std::vector<source_location> starts;
+        bool                         module_doc{false};
+    };
+    ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>, wanted> by_module;
+    const auto start_of{[](const mod::module_t& m, const sema::index::symbol& s) {
+        return s.decl ? m.ast.location_of(*s.decl) : m.ast.location_of(s.name);
+    }};
+    for (const auto& member : family) {
+        const auto& m{*member.owner};
+        const auto& table{m.index.symbols()};
+        const auto  declared{table.find(member.name)};
+        if (!declared) { continue; }
+        auto& into{by_module[&m]};
+        into.starts.push_back(start_of(m, *declared));
+        const auto holder{table.container(*declared)};
+        into.module_doc = into.module_doc || !holder;
+        for (const auto& other : table.all()) {
+            if (!other.scope && other.container == declared->container) {
+                into.starts.push_back(start_of(m, other));
+            }
+        }
+    }
+    for (const auto& at : names) {
+        const auto m{manager.find_loaded(at.path)};
+        const auto around{m ? m->index.symbols().enclosing(at.span.start) : stdx::none};
+        if (around) { by_module[m.get()].starts.push_back(start_of(*m, *around)); }
+    }
+
+    std::vector<located_span> out;
+    for (const auto& [m, want] : by_module) {
+        ankerl::unordered_dense::set<usize> doc_lines;
+        ankerl::unordered_dense::set<usize> module_lines;
+        syntax::lexer                       lexer{std::string_view{m->source}};
+        for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
+             token = lexer.advance()) {
+            if (token.type == syntax::token_type_t::DOC_COMMENT) { doc_lines.insert(token.line); }
+            if (token.type == syntax::token_type_t::MODULE_DOC_COMMENT) {
+                module_lines.insert(token.line);
+            }
+        }
+        ankerl::unordered_dense::set<usize> lines;
+        for (const auto start : want.starts) { doc_lines_at(doc_lines, start, lines); }
+        if (want.module_doc) { lines.insert(module_lines.begin(), module_lines.end()); }
+        backticked_in(*m, lines, old_name, out);
+    }
+    std::ranges::sort(
+        out, {}, [](const located_span& at) { return std::tie(at.path, at.span.start); });
+    const auto repeated{std::ranges::unique(out)};
+    out.erase(repeated.begin(), repeated.end());
+    return out;
+}
+
+// How many `@field(x, "name")` strings spell the old name without analysis tying them to a field
+[[nodiscard]] auto unresolved_field_strings(const mod::module_manager& manager,
+                                            std::string_view           old_name) -> usize {
+    usize count{0};
+    manager.each_module([&](const std::filesystem::path&, const mod::module_t& m) {
+        for (const auto id : m.ast.nodes_of<ast::call_expr>()) {
+            const auto& call{m.ast.get_as<ast::call_expr>(id)};
+            if (ast::node_id{call.function}.get_builtin() != syntax::builtin_t::FIELD ||
+                call.arguments.size() != 2) {
+                continue;
+            }
+            const auto arg{call.arguments[1].as_opt<ast::expr_handle>()};
+            const auto text{arg ? m.ast.get_as_opt<ast::string_expr>(ast::node_id{*arg})
+                                : stdx::none};
+            if (!text || text->value != old_name) { continue; }
+            const auto at{m.ast.location_of(ast::node_id{*arg})};
+            if (!m.index.at({at.line, at.column + 1})) { ++count; }
+        }
+    });
+    return count;
+}
+
 } // namespace
 
 auto rename_target_at(const mod::module_manager& manager,
                       const reference_index&     references,
+                      const relation_index&      relations,
                       const mod::module_t&       module,
                       source_location            target,
                       const editable_file& may_edit) -> stdx::result<rename_target, std::string> {
     PROFILE_FUNCTION();
     const auto origin{name_at(module, target)};
     const auto definition{definition_location_at(manager, module, target)};
-    if (!origin || !definition) {
+    const auto symbol{symbol_at(manager, module, target)};
+    // `import std;` names a module without declaring a symbol
+    if (!symbol) {
+        const auto word{word_at(std::string_view{module.source}, target)};
+        for (const auto id : module.ast.nodes_of<ast::import_stmt>()) {
+            const auto& import_node{module.ast.get_as<ast::import_stmt>(id)};
+            const auto  named{import_node.get_name(module.ast)};
+            if (named && named->second == word && !import_node.alias) {
+                return stdx::err{fmt::format(
+                    "'{}' is named by what it imports; give the import an alias with `as` first",
+                    word)};
+            }
+        }
+    }
+    if (!origin || !definition || !symbol) {
         return stdx::err{std::string{"There's no symbol to rename here"}};
     }
 
@@ -378,15 +632,23 @@ auto rename_target_at(const mod::module_manager& manager,
     }
     const auto owner{module_at(manager, definition->path)};
     const auto name{owner ? identifier_at(*owner, definition->span.start) : stdx::none};
-    if (!owner || !name) { return stdx::err{std::string{"Renaming this symbol isn't supported"}}; }
-
-    if (const auto what{refusal_for(role_of(*owner, *name))}) {
-        return stdx::err{fmt::format("Renaming {} isn't supported yet, since the language server "
-                                     "doesn't find all of its uses",
-                                     *what)};
+    if (!owner || !name || role_of(*owner, *name) == name_role::UNKNOWN) {
+        return stdx::err{std::string{"Renaming this symbol isn't supported"}};
     }
 
     const auto& spelled{owner->ast.get_as<ast::identifier_expr>(*name).name};
+
+    // `import std;` takes its name from the library it imports
+    for (const auto id : owner->ast.nodes_of<ast::import_stmt>()) {
+        const auto& import_node{owner->ast.get_as<ast::import_stmt>(id)};
+        const auto  named{import_node.get_name(owner->ast)};
+        if (named && same_node(ast::node_id{named->first}, *name) && !import_node.alias) {
+            return stdx::err{fmt::format(
+                "'{}' is named by what it imports; give the import an alias with `as` first",
+                spelled)};
+        }
+    }
+
     if (named_in_cfg(manager, spelled)) {
         return stdx::err{
             fmt::format("'{}' is named in an `@cfg` condition, whose uses the language "
@@ -395,23 +657,121 @@ auto rename_target_at(const mod::module_manager& manager,
     }
 
     rename_target out{
-        .name       = std::string{owner->ast.get_as<ast::identifier_expr>(*name).name},
-        .origin     = origin->span,
-        .definition = *definition,
-        .references = {},
+        .name         = std::string{spelled},
+        .origin       = origin->span,
+        .definition   = *definition,
+        .family       = family_of(manager, relations, *symbol),
+        .names        = {},
+        .doc_mentions = {},
     };
-    if (const auto symbol{symbol_at(manager, module, target)}) {
-        out.references.assign_range(references.uses_of(*symbol));
+    ankerl::unordered_dense::set<located_span, located_span_hash> listed;
+    const auto                                                    add{[&](const located_span& at) {
+        if (listed.insert(at).second) { out.names.emplace_back(at); }
+    }};
+    for (const auto& member : out.family) {
+        add(location_of(member));
+        for (const auto& at : references.uses_of(member)) { add(at); }
     }
-    if (!may_edit(out.definition.path)) {
-        return stdx::err{fmt::format("'{}' is declared outside the workspace", out.name)};
+    out.doc_mentions             = doc_mentions(manager, out.family, out.names, out.name);
+    out.unresolved_field_strings = unresolved_field_strings(manager, out.name);
+
+    for (const auto& at : out.names) {
+        if (may_edit(at.path)) { continue; }
+        const bool declared{std::ranges::any_of(
+            out.family, [&](const auto& member) { return location_of(member) == at; })};
+        return stdx::err{fmt::format(
+            "'{}' is {} outside the workspace", out.name, declared ? "declared" : "used")};
     }
-    for (const auto& ref : out.references) {
-        if (!may_edit(ref.path)) {
-            return stdx::err{fmt::format("'{}' is used outside the workspace", out.name)};
+    // A doc outside the workspace keeps its old wording
+    std::erase_if(out.doc_mentions, [&](const located_span& at) { return !may_edit(at.path); });
+    return out;
+}
+
+auto rename_conflict(const mod::module_manager& manager,
+                     const relation_index&      relations,
+                     const rename_target&       target,
+                     std::string_view           new_name) -> stdx::option<std::string> {
+    PROFILE_FUNCTION();
+    if (new_name == target.name) { return stdx::none; }
+    ankerl::unordered_dense::set<symbol_id, symbol_id_hash> renamed;
+    for (const auto& member : target.family) { renamed.insert(id_of(member)); }
+    const auto renaming{
+        [&](const sema::index::symbol_ref& s) { return renamed.contains(id_of(s)); }};
+    const auto where{[](const mod::module_t& m, source_location at) {
+        return fmt::format("{}:{}:{}", m.path.filename().string(), at.line + 1, at.column + 1);
+    }};
+
+    // A name scopes resolve: not a member after a `.`, and not a declaration of the family
+    member_names members;
+    const auto   bare{[&](const mod::module_t& m, source_location at) {
+        const auto name{m.index.at(at)};
+        if (!name) { return false; }
+        if (const auto type{name->written.as_opt<ast::explicit_type_id>()}) {
+            return m.ast.get_as_opt<ast::identifier_expr>(*type).has_value();
+        }
+        const auto node{*name->node()};
+        return m.ast.get_as_opt<ast::identifier_expr>(node) && !members.contains(m, node);
+    }};
+    const auto   declares{[&](const located_span& at) {
+        return std::ranges::any_of(target.family,
+                                   [&](const auto& member) { return location_of(member) == at; });
+    }};
+
+    // A name its container already has
+    for (const auto& member : target.family) {
+        for (const auto sibling : siblings_of(relations, member)) {
+            const auto& home{*sibling.owner};
+            if (!renaming(sibling) && spelling(home, sibling.name) == new_name) {
+                return fmt::format("'{}' already names something at {}",
+                                   new_name,
+                                   where(home, home.ast.location_of(sibling.name)));
+            }
         }
     }
-    return out;
+
+    // A use another symbol of the new name would capture
+    for (const auto& at : target.names) {
+        const auto m{manager.find_loaded(at.path)};
+        if (!m || declares(at) || !bare(*m, at.span.start)) { continue; }
+        // Nearest first: the renamed symbol shadowing another of the new name is fine
+        for (const auto visible : reachable_at(*m, at.span.start)) {
+            if (renaming({.owner = m.get(), .name = visible->name})) { break; }
+            if (spelling(*m, visible->name) == new_name) {
+                return fmt::format("The use at {} would refer to the '{}' declared at {}",
+                                   where(*m, at.span.start),
+                                   new_name,
+                                   where(*m, m->ast.location_of(visible->name)));
+            }
+        }
+    }
+
+    // A use of another symbol of the new name the renamed one would capture
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> scanned;
+    for (const auto& member : target.family) {
+        const auto& m{*member.owner};
+        if (!scanned.insert(&m).second) { continue; }
+        for (const auto& name : m.index.occurrences()) {
+            if (spelling_of(m, name) != new_name || !bare(m, name.span.start)) { continue; }
+            const auto now{name.symbol ? current_symbol(manager, *name.symbol) : stdx::none};
+            if (now && renaming(*now)) { continue; }
+            // Nearest first: the symbol the use names now shadowing the renamed one is fine
+            bool captured{false};
+            for (const auto visible : reachable_at(m, name.span.start)) {
+                const sema::index::symbol_ref held{.owner = &m, .name = visible->name};
+                if (now && id_of(held) == id_of(*now)) { break; }
+                if (renaming(held)) {
+                    captured = true;
+                    break;
+                }
+            }
+            if (captured) {
+                return fmt::format("The use of '{}' at {} would refer to the renamed symbol",
+                                   new_name,
+                                   where(m, name.span.start));
+            }
+        }
+    }
+    return stdx::none;
 }
 
 auto invalid_new_name(std::string_view name) -> stdx::option<std::string> {

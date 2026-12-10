@@ -25,9 +25,11 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/rename.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "helpers/rename_edits.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
@@ -72,36 +74,6 @@ auto for_each_identifier(const mod::module_manager&   manager,
 }
 
 // `rename` applied to the sources it touches
-[[nodiscard]] auto renamed_sources(const mod::module_manager& manager,
-                                   const lsp::rename_target&  rename,
-                                   std::string_view           new_name)
-    -> std::vector<std::pair<std::filesystem::path, std::string>> {
-    ankerl::unordered_dense::map<std::string, std::vector<source_span>> spans_by_file;
-    spans_by_file[path_utils::display(rename.definition.path)].emplace_back(rename.definition.span);
-    for (const auto& ref : rename.references) {
-        auto& spans{spans_by_file[path_utils::display(ref.path)]};
-        if (std::ranges::find(spans, ref.span) == spans.end()) { spans.emplace_back(ref.span); }
-    }
-
-    std::vector<std::pair<std::filesystem::path, std::string>> out;
-    for (const auto& [path, module] : manager) {
-        const auto spans{spans_by_file.find(path_utils::display(path))};
-        if (spans == spans_by_file.end()) { continue; }
-        std::string text{std::string_view{module->source}};
-        auto        ordered{spans->second};
-        // Last first, so each replacement leaves the earlier offsets alone
-        std::ranges::sort(ordered, [](const source_span& a, const source_span& b) {
-            return a.start.line != b.start.line ? a.start.line > b.start.line
-                                                : a.start.column > b.start.column;
-        });
-        for (const auto& span : ordered) {
-            const auto start{lsp::offset_of(text, span.start)};
-            text.replace(start, lsp::offset_of(text, span.end) - start, new_name);
-        }
-        out.emplace_back(path, std::move(text));
-    }
-    return out;
-}
 
 } // namespace
 
@@ -182,12 +154,15 @@ TEST_CASE("renaming a sample of std declarations adds no diagnostics", "[.lsp-st
     const auto      step{
         std::max<usize>(1, candidates.size() / std::max<usize>(1, wanted * REFUSED_SHARE))};
     const lsp::reference_index references{manager};
+    const lsp::relation_index  relations{manager};
     usize                      renamed{0};
     for (usize i{0}; i < candidates.size() && renamed < wanted; i += step) {
-        const auto target{lsp::rename_target_at(
-            manager, references, *candidates[i].module, candidates[i].at, [](const auto&) {
-                return true;
-            })};
+        const auto target{lsp::rename_target_at(manager,
+                                                references,
+                                                relations,
+                                                *candidates[i].module,
+                                                candidates[i].at,
+                                                [](const auto&) { return true; })};
         if (!target) { continue; }
         ++renamed;
         const auto& rename{*target};
@@ -195,6 +170,20 @@ TEST_CASE("renaming a sample of std declarations adds no diagnostics", "[.lsp-st
                          rename.name,
                          path_utils::display(rename.definition.path),
                          rename.definition.span.start.line + 1));
+        std::vector<std::string> edited;
+        for (const auto& at : rename.names) {
+            edited.emplace_back(fmt::format("{}:{}:{}",
+                                            at.path.filename().string(),
+                                            at.span.start.line + 1,
+                                            at.span.start.column + 1));
+        }
+        for (const auto& at : rename.doc_mentions) {
+            edited.emplace_back(fmt::format("doc {}:{}:{}",
+                                            at.path.filename().string(),
+                                            at.span.start.line + 1,
+                                            at.span.start.column + 1));
+        }
+        INFO(fmt::format("edits: {}", fmt::join(edited, ", ")));
 
         mod::overlay_loader loader;
         for (const auto& [path, text] : renamed_sources(manager, rename, "zz_renamed")) {
