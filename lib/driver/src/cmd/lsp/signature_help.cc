@@ -314,8 +314,7 @@ auto builtin_signature(std::string_view name) -> stdx::option<signature> {
            !type->get_data().is<sema::types::module_t>();
 }
 
-// The signatures the call could mean: the declaration's own first, then the interface member an
-// impl method implements, then a generic's instance as analysis typed it
+// Call signatures: own declaration, implemented interface item, then typed generic instance
 auto call_signatures(const mod::module_manager& manager,
                      const sema::type_name_map& type_names,
                      const mod::module_t&       module,
