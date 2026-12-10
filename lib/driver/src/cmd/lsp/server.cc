@@ -55,6 +55,7 @@
 #include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/source_actions.hh"
+#include "driver/cmd/lsp/syntax_ranges.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/worker.hh"
 #include "driver/cmd/lsp/workspace_scan.hh"
@@ -534,6 +535,9 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         return stdx::none;
     }
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
+    if (method == "textDocument/foldingRange" || method == "textDocument/selectionRange") {
+        return handle_syntax_ranges(message, server);
+    }
     // An item is resolved against whatever analysis there is, since its key outlives an edit
     if (method == "completionItem/resolve") {
         const auto item{message.member("params")};
@@ -875,6 +879,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"typeHierarchyProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
         {"documentFormattingProvider", true},
+        {"foldingRangeProvider", true},
+        {"selectionRangeProvider", true},
         {"diagnosticProvider",
          {{"identifier", "ghoti"},
           {"interFileDependencies", true},
@@ -1449,6 +1455,35 @@ auto lsp_server::handle_formatting(lsp::json_view message, state& server) -> lsp
     // Formatting a large file takes long enough to hold up every request behind it
     return answer_later(message, server, [text = std::move(*text), opts] {
         return lsp::request_result<lsp::json>{lsp::format(text, opts)};
+    });
+}
+
+// Read from the text as it is now, parsed on its own, so they never wait on an analysis
+auto lsp_server::handle_syntax_ranges(lsp::json_view message, state& server) -> lsp::reply {
+    PROFILE_FUNCTION();
+    const auto params{message.member("params")};
+    const auto path{document_path(params)};
+    if (!path) { return lsp::reply{stdx::err{path.error()}}; }
+    auto text{*path ? server.store.text_of(**path) : stdx::none};
+    if (!text) { return lsp::reply{lsp::json{}}; }
+    if (message.value("method", "") == "textDocument/foldingRange") {
+        return answer_later(message, server, [text = std::move(*text)] {
+            return lsp::request_result<lsp::json>{lsp::folding_ranges(text)};
+        });
+    }
+
+    const auto positions{params.member("positions")};
+    if (!positions.is_array()) {
+        return lsp::reply{lsp::invalid_params("selection range positions are an array")};
+    }
+    std::vector<source_location> at;
+    for (usize i{0}; i < positions.size(); ++i) {
+        auto target{lsp::source_position(*text, positions[i])};
+        if (!target) { return lsp::reply{stdx::err{target.error()}}; }
+        at.push_back(*target);
+    }
+    return answer_later(message, server, [text = std::move(*text), at = std::move(at)] {
+        return lsp::request_result<lsp::json>{lsp::selection_ranges(text, at)};
     });
 }
 
