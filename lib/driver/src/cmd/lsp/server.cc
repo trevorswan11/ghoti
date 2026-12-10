@@ -1128,8 +1128,7 @@ auto lsp_server::handle_code_action(lsp::json_view message, lsp::analysis_snapsh
         }
     }
 
-    // A source action is about the whole file, so it's offered when asked for by kind, not beside
-    // the fixes of whatever the cursor is on, and it reads all the file's diagnostics
+    // A source action is about the whole file, so it's offered when asked for by kind
     if (!only.is_array()) { return actions; }
     const auto all = reports_.items_of(document_key(*path));
     const auto add{[&](lsp::json action) {
