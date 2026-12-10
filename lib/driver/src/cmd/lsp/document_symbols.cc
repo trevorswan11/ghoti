@@ -8,9 +8,13 @@
 #include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/types.hh>
 
 #include "compiler/ast/attributes.hh"
 #include "compiler/ast/expression.hh"
+#include "compiler/ast/handle.hh"
+#include "compiler/ast/id.hh"
+#include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
@@ -136,7 +140,7 @@ class outliner {
         } else if (const auto un{tree_.get_as_opt<ast::union_expr>(value)}) {
             node.detail = head_of(value);
             for (const auto& field : un->fields) {
-                node.children.push_back({
+                node.children.emplace_back<outline_node>({
                     .name     = name_of(field.name),
                     .kind     = symbol_kind::FIELD,
                     .detail   = written(field.explicit_type),
@@ -152,7 +156,7 @@ class outliner {
             for (const auto& variant : en->enumerations) {
                 const auto end{variant.value ? tree_.end_location_of(ast::node_id{*variant.value})
                                              : tree_.end_location_of(variant.name)};
-                node.children.push_back({
+                node.children.emplace_back<outline_node>({
                     .name   = name_of(variant.name),
                     .kind   = symbol_kind::ENUM_MEMBER,
                     .detail = variant.value ? written(ast::node_id{*variant.value}) : std::string{},
@@ -198,7 +202,7 @@ class outliner {
         for (const auto& method : iface.methods) {
             const auto fn{tree_.get_as_opt<ast::function_expr>(method.signature)};
             if (!fn) { continue; }
-            node.children.push_back({
+            node.children.emplace_back<outline_node>({
                 .name   = name_of(method.name),
                 .kind   = symbol_kind::METHOD,
                 .detail = header_of(method.signature, *fn),
@@ -208,7 +212,7 @@ class outliner {
             });
         }
         for (const auto& assoc : iface.assoc_types) {
-            node.children.push_back({
+            node.children.emplace_back<outline_node>({
                 .name   = name_of(assoc.name),
                 .kind   = symbol_kind::TYPE_PARAMETER,
                 .detail = written(assoc.annotation),
@@ -218,7 +222,7 @@ class outliner {
             });
         }
         for (const auto& assoc : iface.assoc_consts) {
-            node.children.push_back({
+            node.children.emplace_back<outline_node>({
                 .name     = name_of(assoc.name),
                 .kind     = symbol_kind::CONSTANT,
                 .detail   = written(assoc.explicit_type),

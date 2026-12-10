@@ -38,11 +38,11 @@ auto classify(const mod::module_manager& manager, gsl::span<const located_span> 
         const auto m{manager.find_loaded(use.path)};
         const auto name{m ? m->index.at(use.span.start) : stdx::none};
         if (!name) {
-            out.push_back({.at = use, .kind = use_kind::READ});
+            out.emplace_back<classified_use>({.at = use, .kind = use_kind::READ});
             continue;
         }
         const auto& of{kinds.try_emplace(m.get(), *m).first->second};
-        out.push_back({.at = use, .kind = of.of(*name)});
+        out.emplace_back<classified_use>({.at = use, .kind = of.of(*name)});
     }
     return out;
 }

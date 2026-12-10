@@ -1075,7 +1075,7 @@ auto compilation::report_unused() -> void {
     std::vector<std::filesystem::path> libraries;
     for (const std::string_view name : {"std", "core", "compiler_rt"}) {
         if (const auto root{ctx_.modules.find_loaded_library_module(name)}) {
-            libraries.push_back(root->path.parent_path());
+            libraries.emplace_back(root->path.parent_path());
         }
     }
     const auto in_library{[&](const std::filesystem::path& path) {

@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <limits>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
+#include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
@@ -31,7 +33,7 @@ class spellings {
              previous = token.type, token = lexer.advance()) {
             if (token.type == syntax::token_type_t::IDENT &&
                 previous != syntax::token_type_t::DOT) {
-                at_[token.slice].push_back({token.line, token.column});
+                at_[token.slice].emplace_back<source_location>({token.line, token.column});
             }
         }
     }
@@ -106,7 +108,8 @@ class finder {
 
     auto report(std::string_view name, unused_kind kind, source_span named, source_span statement)
         -> void {
-        out_.push_back({.name = name, .kind = kind, .named = named, .statement = statement});
+        out_.emplace_back<unused_name>(
+            {.name = name, .kind = kind, .named = named, .statement = statement});
     }
 
     // A private top-level declaration or an import nothing else in the file names
@@ -154,7 +157,7 @@ class finder {
         for (const auto id : tree_.nodes_of<ast::function_expr>()) {
             const auto& fn{tree_.get_as<ast::function_expr>(id)};
             if (!fn.body) { continue; }
-            bodies.push_back(span_of(ast::node_id{*fn.body}));
+            bodies.emplace_back(span_of(ast::node_id{*fn.body}));
             // A parameter is in scope over later parameters, the return type and the body
             const auto inside{span_of(id)};
             for (const auto& param : fn.parameters) {
@@ -167,7 +170,7 @@ class finder {
             }
         }
         for (const auto id : tree_.nodes_of<ast::test_stmt>()) {
-            bodies.push_back(span_of(ast::node_id{tree_.get_as<ast::test_stmt>(id).block}));
+            bodies.emplace_back(span_of(ast::node_id{tree_.get_as<ast::test_stmt>(id).block}));
         }
 
         // A local is in scope from its declaration to the end of the body around it

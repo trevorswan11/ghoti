@@ -146,7 +146,7 @@ import extra as named;
         const auto fixes{warning.get_fixes()};
         REQUIRE(fixes.size() == 2);
         CHECK(fixes.back().title == "Discard it with 'as _'");
-        replacements.push_back(fixes.back().edits.front().replacement);
+        replacements.emplace_back(fixes.back().edits.front().replacement);
     }
     std::ranges::sort(replacements);
     CHECK(replacements == std::vector<std::string>{"_", "lib as _"});

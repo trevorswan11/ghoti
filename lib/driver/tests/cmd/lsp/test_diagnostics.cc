@@ -113,7 +113,7 @@ pub const run = fn(): i32 {
     const auto& diag{diagnostics[0]};
     CHECK(diag["severity"] == 2);
     CHECK(diag["code"] == "UNUSED_DECLARATION");
-    CHECK(diag["tags"] == lsp::json::array({1}));
+    CHECK(diag["tags"] == lsp::json::array({lsp::diagnostic_tag::UNNECESSARY}));
     CHECK(diag["message"] == "Local 'spare' is never used");
     CHECK(diag["range"]["start"]["line"] == 2);
     CHECK(diag["data"]["fixes"][0]["title"] == "Remove 'spare'");

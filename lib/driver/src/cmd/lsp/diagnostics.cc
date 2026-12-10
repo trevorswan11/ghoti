@@ -227,22 +227,25 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
 
     // module.parse_diagnostics is a permanent record of syntax errors found at parse time
     for (const auto& d : module.parse_diagnostics) {
-        out.push_back(converter.convert(d.to_formattable()));
+        out.emplace_back(converter.convert(d.to_formattable()));
     }
     const auto dropped{module.parse_diagnostics.empty()
                            ? ankerl::unordered_dense::set<std::string_view>{}
                            : dropped_declarations(module)};
-    // LSP DiagnosticTag 1 = Unnecessary (faded), 2 = Deprecated (struck through)
     const auto tagged{[](json entry, sema::error code) {
-        if (code == sema::error::UNUSED_DECLARATION) { entry.set("tags", json::array({1})); }
-        if (code == sema::error::DEPRECATED_USE) { entry.set("tags", json::array({2})); }
+        if (code == sema::error::UNUSED_DECLARATION) {
+            entry.set("tags", json::array({diagnostic_tag::UNNECESSARY}));
+        }
+        if (code == sema::error::DEPRECATED_USE) {
+            entry.set("tags", json::array({diagnostic_tag::DEPRECATED_USE}));
+        }
         return entry;
     }};
     const auto show_error{[&](const sema::diagnostic& d) {
         const auto origin{d.origin()};
         if (!origin || origin.get() == &module) {
             if (names_dropped(d, module.source, dropped)) { return; }
-            out.push_back(tagged(converter.convert(d.to_formattable()), d.get_error()));
+            out.emplace_back(tagged(converter.convert(d.to_formattable()), d.get_error()));
             return;
         }
         // An error inside another module's code is that file's to show, if it shows it
@@ -270,10 +273,10 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
         }
         entry.set("relatedInformation", std::move(related));
         entry.set("message", message);
-        out.push_back(std::move(entry));
+        out.emplace_back(std::move(entry));
     }};
     const auto show_warning{[&](const sema::diagnostic& warning) {
-        out.push_back(tagged(converter.convert(warning.to_formattable()), warning.get_error()));
+        out.emplace_back(tagged(converter.convert(warning.to_formattable()), warning.get_error()));
     }};
 
     if (const auto sema_diags{module.diagnostics.as_opt<sema::diagnostics>()}) {

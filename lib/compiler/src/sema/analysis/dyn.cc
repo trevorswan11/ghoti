@@ -192,7 +192,7 @@ template <typename Wanted>
             if (r && wanted(*r)) { return k; }
         }
         searched.insert(&n);
-        stack.push_back({.iface = &n});
+        stack.template emplace_back<frame>({.iface = &n});
         return stdx::none;
     }};
 
@@ -212,9 +212,9 @@ template <typename Wanted>
         }
 
         const auto k{top.next++};
-        path.push_back(k);
+        path.emplace_back(k);
         if (const auto hit{enter(*comp.nominal_of(*required[k].type))}) {
-            path.push_back(*hit);
+            path.emplace_back(*hit);
             return path;
         }
     }

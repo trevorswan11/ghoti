@@ -1179,9 +1179,11 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         };
     }
     std::vector<text_replacement> edits;
-    for (const auto& name : target->names) { edits.push_back({.at = name, .text = *new_name}); }
+    for (const auto& name : target->names) {
+        edits.emplace_back<text_replacement>({.at = name, .text = *new_name});
+    }
     for (const auto& mention : target->doc_mentions) {
-        edits.push_back({.at = mention, .text = *new_name});
+        edits.emplace_back<text_replacement>({.at = mention, .text = *new_name});
     }
     return workspace_edit(snap, edits, std::move(annotation));
 }
@@ -1264,13 +1266,14 @@ auto lsp_server::handle_will_rename_files(lsp::json_view message, lsp::analysis_
         std::error_code ec;
         auto            from_canonical{std::filesystem::weakly_canonical(*from_path, ec)};
         auto            to_canonical{std::filesystem::weakly_canonical(*to_path, ec)};
-        moves.push_back({.from = std::move(from_canonical), .to = std::move(to_canonical)});
+        moves.emplace_back<lsp::moved_path>(
+            {.from = std::move(from_canonical), .to = std::move(to_canonical)});
     }
 
     std::vector<text_replacement> edits;
     for (auto& found : lsp::import_edits(snap.manager(), moves)) {
         if (is_editable(found.at.path)) {
-            edits.push_back({.at = found.at, .text = std::move(found.text)});
+            edits.emplace_back<text_replacement>({.at = found.at, .text = std::move(found.text)});
         }
     }
     if (edits.empty()) { return lsp::json{}; }
