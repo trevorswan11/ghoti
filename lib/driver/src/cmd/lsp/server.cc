@@ -35,6 +35,7 @@
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/event_queue.hh"
+#include "driver/cmd/lsp/file_renames.hh"
 #include "driver/cmd/lsp/formatting.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/import_completion.hh"
@@ -140,14 +141,15 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/documentSymbol" || method == "workspace/symbol" ||
            method == "textDocument/completion" || method == "textDocument/references" ||
            method == "textDocument/rename" || method == "textDocument/prepareRename" ||
-           method == "textDocument/signatureHelp" || method == "textDocument/implementation";
+           method == "textDocument/signatureHelp" || method == "textDocument/implementation" ||
+           method == "workspace/willRenameFiles";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
 auto needs_complete(std::string_view method) -> bool {
     return method == "textDocument/references" || method == "textDocument/prepareRename" ||
            method == "textDocument/rename" || method == "workspace/symbol" ||
-           method == "textDocument/implementation";
+           method == "textDocument/implementation" || method == "workspace/willRenameFiles";
 }
 
 // The client's answer to a request the server sent it
@@ -558,6 +560,7 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     }
     if (method == "textDocument/implementation") { return handle_implementation(message, snap); }
     if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
+    if (method == "workspace/willRenameFiles") { return handle_will_rename_files(message, snap); }
     ASSERT(method == "textDocument/rename", "Only an analysis query is answered from one");
     return handle_rename(message, snap);
 }
@@ -829,6 +832,13 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"documentHighlightProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
         {"documentFormattingProvider", true},
+        {"workspace",
+         {{"fileOperations",
+           {{"willRename",
+             {{"filters",
+               lsp::json::array(
+                   {lsp::json{{"pattern", {{"glob", "**/*.gh"}, {"matches", "file"}}}},
+                    lsp::json{{"pattern", {{"glob", "**"}, {"matches", "folder"}}}}})}}}}}}},
     };
     const lsp::json server_info{{"name", "ghoti"}, {"version", GHOTI_VERSION_STR}};
     return lsp::json{
@@ -1151,28 +1161,80 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
     }
 
     // Strings analysis couldn't tie to the field are left alone, which the client confirms
-    constexpr std::string_view FIELD_STRINGS{"unresolved-field-strings"};
-    const bool                 annotated{target->unresolved_field_strings > 0 && versioned_edits_ &&
-                                         change_annotations_};
+    stdx::option<lsp::json> annotation;
+    if (target->unresolved_field_strings > 0) {
+        annotation = lsp::json{
+            {"label", "Rename"},
+            {"needsConfirmation", true},
+            {"description",
+             fmt::format("{} `@field` string(s) spelling '{}' couldn't be tied to the field and "
+                         "are left unchanged",
+                         target->unresolved_field_strings,
+                         target->name)},
+        };
+    }
+    std::vector<text_replacement> edits;
+    for (const auto& name : target->names) { edits.push_back({.at = name, .text = *new_name}); }
+    for (const auto& mention : target->doc_mentions) {
+        edits.push_back({.at = mention, .text = *new_name});
+    }
+    return workspace_edit(snap, edits, std::move(annotation));
+}
+
+auto lsp_server::handle_will_rename_files(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    std::vector<lsp::moved_path> moves;
+    for (const auto file : message.member("params").member("files")) {
+        const auto from{file.member("oldUri").get_as_opt<std::string>()};
+        const auto to{file.member("newUri").get_as_opt<std::string>()};
+        if (!from || !to) {
+            return lsp::invalid_params("each renamed file has an oldUri and a newUri");
+        }
+        const auto from_path{path_utils::uri_to_path(*from)};
+        const auto to_path{path_utils::uri_to_path(*to)};
+        if (!from_path || !to_path) { continue; }
+
+        // Canonical, as the module paths the moves are matched against are
+        std::error_code ec;
+        auto            from_canonical{std::filesystem::weakly_canonical(*from_path, ec)};
+        auto            to_canonical{std::filesystem::weakly_canonical(*to_path, ec)};
+        moves.push_back({.from = std::move(from_canonical), .to = std::move(to_canonical)});
+    }
+
+    std::vector<text_replacement> edits;
+    for (auto& found : lsp::import_edits(snap.manager(), moves)) {
+        if (is_editable(found.at.path)) {
+            edits.push_back({.at = found.at, .text = std::move(found.text)});
+        }
+    }
+    if (edits.empty()) { return lsp::json{}; }
+    return workspace_edit(snap, edits, stdx::none);
+}
+
+auto lsp_server::workspace_edit(lsp::analysis_snapshot&           snap,
+                                gsl::span<const text_replacement> replacements,
+                                stdx::option<lsp::json>           annotation) -> lsp::json {
+    constexpr std::string_view ANNOTATION{"confirm"};
+    const bool                 annotated{annotation && versioned_edits_ && change_annotations_};
 
     // Grouped by file, in the order each file is first reached
     std::vector<std::pair<std::filesystem::path, lsp::json>> edits_by_file;
     location_writer                                          locations{snap};
-    const auto add_edit = [&](const located_span& loc) {
+    for (const auto& replacement : replacements) {
         auto file{std::ranges::find(
-            edits_by_file, loc.path, &decltype(edits_by_file)::value_type::first)};
+            edits_by_file, replacement.at.path, &decltype(edits_by_file)::value_type::first)};
         if (file == edits_by_file.end()) {
-            file = edits_by_file.emplace(edits_by_file.end(), loc.path, lsp::json::array());
+            file =
+                edits_by_file.emplace(edits_by_file.end(), replacement.at.path, lsp::json::array());
         }
         lsp::json edit = {
-            {"range", locations.range_of(loc)},
-            {"newText", *new_name},
+            {"range", locations.range_of(replacement.at)},
+            {"newText", replacement.text},
         };
-        if (annotated) { edit.set("annotationId", FIELD_STRINGS); }
+        if (annotated) { edit.set("annotationId", ANNOTATION); }
         file->second.push_back(std::move(edit));
-    };
-    for (const auto& name : target->names) { add_edit(name); }
-    for (const auto& mention : target->doc_mentions) { add_edit(mention); }
+    }
 
     // Versioned when the client takes it, so an edit computed for an older buffer is refused
     if (versioned_edits_) {
@@ -1190,19 +1252,7 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
             });
         }
         lsp::json edit{{"documentChanges", std::move(document_changes)}};
-        if (annotated) {
-            edit.set("changeAnnotations",
-                     {{FIELD_STRINGS,
-                       {
-                           {"label", "Rename"},
-                           {"needsConfirmation", true},
-                           {"description",
-                            fmt::format("{} `@field` string(s) spelling '{}' couldn't be tied to "
-                                        "the field and are left unchanged",
-                                        target->unresolved_field_strings,
-                                        target->name)},
-                       }}});
-        }
+        if (annotated) { edit.set("changeAnnotations", {{ANNOTATION, std::move(*annotation)}}); }
         return edit;
     }
 
