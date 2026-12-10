@@ -252,4 +252,35 @@ TEST_CASE("layout_engine hugs when the hugged doc's first line fits, else expand
           "a_long_function_name(\n    g(\n        argument_one, argument_two\n    )\n)");
 }
 
+TEST_CASE("layout_engine hugs a head only when the head fits flat") {
+    syntax::doc_manager m;
+    // `f(` + a leading call that has a soft break + `, ` ahead of a broken literal `.{ ... })`
+    const auto make{[&](std::string_view leading) {
+        const auto lead{m.group(m.concat(
+            helpers::make_vector<syntax::doc_id>(m.text("g("),
+                                                 m.nest(m.concat({m.soft_line(), m.text(leading)})),
+                                                 m.soft_line(),
+                                                 m.text(")"))))};
+        const auto literal{m.group(m.concat({m.text(".{"),
+                                             m.nest(m.concat({m.line(), m.text(".a = 1,")})),
+                                             m.line(),
+                                             m.text("}")}),
+                                   true)};
+        const auto head{m.concat({m.text("f("), lead, m.text(", ")})};
+        const auto hugged{m.concat({literal, m.text(")")})};
+        const auto expanded{m.concat(helpers::make_vector<syntax::doc_id>(
+            m.text("f("),
+            m.nest(m.concat(helpers::make_vector<syntax::doc_id>(
+                m.hard_line(), lead, m.text(","), m.hard_line(), literal, m.text(",")))),
+            m.hard_line(),
+            m.text(")")))};
+        return m.hug(head, hugged, expanded);
+    }};
+
+    CHECK(helpers::render_docs(m, make("x"), 20) == "f(g(x), .{\n    .a = 1,\n})");
+    // Measured with its soft break taken, the head would seem to fit: flat, it doesn't
+    CHECK(helpers::render_docs(m, make("argument_one"), 20) ==
+          "f(\n    g(argument_one),\n    .{\n        .a = 1,\n    },\n)");
+}
+
 } // namespace ghoti::tests

@@ -296,6 +296,18 @@ class formatter {
                              bool             force_break) -> syntax::doc_id;
     // Whether an item always breaks, as a block does, which breaks its list from the first pass
     [[nodiscard]] auto any_item_breaks(const commented_items& list) const -> bool;
+    // How a call's arguments may hug its parentheses
+    struct call_hug {
+        bool lone_aggregate{false}; // The only argument ends in an aggregate literal
+        bool lone_bracket{false};   // The only argument opens with a bracket
+        bool last_aggregate{false}; // Several arguments, the last ending in an aggregate literal
+    };
+    // `callee(args)`, hugging the parentheses as `hug` allows: `f(.{`, `f(g(`, or `f(a, .{`
+    auto call_arguments(syntax::doc_id  callee,
+                        commented_items args,
+                        call_hug        hug,
+                        bool            trailing_comma,
+                        bool            force_break) -> syntax::doc_id;
     // A parameter's type, with an `impl` bound in place of the `auto` it desugared to
     auto format_param_type(explicit_type_id type, syntax::doc_id bound) -> syntax::doc_id;
 

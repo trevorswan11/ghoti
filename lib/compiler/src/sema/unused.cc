@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -38,7 +40,12 @@ class spellings {
              previous = token.type, token = lexer.advance()) {
             if (token.type == syntax::token_type_t::IDENT &&
                 previous != syntax::token_type_t::DOT) {
-                at_[token.slice].emplace_back<source_location>({token.line, token.column});
+                // `@"name"` uses the name it spells
+                const std::string_view name{
+                    token.is_raw_identifier()
+                        ? std::string_view{owned_.emplace_back(token.materialize_raw_identifier())}
+                        : token.slice};
+                at_[name].emplace_back<source_location>({token.line, token.column});
             }
         }
     }
@@ -57,6 +64,7 @@ class spellings {
 
   private:
     ankerl::unordered_dense::map<std::string_view, std::vector<source_location>> at_;
+    std::deque<std::string>                                                      owned_;
 };
 
 [[nodiscard]] auto exempt(std::string_view name) -> bool {

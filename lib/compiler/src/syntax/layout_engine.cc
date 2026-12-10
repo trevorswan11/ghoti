@@ -261,8 +261,12 @@ auto layout_engine::lay_out(layout_state& state,
                 // Hugging needs its first line to fit
                 auto width_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
                 const bool first_line_fits{
+                    (!h.head || measure(*h.head, width_left)) &&
                     measure_until_break(h.hugged, layout_mode::BREAK, width_left).value_or(true)};
                 stack.emplace_back(first_line_fits ? h.hugged : h.expanded, indent_cols, mode);
+                if (first_line_fits && h.head) {
+                    stack.emplace_back(*h.head, indent_cols, layout_mode::FLAT);
+                }
             });
     }
 }
@@ -424,8 +428,10 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                 auto       first_line{width_left - (rule == line_rule::SHIFTED ? shift : 0)};
                 const bool hugs{
                     rule == line_rule::FLAT ||
-                    measure_until_break(h.hugged, layout_mode::BREAK, first_line).value_or(true)};
+                    ((!h.head || measure(*h.head, first_line)) &&
+                     measure_until_break(h.hugged, layout_mode::BREAK, first_line).value_or(true))};
                 push(hugs ? h.hugged : h.expanded, mode);
+                if (hugs && h.head) { push(*h.head, layout_mode::FLAT); }
                 return stdx::none;
             })};
         if (done) { return *done; }
@@ -487,7 +493,14 @@ auto layout_engine::measure_until_break(doc_id      doc,
             if (const auto done{consumed(1)}) { return done; }
             return measure_until_break(a.value, mode, width_left);
         },
-        [&](docs::hug h) { return measure_until_break(h.hugged, mode, width_left); });
+        [&](docs::hug h) -> stdx::option<bool> {
+            if (h.head) {
+                if (const auto done{measure_until_break(*h.head, mode, width_left)}) {
+                    return done;
+                }
+            }
+            return measure_until_break(h.hugged, mode, width_left);
+        });
 }
 
 auto layout_engine::measure(doc_id doc, i64& width_left) const noexcept -> bool {
@@ -528,7 +541,9 @@ auto layout_engine::measure(doc_id doc, i64& width_left) const noexcept -> bool 
             width_left -= 1;
             return width_left >= 0 && measure(a.value, width_left);
         },
-        [&](docs::hug h) { return measure(h.hugged, width_left); });
+        [&](docs::hug h) {
+            return (!h.head || measure(*h.head, width_left)) && measure(h.hugged, width_left);
+        });
 }
 
 } // namespace ghoti::syntax

@@ -16,13 +16,13 @@ namespace {
 const auto URI{lsp_session::document_uri("inlay_hints.gh")};
 
 // Each hint as `line:character label`, in the order the server gave them
-[[nodiscard]] auto hints_of(lsp_session& session, std::string_view uri) -> std::vector<std::string> {
-    const auto response = session.request(
-        "textDocument/inlayHint",
-        {{"textDocument", {{"uri", uri}}},
-         {"range",
-          {{"start", {{"line", 0}, {"character", 0}}},
-           {"end", {{"line", 1000}, {"character", 0}}}}}});
+[[nodiscard]] auto hints_of(lsp_session& session, std::string_view uri)
+    -> std::vector<std::string> {
+    const auto response = session.request("textDocument/inlayHint",
+                                          {{"textDocument", {{"uri", uri}}},
+                                           {"range",
+                                            {{"start", {{"line", 0}, {"character", 0}}},
+                                             {"end", {{"line", 1'000}, {"character", 0}}}}}});
     std::vector<std::string> out;
     const auto               hints{response["result"]};
     for (usize i{0}; i < hints.size(); ++i) {
@@ -88,19 +88,17 @@ TEST_CASE("ghoti lsp reads which inlay hints to show from initializationOptions"
 TEST_CASE("ghoti lsp hints only the range asked for") {
     lsp_session session;
     session.open(URI, SOURCE);
-    const auto response = session.request(
-        "textDocument/inlayHint",
-        {{"textDocument", {{"uri", URI}}},
-         {"range",
-          {{"start", {{"line", 12}, {"character", 0}}},
-           {"end", {{"line", 12}, {"character", 100}}}}}});
+    const auto response = session.request("textDocument/inlayHint",
+                                          {{"textDocument", {{"uri", URI}}},
+                                           {"range",
+                                            {{"start", {{"line", 12}, {"character", 0}}},
+                                             {"end", {{"line", 12}, {"character", 100}}}}}});
     CHECK(response["result"].size() == 2);
 }
 
 TEST_CASE("ghoti lsp hints the type an implicit access or initializer stands for") {
-    lsp_session session{
-        {.initialization_options = {{"inlayHints",
-                                     {{"variableTypes", false}, {"implicitTypes", true}}}}}};
+    lsp_session session{{.initialization_options = {
+                             {"inlayHints", {{"variableTypes", false}, {"implicitTypes", true}}}}}};
     session.open(URI, R"(const Color = enum { red, green };
 const Pair = struct { a: i32, b: i32 };
 pub const main = fn(): i32 {

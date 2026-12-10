@@ -1712,7 +1712,8 @@ TEST_CASE("An operator after a broken operand follows its closing bracket in one
         "const f = fn(): u128 {\n    return apply(&c, [_]u128{0x00000000800000000000000180000000, "
         "0x000000008000000000000000FFFFFFFF, 0x00000000000000000000000000000001}) + apply(&f, "
         "2);\n};\n")};
-    CHECK(once.contains("    ) + apply(&f, 2);\n"));
+    CHECK(once.contains("    return apply(&c, [_]u128{\n"));
+    CHECK(once.contains("    }) + apply(&f, 2);\n"));
     CHECK(helpers::format_source(once) == once);
 }
 
@@ -1846,6 +1847,74 @@ TEST_CASE("A lone argument ending in an aggregate hugs the parentheses in one pa
         "const x = g(0 == [_]u128{ 0, 0x00000000000000000000000000000001, "
         "0x000000007FFFFFFFFFFFFFFE00000000, 0x000000007FFFFFFFFFFFFFFE00000000 });\n")};
     CHECK(helpers::format_source(once) == once);
+}
+
+TEST_CASE("A struct literal argument opens on the call's line (#985)") {
+    const std::string_view fields{".{ .safety = true, .slab_len = 4096uz, }"};
+
+    // In a type annotation, the lone literal hugs the parentheses as it does in an expression
+    const auto annotated{helpers::format_source(fmt::format(
+        "let mut gpa: GeneralPurposeAllocator({}) = .new(counting.allocator());\n", fields))};
+    CHECK(annotated == "let mut gpa: GeneralPurposeAllocator(.{\n"
+                       "    .safety = true,\n"
+                       "    .slab_len = 4096uz,\n"
+                       "}) = .new(counting.allocator());\n");
+    CHECK(helpers::format_source(annotated) == annotated);
+
+    // A last literal argument hugs too, with the arguments before it on the call's line
+    const auto last{helpers::format_source(fmt::format("let mut h = make(a, {});\n", fields))};
+    CHECK(last == "let mut h = make(a, .{\n"
+                  "    .safety = true,\n"
+                  "    .slab_len = 4096uz,\n"
+                  "});\n");
+    CHECK(helpers::format_source(last) == last);
+    const auto last_type{
+        helpers::format_source(fmt::format("let mut h: Make(u8, {}) = undefined;\n", fields))};
+    CHECK(last_type == "let mut h: Make(u8, .{\n"
+                       "    .safety = true,\n"
+                       "    .slab_len = 4096uz,\n"
+                       "}) = undefined;\n");
+    CHECK(helpers::format_source(last_type) == last_type);
+
+    // Nested calls hug all the way in
+    const auto nested{
+        helpers::format_source(fmt::format("let x: A(B({})) = undefined;\n", fields))};
+    CHECK(nested == "let x: A(B(.{\n"
+                    "    .safety = true,\n"
+                    "    .slab_len = 4096uz,\n"
+                    "})) = undefined;\n");
+    CHECK(helpers::format_source(nested) == nested);
+
+    // What fits stays on one line, and a call's own trailing comma keeps one argument per line
+    round_trips("const x = make(a, .{ .b = 1 });");
+    CHECK(helpers::format_source("const x = make(a, .{ .b = 1 },);\n") ==
+          "const x = make(\n    a,\n    .{ .b = 1 },\n);\n");
+
+    // Leading arguments that don't fit on the call's line put every argument on its own
+    const auto long_head{helpers::format_source(
+        "const x = make(first_long_argument_name, second_long_argument_name, .{ .a = 1, .b = 2 "
+        "});\n",
+        60)};
+    CHECK(long_head == "const x = make(\n"
+                       "    first_long_argument_name,\n"
+                       "    second_long_argument_name,\n"
+                       "    .{ .a = 1, .b = 2 },\n"
+                       ");\n");
+    CHECK(helpers::format_source(long_head, 60) == long_head);
+
+    // A leading call that would have to break to fit doesn't hug either
+    const auto broken_head{helpers::format_source(
+        "const x = make(build(first_long_argument_name, second_long_argument_name), .{ .a = 1, "
+        ".b = 2, });\n",
+        60)};
+    CHECK(broken_head.starts_with("const x = make(\n"));
+    CHECK(helpers::format_source(broken_head, 60) == broken_head);
+
+    // A short leading call stays flat on the call's line
+    const auto call_head{
+        helpers::format_source("const x = make(counting.allocator(), .{ .a = 1, .b = 2, });\n")};
+    CHECK(call_head == "const x = make(counting.allocator(), .{\n    .a = 1,\n    .b = 2,\n});\n");
+    CHECK(helpers::format_source(call_head) == call_head);
 }
 
 TEST_CASE("A bodiless function type keeps `move` (#638)") {

@@ -84,6 +84,8 @@ struct assigned {
 struct hug {
     doc_id hugged;   // Active when the first line fits
     doc_id expanded; // Active when the the first line doesn't fit
+    // Printed ahead of `hugged`, and it must fit flat on that first line too: `f(a, b, .{`
+    stdx::option<doc_id> head{};
 };
 
 } // namespace docs
@@ -141,6 +143,9 @@ class doc_manager {
     [[nodiscard]] auto prefix_group(syntax::doc_id child, bool force_break) -> syntax::doc_id;
     [[nodiscard]] auto nest(syntax::doc_id child) -> syntax::doc_id;
     [[nodiscard]] auto hug(syntax::doc_id hugged, syntax::doc_id expanded) -> syntax::doc_id;
+    // `head` then `hugged` when `head` fits flat and `hugged`'s first line fits after it
+    [[nodiscard]] auto hug(syntax::doc_id head, syntax::doc_id hugged, syntax::doc_id expanded)
+        -> syntax::doc_id;
 
     // space when flat, newline when broken
     [[nodiscard]] auto line() -> syntax::doc_id;

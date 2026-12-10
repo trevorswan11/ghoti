@@ -178,9 +178,10 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
     }
 
     test FailingAllocator "realloc failure preserves the original allocation" {
-        let mut state: FailingAllocator(
-            .{ .fail_index = .of(1uz), .resize_fail_index = .of(0uz) }
-        ) = .new(std.heap.page_allocator);
+        let mut state: FailingAllocator(.{
+            .fail_index = .of(1uz),
+            .resize_fail_index = .of(0uz),
+        }) = .new(std.heap.page_allocator);
         let a = state.allocator();
 
         let orig = a.alloc(u32, 4uz)?;
