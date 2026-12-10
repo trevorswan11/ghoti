@@ -360,6 +360,7 @@ TEST_CASE("a compile-time `^*r` of a reference to a global is the global's addre
 }
 
 TEST_CASE("threadlocal globals start from their initial values and keep writes") {
+    // Darwin's dyld allocates each thread's variables with `malloc`, aligned to 16
     CHECK(helpers::compile_and_run(R"(
         threadlocal let mut counter: u64 = 41;
         threadlocal let mut words: [4]mut u32 = @splat(0);
@@ -367,7 +368,6 @@ TEST_CASE("threadlocal globals start from their initial values and keep writes")
         pub const main = fn(): i32 {
             counter += 1;
             words[3] = 5;
-            // Darwin's dyld allocates each thread's variables with `malloc`, aligned to 16
             const honored: usize = if comptime (@targetOs() == .macos) 16 else 64;
             if (@intFromPtr(^aligned) % honored != 0) return 1;
             return @intCast(i32, counter) + @intCast(i32, words[3] + words[0]) + aligned;

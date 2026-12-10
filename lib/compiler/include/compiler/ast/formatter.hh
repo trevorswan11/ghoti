@@ -69,6 +69,13 @@ class formatter {
         usize          end_line; // last source line it covers
     };
 
+    // How a call's arguments may hug its parentheses
+    struct call_hug {
+        bool lone_aggregate{false}; // The only argument ends in an aggregate literal
+        bool lone_bracket{false};   // The only argument opens with a bracket
+        bool last_aggregate{false}; // Several arguments, the last ending in an aggregate literal
+    };
+
   private:
     template <IndexableID ID> auto format(ID id) -> syntax::doc_id {
         auto doc{ast_[id].visit([&](const auto& data) { return this->visit(id, data); })};
@@ -280,9 +287,10 @@ class formatter {
     [[nodiscard]] auto ends_with_aggregate(expr_handle expr) const -> bool;
     // Whether an expression's first line ends in an opening bracket when it breaks
     [[nodiscard]] auto opens_bracket(expr_handle expr) const -> bool;
-    // Renders `count` comma-separated items that close on `close_line`. Each keeps the own-line
-    // comments above it, the comment ending its line goes after its comma, and comments left
-    // before the closing delimiter follow the last item.
+    // Renders `count` comma-separated items that close on `close_line`
+    // - Each keeps the own-line comments above it
+    // - The comment ending its line goes after its comma
+    // - Comments left before the closing delimiter follow the last item
     template <typename StartLine, typename EndLine, typename Render>
     auto format_commented_items(
         usize count, usize close_line, StartLine&& start_line, EndLine&& end_line, Render&& render)
@@ -296,12 +304,6 @@ class formatter {
                              bool             force_break) -> syntax::doc_id;
     // Whether an item always breaks, as a block does, which breaks its list from the first pass
     [[nodiscard]] auto any_item_breaks(const commented_items& list) const -> bool;
-    // How a call's arguments may hug its parentheses
-    struct call_hug {
-        bool lone_aggregate{false}; // The only argument ends in an aggregate literal
-        bool lone_bracket{false};   // The only argument opens with a bracket
-        bool last_aggregate{false}; // Several arguments, the last ending in an aggregate literal
-    };
     // `callee(args)`, hugging the parentheses as `hug` allows: `f(.{`, `f(g(`, or `f(a, .{`
     auto call_arguments(syntax::doc_id  callee,
                         commented_items args,
