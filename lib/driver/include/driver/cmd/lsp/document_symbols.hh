@@ -44,8 +44,7 @@ struct outline_node {
     std::vector<outline_node> children;
 };
 
-// A module's outline: declarations, impl blocks, tests and imports, with each type's fields,
-// variants, members and requirements under it
+// Decls, impls, tests, imports, and type's fields' variants, members and requirements
 [[nodiscard]] auto outline_of(const mod::module_t& module) -> std::vector<outline_node>;
 
 // The outline as `DocumentSymbol[]`
