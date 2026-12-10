@@ -56,8 +56,7 @@ struct spelling_help {
 missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std::string> missing)
     -> stdx::option<diagnostic_fix>;
 
-// The fix writing `method` into the `impl` block at `block`, as the one interface of `declared`
-// that has a method of that name writes it
+// The fix writing `method` into the `impl` block at `block` from an interface of `declared`
 [[nodiscard]] auto impl_stub_fix(const mod::module_t& m,
                                  ast::node_id         block,
                                  const mod::module_t& declared,

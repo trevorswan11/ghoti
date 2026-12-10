@@ -12,8 +12,7 @@ namespace ghoti::lsp {
 [[nodiscard]] auto code_actions(const std::string& uri, json_view diagnostics)
     -> request_result<json>;
 
-// For each undeclared name among `diagnostics` that a loaded module declares: the quick fix
-// writing its path there, with the `import` the path needs
+// For each undeclared name among `diagnostics` that a loaded module declares
 [[nodiscard]] auto import_actions(const mod::module_manager& manager,
                                   const mod::module_t&       module,
                                   const std::string&         uri,

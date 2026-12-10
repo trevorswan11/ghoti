@@ -709,7 +709,6 @@ class analyzer {
     stand_in_binary(tag t, const operand& lhs, const operand& rhs, const source& src)
         -> result<stdx::option<operand>>;
     // Reports a use of a stand-in its bounds don't allow, with a note at the bound and a fix
-    // adding `needed` to it
     [[nodiscard]] auto exceeds_bounds(const sema::type&         stand_in,
                                       std::string               message,
                                       const source&             src,
