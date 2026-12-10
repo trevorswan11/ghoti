@@ -47,6 +47,7 @@ struct raw_options {
     std::vector<std::string> library_paths;
     std::vector<std::string> libraries;
     std::vector<std::string> forwarded_args;
+    std::vector<std::string> test_filters;
     bool                     debug_passes{false};
     bool                     time_passes{false};
     bool                     dynamic{false};
@@ -73,6 +74,7 @@ struct options {
     std::vector<std::filesystem::path> library_paths{};
     std::vector<std::string>           libraries{};
     std::vector<std::string>           forwarded_args{};
+    std::vector<std::string>           test_filters{}; // `--filter`: the tests a test build keeps
     bool                               dynamic{false};
     bool                               compiler_rt{true};
     sema::optimize_mode                mode{sema::optimize_mode::DEBUG};

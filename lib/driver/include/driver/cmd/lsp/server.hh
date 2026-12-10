@@ -148,6 +148,8 @@ class lsp_server final : public command {
         -> lsp::request_result<lsp::json>;
     auto handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
+    auto handle_code_lens(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
     auto handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
