@@ -32,8 +32,10 @@
 #include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/format/options.hh"
 #include "driver/cmd/lsp/server.hh"
+#include "driver/cmd/lsp/supervisor.hh"
 #include "driver/cmd/repl/shell.hh"
 #include "ghoti/config.h"
+#include "support/env.hh"
 
 namespace ghoti::clap {
 
@@ -99,6 +101,19 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
                     error::INVALID_MODULE_SPEC);
             }
             config.modules.emplace_back(std::move(*binding));
+        }
+        // The server runs under a supervisor that restarts it, unless it is the one supervised
+        if (!lsp_supervised_ && !get_env("GHOTI_LSP_NO_SUPERVISOR")) {
+            std::vector<std::string> args;
+            bool                     after_lsp{false};
+            for (const auto* arg : std::span{argv_, static_cast<usize>(argc_)}.subspan(1)) {
+                if (after_lsp) {
+                    args.emplace_back(arg);
+                } else {
+                    after_lsp = std::string_view{arg} == "lsp";
+                }
+            }
+            return stdx::make_box<cmd::lsp_supervisor>(error_stream_, std::move(args));
         }
         lsp::server_settings defaults{
             .analysis           = stdx::make_rc<const lsp::analysis_config>(std::move(config)),
@@ -181,6 +196,8 @@ auto parser::setup_lsp_subcmd() -> gsl::not_null<CLI::App*> {
                     "Maximum number of files to discover during workspace-wide file discovery")
         ->default_val(lsp_workspace_file_cap_)
         ->check(CLI::NonNegativeNumber);
+    sub->add_flag("--supervised", lsp_supervised_, "Run as the server a supervisor restarts")
+        ->group("");
     sub->add_option("--log-file",
                     lsp_log_file_,
                     "Append what the server does to this file, as well as to stderr")
