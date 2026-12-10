@@ -151,7 +151,8 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/completion" || method == "textDocument/references" ||
            method == "textDocument/rename" || method == "textDocument/prepareRename" ||
            method == "textDocument/signatureHelp" || method == "textDocument/implementation" ||
-           method == "workspace/willRenameFiles" || is_hierarchy(method);
+           method == "workspace/willRenameFiles" || is_hierarchy(method) ||
+           method == "textDocument/diagnostic" || method == "workspace/diagnostic";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -160,7 +161,7 @@ auto needs_complete(std::string_view method) -> bool {
            method == "textDocument/rename" || method == "workspace/symbol" ||
            method == "textDocument/implementation" || method == "workspace/willRenameFiles" ||
            method == "callHierarchy/incomingCalls" || method == "typeHierarchy/supertypes" ||
-           method == "typeHierarchy/subtypes";
+           method == "typeHierarchy/subtypes" || method == "workspace/diagnostic";
 }
 
 // The client's answer to a request the server sent it
@@ -524,6 +525,10 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         handle_cancel_request(message);
         return stdx::none;
     }
+    if (method == "workspace/didChangeWatchedFiles") {
+        handle_watched_files(message, server);
+        return stdx::none;
+    }
     if (method == "textDocument/codeAction") { return handle_code_action(message); }
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
     // An item is resolved against whatever analysis there is, since its key outlives an edit
@@ -558,6 +563,8 @@ auto lsp_server::answer_query(lsp::json_view                          message,
                               state&                                  server) -> lsp::reply {
     auto&      snap{*shared};
     const auto method{message.value("method", "")};
+    if (method == "textDocument/diagnostic") { return handle_document_diagnostic(message); }
+    if (method == "workspace/diagnostic") { return handle_workspace_diagnostic(message); }
     if (method == "textDocument/hover") { return handle_hover(message, snap); }
     if (is_navigation(method)) { return handle_navigation(message, snap); }
     if (method == "textDocument/documentLink") { return handle_document_link(message, snap); }
@@ -701,6 +708,13 @@ auto lsp_server::handle_cancel_request(lsp::json_view message) -> void {
         return true;
     });
 
+    // A workspace pull held for a change is answered now too
+    std::erase_if(held_workspace_pulls_, [&](const lsp::json& held) {
+        if (held.member("id") != *id) { return false; }
+        write_cancelled(*id);
+        return true;
+    });
+
     // One the request pool is still answering is answered now, and its late result dropped
     if (const auto running{std::ranges::find_if(
             running_, [&](const lsp::json& running_id) { return running_id == *id; })};
@@ -784,6 +798,10 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
                               .is_object();
 
     const auto document{params.member("capabilities").member("textDocument")};
+    const auto workspace{params.member("capabilities").member("workspace")};
+    pulls_diagnostics_     = document.member("diagnostic").is_object();
+    refreshes_diagnostics_ = workspace.member("diagnostics").value("refreshSupport", false);
+    watches_files_ = workspace.member("didChangeWatchedFiles").value("dynamicRegistration", false);
     definition_links_      = document.member("definition").value("linkSupport", false);
     declaration_links_     = document.member("declaration").value("linkSupport", false);
     type_definition_links_ = document.member("typeDefinition").value("linkSupport", false);
@@ -846,6 +864,10 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"typeHierarchyProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
         {"documentFormattingProvider", true},
+        {"diagnosticProvider",
+         {{"identifier", "ghoti"},
+          {"interFileDependencies", true},
+          {"workspaceDiagnostics", true}}},
         {"workspace",
          {{"fileOperations",
            {{"willRename",
@@ -863,6 +885,22 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
 
 auto lsp_server::handle_initialized(state& server) -> void {
     PROFILE_FUNCTION();
+    // A client that watches files only does once it's asked to, after it's initialized
+    if (watches_files_) {
+        const lsp::json watcher{{"globPattern", "**/*.gh"}};
+        const lsp::json registration{
+            {"id", "ghoti/watched-files"},
+            {"method", "workspace/didChangeWatchedFiles"},
+            {"registerOptions", {{"watchers", lsp::json::array({watcher})}}},
+        };
+        lsp::write_message(std::cout,
+                           lsp::json{
+                               {"jsonrpc", "2.0"},
+                               {"id", fmt::format("ghoti/request/{}", next_client_request_++)},
+                               {"method", "client/registerCapability"},
+                               {"params", {{"registrations", lsp::json::array({registration})}}},
+                           });
+    }
     if (workspace_roots_.empty()) { return; }
 
     server.store.add_known_roots(
@@ -1369,10 +1407,18 @@ auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 rev
     std::erase_if(versions_analyzed_,
                   [revision](const auto& entry) { return entry.first < revision; });
 
+    bool changed{false};
     for (auto& [touched_path, diagnostics] : store.take_pending_diagnostics()) {
         const auto key{document_key(touched_path)};
         const auto version{versions.find(key)};
-        auto       params = lsp::json{{"diagnostics", std::move(diagnostics)}};
+        changed |= reports_.record(key,
+                                   touched_path,
+                                   lsp::json{diagnostics.view()},
+                                   version == versions.end() ? stdx::none
+                                                             : stdx::option<i64>{version->second});
+        // A client that pulls its diagnostics would show pushed ones a second time
+        if (pulls_diagnostics_) { continue; }
+        auto params = lsp::json{{"diagnostics", std::move(diagnostics)}};
         if (version != versions.end()) { params.set("version", version->second); }
 
         // Republishes only if reported state changed; version bumps count to sync diagnostics
@@ -1391,6 +1437,65 @@ auto lsp_server::publish_pending_diagnostics(lsp::document_store& store, u64 rev
             published_.insert_or_assign(key, std::move(params));
         }
     }
+    if (!changed) { return; }
+
+    // A pull held for a change has one to report, and a client that only asks when told is told
+    for (const auto& held : std::exchange(held_workspace_pulls_, {})) {
+        respond(held, reports_.workspace_report(held.member("params").member("previousResultIds")));
+    }
+    if (pulls_diagnostics_ && refreshes_diagnostics_) {
+        lsp::write_message(std::cout,
+                           lsp::json{
+                               {"jsonrpc", "2.0"},
+                               {"id", fmt::format("ghoti/request/{}", next_client_request_++)},
+                               {"method", "workspace/diagnostic/refresh"},
+                           });
+    }
+}
+
+auto lsp_server::handle_document_diagnostic(lsp::json_view message)
+    -> lsp::request_result<lsp::json> {
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    if (!path) { return lsp::json{{"kind", "full"}, {"items", lsp::json::array()}}; }
+    return reports_.document_report(document_key(*path),
+                                    params.member("previousResultId").get_as_opt<std::string>());
+}
+
+auto lsp_server::handle_workspace_diagnostic(lsp::json_view message) -> lsp::reply {
+    // With nothing new to say the request waits, which is how a client is told when there is
+    const auto previous{message.member("params").member("previousResultIds")};
+    if (!reports_.differs_from(previous)) {
+        held_workspace_pulls_.emplace_back(message);
+        return stdx::none;
+    }
+    return lsp::request_result<lsp::json>{reports_.workspace_report(previous)};
+}
+
+auto lsp_server::handle_watched_files(lsp::json_view message, state& server) -> void {
+    PROFILE_FUNCTION();
+    // LSP's `FileChangeType`
+    constexpr i64                      CREATED{1};
+    constexpr i64                      DELETED{3};
+    std::vector<std::filesystem::path> created, deleted;
+    bool                               any{false};
+    for (const auto change : message.member("params").member("changes")) {
+        const auto uri{change.member("uri").get_as_opt<std::string>()};
+        const auto path{uri ? path_utils::uri_to_path(*uri) : stdx::none};
+        if (!path || path->extension() != ".gh") { continue; }
+        // A file under a folder the workspace scan skips stays out of it
+        const bool excluded{std::ranges::any_of(*path, [&](const std::filesystem::path& part) {
+            return std::ranges::contains(workspace_excludes_, part.string());
+        })};
+        if (excluded) { continue; }
+        any = true;
+        const auto type{change.value("type", i64{0})};
+        if (type == CREATED) { created.emplace_back(*path); }
+        if (type == DELETED) { deleted.emplace_back(*path); }
+    }
+    if (!any) { return; }
+    server.store.disk_changed(created, deleted);
+    note_edit(server);
 }
 
 } // namespace ghoti::cmd

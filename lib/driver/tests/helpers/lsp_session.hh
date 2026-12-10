@@ -47,10 +47,14 @@ class lsp_session {
 
     // Opens `uri` holding `marked_text` without its markers, waiting for its first diagnostics
     auto open(std::string_view uri, std::string_view marked_text) -> void;
+    // Opens `uri` without waiting for anything, as for a client no diagnostics are pushed to
+    auto send_open(std::string_view uri, std::string_view marked_text) -> void;
     // Replaces the whole text of `uri`, waiting for the diagnostics of the new text
     auto change(std::string_view uri, std::string_view marked_text) -> void;
     // Replaces the whole text of `uri` without waiting for anything
     auto send_change(std::string_view uri, std::string_view marked_text) -> void;
+    // Marks the diagnostics published for `uri` so far as old, for `await_diagnostics`
+    auto expect_diagnostics(std::string_view uri) -> void;
     // Reads messages until `uri`'s diagnostics have been published since its last open or change
     auto await_diagnostics(std::string_view uri) -> void;
 
@@ -79,6 +83,10 @@ class lsp_session {
     [[nodiscard]] auto published_version(std::string_view uri) const -> stdx::option<i64>;
     // How many times `uri`'s diagnostics have been published
     [[nodiscard]] auto publications(std::string_view uri) const -> usize;
+    // The method of every request the server sent, in order
+    [[nodiscard]] auto server_requests() const -> const std::vector<std::string>& {
+        return server_requests_;
+    }
     // The `kind` of every `$/progress` the server sent, in order
     [[nodiscard]] auto progress() const -> const std::vector<std::string>& { return progress_; }
 
@@ -93,8 +101,6 @@ class lsp_session {
   private:
     auto send(const lsp::json& message) -> void;
     auto keep(const lsp::json& notification) -> void;
-    // Marks the diagnostics published for `uri` so far as old, for `await_diagnostics`
-    auto expect_diagnostics(std::string_view uri) -> void;
     // `marked_text` with its markers removed, recording each one's position
     [[nodiscard]] auto unmark(std::string_view marked_text) -> std::string;
 
@@ -108,6 +114,7 @@ class lsp_session {
     ankerl::unordered_dense::map<i64, lsp::json>   responses_;
     ankerl::unordered_dense::set<i64>              answered_;
     std::vector<std::string>                       progress_;
+    std::vector<std::string>                       server_requests_;
     ankerl::unordered_dense::map<std::string, i64> published_versions_;
     // How many times each document's diagnostics were published
     ankerl::unordered_dense::map<std::string, usize> published_;

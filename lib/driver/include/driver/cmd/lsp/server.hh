@@ -19,6 +19,7 @@
 
 #include "driver/clap/error.hh"
 #include "driver/cmd/command.hh"
+#include "driver/cmd/lsp/diagnostic_reports.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
@@ -107,6 +108,12 @@ class lsp_server final : public command {
     auto handle_did_change(lsp::json_view message, state& server) -> lsp::request_result<void>;
     auto handle_did_close(lsp::json_view message, state& server) -> lsp::request_result<void>;
     auto handle_cancel_request(lsp::json_view message) -> void;
+    // Files created, changed or deleted on disk outside the editor
+    auto handle_watched_files(lsp::json_view message, state& server) -> void;
+    // A file's diagnostics when the client asks, unchanged when it names the id they have
+    auto handle_document_diagnostic(lsp::json_view message) -> lsp::request_result<lsp::json>;
+    // Every file's, held until some differ from the ids the client names
+    auto handle_workspace_diagnostic(lsp::json_view message) -> lsp::reply;
     // Handles the client's answer to a request the server sent, the creation of a progress token
     auto handle_client_response(lsp::json_view message) -> void;
     // Starts progress if `installed` covers only open docs; ends once full analysis finishes
@@ -205,6 +212,17 @@ class lsp_server final : public command {
     ankerl::unordered_dense::map<u64, document_versions> versions_analyzed_;
     // What each file's diagnostics were last published as, by its canonical path
     ankerl::unordered_dense::map<std::string, lsp::json> published_;
+    // What each file's diagnostics are now, for a client that asks for them
+    lsp::diagnostic_reports reports_;
+    // The client asks for diagnostics itself, so none are pushed to it
+    bool pulls_diagnostics_{false};
+    // The client asks again when told its diagnostics are out of date
+    bool refreshes_diagnostics_{false};
+    // The client reports files changed on disk once asked to watch them
+    bool watches_files_{false};
+    u64  next_client_request_{0};
+    // The `workspace/diagnostic` requests waiting for a diagnostic to change
+    std::vector<lsp::json> held_workspace_pulls_;
 
     std::chrono::milliseconds debounce_interval_;
     // When the debounced analysis is due, if an edit is waiting for one
