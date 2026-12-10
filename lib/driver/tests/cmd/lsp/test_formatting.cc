@@ -1,9 +1,13 @@
+#include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "driver/cmd/lsp/formatting.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 
 namespace ghoti::tests {
 
@@ -58,6 +62,44 @@ TEST_CASE("lsp::format edits to the end of a document with no final line break")
     CHECK(edits[0]["range"]["start"].dump() == R"({"character":0,"line":1})");
     CHECK(edits[0]["range"]["end"].dump() == R"({"character":18,"line":1})");
     CHECK(edits[0]["newText"].get_as_opt<std::string>() == std::string{"pub const b: i32 = 2;\n"});
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+namespace {
+
+// `text` after a formatting answer's edits, or none when it failed
+[[nodiscard]] auto applied(std::string_view text, const lsp::json& edits)
+    -> stdx::option<std::string> {
+    if (edits.is_null()) { return stdx::none; }
+    auto changes = lsp::json::array();
+    for (usize i{0}; i < edits.size(); ++i) {
+        changes.push_back({{"range", edits[i]["range"]},
+                           {"text", edits[i]["newText"].get_as_opt<std::string>().value_or("")}});
+    }
+    return lsp::apply_content_changes(std::string{text}, changes).value();
+}
+
+constexpr std::string_view THREE{
+    "const a=1;\n// about b\nconst b=2;\n\nconst c=fn():i32{\nreturn 3;\n};\n"};
+
+} // namespace
+
+TEST_CASE("Range formatting formats only the declarations on the range's lines") {
+    CHECK(applied(THREE, lsp::format_range(THREE, 2, 2)) ==
+          "const a=1;\n// about b\nconst b = 2;\n\nconst c=fn():i32{\nreturn 3;\n};\n");
+    CHECK(applied(THREE, lsp::format_range(THREE, 5, 5)) ==
+          "const a=1;\n// about b\nconst b=2;\n\nconst c = fn(): i32 {\n    return 3;\n};\n");
+    CHECK(applied(THREE, lsp::format_range(THREE, 0, 6)) == applied(THREE, lsp::format(THREE)));
+}
+
+TEST_CASE("Range formatting between declarations or of formatted code changes nothing") {
+    CHECK(lsp::format_range(THREE, 3, 3).empty());
+    constexpr std::string_view formatted{"const a = 1;\nconst b = 2;\n"};
+    CHECK(lsp::format_range(formatted, 0, 1).empty());
+    CHECK(lsp::format_range("const broken = ;\n", 0, 0).is_null());
 }
 
 } // namespace ghoti::tests

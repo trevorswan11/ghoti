@@ -535,7 +535,10 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         handle_watched_files(message, server);
         return stdx::none;
     }
-    if (method == "textDocument/formatting") { return handle_formatting(message, server); }
+    if (method == "textDocument/formatting" || method == "textDocument/rangeFormatting" ||
+        method == "textDocument/onTypeFormatting") {
+        return handle_formatting(message, server);
+    }
     if (method == "textDocument/foldingRange" || method == "textDocument/selectionRange") {
         return handle_syntax_ranges(message, server);
     }
@@ -896,6 +899,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"typeHierarchyProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
         {"documentFormattingProvider", true},
+        {"documentRangeFormattingProvider", true},
+        {"documentOnTypeFormattingProvider", {{"firstTriggerCharacter", "}"}}},
         {"foldingRangeProvider", true},
         {"selectionRangeProvider", true},
         {"inlayHintProvider", true},
@@ -1483,9 +1488,33 @@ auto lsp_server::handle_formatting(lsp::json_view message, state& server) -> lsp
         opts.indent_spaces = static_cast<u16>(std::clamp(*tab_size, MIN_TAB_SIZE, MAX_TAB_SIZE));
     }
 
+    // A range or a typed `}` formats the declarations on its lines
+    const auto          method{message.value("method", "")};
+    stdx::option<usize> first_line;
+    usize               last_line{0};
+    if (method == "textDocument/rangeFormatting") {
+        const auto range{params.member("range")};
+        const auto start{range.member("start").member("line").get_as_opt<usize>()};
+        const auto end{range.member("end").member("line").get_as_opt<usize>()};
+        if (!start || !end || *end < *start) {
+            return lsp::reply{lsp::invalid_params("a formatting range is a range")};
+        }
+        // A selection of whole lines ends at the start of the line after them
+        const bool line_end{range.member("end").member("character").get_as_opt<usize>() == 0};
+        first_line = *start;
+        last_line  = line_end && *end > *start ? *end - 1 : *end;
+    } else if (method == "textDocument/onTypeFormatting") {
+        const auto line{params.member("position").member("line").get_as_opt<usize>()};
+        if (!line) { return lsp::reply{lsp::invalid_params("a typed character has a position")}; }
+        first_line = *line;
+        last_line  = *line;
+    }
+
     // Formatting a large file takes long enough to hold up every request behind it
-    return answer_later(message, server, [text = std::move(*text), opts] {
-        return lsp::request_result<lsp::json>{lsp::format(text, opts)};
+    return answer_later(message, server, [text = std::move(*text), opts, first_line, last_line] {
+        return lsp::request_result<lsp::json>{
+            first_line ? lsp::format_range(text, *first_line, last_line, opts)
+                       : lsp::format(text, opts)};
     });
 }
 
