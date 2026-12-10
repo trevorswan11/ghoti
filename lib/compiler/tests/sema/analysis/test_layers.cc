@@ -338,7 +338,8 @@ TEST_CASE("Programs analyzed together over a frozen std layer stay apart as they
     INFO("layered:\n" << joined(got));
     INFO("flat:\n" << joined(expected));
     CHECK(got == expected);
-    CHECK(expected.size() == 2);
+    // Each program's typo, and its unused `import std`
+    CHECK(expected.size() == 4);
 }
 
 TEST_CASE("A test build's tests over a frozen std layer match a flat analysis") {

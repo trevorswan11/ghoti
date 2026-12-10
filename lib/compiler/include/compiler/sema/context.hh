@@ -45,7 +45,7 @@ enum class optimize_mode : u8 {
     return "debug";
 }
 
-// What a use of a `@[deprecated]` name reports
+// What a use of a `@[deprecated]` name, or an unused name, reports
 enum class deprecation_policy : u8 {
     WARN,
     DENY,
@@ -92,6 +92,8 @@ struct context {
     bool               testing{false};
     optimize_mode      build_mode{optimize_mode::DEBUG};
     deprecation_policy deprecated_policy{deprecation_policy::WARN};
+    // What an unused local, parameter, private declaration or import reports
+    deprecation_policy unused_policy{deprecation_policy::WARN};
 
     // `path:line:column` of every deprecated use already reported, so re-analysis stays quiet
     ankerl::unordered_dense::set<std::string> reported_deprecations;

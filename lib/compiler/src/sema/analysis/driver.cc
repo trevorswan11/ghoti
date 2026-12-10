@@ -43,6 +43,7 @@
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/sema/unused.hh"
 #include "compiler/syntax/builtins.hh"
 #include "support/diagnostic.hh"
 #include "support/float_math.hh"
@@ -269,6 +270,7 @@ auto compilation::run(bool keep) -> outcome {
     analyze_roots();
     drain_queue();
     check_bounded_generics();
+    report_unused();
     finish_indexes();
     if (cancelled()) {
         return outcome{.gir = stdx::none, .diagnostics = sema::diagnostics{}, .cancelled = true};
@@ -1063,6 +1065,70 @@ auto compilation::report_deprecated(const unit& u, const source& src, std::strin
     warning.set_origin(*u.source);
     warning.set_level(diagnostic_level::WARNING);
     warnings_.emplace_back(std::move(warning));
+}
+
+auto compilation::report_unused() -> void {
+    PROFILE_FUNCTION();
+    if (ctx_.unused_policy == sema::deprecation_policy::ALLOW) { return; }
+
+    // A library's unused names are for whoever has it open, not every program that imports it
+    std::vector<std::filesystem::path> libraries;
+    for (const std::string_view name : {"std", "core", "compiler_rt"}) {
+        if (const auto root{ctx_.modules.find_loaded_library_module(name)}) {
+            libraries.push_back(root->path.parent_path());
+        }
+    }
+    const auto in_library{[&](const std::filesystem::path& path) {
+        return std::ranges::any_of(libraries, [&](const std::filesystem::path& root) {
+            const auto [end, at]{std::ranges::mismatch(root, path)};
+            return end == root.end();
+        });
+    }};
+
+    for (usize i{inherited_units_}; i < units_.size(); ++i) {
+        const auto& u{*units_[i]};
+        auto&       m{*u.source};
+        const bool  rooted{std::ranges::any_of(
+            prog_.roots, [&](const auto& root) { return root.get() == u.source.get(); })};
+        // A file with syntax errors has names cut off from their uses, so it waits until it parses
+        if (u.source->is_start || (prelude_unit_ && u.index == *prelude_unit_) ||
+            (in_library(m.path) && !rooted) || !m.parse_diagnostics.empty()) {
+            continue;
+        }
+        for (const auto& found : sema::unused_names(m)) {
+            const auto       what{[&] {
+                switch (found.kind) {
+                case sema::unused_kind::LOCAL:       return "Local";
+                case sema::unused_kind::PARAMETER:   return "Parameter";
+                case sema::unused_kind::DECLARATION: return "Declaration";
+                case sema::unused_kind::IMPORT:      return "Import";
+                }
+                return "Name";
+            }()};
+            sema::diagnostic d{fmt::format("{} '{}' is never used", what, found.name),
+                               sema::error::UNUSED_DECLARATION,
+                               found.named};
+            d.set_origin(m);
+            if (found.statement != source_span{}) {
+                d.with_fix(fmt::format("Remove '{}'", found.name),
+                           {{.span = found.statement, .replacement = ""}});
+            }
+            d.with_fix(fmt::format("Rename it '_{}'", found.name),
+                       {{.span = found.named, .replacement = fmt::format("_{}", found.name)}});
+
+            if (ctx_.unused_policy == sema::deprecation_policy::DENY) {
+                diagnostics_.emplace_back(std::move(d));
+                continue;
+            }
+            const auto key{fmt::format("{}:{}:{}:unused",
+                                       m.path.string(),
+                                       found.named.start.line,
+                                       found.named.start.column)};
+            if (!ctx_.reported_warnings.insert(key).second) { continue; }
+            d.set_level(diagnostic_level::WARNING);
+            warnings_.emplace_back(std::move(d));
+        }
+    }
 }
 
 auto compilation::report_warning(const unit&   u,

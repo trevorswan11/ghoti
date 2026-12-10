@@ -474,7 +474,7 @@ auto unfinished_edits(std::string_view tag, fixture files) -> void {
         // The broken statement is inside a body, so only that body was checked again
         CHECK(workspace.revisions() == ++revisions);
     }
-    workspace.edit(workspace.shapes(), typed("let d = best + 1;"));
+    workspace.edit(workspace.shapes(), typed("let _d = best + 1;"));
     CHECK_FALSE(workspace.reported_in(workspace.shapes()));
     workspace.edit(workspace.shapes(), shapes);
     CHECK(workspace.revisions() == revisions + 2);

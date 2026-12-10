@@ -285,7 +285,7 @@ TEST_CASE("build_exe analyzes only what main reaches unless --check-all is given
     {
         std::ofstream out{src_file.path};
         fmt::print(out, R"(
-            const unused = fn(): i32 {{ return true; }};
+            const _unused = fn(): i32 {{ return true; }};
             pub const main = fn(): i32 {{ return 0; }};
         )");
     }

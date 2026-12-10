@@ -298,7 +298,7 @@ TEST_CASE("A known root another root already analyzed keeps its tests' diagnosti
     tempdir dir{"covered_root"};
     dir.write("dep.gh", R"(
         pub const used = fn(): i32 { return 1; };
-        test "t" { const x: i32 = true; }
+        test "t" { const _x: i32 = true; }
     )");
     dir.write("root.gh", R"(
         import "dep.gh" as dep;
@@ -352,7 +352,7 @@ TEST_CASE("Known roots analyzed together keep their errors apart") {
         import "shared.gh" as shared;
         pub const first: i32 = shared.one();
         pub const b: i32 = "text";
-        test "t" { const c: u8 = true; }
+        test "t" { const _c: u8 = true; }
     )");
     dir.write("c.gh", "pub const fine = 1;\n");
     const auto a{dir.path / "a.gh"};

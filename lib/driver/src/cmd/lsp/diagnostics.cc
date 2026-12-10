@@ -20,6 +20,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/type.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -94,7 +95,6 @@ class diagnostic_converter {
         return entry;
     }
 
-  private:
     [[nodiscard]] auto related_entry(const std::filesystem::path& path,
                                      source_span                  span,
                                      std::string_view             message) const -> json {
@@ -157,6 +157,42 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
     return dropped;
 }
 
+// The import in `module` through which `origin` is reached, directly or through other modules
+[[nodiscard]] auto import_leading_to(const mod::module_t& module, const mod::module_t& origin)
+    -> stdx::option<source_span> {
+    const auto imports_of{[](const mod::module_t& m) {
+        std::vector<std::pair<source_span, gsl::not_null<const mod::module_t*>>> out;
+        for (const auto id : m.ast.nodes_of<ast::import_stmt>()) {
+            const auto named{m.ast.get_as<ast::import_stmt>(id).get_name(m.ast)};
+            if (!named) { continue; }
+            const auto type{m.get_sema_type_opt(named->first)};
+            if (!type) { continue; }
+            if (const auto imported{type->get_data().as_opt<sema::types::module_t>()}) {
+                out.emplace_back(source_span{m.ast.location_of(id), m.ast.end_location_of(id)},
+                                 &imported->imported);
+            }
+        }
+        return out;
+    }};
+
+    // Breadth first from each direct import, so the nearest path wins
+    ankerl::unordered_dense::set<const mod::module_t*>                       seen{&module};
+    std::vector<std::pair<source_span, gsl::not_null<const mod::module_t*>>> frontier{
+        imports_of(module)};
+    while (!frontier.empty()) {
+        std::vector<std::pair<source_span, gsl::not_null<const mod::module_t*>>> next;
+        for (const auto& [at, reached] : frontier) {
+            if (reached.get() == &origin) { return at; }
+            if (!seen.insert(reached.get()).second) { continue; }
+            for (const auto& [_, further] : imports_of(*reached)) {
+                next.emplace_back(at, further);
+            }
+        }
+        frontier = std::move(next);
+    }
+    return stdx::none;
+}
+
 // Whether `d` is about a use of a name the parser dropped, which the user didn't get wrong
 [[nodiscard]] auto names_dropped(const sema::diagnostic&                               d,
                                  const source_file&                                    source,
@@ -196,11 +232,17 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
     const auto dropped{module.parse_diagnostics.empty()
                            ? ankerl::unordered_dense::set<std::string_view>{}
                            : dropped_declarations(module)};
+    // LSP DiagnosticTag 1 = Unnecessary (faded), 2 = Deprecated (struck through)
+    const auto tagged{[](json entry, sema::error code) {
+        if (code == sema::error::UNUSED_DECLARATION) { entry.set("tags", json::array({1})); }
+        if (code == sema::error::DEPRECATED_USE) { entry.set("tags", json::array({2})); }
+        return entry;
+    }};
     const auto show_error{[&](const sema::diagnostic& d) {
         const auto origin{d.origin()};
         if (!origin || origin.get() == &module) {
             if (names_dropped(d, module.source, dropped)) { return; }
-            out.push_back(converter.convert(d.to_formattable()));
+            out.push_back(tagged(converter.convert(d.to_formattable()), d.get_error()));
             return;
         }
         // An error inside another module's code is that file's to show, if it shows it
@@ -212,16 +254,26 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
                                        loc.line + 1,
                                        loc.column + 1,
                                        entry.value("message", ""))};
-        entry.set("range", range_of(source_location{0, 0}, module.source));
+
+        // Shown at the import that brings the module in, with the error's own place related
+        const auto via{import_leading_to(module, *origin)};
+        entry.set("range",
+                  via ? range_of(*via, module.source)
+                      : range_of(source_location{0, 0}, module.source));
+        auto related = json::array();
+        if (const auto& span{d.get_span()}) {
+            related.push_back(
+                converter.related_entry(origin->path, *span, entry.value("message", "")));
+        }
+        for (const auto item : json_view{entry}.member("relatedInformation")) {
+            related.push_back(json{item});
+        }
+        entry.set("relatedInformation", std::move(related));
         entry.set("message", message);
         out.push_back(std::move(entry));
     }};
     const auto show_warning{[&](const sema::diagnostic& warning) {
-        auto entry = converter.convert(warning.to_formattable());
-        if (warning.get_error() == sema::error::DEPRECATED_USE) {
-            entry.set("tags", json::array({diagnostic_tag::DEPRECATED_USE}));
-        }
-        out.push_back(std::move(entry));
+        out.push_back(tagged(converter.convert(warning.to_formattable()), warning.get_error()));
     }};
 
     if (const auto sema_diags{module.diagnostics.as_opt<sema::diagnostics>()}) {
