@@ -67,6 +67,9 @@ class relation_index {
     // What implements `symbol`: block targets for an interface, or matching members for its items
     [[nodiscard]] auto implementations_of(const sema::index::symbol_ref& symbol) const
         -> std::vector<located_span>;
+    // The method each `impl` block writes for the interface member `symbol`
+    [[nodiscard]] auto implementing_members(const sema::index::symbol_ref& symbol) const
+        -> std::vector<sema::index::symbol_ref>;
 
   private:
     using blocks = std::vector<impl_block>;
