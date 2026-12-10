@@ -274,6 +274,31 @@ TEST_CASE("ghoti lsp publishes only diagnostics that changed, with the version t
     CHECK_FALSE(session.published_version(broken));
 }
 
+TEST_CASE("ghoti lsp formats a range, and the declaration a typed } closes") {
+    lsp_session                session;
+    constexpr std::string_view text{"const a=1;\nconst f=fn():i32{\nreturn 1;\n};\n"};
+    session.open(URI, text);
+    const lsp::json options{{"tabSize", 4}, {"insertSpaces", true}};
+
+    const auto ranged = session.request(
+        "textDocument/rangeFormatting",
+        {{"textDocument", {{"uri", URI}}},
+         {"range",
+          {{"start", {{"line", 0}, {"character", 0}}}, {"end", {{"line", 1}, {"character", 0}}}}},
+         {"options", options}});
+    REQUIRE(ranged["result"].size() == 1);
+    CHECK(read<std::string>(ranged["result"][0]["newText"]) == "const a = 1;\n");
+
+    const auto typed = session.request("textDocument/onTypeFormatting",
+                                       {{"textDocument", {{"uri", URI}}},
+                                        {"position", {{"line", 3}, {"character", 1}}},
+                                        {"ch", "}"},
+                                        {"options", options}});
+    REQUIRE(typed["result"].size() == 1);
+    CHECK(read<std::string>(typed["result"][0]["newText"]) ==
+          "const f = fn(): i32 {\n    return 1;\n");
+}
+
 TEST_CASE("ghoti lsp formats with a tab size kept between 1 and 16") {
     lsp_session                session;
     constexpr std::string_view unformatted{"pub const f = fn(): i32 {\nreturn 1;\n};\n"};

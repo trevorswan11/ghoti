@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <stdx/option.hh>
@@ -83,7 +84,78 @@ namespace {
     return ast::formatter::settled(ast, source_code, opts.max_width, opts.indent_spaces);
 }
 
+// The lines each top-level declaration covers, both ends included
+struct root_lines {
+    usize first;
+    usize last;
+};
+
+// A parsed text and its top-level declarations' lines, or none when it doesn't parse
+[[nodiscard]] auto roots_of(std::string_view text) -> stdx::option<std::vector<root_lines>> {
+    syntax::parser parser{text};
+    ghoti::arena   arena;
+    ast::AST       ast;
+    if (!parser.consume(ast, arena).empty()) { return stdx::none; }
+    std::vector<root_lines> roots;
+    for (const auto root : ast) {
+        roots.push_back({ast.location_of(root).line, ast.end_location_of(root).line});
+    }
+    return roots;
+}
+
+// The text of the lines `first..end` of `lines`, `end` left out
+[[nodiscard]] auto join(const std::vector<std::string_view>& lines, usize first, usize end)
+    -> std::string {
+    std::string out;
+    for (usize i{first}; i < std::min(end, lines.size()); ++i) { out += lines[i]; }
+    return out;
+}
+
+// The declarations `first..=last` of `roots` with what's written before them back to the one
+// before, as a range of lines with the end left out
+[[nodiscard]] auto
+region_of(const std::vector<root_lines>& roots, usize first, usize last, usize line_count)
+    -> std::pair<usize, usize> {
+    const auto start{first == 0 ? usize{0} : roots[first - 1].last + 1};
+    const auto end{last + 1 == roots.size() ? line_count : roots[last].last + 1};
+    return {start, end};
+}
+
 } // namespace
+
+auto format_range(std::string_view   source_code,
+                  usize              first_line,
+                  usize              last_line,
+                  formatting_options opts) -> json {
+    PROFILE_FUNCTION();
+    const auto formatted{format_document(source_code, opts)};
+    const auto before{formatted ? roots_of(source_code) : stdx::none};
+    const auto after{before ? roots_of(*formatted) : stdx::none};
+    // The formatter keeps every declaration, in order, so each matches its formatted self
+    if (!after || before->size() != after->size()) { return nullptr; }
+
+    stdx::option<usize> first;
+    usize               last{0};
+    for (usize i{0}; i < before->size(); ++i) {
+        const auto& root{(*before)[i]};
+        if (root.last < first_line || root.first > last_line) { continue; }
+        if (!first) { first = i; }
+        last = i;
+    }
+    if (!first) { return json::array(); }
+
+    const auto source_lines{lines_of(source_code)};
+    const auto formatted_lines{lines_of(*formatted)};
+    const auto [start, end]{region_of(*before, *first, last, source_lines.size())};
+    const auto [new_start, new_end]{region_of(*after, *first, last, formatted_lines.size())};
+
+    // The document with only that region formatted, then the one edit that makes it
+    auto patched{join(source_lines, 0, start)};
+    patched += join(formatted_lines, new_start, new_end);
+    patched += join(source_lines, end, source_lines.size());
+    if (patched == source_code) { return json::array(); }
+    return json::array({changed_lines(source_code, patched)});
+}
 
 auto format(std::string_view source_code, formatting_options opts) -> json {
     PROFILE_FUNCTION();
