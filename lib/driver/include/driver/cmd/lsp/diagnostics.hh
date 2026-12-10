@@ -15,13 +15,15 @@
 
 namespace ghoti::lsp {
 
+enum class diagnostic_tag {
+    DEPRECATED_USE = 2, // clients render as a strikethrough
+};
+
 // The source of another file a label or note points into, for the client's column units
 using source_text_lookup =
     std::function<stdx::option<const source_file&>(const std::filesystem::path&)>;
 
-// Converts a module's diagnostics (if any) into a sorted LSP `Diagnostic[]` JSON array. The
-// range is the primary span, labels and located notes become `relatedInformation`, and the
-// unlocated notes are appended to the message
+// Converts a module's diagnostics (if any) into a sorted LSP `Diagnostic[]` JSON array
 [[nodiscard]] auto to_lsp_diagnostics(const mod::module_t&      module,
                                       const source_text_lookup& lookup = {}) -> json;
 
@@ -40,7 +42,6 @@ struct layer_reports {
 using touched_modules = std::vector<std::pair<std::filesystem::path, json>>;
 
 // A one-character range at `loc`, the start of the file when there is none
-// `source` is the file the location is in, for the client's column units
 [[nodiscard]] auto range_of(stdx::option<source_location> loc, const source_file& source) -> json;
 
 // A real [start, end) range, for callers that have one

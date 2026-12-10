@@ -87,7 +87,7 @@ pub const x = older();
     const auto& diag{diagnostics[0]};
     CHECK(diag["severity"] == 2);
     CHECK(diag["code"] == "DEPRECATED_USE");
-    CHECK(diag["tags"] == lsp::json::array({2}));
+    CHECK(diag["tags"] == lsp::json::array({lsp::diagnostic_tag::DEPRECATED_USE}));
     CHECK(diag["message"] == "'older' is deprecated: use `newer`");
     CHECK(diag["range"]["start"]["line"] == 3);
 }

@@ -130,6 +130,29 @@ struct diagnostic_note {
     auto operator==(const diagnostic_note&) const noexcept -> bool = default;
 };
 
+// How safely a tool may apply a fix without asking
+enum class fix_applicability : u8 {
+    MACHINE, // The one obvious fix, safe to apply on save
+    MAYBE,   // One of several, or one that needs a look
+};
+
+// One replacement a fix makes in the file its diagnostic is in
+struct fix_edit {
+    source_span span;
+    std::string replacement;
+
+    auto operator==(const fix_edit&) const noexcept -> bool = default;
+};
+
+// A change a diagnostic suggests: printed as `= help:`, offered as a quick fix
+struct diagnostic_fix {
+    std::string           title;
+    std::vector<fix_edit> edits;
+    fix_applicability     applicability{fix_applicability::MAYBE};
+
+    auto operator==(const diagnostic_fix&) const noexcept -> bool = default;
+};
+
 namespace mod { struct module_t; } // namespace mod
 
 // Mappings not to be changed, tied to LSP diagnostic emission
@@ -170,6 +193,7 @@ struct formattable_diagnostic {
     std::string_view                  primary_label;
     gsl::span<const diagnostic_label> labels;
     gsl::span<const diagnostic_note>  notes;
+    gsl::span<const diagnostic_fix>   fixes{};
 
     [[nodiscard]] auto location() const noexcept -> stdx::option<source_location> {
         return span.transform([](const source_span& s) { return s.start; });
@@ -192,13 +216,14 @@ struct diagnostic_snapshot {
     std::string                   primary_label;
     std::vector<diagnostic_label> labels;
     std::vector<diagnostic_note>  notes;
+    std::vector<diagnostic_fix>   fixes{};
 
     [[nodiscard]] auto location() const noexcept -> stdx::option<source_location> {
         return span.transform([](const source_span& s) { return s.start; });
     }
 
     [[nodiscard]] auto to_formattable() const noexcept -> detail::formattable_diagnostic {
-        return {message, span, error_name, level, primary_label, labels, notes};
+        return {message, span, error_name, level, primary_label, labels, notes, fixes};
     }
 };
 
@@ -224,13 +249,14 @@ template <stdx::ScopedEnum E> class diagnostic {
     diagnostic(diagnostic&& other, E err) noexcept
         : message_{std::move(other.message_)}, span_{other.span_},
           primary_label_{std::move(other.primary_label_)}, labels_{std::move(other.labels_)},
-          notes_{std::move(other.notes_)}, error_{err}, origin_{other.origin_} {}
+          notes_{std::move(other.notes_)}, fixes_{std::move(other.fixes_)}, error_{err},
+          origin_{other.origin_} {}
 
     // Moves the passed diagnostic to another place, dropping the labels that described the old one
     template <SourceAnchor T>
     diagnostic(diagnostic&& other, const T& t) noexcept
         : message_{std::move(other.message_)}, span_{span_of(t)}, notes_{std::move(other.notes_)},
-          error_{other.error_}, origin_{other.origin_} {}
+          fixes_{std::move(other.fixes_)}, error_{other.error_}, origin_{other.origin_} {}
 
     [[nodiscard]] auto to_string(const stdx::option<std::string>& source_path = stdx::none,
                                  stdx::option<bool> in_terminal = stdx::none) const -> std::string {
@@ -262,6 +288,7 @@ template <stdx::ScopedEnum E> class diagnostic {
     MAKE_GETTER(primary_label, const std::string&)
     MAKE_GETTER(labels, const std::vector<diagnostic_label>&)
     MAKE_GETTER(notes, const std::vector<diagnostic_note>&)
+    MAKE_GETTER(fixes, const std::vector<diagnostic_fix>&)
 
     [[nodiscard]] auto location() const noexcept -> stdx::option<source_location> {
         return span_.transform([](const source_span& s) { return s.start; });
@@ -275,7 +302,8 @@ template <stdx::ScopedEnum E> class diagnostic {
                 level_,
                 primary_label_,
                 labels_,
-                notes_};
+                notes_,
+                fixes_};
     }
 
     // An owning copy, for callers that need this diagnostic's content to outlive its list
@@ -287,7 +315,8 @@ template <stdx::ScopedEnum E> class diagnostic {
                 level_.value_or(diagnostic_level::ERROR),
                 primary_label_,
                 labels_,
-                notes_};
+                notes_,
+                fixes_};
     }
 
     auto with_primary_label(std::string text) -> diagnostic& {
@@ -296,17 +325,23 @@ template <stdx::ScopedEnum E> class diagnostic {
     }
 
     auto with_label(located_span at, std::string text) -> diagnostic& {
-        labels_.push_back({std::move(at), std::move(text)});
+        labels_.emplace_back<diagnostic_label>({std::move(at), std::move(text)});
         return *this;
     }
 
     auto with_note(std::string text, stdx::option<located_span> at = stdx::none) -> diagnostic& {
-        notes_.push_back({std::move(text), std::move(at)});
+        notes_.emplace_back<diagnostic_note>({std::move(text), std::move(at)});
         return *this;
     }
 
-    // The module whose source `location` points into, when it isn't the one whose list holds
-    // this diagnostic (a compile-time call that evaluated another module's function)
+    auto with_fix(std::string           title,
+                  std::vector<fix_edit> edits,
+                  fix_applicability     applicability = fix_applicability::MAYBE) -> diagnostic& {
+        fixes_.emplace_back<diagnostic_fix>({std::move(title), std::move(edits), applicability});
+        return *this;
+    }
+
+    // The module whose source `location` points into when it isn't the one who holds this diag
     [[nodiscard]] auto origin() const noexcept -> stdx::option<const mod::module_t&> {
         return origin_;
     }
@@ -323,6 +358,7 @@ template <stdx::ScopedEnum E> class diagnostic {
     std::string                        primary_label_;
     std::vector<diagnostic_label>      labels_;
     std::vector<diagnostic_note>       notes_;
+    std::vector<diagnostic_fix>        fixes_;
     E                                  error_;
     stdx::option<diagnostic_level>     level_{diagnostic_level::ERROR};
     stdx::option<const mod::module_t&> origin_;

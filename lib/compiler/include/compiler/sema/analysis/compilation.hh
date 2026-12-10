@@ -496,8 +496,8 @@ class compilation {
                               const source&                        src,
                               sema::error                          code,
                               std::string                          message,
-                              const stdx::option<diagnostic_note>& note = stdx::none)
-        -> stdx::err<stop>;
+                              const stdx::option<diagnostic_note>& note  = stdx::none,
+                              std::vector<diagnostic_fix>          fixes = {}) -> stdx::err<stop>;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
     // A number, a `bool` or a variant as it's written, none for anything else
     [[nodiscard]] auto shown_value(ip::index value) -> stdx::option<std::string>;

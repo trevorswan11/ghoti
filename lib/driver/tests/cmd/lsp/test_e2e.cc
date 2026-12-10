@@ -574,7 +574,8 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                            },
                        });
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
-    CHECK(read<bool>(init_resp["result"]["capabilities"]["codeActionProvider"]));
+    CHECK(init_resp["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"][0] ==
+          "quickfix");
     lsp::write_message(proc.stdin_stream(),
                        {
                            {"jsonrpc", "2.0"},

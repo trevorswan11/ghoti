@@ -38,6 +38,7 @@
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/astgen/internal.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/keywords.hh"
@@ -888,6 +889,7 @@ auto generator::note_copies(ast::node_id                        literal,
         if (!written) { continue; }
         copies_[std::to_underlying(copied->found.value)].emplace_back(copied_capture{
             .closure        = std::to_underlying(closure->found.value),
+            .literal        = literal,
             .closure_name   = closure_name,
             .name           = slot.name,
             .made_at        = location_of(literal),
@@ -908,6 +910,12 @@ auto generator::report_stale(const copied_capture& copy, source_location write) 
                        write};
     d.with_note(fmt::format("'{}' copies '{}' here", copy.closure_name, copy.name),
                 located_span{mod_.path, {copy.made_at, copy.made_at}});
+    if (const auto fn{ast_.get_as_opt<ast::function_expr>(copy.literal)}; fn && fn->body) {
+        d.with_fix(fmt::format("Share '{0}' with '&{0}'", copy.name),
+                   {add_capture_edit(ast_, *fn, fmt::format("&{}", copy.name))});
+        d.with_fix(fmt::format("Keep the copy of '{0}' with '{0}'", copy.name),
+                   {add_capture_edit(ast_, *fn, copy.name)});
+    }
     diags_.emplace_back(std::move(d));
 }
 

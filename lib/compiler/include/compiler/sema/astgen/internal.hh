@@ -270,6 +270,7 @@ class generator {
     // A variable an inferred capture copied, and the closure's binding that holds the copy
     struct copied_capture {
         u32              closure{0}; // the closure binding's value
+        ast::node_id     literal;    // the closure literal, whose capture clause a fix edits
         std::string_view closure_name;
         std::string_view name;
         source_location  made_at;

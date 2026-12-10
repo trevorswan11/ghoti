@@ -73,6 +73,24 @@ class diagnostic_converter {
         };
         if (const auto severity{severity_of(d.level)}) { entry.set("severity", *severity); }
         if (!related.empty()) { entry.set("relatedInformation", std::move(related)); }
+
+        // Fixes reside in `data`, which a client sends back when it asks for code actions
+        if (!d.fixes.empty() && !origin) {
+            auto fixes = json::array();
+            for (const auto& fix : d.fixes) {
+                auto edits = json::array();
+                for (const auto& edit : fix.edits) {
+                    edits.push_back({{"range", range_of(edit.span, module_.source)},
+                                     {"newText", edit.replacement}});
+                }
+                fixes.push_back({
+                    {"title", fix.title},
+                    {"preferred", fix.applicability == fix_applicability::MACHINE},
+                    {"edits", std::move(edits)},
+                });
+            }
+            entry.set("data", {{"fixes", std::move(fixes)}});
+        }
         return entry;
     }
 
@@ -200,9 +218,8 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
     }};
     const auto show_warning{[&](const sema::diagnostic& warning) {
         auto entry = converter.convert(warning.to_formattable());
-        // LSP DiagnosticTag 2 = Deprecated, which clients render as a strikethrough
         if (warning.get_error() == sema::error::DEPRECATED_USE) {
-            entry.set("tags", json::array({2}));
+            entry.set("tags", json::array({diagnostic_tag::DEPRECATED_USE}));
         }
         out.push_back(std::move(entry));
     }};

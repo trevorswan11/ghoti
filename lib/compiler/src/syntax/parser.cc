@@ -561,11 +561,32 @@ auto parser::expect_semicolon() -> stdx::result<void, diagnostic> {
 
 auto parser::peek_error(token_type_t expected) -> diagnostic {
     if (auto lexer_failure{describe_illegal_token(peek_token_)}) { return *lexer_failure; }
-    return diagnostic{fmt::format("Expected {}, found {}",
-                                  token_type::describe(expected),
-                                  token_type::describe(peek_token_.type)),
-                      error::UNEXPECTED_TOKEN,
-                      peek_token_};
+    diagnostic error{fmt::format("Expected {}, found {}",
+                                 token_type::describe(expected),
+                                 token_type::describe(peek_token_.type)),
+                     error::UNEXPECTED_TOKEN,
+                     peek_token_};
+
+    // A missing closer or separator goes right after the token before it
+    const auto spelling{[&]() -> std::string_view {
+        switch (expected) {
+        case token_type_t::SEMICOLON: return ";";
+        case token_type_t::RBRACE:    return "}";
+        case token_type_t::RPAREN:    return ")";
+        case token_type_t::RBRACKET:  return "]";
+        case token_type_t::COLON:     return ":";
+        case token_type_t::COMMA:     return ",";
+        default:                      return {};
+        }
+    }()};
+    if (!spelling.empty() && current_token_.type != token_type_t::END) {
+        const source_location after{current_token_.line,
+                                    current_token_.column + current_token_.slice.size()};
+        error.with_fix(fmt::format("Insert missing '{}'", spelling),
+                       {{.span = source_span::point(after), .replacement = std::string{spelling}}},
+                       fix_applicability::MACHINE);
+    }
+    return error;
 }
 
 auto parser::get_current_precedence() const noexcept

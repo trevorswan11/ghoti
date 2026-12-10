@@ -2,190 +2,108 @@
 #include <iostream>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/overlay_loader.hh"
 #include "driver/cmd/lsp/code_actions.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "helpers/json_read.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-auto point_diagnostic(std::string code, std::string message) -> lsp::json {
-    return {
-        {"code", std::move(code)},
-        {"message", std::move(message)},
-        {
-            "range",
-            {
-                {"start", {{"line", 0}, {"character", 5}}},
-                {
-                    "end",
-                    {
-                        {"line", 0},
-                        {"character", 6},
-                    },
-                },
-            },
-        },
-    };
+constexpr std::string_view URI{"file:///code_actions.gh"};
+
+// The quick fixes offered for every diagnostic analyzing `source` reports
+[[nodiscard]] auto actions_for(std::string_view source) -> lsp::json {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"code_actions.gh"};
+    CHECK(loader.add(path, std::string{source}));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    return lsp::code_actions(std::string{URI}, diagnostics).value();
+}
+
+// The one edit an action makes
+[[nodiscard]] auto edit_of(lsp::json_view action) -> lsp::json {
+    return lsp::json{action["edit"]["changes"][URI][0]};
+}
+
+[[nodiscard]] auto titled(lsp::json_view actions, std::string_view title) -> lsp::json {
+    for (const auto action : actions) {
+        if (action["title"] == title) { return lsp::json{action}; }
+    }
+    FAIL("no action titled " << title);
+    return {};
 }
 
 } // namespace
 
-TEST_CASE("code_actions offers a missing-semicolon quick fix") {
-    const auto diagnostics =
-        lsp::json::array({point_diagnostic("UNEXPECTED_TOKEN", "Expected ';', found 'pub'")});
-
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
-    REQUIRE(actions.size() == 1);
-    CHECK(actions[0]["title"] == "Insert missing ';'");
-    CHECK(actions[0]["kind"] == "quickfix");
-
-    const auto& edits = actions[0]["edit"]["changes"]["file:///test.gh"];
-    REQUIRE(edits.size() == 1);
-    CHECK(edits[0]["newText"] == ";");
-    // Zero-width insertion right at the diagnostic's reported start
-    CHECK(edits[0]["range"]["start"] == edits[0]["range"]["end"]);
-    CHECK(edits[0]["range"]["start"]["character"] == 5);
+TEST_CASE("a missing token is inserted right after the token before it, as the preferred fix") {
+    const auto actions = actions_for("pub const a = 1\npub const b = 2;\n");
+    INFO(actions.dump());
+    const auto insert = titled(actions, "Insert missing ';'");
+    CHECK(read<bool>(insert["isPreferred"]));
+    CHECK(read<std::string>(insert["kind"]) == "quickfix");
+    const auto edit = edit_of(insert);
+    CHECK(edit["newText"] == ";");
+    CHECK(read<i64>(edit["range"]["start"]["line"]) == 0);
+    CHECK(read<i64>(edit["range"]["start"]["character"]) == 15);
 }
 
-TEST_CASE("code_actions offers each binding form as a missing-binding quick fix") {
-    const auto diagnostics = lsp::json::array(
-        {point_diagnostic("ILLEGAL_DECL_MODIFIERS",
-                          "Exactly one of 'const', 'let' or 'let mut' may be used; found 0")});
-
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
-    REQUIRE(actions.size() == 3);
-    const auto new_text = [&](std::size_t i) {
-        return actions[i]["edit"]["changes"]["file:///test.gh"][0]["newText"];
-    };
-    CHECK(actions[0]["title"] == "Add 'const'");
-    CHECK(new_text(0) == "const ");
-    CHECK(actions[1]["title"] == "Add 'let'");
-    CHECK(new_text(1) == "let ");
-    CHECK(actions[2]["title"] == "Add 'let mut'");
-    CHECK(new_text(2) == "let mut ");
-}
-
-TEST_CASE("code_actions offers quick fixes for other unambiguous missing tokens") {
-    const auto spelling{GENERATE(as<std::string_view>{}, "}", ")", "]", ":", ",")};
-    const auto diagnostics = lsp::json::array({point_diagnostic(
-        "UNEXPECTED_TOKEN", fmt::format("Expected '{}', found the end of input", spelling))});
-
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
-    REQUIRE(actions.size() == 1);
-    CHECK(actions[0]["title"] == fmt::format("Insert missing '{}'", spelling));
-    CHECK(actions[0]["edit"]["changes"]["file:///test.gh"][0]["newText"] == std::string{spelling});
-}
-
-TEST_CASE("code_actions skips diagnostics it has no known fix for") {
-    const auto diagnostics = lsp::json::array(
-        {point_diagnostic("ILLEGAL_DECL_MODIFIERS",
-                          "Exactly one of 'const', 'let' or 'let mut' may be used; found 2"),
-         point_diagnostic("SOME_OTHER_ERROR", "unrelated message")});
-
-    CHECK(lsp::code_actions("file:///test.gh", diagnostics).value().empty());
-}
-
-TEST_CASE("code_actions handles several diagnostics at once, only fixing the known ones") {
-    const auto diagnostics = lsp::json::array({
-        point_diagnostic("UNEXPECTED_TOKEN", "Expected ';', found '}'"),
-        point_diagnostic("UNEXPECTED_TOKEN", "Expected an identifier, found ';'"), // unsafe
-    });
-
-    const auto actions = lsp::code_actions("file:///test.gh", diagnostics).value();
-    CHECK(actions.size() == 1);
-}
-
-TEST_CASE("capture_actions edits a closure's capture clause") {
-    // A diagnostic on `line`, from the first `start` to the end of `end`
-    const auto ranged{[](std::string      code,
-                         std::string      message,
-                         u32              line,
-                         std::string_view text,
-                         std::string_view start,
-                         std::string_view end) -> lsp::json {
-        const auto from{static_cast<u32>(text.find(start))};
-        const auto to{static_cast<u32>(text.find(end) + end.size())};
-        return {
-            {"code", std::move(code)},
-            {"message", std::move(message)},
-            {"range",
-             {{"start", {{"line", line}, {"character", from}}},
-              {"end", {{"line", line}, {"character", to}}}}},
-        };
-    }};
-    const auto edit_of{[](lsp::json_view action) {
-        return action["edit"]["changes"]["file:///capture_actions.gh"][0];
-    }};
-
-    SECTION("a stale copy can be shared or kept") {
-        constexpr std::string_view  made{"    let get = fn(): i32 { return n; };"};
-        constexpr std::string_view  written{"    n = 5;"};
-        mod::overlay_loader         loader;
-        const std::filesystem::path path{"capture_actions.gh"};
-        CHECK(loader.add(path,
-                         fmt::format("pub const f = fn(): i32 {{\n    let mut n: i32 = 1;\n{}\n{}\n"
-                                     "    return get();\n}};\n",
-                                     made,
-                                     written)));
-        auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-        const auto module{UNWRAP(session->analyze(path))};
-
-        auto diagnostics = lsp::json::array();
-        diagnostics.push_back(ranged("STALE_CAPTURE",
-                                     "'n' was copied into 'get' when 'get' was made, so 'get' "
-                                     "won't see this write",
-                                     3,
-                                     written,
-                                     "n",
-                                     "5"));
-        const auto actions =
-            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics).value();
-        REQUIRE(actions.size() == 2);
-        const auto body{static_cast<u32>(made.find('{'))};
-        CHECK(edit_of(actions[0])["newText"] == "|&n| ");
-        CHECK(edit_of(actions[0])["range"]["start"]["character"] == body);
-        CHECK(edit_of(actions[1])["newText"] == "|n| ");
+TEST_CASE("a declaration without a binding keyword offers each one") {
+    const auto actions = actions_for("pub X = 5;\n");
+    INFO(actions.dump());
+    for (const std::string_view keyword : {"const", "let", "let mut"}) {
+        const auto add = titled(actions, std::string{"Add '"} + std::string{keyword} + "'");
+        CHECK_FALSE(read<bool>(add["isPreferred"]));
+        const auto edit = edit_of(add);
+        CHECK(edit["newText"] == std::string{keyword} + " ");
     }
+}
 
-    SECTION("an escaping borrow becomes a copy") {
-        constexpr std::string_view  returned{"    return fn(): i32 |&n| { return n; };"};
-        mod::overlay_loader         loader;
-        const std::filesystem::path path{"capture_actions.gh"};
-        CHECK(loader.add(
-            path,
-            fmt::format("pub const f = fn(): auto {{\n    let mut n: i32 = 1;\n{}\n}};\n",
-                        returned)));
-        auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-        const auto module{UNWRAP(session->analyze(path))};
+TEST_CASE("a stale copy can be shared or kept through the closure's capture clause") {
+    constexpr std::string_view made{"    let get = fn(): i32 { return n; };"};
+    const auto actions = actions_for(std::string{"pub const f = fn(): i32 {\n"
+                                                 "    let mut n: i32 = 1;\n"} +
+                                     std::string{made} + "\n    n = 5;\n    return get();\n};\n");
+    INFO(actions.dump());
+    const auto body{static_cast<i64>(made.find('{'))};
+    const auto share = edit_of(titled(actions, "Share 'n' with '&n'"));
+    CHECK(share["newText"] == "|&n| ");
+    CHECK(read<i64>(share["range"]["start"]["character"]) == body);
+    const auto keep = edit_of(titled(actions, "Keep the copy of 'n' with 'n'"));
+    CHECK(keep["newText"] == "|n| ");
+}
 
-        auto diagnostics = lsp::json::array();
-        diagnostics.push_back(ranged("ILLEGAL_CLOSURE_ESCAPE",
-                                     "Closure borrows 'n' from its enclosing function and cannot "
-                                     "be returned directly",
-                                     2,
-                                     returned,
-                                     "fn(",
-                                     "};"));
-        const auto actions =
-            lsp::capture_actions("file:///capture_actions.gh", *module, diagnostics).value();
-        REQUIRE(actions.size() == 1);
-        const auto entry{static_cast<u32>(returned.find("&n"))};
-        CHECK(edit_of(actions[0])["newText"] == "n");
-        CHECK(edit_of(actions[0])["range"]["start"]["character"] == entry);
-        CHECK(edit_of(actions[0])["range"]["end"]["character"] == entry + 2);
-    }
+TEST_CASE("a borrow that escapes becomes a copy") {
+    constexpr std::string_view returned{"    return fn(): i32 |&n| { return n; };"};
+    const auto                 actions = actions_for(std::string{"pub const f = fn(): auto {\n"
+                                                                 "    let mut n: i32 = 1;\n"} +
+                                                     std::string{returned} + "\n};\n");
+    INFO(actions.dump());
+    const auto entry{static_cast<i64>(returned.find("&n"))};
+    const auto copy = edit_of(titled(actions, "Copy 'n' into the closure"));
+    CHECK(copy["newText"] == "n");
+    CHECK(read<i64>(copy["range"]["start"]["character"]) == entry);
+    CHECK(read<i64>(copy["range"]["end"]["character"]) == entry + 2);
+}
+
+TEST_CASE("a diagnostic without fixes offers nothing, and a malformed fix is refused") {
+    const auto none = lsp::json::array({lsp::json{{"code", "TYPE_MISMATCH"}, {"message", "x"}}});
+    CHECK(lsp::code_actions(std::string{URI}, none).value().empty());
+
+    const auto broken = lsp::json::array(
+        {lsp::json{{"data", {{"fixes", lsp::json::array({lsp::json{{"title", 3}}})}}}}});
+    CHECK_FALSE(lsp::code_actions(std::string{URI}, broken).has_value());
 }
 
 } // namespace ghoti::tests

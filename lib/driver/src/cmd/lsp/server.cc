@@ -524,7 +524,7 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         handle_cancel_request(message);
         return stdx::none;
     }
-    if (method == "textDocument/codeAction") { return handle_code_action(message, server); }
+    if (method == "textDocument/codeAction") { return handle_code_action(message); }
     if (method == "textDocument/formatting") { return handle_formatting(message, server); }
     // An item is resolved against whatever analysis there is, since its key outlives an edit
     if (method == "completionItem/resolve") {
@@ -839,7 +839,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"completionProvider",
          {{"triggerCharacters", lsp::json::array({".", "@", "\"", ":"})},
           {"resolveProvider", true}}},
-        {"codeActionProvider", true},
+        {"codeActionProvider", {{"codeActionKinds", lsp::json::array({"quickfix"})}}},
         {"referencesProvider", true},
         {"documentHighlightProvider", true},
         {"callHierarchyProvider", true},
@@ -1057,22 +1057,13 @@ auto lsp_server::handle_signature_help(lsp::json_view message, lsp::analysis_sna
     return lsp::signature_help(snap.manager(), snap.ctx().user_type_names, *at->module, at->target);
 }
 
-auto lsp_server::handle_code_action(lsp::json_view message, state& server)
-    -> lsp::request_result<lsp::json> {
+auto lsp_server::handle_code_action(lsp::json_view message) -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto params{message.member("params")};
     const auto uri{TRY(document_uri(params))};
     const auto diagnostics{params.member("context").member("diagnostics")};
 
-    // A fix that edits a capture clause finds the closure in the latest analysis
-    auto       actions = TRY(lsp::code_actions(uri, diagnostics));
-    const auto path{path_utils::uri_to_path(uri)};
-    auto       snapshot{path ? server.store.snapshot() : stdx::none};
-    if (const auto module{snapshot ? snapshot->module_of(*path) : stdx::none}) {
-        const auto captures = TRY(lsp::capture_actions(uri, *module, diagnostics));
-        for (const auto action : captures) { actions.push_back(action); }
-    }
-    return actions;
+    return lsp::code_actions(uri, diagnostics);
 }
 
 auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)

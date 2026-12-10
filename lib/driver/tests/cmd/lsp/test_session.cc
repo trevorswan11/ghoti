@@ -86,10 +86,11 @@ TEST_CASE("ghoti lsp answers malformed parameters with InvalidParams") {
           lsp::error_code::INVALID_PARAMS);
     CHECK(error_code(session.request("textDocument/rename", session.at(URI, "x"))) ==
           lsp::error_code::INVALID_PARAMS);
-    const auto rangeless = lsp::json::array({{{"code", "UNEXPECTED_TOKEN"}, {"message", "m"}}});
+    const auto untitled = lsp::json::array(
+        {lsp::json{{"data", {{"fixes", lsp::json::array({lsp::json{{"title", 5}}})}}}}});
     CHECK(error_code(
               session.request("textDocument/codeAction",
-                              session.at(URI, "x", {{"context", {{"diagnostics", rangeless}}}}))) ==
+                              session.at(URI, "x", {{"context", {{"diagnostics", untitled}}}}))) ==
           lsp::error_code::INVALID_PARAMS);
 
     // A malformed change is dropped, leaving the document as it was
