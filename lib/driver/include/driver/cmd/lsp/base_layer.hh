@@ -50,8 +50,7 @@ class base_layer {
     ~base_layer() = default;
     MAKE_PINNED(base_layer);
 
-    // Whether `files` gives every module here the text it was analyzed with, no more can join,
-    // and `config` is what it was analyzed under
+    // Whether `files` gives every module here the text it was analyzed with
     [[nodiscard]] auto
     serves(mod::overlay_loader&                   files,
            const stdx::rc<const analysis_config>& config = default_analysis_config()) const -> bool;

@@ -23,8 +23,7 @@ struct server_settings {
     usize                           workspace_file_cap{DEFAULT_WORKSPACE_FILE_CAP};
     u16                             max_width{100};
 
-    // `options` read over this, each key it leaves out keeping its value here, and a relative
-    // path read from `root`
+    // Applies `options` over this, keeping values for omitted keys, resolving paths from `root`
     [[nodiscard]] auto read(json_view options, const std::filesystem::path& root) const
         -> server_settings;
 };
