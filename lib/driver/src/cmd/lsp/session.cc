@@ -30,6 +30,7 @@
 #include "compiler/sema/cfg_evaluator.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/sema/unused.hh"
 #include "driver/cmd/lsp/carried.hh"
 
 namespace ghoti::lsp {
@@ -102,13 +103,34 @@ auto analysis_session::analyze_all(gsl::span<const std::filesystem::path> entry_
             continue;
         }
         // A parent's module was analyzed in full by the session that holds it
-        if (!manager_.owns(**root)) { continue; }
+        if (!manager_.owns(**root)) {
+            report_left_unused(**root);
+            continue;
+        }
         if ((*root)->is_errored()) { (*root)->state = mod::module_state::PARSED; }
         if (!checked_.contains(root->get())) { roots.emplace_back(*root); }
     }
 
     if (!roots.empty()) { run_sema(roots, cancel, keep); }
     return failed;
+}
+
+auto analysis_session::report_left_unused(const mod::module_t& library) -> void {
+    const bool left{parent_ && parent_->ctx_.defers_library_unused};
+    if (!left || ctx_.unused_policy == sema::deprecation_policy::ALLOW ||
+        !sema::in_library(manager_, library.path) || !unused_reported_.insert(&library).second) {
+        return;
+    }
+
+    auto& reports{parent_reports_[library.path]};
+    for (auto& [d, named] : sema::unused_reports(library, {})) {
+        if (ctx_.unused_policy == sema::deprecation_policy::DENY) {
+            reports.errors.push_back(d);
+            continue;
+        }
+        d.set_level(diagnostic_level::WARNING);
+        reports.warnings.emplace_back(std::move(d));
+    }
 }
 
 auto analysis_session::run_sema(module_roots                           roots,

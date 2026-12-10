@@ -94,6 +94,8 @@ struct context {
     deprecation_policy deprecated_policy{deprecation_policy::WARN};
     // What an unused local, parameter, private declaration or import reports
     deprecation_policy unused_policy{deprecation_policy::WARN};
+    // A library analyzed alone leaves its unused names to whoever analyzes a user's files over it
+    bool defers_library_unused{false};
 
     // `path:line:column` of every deprecated use already reported, so re-analysis stays quiet
     ankerl::unordered_dense::set<std::string> reported_deprecations;
