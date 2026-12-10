@@ -18,6 +18,7 @@
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/astgen/internal.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
 #include "compiler/syntax/keywords.hh"
@@ -340,7 +341,24 @@ auto generator::identifier(source src, source_location at, std::string_view name
     if (prunable_depth_ > 0 || impl_depth_ > 0) {
         return {add_str(tag::undeclared, name, src), false};
     }
-    report(at, sema::error::UNDECLARED_IDENTIFIER, "Use of undeclared identifier '{}'", name);
+    // A name one slip away from one in scope is offered, and `std` is one import away
+    std::vector<std::string_view> candidates;
+    for (const auto& enclosing : scopes_) {
+        for (const auto& bound : enclosing->bindings) { candidates.emplace_back(bound.name); }
+        for (const auto& [later, declared_at] : enclosing->later) {
+            candidates.emplace_back(later);
+        }
+    }
+    sema::diagnostic reported{fmt::format("Use of undeclared identifier '{}'", name),
+                              sema::error::UNDECLARED_IDENTIFIER,
+                              at};
+    const auto help{spelling_help_for(name, {at, {at.line, at.column + name.size()}}, candidates)};
+    if (help.note) { reported.with_note(help.note->text); }
+    for (const auto& fix : help.fixes) {
+        reported.with_fix(fix.title, fix.edits, fix.applicability);
+    }
+    if (name == "std") { reported.with_fix("Import std", {import_edit(mod_, "import std;")}); }
+    diags_.emplace_back(std::move(reported));
     return {add(tag::poison, {}, src), false};
 }
 

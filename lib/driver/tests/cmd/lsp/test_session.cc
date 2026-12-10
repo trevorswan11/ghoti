@@ -511,6 +511,35 @@ TEST_CASE(
     CHECK(edits[0]["range"]["start"].value("line", 9) == 0);
 }
 
+TEST_CASE("ghoti lsp offers to use a name another file declares, with the import it needs") {
+    tempdir dir{"session_import_fix"};
+    dir.write("util.gh", "pub const helper_value = 3;\n");
+    lsp_session            session{{.workspace = dir.path}};
+    const auto             uri{path_utils::path_to_uri(dir.path / "user.gh")};
+    const std::string_view text{"pub const main = fn(): i32 {\n    return helper_value;\n};\n"};
+    session.open(uri, text);
+    // A workspace symbol waits for every file to be analyzed, the ones not open included
+    DISCARD(session.request("workspace/symbol", {{"query", "helper"}}));
+
+    const auto diagnostics = session.diagnostics(uri);
+    REQUIRE(diagnostics.size() == 1);
+    const auto listed =
+        session.request("textDocument/codeAction",
+                        {{"textDocument", {{"uri", uri}}},
+                         {"range", lsp::json{diagnostics[0]["range"]}},
+                         {"context", {{"diagnostics", lsp::json{diagnostics.view()}}}}});
+    INFO(listed.dump());
+    stdx::option<lsp::json> use;
+    for (const auto& action : listed["result"]) {
+        if (action.value("title", "") == "Use 'util.helper_value'") { use.emplace(action); }
+    }
+    REQUIRE(use);
+    const auto edits{use->member("edit").member("changes").member(uri)};
+    REQUIRE(edits.size() == 2);
+    CHECK(edits[0].value("newText", "") == "util.helper_value");
+    CHECK(edits[1].value("newText", "") == "import \"util.gh\" as util;\n");
+}
+
 TEST_CASE("ghoti lsp goes from an interface and its member to what implements them, and back") {
     const auto  uri{lsp_session::document_uri("session_implementation.gh")};
     lsp_session session;

@@ -24,6 +24,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
@@ -288,12 +289,21 @@ auto analyzer::field_index(sema::type& type, std::string_view name, const source
         const auto n{st ? comp_.nominal_of(type) : stdx::none};
         if (st && !(n && n->in_call) && !may_read_private(st->enclosing) &&
             !st->is_field_public(*found)) {
+            std::vector<diagnostic_fix> fixes;
+            if (*found < st->ast_fields.size()) {
+                if (auto fix{sema::public_fix(
+                        st->enclosing, ast::node_id{st->ast_fields[*found].name}, name)}) {
+                    fixes.emplace_back(std::move(*fix));
+                }
+            }
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_PRIVATE_ACCESS,
                                 fmt::format("Field '{}' of '{}' is private",
                                             name,
-                                            comp_.ctx().type_display_name(type)));
+                                            comp_.ctx().type_display_name(type)),
+                                stdx::none,
+                                std::move(fixes));
         }
 
         warn_deprecated_field(type, *found, src);
@@ -301,12 +311,16 @@ auto analyzer::field_index(sema::type& type, std::string_view name, const source
         return *found;
     }
 
-    return comp_.report(u_,
-                        src,
-                        sema::error::UNDECLARED_IDENTIFIER,
-                        fmt::format("Type '{}' has no field named '{}'",
-                                    comp_.ctx().type_display_name(type),
-                                    name));
+    const auto node{src.as_opt<ast::node_id>()};
+    auto help{node ? sema::spelling_help_for(name, sema::name_span_of(u_.source->ast, *node), names)
+                   : sema::spelling_help{}};
+    return comp_.report(
+        u_,
+        src,
+        sema::error::UNDECLARED_IDENTIFIER,
+        fmt::format("Type '{}' has no field named '{}'", comp_.ctx().type_display_name(type), name),
+        help.note,
+        std::move(help.fixes));
 }
 
 auto analyzer::comptime_only_field(const sema::type& type, std::string_view name) -> bool {

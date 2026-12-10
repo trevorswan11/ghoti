@@ -708,10 +708,13 @@ class analyzer {
     [[nodiscard]] auto
     stand_in_binary(tag t, const operand& lhs, const operand& rhs, const source& src)
         -> result<stdx::option<operand>>;
-    // Reports a use of a stand-in its bounds don't allow, with a note at the bound
-    [[nodiscard]] auto exceeds_bounds(const sema::type& stand_in,
-                                      std::string       message,
-                                      const source&     src) -> stdx::err<stop>;
+    // Reports a use of a stand-in its bounds don't allow, with a note at the bound and a fix
+    // adding `needed` to it
+    [[nodiscard]] auto exceeds_bounds(const sema::type&         stand_in,
+                                      std::string               message,
+                                      const source&             src,
+                                      stdx::option<std::string> needed = stdx::none)
+        -> stdx::err<stop>;
     // A runtime value of `type` the check knows nothing about, as a stand-in's method returns
     [[nodiscard]] auto opaque_value(sema::type& type) -> operand;
     // Checks a default wrapper's body over stand-ins, reporting at the call that left defaults off

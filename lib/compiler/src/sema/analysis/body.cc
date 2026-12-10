@@ -32,6 +32,7 @@
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
@@ -561,10 +562,15 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
             }
             if (const auto own{TRY(impl_target_member(*impl, name, src_of(inst)))}) { return *own; }
         }
+        const auto span{comp_.span_of(u_, src_of(inst))};
+        auto       help{
+            sema::spelling_help_for(name, span, sema::names_visible_at(*u_.source, span.start))};
         return comp_.report(u_,
                             src_of(inst),
                             sema::error::UNDECLARED_IDENTIFIER,
-                            fmt::format("Use of undeclared identifier '{}'", name));
+                            fmt::format("Use of undeclared identifier '{}'", name),
+                            help.note,
+                            std::move(help.fixes));
     }
     case tag::init_struct: return analyze_init_struct(inst);
     case tag::init_array:  return analyze_init_array(inst);

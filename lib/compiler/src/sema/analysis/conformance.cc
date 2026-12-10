@@ -18,6 +18,7 @@
 #include "compiler/sema/analysis/nominal.hh"
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
@@ -578,6 +579,17 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
         }
     }
 
+    // A written block can take the method as its interface declares it
+    const auto stub_for{[&](std::string_view name) {
+        std::vector<diagnostic_fix> fixes;
+        const auto                  block{site.as_opt<ast::node_id>()};
+        if (auto fix{block && !derived
+                         ? sema::impl_stub_fix(*u.source, *block, *iface->owner->source, name)
+                         : stdx::none}) {
+            fixes.emplace_back(std::move(*fix));
+        }
+        return fixes;
+    }};
     const auto methods{interface_methods(*iface)};
     for (const auto& method : methods) {
         const auto written_decl{written(method.name)};
@@ -595,7 +607,9 @@ auto compilation::check_conformance(impl_instance& applied) -> void {
                                                      "method `{}`",
                                                      target_name,
                                                      iface_name,
-                                                     method.name)));
+                                                     method.name),
+                               stdx::none,
+                               stub_for(method.name)));
             }
             continue;
         }

@@ -30,6 +30,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
@@ -555,12 +556,19 @@ auto analyzer::analyze_unused(inst_id inst) -> result<operand> {
     }
     if (type.is_poison()) { return void_value(); }
 
+    // A value that can fail is more often meant to be unwrapped than thrown away
+    const auto fixes{[&] {
+        const auto unwraps{is_unwrappable(type, src)};
+        return sema::unused_result_fixes(*u_.source, comp_.span_of(u_, src), unwraps && *unwraps);
+    }};
     if (d.un.aux == 0) {
         return comp_.report(u_,
                             src,
                             sema::error::UNUSED_RESULT,
                             "result of this expression is unused; bind it, or `_ =` it to "
-                            "discard it on purpose");
+                            "discard it on purpose",
+                            stdx::none,
+                            fixes());
     }
 
     const auto call{as_inst(d.un.operand)};
@@ -571,7 +579,9 @@ auto analyzer::analyze_unused(inst_id inst) -> result<operand> {
                         src,
                         sema::error::UNUSED_RESULT,
                         "result of this call is unused; bind it, pass it on, `_ =` it, or mark the "
-                        "callee '@[discardable]'");
+                        "callee '@[discardable]'",
+                        stdx::none,
+                        fixes());
 }
 
 auto compilation::root_unit() const -> const unit& {

@@ -28,6 +28,7 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
 #include "compiler/sema/pattern.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
@@ -1113,11 +1114,18 @@ auto analyzer::check_decision_tree(const pattern::decision_tree&          tree,
     }
 
     if (!tree.missing.empty()) {
+        std::vector<diagnostic_fix> fixes;
+        const auto                  node{src.as_opt<ast::node_id>()};
+        if (auto fix{node ? sema::missing_arms_fix(*u_.source, *node, tree.missing) : stdx::none}) {
+            fixes.emplace_back(std::move(*fix));
+        }
         return comp_.report(u_,
                             src,
                             sema::error::MISSING_FIELD,
                             fmt::format("Match expression is non-exhaustive; missing: {}",
-                                        fmt::join(tree.missing, ", ")));
+                                        fmt::join(tree.missing, ", ")),
+                            stdx::none,
+                            std::move(fixes));
     }
 
     // A written arm an earlier one already covers never runs, unlike a catch-all left over

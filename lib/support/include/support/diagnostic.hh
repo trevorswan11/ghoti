@@ -136,10 +136,11 @@ enum class fix_applicability : u8 {
     MAYBE,   // One of several, or one that needs a look
 };
 
-// One replacement a fix makes in the file its diagnostic is in
+// One replacement a fix makes, in the file its diagnostic is in unless it names another
 struct fix_edit {
-    source_span span;
-    std::string replacement;
+    source_span                         span;
+    std::string                         replacement;
+    stdx::option<std::filesystem::path> file{};
 
     auto operator==(const fix_edit&) const noexcept -> bool = default;
 };
