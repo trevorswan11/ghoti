@@ -235,7 +235,6 @@ auto edits_since(const std::filesystem::path& path,
 }
 
 // Shifts the ranges at `ranges` in `value` across the edits made since `snap` to the file `uri`
-// names; unread files (e.g. builtins) stay put
 auto shift_ranges(lsp::json&                              value,
                   stdx::option<std::string>               uri,
                   std::initializer_list<std::string_view> ranges,
@@ -257,8 +256,7 @@ auto shift_ranges(lsp::json&                              value,
     return true;
 }
 
-// Shifts a `Location`, or each `LocationLink` and its origin in the file `asked` names, across
-// untouched edits
+// Shifts a `Location`, or each `LocationLink` and its origin in the file `asked` names
 auto relocated(lsp::json               reply,
                std::string_view        asked,
                lsp::analysis_snapshot& snap,

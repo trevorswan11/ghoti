@@ -10,27 +10,24 @@
 
 namespace ghoti::lsp {
 
-// Where a name leads: the name it's declared by, the whole declaration around that, and the span
-// of the name asked about
+// Where a name leads
 struct navigation_target {
-    located_span name;
-    located_span whole;
-    source_span  origin;
+    located_span name; // The name it's declared by
+    located_span whole; // The whole declaration around that name
+    source_span  origin; // The span of the name asked about
 };
 
-// The declaration the name at `target` stands for. An import alias or path leads to the file it
-// imports, and a name that stands for no symbol, like `.len`, to itself
+// `target`'s declaration: imported file for imports/aliases, or self for non-symbols (`.len`)
 [[nodiscard]] auto definition_target_at(const mod::module_manager& manager,
                                         const mod::module_t&       module,
                                         source_location target) -> stdx::option<navigation_target>;
 
-// The declaration of the type of the name or expression at `target`, through pointers, slices
-// and arrays to what they hold
+// Type declaration for the name/expr at `target`, unwrapping pointers, slices, and arrays
 [[nodiscard]] auto type_definition_at(const mod::module_manager& manager,
                                       const mod::module_t&       module,
                                       source_location target) -> stdx::option<navigation_target>;
 
-// An `import "file.gh"` path's string, and the file it names
+// An `import "file.gh"` path's string and the file it names
 struct import_link {
     source_span           at;
     std::filesystem::path target;
