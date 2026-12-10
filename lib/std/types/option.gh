@@ -14,10 +14,7 @@ test Option "map transforms the some variant" {
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) * 2;
     });
-    @expect(match (mapped) {
-        .some => |v| v == 42i64,
-        .none => false,
-    });
+    @expect(mapped == .of(42i64));
 }
 
 test Option "map keeps none as none" {
@@ -33,10 +30,7 @@ test Option "map changes the payload type" {
     let mapped = a.map(fn(_: i32): []u8 {
         return "Hello, World!";
     });
-    @expect(match (mapped) {
-        .some => |s| s == "Hello, World!",
-        .none => false,
-    });
+    @expect(mapped == .of("Hello, World!"));
 }
 
 test Option "map takes a capturing closure" {
@@ -45,10 +39,7 @@ test Option "map takes a capturing closure" {
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) + offset;
     });
-    @expect(match (mapped) {
-        .some => |v| v == 42i64,
-        .none => false,
-    });
+    @expect(mapped == .of(42i64));
 }
 
 test Option "map chains" {

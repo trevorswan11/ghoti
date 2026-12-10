@@ -46,10 +46,7 @@ test Result "map transforms ok variant" {
         return "Hello, World!";
     });
 
-    @expect(match (mapped) {
-        .ok => |o| o == "Hello, World!",
-        .err => false,
-    });
+    @expect(mapped == .of("Hello, World!"));
 }
 
 test Result "map_err transforms error variant" {
@@ -57,21 +54,13 @@ test Result "map_err transforms error variant" {
     let mapped = a.map_err(fn(_: i32): bool {
         return false;
     });
+    @expect(mapped == .fail(false));
 
-    @expect(match (mapped) {
-        .ok => false,
-        .err => |e| e == false,
-    });
-
-    let b: Result(void, i32) = .{ .err = 2 };
+    let b: Result(void, i32) = .fail(2);
     let mapped_u8 = b.map_err(fn(_: i32): u8 {
         return 7;
     });
-
-    @expect(match (mapped_u8) {
-        .ok => false,
-        .err => |e| e == 7,
-    });
+    @expect(mapped_u8 == .fail(7));
 }
 
 test Result "map takes a capturing closure" {
@@ -80,10 +69,7 @@ test Result "map takes a capturing closure" {
     let mapped = a.map(fn(val: i32): i64 {
         return @as(i64, val) + offset;
     });
-    @expect(match (mapped) {
-        .ok => |o| o == 42,
-        .err => false,
-    });
+    @expect(mapped == .of(42));
 }
 
 test Result "is_ok, is_err and their predicate forms" {
