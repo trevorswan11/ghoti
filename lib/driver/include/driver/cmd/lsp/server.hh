@@ -24,6 +24,7 @@
 #include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "driver/cmd/lsp/server_log.hh"
 #include "driver/cmd/lsp/settings.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/workspace_scan.hh"
@@ -56,11 +57,12 @@ class lsp_server final : public command {
   public:
     // `defaults` are what `ghoti lsp`'s flags say, which the editor's settings override
     explicit lsp_server(
-        std::ostream&             error_stream      = std::cerr,
-        std::chrono::milliseconds debounce_interval = lsp::DEFAULT_DEBOUNCE_INTERVAL,
-        lsp::server_settings      defaults          = {}) noexcept
+        std::ostream&                       error_stream      = std::cerr,
+        std::chrono::milliseconds           debounce_interval = lsp::DEFAULT_DEBOUNCE_INTERVAL,
+        lsp::server_settings                defaults          = {},
+        stdx::option<std::filesystem::path> log_file          = stdx::none) noexcept
         : command{error_stream}, debounce_interval_{debounce_interval},
-          defaults_{std::move(defaults)}, settings_{defaults_} {}
+          defaults_{std::move(defaults)}, settings_{defaults_}, log_file_{std::move(log_file)} {}
 
     [[nodiscard]] auto execute() -> stdx::result<void, clap::error> override;
     [[nodiscard]] auto get_kind() const noexcept -> command_kind override { return KIND; }
@@ -124,6 +126,12 @@ class lsp_server final : public command {
     // Handles the client's answer to a request the server sent, the creation of a progress token
     auto handle_client_response(lsp::json_view message, state& server) -> void;
     auto handle_did_change_configuration(lsp::json_view message, state& server) -> void;
+    auto handle_workspace_folders(lsp::json_view message, state& server) -> void;
+    // Finds the workspace's files again, telling the user when the file cap leaves some out
+    auto scan_workspace(state& server) -> void;
+    // Tells the user once per configuration when std or a library module can't be found
+    auto check_libraries() -> void;
+    auto log(lsp::message_type type, std::string_view text) -> void;
     // Where a relative path in the settings is read from: the first workspace folder
     [[nodiscard]] auto workspace_root() const -> std::filesystem::path;
     // Asks the client for the `ghoti` section of its settings
@@ -265,6 +273,12 @@ class lsp_server final : public command {
     lsp::server_settings               defaults_;
     lsp::json                          initialization_options_;
     lsp::server_settings               settings_;
+    stdx::option<std::filesystem::path> log_file_;
+    stdx::option<lsp::server_log&>      log_;
+    // The configuration whose missing libraries the user was last told about
+    stdx::rc<const lsp::analysis_config> libraries_checked_;
+    // When the worker was given the revision it's analyzing
+    std::chrono::steady_clock::time_point analysis_started_;
 };
 
 } // namespace ghoti::cmd

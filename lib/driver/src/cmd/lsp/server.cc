@@ -28,6 +28,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
+#include "compiler/module/stdlib.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/builtin_file.hh"
 #include "driver/cmd/lsp/cfg_hints.hh"
@@ -222,6 +223,16 @@ auto document_uri(lsp::json_view params) -> lsp::request_result<std::string> {
 }
 
 // The file a request's document is, when its URI names a file
+// A workspace folder's path, canonical as the module paths a rename checks against it are
+auto folder_root(lsp::json_view folder) -> stdx::option<std::filesystem::path> {
+    const auto uri{folder.member("uri").get_as_opt<std::string>()};
+    auto       path{uri ? path_utils::uri_to_path(*uri) : stdx::none};
+    if (!path) { return stdx::none; }
+    std::error_code ec;
+    if (auto canonical{std::filesystem::weakly_canonical(*path, ec)}; !ec) { return canonical; }
+    return path;
+}
+
 auto document_path(lsp::json_view params)
     -> lsp::request_result<stdx::option<std::filesystem::path>> {
     return document_uri(params).transform(
@@ -403,7 +414,9 @@ auto lsp_server::execute() -> stdx::result<void, clap::error> {
     // Prevent hangs as `std::cin` flushes `std::cout` before each read
     std::cin.tie(nullptr);
 
-    state server{error_stream_};
+    lsp::server_log logged{error_stream_, log_file_};
+    log_ = logged;
+    state server{logged.stream()};
     // The reader stops on its own after the last message the loop below acts on
     const std::jthread reader{[&] {
         while (true) {
@@ -539,6 +552,16 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
         handle_cancel_request(message);
         return stdx::none;
     }
+    if (method == "$/setTrace") {
+        if (log_) {
+            log_->set_trace(lsp::trace_level_of(message.member("params").value("value", "off")));
+        }
+        return stdx::none;
+    }
+    if (method == "workspace/didChangeWorkspaceFolders") {
+        handle_workspace_folders(message, server);
+        return stdx::none;
+    }
     if (method == "workspace/didChangeConfiguration") {
         handle_did_change_configuration(message, server);
         return stdx::none;
@@ -668,6 +691,13 @@ auto lsp_server::handle_finished_analysis(stdx::rc<lsp::analysis_snapshot> snaps
     -> void {
     PROFILE_FUNCTION();
     const auto revision{snapshot->revision()};
+    const auto took{std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - analysis_started_)};
+    log(lsp::message_type::INFO,
+        fmt::format("analyzed revision {}{} in {} ms",
+                    revision,
+                    snapshot->complete() ? "" : " (open documents)",
+                    took.count()));
     if (auto replaced{server.store.install(std::move(snapshot))}) {
         server.worker.retire(std::move(replaced));
     }
@@ -830,6 +860,7 @@ auto lsp_server::start_analysis(state& server) -> void {
     }
     server.worker.schedule(server.store.inputs());
     analyzing_revision_ = revision;
+    analysis_started_   = std::chrono::steady_clock::now();
     versions_analyzed_.insert_or_assign(revision, versions_);
 }
 
@@ -859,6 +890,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     refreshes_diagnostics_ = workspace.member("diagnostics").value("refreshSupport", false);
     refreshes_inlay_hints_ = workspace.member("inlayHint").value("refreshSupport", false);
     pulls_configuration_   = workspace.value("configuration", false);
+    if (log_) { log_->set_trace(lsp::trace_level_of(params.value("trace", "off"))); }
     watches_files_ = workspace.member("didChangeWatchedFiles").value("dynamicRegistration", false);
     definition_links_      = document.member("definition").value("linkSupport", false);
     declaration_links_     = document.member("declaration").value("linkSupport", false);
@@ -878,24 +910,11 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     if (const auto folders{params.member("workspaceFolders")};
         folders.is_array() && !folders.empty()) {
         for (const auto folder : folders) {
-            const auto uri{folder.member("uri").get_as_opt<std::string>()};
-            if (!uri) { continue; }
-            if (const auto path{path_utils::uri_to_path(*uri)}) {
-                workspace_roots_.emplace_back(*path);
-            }
+            if (auto root{folder_root(folder)}) { workspace_roots_.emplace_back(std::move(*root)); }
         }
     } else if (const auto root_uri{params.member("rootUri").get_as_opt<std::string>()}) {
-        if (const auto path{path_utils::uri_to_path(*root_uri)}) {
-            workspace_roots_.emplace_back(*path);
-        }
-    }
-
-    // Canonical, as the module paths a rename checks against them are
-    for (auto& root : workspace_roots_) {
-        std::error_code ec;
-        if (auto canonical{std::filesystem::weakly_canonical(root, ec)}; !ec) {
-            root = std::move(canonical);
-        }
+        const lsp::json folder{{"uri", *root_uri}};
+        if (auto root{folder_root(folder)}) { workspace_roots_.emplace_back(std::move(*root)); }
     }
 
     // Settings given at startup, under a `ghoti` key or as the whole object
@@ -949,7 +968,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
           {"interFileDependencies", true},
           {"workspaceDiagnostics", true}}},
         {"workspace",
-         {{"fileOperations",
+         {{"workspaceFolders", {{"supported", true}, {"changeNotifications", true}}},
+          {"fileOperations",
            {{"willRename",
              {{"filters",
                lsp::json::array(
@@ -983,11 +1003,70 @@ auto lsp_server::handle_initialized(state& server) -> void {
                                {"params", {{"registrations", lsp::json::array({registration})}}},
                            });
     }
+    check_libraries();
     if (workspace_roots_.empty()) { return; }
-
-    server.store.add_known_roots(lsp::discover_workspace_files(
-        workspace_roots_, settings_.workspace_excludes, settings_.workspace_file_cap));
+    scan_workspace(server);
     note_edit(server);
+}
+
+auto lsp_server::handle_workspace_folders(lsp::json_view message, state& server) -> void {
+    const auto event{message.member("params").member("event")};
+    for (const auto folder : event.member("removed")) {
+        if (const auto root{folder_root(folder)}) { std::erase(workspace_roots_, *root); }
+    }
+    for (const auto folder : event.member("added")) {
+        auto root{folder_root(folder)};
+        if (root && !std::ranges::contains(workspace_roots_, *root)) {
+            workspace_roots_.emplace_back(std::move(*root));
+        }
+    }
+    scan_workspace(server);
+    note_edit(server);
+}
+
+auto lsp_server::scan_workspace(state& server) -> void {
+    PROFILE_FUNCTION();
+    // One past the cap, to tell a workspace that fills it from one that overflows it
+    const auto cap{settings_.workspace_file_cap};
+    auto       found{lsp::discover_workspace_files(
+        workspace_roots_, settings_.workspace_excludes, cap == 0 ? 0 : cap + 1)};
+    if (found.size() > cap) {
+        found.resize(cap);
+        if (log_) {
+            log_->show(lsp::message_type::WARNING,
+                       fmt::format("The workspace has more than {} ghoti files, so only {} are "
+                                   "analyzed. Raise `workspace.fileCap` or exclude folders with "
+                                   "`workspace.exclude`.",
+                                   cap,
+                                   cap));
+        }
+    }
+    log(lsp::message_type::INFO, fmt::format("workspace scan found {} files", found.size()));
+    server.store.replace_known_roots(std::move(found));
+}
+
+auto lsp_server::check_libraries() -> void {
+    if (!log_ || libraries_checked_ == settings_.analysis) { return; }
+    libraries_checked_ = settings_.analysis;
+    const auto& config{*settings_.analysis};
+    const auto  stdlib{config.std_path ? config.std_path : mod::find_stdlib()};
+    if (!stdlib || !path_utils::exists(*stdlib)) {
+        log_->show(lsp::message_type::ERROR,
+                   "ghoti couldn't find its standard library, so imports of std won't resolve. "
+                   "Set `stdPath` in the ghoti settings, or the GHOTI_STDLIB environment "
+                   "variable.");
+    }
+    for (const auto& module : config.modules) {
+        if (path_utils::exists(module.path)) { continue; }
+        log_->show(lsp::message_type::WARNING,
+                   fmt::format("The library module '{}' points at '{}', which doesn't exist.",
+                               module.name,
+                               module.path.string()));
+    }
+}
+
+auto lsp_server::log(lsp::message_type type, std::string_view text) -> void {
+    if (log_) { log_->log(type, text); }
 }
 
 auto lsp_server::workspace_root() const -> std::filesystem::path {
@@ -1025,11 +1104,9 @@ auto lsp_server::apply_settings(lsp::json_view configured, state& server) -> voi
     // A new workspace scan, when what it skips or how far it goes changed
     const bool rescan{previous.workspace_excludes != settings_.workspace_excludes ||
                       previous.workspace_file_cap != settings_.workspace_file_cap};
-    if (rescan && !workspace_roots_.empty()) {
-        server.store.replace_known_roots(lsp::discover_workspace_files(
-            workspace_roots_, settings_.workspace_excludes, settings_.workspace_file_cap));
-    }
+    if (rescan && !workspace_roots_.empty()) { scan_workspace(server); }
     server.store.configure(settings_.analysis);
+    check_libraries();
     if (rescan || !(*previous.analysis == *settings_.analysis)) { note_edit(server); }
 
     if (previous.inlay_hints != settings_.inlay_hints && refreshes_inlay_hints_) {
