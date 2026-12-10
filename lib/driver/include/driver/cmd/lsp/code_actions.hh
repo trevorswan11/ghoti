@@ -7,9 +7,7 @@
 
 namespace ghoti::lsp {
 
-// Quick-fix `CodeAction[]` for the diagnostics the client reports in a `textDocument/codeAction`:
-// each fix a diagnostic carries in its `data`, preferred when the compiler marked it the one
-// obvious fix
+// Quick-fix `CodeAction[]` for the diagnostics the client reports in a `textDocument/codeAction`
 [[nodiscard]] auto code_actions(const std::string& uri, json_view diagnostics)
     -> request_result<json>;
 
