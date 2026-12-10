@@ -50,6 +50,9 @@ lsp_session::lsp_session(options opts)
     if (!opts.initialize) { return; }
 
     lsp::json params{{"processId", nullptr}, {"capabilities", std::move(opts.capabilities)}};
+    if (!opts.initialization_options.is_null()) {
+        params.set("initializationOptions", std::move(opts.initialization_options));
+    }
     if (opts.workspace) {
         params.set("workspaceFolders",
                    lsp::json::array({{{"uri", path_utils::path_to_uri(*opts.workspace)},

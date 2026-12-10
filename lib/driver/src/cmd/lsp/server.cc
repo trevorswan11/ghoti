@@ -41,6 +41,7 @@
 #include "driver/cmd/lsp/hierarchy.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/import_completion.hh"
+#include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/line_mapping.hh"
 #include "driver/cmd/lsp/member_completion.hh"
@@ -157,7 +158,7 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/signatureHelp" || method == "textDocument/implementation" ||
            method == "workspace/willRenameFiles" || is_hierarchy(method) ||
            method == "textDocument/diagnostic" || method == "workspace/diagnostic" ||
-           method == "textDocument/codeAction";
+           method == "textDocument/codeAction" || method == "textDocument/inlayHint";
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
@@ -576,6 +577,7 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (method == "textDocument/hover") { return handle_hover(message, snap); }
     if (is_navigation(method)) { return handle_navigation(message, snap); }
     if (method == "textDocument/documentLink") { return handle_document_link(message, snap); }
+    if (method == "textDocument/inlayHint") { return handle_inlay_hint(message, snap); }
     if (method == "textDocument/signatureHelp") { return handle_signature_help(message, snap); }
     if (method == "textDocument/documentSymbol") { return handle_document_symbol(message, snap); }
     if (method == "workspace/symbol") { return handle_workspace_symbol(message, shared, server); }
@@ -658,6 +660,18 @@ auto lsp_server::handle_finished_analysis(stdx::rc<lsp::analysis_snapshot> snaps
         return true;
     });
     if (!parked_queries_.empty()) { start_analysis(server); }
+
+    // Hints in documents other than the one edited can change with it, so the client asks again
+    if (refreshes_inlay_hints_ && installed->complete() && server.store.is_current() &&
+        inlay_refreshed_revision_ != installed->revision()) {
+        inlay_refreshed_revision_ = installed->revision();
+        lsp::write_message(std::cout,
+                           lsp::json{
+                               {"jsonrpc", "2.0"},
+                               {"id", fmt::format("ghoti/request/{}", next_client_request_++)},
+                               {"method", "workspace/inlayHint/refresh"},
+                           });
+    }
 }
 
 auto lsp_server::report_progress(const lsp::analysis_snapshot& installed) -> void {
@@ -809,6 +823,9 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     const auto workspace{params.member("capabilities").member("workspace")};
     pulls_diagnostics_     = document.member("diagnostic").is_object();
     refreshes_diagnostics_ = workspace.member("diagnostics").value("refreshSupport", false);
+    refreshes_inlay_hints_ = workspace.member("inlayHint").value("refreshSupport", false);
+    inlay_kinds_ =
+        lsp::inlay_hint_kinds::from(params.member("initializationOptions").member("inlayHints"));
     watches_files_ = workspace.member("didChangeWatchedFiles").value("dynamicRegistration", false);
     definition_links_      = document.member("definition").value("linkSupport", false);
     declaration_links_     = document.member("declaration").value("linkSupport", false);
@@ -881,6 +898,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"documentFormattingProvider", true},
         {"foldingRangeProvider", true},
         {"selectionRangeProvider", true},
+        {"inlayHintProvider", true},
         {"diagnosticProvider",
          {{"identifier", "ghoti"},
           {"interFileDependencies", true},
@@ -1007,6 +1025,19 @@ auto lsp_server::handle_navigation(lsp::json_view message, lsp::analysis_snapsho
     location_writer writer{snap};
     if (!links) { return writer(found->name); }
     return lsp::json::array({writer.link(*found, at->module->source)});
+}
+
+auto lsp_server::handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    const auto params{message.member("params")};
+    const auto path{TRY(document_path(params))};
+    const auto module{path ? snap.module_of(*path) : stdx::none};
+    if (!module) { return lsp::json::array(); }
+    const auto range{params.member("range")};
+    const auto start{TRY(lsp::source_position(module->source, range.member("start")))};
+    const auto end{TRY(lsp::source_position(module->source, range.member("end")))};
+    return lsp::inlay_hints(*module, snap.ctx().user_type_names, {start, end}, inlay_kinds_);
 }
 
 auto lsp_server::handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)

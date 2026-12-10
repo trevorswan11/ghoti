@@ -1,11 +1,14 @@
 #include "driver/cmd/lsp/position_index.hh"
 
+#include <algorithm>
 #include <string_view>
 
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/string.hh>
 
+#include "compiler/ast/ast.hh"
+#include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
 #include "compiler/module/module.hh"
@@ -45,6 +48,44 @@ auto expression_at(const mod::module_t& module, source_location target)
         }
     }
     return innermost;
+}
+
+auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span {
+    const auto end{tree.end_location_of(node)};
+    const auto written{tree.location_of(node)};
+    while (true) {
+        const auto first{[&]() -> stdx::option<ast::node_id> {
+            if (const auto e{tree.get_as_opt<ast::call_expr>(node)}) {
+                return ast::node_id{e->function};
+            }
+            if (const auto e{tree.get_as_opt<ast::index_expr>(node)}) {
+                return ast::node_id{e->array};
+            }
+            if (const auto e{tree.get_as_opt<ast::dot_expr>(node)}) {
+                return ast::node_id{e->object};
+            }
+            if (const auto e{tree.get_as_opt<ast::binary_expr>(node)}) {
+                return ast::node_id{e->lhs};
+            }
+            if (const auto e{tree.get_as_opt<ast::assignment_expr>(node)}) {
+                return ast::node_id{e->lhs};
+            }
+            if (const auto e{tree.get_as_opt<ast::unwrap_expr>(node)}) {
+                return ast::node_id{e->operand};
+            }
+            if (const auto e{tree.get_as_opt<ast::initializer_expr>(node)}) {
+                return e->object_type.transform(
+                    [](ast::expr_handle typed) { return ast::node_id{typed}; });
+            }
+            if (const auto e{tree.get_as_opt<ast::range_expr>(node)}) {
+                return e->lhs.transform([](ast::expr_handle low) { return ast::node_id{low}; });
+            }
+            return stdx::none;
+        }()};
+        if (!first) { break; }
+        node = *first;
+    }
+    return {std::min(tree.location_of(node), written), end};
 }
 
 auto type_of(const mod::module_t& module, const sema::index::occurrence& name)

@@ -21,6 +21,7 @@
 #include "driver/cmd/command.hh"
 #include "driver/cmd/lsp/diagnostic_reports.hh"
 #include "driver/cmd/lsp/document_store.hh"
+#include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/snapshot.hh"
@@ -145,6 +146,8 @@ class lsp_server final : public command {
     // Definition, declaration and type definition, each as a link when the client takes one
     auto handle_navigation(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
+    auto handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
     auto handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -220,6 +223,9 @@ class lsp_server final : public command {
     bool pulls_diagnostics_{false};
     // The client asks again when told its diagnostics are out of date
     bool refreshes_diagnostics_{false};
+    bool                  refreshes_inlay_hints_{false};
+    lsp::inlay_hint_kinds inlay_kinds_;
+    stdx::option<u64>     inlay_refreshed_revision_;
     // The client reports files changed on disk once asked to watch them
     bool watches_files_{false};
     u64  next_client_request_{0};

@@ -25,6 +25,7 @@
 #include "compiler/sema/type.hh"
 #include "compiler/syntax/token_type.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "support/diagnostic.hh"
@@ -70,46 +71,8 @@ class refactoring {
   private:
     [[nodiscard]] auto tree() const noexcept -> const ast::AST& { return module_.ast; }
 
-    // Where an expression starts, which for one written after its first operand is that operand's
-    [[nodiscard]] auto start_of(ast::node_id node) const -> source_location {
-        while (true) {
-            const auto first{[&]() -> stdx::option<ast::node_id> {
-                if (const auto e{tree().get_as_opt<ast::call_expr>(node)}) {
-                    return ast::node_id{e->function};
-                }
-                if (const auto e{tree().get_as_opt<ast::index_expr>(node)}) {
-                    return ast::node_id{e->array};
-                }
-                if (const auto e{tree().get_as_opt<ast::dot_expr>(node)}) {
-                    return ast::node_id{e->object};
-                }
-                if (const auto e{tree().get_as_opt<ast::binary_expr>(node)}) {
-                    return ast::node_id{e->lhs};
-                }
-                if (const auto e{tree().get_as_opt<ast::assignment_expr>(node)}) {
-                    return ast::node_id{e->lhs};
-                }
-                if (const auto e{tree().get_as_opt<ast::unwrap_expr>(node)}) {
-                    return ast::node_id{e->operand};
-                }
-                if (const auto e{tree().get_as_opt<ast::initializer_expr>(node)}) {
-                    return e->object_type.transform(
-                        [](ast::expr_handle typed) { return ast::node_id{typed}; });
-                }
-                if (const auto e{tree().get_as_opt<ast::range_expr>(node)}) {
-                    return e->lhs.transform([](ast::expr_handle low) { return ast::node_id{low}; });
-                }
-                return stdx::none;
-            }()};
-            if (!first) { return tree().location_of(node); }
-            node = *first;
-        }
-    }
-
     [[nodiscard]] auto span_of(ast::node_id node) const -> source_span {
-        const auto start{start_of(node)};
-        const auto written{tree().location_of(node)};
-        return {before(start, written) ? start : written, tree().end_location_of(node)};
+        return expression_span(tree(), node);
     }
 
     [[nodiscard]] auto trimmed(source_span selection) const -> source_span {
