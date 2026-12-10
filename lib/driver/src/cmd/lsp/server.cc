@@ -222,7 +222,6 @@ auto document_uri(lsp::json_view params) -> lsp::request_result<std::string> {
     return lsp::invalid_params("textDocument.uri is a string");
 }
 
-// The file a request's document is, when its URI names a file
 // A workspace folder's path, canonical as the module paths a rename checks against it are
 auto folder_root(lsp::json_view folder) -> stdx::option<std::filesystem::path> {
     const auto uri{folder.member("uri").get_as_opt<std::string>()};
@@ -233,6 +232,7 @@ auto folder_root(lsp::json_view folder) -> stdx::option<std::filesystem::path> {
     return path;
 }
 
+// The file a request's document is, when its URI names a file
 auto document_path(lsp::json_view params)
     -> lsp::request_result<stdx::option<std::filesystem::path>> {
     return document_uri(params).transform(
