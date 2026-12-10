@@ -53,6 +53,11 @@ auto diagnostic_reports::document_report(const std::string&        key,
     };
 }
 
+auto diagnostic_reports::items_of(const std::string& key) const -> json {
+    const auto held{reports_.find(key)};
+    return held == reports_.end() ? json::array() : json{held->second.items.view()};
+}
+
 auto diagnostic_reports::read(json_view previous_ids) -> id_map {
     id_map out;
     for (const auto previous : previous_ids) {

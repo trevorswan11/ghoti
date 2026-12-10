@@ -52,6 +52,7 @@
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "driver/cmd/lsp/source_actions.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/worker.hh"
 #include "driver/cmd/lsp/workspace_scan.hh"
@@ -858,7 +859,9 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"completionProvider",
          {{"triggerCharacters", lsp::json::array({".", "@", "\"", ":"})},
           {"resolveProvider", true}}},
-        {"codeActionProvider", {{"codeActionKinds", lsp::json::array({"quickfix"})}}},
+        {"codeActionProvider",
+         {{"codeActionKinds",
+           lsp::json::array({"quickfix", lsp::ORGANIZE_IMPORTS_KIND, lsp::FIX_ALL_KIND})}}},
         {"referencesProvider", true},
         {"documentHighlightProvider", true},
         {"callHierarchyProvider", true},
@@ -1102,15 +1105,38 @@ auto lsp_server::handle_code_action(lsp::json_view message, lsp::analysis_snapsh
     const auto params{message.member("params")};
     const auto uri{TRY(document_uri(params))};
     const auto diagnostics{params.member("context").member("diagnostics")};
-    auto       actions = TRY(lsp::code_actions(uri, diagnostics));
+
+    // A client may ask for some kinds only, where a kind takes in the ones written under it
+    const auto only{params.member("context").member("only")};
+    const auto wants{[&](std::string_view kind) {
+        if (!only.is_array()) { return true; }
+        return std::ranges::any_of(only, [&](lsp::json_view asked) {
+            const auto prefix{asked.get_as_opt<std::string>().value_or("")};
+            return kind == prefix || (kind.starts_with(prefix) && kind[prefix.size()] == '.');
+        });
+    }};
+    auto       actions = lsp::json::array();
+    if (wants("quickfix")) { actions = TRY(lsp::code_actions(uri, diagnostics)); }
 
     // What a diagnostic doesn't carry is found in the analysis of the text as it is now
     const auto path{path_utils::uri_to_path(uri)};
     const auto module{path ? snap.module_of(*path) : stdx::none};
     if (!module) { return actions; }
-    for (const auto action : lsp::import_actions(snap.manager(), *module, uri, diagnostics)) {
-        actions.push_back(lsp::json{action});
+    if (wants("quickfix")) {
+        for (const auto action : lsp::import_actions(snap.manager(), *module, uri, diagnostics)) {
+            actions.push_back(lsp::json{action});
+        }
     }
+
+    // A source action is about the whole file, so it's offered when asked for by kind, not beside
+    // the fixes of whatever the cursor is on, and it reads all the file's diagnostics
+    if (!only.is_array()) { return actions; }
+    const auto all = reports_.items_of(document_key(*path));
+    const auto add{[&](lsp::json action) {
+        if (!action.is_null()) { actions.push_back(std::move(action)); }
+    }};
+    if (wants(lsp::ORGANIZE_IMPORTS_KIND)) { add(lsp::organize_imports_action(*module, uri, all)); }
+    if (wants(lsp::FIX_ALL_KIND)) { add(lsp::fix_all_action(uri, all)); }
     return actions;
 }
 

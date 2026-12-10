@@ -23,6 +23,9 @@ class diagnostic_reports {
     [[nodiscard]] auto document_report(const std::string&        key,
                                        stdx::option<std::string> previous) const -> json;
 
+    // The diagnostics `key` has now, none for a file never reported on
+    [[nodiscard]] auto items_of(const std::string& key) const -> json;
+
     // A `WorkspaceDiagnosticReport` of every file, unchanged where `previous_ids` names its id
     [[nodiscard]] auto workspace_report(json_view previous_ids) const -> json;
 
