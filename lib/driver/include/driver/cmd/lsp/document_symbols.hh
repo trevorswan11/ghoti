@@ -8,8 +8,7 @@
 
 namespace ghoti::lsp {
 
-// There's no dedicated Union kind, so unions map to Struct
-// LSP's `SymbolKind`
+// LSP's `SymbolKind` (Unions map to Structs)
 enum class symbol_kind : i32 {
     MODULE         = 2,
     NAMESPACE      = 3,
