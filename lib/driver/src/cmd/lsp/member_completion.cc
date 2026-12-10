@@ -72,8 +72,7 @@ constexpr usize MAX_ALIAS_DEPTH{16};
     return stdx::none;
 }
 
-// The interface a declaration holds, or the one a constructor like `fn(comptime T: type): type`
-// returns
+// The interface a declaration holds, or the one a constructor like returns
 [[nodiscard]] auto interface_declared_by(const mod::module_t& owner, ast::node_id decl_node)
     -> stdx::option<const ast::interface_expr&> {
     const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(decl_node)};
@@ -485,8 +484,7 @@ auto receiver_member_completions(const mod::module_manager&                  man
     const auto& value_type{read_through(*typed)};
     bool        listed{add_value_members(members, relations, type_names, module, value_type)};
 
-    // An impl analysis applied to the type, like a blanket `impl(T: type) I for T`, gives its
-    // methods to any type, an integer too
+    // An impl analysis applied to the type gives its methods to any type
     if (applied) {
         if (const auto sites{applied->find(&value_type)}; sites != applied->end()) {
             for (const auto& site : sites->second) { members.add_block(*site.owner, site.block); }

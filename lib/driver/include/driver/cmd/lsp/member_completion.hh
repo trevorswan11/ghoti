@@ -12,15 +12,12 @@
 
 namespace ghoti::lsp {
 
-// After `x.` in a generic function whose parameter `x` has a type bounded by `where T: I` or
-// written `impl I`: the methods and constants of `I` and of every interface it requires. Null when
-// `target` isn't after such a receiver
+// Members after `x.` for `where T: I` or `impl I` params: `I` + required items; null if not
 [[nodiscard]] auto bound_member_completions(const mod::module_manager& manager,
                                             const mod::module_t&       module,
                                             source_location            target) -> json;
 
-// After `x.` where analysis typed `x`: the members of its type, and of every impl `applied` says
-// analysis gave it, a blanket impl's too. Null when it has none to list
+// Members after `x.` if typed: own type plus `applied` impls (including blanket)
 [[nodiscard]] auto
 receiver_member_completions(const mod::module_manager&                  manager,
                             const relation_index&                       relations,
