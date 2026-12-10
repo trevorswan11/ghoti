@@ -37,26 +37,34 @@ namespace ghoti::lsp {
 
 analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    std::ostream&                   error_stream,
-                                   stdx::option<mod::parse_cache&> cache) noexcept
-    : manager_{loader}, ctx_{manager_, error_stream, false} {
+                                   stdx::option<mod::parse_cache&> cache,
+                                   const analysis_config&          config) noexcept
+    : manager_{loader}, ctx_{manager_, error_stream, false, config.target_options()} {
     PROFILE_FUNCTION();
     manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
-    ctx_.testing = true;
+    ctx_.testing           = true;
+    ctx_.build_mode        = config.mode;
+    ctx_.runtime_safety    = cmd::build::mode_has_runtime_safety(config.mode);
+    ctx_.deprecated_policy = config.deprecated;
+    ctx_.unused_policy     = config.unused;
     if (const auto checked{mod::check_overrides()}; !checked) {
         fmt::println(error_stream, "{}", checked.error());
         return;
     }
 
-    const auto stdlib_path{mod::find_stdlib()};
+    const auto stdlib_path{config.std_path ? config.std_path : mod::find_stdlib()};
     if (!stdlib_path) {
         fmt::println(error_stream, "could not locate the ghoti standard library");
-        return;
-    }
-
-    if (auto res{manager_.add_library_module("std", *stdlib_path)}; !res) {
+    } else if (auto res{manager_.add_library_module("std", *stdlib_path)}; !res) {
         fmt::println(error_stream, "failed to register stdlib: {}", res.error());
+    }
+    for (const auto& module : config.modules) {
+        if (auto res{manager_.add_library_module(module.name, module.path)}; !res) {
+            fmt::println(
+                error_stream, "failed to register module '{}': {}", module.name, res.error());
+        }
     }
 }
 

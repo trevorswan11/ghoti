@@ -57,6 +57,19 @@ auto document_store::add_known_roots(std::vector<std::filesystem::path> paths) -
     ++revision_;
 }
 
+auto document_store::replace_known_roots(std::vector<std::filesystem::path> paths) -> void {
+    known_roots_.clear();
+    for (const auto& path : loader_.overlaid_paths()) { register_known_root(path); }
+    for (const auto& path : paths) { register_known_root(path); }
+    ++revision_;
+}
+
+auto document_store::configure(stdx::rc<const analysis_config> config) -> void {
+    if (*config == *config_) { return; }
+    config_ = std::move(config);
+    ++revision_;
+}
+
 auto document_store::disk_changed(const std::vector<std::filesystem::path>& created,
                                   const std::vector<std::filesystem::path>& deleted) -> void {
     for (const auto& path : created) { register_known_root(path); }
@@ -86,7 +99,8 @@ auto document_store::inputs() const -> analysis_inputs {
     return {.revision   = revision_,
             .files      = loader_,
             .roots      = known_roots_,
-            .open_roots = loader_.overlaid_paths()};
+            .open_roots = loader_.overlaid_paths(),
+            .config     = config_};
 }
 
 auto document_store::install(stdx::box<analysis_snapshot> snapshot) -> stdx::rc<analysis_snapshot> {

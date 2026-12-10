@@ -15,7 +15,10 @@ struct inlay_hint_kinds {
     bool self_reference{false}; // `selfReference`: the `&` a method call takes its receiver by
     bool implicit_types{false}; // `implicitTypes`: the type a `.name` or `.{` stands for
 
-    [[nodiscard]] static auto from(json_view options) -> inlay_hint_kinds;
+    // `options` read over `base`, each key it leaves out keeping `base`'s choice
+    [[nodiscard]] static auto from(json_view options, inlay_hint_kinds base) -> inlay_hint_kinds;
+
+    auto operator==(const inlay_hint_kinds&) const -> bool = default;
 };
 
 // `InlayHint[]` for the part of `module` that `range` covers

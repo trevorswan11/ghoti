@@ -40,6 +40,8 @@ struct analysis_inputs {
     std::vector<std::filesystem::path> open_roots{};
     // Whether `roots` is every known root, rather than the open ones alone
     bool complete{true};
+    // What the analysis is configured with
+    stdx::rc<const analysis_config> config{default_analysis_config()};
 
     // Just the open roots, when there are others that analysis would leave out
     [[nodiscard]] auto open_only() const -> stdx::option<analysis_inputs>;
@@ -72,12 +74,13 @@ class analysis_snapshot {
                                      gsl::span<const std::filesystem::path> changed)
         -> stdx::option<stdx::box<analysis_snapshot>>;
 
-    analysis_snapshot(u64                 revision,
-                      bool                complete,
-                      mod::overlay_loader files,
-                      std::ostream&       error_stream,
-                      mod::parse_cache&   cache,
-                      shared_base         base) noexcept;
+    analysis_snapshot(u64                             revision,
+                      bool                            complete,
+                      mod::overlay_loader             files,
+                      std::ostream&                   error_stream,
+                      mod::parse_cache&               cache,
+                      shared_base                     base,
+                      stdx::rc<const analysis_config> config) noexcept;
     analysis_snapshot(u64                         revision,
                       mod::overlay_loader         files,
                       std::ostream&               error_stream,
@@ -152,6 +155,7 @@ class analysis_snapshot {
     u64                                revision_;
     bool                               complete_;
     mod::overlay_loader                files_;
+    stdx::rc<const analysis_config>    config_;
     shared_base                        base_;  // Before the session, which is built over it
     stdx::rc<analysis_snapshot>        under_; // Before the session, which is built over it
     std::vector<held_file>             held_;

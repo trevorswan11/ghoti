@@ -415,6 +415,31 @@ TEST_CASE("lsp rejects negative debounce and file-cap values") {
     CHECK_FALSE(parser.parse());
 }
 
+TEST_CASE("lsp takes the analysis flags as defaults, refusing a bad mode or module") {
+    mock_argv          good{"ghoti",
+                            "lsp",
+                            "--target",
+                            "x86_64-linux-gnu",
+                            "--cpu",
+                            "native",
+                            "-M",
+                            "release_fast",
+                            "-m",
+                            "lib,lib.gh",
+                            "--unused",
+                            "error"};
+    std::ostringstream error_ss;
+    clap::parser       accepted{good.argc(), good.argv(), error_ss, false};
+    CHECK(accepted.parse());
+
+    mock_argv    bad_mode{"ghoti", "lsp", "-M", "fastest"};
+    clap::parser refused_mode{bad_mode.argc(), bad_mode.argv(), error_ss, false};
+    CHECK_FALSE(refused_mode.parse());
+    mock_argv    bad_module{"ghoti", "lsp", "-m", "nocomma"};
+    clap::parser refused_module{bad_module.argc(), bad_module.argv(), error_ss, false};
+    CHECK(UNWRAP_ERR(refused_module.parse()) == clap::error::INVALID_MODULE_SPEC);
+}
+
 TEST_CASE("fmt with a missing path fails instead of falling back to stdin") {
     mock_argv          args{"ghoti", "fmt", "definitely_missing_file_4242.gh"};
     std::ostringstream error_ss;

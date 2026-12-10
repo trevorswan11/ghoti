@@ -46,6 +46,11 @@ class document_store {
 
     // Registers every path as a known root with no overlay text, leaving the analysis stale
     auto add_known_roots(std::vector<std::filesystem::path> paths) -> void;
+    // Makes `paths` and the open documents the known roots, as a new workspace scan finds them
+    auto replace_known_roots(std::vector<std::filesystem::path> paths) -> void;
+
+    // Analyses from here on use `config`, leaving the analysis stale when it differs
+    auto configure(stdx::rc<const analysis_config> config) -> void;
 
     // Notes that files changed on disk: `created` become roots and `deleted` stop being ones
     auto disk_changed(const std::vector<std::filesystem::path>& created,
@@ -117,6 +122,7 @@ class document_store {
     mod::overlay_loader                loader_;
     std::vector<std::filesystem::path> known_roots_;
     u64                                revision_{0};
+    stdx::rc<const analysis_config>    config_{default_analysis_config()};
     // Parses shared by the analyses built on this thread
     mod::parse_cache            parse_cache_;
     stdx::rc<analysis_snapshot> snapshot_;

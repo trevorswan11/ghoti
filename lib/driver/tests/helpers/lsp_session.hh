@@ -28,6 +28,8 @@ class lsp_session {
         lsp::json capabilities = lsp::json::object();
         // The `initializationOptions` in `initialize`, sent when set
         lsp::json initialization_options{};
+        // The `ghoti` settings `workspace/configuration` answers with, when set
+        lsp::json configuration{};
         // A folder the client opens as its workspace
         stdx::option<std::filesystem::path> workspace{};
         // False to drive `initialize` from the test
@@ -97,6 +99,11 @@ class lsp_session {
         return proc_->peak_memory_bytes();
     }
 
+    // What `workspace/configuration` answers with from here on
+    auto set_configuration(lsp::json configuration) -> void {
+        configuration_ = std::move(configuration);
+    }
+
     // Sends `shutdown` and `exit`, returning the server's exit code
     auto shut_down() -> stdx::option<u32>;
 
@@ -123,6 +130,7 @@ class lsp_session {
     // The count when each document's diagnostics' text last changed
     ankerl::unordered_dense::map<std::string, usize> awaited_;
     bool                                             shut_down_{false};
+    lsp::json                                        configuration_;
 };
 
 } // namespace ghoti::tests

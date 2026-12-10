@@ -1,0 +1,30 @@
+#include "driver/cmd/lsp/analysis_config.hh"
+
+#include <algorithm>
+
+#include <stdx/memory.hh>
+
+#include "compiler/codegen/target.hh"
+#include "driver/cmd/build/options.hh"
+
+namespace ghoti::lsp {
+
+auto analysis_config::target_options() const -> codegen::target_options {
+    return {.triple_str = target, .cpu = cpu, .level = cmd::build::mode_opt_level(mode)};
+}
+
+auto analysis_config::operator==(const analysis_config& other) const -> bool {
+    const auto same_modules{
+        std::ranges::equal(modules, other.modules, [](const auto& a, const auto& b) {
+            return a.name == b.name && a.path == b.path;
+        })};
+    return target == other.target && cpu == other.cpu && mode == other.mode && same_modules &&
+           std_path == other.std_path && deprecated == other.deprecated && unused == other.unused;
+}
+
+auto default_analysis_config() -> const stdx::rc<const analysis_config>& {
+    static const auto config{stdx::make_rc<const analysis_config>()};
+    return config;
+}
+
+} // namespace ghoti::lsp

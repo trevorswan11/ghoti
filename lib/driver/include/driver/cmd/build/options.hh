@@ -155,6 +155,15 @@ class compilation {
                                         std::ostream&  error_stream,
                                         bool cleanup_output) -> stdx::result<void, clap::error>;
 
+// `debug`, `release_safe`, `release_fast` or `release_small`
+[[nodiscard]] auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_mode>;
+[[nodiscard]] auto mode_opt_level(sema::optimize_mode mode) -> codegen::opt_level;
+[[nodiscard]] auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool;
+// `error` denies, `ignore` allows, anything else warns
+[[nodiscard]] auto parse_deprecation_policy(std::string_view name) -> sema::deprecation_policy;
+// `name,path`, as `-m` writes a library module
+[[nodiscard]] auto parse_module_binding(std::string_view raw) -> stdx::option<module_binding>;
+
 // Helper to register standard build options into CLI subcommands
 // `--deprecated=warn|error|ignore` and `--unused=warn|error|ignore`, shared by every subcommand
 // that runs sema

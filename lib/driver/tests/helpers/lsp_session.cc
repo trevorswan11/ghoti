@@ -47,6 +47,7 @@ lsp_session::lsp_session(options opts)
                                              "--debounce-ms",
                                              std::move(opts.debounce_ms)}})} {
     REQUIRE(proc_->is_running());
+    configuration_ = std::move(opts.configuration);
     if (!opts.initialize) { return; }
 
     lsp::json params{{"processId", nullptr}, {"capabilities", std::move(opts.capabilities)}};
@@ -205,6 +206,13 @@ auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
 auto lsp_session::keep(const lsp::json& notification) -> void {
     if (notification.contains("id") && notification.contains("method")) {
         server_requests_.emplace_back(notification.value("method", ""));
+    }
+    if (notification.member("method") == "workspace/configuration") {
+        auto       sections = lsp::json::array();
+        const auto items{notification["params"]["items"]};
+        for (usize i{0}; i < items.size(); ++i) { sections.push_back(configuration_); }
+        send({{"jsonrpc", "2.0"}, {"id", notification["id"]}, {"result", std::move(sections)}});
+        return;
     }
     if (notification.member("method") == "window/workDoneProgress/create") {
         send({{"jsonrpc", "2.0"}, {"id", notification["id"]}, {"result", nullptr}});
