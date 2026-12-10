@@ -30,7 +30,6 @@ namespace keywords {
 // non-ASCII code points are `\u{...}` escapes. Dumps stay stable whatever the source holds.
 [[nodiscard]] auto ascii_spelling(std::string_view name) -> std::string;
 
-// Every reserved word, from the same table
 constexpr std::array ALL_KEYWORDS{
 #define GHOTI_KEYWORD(id, spelling, token) keywords::id,
 #include "ghoti/keyword_names.inc"
