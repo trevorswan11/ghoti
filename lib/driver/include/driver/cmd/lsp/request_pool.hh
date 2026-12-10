@@ -7,6 +7,7 @@
 #include <stop_token>
 #include <thread>
 
+#include "support/stack_thread.hh"
 #include <stdx/utility.hh>
 
 namespace ghoti::lsp {
@@ -30,7 +31,7 @@ class request_pool {
     std::mutex                  mutex_;
     std::condition_variable_any wake_;
     std::deque<job>             jobs_;
-    std::jthread thread_; // Last, so the thread stops before anything it uses is destroyed
+    stack_thread thread_; // Last, so the thread stops before anything it uses is destroyed
 };
 
 } // namespace ghoti::lsp

@@ -1239,6 +1239,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a name used only through its raw spelling, as `@"plain"()` or `@"a b"`, was reported as never used
 - A type that doesn't implement an `impl I` parameter's interface gets a fix deriving `I` when every member of `I` has a default and the type is the program's own struct, union or enum: added to its `@[derive(...)]` list, or a new list on its declaration's line (#987)
 - Fixed: the compiler crashed when a call made at compile time passed a reference into compile-time memory to a parameter its body read at compile time (#987)
+- Fixed: the language server's analysis threads ran on the platform's default thread stack, 512 KB on macOS, so deep compile-time evaluation that the command line handled crashed the server. They now get the 64 MB stack the `ghoti` executable's main thread has (#987)
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file
