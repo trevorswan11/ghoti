@@ -659,6 +659,19 @@ auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void {
     }
 }
 
+auto symbol_of_data(const mod::module_manager& manager, json_view data)
+    -> stdx::option<sema::index::symbol_ref> {
+    const auto path{data.member("path").get_as_opt<std::string>()};
+    const auto key{data.member("key").get_as_opt<std::string>()};
+    if (!path || !key) { return stdx::none; }
+    const auto owner{manager.find_loaded(std::filesystem::path{*path})};
+    const auto parsed{string_utils::parse_int<u64>(*key)};
+    if (!owner || !parsed) { return stdx::none; }
+    const auto symbol{owner->index.symbols().find(*parsed)};
+    if (!symbol) { return stdx::none; }
+    return sema::index::symbol_ref{.owner = owner.get(), .name = symbol->name};
+}
+
 auto resolve_completion(const mod::module_manager& manager,
                         const sema::type_name_map& type_names,
                         json_view                  item) -> json {
@@ -676,15 +689,8 @@ auto resolve_completion(const mod::module_manager& manager,
         return out;
     }
 
-    const auto path{data.member("path").get_as_opt<std::string>()};
-    const auto key{data.member("key").get_as_opt<std::string>()};
-    if (!path || !key) { return out; }
-    const auto owner{manager.find_loaded(std::filesystem::path{*path})};
-    const auto parsed{string_utils::parse_int<u64>(*key)};
-    if (!owner || !parsed) { return out; }
-    const auto symbol{owner->index.symbols().find(*parsed)};
-    const auto record{symbol ? record_of({.owner = owner.get(), .name = symbol->name})
-                             : stdx::none};
+    const auto symbol{symbol_of_data(manager, data)};
+    const auto record{symbol ? record_of(*symbol) : stdx::none};
     if (!record) { return out; }
 
     // The list gave a signature where it had one, and anything else shows its type and value

@@ -37,6 +37,7 @@
 #include "driver/cmd/lsp/event_queue.hh"
 #include "driver/cmd/lsp/file_renames.hh"
 #include "driver/cmd/lsp/formatting.hh"
+#include "driver/cmd/lsp/hierarchy.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -134,6 +135,14 @@ auto is_navigation(std::string_view method) -> bool {
            method == "textDocument/typeDefinition";
 }
 
+// Requests of the call and type hierarchies
+auto is_hierarchy(std::string_view method) -> bool {
+    return method == "textDocument/prepareCallHierarchy" ||
+           method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" ||
+           method == "textDocument/prepareTypeHierarchy" || method == "typeHierarchy/supertypes" ||
+           method == "typeHierarchy/subtypes";
+}
+
 // Requests answered from an analysis, which must cover the text as it was when they arrived
 auto is_analysis_query(std::string_view method) -> bool {
     return method == "textDocument/hover" || is_navigation(method) ||
@@ -142,14 +151,16 @@ auto is_analysis_query(std::string_view method) -> bool {
            method == "textDocument/completion" || method == "textDocument/references" ||
            method == "textDocument/rename" || method == "textDocument/prepareRename" ||
            method == "textDocument/signatureHelp" || method == "textDocument/implementation" ||
-           method == "workspace/willRenameFiles";
+           method == "workspace/willRenameFiles" || is_hierarchy(method);
 }
 
 // Requests that have to see every use of a symbol, which only a complete analysis finds
 auto needs_complete(std::string_view method) -> bool {
     return method == "textDocument/references" || method == "textDocument/prepareRename" ||
            method == "textDocument/rename" || method == "workspace/symbol" ||
-           method == "textDocument/implementation" || method == "workspace/willRenameFiles";
+           method == "textDocument/implementation" || method == "workspace/willRenameFiles" ||
+           method == "callHierarchy/incomingCalls" || method == "typeHierarchy/supertypes" ||
+           method == "typeHierarchy/subtypes";
 }
 
 // The client's answer to a request the server sent it
@@ -561,6 +572,7 @@ auto lsp_server::answer_query(lsp::json_view                          message,
     if (method == "textDocument/implementation") { return handle_implementation(message, snap); }
     if (method == "textDocument/prepareRename") { return handle_prepare_rename(message, snap); }
     if (method == "workspace/willRenameFiles") { return handle_will_rename_files(message, snap); }
+    if (is_hierarchy(method)) { return handle_hierarchy(message, snap); }
     ASSERT(method == "textDocument/rename", "Only an analysis query is answered from one");
     return handle_rename(message, snap);
 }
@@ -830,6 +842,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"codeActionProvider", true},
         {"referencesProvider", true},
         {"documentHighlightProvider", true},
+        {"callHierarchyProvider", true},
+        {"typeHierarchyProvider", true},
         {"renameProvider", {{"prepareProvider", true}}},
         {"documentFormattingProvider", true},
         {"workspace",
@@ -1179,6 +1193,66 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         edits.push_back({.at = mention, .text = *new_name});
     }
     return workspace_edit(snap, edits, std::move(annotation));
+}
+
+auto lsp_server::handle_hierarchy(lsp::json_view message, lsp::analysis_snapshot& snap)
+    -> lsp::request_result<lsp::json> {
+    PROFILE_FUNCTION();
+    location_writer locations{snap};
+    const auto      item_of{[&](const lsp::hierarchy_entry& entry) {
+        lsp::json item = {
+            {"name", entry.name},
+            {"kind", std::to_underlying(entry.kind)},
+            {"detail", entry.detail},
+            {"uri", locations(entry.whole).value("uri", "")},
+            {"range", locations.range_of(entry.whole)},
+            {"selectionRange", locations.range_of(entry.named)},
+        };
+        lsp::attach_symbol(item, entry.symbol);
+        return item;
+    }};
+    const auto calls_of{[&](const std::vector<lsp::hierarchy_call>& calls, std::string_view key) {
+        auto out = lsp::json::array();
+        for (const auto& call : calls) {
+            auto ranges = lsp::json::array();
+            for (const auto& at : call.at) { ranges.push_back(locations.range_of(at)); }
+            out.push_back({{key, item_of(call.entry)}, {"fromRanges", std::move(ranges)}});
+        }
+        return out;
+    }};
+    const auto items_of{[&](const std::vector<lsp::hierarchy_entry>& entries) {
+        auto out = lsp::json::array();
+        for (const auto& entry : entries) { out.push_back(item_of(entry)); }
+        return out;
+    }};
+
+    // Preparing reads the symbol under the cursor, and the rest the item it prepared
+    const auto method{message.value("method", "")};
+    const bool calls{method == "textDocument/prepareCallHierarchy"};
+    if (calls || method == "textDocument/prepareTypeHierarchy") {
+        const auto at{TRY(query_target(message, snap))};
+        const auto symbol{at ? lsp::symbol_at(snap.manager(), *at->module, at->target)
+                             : stdx::none};
+        const auto entry{!symbol ? stdx::none
+                         : calls ? lsp::call_entry(*symbol)
+                                 : lsp::type_entry(*symbol)};
+        if (!entry) { return lsp::json{}; }
+        return lsp::json::array({item_of(*entry)});
+    }
+
+    const auto symbol{lsp::symbol_of_data(snap.manager(),
+                                          message.member("params").member("item").member("data"))};
+    if (!symbol) { return lsp::invalid_params("a hierarchy item's data names no symbol it knows"); }
+    if (method == "callHierarchy/incomingCalls") {
+        return calls_of(lsp::incoming_calls(snap.manager(), snap.references(), *symbol), "from");
+    }
+    if (method == "callHierarchy/outgoingCalls") {
+        return calls_of(lsp::outgoing_calls(snap.manager(), *symbol), "to");
+    }
+    if (method == "typeHierarchy/supertypes") {
+        return items_of(lsp::supertypes(snap.manager(), snap.relations(), *symbol));
+    }
+    return items_of(lsp::subtypes(snap.manager(), snap.relations(), *symbol));
 }
 
 auto lsp_server::handle_will_rename_files(lsp::json_view message, lsp::analysis_snapshot& snap)

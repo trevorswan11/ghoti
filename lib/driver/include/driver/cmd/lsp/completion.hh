@@ -53,6 +53,9 @@ enum class completion_rank : u8 {
 
 // Marks `item` as `symbol`'s: the key `completionItem/resolve` finds it by, and its deprecation
 auto attach_symbol(json& item, const sema::index::symbol_ref& symbol) -> void;
+// The symbol an item's `data` names, as `attach_symbol` wrote it
+[[nodiscard]] auto symbol_of_data(const mod::module_manager& manager, json_view data)
+    -> stdx::option<sema::index::symbol_ref>;
 
 // `item` with the documentation and detail left out of the list: a symbol's or a builtin's
 [[nodiscard]] auto resolve_completion(const mod::module_manager& manager,

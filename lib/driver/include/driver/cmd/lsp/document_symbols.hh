@@ -8,13 +8,21 @@
 
 namespace ghoti::lsp {
 
-// There's no dedicated Union kind, so unions map to Struct
+// LSP's `SymbolKind` (Unions map to Structs)
 enum class symbol_kind : i32 {
-    ENUM     = 10,
-    FUNCTION = 12,
-    VARIABLE = 13,
-    CONSTANT = 14,
-    STRUCT   = 23,
+    MODULE         = 2,
+    NAMESPACE      = 3,
+    CLASS          = 5,
+    METHOD         = 6,
+    FIELD          = 8,
+    ENUM           = 10,
+    INTERFACE      = 11,
+    FUNCTION       = 12,
+    VARIABLE       = 13,
+    CONSTANT       = 14,
+    ENUM_MEMBER    = 22,
+    STRUCT         = 23,
+    TYPE_PARAMETER = 26,
 };
 
 // Classifies a top-level decl_stmt for both document and workspace symbol responses
