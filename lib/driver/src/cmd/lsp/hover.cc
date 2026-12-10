@@ -239,8 +239,6 @@ auto operator_card(const mod::module_manager& manager,
     return stdx::none;
 }
 
-// `fn(a: i32, b: i32 = a * 2): i32`, naming each parameter (and its default) when the declaration
-// wrote the names down
 auto render_hover_type(const sema::type&                                      type,
                        const stdx::option<std::vector<sema::callable_param>>& names,
                        const sema::type_name_map& type_names) -> std::string {
