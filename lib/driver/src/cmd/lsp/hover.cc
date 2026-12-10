@@ -658,6 +658,17 @@ auto literal_card(const sema::type_name_map& type_names,
     };
 }
 
+// What a name is typed as: a `@field` string names its field, typed as the field is
+auto name_type(const mod::module_t&               module,
+               const sema::index::occurrence&     name,
+               const stdx::option<symbol_record>& record) -> stdx::option<sema::type&> {
+    const auto node{name.node()};
+    if (node && module.ast.get_as_opt<ast::string_expr>(*node)) {
+        return record ? record->type : stdx::none;
+    }
+    return type_of(module, name);
+}
+
 // The card for a name: a declaration line built from what declares it and what analysis found
 class name_card_builder {
   public:
@@ -670,7 +681,7 @@ class name_card_builder {
           })},
           declaration_{symbol_.and_then(sema::declaration_of)},
           record_{symbol_.and_then(record_of)}, found_{statement_of(declaration_)},
-          type_{type_of(module, name)}, spelled_{spelling_of(module, name)} {}
+          type_{name_type(module, name, record_)}, spelled_{spelling_of(module, name)} {}
 
     auto build() -> stdx::option<hover_card> {
         const auto code{declaration_line()};

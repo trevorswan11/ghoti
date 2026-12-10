@@ -2,6 +2,8 @@
 #include <concepts>
 #include <string_view>
 
+#include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -9,13 +11,17 @@
 
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
+#include "compiler/ast/kind.hh"
+#include "compiler/ast/primitive.hh"
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/analysis/analyzer.hh"
 #include "compiler/sema/analysis/operand.hh"
+#include "compiler/sema/index.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
+#include "compiler/syntax/builtins.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
@@ -68,6 +74,18 @@ namespace {
     }
     if (m.ast.get_as_opt<ast::identifier_expr>(*node)) { return *node; }
     return stdx::none;
+}
+
+// The `@field(x, name)` call written at `src`
+[[nodiscard]] auto field_call_of(const mod::module_t& m, const source& src)
+    -> stdx::option<const ast::call_expr&> {
+    const auto node{src.as_opt<ast::node_id>()};
+    const auto call{node ? m.ast.get_as_opt<ast::call_expr>(*node) : stdx::none};
+    if (!call || call->arguments.size() != 2 ||
+        ast::node_id{call->function}.get_builtin() != syntax::builtin_t::FIELD) {
+        return stdx::none;
+    }
+    return call;
 }
 
 } // namespace
@@ -215,7 +233,26 @@ auto analyzer::note_member(const source&             src,
                            ast::node_id              name,
                            stdx::option<sema::type&> type) -> void {
     if (!comp_.indexing(u_)) { return; }
-    auto&      m{*u_.source};
+    auto& m{*u_.source};
+
+    // `@field(x, "name")` names the member by a written string's text
+    if (const auto call{field_call_of(m, src)}) {
+        const auto arg{call->arguments[1].as_opt<ast::expr_handle>()};
+        const auto written{arg && m.ast.get_as_opt<ast::string_expr>(*arg)
+                               ? stdx::option<ast::node_id>{ast::node_id{*arg}}
+                               : stdx::none};
+
+        // A computed name names nothing of use here
+        if (!written) { return; }
+        const auto start{m.ast.location_of(*written)};
+        const auto end{m.ast.end_location_of(*written)};
+        if (start.line == end.line && end.column >= start.column + 2) {
+            m.index.add({.written = *written,
+                         .span    = {{start.line, start.column + 1}, {end.line, end.column - 1}},
+                         .symbol  = sema::index::symbol_ref{.owner = &owner, .name = name}});
+        }
+        return;
+    }
     const auto member{named_identifier(m, src, true)};
     if (!member) { return; }
     // A parent's module may hold older text, which the symbol is found in again by its key

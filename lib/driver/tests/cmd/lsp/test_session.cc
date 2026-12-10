@@ -104,7 +104,7 @@ TEST_CASE("ghoti lsp answers malformed parameters with InvalidParams") {
     CHECK(hover["result"]["contents"]["value"].is_string());
 }
 
-TEST_CASE("ghoti lsp prepares a rename only for symbols whose uses it finds") {
+TEST_CASE("ghoti lsp prepares a rename for every symbol it finds the uses of") {
     lsp_session session;
     session.open(URI, RENAME_SOURCE);
 
@@ -116,16 +116,13 @@ TEST_CASE("ghoti lsp prepares a rename only for symbols whose uses it finds") {
     const auto function = session.request("textDocument/prepareRename", session.at(URI, "add_use"));
     CHECK(function["result"]["placeholder"] == "add");
 
+    // A type from its declaration or a use in type position, and a field
     const auto type = session.request("textDocument/prepareRename", session.at(URI, "box_decl"));
-    CHECK(error_code(type) == lsp::error_code::REQUEST_FAILED);
-    CHECK(error_message(type).find("a type") != std::string::npos);
-    // A use in type position isn't indexed yet, so there's nothing to rename from there either
+    CHECK(type["result"]["placeholder"] == "Box");
     const auto type_use = session.request("textDocument/prepareRename", session.at(URI, "box_use"));
-    CHECK(error_code(type_use) == lsp::error_code::REQUEST_FAILED);
-
+    CHECK(type_use["result"]["placeholder"] == "Box");
     const auto field = session.request("textDocument/prepareRename", session.at(URI, "field_use"));
-    CHECK(error_code(field) == lsp::error_code::REQUEST_FAILED);
-    CHECK(error_message(field).find("a field") != std::string::npos);
+    CHECK(field["result"]["placeholder"] == "w");
 
     const auto keyword = session.request("textDocument/prepareRename", session.at(URI, "keyword"));
     CHECK(error_code(keyword) == lsp::error_code::REQUEST_FAILED);
@@ -141,9 +138,14 @@ TEST_CASE("ghoti lsp renames a function and its uses, refusing a name that isn't
     const auto spaced =
         session.request("textDocument/rename", session.at(URI, "add_use", {{"newName", "a b"}}));
     CHECK(error_code(spaced) == lsp::error_code::REQUEST_FAILED);
+    // A type renames at its declaration, its use in type position and its initializer
     const auto type =
         session.request("textDocument/rename", session.at(URI, "box_decl", {{"newName", "Crate"}}));
-    CHECK(error_code(type) == lsp::error_code::REQUEST_FAILED);
+    CHECK(type["result"]["changes"][URI].size() == 3);
+    // A local can't take the name another one uses in its scope
+    const auto taken =
+        session.request("textDocument/rename", session.at(URI, "total_decl", {{"newName", "bx"}}));
+    CHECK(error_code(taken) == lsp::error_code::REQUEST_FAILED);
 
     const auto renamed =
         session.request("textDocument/rename", session.at(URI, "add_use", {{"newName", "sum"}}));
