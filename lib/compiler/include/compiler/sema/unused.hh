@@ -39,8 +39,7 @@ struct unused_report {
     source_span named;
 };
 
-// A report for each unused name of `m` with the fixes that remove or discard it, bar the
-// declarations named in `kept`. None for start, or while `m` has syntax errors
+// A report for each unused name of `m` with the fixes that remove or discard it
 [[nodiscard]] auto unused_reports(const mod::module_t& m, gsl::span<const std::string_view> kept)
     -> std::vector<unused_report>;
 
