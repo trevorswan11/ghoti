@@ -78,6 +78,7 @@ class compilation {
         usize        logs;
         usize        memo;
         usize        failed_decls;
+        usize        broken_impls;
         bool         runtime_site;
         compilation& owner;
 
@@ -842,6 +843,10 @@ class compilation {
     [[nodiscard]] auto display_value(ip::index value) -> std::string;
     // Whether a plain impl names a declaration whose value is still resolving
     [[nodiscard]] auto resolving_target(const impl_entry& entry) const -> bool;
+    // Marks an impl that matches nothing, reported where it's written
+    auto mark_broken(const impl_entry& entry) -> void {
+        if (broken_impls_.insert(&entry).second) { broken_order_.emplace_back(&entry); }
+    }
     // The impl's parameter values for `target`, none when the impl doesn't apply to it
     // `partial`, when given, takes what the target binds of an impl that needs an interface
     [[nodiscard]] auto impl_params_for(const impl_entry&                     entry,
@@ -1075,8 +1080,10 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
-    // Plain impls whose target failed to evaluate, which match no type
+    // Impls whose target failed to evaluate or has no shape to match, which match no type, and
+    // the order they were found in, so a speculation that reported one forgets it again
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> broken_impls_;
+    std::vector<gsl::not_null<const impl_entry*>>                  broken_order_;
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
     bool                                                           unreadable_{false};
