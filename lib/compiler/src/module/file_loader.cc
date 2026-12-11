@@ -3,15 +3,16 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
-#include <sstream>
 #include <string>
 #include <system_error>
 
 #include <fmt/format.h>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
+#include <stdx/types.hh>
 
 #include "compiler/module/error.hh"
+#include "ghoti/config.h"
 #include "support/path_utils.hh"
 
 namespace ghoti::mod {
@@ -29,14 +30,27 @@ auto file_loader::load(const std::filesystem::path& path) -> stdx::result<std::s
                             error::PATH_IS_NOT_FILE);
     }
 
-    std::ifstream file{path, std::ios::in};
+    // Read whole, since a text-mode stream translates line endings a character at a time
+    std::ifstream file{path, std::ios::in | std::ios::binary};
     if (!file.is_open()) {
         return make_mod_err(fmt::format("Failed to open file at path: '{}'", path.string()),
                             error::FAILED_TO_OPEN_FILE);
     }
-    std::ostringstream buf;
-    buf << file.rdbuf();
-    return buf.str();
+    const auto  size{std::filesystem::file_size(path, ec)};
+    std::string text(ec ? 0 : size, '\0');
+    file.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<usize>(file.gcount()));
+
+#if GHOTI_WINDOWS
+    // As a text-mode read would, `\r\n` reads as `\n`
+    usize kept{0};
+    for (usize i{0}; i < text.size(); ++i) {
+        if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') { continue; }
+        text[kept++] = text[i];
+    }
+    text.resize(kept);
+#endif
+    return text;
 }
 
 auto file_loader::normalize(const std::filesystem::path& path)

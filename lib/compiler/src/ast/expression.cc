@@ -10,7 +10,6 @@
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
-#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
@@ -33,11 +32,12 @@
 #include "support/counter.hh"
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
+#include "support/profile.hh"
 
 namespace ghoti::ast {
 
 auto array_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     auto       null_terminated{false};
 
@@ -193,7 +193,7 @@ template <typename Fn>
 } // namespace
 
 auto asm_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // An optional explicit result type precedes the brace body: `asm u32 { ... }`
@@ -362,7 +362,7 @@ namespace {
 
 auto call_expr::parse(syntax::parser& parser, expr_handle function)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto            start_token{parser.get_current_token()};
     std::vector<argument> arguments;
     std::vector<bool>     pack_expansions;
@@ -487,7 +487,7 @@ auto do_while_loop_expr::parse(syntax::parser& parser)
 
 auto do_while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
 
@@ -750,7 +750,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
 } // namespace
 
 auto enum_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     stdx::option<explicit_type_id> underlying;
@@ -860,7 +860,7 @@ auto for_loop_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, s
 
 auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // Iterables have to be surrounded by parentheses
@@ -1013,7 +1013,7 @@ auto mark_written_params(syntax::parser&                             parser,
 
 auto parse_move_function_expr(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     if (!parser.peek_token_is(syntax::token_type_t::FUNCTION)) {
         return make_syntax_err("'move' may only appear directly before 'fn'",
                                syntax::error::ILLEGAL_MOVE_USAGE,
@@ -1318,7 +1318,7 @@ struct capture_clause {
 
 auto function_expr::parse(syntax::parser& parser, bool is_move, bool is_extern)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto                           start_token{parser.get_current_token()};
     const bool                           signature_defaults{parser.take_signature_defaults()};
     const syntax::parser::checkpoint     fn_start{parser};
@@ -1472,7 +1472,7 @@ auto parse_where_clause(syntax::parser& parser)
 }
 
 auto grouped_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const syntax::parser::pattern_scope plain_scope{parser, false};
     parser.advance();
     const auto inner{TRY(parser.parse_expression())};
@@ -1490,7 +1490,7 @@ auto parse_identifier_reference(syntax::parser& parser)
 
 auto identifier_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (!start_token.is_valid_ident()) {
         return make_syntax_err(fmt::format("Expected an identifier, found '{}'", start_token.slice),
@@ -1707,7 +1707,7 @@ auto parse_destructure(syntax::parser&        parser,
                        const syntax::token_t& start_token,
                        source_location        span_start,
                        decl_modifiers modifiers) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     constexpr auto disallowed{decl_modifiers::EXTERN | decl_modifiers::EXPORT};
     if ((modifiers & disallowed) != decl_modifiers{}) {
         return make_syntax_err("A destructuring declaration can't be 'extern' or 'export'",
@@ -2026,7 +2026,7 @@ auto try_parse_capturing_alternate(syntax::parser& parser,
 } // namespace
 
 auto if_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     bool comptime_condition{false};
@@ -2080,7 +2080,7 @@ auto if_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax:
 
 auto index_expr::parse(syntax::parser& parser, expr_handle array)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::RBRACKET)) {
         return make_syntax_err("Cannot index into an array without an index expression",
@@ -2102,7 +2102,7 @@ auto infinite_loop_expr::parse(syntax::parser& parser)
 
 auto infinite_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
 
@@ -2112,7 +2112,7 @@ auto infinite_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
 
 auto cfg_value_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     using syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
 
@@ -2249,7 +2249,7 @@ template <NodeData Expr>
 #define MAKE_INFIX_PARSER(Type)                               \
     auto Type::parse(syntax::parser& parser, expr_handle lhs) \
         -> stdx::result<expr_handle, syntax::diagnostic> {    \
-        PROFILE_FUNCTION();                                   \
+        PROFILE_FINE_FUNCTION();                              \
         return parse_infix<Type>(parser, lhs);                \
     }
 
@@ -2278,7 +2278,7 @@ namespace {
 
 auto dot_expr::parse(syntax::parser& parser, expr_handle outer)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     // A `.` ending its line before a keyword is a member still to be written
     const auto& next{parser.get_peek_token()};
@@ -2312,7 +2312,7 @@ namespace {
 
 auto range_expr::parse(syntax::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     const auto lhs_start{parser.get_location_of(*lhs)};
     const auto prec{parser.get_current_precedence().first};
@@ -2321,7 +2321,7 @@ auto range_expr::parse(syntax::parser& parser, expr_handle lhs)
 }
 
 auto range_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     const auto prec{parser.get_current_precedence().first};
     const auto rhs{TRY(parse_range_upper(parser, prec))};
@@ -2330,7 +2330,7 @@ auto range_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synt
 
 auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     const auto lhs_start{parser.get_location_of(*lhs)};
     return parser.add_expr<unwrap_expr>(lhs_start, op_token, lhs);
@@ -2338,7 +2338,7 @@ auto unwrap_expr::parse(syntax::parser& parser, expr_handle lhs)
 
 auto with_expr::parse(syntax::parser& parser, expr_handle base)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     const auto base_start{parser.get_location_of(*base)};
     TRY(parser.expect_peek(syntax::token_type_t::DOT));
@@ -2348,7 +2348,7 @@ auto with_expr::parse(syntax::parser& parser, expr_handle base)
 }
 
 auto step_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     parser.advance();
     const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
@@ -2357,7 +2357,7 @@ auto step_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
 
 auto step_expr::parse_postfix(syntax::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto op_token{parser.get_current_token()};
     const auto lhs_start{parser.get_location_of(*lhs)};
     return parser.add_expr<step_expr>(lhs_start, op_token, lhs, false);
@@ -2365,7 +2365,7 @@ auto step_expr::parse_postfix(syntax::parser& parser, expr_handle lhs)
 
 auto step_expr::parse_plus_plus(syntax::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     if (syntax::parser::get_prefix_fn_opt(parser.get_peek_token().type)) {
         return binary_expr::parse(parser, lhs);
     }
@@ -2374,7 +2374,7 @@ auto step_expr::parse_plus_plus(syntax::parser& parser, expr_handle lhs)
 
 auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> object)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     std::vector<initializer> initializers;
@@ -2456,7 +2456,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
 
 auto label_expr::parse(syntax::parser& parser, expr_handle name)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (!name.is<identifier_expr>()) {
         return make_syntax_err(
@@ -2485,7 +2485,7 @@ auto label_expr::is_comptime(const AST& ast) const noexcept -> bool {
 }
 
 auto parse_comptime_expr(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     if (parser.peek_token_is(syntax::token_type_t::LBRACE)) {
@@ -2525,7 +2525,7 @@ auto parse_comptime_expr(syntax::parser& parser) -> stdx::result<expr_handle, sy
 }
 
 auto parse_unrolled_loop(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     using syntax::token_type_t;
     const auto unroll_token{parser.get_current_token()};
     const auto loop_type{parser.get_peek_token().type};
@@ -2550,7 +2550,7 @@ auto parse_unrolled_loop(syntax::parser& parser) -> stdx::result<expr_handle, sy
 }
 
 auto comptime_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::END) ||
         parser.peek_token_is(syntax::token_type_t::SEMICOLON)) {
@@ -2627,7 +2627,7 @@ auto label_expr::deconstruct_body(syntax::parser& parser, stmt_handle raw_stmt)
 
 auto capture_pattern_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
         const capture_t discard{
@@ -2647,7 +2647,7 @@ auto capture_pattern_expr::parse(syntax::parser& parser)
 
 auto bound_pattern_expr::parse(syntax::parser& parser, expr_handle lhs)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto lhs_start{parser.get_location_of(*lhs)};
     parser.advance(); // current == |
     const auto op_token{parser.get_current_token()};
@@ -2686,7 +2686,7 @@ auto parse_arm_pattern(syntax::parser& parser)
 } // namespace
 
 auto match_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // `match comptime` selects its live arm at compile time, like `if comptime`.
@@ -2841,7 +2841,7 @@ template <NodeData Expr>
 
 #define MAKE_PREFIX_PARSER(Type)                                                                \
     auto Type::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> { \
-        PROFILE_FUNCTION();                                                                     \
+        PROFILE_FINE_FUNCTION();                                                                \
         return parse_prefix<Type>(parser);                                                      \
     }
 
@@ -2852,7 +2852,7 @@ MAKE_PREFIX_PARSER(address_of_expr)
 
 auto implicit_access_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
 
     // We need to explicitly jump into the initializer expression here
     if (parser.peek_token_is(syntax::token_type_t::LBRACE)) {
@@ -2889,7 +2889,7 @@ auto implicit_access_expr::parse(syntax::parser& parser)
 }
 
 auto string_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     return parser.add_expr<string_expr>(
         start_token, parser.get_ast().intern(start_token.materialize_string()), start_token.slice);
@@ -2921,7 +2921,7 @@ parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_ext
 
 auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     const auto backing_type{TRY(parse_backing_type(parser, "struct", is_extern, is_packed))};
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
@@ -3009,7 +3009,7 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
 
 auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // A Ghoti union names its tag; `extern` and `packed` ones have none to name
@@ -3180,7 +3180,7 @@ auto while_loop_expr::parse(syntax::parser& parser)
 
 auto while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // Conditions have to be surrounded by parentheses
@@ -3245,7 +3245,7 @@ auto while_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
 }
 
 auto parse_member_block(syntax::parser& parser) -> stdx::result<member_list, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     TRY(parser.expect_peek(tt::LBRACE));
     const auto opener{parser.get_current_token()};
@@ -3264,7 +3264,7 @@ auto parse_member_block(syntax::parser& parser) -> stdx::result<member_list, syn
 
 auto interface_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
 
@@ -3385,7 +3385,7 @@ auto interface_expr::parse(syntax::parser& parser)
 }
 
 auto type_expr::parse_dyn(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (auto fn_type{TRY(try_parse_dyn_fn(parser))}) {
         const auto type{parser.add_type<explicit_function_type>(

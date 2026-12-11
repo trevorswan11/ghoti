@@ -29,6 +29,7 @@
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
+#include "support/profile.hh"
 
 namespace ghoti::syntax {
 
@@ -648,7 +649,7 @@ auto parser::next_hidden_name() -> std::string_view {
 
 auto parser::parse_statement(semicolon_behavior behavior)
     -> stdx::result<ast::stmt_handle, diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto nesting{TRY(enter_nesting())};
     // Not all decls are public so the condition needs to be rechecked
     if (current_token_is(token_type_t::PUBLIC)) {
@@ -694,7 +695,7 @@ auto parser::parse_statement(semicolon_behavior behavior)
 
 auto parser::parse_expression(bind_precedence precedence)
     -> stdx::result<ast::expr_handle, diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     if (current_token_is(token_type_t::END)) {
         return make_syntax_err("Expected an expression, found the end of input",
                                error::END_OF_TOKEN_STREAM,
