@@ -61,6 +61,18 @@ const RawTableInner = struct {
         };
     };
 
+    test empty {
+        let table = empty();
+        @expect(table.is_empty_singleton());
+        @expect(table.num_buckets() == 1);
+        @expect(table.items == 0 and table.growth_left == 0);
+        @expect(table.allocation_size_or_zero(.new(u64)) == 0);
+        // The shared control group reads as all empty so probing finds nothing
+        let mut empties = Group.load_aligned(table.ctrl_ptr(0)).match_empty().iter();
+        @expect(empties.next() == .of(0));
+        @expect(find_key(&table, 1) == .empty);
+    }
+
     /// Allocates a new `RawTableInner` with the given number of buckets.
     /// The control bytes and buckets are left uninitialized.
     const new = fn(
