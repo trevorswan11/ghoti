@@ -95,6 +95,20 @@ pub const run = fn(p: Point): i32 {
               .empty());
 }
 
+TEST_CASE("A use spelled as a raw name counts for the name it spells") {
+    CHECK(unused_of(R"(
+const plain = fn(): i32 { return 1; };
+const @"a b" = fn(): i32 { return 2; };
+const @"caf\u{e9}" = 3;
+
+pub const run = fn(): i32 {
+    const local = 4;
+    return @"plain"() + @"a b"() + @"caf\u{e9}" + @"local";
+};
+)")
+              .empty());
+}
+
 TEST_CASE("A parameter named only in a later parameter's type or the return type is used") {
     CHECK(unused_of(R"(
 pub const pick = fn(comptime T: type, x: T): T { return x; };

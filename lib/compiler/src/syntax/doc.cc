@@ -37,6 +37,10 @@ auto doc_manager::hug(doc_id hugged, doc_id expanded) -> doc_id {
     return add<docs::hug>(hugged, expanded);
 }
 
+auto doc_manager::hug(doc_id head, doc_id hugged, doc_id expanded) -> doc_id {
+    return add<docs::hug>(hugged, expanded, head);
+}
+
 auto doc_manager::nest(doc_id child) -> doc_id { return add<docs::indent>(child); }
 
 auto doc_manager::line() -> doc_id { return add<docs::line_or_space>(std::string_view{" "}); }
@@ -141,7 +145,10 @@ auto doc_manager::contains_hard_break(doc_id id, bool nested) const noexcept -> 
                 f.parts, [&](doc_id part) { return contains_hard_break(part, nested); });
         },
         [&](docs::assigned a) { return contains_hard_break(a.value, nested); },
-        [&](docs::hug h) { return contains_hard_break(h.hugged, nested); });
+        [&](docs::hug h) {
+            return (h.head && contains_hard_break(*h.head, nested)) ||
+                   contains_hard_break(h.hugged, nested);
+        });
 }
 
 auto doc_manager::delimited(std::string_view    open,

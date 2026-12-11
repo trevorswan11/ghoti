@@ -226,7 +226,7 @@ class lsp_server final : public command {
     // The versions each analysis underway read, by the revision it analyzes
     ankerl::unordered_dense::map<u64, document_versions> versions_analyzed_;
     // What each file's diagnostics were last published as, by its canonical path
-    ankerl::unordered_dense::map<std::string, lsp::json> published_;
+    ankerl::unordered_dense::map<std::string, lsp::json>       published_;
     ankerl::unordered_dense::map<std::string, semantic_result> semantic_results_;
     u64                                                        next_semantic_result_{0};
     // What each file's diagnostics are now, for a client that asks for them
@@ -234,7 +234,7 @@ class lsp_server final : public command {
     // The client asks for diagnostics itself, so none are pushed to it
     bool pulls_diagnostics_{false};
     // The client asks again when told its diagnostics are out of date
-    bool refreshes_diagnostics_{false};
+    bool                  refreshes_diagnostics_{false};
     bool                  refreshes_inlay_hints_{false};
     lsp::inlay_hint_kinds inlay_kinds_;
     stdx::option<u64>     inlay_refreshed_revision_;

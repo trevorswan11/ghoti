@@ -1175,7 +1175,8 @@ test GeneralPurposeAllocator "resize within and across classes" {
 
 test GeneralPurposeAllocator "empty slabs go back to backing" {
     let mut counting: FailingAllocator(.{}) = .new(std.heap.page_allocator);
-    let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .new(counting.allocator());
+    let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) =
+        .new(counting.allocator());
     let a = gpa.allocator();
 
     // Fill more than one slab of the 64-byte class, then free everything
@@ -1366,7 +1367,8 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
 };
 
 test GeneralPurposeAllocator "random stress" {
-    let mut debug: GeneralPurposeAllocator(.{ .safety = true, .capture_return_address = true }) = .{};
+    let mut debug: GeneralPurposeAllocator(.{ .safety = true, .capture_return_address = true }) =
+        .{};
     stress(debug.allocator(), 0x9E3779B97F4A7C15u64);
     @expect(!debug.deinit());
 

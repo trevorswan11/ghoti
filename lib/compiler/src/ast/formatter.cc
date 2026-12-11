@@ -4,6 +4,7 @@
 #include <cctype>
 #include <functional>
 #include <limits>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -1404,35 +1405,69 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         return rendered;
     }};
 
-    auto args{format_commented_items(
+    auto       args{format_commented_items(
         lead + node.arguments.size(),
         ast_.end_location_of(id).line,
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    // A lone argument ending in an aggregate literal or that always breaks  hugs the parentheses
     const auto lone{lead == 0 && node.arguments.size() == 1 && !node.args_force_break
                         ? node.arguments.front().as_opt<expr_handle>()
                         : stdx::none};
+    const auto last{lead + node.arguments.size() > 1 && !node.args_force_break
+                        ? node.arguments.back().as_opt<expr_handle>()
+                        : stdx::none};
+    return call_arguments(callee,
+                          std::move(args),
+                          {
+                              .lone_aggregate = lone && ends_with_aggregate(*lone),
+                              .lone_bracket   = lone && opens_bracket(*lone),
+                              .last_aggregate = last && ends_with_aggregate(*last),
+                          },
+                          true,
+                          node.args_force_break);
+}
+
+auto formatter::call_arguments(syntax::doc_id  callee,
+                               commented_items args,
+                               call_hug        hug,
+                               bool            trailing_comma,
+                               bool            force_break) -> syntax::doc_id {
+    // A lone argument ending in an aggregate literal or that always breaks hugs the parentheses
     const bool lone_item{args.items.size() == 1 && !args.has_comments};
     const auto hugged{
         lone_item ? doc_manager_.concat(
                         {callee, doc_manager_.text("("), args.items[0], doc_manager_.text(")")})
                   : doc_manager_.nil()};
-    if (lone_item &&
-        ((lone && ends_with_aggregate(*lone)) || doc_manager_.contains_hard_break(args.items[0]))) {
+    if (lone_item && (hug.lone_aggregate || doc_manager_.contains_hard_break(args.items[0]))) {
         return hugged;
     }
 
+    // `f(a, b, .{` keeps the leading arguments on the call's line when they fit there flat
+    stdx::option<std::pair<syntax::doc_id, syntax::doc_id>> last_hug;
+    if (hug.last_aggregate && args.items.size() > 1 && !args.has_comments && !force_break &&
+        std::ranges::none_of(
+            args.items | std::views::take(args.items.size() - 1),
+            [&](syntax::doc_id item) { return doc_manager_.contains_hard_break(item); })) {
+        std::vector<syntax::doc_id> head{callee, doc_manager_.text("(")};
+        for (usize i{0}; i + 1 < args.items.size(); ++i) {
+            head.emplace_back(args.items[i]);
+            head.emplace_back(doc_manager_.text(", "));
+        }
+        last_hug.emplace(doc_manager_.concat(std::move(head)),
+                         doc_manager_.concat({args.items.back(), doc_manager_.text(")")}));
+    }
+
     // An argument that always breaks breaks the list, as it will once a trailing comma is added
-    const bool breaks{node.args_force_break || any_item_breaks(args)};
+    const bool breaks{force_break || any_item_breaks(args)};
 
     // One that opens with a bracket hugs when its first line fits
     const auto expanded{doc_manager_.concat({
         callee,
-        commented_delimited("(", ")", std::move(args), false, true, breaks),
+        commented_delimited("(", ")", std::move(args), false, trailing_comma, breaks),
     })};
-    if (lone_item && lone && opens_bracket(*lone)) { return doc_manager_.hug(hugged, expanded); }
+    if (last_hug) { return doc_manager_.hug(last_hug->first, last_hug->second, expanded); }
+    if (lone_item && hug.lone_bracket) { return doc_manager_.hug(hugged, expanded); }
     return expanded;
 }
 
@@ -2608,11 +2643,22 @@ auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         [&](usize i) { return node.arguments[i].visit([&](auto h) { return format(h); }); })};
-    return with_modifier(
-        id,
-        doc_manager_.concat(
-            {callee,
-             commented_delimited("(", ")", std::move(args), false, false, node.args_force_break)}));
+    const auto lone{node.arguments.size() == 1 && !node.args_force_break
+                        ? node.arguments.front().as_opt<expr_handle>()
+                        : stdx::none};
+    const auto last{node.arguments.size() > 1 && !node.args_force_break
+                        ? node.arguments.back().as_opt<expr_handle>()
+                        : stdx::none};
+    return with_modifier(id,
+                         call_arguments(callee,
+                                        std::move(args),
+                                        {
+                                            .lone_aggregate = lone && ends_with_aggregate(*lone),
+                                            .lone_bracket   = lone && opens_bracket(*lone),
+                                            .last_aggregate = last && ends_with_aggregate(*last),
+                                        },
+                                        false,
+                                        node.args_force_break));
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_function_type& node) -> syntax::doc_id {

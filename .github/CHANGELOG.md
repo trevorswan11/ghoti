@@ -1235,6 +1235,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a name that isn't declared was reported a second time as an operand of type `undefined` by the operator it was used with
 - Fixed: a method of a struct declared inside a function or `test` was reported as defining a symbol twice when a module-level struct had a method of the same name
 - The docs site has a Comparisons page, for the four comparison interfaces, their operators, deriving and `std.cmp.Skip`; the Interfaces page covers requirements, `where` clauses and derive, and the Functions and Structs pages cover `where` on functions and field markers (#778)
+- `ghoti fmt` opens a struct literal argument on the call's line in a type, as in `GeneralPurposeAllocator(.{` with the fields below and `})` closing it, as it already did in an expression, and a last literal argument does the same after the arguments before it when they fit there flat: `make(a, .{`. A call written with its own trailing comma keeps one argument per line (#985)
+- Fixed: a name used only through its raw spelling, as `@"plain"()` or `@"a b"`, was reported as never used
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file
