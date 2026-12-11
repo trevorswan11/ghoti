@@ -93,7 +93,8 @@
       "keywords": [
         { "name": "?", "keyword": false, "doc": ["Unwraps an `Option` or a `Result`, returning its empty or error value from the enclosing function when there's no payload: `let v = parse(text)?;`."] },
         { "name": "!", "keyword": false, "doc": ["After an expression, unwraps an `Option` or a `Result` and panics when there's no payload: `std.io.println(\"done\")!;`. Before one, it negates a `bool`."] },
-        { "name": "||", "keyword": false, "doc": ["Between two enums or error sets, the merge holding the variants of both. Between two `bool`s, logical or."] }
+        { "name": "||", "keyword": false, "doc": ["Between two enums or error sets, the merge holding the variants of both. Between two `bool`s, logical or."] },
+        { "name": "with", "keyword": false, "doc": ["Between a struct value and a `.{ ... }` of fields, a copy of the value with those fields replaced: `const q = p with .{ .x = 3 };`. The value runs once, before the replacements, and a reference is read and copied. It binds as tightly as a call, so `p with .{ .x = 1 }.len()` calls `len` on the copy, and it chains: `p with .{ .x = 1 } with .{ .y = 2 }`. Only a `with` followed by `.{` is the operator, so `with` stays free as a name."] }
       ]
     }
   ]

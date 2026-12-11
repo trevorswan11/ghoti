@@ -1211,8 +1211,8 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
     if (context.place == lsp::completion_place::FIELD_NAME) {
         items = lsp::field_name_completions(snap.manager(), *at->module, context);
     }
-    if (context.place == lsp::completion_place::PATTERN_FIELD) {
-        items = lsp::pattern_field_completions(*at->module, context);
+    if (context.place == lsp::completion_place::STRUCT_FIELD) {
+        items = lsp::struct_field_completions(*at->module, context);
     }
     if (context.place == lsp::completion_place::IMPLICIT) {
         items = lsp::implicit_member_completions(

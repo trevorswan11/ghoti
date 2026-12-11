@@ -416,6 +416,7 @@ class generator {
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::infinite_loop_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::for_loop_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref;
+    [[nodiscard]] auto lower_node(ast::node_id id, const ast::with_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::step_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::asm_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::cfg_value_expr& node) -> ref;

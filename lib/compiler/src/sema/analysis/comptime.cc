@@ -528,6 +528,17 @@ namespace {
         record_reader rec{m, d.pl.extra};
         return std::vector{*rec.ref_field()};
     }
+    case tag::with_init: {
+        record_reader    rec{m, d.pl.extra};
+        std::vector<ref> refs{*rec.ref_field()};
+        const auto       count{rec.count()};
+        for (u32 i{0}; i < count; ++i) {
+            rec.skip_str();
+            refs.emplace_back(*rec.ref_field());
+        }
+
+        return refs;
+    }
     case tag::init_struct: {
         record_reader    rec{m, d.pl.extra};
         std::vector<ref> refs;

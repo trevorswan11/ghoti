@@ -29,6 +29,7 @@ enum class node_kind : u8 {
     MATCH_EXPRESSION,
     UNARY_EXPRESSION,
     UNWRAP_EXPRESSION,
+    WITH_EXPRESSION,
     STEP_EXPRESSION,
     REFERENCE_EXPRESSION,
     ADDRESS_OF_EXPRESSION,
@@ -91,6 +92,7 @@ enum class node_kind : u8 {
     X(match_expr)           \
     X(unary_expr)           \
     X(unwrap_expr)          \
+    X(with_expr)            \
     X(step_expr)            \
     X(reference_expr)       \
     X(dereference_expr)     \
@@ -213,6 +215,7 @@ NODE_KIND_OF_TRAIT(label_expr, LABEL_EXPRESSION)
 NODE_KIND_OF_TRAIT(match_expr, MATCH_EXPRESSION)
 NODE_KIND_OF_TRAIT(unary_expr, UNARY_EXPRESSION)
 NODE_KIND_OF_TRAIT(unwrap_expr, UNWRAP_EXPRESSION)
+NODE_KIND_OF_TRAIT(with_expr, WITH_EXPRESSION)
 NODE_KIND_OF_TRAIT(step_expr, STEP_EXPRESSION)
 NODE_KIND_OF_TRAIT(reference_expr, REFERENCE_EXPRESSION)
 NODE_KIND_OF_TRAIT(dereference_expr, DEREFERENCE_EXPRESSION)

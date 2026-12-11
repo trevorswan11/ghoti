@@ -1176,6 +1176,8 @@ class analyzer {
 
     // Initializers (init.cc)
     [[nodiscard]] auto analyze_init_struct(inst_id inst) -> result<operand>;
+    // `base with .{ ... }`: a copy of the struct `base` with the listed fields replaced
+    [[nodiscard]] auto analyze_with_init(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_init_array(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_array_lit(inst_id inst) -> result<operand>;
     // The initializer `inst` builds as a `type`

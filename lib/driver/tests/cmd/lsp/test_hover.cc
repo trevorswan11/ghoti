@@ -322,6 +322,17 @@ TEST_CASE("hover answers on the names analysis gives no type, keywords and opera
     CHECK(println.contains("Alias of `println`"));
 }
 
+TEST_CASE("hover describes `with` where it's the operator and not where it's a name") {
+    constexpr std::string_view source{"const P = struct { pub x: i32, pub with: i32 };\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    let p = P{ .x = 1, .with = 2 };\n"
+                                      "    let q = p with .{ .x = 3 };\n"
+                                      "    return q.x + q.with;\n"
+                                      "};\n"};
+    CHECK(hover_text(source, {3, 15}).contains("a copy of the value with those fields replaced"));
+    CHECK_FALSE(hover_text(source, {4, 20}).contains("fields replaced"));
+}
+
 TEST_CASE(
     "hover inside a generic impl reads it as written, and its uses read the interface's doc") {
     constexpr std::string_view source{

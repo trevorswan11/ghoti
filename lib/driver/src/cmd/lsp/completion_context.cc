@@ -118,6 +118,29 @@ auto read_name_place(gsl::span<const syntax::token_t> before, completion_context
     }
 }
 
+// Fields named after `brace`: `.name =` right after `{` or `,` at `brace`'s depth
+auto written_entries(gsl::span<const syntax::token_t> before,
+                     usize                            brace,
+                     completion_context&              context) -> void {
+    usize depth{0};
+    for (auto i{brace + 1}; i + 3 < before.size(); ++i) {
+        const auto type{before[i].type};
+        const bool opens{type == token_type_t::LBRACE || type == token_type_t::LPAREN ||
+                         type == token_type_t::LBRACKET};
+        const bool closes{type == token_type_t::RBRACE || type == token_type_t::RPAREN ||
+                          type == token_type_t::RBRACKET};
+        if (opens) { ++depth; }
+        if (closes && depth > 0) { --depth; }
+        const bool starts{before[i - 1].type == token_type_t::LBRACE ||
+                          before[i - 1].type == token_type_t::COMMA};
+        if (depth == 0 && starts && type == token_type_t::DOT &&
+            before[i + 1].type == token_type_t::IDENT &&
+            before[i + 2].type == token_type_t::ASSIGN) {
+            context.written.emplace_back(before[i + 1].slice);
+        }
+    }
+}
+
 // Makes `context` a `FIELD_NAME` when the `.` ending `before` opens an entry of `Type{ ... }`
 auto read_initializer(gsl::span<const syntax::token_t> before, completion_context& context)
     -> void {
@@ -152,6 +175,14 @@ auto read_initializer(gsl::span<const syntax::token_t> before, completion_contex
         return;
     }
 
+    // `base with .{` names the base's fields, which analysis noted on the brace
+    if (brace >= 2 && before[brace - 1].type == token_type_t::DOT &&
+        before[brace - 2].type == token_type_t::IDENT && before[brace - 2].slice == "with") {
+        context.place = completion_place::STRUCT_FIELD;
+        written_entries(before, brace, context);
+        return;
+    }
+
     // The type is the path right before the brace, unless a `:` makes that a return type
     if (brace == 0 || before[brace - 1].type != token_type_t::IDENT) { return; }
     auto first{brace - 1};
@@ -163,27 +194,10 @@ auto read_initializer(gsl::span<const syntax::token_t> before, completion_contex
 
     context.place = completion_place::FIELD_NAME;
     for (auto i{first}; i < brace; i += 2) { context.initialized.emplace_back(before[i].slice); }
-    // An entry is `.name =` right after the brace or a `,`, at the brace's own depth
-    usize depth{0};
-    for (auto i{brace + 1}; i + 3 < before.size(); ++i) {
-        const auto type{before[i].type};
-        const bool opens{type == token_type_t::LBRACE || type == token_type_t::LPAREN ||
-                         type == token_type_t::LBRACKET};
-        const bool closes{type == token_type_t::RBRACE || type == token_type_t::RPAREN ||
-                          type == token_type_t::RBRACKET};
-        if (opens) { ++depth; }
-        if (closes && depth > 0) { --depth; }
-        const bool starts{before[i - 1].type == token_type_t::LBRACE ||
-                          before[i - 1].type == token_type_t::COMMA};
-        if (depth == 0 && starts && type == token_type_t::DOT &&
-            before[i + 1].type == token_type_t::IDENT &&
-            before[i + 2].type == token_type_t::ASSIGN) {
-            context.written.emplace_back(before[i + 1].slice);
-        }
-    }
+    written_entries(before, brace, context);
 }
 
-// Makes `context` a `PATTERN_FIELD` when `before` ends in the `.|` that opens an entry
+// Makes `context` a `STRUCT_FIELD` when `before` ends in the `.|` that opens an entry
 auto read_pattern_field(gsl::span<const syntax::token_t> before, completion_context& context)
     -> bool {
     const auto n{before.size()};
@@ -199,7 +213,7 @@ auto read_pattern_field(gsl::span<const syntax::token_t> before, completion_cont
         return false;
     }
 
-    context.place = completion_place::PATTERN_FIELD;
+    context.place = completion_place::STRUCT_FIELD;
     context.dot.emplace(dot.line, dot.column);
 
     // The brace the entry is in, and the fields its other entries name at its depth

@@ -425,6 +425,15 @@ struct initializer_expr {
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
+// `base with .{ .f = v }`: a copy of the struct `base` with the listed fields replaced
+struct with_expr {
+    expr_handle base;
+    expr_handle overrides; // The `.{ ... }` literal, an `initializer_expr`
+
+    [[nodiscard]] static auto parse(syntax::parser& parser, expr_handle base)
+        -> stdx::result<expr_handle, syntax::diagnostic>;
+};
+
 struct label_expr {
     stdx::option<identifier_handle> name;
     labeled_node_handle             body;

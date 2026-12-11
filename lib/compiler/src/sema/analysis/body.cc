@@ -573,6 +573,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
                             std::move(help.fixes));
     }
     case tag::init_struct: return analyze_init_struct(inst);
+    case tag::with_init:   return analyze_with_init(inst);
     case tag::init_array:  return analyze_init_array(inst);
     case tag::array_lit:   return analyze_array_lit(inst);
     case tag::field_val:   return analyze_field_val(inst);

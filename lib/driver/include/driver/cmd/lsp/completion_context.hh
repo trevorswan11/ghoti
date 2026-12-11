@@ -12,15 +12,15 @@ namespace ghoti::lsp {
 
 // What can be written at a position, which decides the items completion offers there
 enum class completion_place : u8 {
-    NOWHERE,       // Inside a comment, a string, a character or a number
-    BUILTIN,       // An `@name` being typed
-    MEMBER,        // After the `.` of a receiver, as `value.`
-    IMPLICIT,      // After a `.` with no receiver, as `= .variant`
-    FIELD_NAME,    // After the `.` that opens an entry of `Type{ ... }`
-    PATTERN_FIELD, // After the `.|` of a struct pattern's `.|name|` entry
-    TYPE,          // Where a type is written, as after the `:` of a declaration
-    IMPORT_PATH,   // Inside the string of an `import`
-    NAME,          // Anywhere a bare name can go
+    NOWHERE,      // Inside a comment, a string, a character or a number
+    BUILTIN,      // An `@name` being typed
+    MEMBER,       // After the `.` of a receiver, as `value.`
+    IMPLICIT,     // After a `.` with no receiver, as `= .variant`
+    FIELD_NAME,   // After the `.` that opens an entry of `Type{ ... }`
+    STRUCT_FIELD, // After a pattern's `.|` or a `with .{`'s `.`, naming the fields analysis noted
+    TYPE,         // Where a type is written, as after the `:` of a declaration
+    IMPORT_PATH,  // Inside the string of an `import`
+    NAME,         // Anywhere a bare name can go
 };
 
 struct completion_context {
@@ -34,12 +34,11 @@ struct completion_context {
     std::string_view import_folder{};
     // The last character of a `MEMBER`'s receiver
     stdx::option<source_location> receiver_end{};
-    // Where the `.` of a `MEMBER`, an `IMPLICIT` or a `PATTERN_FIELD` is written
+    // Where the `.` of a `MEMBER`, an `IMPLICIT` or a `STRUCT_FIELD` is written
     stdx::option<source_location> dot{};
     // The name `match (name) {` is over, for an `IMPLICIT` that starts one of its arms
     std::string_view match_subject{};
-    // A `FIELD_NAME`'s type as its path is written, and the fields its entries, or a
-    // `PATTERN_FIELD`'s, already name
+    // `FIELD_NAME`'s written path type, plus fields already named in it or `STRUCT_FIELD`
     std::vector<std::string_view> initialized{};
     std::vector<std::string_view> written{};
 };

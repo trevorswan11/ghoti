@@ -1358,7 +1358,8 @@ auto formatter::visit(node_id, const asm_expr& node) -> syntax::doc_id {
 
 auto formatter::ends_with_aggregate(expr_handle expr) const -> bool {
     switch (expr.get_kind()) {
-    case node_kind::INITIALIZER_EXPRESSION: return true;
+    case node_kind::INITIALIZER_EXPRESSION:
+    case node_kind::WITH_EXPRESSION:        return true;
     case node_kind::ARRAY_EXPRESSION: return !ast_.get_as<array_expr>(node_id{expr}).is_type_expr;
     case node_kind::BINARY_EXPRESSION:
         return ends_with_aggregate(ast_.get_as<binary_expr>(node_id{expr}).rhs);
@@ -2117,6 +2118,12 @@ auto formatter::visit(node_id id, const unary_expr& node) -> syntax::doc_id {
 auto formatter::visit(node_id id, const unwrap_expr& node) -> syntax::doc_id {
     return doc_manager_.concat(
         {operand(node.operand), doc_manager_.text(operator_spelling(id.get_token_type()))});
+}
+
+auto formatter::visit(node_id, const with_expr& node) -> syntax::doc_id {
+    // The literal breaks after its `.{`, so the overrides open on the base's line
+    return doc_manager_.concat(
+        {operand(node.base), doc_manager_.text(" with "), format(node.overrides)});
 }
 
 auto formatter::visit(node_id id, const step_expr& node) -> syntax::doc_id {
