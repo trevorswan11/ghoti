@@ -367,8 +367,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     // A parameterized impl matches the instances of the ctor it calls with its parameters
     if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
     const auto pattern{yielded_inst(m, shape.target)};
-    // The error stands where the impl is written, and the impl applies to nothing, so a lookup
-    // goes on to the others
+    // Error attaches to the impl site; the impl matches nothing, so lookup continues to others
     const auto broken{
         [&](std::string_view message) -> result<stdx::option<std::vector<ip::index>>> {
             mark_broken(entry);
