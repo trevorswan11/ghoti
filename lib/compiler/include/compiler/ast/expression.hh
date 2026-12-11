@@ -406,8 +406,7 @@ struct initializer_expr {
     struct initializer {
         stdx::option<implicit_access_handle> member; // Absent for a positional entry like an array
         expr_handle                          value;
-        // `.|name|` in a pattern, which stands for `.name = |name|`: `member` names the field and
-        // `value` is the capture, both at the name
+        // `.|name|` in a pattern, which stands for `.name = |name|`
         bool shorthand{false};
     };
 

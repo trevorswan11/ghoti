@@ -21,8 +21,7 @@ namespace ghoti::lsp {
 // Whether a rename may change a file: one in a workspace folder or open in the editor
 using editable_file = std::function<bool(const std::filesystem::path&)>;
 
-// A `.|name|` pattern field the rename reaches, which becomes `.field = |binding|` once the two
-// names differ
+// A `.|name|` pattern becomes `.field = |binding|` once the two names differ
 struct shorthand_split {
     located_span    name;      // the name, which the field and the binding share
     source_location after_dot; // where `field = ` goes
