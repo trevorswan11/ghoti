@@ -127,6 +127,11 @@ class lsp_server final : public command {
     auto handle_client_response(lsp::json_view message, state& server) -> void;
     auto handle_did_change_configuration(lsp::json_view message, state& server) -> void;
     auto handle_workspace_folders(lsp::json_view message, state& server) -> void;
+    // When the analysis underway runs out of time, if one is underway and timed
+    [[nodiscard]] auto watchdog_due(state& server) const
+        -> stdx::option<std::chrono::steady_clock::time_point>;
+    // Cancels an analysis that ran too long and answers what waited on it
+    auto stop_runaway(state& server) -> void;
     // Finds the workspace's files again, telling the user when the file cap leaves some out
     auto scan_workspace(state& server) -> void;
     // Tells the user once per configuration when std or a library module can't be found
@@ -291,6 +296,8 @@ class lsp_server final : public command {
     stdx::rc<const lsp::analysis_config> libraries_checked_;
     // When the worker was given the revision it's analyzing
     std::chrono::steady_clock::time_point analysis_started_;
+    // The revision the watchdog stopped, not analyzed again until an edit makes a new one
+    stdx::option<u64> abandoned_revision_;
 };
 
 } // namespace ghoti::cmd

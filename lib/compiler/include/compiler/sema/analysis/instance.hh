@@ -285,6 +285,8 @@ struct generic_binding {
 struct eval_limits {
     usize recursion;
     usize unroll;
+    // How many compile-time instructions one analysis may run, unbounded when none
+    stdx::option<u64> steps{};
 };
 
 } // namespace ghoti::sema::analysis

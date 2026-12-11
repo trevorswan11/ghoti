@@ -377,7 +377,8 @@ context::context(mod::module_manager& modules,
       unused_policy{parent.unused_policy},
       user_type_names{*arena.make<type_name_map>(parent.user_type_names)},
       applied_impls{parent.applied_impls}, eval_unroll_limit{parent.eval_unroll_limit},
-      c_types{parent.c_types}, prelude_injected{parent.prelude_injected} {}
+      eval_step_limit{parent.eval_step_limit}, c_types{parent.c_types},
+      prelude_injected{parent.prelude_injected} {}
 
 auto context::freeze() -> void { pool.intern().freeze(); }
 

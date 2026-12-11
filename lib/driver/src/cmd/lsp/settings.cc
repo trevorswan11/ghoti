@@ -78,6 +78,9 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     if (const auto policy{options.member("unused").get_as_opt<std::string>()}) {
         config.unused = cmd::build::parse_deprecation_policy(*policy);
     }
+    if (const auto steps{options.member("comptimeStepLimit").get_as_opt<u64>()}) {
+        config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{*steps};
+    }
     // An unchanged configuration keeps its object, so what was built for it stays usable
     if (!(config == *analysis)) { out.analysis = stdx::make_rc<const analysis_config>(config); }
 
@@ -94,6 +97,9 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     out.workspace_file_cap = workspace.value("fileCap", workspace_file_cap);
     const auto width{options.member("format").value("maxWidth", i64{max_width})};
     out.max_width = static_cast<u16>(std::clamp<i64>(width, 20, 1'000));
+    if (const auto seconds{options.member("analysisTimeoutSeconds").get_as_opt<u64>()}) {
+        out.analysis_timeout = std::chrono::seconds{*seconds};
+    }
     return out;
 }
 
