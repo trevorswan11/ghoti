@@ -57,6 +57,12 @@ using inbound_message = stdx::result<json, read_failure>;
 // Writes one JSON-RPC message with Content-Length framing and flushes immediately
 auto write_message(std::ostream& out, const json& message) -> void;
 
+// One framed message's body as it came, unparsed
+[[nodiscard]] auto read_frame(std::istream& in, std::ostream& error_stream)
+    -> stdx::result<std::string, read_failure>;
+// `body` framed as a message, as it is
+auto write_frame(std::ostream& out, std::string_view body) -> void;
+
 // Whether an element of the array `message` has a string member `field` equal to `needle`
 [[nodiscard]] auto has_field(json_view message, std::string_view field, std::string_view needle)
     -> bool;

@@ -164,7 +164,7 @@ const make = fn(hi: bool): Point {
 		<li>Each field must exist, be named once, and be writable from where the <code>with</code> is, as in an initializer. <code>{ "with .{}" }</code> replaces nothing, so it's an error</li>
 		<li>It binds as tightly as a call: <code>{ "p with .{ .x = 1 }.len()" }</code> calls <code>len</code> on the copy, <code>{ "-p with .{}" }</code> negates it, and <code>with</code> chains left to right</li>
 		<li>Known values fold at compile time, so a module-level <code>const</code> can be built from another</li>
-		<li>Only a <code>with</code> followed by <code>.{</code> is the operator, so <code>with</code> stays free as a name</li>
+		<li>Only a <code>with</code> followed by <code>{ ".{" }</code> is the operator, so <code>with</code> stays free as a name</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

@@ -317,6 +317,10 @@ auto print_table(const std::vector<std::pair<std::string, measurements>>& result
 } // namespace
 
 TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
+    // Runs the server itself for peak memory, unless `GHOTI_BENCH_SUPERVISED=1`
+    if (get_env("GHOTI_BENCH_SUPERVISED").value_or("") != "1") {
+        set_env("GHOTI_LSP_NO_SUPERVISOR", "1");
+    }
     const auto binary{get_env_path("GHOTI_BENCH_GHOTI").value_or(ghoti_binary_path())};
     const auto repo{get_env_path("GHOTI_REPO_ROOT").value_or(std::filesystem::current_path())};
     const auto out_dir{get_env_path("GHOTI_BENCH_DIR").value_or(repo / "zig-out" / "bench-lsp")};

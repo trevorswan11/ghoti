@@ -147,6 +147,10 @@ class json : public json_detail::json_reader<json> {
 
     // None when `text` isn't JSON
     [[nodiscard]] static auto parse(std::string_view text) -> stdx::option<json>;
+    // An object's top-level members, each nested object or array read past and left out
+    [[nodiscard]] static auto parse_top_level(std::string_view text) -> stdx::option<json>;
+    // A client message's top-level members and `params.textDocument`'s `uri` and `version`
+    [[nodiscard]] static auto parse_client_head(std::string_view text) -> stdx::option<json>;
 
     using json_reader::at_opt;
     using json_reader::at_pointer_opt;

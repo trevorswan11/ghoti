@@ -641,8 +641,10 @@ piped_process::piped_process(const mock_argv& args) {
     ::HANDLE stdin_read{nullptr}, stdin_write{nullptr};
     ::HANDLE stdout_read{nullptr}, stdout_write{nullptr};
     ::HANDLE stderr_read{nullptr}, stderr_write{nullptr};
-    ::CreatePipe(&stdin_read, &stdin_write, &sa, 0);
-    ::CreatePipe(&stdout_read, &stdout_write, &sa, 0);
+    // Large enough that a message of a few megabytes doesn't trade the pipe back and forth
+    constexpr ::DWORD PIPE_BYTES{1U << 20};
+    ::CreatePipe(&stdin_read, &stdin_write, &sa, PIPE_BYTES);
+    ::CreatePipe(&stdout_read, &stdout_write, &sa, PIPE_BYTES);
     ::CreatePipe(&stderr_read, &stderr_write, &sa, 0);
 
     // Only the child's ends should be inherited; keep our own ends out of the child's handle table

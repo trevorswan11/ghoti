@@ -171,3 +171,41 @@ TEST_CASE("json parsing rejects what isn't JSON") {
 }
 
 } // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("A top-level parse keeps an object's own members and leaves nested containers out") {
+    const auto head = lsp::json::parse_top_level(
+        R"({"id": 3, "method": "x", "result": {"deep": [1, 2, {"deeper": true}]}, "list": [1]})");
+    REQUIRE(head);
+    CHECK(head->member("id") == 3);
+    CHECK(head->member("method") == "x");
+    CHECK_FALSE(head->member("result").contains("deep"));
+    CHECK_FALSE(head->member("list").is_array());
+    const auto listed = lsp::json::parse_top_level(R"({"result": [1, 2, [3]], "id": 1})");
+    REQUIRE(listed);
+    CHECK(listed->member("id") == 1);
+    CHECK_FALSE(listed->member("result").is_array());
+    CHECK_FALSE(lsp::json::parse_top_level("{not json"));
+}
+
+} // namespace ghoti::tests
+
+namespace ghoti::tests {
+
+TEST_CASE("A client head keeps the method, the id and the document a message is about") {
+    const auto head = lsp::json::parse_client_head(
+        R"({"jsonrpc": "2.0", "id": 4, "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": "file:///a.gh", "version": 3, "text": "big"},
+                       "contentChanges": [{"text": "big"}]}})");
+    REQUIRE(head);
+    CHECK(head->member("id") == 4);
+    CHECK(head->member("method") == "textDocument/didChange");
+    const auto doc{head->member("params").member("textDocument")};
+    CHECK(doc.member("uri") == "file:///a.gh");
+    CHECK(doc.member("version") == 3);
+    CHECK_FALSE(doc.contains("text"));
+    CHECK_FALSE(head->member("params").contains("contentChanges"));
+}
+
+} // namespace ghoti::tests
