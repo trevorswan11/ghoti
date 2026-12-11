@@ -318,8 +318,7 @@ auto analyzer::analyze_function() -> result<void> {
 }
 
 auto analyzer::forget_untyped_target(inst_id failed) -> void {
-    // A `let mut` whose first store failed never got a type, so it holds no value either, and
-    // reading it reports nothing more
+    // A `let mut` whose first store failed never got a type, so it holds no value either
     if (mod().tag_of(failed) != tag::store) { return; }
     const auto target{as_inst(mod().data_of(failed).bin.lhs)};
     if (!target || mod().tag_of(*target) != tag::alloc_mut) { return; }
