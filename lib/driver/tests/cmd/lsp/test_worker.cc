@@ -119,6 +119,12 @@ TEST_CASE("Two analyses are told apart by their diagnostics and their symbols") 
     CHECK(differences.contains("root.gh: only the fresh analysis has {"));
     // A symbol that moved is one each side has alone
     CHECK(lsp::incremental_differences(*one, *built("\npub const first: i32 = 1;")).size() == 2);
+
+    // The same name in the same place typed differently is a difference hover would show
+    const auto retyped{lsp::incremental_differences(*one, *built("pub const first: i64 = 1;"))};
+    REQUIRE(retyped.size() == 1);
+    CHECK(retyped.front().contains("root.gh:1:11: the incremental analysis types a name i32, the "
+                                   "fresh one i64"));
 }
 
 TEST_CASE("A store installs only analyses newer than the one it has") {

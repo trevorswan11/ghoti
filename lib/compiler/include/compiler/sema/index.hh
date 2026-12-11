@@ -156,6 +156,12 @@ class module_index {
     // Whether `pass` types the node: the first pass keeps it unless one `takes` it over
     [[nodiscard]] auto claim(usize node, u32 pass, bool takes = false) -> bool;
 
+    // A name typed in a generic's instance, which another instance could type differently
+    auto               note_per_instance(usize node) -> void { per_instance_.insert(node); }
+    [[nodiscard]] auto per_instance(usize node) const -> bool {
+        return per_instance_.contains(node);
+    }
+
   private:
     auto order() -> void;
 
@@ -165,6 +171,7 @@ class module_index {
     std::vector<u32>        typed_by_; // per node, the pass that typed it, none when zero
     // Per constant's name node, the value it evaluated to
     ankerl::unordered_dense::map<usize, std::string> values_;
+    ankerl::unordered_dense::set<usize>              per_instance_;
     // Per type declaration's name node, its layout
     ankerl::unordered_dense::map<usize, shown_layout> layouts_;
 };

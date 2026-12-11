@@ -856,16 +856,19 @@ auto harness::case_path(std::string_view name) const -> std::filesystem::path {
     return cases_dir / fmt::format("{}.gh", name);
 }
 
-auto harness::run_command(std::string_view                    name,
-                          const std::vector<std::string>&     args,
-                          stdx::option<std::filesystem::path> stdin_file,
-                          stdx::option<std::filesystem::path> coverage_file) const -> outcome {
+auto harness::run_command(std::string_view                                        name,
+                          const std::vector<std::string>&                         args,
+                          stdx::option<std::filesystem::path>                     stdin_file,
+                          stdx::option<std::filesystem::path>                     coverage_file,
+                          const std::vector<std::pair<std::string, std::string>>& env) const
+    -> outcome {
     const auto               log_path{work_dir / fmt::format("{}.log", name)};
     std::vector<std::string> argv{ghoti.string()};
     std::ranges::copy(args, std::back_inserter(argv));
 
     child_setup setup{.stdin_file = std::move(stdin_file)};
     if (coverage_file) { setup.env.emplace_back("GHOTI_FUZZ_COVERAGE", coverage_file->string()); }
+    setup.env.insert(setup.env.end(), env.begin(), env.end());
     outcome run{
         .name      = std::string{name},
         .exit_code = spawn_child_logged(mock_argv{std::move(argv)}, log_path, CASE_TIMEOUT, setup),

@@ -135,12 +135,14 @@ struct harness {
     [[nodiscard]] auto run_one(const fuzz_case& c) const -> case_run;
     // Every case's run, in order, `jobs` at a time
     [[nodiscard]] auto run_all(const std::vector<fuzz_case>& cases) const -> std::vector<case_run>;
-    // One `ghoti <args>` run with its output captured, writing its coverage to `coverage_file`
+    // One `ghoti <args>` run with its output captured, writing its coverage to `coverage_file`,
+    // with `env` added to its environment
     [[nodiscard]] auto
-    run_command(std::string_view                    name,
-                const std::vector<std::string>&     args,
-                stdx::option<std::filesystem::path> stdin_file    = stdx::none,
-                stdx::option<std::filesystem::path> coverage_file = stdx::none) const -> outcome;
+    run_command(std::string_view                                        name,
+                const std::vector<std::string>&                         args,
+                stdx::option<std::filesystem::path>                     stdin_file    = stdx::none,
+                stdx::option<std::filesystem::path>                     coverage_file = stdx::none,
+                const std::vector<std::pair<std::string, std::string>>& env = {}) const -> outcome;
     [[nodiscard]] auto case_path(std::string_view name) const -> std::filesystem::path;
     // Moves a failing case's files from the work dir into the cases dir
     auto keep(std::string_view name) const -> void;
