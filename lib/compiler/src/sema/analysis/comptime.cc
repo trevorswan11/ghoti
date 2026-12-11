@@ -134,8 +134,8 @@ auto compilation::note_store(const comptime_place& p) -> void {
 
 compilation::speculation::speculation(compilation& comp) noexcept
     : diagnostics{comp.diagnostics_.size()}, logs{comp.logs_.size()}, memo{comp.memo_.size()},
-      failed_decls{comp.failed_decls_.size()}, runtime_site{comp.runtime_site_.has_value()},
-      owner{comp} {
+      failed_decls{comp.failed_decls_.size()}, broken_impls{comp.broken_order_.size()},
+      runtime_site{comp.runtime_site_.has_value()}, owner{comp} {
     ++comp.speculating_;
 }
 
@@ -199,6 +199,14 @@ auto compilation::abandon(const speculation& s) -> void {
         if (state.status == decl_status::FAILED) { state.status = decl_status::UNRESOLVED; }
     }
     failed_decls_.resize(std::min(failed_decls_.size(), s.failed_decls));
+
+    // And an impl found broken here, whose error went with them, so its next match reports it
+    for (usize i{s.broken_impls}; i < broken_order_.size(); ++i) {
+        broken_impls_.erase(broken_order_[i]);
+    }
+    broken_order_.erase(broken_order_.begin() +
+                            static_cast<isize>(std::min(broken_order_.size(), s.broken_impls)),
+                        broken_order_.end());
     if (!s.runtime_site) { runtime_site_.reset(); }
 }
 
