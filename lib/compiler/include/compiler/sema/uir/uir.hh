@@ -421,6 +421,8 @@ class module_t {
     // The module's own namespace when `owner` is none
     [[nodiscard]] auto namespace_of(stdx::option<inst_id> owner) const
         -> stdx::option<const namespace_info&>;
+    // The declaration whose value is the aggregate `aggregate`, as `const S = struct { ... }`
+    [[nodiscard]] auto declaring_decl(inst_id aggregate) const -> stdx::option<decl_id>;
 
     auto add(tag t, data d, source src) -> inst_id;
     // Appends a placeholder to fill with `set` once its payload is known, so bodies can refer to it
