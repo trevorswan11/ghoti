@@ -163,6 +163,12 @@ const RawTableInner = struct {
         alloc.free_layout(raw_slice, layout);
     };
 
+    test free_buckets "doesn't leak" {
+        let layout: TableLayout = .new(struct { a: u64, b: u8 });
+        let mut table = with_capacity(std.testing.allocator, layout, 100)?;
+        table.free_buckets(std.testing.allocator, layout);
+    }
+
     /// Returns a pointer to the allocated memory and the layout that was used to
     /// allocate the table.
     @[inline(.always)] const allocation_info = fn(
