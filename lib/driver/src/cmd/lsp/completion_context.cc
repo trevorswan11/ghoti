@@ -118,8 +118,7 @@ auto read_name_place(gsl::span<const syntax::token_t> before, completion_context
     }
 }
 
-// The fields the entries after the brace at `brace` name: `.name =` right after the brace or a
-// `,`, at the brace's own depth
+// Fields named after `brace`: `.name =` right after `{` or `,` at `brace`'s depth
 auto written_entries(gsl::span<const syntax::token_t> before,
                      usize                            brace,
                      completion_context&              context) -> void {
