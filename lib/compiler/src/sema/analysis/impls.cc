@@ -352,11 +352,11 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
         analyzer   a{*this, *entry.owner};
         const auto named{a.eval_type(shape.target, src)};
         if (!named && named.error() == stop::POISON) {
-            broken_impls_.insert(&entry);
+            mark_broken(entry);
             return stdx::option<std::vector<ip::index>>{};
         }
         if (TRY(named)->get_kind() == sema::type_kind::REFERENCE) {
-            broken_impls_.insert(&entry);
+            mark_broken(entry);
             return report(
                 *entry.owner, src, sema::error::TYPE_MISMATCH, std::string{REFERENCE_TARGET});
         }
@@ -367,10 +367,12 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     // A parameterized impl matches the instances of the ctor it calls with its parameters
     if (broken_impls_.contains(&entry)) { return stdx::option<std::vector<ip::index>>{}; }
     const auto pattern{yielded_inst(m, shape.target)};
+    // Error attaches to the impl site; the impl matches nothing, so lookup continues to others
     const auto broken{
         [&](std::string_view message) -> result<stdx::option<std::vector<ip::index>>> {
-            broken_impls_.insert(&entry);
-            return report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message});
+            mark_broken(entry);
+            DISCARD(report(*entry.owner, src, sema::error::TYPE_MISMATCH, std::string{message}));
+            return stdx::option<std::vector<ip::index>>{};
         }};
     if (pattern && m.tag_of(*pattern) == tag::ref_type) { return broken(REFERENCE_TARGET); }
 
