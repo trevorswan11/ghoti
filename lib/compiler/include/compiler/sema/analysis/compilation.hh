@@ -378,9 +378,7 @@ class compilation {
         -> const impl_entry&;
     // Whether every field of a derived impl's target implements the derived interface
     [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
-    // The fix deriving `iface` for `target`, when every member of `iface` has a default, `target`
-    // is a struct, union or enum the program declares outside its libraries, and its fields allow
-    // it
+    // The fix deriving `iface` for `target`, when every member of `iface` has a default
     [[nodiscard]] auto derive_fix_for(sema::type& target, sema::type& iface)
         -> result<stdx::option<diagnostic_fix>>;
     // The `Skip` marker that leaves a field out of a derive of `iface`

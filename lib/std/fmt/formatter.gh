@@ -1,5 +1,7 @@
-//! What a `std.fmt.Display` or `std.fmt.Debug` impl writes through: the writer, the placeholder's
-//! spec, and the builders that lay out a struct or a list the way the derived impls do.
+//! What a `std.fmt.Display` or `std.fmt.Debug` impl writes through.
+//!
+//! Behaves as formatter context containing the writer, the placeholder's spec,
+//! and the builders that lay out a struct or a list the way the derived impls do.
 import std;
 
 const fmt = std.fmt;
@@ -39,8 +41,7 @@ pub const Formatter = struct {
         return fmt.format(&mut sink, fmt_str, args...);
     };
 
-    /// Formats `v` through `Debug` under `{:?}` and `Display` otherwise. A type that implements
-    /// only one of the two always goes through that one
+    /// Formats `v` through `Debug` under `{:?}` and `Display` otherwise
     pub const value = fn(&mut self, v: auto): Result(void, Error) {
         const T = @TypeOf(v);
         const as_debug = supports(T, .debug);
@@ -133,7 +134,7 @@ pub const Formatter = struct {
     };
 };
 
-// A `dyn Writer` as an `impl Writer`, which `std.fmt.format` takes
+// A `dyn Writer` as an `impl Writer` which `std.fmt.format` takes
 const DynSink = struct {
     w: &mut dyn Writer,
 };
@@ -250,8 +251,7 @@ pub const DebugList = struct {
 /// Which of the two interfaces a value is formatted through
 const Mode = enum { display, debug };
 
-/// Whether `T` can be formatted through `mode`'s interface: the language's own types always can,
-/// a list or reference when what it holds can, and a struct or union when it implements it
+/// Whether `T` can be formatted through `mode`'s interface
 const supports = fn(comptime T: type, comptime mode: Mode): bool {
     return match comptime (@typeInfo(T)) {
         .array => |info| supports(info.child, mode),
@@ -263,8 +263,7 @@ const supports = fn(comptime T: type, comptime mode: Mode): bool {
     };
 };
 
-/// Formats one value according to the formatter's spec. The language's own types format
-/// themselves; a struct or union goes through its `mode` impl, and an enum through one if it has it
+/// Formats one value according to the formatter's spec.
 const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Result(void, Error) {
     const T = @TypeOf(value);
     let spec = f.spec;
@@ -315,10 +314,7 @@ const display_of = fn(value: &impl fmt.Display, f: &mut Formatter): Result(void,
 const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Result(void, Error) {
     let spec = f.spec;
     if comptime (mode == .display) return format_str(f, text);
-    match (spec.kind.unwrap_or(.s)) {
-        .s => {},
-        _ => return .fail(.bad_spec),
-    }
+    _ = spec.kind.ok_or(Error.bad_spec)?;
 
     let len = match (spec.precision) {
         .some => |max| @min(max, text.len),

@@ -72,8 +72,7 @@ missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std:
                               ast::node_id         name,
                               std::string_view     spelled) -> stdx::option<diagnostic_fix>;
 
-// The fix deriving `spelled` for the declaration `decl` of `owner`: added to its `@[derive(...)]`
-// list, or a new list leading the declaration's line
+// The fix deriving `spelled` for the declaration `decl` of `owner` added to its `@[derive(...)]`s
 [[nodiscard]] auto derive_fix(const mod::module_t& owner,
                               ast::node_id         decl,
                               std::string_view     spelled) -> stdx::option<diagnostic_fix>;

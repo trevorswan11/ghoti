@@ -221,9 +221,6 @@ TEST_CASE("A reference to a reference is an error at compile time too") {
 }
 
 TEST_CASE("A reference into compile-time memory passed to a parameter read at compile time") {
-    // Evaluating `run` keys each `read` instance by the compile-time memory its argument points
-    // at, which once crashed spelling the instance's symbol. Analyzed at runtime, `run` passes a
-    // runtime reference, which is the error
     CHECK(helpers::raised(R"(
         const S = struct { v: i32 };
         const read = fn(s: &mut S): i32 {

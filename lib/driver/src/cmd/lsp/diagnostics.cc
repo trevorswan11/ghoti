@@ -265,8 +265,7 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
                                        loc.column + 1,
                                        entry.value("message", ""))};
 
-        // Shown where this file's code made the instance it's in, the outermost such call, or
-        // else at the import that brings the module in, with the error's own place related
+        // Shown where this file's code made the instance it's in,  with the actual place related
         stdx::option<source_span> called;
         for (const auto& note : d.get_notes()) {
             if (note.at && note.at->path == module.path) { called = note.at->span; }

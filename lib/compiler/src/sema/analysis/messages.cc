@@ -29,8 +29,7 @@ reason_suffix(const sema::context& ctx, const sema::type& from, const sema::type
     return {};
 }
 
-// Said of two types that print alike, as two modules' `Error`s do, so the message isn't `'T' is
-// not assignable to 'T'`
+// Prevents things that say `Error` and `Error` aren't assignable
 [[nodiscard]] auto same_name_suffix(const std::string& from, const std::string& to) -> std::string {
     if (from != to) { return {}; }
     return fmt::format("; these are two different types named '{}'", from);

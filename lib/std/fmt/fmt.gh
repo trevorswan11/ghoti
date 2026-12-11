@@ -59,15 +59,21 @@ test {
     import "formatter.gh";
 }
 
-/// How a value reads inside a `{}`: user-facing text, always written by hand.
-/// The language's own types implement it, and `std.fmt.format` asks a struct or union for it
+/// How a value reads inside a format placeholder (`{}`).
+/// - Assumed to be user-facing and must be written by hand
+/// - Native types implement it already
 pub const Display =
     interface { pub const format = fn(&self, f: &mut Formatter): Result(void, Error); };
 
 /// How a value reads inside a `{:?}`: for developers, and derivable.
-/// The default writes a struct as `.{ .a = 1, .b = 2 }`, a tagged union as `.{ .tag = payload }`,
-/// an untagged union as `.{ ... }`, and an enum as its tag's name. `{:#?}` puts each field on a
-/// line of its own.
+/// The default writes:
+/// - A struct as `.{ .a = 1, .b = 2 }`
+/// - A tagged union as `.{ .tag = payload }`
+/// - An untagged union as `.{ ... }`
+/// - An enum as its tag's name
+///
+/// `{:#?}` puts each field on a line of its own.
+///
 /// - Fields marked with `std.fmt.Skip` are left out
 /// - The spec reaches every field, so `{:x?}` writes a struct's integers in hex
 pub const Debug = interface {
@@ -185,8 +191,6 @@ pub const comptime_print = fn(comptime fmt: []u8, comptime args...): [count(fmt,
     return buf;
 };
 
-// The language's own types implement both interfaces, formatting as `std.fmt.format` does them
-
 impl(s: std.meta.Signedness, n: u16) Display for @Int(s, n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return f.display(*self);
@@ -222,6 +226,8 @@ impl Debug for isize {
         return f.debug(*self);
     };
 }
+
+// TODO(tcs): Use @Float?
 
 impl Display for f16 {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
@@ -349,8 +355,7 @@ impl(T: type) Debug for std.Option(T) where T: Debug {
     };
 }
 
-// Formats `.ok` as `ok(value)` and `.err` as `err(error)`. An error set is an enum built by `||`,
-// which can't be derived for, so the error takes its tag's name
+// Formats `.ok` as `ok(value)` and `.err` as `err(error)`
 impl(T: type, E: type) Debug for Result(T, E) where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return match (self) {
@@ -751,15 +756,15 @@ test Skip "leaves a field out of a derived Debug, where std.cmp.Skip doesn't" {
 test Debug "derived for a type constructor's instances whose fields allow it" {
     let b: Boxed(i32) = .{ .inner = 4 };
     check(".{ .inner = 4 }", "{:?}", b);
-    @expect(comptime @implements(Boxed(Slot), Debug));
-    @expect(comptime !@implements(Boxed(Span), Debug));
+    comptime @expect(@implements(Boxed(Slot), Debug));
+    comptime @expect(!@implements(Boxed(Span), Debug));
 }
 
 test Display "is what {} needs, and Debug what {:?} needs" {
-    @expect(comptime @implements(Point, Display) and @implements(Point, Debug));
-    @expect(comptime !@implements(Celsius, Display) and @implements(Celsius, Debug));
-    @expect(comptime @implements(i32, Display) and @implements([]u8, Debug));
-    @expect(comptime @implements(std.Option(i32), Debug) and !@implements(std.Option(Span), Debug));
+    comptime @expect(@implements(Point, Display) and @implements(Point, Debug));
+    comptime @expect(!@implements(Celsius, Display) and @implements(Celsius, Debug));
+    comptime @expect(@implements(i32, Display) and @implements([]u8, Debug));
+    comptime @expect(@implements(std.Option(i32), Debug) and !@implements(std.Option(Span), Debug));
 }
 
 test Formatter "value takes the interface a type has" {
