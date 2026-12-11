@@ -519,7 +519,7 @@ auto generator::namespace_members(inst_id                           inst,
             continue;
         }
         if (!cx_.cfg.testing) { continue; }
-        const auto index{out_.add_decl({.kind = decl_kind::TEST, .node = id})};
+        const auto index{out_.add_decl({.kind = decl_kind::TEST, .node = id, .owner = inst})};
         out_.root_namespace_mut().decls.emplace_back(index);
         lower_test(index, ast_.get_as<ast::test_stmt>(id));
     }

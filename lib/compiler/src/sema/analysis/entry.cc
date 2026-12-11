@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -329,6 +330,19 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
             return desc.contains(filter);
         })) {
         return;
+    }
+
+    // A test written in an aggregate names its members, which are analyzed as the aggregate's
+    // once the declarations holding it are, outermost first, whatever order the module lists
+    std::vector<decl_id> holders;
+    for (auto owner{d.owner}; owner;) {
+        const auto declaring{m.declaring_decl(*owner)};
+        if (!declaring) { break; }
+        holders.push_back(*declaring);
+        owner = m.decl_at(*declaring).owner;
+    }
+    for (const auto holder : holders | std::views::reverse) {
+        DISCARD(analyze_decl(u, holder, source{*m.decl_at(holder).node}));
     }
 
     // Every test is a `fn(): bool` of its own

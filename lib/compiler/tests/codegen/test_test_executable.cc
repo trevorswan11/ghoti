@@ -24,6 +24,44 @@ TEST_CASE("A test-only source with no pub main compiles and all tests pass") {
     )") == 0);
 }
 
+TEST_CASE("A named test of a `self` method inside its struct compiles whatever the order (#1030)") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        const S = struct {
+            x: usize,
+            pub const get = fn(self): usize { return self.x; };
+            pub const bump = fn(&mut self): void { self.x += 1; };
+
+            test get {
+                let s = S{ .x = 3 };
+                @expect(s.get() == 3);
+            }
+
+            test bump {
+                let mut s = S{ .x = 3 };
+                s.bump();
+                @expect(s.x == 4);
+            }
+
+            test S "inside" {
+                const Inner = struct {
+                    v: i32,
+                };
+                _ = Inner{ .v = 1 };
+            }
+
+            const Nested = struct {
+                y: usize,
+                pub const twice = fn(self): usize { return self.y * 2; };
+
+                test twice {
+                    let n = Nested{ .y = 4 };
+                    @expect(n.twice() == 8);
+                }
+            };
+        };
+    )") == 0);
+}
+
 TEST_CASE("Test with passing @expect and @require passes") {
     CHECK(helpers::compile_and_run_tests(R"(
         test "assertions pass" {

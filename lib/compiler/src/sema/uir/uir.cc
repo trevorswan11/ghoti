@@ -385,6 +385,17 @@ auto module_t::namespace_of(stdx::option<inst_id> owner) const
     return stdx::none;
 }
 
+auto module_t::declaring_decl(inst_id aggregate) const -> stdx::option<decl_id> {
+    for (u32 i{0}; i < decls_.size(); ++i) {
+        const auto& d{decls_[i]};
+        if (d.kind != decl_kind::VALUE) { continue; }
+        const auto value{body(d.value_body)};
+        if (value.empty() || tag_of(value.back()) != tag::yield) { continue; }
+        if (as_inst(data_of(value.back()).un.operand) == aggregate) { return decl_id{i}; }
+    }
+    return stdx::none;
+}
+
 auto module_t::add(tag t, data d, source src) -> inst_id {
     const inst_id inst{instruction_count()};
     tags_.emplace_back(t);
