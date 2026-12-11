@@ -1080,8 +1080,7 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
-    // Impls whose target failed to evaluate or has no shape to match, which match no type, and
-    // the order they were found in, so a speculation that reported one forgets it again
+    // Impls whose target failed or lacks shape (match no type) in discovery order, for rollback
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> broken_impls_;
     std::vector<gsl::not_null<const impl_entry*>>                  broken_order_;
     usize                                                          reports_{0};
