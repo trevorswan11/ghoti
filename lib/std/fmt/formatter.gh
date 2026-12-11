@@ -255,6 +255,7 @@ const Mode = enum { display, debug };
 const supports = fn(comptime T: type, comptime mode: Mode): bool {
     return match comptime (@typeInfo(T)) {
         .array => |info| supports(info.child, mode),
+        .vector => |info| supports(info.child, mode),
         .slice => |info| supports(info.child, mode),
         .reference => |info| supports(info.child, mode),
         .struct, .union => if comptime (mode == .debug) @implements(T, fmt.Debug)
@@ -287,6 +288,7 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
             else format_list(f, value[..], mode),
         .slice => |info| if comptime (info.child == u8) format_text(f, value, mode)
             else format_list(f, value, mode),
+        .vector => |info| format_vector(f, value, info.len, mode),
         // `{:p}` is where the reference points, anything else what it points at
         .reference => if (spec.kind == .of(.p)) format_address(f, @intFromPtr(^*value))
             else write_value(f, *value, mode),
@@ -314,7 +316,11 @@ const display_of = fn(value: &impl fmt.Display, f: &mut Formatter): Result(void,
 const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Result(void, Error) {
     let spec = f.spec;
     if comptime (mode == .display) return format_str(f, text);
-    _ = spec.kind.ok_or(Error.bad_spec)?;
+    // Leaving out kind for text is implicitly `s`
+    match (spec.kind.unwrap_or(.s)) {
+        .s => {},
+        _ => return .fail(.bad_spec),
+    }
 
     let len = match (spec.precision) {
         .some => |max| @min(max, text.len),
@@ -409,4 +415,18 @@ const format_list = fn(f: &mut Formatter, items: auto, comptime mode: Mode): Res
         write_value(f, item, .display)?;
     }
     return f.write_byte(']');
+};
+
+/// Formats each lane as `format_list` does an element, written as `[a, b, c]`
+const format_vector = fn(
+    f: &mut Formatter,
+    lanes: auto,
+    comptime len: usize,
+    comptime mode: Mode,
+): Result(void, Error) {
+    let mut each: [len]mut @TypeOf(lanes[0]) = undefined;
+    unroll for (0..len) |i| {
+        each[i] = lanes[i];
+    }
+    return format_list(f, each[..], mode);
 };
