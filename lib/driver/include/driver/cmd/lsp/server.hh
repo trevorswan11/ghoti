@@ -149,7 +149,7 @@ class lsp_server final : public command {
         -> lsp::request_result<lsp::json>;
     // The `changes` of a workspace edit as `documentChanges` naming each document's version
     [[nodiscard]] auto versioned_edit(lsp::json_view changes) const -> lsp::json;
-    auto handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
+    auto               handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_formatting(lsp::json_view message, state& server) -> lsp::reply;
     auto handle_syntax_ranges(lsp::json_view message, state& server) -> lsp::reply;
@@ -266,9 +266,9 @@ class lsp_server final : public command {
     // The client asks for diagnostics itself, so none are pushed to it
     bool pulls_diagnostics_{false};
     // The client asks again when told its diagnostics are out of date
-    bool                  refreshes_diagnostics_{false};
-    bool                  refreshes_inlay_hints_{false};
-    stdx::option<u64>     inlay_refreshed_revision_;
+    bool              refreshes_diagnostics_{false};
+    bool              refreshes_inlay_hints_{false};
+    stdx::option<u64> inlay_refreshed_revision_;
     // The client answers `workspace/configuration`, and the request it is answering
     bool                      pulls_configuration_{false};
     stdx::option<std::string> configuration_request_;
@@ -285,11 +285,11 @@ class lsp_server final : public command {
     stdx::option<u64>         analyzing_revision_;
     std::vector<parked_query> parked_queries_;
     // The ids of the requests the request pool is answering
-    std::vector<lsp::json>             running_;
-    std::vector<std::filesystem::path> workspace_roots_;
-    lsp::server_settings               defaults_;
-    lsp::json                          initialization_options_;
-    lsp::server_settings               settings_;
+    std::vector<lsp::json>              running_;
+    std::vector<std::filesystem::path>  workspace_roots_;
+    lsp::server_settings                defaults_;
+    lsp::json                           initialization_options_;
+    lsp::server_settings                settings_;
     stdx::option<std::filesystem::path> log_file_;
     stdx::option<lsp::server_log&>      log_;
     // The configuration whose missing libraries the user was last told about

@@ -317,8 +317,7 @@ auto print_table(const std::vector<std::pair<std::string, measurements>>& result
 } // namespace
 
 TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
-    // The server itself, not the supervisor relaying to it, so its peak memory is the server's,
-    // unless `GHOTI_BENCH_SUPERVISED=1` asks to time what the relay adds
+    // Runs the server itself for peak memory, unless `GHOTI_BENCH_SUPERVISED=1`
     if (get_env("GHOTI_BENCH_SUPERVISED").value_or("") != "1") {
         set_env("GHOTI_LSP_NO_SUPERVISOR", "1");
     }

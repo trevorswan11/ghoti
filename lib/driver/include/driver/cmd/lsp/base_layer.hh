@@ -97,10 +97,10 @@ class base_layer {
     mod::overlay_loader             files_;
     stdx::rc<const analysis_config> config_;
     stdx::box<analysis_session>     session_;
-    std::vector<held_file>      held_;
-    edited_files                edited_;
-    workspace_map               workspace_index_;
-    touched_modules             diagnostics_;
+    std::vector<held_file>          held_;
+    edited_files                    edited_;
+    workspace_map                   workspace_index_;
+    touched_modules                 diagnostics_;
 };
 
 using shared_base = stdx::option<stdx::rc<base_layer>>;

@@ -1,6 +1,5 @@
 #include "driver/cmd/lsp/supervisor.hh"
 
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <deque>
@@ -10,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -45,8 +45,7 @@ constexpr usize RECENT_MESSAGES{64};
 // Past this a message's text is scanned for what a relay needs rather than parsed
 constexpr usize SCANNED_BYTES{16 * 1'024};
 
-// The JSON value written after the first `"key":` in `body`, a string or a number. A raw `"key":`
-// can't sit inside a string, whose quotes are escaped, so it's always a key
+// String or number after the first `"key":` in `body` (safe as string quotes are escaped)
 [[nodiscard]] auto value_after(std::string_view body, std::string_view key) -> stdx::option<json> {
     const auto needle{fmt::format("\"{}\":", key)};
     auto       at{body.find(needle)};

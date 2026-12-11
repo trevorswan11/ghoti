@@ -1,10 +1,11 @@
 #pragma once
 
-#include <chrono>
 #include <deque>
-#include <filesystem>
 #include <mutex>
+#include <ostream>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -18,11 +19,9 @@
 
 namespace ghoti::lsp {
 
-// What a relay needs of a server's message: its `id` when it has one, read without parsing a
-// large body where the server's sorted keys put the `id` first
+// Extracts a server message's `id` (if present) without full parsing, relying on sorted keys
 [[nodiscard]] auto server_head(std::string_view body) -> stdx::option<json>;
-// What a relay needs of a client's message, as `json::parse_client_head` reads it, scanning a large
-// body's text for the method, `uri` and `version` instead of parsing it
+// Scans client message text for method, `uri`, and `version` via `parse_client_head` unparsed
 [[nodiscard]] auto client_head(std::string_view body) -> stdx::option<json>;
 
 // What the client told the server, kept as the frames it came in to bring a restarted server back
@@ -31,12 +30,10 @@ class client_record {
   public:
     // A message from the client as it came, `head` its fields `json::parse_client_head` reads
     auto client_sent(std::string frame, json_view head) -> void;
-    // A message from the server, read as far as its top-level fields: a response settles its
-    // request
+    // A message from the server, read as far as its top-level fields
     auto server_sent(json_view head) -> void;
 
-    // `initialize`, `initialized`, the settings and folder changes, and each open document's
-    // opening and changes since
+    // `initialize`, `initialized`, settings/folder changes, and open docs' opens and edits since
     [[nodiscard]] auto replay() const -> std::vector<std::string>;
     // The client's requests the server hasn't answered, as their heads
     [[nodiscard]] auto pending() const -> std::vector<json>;
@@ -71,9 +68,9 @@ class client_record {
     ankerl::unordered_dense::map<std::string, document> documents_;
     std::vector<std::string>                            document_order_;
     // Guarded on its own, so the server's responses settle requests while a large frame is sent
-    mutable std::mutex                                  pending_mutex_;
-    std::vector<json>                                   pending_;
-    std::deque<std::string>                             recent_;
+    mutable std::mutex      pending_mutex_;
+    std::vector<json>       pending_;
+    std::deque<std::string> recent_;
 };
 
 } // namespace ghoti::lsp
