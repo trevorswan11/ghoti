@@ -590,6 +590,9 @@ class compilation {
     [[nodiscard]] static auto linkage_of(const decl& d) noexcept -> gir::linkage;
     [[nodiscard]] static auto
     member_linkage(const unit& u, const decl& d, const member_context& member) -> gir::linkage;
+    // The hidden read-only global holding a local `const`'s value, one for each value, so every
+    // address into it names the same storage
+    [[nodiscard]] auto local_constant_global(ip::index value, sema::type& type) -> std::string_view;
     // A fresh name for a hidden global holding a literal's folded value
     [[nodiscard]] auto literal_global_name(std::string_view kind) -> std::string {
         return fmt::format(".{}.{}", kind, literal_globals_++);
@@ -1020,6 +1023,7 @@ class compilation {
                                  std::vector<stdx::option<ip::index>>>
                                          field_defaults_;
     u32                                  literal_globals_{0};
+    ankerl::unordered_dense::map<ip::index, std::string> local_constant_globals_;
     std::vector<gsl::not_null<nominal*>> nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow
     u64 nominal_base_{0};

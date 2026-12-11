@@ -774,6 +774,18 @@ class analyzer {
     [[nodiscard]] auto analyze_elem_ptr(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand>;
     // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
+    // The local binding an address expression starts from, and the fields and constant elements
+    // leading into it, as `^arr[2].x` reaches `arr`
+    struct local_address {
+        inst_id          binding;
+        std::vector<u64> path;
+    };
+    [[nodiscard]] auto addressed_local(ref operand_ref, const source& src)
+        -> stdx::option<local_address>;
+    // `^x` of a known value inside a `const` initializer, which a local binding's address breaks
+    [[nodiscard]] auto
+    local_constant_address(ref operand_ref, ip::index known, sema::type& type, const source& src)
+        -> result<stdx::option<operand>>;
     [[nodiscard]] auto reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
         -> result<operand>;
     // The implicit `&arg` of an argument passed for a read-only `&T`
@@ -2300,6 +2312,10 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, gir::value> entry_strings_;
     // The global a compile-time `T.member` or `*p` read folded to its value, which `^` names
     ankerl::unordered_dense::map<inst_id, std::string_view> addressed_globals_;
+    // The local `const` whose initializer is being folded, which a fix rewrites to `let`, and the
+    // frame it's folded in, which a function it calls at compile time doesn't share
+    stdx::option<inst_id> folding_local_;
+    u32                   folding_frame_{0};
     // The packed fields a nested packed field's place is reached through
     std::vector<place> packed_parents_;
     // The pattern each opaque pattern node was built from, by its AST node

@@ -1050,6 +1050,17 @@ auto compilation::function_named(std::string_view symbol) -> stdx::option<instan
     return stdx::none;
 }
 
+auto compilation::local_constant_global(ip::index value, sema::type& type) -> std::string_view {
+    if (const auto held{local_constant_globals_.find(value)};
+        held != local_constant_globals_.end()) {
+        return held->second;
+    }
+    auto  name{literal_global_name("local_const")};
+    auto& global{gir_.add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
+    global.const_init.emplace(value);
+    return local_constant_globals_.emplace(value, std::move(name)).first->second;
+}
+
 auto compilation::suppressed(const unit& u, source_location at, sema::error code) -> bool {
     auto held{suppressions_.find(u.source.get())};
     if (held == suppressions_.end()) {

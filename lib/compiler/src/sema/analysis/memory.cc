@@ -1187,7 +1187,12 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
     auto value{[&] {
         const auto scope{comptime_scope()};
-        return analyze_body(body);
+        const auto outer{std::exchange(folding_local_, inst)};
+        const auto outer_frame{std::exchange(folding_frame_, frame_)};
+        auto       folded{analyze_body(body)};
+        folding_local_ = outer;
+        folding_frame_ = outer_frame;
+        return folded;
     }()};
     if (!value && value.error() == stop::RUNTIME) {
         // An initializer that is wrong as well as runtime reports what is wrong with it

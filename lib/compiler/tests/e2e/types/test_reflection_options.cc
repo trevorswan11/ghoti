@@ -56,7 +56,7 @@ TEST_CASE("a field whose default is a null pointer keeps it") {
                 return 1;
             }
             let x: i32 = 42;
-            const r: Rebuilt = .{ .q = ^x };
+            let r: Rebuilt = .{ .q = ^x };
             if (r.p != nullptr) return 2;
             return *r.q;
         };
