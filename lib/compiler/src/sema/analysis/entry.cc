@@ -337,7 +337,7 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
     for (auto owner{d.owner}; owner;) {
         const auto declaring{m.declaring_decl(*owner)};
         if (!declaring) { break; }
-        holders.push_back(*declaring);
+        holders.emplace_back(*declaring);
         owner = m.decl_at(*declaring).owner;
     }
     for (const auto holder : holders | std::views::reverse) {

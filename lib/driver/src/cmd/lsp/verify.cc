@@ -50,8 +50,7 @@ namespace {
     return shown;
 }
 
-// A type as hover shows it, without the scope numbers that tell same-named symbols apart, which
-// depend on the order modules were analyzed in
+// A type as hover shows it without the scope numbers that tell same-named symbols apart
 [[nodiscard]] auto shown_type(const sema::type& type, analysis_snapshot& snapshot) -> std::string {
     const auto  text{type.to_string(snapshot.ctx().user_type_names)};
     std::string out;
@@ -71,9 +70,7 @@ namespace {
     return out;
 }
 
-// Every few names both analyses typed in `file` whose types differ, as hover shows them. A
-// generic's body is typed by whichever instance analysis reached first, and a written type can
-// name a generic's parameter, so only expressions' names outside instances are compared
+// Every few names both analyses typed in `file` whose types differ as hover shows them
 [[nodiscard]] auto typed_differently(analysis_snapshot&           layered,
                                      analysis_snapshot&           fresh,
                                      const std::filesystem::path& file)
@@ -93,8 +90,7 @@ namespace {
             continue;
         }
 
-        // A name only one side has is a symbol difference, and one only one side typed is a
-        // matter of how much each analysis reached
+        // Name on one side only is a symbol diff; type on one side only reflects analysis reach
         const auto found{ours->index.at(name.span.start)};
         const auto expected{type_of(*theirs, name)};
         const auto actual{found ? type_of(*ours, *found) : stdx::none};
