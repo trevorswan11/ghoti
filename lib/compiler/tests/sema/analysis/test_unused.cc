@@ -77,6 +77,32 @@ test "uses add" {
        });
 }
 
+TEST_CASE("A local's scope is the innermost body around it, with siblings and nested bodies") {
+    CHECK(unused_of(R"(
+pub const run = fn(): i32 {
+    const outer = 1;
+    const first = fn(): i32 {
+        const inner = 2;
+        return 0;
+    };
+    const second = fn(): i32 {
+        const kept = 3;
+        return kept + outer;
+    };
+    const after = 4;
+    return first() + second();
+};
+
+pub const sibling = fn(): i32 {
+    const inner = 5;
+    return inner;
+};
+)") == std::vector<std::string>{
+           "Local 'after' is never used",
+           "Local 'inner' is never used",
+       });
+}
+
 TEST_CASE("A name used anywhere in its scope, a member or a later use, is not unused") {
     CHECK(unused_of(R"(
 import lib;
