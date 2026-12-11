@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -67,6 +68,7 @@
 #include "driver/platform/win32.hh"
 #include "ghoti/config.h"
 #include "support/diagnostic.hh"
+#include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/source_file.hh"
 
@@ -546,6 +548,11 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     }
 
     if (method == "initialize") { return handle_initialize(message); }
+    // A crash on purpose, for the supervisor's tests, when the environment allows it
+    if (method == "ghoti/crashForTest" &&
+        get_env("GHOTI_LSP_ALLOW_TEST_CRASH").value_or("") == "1") {
+        std::quick_exit(3);
+    }
     if (method == "shutdown") { return handle_shutdown(); }
     if (method == "initialized") {
         handle_initialized(server);

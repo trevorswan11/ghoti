@@ -104,6 +104,8 @@ class piped_process {
     // Read end of the child's stderr
     [[nodiscard]] auto stderr_stream() noexcept -> std::istream&;
 
+    // Closes the child's stdin, which it reads as the end of its input
+    auto close_stdin() -> void;
     // Closes the child's stdin, then blocks until it exits, returning its exit code
     [[nodiscard]] auto close_stdin_and_wait() -> stdx::option<u32>;
 

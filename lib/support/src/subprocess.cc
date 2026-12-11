@@ -541,6 +541,18 @@ struct piped_process::impl {
     std::istream     stderr_stream;
     // Whether the process handle / pid has already been waited on
     bool reaped;
+    // Whether the write end of the child's stdin is closed, which the child reads as its end
+    bool stdin_closed{false};
+
+    auto close_stdin() -> void {
+        if (std::exchange(stdin_closed, true)) { return; }
+        stdin_stream.flush();
+#if GHOTI_WINDOWS
+        ::CloseHandle(stdin_write);
+#else
+        ::close(stdin_write);
+#endif
+    }
 
 #if GHOTI_WINDOWS
     impl(::HANDLE proc, ::HANDLE thr, ::HANDLE in_w, ::HANDLE out_r, ::HANDLE err_r)
@@ -564,7 +576,7 @@ piped_process::~piped_process() {
         ::TerminateProcess(impl_->process, 1);
         ::CloseHandle(impl_->process);
         ::CloseHandle(impl_->thread);
-        ::CloseHandle(impl_->stdin_write);
+        impl_->close_stdin();
     }
     ::CloseHandle(impl_->stdout_read);
     ::CloseHandle(impl_->stderr_read);
@@ -573,7 +585,7 @@ piped_process::~piped_process() {
         ::kill(impl_->pid, SIGKILL);
         i32 status;
         ::waitpid(impl_->pid, &status, 0);
-        ::close(impl_->stdin_write);
+        impl_->close_stdin();
     }
     ::close(impl_->stdout_read);
     ::close(impl_->stderr_read);
@@ -582,6 +594,9 @@ piped_process::~piped_process() {
 
 auto piped_process::is_running() const noexcept -> bool { return impl_ && !impl_->reaped; }
 auto piped_process::stdin_stream() noexcept -> std::ostream& { return impl_->stdin_stream; }
+auto piped_process::close_stdin() -> void {
+    if (impl_) { impl_->close_stdin(); }
+}
 auto piped_process::stdout_stream() noexcept -> std::istream& { return impl_->stdout_stream; }
 auto piped_process::stderr_stream() noexcept -> std::istream& { return impl_->stderr_stream; }
 
@@ -678,7 +693,7 @@ piped_process::piped_process(const mock_argv& args) {
 auto piped_process::close_stdin_and_wait() -> stdx::option<u32> {
     if (!impl_ || impl_->reaped) { return stdx::none; }
 
-    ::CloseHandle(impl_->stdin_write);
+    impl_->close_stdin();
     ::WaitForSingleObject(impl_->process, INFINITE);
     ::DWORD exit_code{0};
     ::GetExitCodeProcess(impl_->process, &exit_code);
@@ -722,7 +737,7 @@ piped_process::piped_process(const mock_argv& args) {
 auto piped_process::close_stdin_and_wait() -> stdx::option<u32> {
     if (!impl_ || impl_->reaped) { return stdx::none; }
 
-    ::close(impl_->stdin_write);
+    impl_->close_stdin();
     i32 status{0};
     if (::waitpid(impl_->pid, &status, 0) < 0) { return stdx::none; }
     impl_->reaped = true;
