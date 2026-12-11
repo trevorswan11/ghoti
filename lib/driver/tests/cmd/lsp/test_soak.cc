@@ -54,9 +54,7 @@ constexpr f64 MIB{1024.0 * 1024.0};
 
 } // namespace
 
-// `zig build soak-lsp`: edits, requests, opens and closes over the repo for
-// `GHOTI_SOAK_MINUTES`, sampling the server's memory after every cycle. Once warm, an unbounded
-// cache or a leak keeps it climbing, where a bounded server levels off
+// Edits, requests, opens and closes over the repo for `GHOTI_SOAK_MINUTES`
 TEST_CASE("the language server's memory levels off over a long editing session", "[.lsp-soak]") {
     const auto minutes{get_env("GHOTI_SOAK_MINUTES")};
     if (!minutes) { SKIP("set GHOTI_SOAK_MINUTES"); }
