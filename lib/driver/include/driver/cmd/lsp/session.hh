@@ -23,6 +23,7 @@
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
 #include "compiler/sema/sema.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 
 namespace ghoti::lsp {
@@ -50,7 +51,8 @@ class analysis_session {
     // Files already in `cache` are borrowed rather than parsed again
     analysis_session(mod::overlay_loader&            loader,
                      std::ostream&                   error_stream,
-                     stdx::option<mod::parse_cache&> cache = stdx::none) noexcept;
+                     stdx::option<mod::parse_cache&> cache  = stdx::none,
+                     const analysis_config&          config = *default_analysis_config()) noexcept;
     // Analyzes over `parent`, which must be frozen and outlive this session
     analysis_session(mod::overlay_loader&            loader,
                      std::ostream&                   error_stream,

@@ -1,0 +1,100 @@
+#include "driver/cmd/lsp/settings.hh"
+
+#include <algorithm>
+#include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <stdx/memory.hh>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "driver/cmd/build/options.hh"
+#include "driver/cmd/lsp/inlay_hints.hh"
+#include "driver/cmd/lsp/json.hh"
+
+namespace ghoti::lsp {
+
+namespace {
+
+// `path` as written, or under `root` when it's relative
+[[nodiscard]] auto resolved(const std::string& path, const std::filesystem::path& root)
+    -> std::filesystem::path {
+    std::filesystem::path written{path};
+    return written.has_root_path() || root.empty() ? written : root / written;
+}
+
+// `{ "name": "path" }`, or `["name,path"]` as `-m` writes them
+[[nodiscard]] auto modules_of(json_view value, const std::filesystem::path& root)
+    -> std::vector<cmd::build::module_binding> {
+    std::vector<cmd::build::module_binding> modules;
+    if (value.is_object()) {
+        for (const auto& [name, path] : value.items()) {
+            if (const auto text{path.get_as_opt<std::string>()}) {
+                modules.push_back({.name = std::string{name}, .path = resolved(*text, root)});
+            }
+        }
+    } else if (value.is_array()) {
+        for (const auto entry : value) {
+            const auto text{entry.get_as_opt<std::string>()};
+            auto       binding{text ? cmd::build::parse_module_binding(*text) : stdx::none};
+            if (!binding) { continue; }
+            binding->path = resolved(binding->path.string(), root);
+            modules.push_back(std::move(*binding));
+        }
+    }
+    return modules;
+}
+
+} // namespace
+
+auto server_settings::read(json_view options, const std::filesystem::path& root) const
+    -> server_settings {
+    auto out{*this};
+    if (!options.is_object()) { return out; }
+
+    auto config{*analysis};
+    if (const auto target{options.member("target").get_as_opt<std::string>()}) {
+        config.target = target->empty() ? stdx::none : stdx::option<std::string>{*target};
+    }
+    if (const auto cpu{options.member("cpu").get_as_opt<std::string>()}) {
+        config.cpu = cpu->empty() ? "generic" : *cpu;
+    }
+    if (const auto mode{options.member("mode").get_as_opt<std::string>()}) {
+        config.mode = cmd::build::parse_optimize_mode(*mode).value_or(config.mode);
+    }
+    if (options.contains("modules")) {
+        config.modules = modules_of(options.member("modules"), root);
+    }
+    if (const auto std_path{options.member("stdPath").get_as_opt<std::string>()}) {
+        config.std_path = std_path->empty()
+                              ? stdx::none
+                              : stdx::option<std::filesystem::path>{resolved(*std_path, root)};
+    }
+    if (const auto policy{options.member("deprecated").get_as_opt<std::string>()}) {
+        config.deprecated = cmd::build::parse_deprecation_policy(*policy);
+    }
+    if (const auto policy{options.member("unused").get_as_opt<std::string>()}) {
+        config.unused = cmd::build::parse_deprecation_policy(*policy);
+    }
+    // An unchanged configuration keeps its object, so what was built for it stays usable
+    if (!(config == *analysis)) { out.analysis = stdx::make_rc<const analysis_config>(config); }
+
+    out.inlay_hints = inlay_hint_kinds::from(options.member("inlayHints"), inlay_hints);
+    const auto workspace{options.member("workspace")};
+    if (const auto excludes{workspace.member("exclude")}; excludes.is_array()) {
+        out.workspace_excludes.clear();
+        for (const auto entry : excludes) {
+            if (auto text{entry.get_as_opt<std::string>()}) {
+                out.workspace_excludes.push_back(std::move(*text));
+            }
+        }
+    }
+    out.workspace_file_cap = workspace.value("fileCap", workspace_file_cap);
+    const auto width{options.member("format").value("maxWidth", i64{max_width})};
+    out.max_width = static_cast<u16>(std::clamp<i64>(width, 20, 1'000));
+    return out;
+}
+
+} // namespace ghoti::lsp

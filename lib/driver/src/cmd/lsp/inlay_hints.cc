@@ -345,8 +345,8 @@ class hint_writer {
 
 } // namespace
 
-auto inlay_hint_kinds::from(json_view options) -> inlay_hint_kinds {
-    inlay_hint_kinds kinds;
+auto inlay_hint_kinds::from(json_view options, inlay_hint_kinds base) -> inlay_hint_kinds {
+    auto kinds{base};
     kinds.variable_types  = options.value("variableTypes", kinds.variable_types);
     kinds.parameter_names = options.value("parameterNames", kinds.parameter_names);
     kinds.capture_types   = options.value("captureTypes", kinds.capture_types);

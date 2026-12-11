@@ -74,10 +74,40 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
 
     if (repl_cmd->parsed()) { return stdx::make_box<cmd::shell>(error_stream_); }
     if (lsp_cmd->parsed()) {
-        return stdx::make_box<cmd::lsp_server>(error_stream_,
-                                               std::chrono::milliseconds{lsp_debounce_ms_},
-                                               lsp_workspace_excludes_,
-                                               static_cast<usize>(lsp_workspace_file_cap_));
+        const auto& raw{lsp_analysis_opts_};
+        const auto  mode{cmd::build::parse_optimize_mode(raw.mode)};
+        if (!mode) {
+            return fatal_error(error_stream_,
+                               fmt::format("unknown build mode '{}'", raw.mode),
+                               error::INVALID_OPTIMIZATION);
+        }
+        lsp::analysis_config config{
+            .target     = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
+            .cpu        = raw.cpu.empty() ? "generic" : raw.cpu,
+            .mode       = *mode,
+            .modules    = {},
+            .std_path   = stdx::none,
+            .deprecated = cmd::build::parse_deprecation_policy(raw.deprecated),
+            .unused     = cmd::build::parse_deprecation_policy(raw.unused),
+        };
+        for (const auto& written : raw.module_raw_args) {
+            auto binding{cmd::build::parse_module_binding(written)};
+            if (!binding) {
+                return fatal_error(
+                    error_stream_,
+                    fmt::format("invalid module format '{}', expected '<name>,<path>'", written),
+                    error::INVALID_MODULE_SPEC);
+            }
+            config.modules.emplace_back(std::move(*binding));
+        }
+        lsp::server_settings defaults{
+            .analysis           = stdx::make_rc<const lsp::analysis_config>(std::move(config)),
+            .inlay_hints        = {},
+            .workspace_excludes = lsp_workspace_excludes_,
+            .workspace_file_cap = static_cast<usize>(lsp_workspace_file_cap_),
+        };
+        return stdx::make_box<cmd::lsp_server>(
+            error_stream_, std::chrono::milliseconds{lsp_debounce_ms_}, std::move(defaults));
     }
 
     if (build_obj_cmd->parsed()) {
@@ -147,6 +177,13 @@ auto parser::setup_lsp_subcmd() -> gsl::not_null<CLI::App*> {
                     "Maximum number of files to discover during workspace-wide file discovery")
         ->default_val(lsp_workspace_file_cap_)
         ->check(CLI::NonNegativeNumber);
+    sub->add_option("-m,--module",
+                    lsp_analysis_opts_.module_raw_args,
+                    "Register a library module (format: <name>,<path>)");
+    sub->add_option("--target", lsp_analysis_opts_.target, "Target triple to analyze for");
+    cmd::build::add_cpu_options(sub, lsp_analysis_opts_);
+    cmd::build::add_mode_option(sub, lsp_analysis_opts_);
+    cmd::build::add_policy_options(sub, lsp_analysis_opts_);
     return sub;
 }
 

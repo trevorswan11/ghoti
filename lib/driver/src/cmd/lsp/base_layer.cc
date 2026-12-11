@@ -37,11 +37,12 @@ namespace {
 
 } // namespace
 
-base_layer::base_layer(mod::overlay_loader files,
-                       std::ostream&       error_stream,
-                       mod::parse_cache&   cache) noexcept
-    : files_{std::move(files)},
-      session_{stdx::make_box<analysis_session>(files_, error_stream, cache)} {
+base_layer::base_layer(mod::overlay_loader             files,
+                       std::ostream&                   error_stream,
+                       mod::parse_cache&               cache,
+                       stdx::rc<const analysis_config> config) noexcept
+    : files_{std::move(files)}, config_{std::move(config)},
+      session_{stdx::make_box<analysis_session>(files_, error_stream, cache, *config_)} {
     // The base is std whoever's workspace it serves, so it can't say which of its files are theirs
     session_->defer_library_unused();
 }
@@ -49,10 +50,11 @@ base_layer::base_layer(mod::overlay_loader files,
 auto base_layer::build(const mod::overlay_loader&             files,
                        mod::parse_cache&                      cache,
                        std::ostream&                          error_stream,
-                       stdx::option<const std::atomic<bool>&> cancel)
+                       stdx::option<const std::atomic<bool>&> cancel,
+                       const stdx::rc<const analysis_config>& config)
     -> stdx::option<stdx::box<base_layer>> {
     PROFILE_FUNCTION();
-    auto       base{stdx::make_box<base_layer>(files, error_stream, cache)};
+    auto       base{stdx::make_box<base_layer>(files, error_stream, cache, config)};
     const auto root{base->session_->get_manager().try_get_library_module("std")};
     if (!root) { return stdx::none; }
 
@@ -67,7 +69,7 @@ auto base_layer::build(const mod::overlay_loader&             files,
         if (kept.empty()) { return stdx::none; }
 
         // Loading only what's kept leaves the rest out of the base's module table
-        base = stdx::make_box<base_layer>(files, error_stream, cache);
+        base = stdx::make_box<base_layer>(files, error_stream, cache, config);
         std::vector<gsl::not_null<mod::module_t*>> kept_roots;
         for (const auto& path : kept) {
             const auto loaded{base->session_->get_manager().try_get_file_module(path)};
@@ -157,8 +159,10 @@ auto base_layer::finish(std::vector<sema::astgen::lowered_module> lowered,
     return true;
 }
 
-auto base_layer::serves(mod::overlay_loader& files) const -> bool {
+auto base_layer::serves(mod::overlay_loader&                   files,
+                        const stdx::rc<const analysis_config>& config) const -> bool {
     PROFILE_FUNCTION();
+    if (config != config_ && !(*config == *config_)) { return false; }
     for (const auto& held : held_) {
         const auto open{files.overlay_of(held.module->path)};
         const auto same{open ? std::string_view{*open} == std::string_view{held.module->source}
@@ -173,8 +177,9 @@ auto base_layer::serves(mod::overlay_loader& files) const -> bool {
     });
 }
 
-auto base_cache::held(mod::overlay_loader& files) const -> shared_base {
-    if (held_ && (*held_)->serves(files)) { return held_; }
+auto base_cache::held(mod::overlay_loader&                   files,
+                      const stdx::rc<const analysis_config>& config) const -> shared_base {
+    if (held_ && (*held_)->serves(files, config)) { return held_; }
     return stdx::none;
 }
 
@@ -188,10 +193,11 @@ auto base_cache::hold(stdx::option<stdx::box<base_layer>> built) -> void {
 auto base_cache::serving(mod::overlay_loader&                   files,
                          mod::parse_cache&                      cache,
                          std::ostream&                          error_stream,
-                         stdx::option<const std::atomic<bool>&> cancel) -> shared_base {
-    if (auto kept{held(files)}) { return kept; }
+                         stdx::option<const std::atomic<bool>&> cancel,
+                         const stdx::rc<const analysis_config>& config) -> shared_base {
+    if (auto kept{held(files, config)}) { return kept; }
 
-    auto built{base_layer::build(files, cache, error_stream, cancel)};
+    auto built{base_layer::build(files, cache, error_stream, cancel, config)};
     if (is_set(cancel)) { return stdx::none; }
     hold(std::move(built));
     return held_;
@@ -206,16 +212,19 @@ base_builder::~base_builder() {
     thread_.request_stop();
 }
 
-auto base_builder::held(mod::overlay_loader& files) -> shared_base {
+auto base_builder::held(mod::overlay_loader& files, const stdx::rc<const analysis_config>& config)
+    -> shared_base {
     PROFILE_FUNCTION();
     const std::scoped_lock lock{mutex_};
-    return bases_.held(files);
+    return bases_.held(files, config);
 }
 
-auto base_builder::want(const mod::overlay_loader& files) -> void {
+auto base_builder::want(const mod::overlay_loader&             files,
+                        const stdx::rc<const analysis_config>& config) -> void {
     {
         const std::scoped_lock lock{mutex_};
-        wanted_ = files;
+        wanted_        = files;
+        wanted_config_ = config;
     }
     wake_.notify_one();
 }
@@ -228,19 +237,21 @@ auto base_builder::wait_until_idle() -> void {
 auto base_builder::run(const std::stop_token& stop) -> void {
     while (true) {
         stdx::option<mod::overlay_loader> files;
+        stdx::rc<const analysis_config>   config;
         {
             std::unique_lock lock{mutex_};
             if (!wake_.wait(lock, stop, [this] { return wanted_.has_value(); })) { return; }
             files     = std::exchange(wanted_, stdx::none);
+            config    = wanted_config_;
             building_ = true;
         }
 
-        auto built{base_layer::build(*files, parse_cache_, error_stream_, &stopping_)};
+        auto built{base_layer::build(*files, parse_cache_, error_stream_, &stopping_, config)};
         {
             const std::scoped_lock lock{mutex_};
             if (!stopping_.load(std::memory_order_relaxed)) { bases_.hold(std::move(built)); }
             // Files asked for meanwhile that this base already serves need no build of their own
-            if (wanted_ && bases_.held(*wanted_)) { wanted_.reset(); }
+            if (wanted_ && bases_.held(*wanted_, wanted_config_)) { wanted_.reset(); }
             building_ = false;
         }
         idle_.notify_all();

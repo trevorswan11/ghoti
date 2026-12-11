@@ -24,6 +24,7 @@
 #include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "driver/cmd/lsp/settings.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/workspace_scan.hh"
 
@@ -53,14 +54,13 @@ class lsp_server final : public command {
     static constexpr auto KIND{command_kind::LSP_SERVER};
 
   public:
+    // `defaults` are what `ghoti lsp`'s flags say, which the editor's settings override
     explicit lsp_server(
-        std::ostream&             error_stream       = std::cerr,
-        std::chrono::milliseconds debounce_interval  = lsp::DEFAULT_DEBOUNCE_INTERVAL,
-        std::vector<std::string>  workspace_excludes = lsp::DEFAULT_WORKSPACE_EXCLUDES,
-        usize                     workspace_file_cap = lsp::DEFAULT_WORKSPACE_FILE_CAP) noexcept
+        std::ostream&             error_stream      = std::cerr,
+        std::chrono::milliseconds debounce_interval = lsp::DEFAULT_DEBOUNCE_INTERVAL,
+        lsp::server_settings      defaults          = {}) noexcept
         : command{error_stream}, debounce_interval_{debounce_interval},
-          workspace_excludes_{std::move(workspace_excludes)},
-          workspace_file_cap_{workspace_file_cap} {}
+          defaults_{std::move(defaults)}, settings_{defaults_} {}
 
     [[nodiscard]] auto execute() -> stdx::result<void, clap::error> override;
     [[nodiscard]] auto get_kind() const noexcept -> command_kind override { return KIND; }
@@ -122,7 +122,14 @@ class lsp_server final : public command {
     // Every file's, held until some differ from the ids the client names
     auto handle_workspace_diagnostic(lsp::json_view message) -> lsp::reply;
     // Handles the client's answer to a request the server sent, the creation of a progress token
-    auto handle_client_response(lsp::json_view message) -> void;
+    auto handle_client_response(lsp::json_view message, state& server) -> void;
+    auto handle_did_change_configuration(lsp::json_view message, state& server) -> void;
+    // Where a relative path in the settings is read from: the first workspace folder
+    [[nodiscard]] auto workspace_root() const -> std::filesystem::path;
+    // Asks the client for the `ghoti` section of its settings
+    auto request_configuration() -> void;
+    // Settings read over the defaults and `initializationOptions` from `configured`
+    auto apply_settings(lsp::json_view configured, state& server) -> void;
     // Starts progress if `installed` covers only open docs; ends once full analysis finishes
     auto report_progress(const lsp::analysis_snapshot& installed) -> void;
     auto handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -236,8 +243,10 @@ class lsp_server final : public command {
     // The client asks again when told its diagnostics are out of date
     bool                  refreshes_diagnostics_{false};
     bool                  refreshes_inlay_hints_{false};
-    lsp::inlay_hint_kinds inlay_kinds_;
     stdx::option<u64>     inlay_refreshed_revision_;
+    // The client answers `workspace/configuration`, and the request it is answering
+    bool                      pulls_configuration_{false};
+    stdx::option<std::string> configuration_request_;
     // The client reports files changed on disk once asked to watch them
     bool watches_files_{false};
     u64  next_client_request_{0};
@@ -252,9 +261,10 @@ class lsp_server final : public command {
     std::vector<parked_query> parked_queries_;
     // The ids of the requests the request pool is answering
     std::vector<lsp::json>             running_;
-    std::vector<std::string>           workspace_excludes_;
-    usize                              workspace_file_cap_;
     std::vector<std::filesystem::path> workspace_roots_;
+    lsp::server_settings               defaults_;
+    lsp::json                          initialization_options_;
+    lsp::server_settings               settings_;
 };
 
 } // namespace ghoti::cmd

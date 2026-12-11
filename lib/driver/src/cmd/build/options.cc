@@ -45,7 +45,15 @@ namespace ghoti::cmd::build {
 
 namespace {
 
-[[nodiscard]] auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_mode> {
+// `--error-limit 0` is the default and means no limit
+[[nodiscard]] auto error_limit_of(usize raw) -> stdx::option<usize> {
+    if (raw == 0) { return stdx::none; }
+    return raw;
+}
+
+} // namespace
+
+auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_mode> {
     for (const auto mode : {sema::optimize_mode::DEBUG,
                             sema::optimize_mode::RELEASE_SAFE,
                             sema::optimize_mode::RELEASE_FAST,
@@ -55,7 +63,7 @@ namespace {
     return stdx::none;
 }
 
-[[nodiscard]] auto mode_opt_level(sema::optimize_mode mode) -> codegen::opt_level {
+auto mode_opt_level(sema::optimize_mode mode) -> codegen::opt_level {
     switch (mode) {
     case sema::optimize_mode::DEBUG:         return codegen::opt_level::O0;
     case sema::optimize_mode::RELEASE_SAFE:  return codegen::opt_level::O2;
@@ -65,23 +73,24 @@ namespace {
     return codegen::opt_level::O0;
 }
 
-[[nodiscard]] auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool {
+auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool {
     return mode == sema::optimize_mode::DEBUG || mode == sema::optimize_mode::RELEASE_SAFE;
 }
 
-[[nodiscard]] auto parse_deprecation_policy(std::string_view name) -> sema::deprecation_policy {
+auto parse_deprecation_policy(std::string_view name) -> sema::deprecation_policy {
     if (name == "error") { return sema::deprecation_policy::DENY; }
     if (name == "ignore") { return sema::deprecation_policy::ALLOW; }
     return sema::deprecation_policy::WARN;
 }
 
-// `--error-limit 0` is the default and means no limit
-[[nodiscard]] auto error_limit_of(usize raw) -> stdx::option<usize> {
-    if (raw == 0) { return stdx::none; }
-    return raw;
+auto parse_module_binding(std::string_view raw) -> stdx::option<module_binding> {
+    const auto comma{raw.find(',')};
+    if (comma == std::string_view::npos || comma == 0 || comma + 1 >= raw.size()) {
+        return stdx::none;
+    }
+    return module_binding{.name = std::string{raw.substr(0, comma)},
+                          .path = std::filesystem::path{raw.substr(comma + 1)}};
 }
-
-} // namespace
 
 auto add_compiler_rt_option(CLI::App* subcmd, raw_options& opts) -> void {
     subcmd
@@ -166,16 +175,14 @@ auto options::process_raw(const raw_options&   raw,
 
     std::vector<module_binding> modules;
     for (const auto& raw_mod : raw.module_raw_args) {
-        const auto comma_pos{raw_mod.find(',')};
-        if (comma_pos == std::string::npos || comma_pos == 0 || comma_pos + 1 >= raw_mod.size()) {
+        auto binding{parse_module_binding(raw_mod)};
+        if (!binding) {
             return clap::fatal_error(
                 error_stream,
                 fmt::format("invalid module format '{}', expected '<name>,<path>'", raw_mod),
                 clap::error::INVALID_MODULE_SPEC);
         }
-        std::string name{stdx::string::substr(raw_mod, 0, comma_pos)};
-        std::string mod_path{stdx::string::substr(raw_mod, comma_pos + 1)};
-        modules.emplace_back(std::move(name), std::filesystem::path{std::move(mod_path)});
+        modules.emplace_back(std::move(*binding));
     }
 
     std::vector<std::filesystem::path> extra_objects;

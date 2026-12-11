@@ -155,12 +155,13 @@ auto analysis_worker::analyze(analysis_inputs inputs) -> stdx::rc<analysis_snaps
     }
 
     auto       files{inputs.files};
-    const auto base{bases_.held(files)};
+    const auto config{inputs.config};
+    const auto base{bases_.held(files, config)};
     auto       built{analysis_snapshot::build(
         std::move(inputs), parse_cache_, error_stream_, &cancel_, base, true)};
     if (!built) { return nullptr; }
     stdx::rc<analysis_snapshot> snapshot{built->release()};
-    if (!base && snapshot->reached_std()) { bases_.want(files); }
+    if (!base && snapshot->reached_std()) { bases_.want(files, config); }
     if (snapshot->is_kept()) { kept_ = snapshot; }
     return snapshot;
 }

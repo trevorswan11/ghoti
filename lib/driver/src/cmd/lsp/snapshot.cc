@@ -50,27 +50,30 @@ auto analysis_inputs::open_only() const -> stdx::option<analysis_inputs> {
                            .files      = files,
                            .roots      = open_roots,
                            .open_roots = open_roots,
-                           .complete   = false};
+                           .complete   = false,
+                           .config     = config};
 }
 
-analysis_snapshot::analysis_snapshot(u64                 revision,
-                                     bool                complete,
-                                     mod::overlay_loader files,
-                                     std::ostream&       error_stream,
-                                     mod::parse_cache&   cache,
-                                     shared_base         base) noexcept
-    : revision_{revision}, complete_{complete}, files_{std::move(files)}, base_{std::move(base)},
+analysis_snapshot::analysis_snapshot(u64                             revision,
+                                     bool                            complete,
+                                     mod::overlay_loader             files,
+                                     std::ostream&                   error_stream,
+                                     mod::parse_cache&               cache,
+                                     shared_base                     base,
+                                     stdx::rc<const analysis_config> config) noexcept
+    : revision_{revision}, complete_{complete}, files_{std::move(files)},
+      config_{std::move(config)}, base_{std::move(base)},
       session_{
           base_ ? stdx::make_box<analysis_session>(files_, error_stream, cache, (*base_)->session())
-                : stdx::make_box<analysis_session>(files_, error_stream, cache)} {}
+                : stdx::make_box<analysis_session>(files_, error_stream, cache, *config_)} {}
 
 analysis_snapshot::analysis_snapshot(u64                         revision,
                                      mod::overlay_loader         files,
                                      std::ostream&               error_stream,
                                      mod::parse_cache&           cache,
                                      stdx::rc<analysis_snapshot> under) noexcept
-    : revision_{revision}, complete_{true}, files_{std::move(files)}, base_{under->base_},
-      under_{std::move(under)},
+    : revision_{revision}, complete_{true}, files_{std::move(files)}, config_{under->config_},
+      base_{under->base_}, under_{std::move(under)},
       session_{stdx::make_box<analysis_session>(files_, error_stream, cache, *under_->session_)} {}
 
 auto analysis_snapshot::hold_files(gsl::span<const std::filesystem::path> roots) -> void {
@@ -86,7 +89,11 @@ auto analysis_snapshot::hold_files(gsl::span<const std::filesystem::path> roots)
 auto analysis_snapshot::changed_since(analysis_inputs& inputs) const
     -> stdx::option<std::vector<std::filesystem::path>> {
     PROFILE_FUNCTION();
-    if (!is_kept() || (base_ && !(*base_)->serves(inputs.files))) { return stdx::none; }
+    // Another configuration is another analysis
+    if (!is_kept() || !(*inputs.config == *config_) ||
+        (base_ && !(*base_)->serves(inputs.files, inputs.config))) {
+        return stdx::none;
+    }
     auto roots{inputs.roots};
     std::ranges::sort(roots);
     if (roots != roots_) { return stdx::none; }
@@ -187,7 +194,8 @@ auto analysis_snapshot::build(analysis_inputs                        inputs,
                                                      std::move(inputs.files),
                                                      error_stream,
                                                      cache,
-                                                     std::move(base))};
+                                                     std::move(base),
+                                                     inputs.config)};
     auto& session{*snapshot->session_};
 
     // One analysis covers every root, so a module many of them import is checked once

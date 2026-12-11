@@ -498,7 +498,7 @@ auto lsp_server::respond(lsp::json_view message, lsp::request_result<lsp::json> 
 
 auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::reply {
     if (is_response(message)) {
-        handle_client_response(message);
+        handle_client_response(message, server);
         return stdx::none;
     }
 
@@ -537,6 +537,10 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     if (method == "textDocument/didClose") { return unanswered(handle_did_close(message, server)); }
     if (method == "$/cancelRequest") {
         handle_cancel_request(message);
+        return stdx::none;
+    }
+    if (method == "workspace/didChangeConfiguration") {
+        handle_did_change_configuration(message, server);
         return stdx::none;
     }
     if (method == "workspace/didChangeWatchedFiles") {
@@ -722,7 +726,15 @@ auto lsp_server::report_progress(const lsp::analysis_snapshot& installed) -> voi
     }
 }
 
-auto lsp_server::handle_client_response(lsp::json_view message) -> void {
+auto lsp_server::handle_client_response(lsp::json_view message, state& server) -> void {
+    // The settings asked for, one object per section
+    if (configuration_request_ && message.member("id") == *configuration_request_) {
+        configuration_request_.reset();
+        const auto sections{message.member("result")};
+        if (sections.is_array() && !sections.empty()) { apply_settings(sections[0], server); }
+        return;
+    }
+
     // Progress is only reported on a token the client created, and still underway
     if (!progress_ || message.member("id") != progress_->token || message.contains("error")) {
         return;
@@ -846,8 +858,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
     pulls_diagnostics_     = document.member("diagnostic").is_object();
     refreshes_diagnostics_ = workspace.member("diagnostics").value("refreshSupport", false);
     refreshes_inlay_hints_ = workspace.member("inlayHint").value("refreshSupport", false);
-    inlay_kinds_ =
-        lsp::inlay_hint_kinds::from(params.member("initializationOptions").member("inlayHints"));
+    pulls_configuration_   = workspace.value("configuration", false);
     watches_files_ = workspace.member("didChangeWatchedFiles").value("dynamicRegistration", false);
     definition_links_      = document.member("definition").value("linkSupport", false);
     declaration_links_     = document.member("declaration").value("linkSupport", false);
@@ -886,6 +897,12 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
             root = std::move(canonical);
         }
     }
+
+    // Settings given at startup, under a `ghoti` key or as the whole object
+    const auto options{params.member("initializationOptions")};
+    initialization_options_ =
+        lsp::json{options.contains("ghoti") ? options.member("ghoti") : options};
+    settings_ = defaults_.read(initialization_options_, workspace_root());
 
     const auto encoding{negotiate_position_encoding(params)};
     lsp::set_position_encoding(encoding);
@@ -948,6 +965,8 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
 
 auto lsp_server::handle_initialized(state& server) -> void {
     PROFILE_FUNCTION();
+    server.store.configure(settings_.analysis);
+    if (pulls_configuration_) { request_configuration(); }
     // A client that watches files only does once it's asked to, after it's initialized
     if (watches_files_) {
         const lsp::json watcher{{"globPattern", "**/*.gh"}};
@@ -966,9 +985,61 @@ auto lsp_server::handle_initialized(state& server) -> void {
     }
     if (workspace_roots_.empty()) { return; }
 
-    server.store.add_known_roots(
-        lsp::discover_workspace_files(workspace_roots_, workspace_excludes_, workspace_file_cap_));
+    server.store.add_known_roots(lsp::discover_workspace_files(
+        workspace_roots_, settings_.workspace_excludes, settings_.workspace_file_cap));
     note_edit(server);
+}
+
+auto lsp_server::workspace_root() const -> std::filesystem::path {
+    return workspace_roots_.empty() ? std::filesystem::path{} : workspace_roots_.front();
+}
+
+auto lsp_server::request_configuration() -> void {
+    configuration_request_ = fmt::format("ghoti/request/{}", next_client_request_++);
+    const lsp::json item{{"section", "ghoti"}};
+    lsp::write_message(std::cout,
+                       lsp::json{
+                           {"jsonrpc", "2.0"},
+                           {"id", *configuration_request_},
+                           {"method", "workspace/configuration"},
+                           {"params", {{"items", lsp::json::array({item})}}},
+                       });
+}
+
+auto lsp_server::handle_did_change_configuration(lsp::json_view message, state& server) -> void {
+    // Settings pushed with the notification, or asked for again when it only says they changed
+    const auto pushed{message.member("params").member("settings").member("ghoti")};
+    if (pushed.is_object()) {
+        apply_settings(pushed, server);
+    } else if (pulls_configuration_) {
+        request_configuration();
+    }
+}
+
+auto lsp_server::apply_settings(lsp::json_view configured, state& server) -> void {
+    PROFILE_FUNCTION();
+    const auto root{workspace_root()};
+    auto       next{defaults_.read(initialization_options_, root).read(configured, root)};
+    const auto previous{std::exchange(settings_, std::move(next))};
+
+    // A new workspace scan, when what it skips or how far it goes changed
+    const bool rescan{previous.workspace_excludes != settings_.workspace_excludes ||
+                      previous.workspace_file_cap != settings_.workspace_file_cap};
+    if (rescan && !workspace_roots_.empty()) {
+        server.store.replace_known_roots(lsp::discover_workspace_files(
+            workspace_roots_, settings_.workspace_excludes, settings_.workspace_file_cap));
+    }
+    server.store.configure(settings_.analysis);
+    if (rescan || !(*previous.analysis == *settings_.analysis)) { note_edit(server); }
+
+    if (previous.inlay_hints != settings_.inlay_hints && refreshes_inlay_hints_) {
+        lsp::write_message(std::cout,
+                           lsp::json{
+                               {"jsonrpc", "2.0"},
+                               {"id", fmt::format("ghoti/request/{}", next_client_request_++)},
+                               {"method", "workspace/inlayHint/refresh"},
+                           });
+    }
 }
 
 auto lsp_server::handle_shutdown() -> lsp::request_result<lsp::json> {
@@ -1066,7 +1137,8 @@ auto lsp_server::handle_inlay_hint(lsp::json_view message, lsp::analysis_snapsho
     const auto range{params.member("range")};
     const auto start{TRY(lsp::source_position(module->source, range.member("start")))};
     const auto end{TRY(lsp::source_position(module->source, range.member("end")))};
-    return lsp::inlay_hints(*module, snap.ctx().user_type_names, {start, end}, inlay_kinds_);
+    return lsp::inlay_hints(
+        *module, snap.ctx().user_type_names, {start, end}, settings_.inlay_hints);
 }
 
 auto lsp_server::handle_code_lens(lsp::json_view message, lsp::analysis_snapshot& snap)
@@ -1588,7 +1660,7 @@ auto lsp_server::handle_formatting(lsp::json_view message, state& server) -> lsp
     // A tab size outside these bounds is a client mistake, and zero would flatten every indent
     constexpr i64           MIN_TAB_SIZE{1};
     constexpr i64           MAX_TAB_SIZE{16};
-    lsp::formatting_options opts{};
+    lsp::formatting_options opts{.max_width = settings_.max_width};
     if (const auto tab_size{params.member("options").member("tabSize").get_as_opt<i64>()}) {
         opts.indent_spaces = static_cast<u16>(std::clamp(*tab_size, MIN_TAB_SIZE, MAX_TAB_SIZE));
     }
@@ -1749,7 +1821,7 @@ auto lsp_server::handle_watched_files(lsp::json_view message, state& server) -> 
         if (!path || path->extension() != ".gh") { continue; }
         // A file under a folder the workspace scan skips stays out of it
         const bool excluded{std::ranges::any_of(*path, [&](const std::filesystem::path& part) {
-            return std::ranges::contains(workspace_excludes_, part.string());
+            return std::ranges::contains(settings_.workspace_excludes, part.string());
         })};
         if (excluded) { continue; }
         any = true;
