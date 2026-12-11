@@ -908,10 +908,14 @@ const order_holds = fn(comptime op: u8, order: Option(Order)): bool {
         .some => |v| v,
         .none => return false,
     };
-    if comptime (op == CMP_LT) return o == .lt;
-    if comptime (op == CMP_LE) return o != .gt;
-    if comptime (op == CMP_GT) return o == .gt;
-    return o != .lt;
+
+    return match comptime (op) {
+        CMP_LT => o == .lt,
+        CMP_LE => o != .gt,
+        CMP_GT => o == .gt,
+        CMP_GE => o != .lt,
+        _ => @compileError("unknown ordering operator"),
+    };
 };
 
 /// Whether a type T is callable
@@ -1021,7 +1025,7 @@ pub const ErrorInfo = struct {
 };
 
 /// `value` of the error enum `E` as the 64 bits an `AnyError` holds
-const error_bits = fn(comptime E: type, value: comptime_int): u64 {
+const error_bits = fn(value: comptime_int): u64 {
     if comptime (value < 0) return @bitCast(@as(i64, value));
     return @as(value);
 };
@@ -1033,7 +1037,7 @@ const ErrorTable = fn(comptime E: type): type {
 
         const tag_name = fn(value: u64): Option([]u8) {
             unroll for (info.fields) |field| {
-                if (value == error_bits(E, field.value)) return .of(field.name);
+                if (value == error_bits(field.value)) return .of(field.name);
             }
             return .empty;
         };
