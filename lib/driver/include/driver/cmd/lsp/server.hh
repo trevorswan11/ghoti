@@ -140,6 +140,10 @@ class lsp_server final : public command {
     auto apply_settings(lsp::json_view configured, state& server) -> void;
     // Starts progress if `installed` covers only open docs; ends once full analysis finishes
     auto report_progress(const lsp::analysis_snapshot& installed) -> void;
+    auto code_actions_for(lsp::json_view message, lsp::analysis_snapshot& snap)
+        -> lsp::request_result<lsp::json>;
+    // The `changes` of a workspace edit as `documentChanges` naming each document's version
+    [[nodiscard]] auto versioned_edit(lsp::json_view changes) const -> lsp::json;
     auto handle_code_action(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_formatting(lsp::json_view message, state& server) -> lsp::reply;
@@ -228,6 +232,14 @@ class lsp_server final : public command {
     bool change_annotations_{false};
     bool snippets_{false}; // The client inserts a completion written as a snippet
     bool markdown_hover_{true};
+    // Send completion docs as markdown if the client supports it.
+    bool markdown_completion_{true};
+    // Send signature docs as markdown if the client supports it.
+    bool markdown_signature_{true};
+    // Send signature parameter labels as `[start, end)` offsets if supported.
+    bool label_offsets_{false};
+    // Send document outline as a tree if the client supports it.
+    bool hierarchical_symbols_{false};
     // Per navigation request, whether the client takes `LocationLink`s
     bool definition_links_{false};
     bool declaration_links_{false};

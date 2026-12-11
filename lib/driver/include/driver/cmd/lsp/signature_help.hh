@@ -48,11 +48,17 @@ struct initializer_context {
 [[nodiscard]] auto initializer_context_at(std::string_view source, source_location target)
     -> stdx::option<initializer_context>;
 
-// The `SignatureHelp` for the call or struct initializer the cursor is inside, null outside one
-// or when what it calls can't be found
+// How the client takes a signature: markdown docs, and parameters as offsets into the label
+struct signature_format {
+    bool markdown{true};
+    bool label_offsets{true};
+};
+
+// The `SignatureHelp` for the call or struct initializer the cursor is inside
 [[nodiscard]] auto signature_help(const mod::module_manager& manager,
                                   const sema::type_name_map& type_names,
                                   const mod::module_t&       module,
-                                  source_location            target) -> json;
+                                  source_location            target,
+                                  signature_format           format = {}) -> json;
 
 } // namespace ghoti::lsp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <stdx/types.hh>
@@ -49,5 +50,7 @@ struct outline_node {
 
 // The outline as `DocumentSymbol[]`
 [[nodiscard]] auto document_symbols(const mod::module_t& module) -> json;
+// The outline as flat `SymbolInformation[]`, for a client that takes no hierarchy
+[[nodiscard]] auto flat_document_symbols(const mod::module_t& module, std::string_view uri) -> json;
 
 } // namespace ghoti::lsp
