@@ -1176,7 +1176,9 @@ auto analyzer::local_constant_address(ref           operand_ref,
                             std::move(fixes));
     }
 
-    // An address into a local `const` names the one global its whole value is kept in
+    // An address into a local `const` names the one global its whole value is kept in, which a
+    // body run wholly at compile time has no use for
+    if (!gir_fn_) { return stdx::none; }
     const auto base{TRY(resolve(inst_ref(local->binding), src))};
     const auto value{comptime_value(base)};
     if (!value) { return stdx::none; }
