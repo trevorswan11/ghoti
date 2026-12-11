@@ -13,7 +13,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "compiler/codegen/target.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/gir/semantics.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
@@ -501,9 +503,9 @@ auto analyzer::analyze_binary(inst_id inst, tag t) -> result<operand> {
                                                  src,
                                                  {.what = use_site::kind::STORE}))
                                  : count};
+            auto&      stepped_type{*TRY(stepped_pointer(*at.type, typed, src))};
             const auto by{TRY(as_runtime(typed, src))};
-            auto&      ptr_type{*at.type};
-            return gir::value{builder_.emit_binary(info.kind, at, by, ptr_type), ptr_type};
+            return gir::value{builder_.emit_binary(info.kind, at, by, stepped_type), stepped_type};
         }
     }
 
@@ -1492,6 +1494,31 @@ auto analyzer::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     emit_goto(merge);
     switch_to(merge);
     return gir::value{builder_.emit_load(slot, bool_type), bool_type};
+}
+
+auto analyzer::stepped_pointer(sema::type& ptr_type, const operand& count, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    const auto pointer{ptr_type.get_data().as_opt<sema::types::pointer>()};
+    if (!pointer || !pointer->alignment) { return &ptr_type; }
+
+    // A step of `n` pointees keeps the alignment both the address and `n * @sizeOf(T)` have,
+    // which for an unknown `n` is the one a single pointee's size has
+    auto& pointee{pointer->underlying};
+    TRY(layout_ready(pointee, src));
+    const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
+    const u64  size{gir::size_of(pointee, layout)};
+    const u64  natural{gir::align_of(pointee, layout)};
+    u64        step{size};
+    if (const auto known{comptime_value(count)}) {
+        if (const auto n{int_of(comp_.constants(), *known)}) {
+            if (const auto by{n->to_u128()}) { step = static_cast<u64>(*by * size); }
+        }
+    }
+    const u64  had{std::to_underlying(*pointer->alignment)};
+    const u64  kept{step == 0 ? had : std::min(had, step & (~step + 1))};
+    const auto mut{ptr_type.get_key().get_mut()};
+    if (kept == natural) { return &comp_.ctx().get_pointer(mut, pointee); }
+    return &comp_.ctx().get_pointer(mut, pointee, sema::alignment{kept});
 }
 
 } // namespace ghoti::sema::analysis
