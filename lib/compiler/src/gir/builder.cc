@@ -7,6 +7,7 @@
 
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
 #include "compiler/ast/expression.hh"
@@ -15,7 +16,6 @@
 #include "compiler/gir/segment.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
-#include "support/profile.hh"
 
 namespace ghoti::gir {
 

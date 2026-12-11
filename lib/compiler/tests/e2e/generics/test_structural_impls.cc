@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -179,6 +181,23 @@ TEST_CASE("a parameterized impl target of another shape is reported") {
         pub const main = fn(): i32 { return if (@implements(u8, Size)) 1 else 0; };
     )",
                           sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("each parameterized impl target of another shape is reported, `@Fn` too (#1022)") {
+    const auto         found{helpers::analysis_diagnostics(R"(
+const Size = interface { pub const size = fn(&self): usize; };
+impl(T: type) Size for @Fn(&.{T}, void) { pub const size = fn(&self): usize { return 1; }; }
+impl(T: type) Size for @Struct(T) { pub const size = fn(&self): usize { return 1; }; }
+pub const main = fn(): i32 { return if (@implements(u8, Size)) 1 else 0; };
+)")};
+    std::vector<usize> lines;
+    for (const auto& d : found.errors) {
+        CHECK(d.get_error() == sema::error::TYPE_MISMATCH);
+        REQUIRE(d.get_span());
+        lines.emplace_back(d.get_span()->start.line + 1);
+    }
+    std::ranges::sort(lines);
+    CHECK(lines == std::vector<usize>{3, 4});
 }
 
 TEST_CASE("an impl can't target a reference") {
