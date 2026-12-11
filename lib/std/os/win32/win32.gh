@@ -214,7 +214,7 @@ pub const write = fn(h: Handle, buf: []u8): R(usize) {
     let mut put: u32 = 0u32;
     let to_write = @intCast(u32, @min(buf.len, DWORD_MAX));
     let ok = WriteFile(h, buf.ptr, to_write, ^mut put, nullptr);
-    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .of(@as(usize, put));
+    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(@as(usize, put));
 };
 
 /// Read the contents of the file into `buf`, returning the number of read bytes
@@ -225,11 +225,11 @@ pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
     if (ok == 0i32) {
         let e = GetLastError();
         if (e == @backingInt(Errno.ERROR_BROKEN_PIPE) or e == @backingInt(Errno.ERROR_HANDLE_EOF)) {
-            return .of(0uz);
+            return .ok(0uz);
         };
-        return .fail(@fromBackingInt(e));
+        return .err(@fromBackingInt(e));
     };
-    return .of(@as(usize, got));
+    return .ok(@as(usize, got));
 };
 
 /// UTF-8 (NUL-terminated) -> UTF-16 (NUL-terminated), into a caller-provided stack buffer.
@@ -243,7 +243,7 @@ const to_wide = fn(utf8: [:0]u8, out: ^mut [WIDE_MAX]u16): R(i32) {
         @ptrCast(^mut u16, out),
         @intCast(i32, WIDE_MAX),
     );
-    return if (n == 0i32) .fail(@fromBackingInt(GetLastError())) else .of(n);
+    return if (n == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(n);
 };
 
 /// Open the file at the provided path with the provided, access, share, disposition, and flags.
@@ -269,12 +269,12 @@ pub const open = fn(
 
     // CREATE_ALWAYS / OPEN_ALWAYS succeed on an existing file but leave
     // GetLastError() == ERROR_ALREADY_EXISTS
-    return if (h == INVALID_HANDLE_VALUE) .fail(@fromBackingInt(GetLastError())) else .of(h);
+    return if (h == INVALID_HANDLE_VALUE) .err(@fromBackingInt(GetLastError())) else .ok(h);
 };
 
 /// Close the file associated with the given handle
 pub const close = fn(h: Handle): R(void) {
-    return if (CloseHandle(h) == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
+    return if (CloseHandle(h) == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
 /// Moves the file pointer of the specified file.
@@ -284,14 +284,14 @@ pub const close = fn(h: Handle): R(void) {
 pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
     let mut new_pos: i64 = 0i64;
     let ok = SetFilePointerEx(h, off, ^mut new_pos, @intCast(u32, whence));
-    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .of(new_pos);
+    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(new_pos);
 };
 
 /// Metadata for an already-open file or directory handle
 pub const fstat = fn(h: Handle): R(Stat) {
     let mut s: Stat = undefined;
     let ok = GetFileInformationByHandle(h, ^mut s);
-    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .of(s);
+    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(s);
 };
 
 /// Metadata for the file or directory at `path`
@@ -314,21 +314,21 @@ pub const mkdir = fn(path: [:0]u8): R(void) {
     let mut wbuf: [WIDE_MAX]u16 = undefined;
     _ = to_wide(path, ^mut wbuf)?;
     let ok = CreateDirectoryW(@ptrCast(^u16, ^mut wbuf), nullptr);
-    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
+    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
 /// Reserve and commit `len` bytes of zero-filled, read-write memory.
 /// The result is page-aligned; `len` is rounded up to a page by the OS.
 pub const alloc = fn(len: usize): R(^mut u8) {
     let p = VirtualAlloc(nullptr, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    return if (!p) .fail(@fromBackingInt(GetLastError())) else .of(@ptrCast(^mut u8, p));
+    return if (!p) .err(@fromBackingInt(GetLastError())) else .ok(@ptrCast(^mut u8, p));
 };
 
 /// Release a region previously returned by `alloc` or `alloc_aligned`
 pub const free = fn(ptr: ^mut u8, _: usize): R(void) {
     // `MEM_RELEASE` frees the whole original reservation and requires the size argument to be zero
     let ok = VirtualFree(@ptrCast(^mut opaque, ptr), 0uz, MEM_RELEASE);
-    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
+    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
 /// How many times `alloc_aligned` retries when another allocation takes its
@@ -349,10 +349,10 @@ pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
     );
     if (alignment <= allocation_granularity()) return alloc(len);
     let mut probe_len: usize = undefined;
-    if (@addWithOverflow(len, alignment, ^mut probe_len)) return .fail(.ERROR_NOT_ENOUGH_MEMORY);
+    if (@addWithOverflow(len, alignment, ^mut probe_len)) return .err(.ERROR_NOT_ENOUGH_MEMORY);
     for (0uz..ALIGNED_ALLOC_ATTEMPTS) |_| {
         let probe = VirtualAlloc(nullptr, probe_len, MEM_RESERVE, PAGE_NOACCESS);
-        if (!probe) return .fail(@fromBackingInt(GetLastError()));
+        if (!probe) return .err(@fromBackingInt(GetLastError()));
         let addr = std.mem.align_forward(usize, @intFromPtr(probe), alignment);
         _ = VirtualFree(probe, 0uz, MEM_RELEASE);
         let p = VirtualAlloc(
@@ -362,9 +362,9 @@ pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
             PAGE_READWRITE,
         );
         if (!p) continue;
-        return .of(@ptrCast(^mut u8, p));
+        return .ok(@ptrCast(^mut u8, p));
     }
-    return .fail(.ERROR_NOT_ENOUGH_MEMORY);
+    return .err(.ERROR_NOT_ENOUGH_MEMORY);
 };
 
 /// Decommit the pages of `[ptr + new_len, ptr + old_len)`, keeping them reserved
@@ -378,7 +378,7 @@ pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): R(void) {
     @assert(new_len < old_len, "new_len must be less than old_len");
     let tail = @ptrFromInt(^mut opaque, @intFromPtr(ptr) + new_len);
     let ok = VirtualFree(tail, old_len - new_len, MEM_DECOMMIT);
-    return if (ok == 0i32) .fail(@fromBackingInt(GetLastError())) else .done;
+    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
 /// Whether every page in `[ptr, ptr + len)` is committed. `ptr` must be page-aligned.
@@ -405,11 +405,11 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
 const std_handle = fn(which: u32): R(Handle) {
     let h = GetStdHandle(which);
     if (h == INVALID_HANDLE_VALUE) {
-        return .fail(@fromBackingInt(GetLastError()));
+        return .err(@fromBackingInt(GetLastError()));
     };
 
     // NULL means "this process has no such stream" (e.g. a GUI subsystem).
-    return if (!h) .fail(.ERROR_INVALID_HANDLE) else .of(h);
+    return if (!h) .err(.ERROR_INVALID_HANDLE) else .ok(h);
 };
 
 pub const stdin = fn(): R(Handle) {
@@ -432,7 +432,7 @@ test open "then read / lseek / close a known file" {
 
     // Check the DOS/PE magic
     let mut buf: [8]mut u8 = undefined;
-    @expect(read(h, buf[0..2]) == .of(2uz));
+    @expect(read(h, buf[0..2]) == .ok(2uz));
     @expect(buf[0] == 0x4Du8); // 'M'
     @expect(buf[1] == 0x5Au8); // 'Z'
 
@@ -507,7 +507,7 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
     if (buf.len > 0uz) {
         _ = ProcessPrng(buf.ptr, buf.len);
     }
-    return .done;
+    return .ok;
 };
 
 /// Query and return the OS page size in bytes.

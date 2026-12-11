@@ -12,8 +12,8 @@ impl std.mem.AllocatorVTable for PageAllocator {
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
         return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
-            .ok => |p| .of(p),
-            .err => .empty,
+            .ok => |p| .some(p),
+            .err => .none,
         };
     };
 
@@ -49,9 +49,9 @@ impl std.mem.AllocatorVTable for PageAllocator {
         ret_addr: usize,
     ): std.Option(^mut u8) {
         if (self.resize(memory, alignment, new_len, ret_addr)) {
-            return .of(memory.ptr);
+            return .some(memory.ptr);
         }
-        return .empty;
+        return .none;
     };
 
     pub const free = fn(

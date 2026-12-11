@@ -72,11 +72,11 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
         let base = @intFromPtr(self.buffer.ptr);
         let mask = alignment.to_byte_units() - 1uz;
         let mut bumped: usize = undefined;
-        if (@addWithOverflow(base + self.end_index, mask, ^mut bumped)) return .empty;
+        if (@addWithOverflow(base + self.end_index, mask, ^mut bumped)) return .none;
         let start = (bumped & ~mask) - base;
-        if (start > self.buffer.len or len > self.buffer.len - start) return .empty;
+        if (start > self.buffer.len or len > self.buffer.len - start) return .none;
         self.end_index = start + len;
-        return .of(^mut self.buffer[start]);
+        return .some(^mut self.buffer[start]);
     };
 
     pub const resize = fn(
@@ -111,9 +111,9 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
         ret_addr: usize,
     ): std.Option(^mut u8) {
         if (self.resize(memory, alignment, new_len, ret_addr)) {
-            return .of(memory.ptr);
+            return .some(memory.ptr);
         }
-        return .empty;
+        return .none;
     };
 
     pub const free = fn(
@@ -274,7 +274,7 @@ test FixedBufferAllocator "as a backing allocator" {
     let mut words = [8uz]mut u64{ 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64 };
     let bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut words), 64uz);
     let mut fba = FixedBufferAllocator.new(bytes);
-    let mut failing: std.testing.FailingAllocator(.{ .fail_index = .of(2uz) }) =
+    let mut failing: std.testing.FailingAllocator(.{ .fail_index = .some(2uz) }) =
         .new(fba.allocator());
     let a = failing.allocator();
 

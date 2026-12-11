@@ -17,21 +17,21 @@ pub const special_cases = fn(x: f128): builtin.Option(f128) {
             @cfg (math.want_float_exceptions) {
                 if (math.is_snan(x)) math.raise_invalid();
             }
-            return .of(math.nan(f128));
+            return .some(math.nan(f128));
         }
-        if (math.is_positive_inf(x)) return .of(x);
+        if (math.is_positive_inf(x)) return .some(x);
     }
     if (x <= 0.0) {
         if (x >= 0.0) {
             @cfg (math.want_float_exceptions) {
                 math.raise_div_by_zero();
             }
-            return .of(-math.inf(f128));
+            return .some(-math.inf(f128));
         }
         @cfg (math.want_float_exceptions) {
             math.raise_invalid();
         }
-        return .of(math.nan(f128));
+        return .some(math.nan(f128));
     }
 
     return .none;

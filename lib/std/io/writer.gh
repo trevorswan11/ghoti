@@ -16,7 +16,7 @@ pub const Writer = interface {
             let n = self.write(bytes[off..])?;
             off += n;
         }
-        return .done;
+        return .ok;
     };
 
     /// Write a single byte

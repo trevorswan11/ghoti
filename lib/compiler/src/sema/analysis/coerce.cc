@@ -154,6 +154,63 @@ auto analyzer::untyped_takes(const operand& op, const sema::type& target) const 
     return sema::is_numeric(kind);
 }
 
+auto analyzer::variant_call(sema::type&          target,
+                            std::string_view     name,
+                            gsl::span<const ref> args,
+                            const source&        call_src,
+                            const source&        name_src) -> result<stdx::option<operand>> {
+    const auto& ut{target.get_data().as<sema::types::union_t>()};
+    const auto  at{std::ranges::find(ut.field_names, name)};
+    if (at == ut.field_names.end()) { return stdx::option<operand>{}; }
+    const auto index{static_cast<usize>(at - ut.field_names.begin())};
+    const auto shown{comp_.ctx().type_display_name(target)};
+
+    // A declaration of the same name would be called instead, so neither is picked silently
+    if (TRY(has_direct_member(target, name))) {
+        return comp_.report(
+            u_,
+            name_src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'.{}(...)' could build the variant '{}' of '{}' or call its "
+                        "declaration '{}'; write '.{{ .{} = ... }}' for the "
+                        "variant or '{}.{}(...)' for the declaration",
+                        name,
+                        name,
+                        shown,
+                        name,
+                        name,
+                        shown,
+                        name));
+    }
+
+    auto&      field{ut.type_at(index)};
+    const bool holds_nothing{field.get_kind() == sema::type_kind::VOID_};
+    if (args.size() > 1 || (args.empty() && !holds_nothing)) {
+        return comp_.report(u_,
+                            call_src,
+                            sema::error::ARITY_MISMATCH,
+                            fmt::format("The variant '{}' of '{}' holds one value, so '.{}(...)' "
+                                        "takes exactly one argument",
+                                        name,
+                                        shown,
+                                        name));
+    }
+    if (comp_.indexing(u_)) { note_field(name_src, target, index); }
+    if (args.empty()) {
+        return stdx::option<operand>{TRY(union_of(target, index, void_value(), call_src))};
+    }
+
+    const auto arg_at{arg_src(call_src, 0).value_or(call_src)};
+    const auto given{TRY(resolve_value(args.front(), arg_at))};
+    const auto value{TRY(coerce_to(given,
+                                   field,
+                                   arg_at,
+                                   {.what      = use_site::kind::ARGUMENT,
+                                    .arg_index = 1,
+                                    .callee    = comp_.lasting_name(fmt::format(".{}", name))}))};
+    return stdx::option<operand>{TRY(union_of(target, index, value, call_src))};
+}
+
 auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
     if (const auto m{op.as_opt<merge_ref>()}) {
@@ -187,7 +244,24 @@ auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
         const auto  name{mod().string(mod().data_of(*literal).str)};
         const auto& call_src{src_of(call_inst)};
         const auto& name_src{src_of(*literal)};
-        const auto  member{TRY(member_of(target, name, name_src))};
+
+        // `.tag(x)` builds the variant `tag` of a tagged union, as `.{ .tag = x }` does
+        if (kind == sema::type_kind::UNION) {
+            TRY(comp_.require_fields(u_, src, target));
+            if (const auto made{TRY(variant_call(target, name, args, call_src, name_src))}) {
+                if (unwrapped) {
+                    return comp_.report(u_,
+                                        call_src,
+                                        sema::error::TYPE_MISMATCH,
+                                        fmt::format("'.{}(...)' builds a variant of '{}', which "
+                                                    "has nothing to unwrap with '?'",
+                                                    name,
+                                                    comp_.ctx().type_display_name(target)));
+                }
+                return made;
+            }
+        }
+        const auto member{TRY(member_of(target, name, name_src))};
         note_resolved_member(name_src, member);
         auto result{TRY(call_operand(member, args, call_src, name_src))};
         // The unwrap reads its operand through the call's instruction, which now has a value

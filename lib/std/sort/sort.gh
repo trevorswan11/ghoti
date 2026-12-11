@@ -398,7 +398,7 @@ test "sort optionals with empty ones last" {
     };
 
     for (algorithms) |algorithm| {
-        let mut items = [_]mut std.Option(u32){ .empty, .of(3), .of(1), .empty, .of(2) };
+        let mut items = [_]mut std.Option(u32){ .none, .some(3), .some(1), .none, .some(2) };
         run(std.Option(u32), algorithm, items, none_last);
         @expect(items[0]? == 1);
         @expect(items[1]? == 2);

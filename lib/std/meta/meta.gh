@@ -44,9 +44,9 @@ pub const tag_index = builtin.tag_index;
 /// The first of a field info's markers that the type constructor `Ctor` made
 pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(type) {
     unroll for (field.markers) |m| {
-        if comptime (@instanceOf(m, Ctor)) return .of(m);
+        if comptime (@instanceOf(m, Ctor)) return .some(m);
     }
-    return .empty;
+    return .none;
 };
 
 const TimeUnit = enum { ms, us };

@@ -140,7 +140,7 @@ pub const main = fn(args: [][:0]u8): std.Result(void, std.io.Error) {
 
 const port = if (parsePort(text)) |p| p else |err| fallback(err);
 
-let mut cached: Option(i32) = .of(1);
+let mut cached: Option(i32) = .some(1);
 if (cached) |&mut v| { v += 1; } // cached is now .some = 2` }
 		</code>
 	</pre>
@@ -213,7 +213,7 @@ pub const main = fn(): void {
 	</ul>
 	<h2>Errdefer</h2>
 	<ul>
-		<li><code>errdefer</code> is a <code>defer</code> that only runs when the function exits with a failure: through <code>?</code> propagating one, or a <code>return</code> of one such as <code>return .fail(e);</code></li>
+		<li><code>errdefer</code> is a <code>defer</code> that only runs when the function exits with a failure: through <code>?</code> propagating one, or a <code>return</code> of one such as <code>return .err(e);</code></li>
 		<li>
 			A returned value is a failure when the return type's <code>builtin.Unwrappable</code> <code>branch</code> takes its <code>break</code> path, the same test <code>?</code> uses. A value known only at runtime is checked as the function returns, and only in a function that has an <code>errdefer</code> in scope
 		</li>
@@ -226,15 +226,15 @@ pub const main = fn(): void {
 			{ `import std;
 
 const parse = fn(ok: bool): std.Result(u32, u8) {
-    return if (ok) .of(7) else .fail(3);
+    return if (ok) .ok(7) else .err(3);
 };
 
 const load = fn(ok: bool, log: &mut u32): std.Result(u32, u8) {
     defer log += 1;                   // runs on every exit
     errdefer |code| log += code * 10; // runs only when load fails
     let v = parse(ok)?;
-    if (v > 100) { return .fail(9); } // a returned failure runs it too
-    return .of(v);
+    if (v > 100) { return .err(9); } // a returned failure runs it too
+    return .ok(v);
 };` }
 		</code>
 	</pre>
@@ -273,7 +273,7 @@ const load = fn(path: [:0]u8): std.Result(u32, std.AnyError) {
     let file = std.io.File.open(path, .{})?;   // a std.io.Error
     defer file.close();
     let digit = parse_digit(&file)?;           // a ParseError
-    return .of(digit);
+    return .ok(digit);
 };
 
 const report = fn(path: [:0]u8): void {

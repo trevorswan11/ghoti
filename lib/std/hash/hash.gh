@@ -288,9 +288,9 @@ test Hashable "derived hashes agree with `==`" {
 }
 
 test Hashable "Option, Result and Order hash their contents" {
-    const some: std.Option(u32) = .of(3);
-    const none: std.Option(u32) = .empty;
-    @expect(hash_of(&some) == hash_of(&std.Option(u32).of(3)) and hash_of(&some) != hash_of(&none));
+    const some: std.Option(u32) = .some(3);
+    const none: std.Option(u32) = .none;
+    @expect(hash_of(&some) == hash_of(&@as(std.Option(u32), .some(3))) and hash_of(&some) != hash_of(&none));
     const ok: std.Result(u32, u8) = .{ .ok = 1 };
     const err: std.Result(u32, u8) = .{ .err = 1 };
     @expect(hash_of(&ok) != hash_of(&err));

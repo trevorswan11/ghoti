@@ -147,11 +147,11 @@ pub const Allocator = struct {
         ret_addr: usize,
     ): std.Result(^mut T, AllocError) {
         if comptime (@sizeOf(T) == 0) {
-            return .of(dangling(T));
+            return .ok(dangling(T));
         }
         return match (self.raw_alloc(@sizeOf(T), .of(T), ret_addr)) {
-            .some => |raw| .of(@ptrCast(^mut T, raw)),
-            .none => .fail(.out_of_memory),
+            .some => |raw| .ok(@ptrCast(^mut T, raw)),
+            .none => .err(.out_of_memory),
         };
     };
 
@@ -190,14 +190,14 @@ pub const Allocator = struct {
         // Guard the byte-count multiply against overflow before it reaches the allocator.
         let mut size: usize = undefined;
         if (@mulWithOverflow(@sizeOf(T), len, ^mut size)) {
-            return .fail(.out_of_memory);
+            return .err(.out_of_memory);
         }
         if (size == 0uz) {
-            return .of(@sliceFromPtr(dangling(T), len));
+            return .ok(@sliceFromPtr(dangling(T), len));
         }
         return match (self.raw_alloc(size, .of(T), ret_addr)) {
-            .some => |raw| .of(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
-            .none => .fail(.out_of_memory),
+            .some => |raw| .ok(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
+            .none => .err(.out_of_memory),
         };
     };
 
@@ -284,17 +284,17 @@ pub const Allocator = struct {
         const T = @TypeOf(mem[0]);
         if (new_len == 0uz) {
             self.free_with_ret_addr(mem, ret_addr);
-            return .of(@sliceFromPtr(mem.ptr, 0uz));
+            return .some(@sliceFromPtr(mem.ptr, 0uz));
         }
         if (mem.len == 0uz) {
-            return .empty;
+            return .none;
         }
         if comptime (@sizeOf(T) == 0) {
             return .of(@sliceFromPtr(mem.ptr, new_len));
         }
         let mut new_size: usize = undefined;
         if (@mulWithOverflow(@sizeOf(T), new_len, ^mut new_size)) {
-            return .empty;
+            return .none;
         }
         let mut old_size: usize = undefined;
         let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut old_size);
@@ -333,34 +333,34 @@ pub const Allocator = struct {
         }
         if (new_len == 0uz) {
             self.free_with_ret_addr(mem, ret_addr);
-            return .of(@sliceFromPtr(mem.ptr, 0uz));
+            return .ok(@sliceFromPtr(mem.ptr, 0uz));
         }
         if comptime (@sizeOf(T) == 0) {
             return .of(@sliceFromPtr(mem.ptr, new_len));
         }
         match (self.remap_with_ret_addr(mem, new_len, ret_addr)) {
-            .some => |remapped| return .of(remapped),
+            .some => |remapped| return .ok(remapped),
             .none => {},
         }
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = @min(new_len, mem.len);
         @memcpy(new_mem[0uz..copy_len], mem[0uz..copy_len]);
         self.free_with_ret_addr(mem, ret_addr);
-        return .of(new_mem);
+        return .ok(new_mem);
     };
 
     /// Copies `slice` to newly allocated memory. Caller owns the memory.
     pub const dupe = fn(self, comptime T: type, slice: []T): std.Result([]mut T, AllocError) {
         let new_buf = self.alloc_with_ret_addr(T, slice.len, @returnAddress())?;
         @memcpy(new_buf, slice);
-        return .of(new_buf);
+        return .ok(new_buf);
     };
 
     /// Copies `slice` to newly allocated memory, appending a null terminator. Caller owns the memory.
     pub const dupeZ = fn(self, comptime T: type, slice: []T): std.Result([:0]mut T, AllocError) {
         let mut len_with_null: usize = undefined;
         if (@addWithOverflow(slice.len, 1uz, ^mut len_with_null)) {
-            return .fail(.out_of_memory);
+            return .err(.out_of_memory);
         }
         let new_buf = self.alloc_with_ret_addr(T, len_with_null, @returnAddress())?;
         @memcpy(new_buf[0uz..slice.len], slice);
@@ -373,7 +373,7 @@ pub const Allocator = struct {
 
         let mut raw = Raw{ .ptr = new_buf.ptr, .len = slice.len };
         let z_slice = *(@ptrCast(^mut [:0]mut T, ^mut raw));
-        return .of(z_slice);
+        return .ok(z_slice);
     };
 };
 
@@ -466,7 +466,7 @@ pub const Allocator = struct {
         ): std.Option(^mut u8) {
             self.last_remap = ret_addr;
             // Refuse, so `realloc` exercises its alloc + copy + free fallback.
-            if (new_len > memory.len) return .empty;
+            if (new_len > memory.len) return .none;
             return std.heap.page_allocator.raw_remap(memory, alignment, new_len, ret_addr);
         };
 
@@ -536,7 +536,7 @@ pub const Allocator = struct {
     test Allocator "zero-byte requests never reach the implementation" {
         // Every request that reaches this allocator fails, so success here
         // means `Allocator` answered it without the vtable.
-        let mut state: FailingAllocator(.{ .fail_index = .of(0uz) }) =
+        let mut state: FailingAllocator(.{ .fail_index = .some(0uz) }) =
             .new(std.heap.page_allocator);
         let a = state.allocator();
         const Empty = struct {};

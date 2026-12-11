@@ -26,13 +26,13 @@ pub const Formatter = struct {
     /// Writes `bytes` as they are
     pub const write_all = fn(&mut self, bytes: []u8): Result(void, Error) {
         self.w.write_all(bytes)?;
-        return .done;
+        return .ok;
     };
 
     /// Writes one byte as it is
     pub const write_byte = fn(&mut self, b: u8): Result(void, Error) {
         self.w.write_byte(b)?;
-        return .done;
+        return .ok;
     };
 
     /// Formats `fmt_str` into the same writer, each placeholder with its own spec
@@ -87,7 +87,7 @@ pub const Formatter = struct {
     /// `inner` has no width, so `body` can format fields with the rest of the spec
     pub const padded = fn(&mut self, v: auto, body: auto): Result(void, Error) {
         let mut inner = self.spec;
-        inner.width = .empty;
+        inner.width = .none;
         let width = self.spec.width.unwrap_or(0);
         if (width == 0) {
             let mut plain: Formatter = .{ .spec = inner, .w = self.w, .depth = self.depth };
@@ -108,7 +108,7 @@ pub const Formatter = struct {
         let mut written: Formatter = .{ .spec = inner, .w = self.w, .depth = self.depth };
         body(v, &mut written)?;
         fmt.write_fill_n(self.w, self.spec.fill, padding - left)?;
-        return .done;
+        return .ok;
     };
 
     /// The writer, for code that wants the `dyn Writer` itself
@@ -130,7 +130,7 @@ pub const Formatter = struct {
     const new_line = fn(&mut self): Result(void, Error) {
         self.w.write_byte('\n')?;
         fmt.write_fill_n(self.w, ' ', self.depth * 4)?;
-        return .done;
+        return .ok;
     };
 };
 
@@ -151,14 +151,14 @@ impl Writer for DynSink {
 pub const DebugStruct = struct {
     f: &mut Formatter,
     fields: usize = 0,
-    failed: std.Option(Error) = .empty,
+    failed: std.Option(Error) = .none,
 
     /// Writes `.name = v`
     @[discardable] pub const field = fn(&mut self, name: []u8, v: auto): &mut DebugStruct {
         if (self.failed == .none) {
             match (self.write_field(name, v)) {
                 .ok => {},
-                .err => |e| self.failed = .of(e),
+                .err => |e| self.failed = .some(e),
             }
         }
         self.fields += 1;
@@ -168,7 +168,7 @@ pub const DebugStruct = struct {
     /// Closes the struct, returning the first write that failed
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
-            .some => |e| return .fail(e),
+            .some => |e| return .err(e),
             .none => {},
         }
         if (self.fields == 0) return self.f.write_all(".{ }");
@@ -196,7 +196,7 @@ pub const DebugStruct = struct {
         f.write_all(" = ")?;
         f.debug(v)?;
         if (f.spec.pretty()) f.write_byte(',')?;
-        return .done;
+        return .ok;
     };
 };
 
@@ -205,14 +205,14 @@ pub const DebugStruct = struct {
 pub const DebugList = struct {
     f: &mut Formatter,
     entries: usize = 0,
-    failed: std.Option(Error) = .empty,
+    failed: std.Option(Error) = .none,
 
     /// Writes one element
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugList {
         if (self.failed == .none) {
             match (self.write_entry(v)) {
                 .ok => {},
-                .err => |e| self.failed = .of(e),
+                .err => |e| self.failed = .some(e),
             }
         }
         self.entries += 1;
@@ -222,7 +222,7 @@ pub const DebugList = struct {
     /// Closes the list, returning the first write that failed
     pub const finish = fn(&mut self): Result(void, Error) {
         match (self.failed) {
-            .some => |e| return .fail(e),
+            .some => |e| return .err(e),
             .none => {},
         }
         if (self.entries == 0) return self.f.write_all("[]");
@@ -244,7 +244,7 @@ pub const DebugList = struct {
         if (f.spec.pretty()) f.new_line()?;
         f.debug(v)?;
         if (f.spec.pretty()) f.write_byte(',')?;
-        return .done;
+        return .ok;
     };
 };
 
@@ -290,7 +290,7 @@ const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Res
             else format_list(f, value, mode),
         .vector => |info| format_vector(f, value, info.len, mode),
         // `{:p}` is where the reference points, anything else what it points at
-        .reference => if (spec.kind == .of(.p)) format_address(f, @intFromPtr(^*value))
+        .reference => if (spec.kind == .some(.p)) format_address(f, @intFromPtr(^*value))
             else write_value(f, *value, mode),
         .pointer => format_address(f, @intFromPtr(value)),
         .struct, .union => if comptime (mode == .debug) debug_of(&value, f)
@@ -319,7 +319,7 @@ const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Resu
     // Leaving out kind for text is implicitly `s`
     match (spec.kind.unwrap_or(.s)) {
         .s => {},
-        _ => return .fail(.bad_spec),
+        _ => return .err(.bad_spec),
     }
 
     let len = match (spec.precision) {
@@ -346,7 +346,7 @@ const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Resu
     }
     f.write_byte('"')?;
     fmt.write_fill_n(f.w, spec.fill, padding - left)?;
-    return .done;
+    return .ok;
 };
 
 /// How many bytes `write_escaped` writes for `c`
@@ -373,14 +373,14 @@ const write_escaped = fn(f: &mut Formatter, c: u8): Result(void, Error) {
         },
         _ => f.write_byte(c)?,
     }
-    return .done;
+    return .ok;
 };
 
 /// Formats text, where a precision caps how many bytes are written
 const format_str = fn(f: &mut Formatter, text: []u8): Result(void, Error) {
     match (f.spec.kind.unwrap_or(.s)) {
         .s => {},
-        _ => return .fail(.bad_spec),
+        _ => return .err(.bad_spec),
     }
     return f.pad(text);
 };
@@ -389,11 +389,11 @@ const format_str = fn(f: &mut Formatter, text: []u8): Result(void, Error) {
 const format_address = fn(f: &mut Formatter, address: usize): Result(void, Error) {
     match (f.spec.kind.unwrap_or(.p)) {
         .p, .x => {},
-        _ => return .fail(.bad_spec),
+        _ => return .err(.bad_spec),
     }
     let mut hex_spec = f.spec;
     hex_spec.alt = true;
-    hex_spec.kind = .of(.x);
+    hex_spec.kind = .some(.x);
     return int.format(f.w, address, hex_spec);
 };
 

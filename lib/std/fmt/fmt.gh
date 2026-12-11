@@ -145,7 +145,7 @@ pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(
         }
         cursor = parsed.next;
     }
-    return .done;
+    return .ok;
 };
 
 /// Formats `fmt` into `buf`, returning the written prefix of `buf`.
@@ -153,7 +153,7 @@ pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(
 pub const buf_print = fn(buf: []mut u8, comptime fmt: []u8, args...): Result([]u8, Error) {
     let mut stream: std.io.FixedBufferStream = .{ .buf = buf };
     format(&mut stream, fmt, args...)?;
-    return .of(buf[..stream.pos]);
+    return .ok(buf[..stream.pos]);
 };
 
 pub const AllocPrintError = Error || std.mem.AllocError;
@@ -168,7 +168,7 @@ pub const alloc_print = fn(
     let buf = allocator.alloc(u8, count(fmt, args...))?;
     errdefer allocator.free(buf);
     _ = buf_print(buf, fmt, args...)?;
-    return .of(buf);
+    return .ok(buf);
 };
 
 /// The number of bytes `format` writes for `fmt` and `args`
@@ -463,14 +463,14 @@ test format "quotes and escapes text under {:?}" {
 }
 
 test format "options and results" {
-    let some: std.Option(i32) = .of(5);
-    let none: std.Option(i32) = .empty;
-    let ok: std.Result(u8, Error) = .of(7);
-    let err: std.Result(u8, Error) = .fail(.bad_spec);
+    let some: std.Option(i32) = .some(5);
+    let none: std.Option(i32) = .none;
+    let ok: std.Result(u8, Error) = .ok(7);
+    let err: std.Result(u8, Error) = .err(.bad_spec);
     check("some(5) none", "{:?} {:?}", some, none);
     check("ok(7) err(bad_spec)", "{:?} {:?}", ok, err);
     check("some(0x5)", "{:#x?}", some);
-    check("some(\"hi\")", "{:?}", std.Option([]u8).of("hi"));
+    check("some(\"hi\")", "{:?}", @as(std.Option([]u8), .some("hi")));
 }
 
 test alloc_print "allocates exactly the formatted output" {
@@ -645,7 +645,7 @@ test format "reports runtime spec errors" {
         pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
             _ = self;
             _ = bytes;
-            return .fail(.no_space);
+            return .err(.no_space);
         };
     }
 }
@@ -752,8 +752,8 @@ test Formatter "value takes the interface a type has" {
 
 test format "a failing writer's error reaches the caller" {
     let mut full: Full = .{};
-    @expect(format(&mut full, "{}", 1) == .fail(.no_space));
-    @expect(format(&mut full, "{:?}", Slot{ .num = 1, .count = 2 }) == .fail(.no_space));
+    @expect(format(&mut full, "{}", 1) == .err(.no_space));
+    @expect(format(&mut full, "{:?}", Slot{ .num = 1, .count = 2 }) == .err(.no_space));
     let c: Celsius = .{ .degrees = 1 };
-    @expect(format(&mut full, "x{:#?}", c) == .fail(.no_space));
+    @expect(format(&mut full, "x{:#?}", c) == .err(.no_space));
 }

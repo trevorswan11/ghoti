@@ -44,8 +44,8 @@ const node_capacity = fn(addr: usize): usize {
 const aligned_index = fn(buf: usize, end_index: usize, alignment: Alignment): std.Option(usize) {
     let mask = alignment.to_byte_units() - 1uz;
     let mut bumped: usize = undefined;
-    if (@addWithOverflow(buf + end_index, mask, &mut bumped)) return .empty;
-    return .of((bumped & ~mask) - buf);
+    if (@addWithOverflow(buf + end_index, mask, &mut bumped)) return .none;
+    return .some((bumped & ~mask) - buf);
 };
 
 /// An allocator that wraps another allocator and provides an interface that
@@ -110,9 +110,9 @@ pub const ArenaAllocator = struct {
     /// keeps the block it had.
     pub const reset = fn(&mut self, mode: ResetMode): bool {
         let limit: std.Option(usize) = match (mode) {
-            .free_all => .of(0uz),
-            .retain_capacity => .empty,
-            .retain_with_limit => |l| .of(l),
+            .free_all => .some(0uz),
+            .retain_capacity => .none,
+            .retain_with_limit => |l| .some(l),
         };
         let capacity = self.query_capacity();
         let new_capacity = match (limit) {
@@ -197,14 +197,14 @@ impl mem.AllocatorVTable for ArenaAllocator {
             let end = math.add(start, len)?;
             if (end <= prev_capacity) {
                 node.end_index = end;
-                return .of(@ptrFromInt(^mut u8, buf + start));
+                return .some(@ptrFromInt(^mut u8, buf + start));
             }
             // Growing the current block in place keeps everything contiguous.
             let new_size = math.add(node_header, end)?;
             if (self.backing.raw_resize(node_slice(addr), node_alignment, new_size, ret_addr)) {
                 node.size = new_size;
                 node.end_index = end;
-                return .of(@ptrFromInt(^mut u8, buf + start));
+                return .some(@ptrFromInt(^mut u8, buf + start));
             }
         }
 
@@ -217,7 +217,7 @@ impl mem.AllocatorVTable for ArenaAllocator {
         let start = aligned_index(buf, 0uz, alignment)?;
         *node_at(addr) = .{ .size = size, .end_index = start + len, .next = self.blocks };
         self.blocks = addr;
-        return .of(@ptrFromInt(^mut u8, buf + start));
+        return .some(@ptrFromInt(^mut u8, buf + start));
     };
 
     pub const resize = fn(
@@ -247,9 +247,9 @@ impl mem.AllocatorVTable for ArenaAllocator {
         ret_addr: usize,
     ): std.Option(^mut u8) {
         if (self.resize(memory, alignment, new_len, ret_addr)) {
-            return .of(memory.ptr);
+            return .some(memory.ptr);
         }
-        return .empty;
+        return .none;
     };
 
     pub const free = fn(
@@ -474,7 +474,7 @@ test ArenaAllocator "reset while retaining a buffer" {
 
 /// Fails every backing allocation from the `index`-th on
 @[testing] const oom_at_backing_call = fn(comptime index: usize): void {
-    let mut failing: FailingAllocator(.{ .fail_index = .of(index) }) =
+    let mut failing: FailingAllocator(.{ .fail_index = .some(index) }) =
         .new(std.heap.page_allocator);
     let mut arena: ArenaAllocator = .new(failing.allocator());
     let a = arena.allocator();
