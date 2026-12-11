@@ -36,6 +36,8 @@ class lsp_session {
         bool initialize{true};
         // The server to run, when not the `ghoti` beside the tests
         stdx::option<std::filesystem::path> binary{};
+        // More arguments for `ghoti lsp`
+        std::vector<std::string> arguments{};
     };
 
   public:
@@ -87,6 +89,10 @@ class lsp_session {
     [[nodiscard]] auto published_version(std::string_view uri) const -> stdx::option<i64>;
     // How many times `uri`'s diagnostics have been published
     [[nodiscard]] auto publications(std::string_view uri) const -> usize;
+    // The `params` of every notification the server sent with `method`, in order
+    [[nodiscard]] auto notifications(std::string_view method) const -> std::vector<lsp::json>;
+    // The last notification with `method`, reading messages until there is one
+    auto await_notification(std::string_view method) -> lsp::json;
     // The method of every request the server sent, in order
     [[nodiscard]] auto server_requests() const -> const std::vector<std::string>& {
         return server_requests_;
@@ -131,6 +137,7 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, usize> awaited_;
     bool                                             shut_down_{false};
     lsp::json                                        configuration_;
+    std::vector<std::pair<std::string, lsp::json>>   notifications_;
 };
 
 } // namespace ghoti::tests

@@ -60,6 +60,7 @@ class parser {
     i32 lsp_workspace_file_cap_{static_cast<i32>(lsp::DEFAULT_WORKSPACE_FILE_CAP)};
     // The analysis flags `ghoti lsp` takes as defaults under the editor's settings
     cmd::build::raw_options lsp_analysis_opts_;
+    std::string             lsp_log_file_;
 
 #if GHOTI_WINDOWS
     win32::rich_console console_;

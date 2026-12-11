@@ -107,7 +107,11 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
             .workspace_file_cap = static_cast<usize>(lsp_workspace_file_cap_),
         };
         return stdx::make_box<cmd::lsp_server>(
-            error_stream_, std::chrono::milliseconds{lsp_debounce_ms_}, std::move(defaults));
+            error_stream_,
+            std::chrono::milliseconds{lsp_debounce_ms_},
+            std::move(defaults),
+            lsp_log_file_.empty() ? stdx::none
+                                  : stdx::option<std::filesystem::path>{lsp_log_file_});
     }
 
     if (build_obj_cmd->parsed()) {
@@ -177,6 +181,10 @@ auto parser::setup_lsp_subcmd() -> gsl::not_null<CLI::App*> {
                     "Maximum number of files to discover during workspace-wide file discovery")
         ->default_val(lsp_workspace_file_cap_)
         ->check(CLI::NonNegativeNumber);
+    sub->add_option("--log-file",
+                    lsp_log_file_,
+                    "Append what the server does to this file, as well as to stderr")
+        ->type_name("FILE");
     sub->add_option("-m,--module",
                     lsp_analysis_opts_.module_raw_args,
                     "Register a library module (format: <name>,<path>)");

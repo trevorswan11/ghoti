@@ -40,12 +40,22 @@ namespace {
 
 lsp_session::lsp_session() : lsp_session{options{}} {}
 
+namespace {
+
+// `ghoti lsp` with `opts`' debounce and arguments
+[[nodiscard]] auto server_argv(lsp_session::options& opts) -> std::vector<std::string> {
+    std::vector<std::string> argv{opts.binary.value_or(ghoti_binary_path()).string(),
+                                  "lsp",
+                                  "--debounce-ms",
+                                  std::move(opts.debounce_ms)};
+    argv.insert(argv.end(), opts.arguments.begin(), opts.arguments.end());
+    return argv;
+}
+
+} // namespace
+
 lsp_session::lsp_session(options opts)
-    : proc_{stdx::make_box<piped_process>(
-          mock_argv{std::vector<std::string>{opts.binary.value_or(ghoti_binary_path()).string(),
-                                             "lsp",
-                                             "--debounce-ms",
-                                             std::move(opts.debounce_ms)}})} {
+    : proc_{stdx::make_box<piped_process>(mock_argv{server_argv(opts)})} {
     REQUIRE(proc_->is_running());
     configuration_ = std::move(opts.configuration);
     if (!opts.initialize) { return; }
@@ -198,6 +208,23 @@ auto lsp_session::await_diagnostics(std::string_view uri) -> void {
     }
 }
 
+auto lsp_session::notifications(std::string_view method) const -> std::vector<lsp::json> {
+    std::vector<lsp::json> out;
+    for (const auto& [sent, params] : notifications_) {
+        if (sent == method) { out.push_back(params); }
+    }
+    return out;
+}
+
+auto lsp_session::await_notification(std::string_view method) -> lsp::json {
+    while (notifications(method).empty()) {
+        auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
+        REQUIRE(message);
+        keep(*message);
+    }
+    return notifications(method).back();
+}
+
 auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
     const auto key{document_key(uri)};
     awaited_.insert_or_assign(key, published_[key]);
@@ -206,6 +233,9 @@ auto lsp_session::expect_diagnostics(std::string_view uri) -> void {
 auto lsp_session::keep(const lsp::json& notification) -> void {
     if (notification.contains("id") && notification.contains("method")) {
         server_requests_.emplace_back(notification.value("method", ""));
+    } else if (notification.contains("method")) {
+        notifications_.emplace_back(notification.value("method", ""),
+                                    lsp::json{notification["params"]});
     }
     if (notification.member("method") == "workspace/configuration") {
         auto       sections = lsp::json::array();
