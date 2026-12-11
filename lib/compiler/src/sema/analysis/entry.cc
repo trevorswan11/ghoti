@@ -332,8 +332,7 @@ auto compilation::analyze_test(const unit& u, decl_id decl) -> void {
         return;
     }
 
-    // A test written in an aggregate names its members, which are analyzed as the aggregate's
-    // once the declarations holding it are, outermost first, whatever order the module lists
+    // A test written in an aggregate names its members
     std::vector<decl_id> holders;
     for (auto owner{d.owner}; owner;) {
         const auto declaring{m.declaring_decl(*owner)};
