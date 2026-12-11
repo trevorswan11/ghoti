@@ -42,6 +42,8 @@ constexpr std::array PROBES{
     probe{"has_marker", R"((@typeInfo(struct { x: i32 }).@"struct".fields[0], i32))"},
     probe{"require_tagged", R"((std.Option(i32), "x"))"},
     probe{"tag_index", R"((std.Option(i32), "none"))"},
+    probe{"callable", "(fn(): i32)"},
+    probe{"return_type", "(fn(): i32)"},
 };
 
 [[nodiscard]] auto probe_of(std::string_view name) -> std::string_view {
