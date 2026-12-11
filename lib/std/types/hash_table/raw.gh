@@ -3,11 +3,21 @@ import std;
 import "control.gh" as control;
 
 const Pair = std.Pair;
-const Layout = std.mem.Layout;
+const mem = std.mem;
+const Layout = mem.Layout;
 const math = std.math;
 
 const Tag = control.Tag;
 const Group = control.Group;
+
+/// Computes `std.mem.offset_from`.
+///
+/// Asserts that `to` >= `from`
+@[inline(.always)] const offset_from = fn(to: ^auto, from: @TypeOf(to)): usize {
+    let diff = mem.offset_from(to, from);
+    @assert(diff >= 0);
+    return @intCast(diff);
+};
 
 /// Primary hash function, used to select the initial bucket to probe from.
 @[inline(.always)] pub const h1 = fn(hash: u64): usize {
@@ -58,8 +68,7 @@ pub const TableLayout = struct {
     ): std.Option(Pair(Layout, usize)) {
         @assert(math.is_power_of_two(buckets));
 
-        let .{ .size = |size|, .ctrl_align = |ctrl_align| } = self;
-        // Manual layout calculation since Layout methods are not yet stable.
+        let .{ .|size|, .|ctrl_align| } = self;
         let ctrl_offset =
             size.checked_mul(buckets)?.checked_add(ctrl_align - 1)? & ~(ctrl_align - 1);
         let len = ctrl_offset.checked_add(buckets + Group.width)?;
@@ -70,3 +79,186 @@ pub const TableLayout = struct {
         return .of(.new(.from_size_align(len, ctrl_align), ctrl_offset));
     };
 };
+
+/// A reference to a hash table bucket containing a `T`.
+///
+/// This is usually just a pointer to the element itself. However if the element
+/// is a ZST, then we instead track the index of the element in the table so
+/// that `erase` works properly.
+pub const Bucket = fn(comptime T: type): type {
+    return struct {
+        /// This is a pointer to next element rather than element itself.
+        /// Needed to maintain pointer arithmetic invariants, as
+        /// keeping direct pointer to element introduces difficulty.
+        ptr: ^mut T,
+
+        const Self = @This();
+        const ZST = @sizeOf(T) == 0;
+
+        pub const new = fn(ptr: ^mut T): Self {
+            return .{ .ptr = ptr };
+        };
+
+        /// Creates a [`Bucket`] that contains a pointer to the data.
+        /// The pointer calculation is performed by calculating the
+        /// offset from given `base` pointer (convenience for
+        /// `base - index`).
+        ///
+        /// `index` is in units of `T`; e.g., an `index` of 3 represents a pointer
+        /// offset of `3 * @sizeOf(T)` bytes.
+        ///
+        /// If the `T` is a ZST, then we instead track the index of the element
+        /// in the table so that `erase` works properly (return
+        /// `@ptrFromInt(^mut T, index + 1)`)
+        @[inline(.always)] pub const from_base_index = fn(base: ^mut T, index: usize): Self {
+            // If @sizeOf(T) != 0 then return a pointer to an `element` in
+            // the data part of the table (we start counting from "0", so that
+            // in the expression T[last], the "last" index actually one less than the
+            // "buckets" number in the table, i.e. "last = RawTableInner.bucket_mask"):
+            //
+            //                   `from_base_index(base, 1).as_ptr()` returns a pointer that
+            //                   points here in the data part of the table
+            //                   (to the start of T1)
+            //                        |
+            //                        |        `base: ^mut T` must point here
+            //                        |         (to the end of T0 or to the start of C0)
+            //                        v         v
+            // [Padding], Tlast, ..., |T1|, T0, |C0, C1, ..., Clast
+            //                           ^
+            //                           `from_base_index(base, 1)` returns a pointer
+            //                           that points here in the data part of the table
+            //                           (to the end of T1)
+            //
+            // where: T0...Tlast - our stored data; C0...Clast - control bytes
+            // or metadata for data.
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(^mut T, index + 1) else base - index;
+            return new(ptr);
+        };
+
+        /// Calculates the index of a [`Bucket`] as distance between two pointers
+        /// (convenience for `offset_from(base, self.ptr)`).
+        /// The returned value is in units of T: the distance in bytes divided by
+        /// [`@sizeOf(T)`].
+        ///
+        /// If the `T` is a ZST, then we return the index of the element in
+        /// the table so that `erase` works properly (return `@intFromPtr(self.ptr) - 1`).
+        ///
+        /// This function is the inverse of [`from_base_index`].
+        @[inline(.always)] pub const to_base_index = fn(self, base: ^mut T): usize {
+            // If @sizeOf(T) != 0 then return an index under which we used to store the
+            // `element` in the data part of the table (we start counting from "0", so
+            // that in the expression T[last], the "last" index actually is one less than the
+            // "buckets" number in the table, i.e. "last = RawTableInner.bucket_mask").
+            // For example for 5th element in table calculation is performed like this:
+            //
+            //                        @sizeOf(T)
+            //                          |
+            //                          |         `self = from_base_index(base, 5)` that returns pointer
+            //                          |         that points here in the data part of the table
+            //                          |         (to the end of T5)
+            //                          |           |                    `base: ^mut T` must point here
+            //                          v           |                    (to the end of T0 or to the start of C0)
+            //                        /???\         v                      v
+            // [Padding], Tlast, ..., |T10|, ..., T5|, T4, T3, T2, T1, T0, |C0, C1, C2, C3, C4, C5, ..., C10, ..., Clast
+            //                                      \__________  __________/
+            //                                                 \/
+            //                                     `bucket.to_base_index(base)` = 5
+            //                                     (@intFromPtr(base) - @intFromPtr(self.ptr)) / @sizeOf(T)
+            //
+            // where: T0...Tlast - our stored data; C0...Clast - control bytes or metadata for data.
+            return if comptime (ZST) @intFromPtr(self.ptr) - 1 else offset_from(base, self.ptr);
+        };
+
+        /// Create a new [`Bucket`] that is offset from the `self` by the given
+        /// `offset`. The pointer calculation is performed by calculating the
+        /// offset from `self` pointer (convenience for `self.ptr - offset`).
+        /// This function is used for iterators.
+        ///
+        /// `offset` is in units of `T`; e.g., a `offset` of 3 represents a pointer
+        /// offset of `3 * @sizeOf(T)` bytes.
+        @[inline(.always)] pub const next_n = fn(self, offset: usize): Self {
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(^mut T, @intFromPtr(self.ptr) + offset)
+                else self.ptr - offset;
+            return new(ptr);
+        };
+
+        /// Acquires the raw pointer to the element, one before `ptr`.
+        ///
+        /// If the `T` is a ZST, this is a dangling pointer aligned for `T`.
+        @[inline(.always)] pub const as_ptr = fn(self): ^mut T {
+            return if comptime (ZST) @ptrFromInt(^mut T, @alignOf(T)) else self.ptr - 1;
+        };
+
+        /// Reads the `value` from `self`
+        @[inline(.always)] pub const read = fn(self): T {
+            return *self.as_ptr();
+        };
+
+        /// Overwrites a memory location with the given `value`
+        @[inline(.always)] pub const write = fn(self, val: T): void {
+            *self.as_ptr() = val;
+        };
+
+        /// Acquires a constant reference to the element.
+        ///
+        /// It is invalidated when the table resizes or is freed.
+        @[inline(.always)] pub const as_ref = fn(self): &T {
+            return &*self.as_ptr();
+        };
+
+        /// Acquires a mutable reference to the element.
+        ///
+        /// It is invalidated when the table resizes or is freed.
+        @[inline(.always)] pub const as_mut = fn(self): &mut T {
+            return &mut *self.as_ptr();
+        };
+    };
+};
+
+test Bucket "indexes back from the base" {
+    // Data is laid out backwards from the control bytes: T3, T2, T1, T0 | C0 ...
+    let mut data = [_]mut u32{ 30, 20, 10, 0 };
+    let base: ^mut u32 = ^mut data[3] + 1;
+    const B = Bucket(u32);
+
+    for (0..4) |i| {
+        let bucket = B.from_base_index(base, i);
+        @expect(bucket.to_base_index(base) == i);
+        @expect(bucket.as_ptr() == ^mut data[3 - i]);
+        @expect(bucket.read() == @as(u32, @intCast(i)) * 10);
+        @expect(*bucket.as_ref() == @as(u32, @intCast(i)) * 10);
+    }
+
+    // `next_n` walks towards higher indices, which are lower addresses
+    let first = B.from_base_index(base, 0);
+    @expect(first.next_n(0).to_base_index(base) == 0);
+    @expect(first.next_n(3).to_base_index(base) == 3);
+    @expect(B.from_base_index(base, 1).next_n(2).read() == 30);
+}
+
+test Bucket "writes through to its element" {
+    let mut data = [_]mut u64{ 0, 0, 0, 0 };
+    let base: ^mut u64 = ^mut data[3] + 1;
+    const B = Bucket(u64);
+
+    B.from_base_index(base, 0).write(7);
+    B.from_base_index(base, 2).write(9);
+    *B.from_base_index(base, 3).as_mut() += 5;
+    @expect(data[3] == 7);
+    @expect(data[2] == 0);
+    @expect(data[1] == 9);
+    @expect(data[0] == 5);
+}
+
+test Bucket "of a ZST tracks its index" {
+    const Empty = struct {};
+
+    const B = Bucket(Empty);
+    let base = @ptrFromInt(^mut Empty, 1);
+    let bucket = B.from_base_index(base, 5);
+    @expect(bucket.to_base_index(base) == 5);
+    @expect(bucket.next_n(2).to_base_index(base) == 7);
+    @expect(@intFromPtr(bucket.as_ptr()) == @alignOf(Empty));
+    bucket.write(.{});
+    _ = bucket.read();
+}

@@ -4,10 +4,10 @@
 //! - https://github.com/rust-lang/hashbrown
 import std;
 
-import "control.gh" as control;
-
-const Tag = control.Tag;
+import "control.gh" as _;
+import "raw.gh" as _;
 
 test {
     import "control.gh";
+    import "raw.gh";
 }
