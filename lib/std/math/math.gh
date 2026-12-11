@@ -515,7 +515,35 @@ test IntFittingRange {
     @expect(IntFittingRange(-1, 123456789123456798123456789) == i88);
 }
 
-/// Returns the next power of two (if the value is not already a power of two).
+/// Returns the nearest power of two less than or equal to `value`, or
+/// zero if `value` is less than or equal to zero.
+pub const floor_power_of_two = fn(comptime T: type, value: T): T where (@typeInfo(T) == .int) {
+    const uT = @Int(.unsigned, @typeInfo(T).int.bits);
+    if (value <= 0) return 0;
+    return @as(T, 1) << log2_int(uT, @intCast(value));
+};
+
+@[testing] const test_floor_power_of_two = fn(): void {
+    @expect(floor_power_of_two(u32, 63) == 32);
+    @expect(floor_power_of_two(u32, 64) == 64);
+    @expect(floor_power_of_two(u32, 65) == 64);
+    @expect(floor_power_of_two(u32, 0) == 0);
+    @expect(floor_power_of_two(u4, 7) == 4);
+    @expect(floor_power_of_two(u4, 8) == 8);
+    @expect(floor_power_of_two(u4, 9) == 8);
+    @expect(floor_power_of_two(u4, 0) == 0);
+    @expect(floor_power_of_two(i4, 7) == 4);
+    @expect(floor_power_of_two(i4, -8) == 0);
+    @expect(floor_power_of_two(i4, -1) == 0);
+    @expect(floor_power_of_two(i4, 0) == 0);
+};
+
+test floor_power_of_two {
+    test_floor_power_of_two();
+    comptime test_floor_power_of_two();
+}
+
+/// Returns the next power of two greater than or equal to `value`.
 /// Only unsigned integers can be used. Zero is not an allowed input.
 /// Result is a type with 1 more bit than the input type.
 pub const ceil_power_of_two_promote = fn(
@@ -550,13 +578,11 @@ test ceil_power_of_two_promote {
 /// Returns the next power of two (if the value is not already a power of two).
 /// Only unsigned integers can be used. Zero is not an allowed input.
 /// If the value doesn't fit, returns an error.
-pub const ceil_power_of_two = fn(comptime T: type, value: T): std.Option(T) {
+pub const ceil_power_of_two = fn(
+    comptime T: type,
+    value: T,
+): std.Option(T) where (@typeInfo(T) == .int and @typeInfo(T).int.signedness == .unsigned) {
     const info = @typeInfo(T);
-    comptime {
-        @assert(info == .int);
-        @assert(info.int.signedness == .unsigned);
-    }
-
     const PromotedType = @Int(.unsigned, info.int.bits + 1);
     const overflow_bit = @as(PromotedType, 1) << info.int.bits;
     let x = ceil_power_of_two_promote(T, value);
