@@ -5,7 +5,7 @@
 import std;
 
 import "control.gh" as control;
-import "bucket.gh" as bucket;
+import "bucket.gh" as bucket_;
 
 const Pair = std.Pair;
 const Option = std.Option;
@@ -21,12 +21,12 @@ const Group = control.Group;
 const ProbeSeq = control.ProbeSeq;
 const h1 = control.h1;
 
-const Bucket = bucket.Bucket;
-const TableLayout = bucket.TableLayout;
-const capacity_to_buckets = bucket.capacity_to_buckets;
-const bucket_mask_to_capacity = bucket.bucket_mask_to_capacity;
-const maximum_buckets_in = bucket.maximum_buckets_in;
-const offset_from = bucket.offset_from;
+const Bucket = bucket_.Bucket;
+const TableLayout = bucket_.TableLayout;
+const capacity_to_buckets = bucket_.capacity_to_buckets;
+const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
+const maximum_buckets_in = bucket_.maximum_buckets_in;
+const offset_from = bucket_.offset_from;
 
 /// Non-generic part of `RawTable` which allows functions to be instantiated only once regardless
 /// of how many different key-value types are used.
@@ -417,6 +417,30 @@ const RawTableInner = struct {
 
     @[inline(.always)] const is_empty_singleton = fn(&self): bool {
         return self.bucket_mask == 0;
+    };
+
+    /// Returns pointer to one past last `data` element in the table as viewed from
+    /// the start point of the allocation (convenience for `self.ctrl.cast()`).
+    ///
+    /// This function actually returns a pointer to the end of the `data element` at
+    /// index "0" (zero).
+    ///
+    /// The caller must ensure that the `RawTableInner` outlives the returned [`NonNull<T>`],
+    /// otherwise using it may result in [`undefined behavior`].
+    @[inline(.always)] const data_end = fn(&self, comptime T: type): ^mut T {
+        return @ptrCast(^mut T, self.ctrl);
+    };
+
+    /// Returns a raw `*mut u8` pointer to the start of the `data` element in the table
+    /// (convenience for `self.data_end::<u8>().as_ptr().sub((index + 1) * size_of)`).
+    ///
+    /// The caller must ensure that the `RawTableInner` outlives the returned `*mut u8`,
+    /// otherwise using it may result in [`undefined behavior`].
+    @[inline(.always)] const bucket_ptr = fn(&self, index: usize, size_of: usize): ^mut u8 {
+        @assert(self.bucket_mask != 0);
+        @assert(index < self.num_buckets());
+        let base = self.data_end(u8);
+        return base - (index + 1) * size_of;
     };
 
     /// Returns an iterator-like object for a probe sequence on the table.
