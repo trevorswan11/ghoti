@@ -271,7 +271,7 @@ test Alignment "methods agree with the free functions" {
 /// The size and alignment of a type
 pub const Layout = struct {
     pub size: usize,
-    pub align: usize,
+    pub align: Alignment,
 
     /// The size and alignment of a type T
     pub const new = fn(comptime T: type): Layout {
@@ -280,7 +280,7 @@ pub const Layout = struct {
 
     /// Construct a `Layout` from an explicit size and alignment
     pub const from_size_align = fn(size: usize, align: usize): Layout {
-        return .{ .size = size, .align = align };
+        return .{ .size = size, .align = .from_byte_units(align) };
     };
 };
 
