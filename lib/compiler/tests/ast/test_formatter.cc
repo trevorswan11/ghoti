@@ -481,6 +481,28 @@ TEST_CASE("formatter keeps a trailing comment on an interior if-chain arm") {
     CHECK(format_source(source) == source);
 }
 
+TEST_CASE("formatter keeps a comment between an inline if's head and its value above the value") {
+    constexpr std::string_view written{
+        R"(const f = fn(comptime T: type, base: ^mut T, index: usize): ^mut T {
+    let ptr: ^mut T = if (@sizeOf(T) == 0)
+                // Test
+                @ptrFromInt(^mut T, index + 1) else base - index;
+    return ptr;
+};
+)"};
+    constexpr std::string_view formatted{
+        R"(const f = fn(comptime T: type, base: ^mut T, index: usize): ^mut T {
+    let ptr: ^mut T = if (@sizeOf(T) == 0)
+        // Test
+        @ptrFromInt(^mut T, index + 1)
+        else base - index;
+    return ptr;
+};
+)"};
+    CHECK(format_source(written) == formatted);
+    CHECK(format_source(formatted) == formatted);
+}
+
 TEST_CASE("formatter keeps a comment between an if's closing brace and its else") {
     constexpr std::string_view source{R"(const f = fn(a: i32): i32 {
     if (a > 0) {

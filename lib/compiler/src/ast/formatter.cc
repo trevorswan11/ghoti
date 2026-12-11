@@ -1749,8 +1749,11 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
 
         // A value arm too wide for its head's line moves under it before its own operands split
         if (n.alternate && ast_.get_as_opt<expr_stmt>(n.consequence)) {
+            // A comment between the head and the value stays above the value, not inside it
+            const auto leading{
+                consume_leading_comments(ast_.location_of(n.consequence).line, false)};
             head.emplace_back(doc_manager_.group(doc_manager_.nest(
-                doc_manager_.concat({doc_manager_.line(), format(n.consequence)}))));
+                doc_manager_.concat({doc_manager_.line(), leading, format(n.consequence)}))));
         } else {
             head.emplace_back(doc_manager_.text(" "));
             head.emplace_back(n.alternate ? format(n.consequence) : tail_clause(id, n.consequence));
