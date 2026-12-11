@@ -101,22 +101,147 @@ const RawTableInner = struct {
         return .of(result);
     };
 
+    /// Fixes up an insertion index returned by the `find_insert_index_in_group` method.
+    ///
+    /// In tables smaller than the group width (`self.num_buckets() < Group.width`), trailing control
+    /// bytes outside the range of the table are filled with `Tag.empty` entries. These will unfortunately
+    /// trigger a match of [`RawTableInner::find_insert_index_in_group`] function. This is because
+    /// the `.some(bit)` returned by `group.match_empty_or_deleted().lowest_set_bit()` after masking
+    /// (`(probe_seq.pos + bit) & self.bucket_mask`) may point to a full bucket that is already occupied.
+    /// We detect this situation here and perform a second scan starting at the beginning of the table.
+    /// This second scan is guaranteed to find an empty slot (due to the load factor) before hitting the
+    /// trailing control bytes (containing `Tag.empty` bytes).
+    ///
+    /// If this function is called correctly, it is guaranteed to return an index of an empty or
+    /// deleted bucket in the range `0..self.num_buckets()`
+    @[inline(.always)] const fix_insert_index = fn(&self, index: usize): usize {
+        if (self.is_bucket_full(index)) {
+            @branchHint(.cold);
+            @assert(self.bucket_mask < Group.width);
+            index = Group.load_aligned(self.ctrl_ptr(0)).match_empty_or_deleted().lowest_set_bit()!;
+        }
+        return index;
+    };
+
+    /// Finds the position to insert something in a group.
+    ///
+    /// **This may have false positives and must be fixed up with `fix_insert_index`
+    /// before it's used.**
+    ///
+    /// The function is guaranteed to return the index of an empty or deleted [`Bucket`]
+    /// in the range `0..self.num_buckets()` (`0..=self.bucket_mask`).
+    @[inline(.always)] const find_insert_index_in_group = fn(
+        &self,
+        group: &Group,
+        probe: &ProbeSeq,
+    ): Option(usize) {
+        if (group.match_empty_or_deleted().lowest_set_bit()) |bit| {
+            return .of((probe.pos + bit) & self.bucket_mask);
+        }
+        return .empty;
+    };
+
+    /// Searches for an element in the table, or a potential slot where that element could
+    /// be inserted (an empty or deleted [`Bucket`] index).
+    ///
+    /// This uses dynamic dispatch to reduce the amount of code generated, but that is
+    /// eliminated by LLVM optimizations.
+    ///
+    /// This function does not make any changes to the `data` part of the table, or any
+    /// changes to the `items` or `growth_left` field of the table.
+    ///
+    /// The table must have at least 1 empty or deleted `bucket`, otherwise, if the
+    /// `eq: &mut dyn FnMut(usize) -> bool` function does not return `true`, this function
+    /// will never return (will go into an infinite loop) for tables larger than the group
+    /// width, or return an index outside of the table indices range if the table is less
+    /// than the group width.
+    ///
+    /// This function is guaranteed to provide the `eq: &mut dyn FnMut(usize) -> bool`
+    /// function with only `FULL` buckets' indices and return the `index` of the found
+    /// element (as `Ok(index)`). If the element is not found and there is at least 1
+    /// empty or deleted [`Bucket`] in the table, the function is guaranteed to return
+    /// an index in the range `0..self.num_buckets()`, but in any case, if this function
+    /// returns `Err`, it will contain an index in the range `0..=self.num_buckets()`.
+    @[inline(.always)] const find_or_find_insert_index_inner = fn(
+        &self,
+        hash: u64,
+        eq: &dyn Fn(index: usize): bool,
+    ): Result(usize, usize) {
+        let mut insert_index: Option(usize) = .empty;
+
+        let tag_hash: Tag = .new(hash);
+        let mut probe = self.probe_seq(hash);
+
+        loop {
+            let group = Group.load(self.ctrl_ptr(probe.pos));
+
+            let mut iter = group.match_tag(tag_hash).iter();
+            while (iter.next()) |bit| {
+                let index = (probe.pos + bit) & self.bucket_mask;
+                if (eq(index)) {
+                    @branchHint(.likely);
+                    return .of(index);
+                }
+            }
+
+            // We didn't find the element we were looking for in the group, try to get an
+            // insertion slot from the group if we don't have one yet.
+            if (insert_index.is_none()) {
+                @branchHint(.likely);
+                insert_index = self.find_insert_index_in_group(&group, &probe);
+            }
+
+            match (insert_index) {
+                .some(|index|) => {
+                    if (group.match_empty().any_bit_set()) {
+                        return .fail(self.fix_insert_index(index));
+                    }
+                },
+                .none => {},
+            }
+
+            probe.move_next(self.bucket_mask);
+        }
+    };
+
+    /// Returns a pointer to a control byte.
+    @[inline(.always)] const ctrl_ptr = fn(&self, index: usize): ^mut Tag {
+        @assert(index < self.num_ctrl_bytes());
+        return @ptrCast(^mut Tag, self.ctrl + index);
+    };
+
     /// Gets the slice of all control bytes, as possibly uninitialized tags.
     @[inline(.always)] const ctrl_slice = fn(&mut self): []mut Tag {
         return @sliceFromPtr(@ptrCast(^mut Tag, self.ctrl), self.num_ctrl_bytes());
     };
 
-    @[inline(.always)] const num_buckets = fn (&self): usize {
+    @[inline(.always)] const num_buckets = fn(&self): usize {
         return self.bucket_mask + 1;
     };
 
-    @[inline(.always)]
-    const num_ctrl_bytes = fn (&self): usize {
+    /// Checks whether the bucket at `index` is full.
+    @[inline(.always)] const is_bucket_full = fn(&self, index: usize): bool {
+        @assert(index < self.num_buckets());
+        return (*self.ctrl_ptr(index)).is_full();
+    };
+
+    @[inline(.always)] const num_ctrl_bytes = fn(&self): usize {
         return self.bucket_mask + 1 + Group.width;
     };
 
-    @[inline(.always)]
-    const is_empty_singleton = fn(&self): bool {
+    @[inline(.always)] const is_empty_singleton = fn(&self): bool {
         return self.bucket_mask == 0;
+    };
+
+    /// Returns an iterator-like object for a probe sequence on the table.
+    ///
+    /// This iterator never terminates, but is guaranteed to visit each bucket
+    /// group exactly once. The loop using `probe_seq` must terminate upon
+    /// reaching a group containing an empty bucket.
+    @[inline(.always)] const probe_seq = fn(&self, hash: u64): ProbeSeq {
+        return .{
+            .pos = h1(hash) & self.bucket_mask,
+            .stride = 0,
+        };
     };
 };
