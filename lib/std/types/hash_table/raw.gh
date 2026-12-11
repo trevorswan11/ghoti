@@ -112,7 +112,7 @@ const RawTableInner = struct {
             .fail_index = .of(0uz),
         }) = .new(std.testing.allocator);
         @expect(new(failing.allocator(), .new(u64), 8).is_err_and(fn(err: &AllocError): bool {
-            return *err == ;
+            return *err == .out_of_memory;
         }));
     }
 
