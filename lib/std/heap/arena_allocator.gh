@@ -10,7 +10,6 @@ import std;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
-const math = std.math;
 
 /// A header at the start of every block taken from `backing` followed by usable bytes.
 const Node = struct {
