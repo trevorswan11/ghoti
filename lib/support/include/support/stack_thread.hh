@@ -10,7 +10,7 @@
 namespace ghoti {
 
 // Comptime recurses through the analyzer and a platform's default thread stack is far too small
-inline constexpr usize ANALYSIS_STACK_SIZE{stdx::sizes::kib(64UZ)};
+inline constexpr usize ANALYSIS_STACK_SIZE{stdx::sizes::mib(64UZ)};
 
 // A `std::jthread` with a stack of a chosen size
 class stack_thread {
