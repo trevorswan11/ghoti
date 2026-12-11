@@ -1050,9 +1050,21 @@ auto compilation::function_named(std::string_view symbol) -> stdx::option<instan
     return stdx::none;
 }
 
+auto compilation::suppressed(const unit& u, source_location at, sema::error code) -> bool {
+    auto held{suppressions_.find(u.source.get())};
+    if (held == suppressions_.end()) {
+        held =
+            suppressions_
+                .emplace(u.source.get(), sema::suppressions::of(std::string_view{u.source->source}))
+                .first;
+    }
+    return held->second.suppresses(at.line, code);
+}
+
 auto compilation::report_deprecated(const unit& u, const source& src, std::string message) -> void {
     if (ctx_.deprecated_policy == sema::deprecation_policy::ALLOW) { return; }
     const auto at{location_of(u, src)};
+    if (suppressed(u, at, sema::error::DEPRECATED_USE)) { return; }
     if (!ctx_.reported_deprecations
              .insert(fmt::format("{}:{}:{}", u.source->path.string(), at.line, at.column))
              .second) {
@@ -1108,6 +1120,7 @@ auto compilation::report_warning(const unit&   u,
                                  sema::error   code,
                                  std::string   message) -> void {
     const auto at{location_of(u, src)};
+    if (suppressed(u, at, code)) { return; }
     if (!ctx_.reported_warnings
              .insert(fmt::format("{}:{}:{}:{}",
                                  u.source->path.string(),
