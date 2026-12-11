@@ -10,14 +10,14 @@
           "name": "@alignCast",
           "signature": "@alignCast(comptime T: type, expression: auto): T",
           "doc": [
-            "Casts the alignment of the expression's pointer value to that of the provided type. Both `T` and `expression` must be pointer types."
+            "Casts the alignment of the expression's pointer value to that of the provided type. Both `T` and `expression` must be pointer types. `T` can be omitted when inferable from context, as in `let tight: ^u32 = @alignCast(loose)`."
           ]
         },
         {
           "name": "@ptrCast",
           "signature": "@ptrCast(comptime T: type, expression: auto): T",
           "doc": [
-            "Casts the pointer result of `expression` to pointer `T`. Both `T` and `expression` must be pointer types."
+            "Casts the pointer result of `expression` to pointer `T`. Both `T` and `expression` must be pointer types. `T` can be omitted when inferable from context, as in `let bytes: ^u8 = @ptrCast(p)`."
           ]
         },
         {
@@ -115,7 +115,7 @@
           "name": "@dynCast",
           "signature": "@dynCast(comptime T: type, expression: auto): T",
           "doc": [
-            "**Unsafe.** Recovers a concrete pointer or reference from a `&dyn I` / `^dyn I` fat pointer: `T` must be a pointer/reference type and `expression` a `&dyn` / `^dyn`. It reinterprets the erased `data` pointer with **no runtime type check**. If `expression` does not actually point at the underlying type of `T`, behavior is undefined. The caller acknowledges the risk."
+            "**Unsafe.** Recovers a concrete pointer or reference from a `&dyn I` / `^dyn I` fat pointer: `T` must be a pointer/reference type and `expression` a `&dyn` / `^dyn`. It reinterprets the erased `data` pointer with **no runtime type check**. If `expression` does not actually point at the underlying type of `T`, behavior is undefined. The caller acknowledges the risk. `T` can be omitted when inferable from context, as in `let t: ^T = @dynCast(w)`."
           ]
         }
       ]
@@ -531,7 +531,7 @@
           "name": "@mulAdd",
           "signature": "@mulAdd(comptime T: type, a: T, b: T, c: T): T",
           "doc": [
-            "Fused multiply-add, similar to `(a * b) + c`, except it only rounds once, and is thus more accurate. `T` must be a floating point type."
+            "Fused multiply-add, similar to `(a * b) + c`, except it only rounds once, and is thus more accurate. `T` must be a floating point type. `T` can be omitted, as the type of the operands: `@mulAdd(a, b, c)`. At least one operand must have a type of its own."
           ]
         },
         {
@@ -825,7 +825,7 @@
           "name": "@atomicLoad",
           "signature": "@atomicLoad(comptime T: type, ptr: auto, order: MemoryOrder): T",
           "doc": [
-            "Atomically reads `*ptr`. Accepts `relaxed`, `acquire`, or `seq_cst`; any other order is a compile error."
+            "Atomically reads `*ptr`. Accepts `relaxed`, `acquire`, or `seq_cst`; any other order is a compile error. `T` can be omitted, as the pointee of `ptr`: `@atomicLoad(ptr, .acquire)`."
           ]
         },
         {
@@ -839,14 +839,14 @@
           "name": "@atomicRmw",
           "signature": "@atomicRmw(comptime T: type, ptr: auto, op: AtomicRmwOp, val: auto, order: MemoryOrder): T",
           "doc": [
-            "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted."
+            "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted. `T` can be omitted, as the pointee of `ptr`: `@atomicRmw(ptr, .add, 1, .seq_cst)`."
           ]
         },
         {
           "name": "@cmpxchgWeak",
           "signature": "@cmpxchgWeak(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
           "doc": [
-            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s bool, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, which follows the same `&mut T` / `^mut T` convention as `@addWithOverflow`'s result slot.",
+            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s bool, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, which follows the same `&mut T` / `^mut T` convention as `@addWithOverflow`'s result slot. `T` can be omitted, as the pointee of `ptr`.",
             "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`. The weak form may spuriously fail even when `*ptr` does equal `expected`, which is typically cheaper in a retry loop on some targets."
           ]
         },
@@ -854,7 +854,7 @@
           "name": "@cmpxchgStrong",
           "signature": "@cmpxchgStrong(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
           "doc": [
-            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**), and otherwise stores nothing and returns `false`. Either way, `*ptr`'s current value is written through `out`. Unlike `@cmpxchgWeak` it never fails spuriously.",
+            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**), and otherwise stores nothing and returns `false`. Either way, `*ptr`'s current value is written through `out`. Unlike `@cmpxchgWeak` it never fails spuriously. `T` can be omitted, as the pointee of `ptr`.",
             "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`."
           ]
         },

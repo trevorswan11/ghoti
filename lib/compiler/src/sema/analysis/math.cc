@@ -508,21 +508,41 @@ auto analyzer::float_math_of(syntax::builtin_t which, const operand& arg, const 
 }
 
 auto analyzer::builtin_mul_add(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 4, src));
-    auto&                type{*TRY(resolve_type(args[0], src))};
+    // `T` may be left out, as the type of the operands
+    TRY(expect_arity(args, 3, 4, src));
+    const bool           names_type{args.size() == 4};
     std::vector<operand> values;
-    for (const auto arg : args.subspan(1)) {
+    for (const auto arg : args.subspan(names_type ? 1 : 0)) {
         const auto given{TRY(resolve_value(arg, src))};
         values.emplace_back(TRY(read_through_reference(given, src)));
     }
 
-    if (sema::is_vector(type) || std::ranges::any_of(values, [&](const operand& v) {
-            return sema::is_vector(type_of(v));
-        })) {
-        return vector_math(syntax::builtin_t::MUL_ADD, std::move(values), type, src);
+    stdx::option<sema::type&> type;
+    if (names_type) {
+        type.emplace(*TRY(resolve_type(args[0], src)));
+    } else {
+        for (const auto& value : values) {
+            if (!sema::is_comptime_numeric(type_of(value).get_kind())) {
+                type.emplace(type_of(value));
+                break;
+            }
+        }
+    }
+    if (!type) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "cannot infer the type of '@mulAdd' from untyped operands; write "
+                            "'@mulAdd(T, a, b, c)'");
     }
 
-    return mul_add_of(type, values, src);
+    if (sema::is_vector(*type) || std::ranges::any_of(values, [&](const operand& v) {
+            return sema::is_vector(type_of(v));
+        })) {
+        return vector_math(syntax::builtin_t::MUL_ADD, std::move(values), *type, src);
+    }
+
+    return mul_add_of(*type, values, src);
 }
 
 auto analyzer::fold_math(math_function function, f128 x, sema::type& type, const source& src)
