@@ -5,6 +5,7 @@
 #include <fstream>
 #include <ios>
 #include <iostream>
+#include <ranges>
 #include <ratio>
 #include <string>
 #include <string_view>
@@ -366,10 +367,19 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
          .target = field},
     };
 
+    // `GHOTI_BENCH_WORKLOADS=repo,big16k` measures only those, as a bisect does
+    const auto only{std::string{get_env("GHOTI_BENCH_WORKLOADS").value_or("")}};
     std::vector<std::pair<std::string, measurements>> results;
     for (const auto& work : workloads) {
-        results.emplace_back(work.name, measure(work, binary, generated.path));
+        const bool wanted{only.empty() ||
+                          std::ranges::contains(only | std::views::split(',') |
+                                                    std::views::transform([](auto part) {
+                                                        return std::string_view{part};
+                                                    }),
+                                                std::string_view{work.name})};
+        if (wanted) { results.emplace_back(work.name, measure(work, binary, generated.path)); }
     }
+    REQUIRE_FALSE(results.empty());
     print_table(results);
 
     auto current = lsp::json::object();
