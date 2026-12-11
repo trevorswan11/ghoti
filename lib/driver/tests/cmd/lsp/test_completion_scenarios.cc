@@ -109,6 +109,8 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
          .wanted = {"w", "h", "area", "scaled"},
          .after  = "    pub const scaled = fn(&self, by: i32): Box {"},
         {.typed = "util.Point.zero().", .wanted = {"x", "y", "dist"}},
+        // A struct pattern's `.|` offers the fields its other entries leave out
+        {.typed = "let .{ .y = |yy|, .|x$here| } = p;", .wanted = {"x"}, .unwanted = {"y"}},
         // Through a path
         {.typed = "util.", .wanted = {"add", "Point", "Color", "LIMIT"}},
         {.typed = "std.", .wanted = {"mem", "Option"}, .first_five = false},

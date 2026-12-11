@@ -597,6 +597,34 @@ auto backticked_in(const mod::module_t&                       m,
 
 } // namespace
 
+namespace {
+
+// The `.|name|` pattern field whose name is written at `at`, if one is
+[[nodiscard]] auto shorthand_at(const mod::module_t& m, const located_span& at)
+    -> stdx::option<shorthand_split> {
+    if (m.path != at.path) { return stdx::none; }
+    for (const auto id : m.ast.nodes_of<ast::initializer_expr>()) {
+        for (const auto& entry : m.ast.get_as<ast::initializer_expr>(id).initializers) {
+            if (!entry.shorthand || !entry.member) { continue; }
+            const auto& access{m.ast.get_as<ast::implicit_access_expr>(*entry.member)};
+            const auto  name{ast::node_id{access.member}};
+            // The binding is at the name and the field at the `.` before it
+            const bool binding{m.ast.location_of(name) == at.span.start};
+            const bool field{m.ast.location_of(ast::node_id{*entry.member}) == at.span.start};
+            if (!binding && !field) { continue; }
+            return shorthand_split{
+                .name          = at,
+                .after_dot     = m.ast.location_of(entry.value),
+                .field         = std::string{m.ast.get_as<ast::identifier_expr>(name).name},
+                .renames_field = field,
+            };
+        }
+    }
+    return stdx::none;
+}
+
+} // namespace
+
 auto rename_target_at(const mod::module_manager& manager,
                       const reference_index&     references,
                       const relation_index&      relations,
@@ -669,6 +697,13 @@ auto rename_target_at(const mod::module_manager& manager,
         add(location_of(member));
         for (const auto& at : references.uses_of(member)) { add(at); }
     }
+    // A `.|name|` the rename reaches splits once the field and binding names part ways
+    for (const auto& at : out.names) {
+        const auto m{module_at(manager, at.path)};
+        if (auto split{m ? shorthand_at(*m, at) : stdx::none}) {
+            out.shorthands.emplace_back(std::move(*split));
+        }
+    }
     out.doc_mentions             = doc_mentions(manager, out.family, out.names, out.name);
     out.unresolved_field_strings = unresolved_field_strings(manager, out.name);
 
@@ -682,6 +717,27 @@ auto rename_target_at(const mod::module_manager& manager,
     // A doc outside the workspace keeps its old wording
     std::erase_if(out.doc_mentions, [&](const located_span& at) { return !may_edit(at.path); });
     return out;
+}
+
+auto rename_edits(const rename_target& target, std::string_view new_name)
+    -> std::vector<rename_edit> {
+    std::vector<rename_edit> edits;
+    for (const auto& name : target.names) {
+        // `.|name|` splits into `.field = |binding|`, keeping whichever name isn't renamed
+        const auto split{std::ranges::find(target.shorthands, name, &shorthand_split::name)};
+        if (split != target.shorthands.end()) {
+            edits.emplace_back<rename_edit>({
+                .at   = {name.path, source_span{split->after_dot, split->after_dot}},
+                .text = fmt::format("{} = ", split->renames_field ? new_name : split->field),
+            });
+            if (split->renames_field) { continue; }
+        }
+        edits.emplace_back<rename_edit>({.at = name, .text = std::string{new_name}});
+    }
+    for (const auto& mention : target.doc_mentions) {
+        edits.emplace_back<rename_edit>({.at = mention, .text = std::string{new_name}});
+    }
+    return edits;
 }
 
 auto rename_conflict(const mod::module_manager& manager,

@@ -61,6 +61,7 @@ templ SyntaxMatchPage() {
 			<ul>
 				<li>A union variant takes one pattern for its payload: <code>{ ".ok(.some(|raw|))" }</code>. A bare <code>.ok</code> means <code>.ok(_)</code></li>
 				<li>A struct pattern names fields and ignores the rest: <code>{ ".{ .x = 0, .y = |y| }" }</code></li>
+				<li><code>{ ".|y|" }</code> binds a field to a name of its own, as <code>{ ".y = |y|" }</code> does, and takes the capture's modifier: <code>{ ".{ .|size|, .|&mut ctrl|, .x = 0 }" }</code>. It names a field, so an array pattern can't use it</li>
 				<li>A fixed array lists every element: <code>{ ".{ |first|, _, |last| }" }</code></li>
 				<li>A slice matches its <code>.len</code> and <code>.ptr</code>, or a string literal</li>
 				<li>Any of these can name their type: <code>{ "Shape.circle(|r|)" }</code>, <code>{ "Point{ .x = |x| }" }</code></li>

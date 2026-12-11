@@ -183,6 +183,73 @@ auto read_initializer(gsl::span<const syntax::token_t> before, completion_contex
     }
 }
 
+// Makes `context` a `PATTERN_FIELD` when `before` ends in the `.|` that opens an entry
+auto read_pattern_field(gsl::span<const syntax::token_t> before, completion_context& context)
+    -> bool {
+    const auto n{before.size()};
+    if (n < 3 || before[n - 1].type != token_type_t::BW_OR ||
+        before[n - 2].type != token_type_t::DOT) {
+        return false;
+    }
+    const auto& dot{before[n - 2]};
+    const auto& bar{before[n - 1]};
+    const auto  leads{before[n - 3].type};
+    if (bar.line != dot.line || bar.column != dot.column + 1 ||
+        (leads != token_type_t::LBRACE && leads != token_type_t::COMMA)) {
+        return false;
+    }
+
+    context.place = completion_place::PATTERN_FIELD;
+    context.dot.emplace(dot.line, dot.column);
+
+    // The brace the entry is in, and the fields its other entries name at its depth
+    usize brace{n - 3};
+    usize depth{0};
+    for (usize i{n - 2}; i-- > 0;) {
+        const auto type{before[i].type};
+        if (type == token_type_t::RBRACE || type == token_type_t::RPAREN ||
+            type == token_type_t::RBRACKET) {
+            ++depth;
+        } else if (type == token_type_t::LBRACE || type == token_type_t::LPAREN ||
+                   type == token_type_t::LBRACKET) {
+            if (depth == 0) {
+                brace = i;
+                break;
+            }
+            --depth;
+        }
+    }
+    depth = 0;
+    for (auto i{brace + 1}; i + 2 < n - 2; ++i) {
+        const auto type{before[i].type};
+        if (type == token_type_t::LBRACE || type == token_type_t::LPAREN ||
+            type == token_type_t::LBRACKET) {
+            ++depth;
+        }
+        if ((type == token_type_t::RBRACE || type == token_type_t::RPAREN ||
+             type == token_type_t::RBRACKET) &&
+            depth > 0) {
+            --depth;
+        }
+        const bool starts{before[i - 1].type == token_type_t::LBRACE ||
+                          before[i - 1].type == token_type_t::COMMA};
+        if (depth != 0 || !starts || type != token_type_t::DOT) { continue; }
+        // `.name =`, or `.|name|` with the capture's modifier skipped
+        if (before[i + 1].type == token_type_t::IDENT &&
+            before[i + 2].type == token_type_t::ASSIGN) {
+            context.written.emplace_back(before[i + 1].slice);
+        } else if (before[i + 1].type == token_type_t::BW_OR) {
+            for (auto j{i + 2}; j < n - 2 && j < i + 5; ++j) {
+                if (before[j].type == token_type_t::IDENT) {
+                    context.written.emplace_back(before[j].slice);
+                    break;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 auto completion_context_at(std::string_view source, source_location target) -> completion_context {
@@ -219,6 +286,7 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         --context.replaced.start.column;
         return context;
     }
+    if (read_pattern_field(before, context)) { return context; }
     if (before.empty() || before.back().type != token_type_t::DOT) {
         read_name_place(before, context);
         return context;

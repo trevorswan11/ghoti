@@ -291,6 +291,19 @@ class elaborator {
         const bool is_positional{named_count == 0 && !init.initializers.empty()};
 
         if (const auto arr{column.get_data().as_opt<types::array>()}) {
+            // `.|x|` names a field, which an element doesn't have
+            const auto shorthand{std::ranges::find_if(
+                init.initializers, [](const auto& entry) { return entry.shorthand; })};
+            if (shorthand != init.initializers.end()) {
+                const auto& capture{tree_.get_as<ast::capture_pattern_expr>(shorthand->value)};
+                const auto  name{tree_.get_as_opt<ast::identifier_expr>(capture.capture.payload)};
+                return make_sema_err(
+                    fmt::format("An array pattern lists its elements by position; write `|{}|` "
+                                "to bind this one",
+                                name ? name->name : std::string_view{"x"}),
+                    error::ILLEGAL_MATCH_PATTERN,
+                    location_of(*shorthand->member));
+            }
             if (named_count != 0) {
                 return make_sema_err("An array pattern lists its elements by position",
                                      error::ILLEGAL_MATCH_PATTERN,
@@ -340,14 +353,17 @@ class elaborator {
                 return make_sema_err(
                     fmt::format("Field '{}' appears twice in this pattern", field_name),
                     error::DUPLICATE_FIELD,
-                    location_of(*entry.value));
+                    entry.shorthand ? location_of(*entry.member) : location_of(*entry.value));
             }
 
+            // A `.|x|` field's errors point at the `.`, the start of what was written
+            const ast::node_id at{entry.shorthand ? ast::node_id{*entry.member}
+                                                  : ast::node_id{*entry.value}};
             if (is_slice) {
-                TRY(add_slice_field(*out, column, field_name, *entry.value, place_is_const));
+                TRY(add_slice_field(*out, column, field_name, *entry.value, at, place_is_const));
             } else {
                 TRY(add_struct_field(
-                    *out, column, *struct_data, field_name, *entry.value, place_is_const));
+                    *out, column, *struct_data, field_name, *entry.value, at, place_is_const));
             }
         }
         return out;
@@ -357,12 +373,13 @@ class elaborator {
                          type&            column,
                          std::string_view field_name,
                          ast::node_id     value,
+                         ast::node_id     at,
                          bool             place_is_const) -> stdx::result<void, diagnostic> {
         const auto slice_data{column.get_data().as<types::slice>()};
         if (field_name != "len" && field_name != "ptr") {
             return make_sema_err(fmt::format("A slice has no field '{}'", field_name),
                                  error::UNKNOWN_FIELD,
-                                 location_of(value));
+                                 location_of(at));
         }
         auto& field_type{field_name == "len"
                              ? cx_.ctx.get_builtin_resolved_type(type_kind::USIZE)
@@ -382,6 +399,7 @@ class elaborator {
                           const types::struct_t& struct_data,
                           std::string_view       field_name,
                           ast::node_id           value,
+                          ast::node_id           at,
                           bool                   place_is_const) -> stdx::result<void, diagnostic> {
         const auto index{index_named(struct_data.field_names, field_name)};
         if (!index || *index >= struct_data.fields.size()) {
@@ -389,14 +407,14 @@ class elaborator {
                                              cx_.ctx.type_display_name(column),
                                              field_name),
                                  error::UNKNOWN_FIELD,
-                                 location_of(value));
+                                 location_of(at));
         }
         if (&struct_data.enclosing != &cx_.mod && !struct_data.is_field_public(*index)) {
             return make_sema_err(fmt::format("Field '{}' of '{}' is private",
                                              field_name,
                                              cx_.ctx.type_display_name(column)),
                                  error::ILLEGAL_PRIVATE_ACCESS,
-                                 location_of(value));
+                                 location_of(at));
         }
         auto& field_type{cx_.callbacks.concrete(struct_data.type_at(*index))};
         auto  sub{TRY(run(value, field_type, place_is_const, false))};

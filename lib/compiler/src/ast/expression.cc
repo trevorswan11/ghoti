@@ -2372,6 +2372,47 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
            !parser.peek_token_is(syntax::token_type_t::END)) {
         stdx::option<implicit_access_handle> member;
 
+        // `.|name|` in a pattern binds the field `name` to a capture of the same name
+        const bool shorthand{parser.in_pattern() &&
+                             parser.peek_token_is(syntax::token_type_t::DOT) && [&] {
+                                 const syntax::parser::transaction tx{parser};
+                                 parser.advance();
+                                 return parser.peek_token_is(syntax::token_type_t::BW_OR);
+                             }()};
+        if (shorthand) {
+            parser.advance();
+            const auto dot{parser.get_current_token()};
+            // The name follows the `|`, after the capture's modifier if it has one
+            const auto name_token{[&] {
+                const syntax::parser::transaction tx{parser};
+                parser.advance();
+                parser.advance();
+                if (!type_modifier{parser.get_current_token()}.is_value()) { parser.advance(); }
+                return parser.get_current_token();
+            }()};
+            if (name_token.type == syntax::token_type_t::UNDERSCORE) {
+                return make_syntax_err("`.|_|` names no field; write `.name = _` to skip one",
+                                       syntax::error::ILLEGAL_CAPTURE,
+                                       name_token);
+            }
+
+            parser.advance();
+            const auto value{TRY(capture_pattern_expr::parse(parser))};
+            const auto spelled{
+                name_token.is_raw_identifier()
+                    ? parser.get_ast().intern(name_token.materialize_raw_identifier())
+                    : parser.get_ast().intern(name_token.slice)};
+            const identifier_handle field{parser.add_expr<identifier_expr>(name_token, spelled)};
+            member.emplace(parser.add_expr<implicit_access_expr>(dot, field));
+            initializers.emplace_back(member, value, true);
+
+            if (!parser.peek_token_is(syntax::token_type_t::RBRACE)) {
+                TRY(parser.expect_peek(syntax::token_type_t::COMMA));
+                force_break = parser.peek_token_is(syntax::token_type_t::RBRACE);
+            }
+            continue;
+        }
+
         // `.field = value` names a field, while `.red` or `.{...}` alone is a positional value
         const bool named{parser.peek_token_is(syntax::token_type_t::DOT) && [&] {
             const syntax::parser::transaction tx{parser};
@@ -2388,7 +2429,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
         // Positional entry: `value` (array-style `T{ a, b, c }`)
         parser.advance();
         const auto value{TRY(parser.parse_expression())};
-        initializers.emplace_back(member, value);
+        initializers.emplace_back(member, value, false);
 
         if (!parser.peek_token_is(syntax::token_type_t::RBRACE)) {
             TRY(parser.expect_peek(syntax::token_type_t::COMMA));

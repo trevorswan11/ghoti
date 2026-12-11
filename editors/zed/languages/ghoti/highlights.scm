@@ -66,6 +66,7 @@
 (import_statement alias: (identifier) @type)
 (errdefer_statement capture: (identifier) @variable.parameter)
 (capture (identifier) @variable.parameter)
+(field_shorthand_pattern name: (identifier) @variable.parameter)
 (closure_capture name: (identifier) @variable)
 (closure_capture mode: _ @keyword)
 

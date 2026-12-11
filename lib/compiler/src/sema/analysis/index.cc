@@ -286,6 +286,19 @@ auto analyzer::note_init_field(inst_id init, std::string_view name, sema::type& 
         if (!entry.member) { continue; }
         const auto& access{tree.get_as<ast::implicit_access_expr>(*entry.member)};
         if (tree.get_as<ast::identifier_expr>(access.member).name != name) { continue; }
+        // `.|name|` shares its name with the binding it declares, so the field is at its `.`
+        if (entry.shorthand) {
+            const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+            if (!st || index >= st->ast_fields.size()) { return; }
+            const auto dot{tree.location_of(ast::node_id{*entry.member})};
+            u_.source->index.add({
+                .written = ast::node_id{*entry.member},
+                .span    = {dot, {dot.line, dot.column + 1}},
+                .symbol = sema::index::symbol_ref{.owner = &st->enclosing,
+                                                  .name = ast::node_id{st->ast_fields[index].name}},
+            });
+            return;
+        }
         note_field(source{ast::node_id{*entry.member}}, type, index);
         return;
     }

@@ -1211,6 +1211,9 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
     if (context.place == lsp::completion_place::FIELD_NAME) {
         items = lsp::field_name_completions(snap.manager(), *at->module, context);
     }
+    if (context.place == lsp::completion_place::PATTERN_FIELD) {
+        items = lsp::pattern_field_completions(*at->module, context);
+    }
     if (context.place == lsp::completion_place::IMPLICIT) {
         items = lsp::implicit_member_completions(
             snap.manager(), snap.relations(), snap.ctx().user_type_names, *at->module, context);
@@ -1419,11 +1422,8 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
         };
     }
     std::vector<text_replacement> edits;
-    for (const auto& name : target->names) {
-        edits.emplace_back<text_replacement>({.at = name, .text = *new_name});
-    }
-    for (const auto& mention : target->doc_mentions) {
-        edits.emplace_back<text_replacement>({.at = mention, .text = *new_name});
+    for (auto& edit : lsp::rename_edits(*target, *new_name)) {
+        edits.emplace_back<text_replacement>({.at = edit.at, .text = std::move(edit.text)});
     }
     return workspace_edit(snap, edits, std::move(annotation));
 }
