@@ -36,8 +36,8 @@ auto try_parse_content_length(std::string_view line) -> stdx::option<usize> {
 
 } // namespace
 
-auto read_framed_message(std::istream& in, std::ostream& error_stream)
-    -> stdx::result<json, read_failure> {
+auto read_frame(std::istream& in, std::ostream& error_stream)
+    -> stdx::result<std::string, read_failure> {
     PROFILE_FUNCTION();
     using namespace stdx::size_literals;
     // Far beyond any real document; rejecting it avoids allocating whatever a bad header claims
@@ -71,12 +71,23 @@ auto read_framed_message(std::istream& in, std::ostream& error_stream)
         return stdx::err{read_failure::MALFORMED_FRAME};
     }
 
-    auto parsed{json::parse(body)};
+    return body;
+}
+
+auto read_framed_message(std::istream& in, std::ostream& error_stream)
+    -> stdx::result<json, read_failure> {
+    const auto body{TRY(read_frame(in, error_stream))};
+    auto       parsed{json::parse(body)};
     if (!parsed) {
         fmt::println(error_stream, "lsp: failed to parse message body as JSON");
         return stdx::err{read_failure::INVALID_JSON};
     }
     return std::move(*parsed);
+}
+
+auto write_frame(std::ostream& out, std::string_view body) -> void {
+    fmt::print(out, "Content-Length: {}\r\n\r\n{}", body.size(), body);
+    out.flush();
 }
 
 auto read_message(std::istream& in, std::ostream& error_stream) -> stdx::option<json> {

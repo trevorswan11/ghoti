@@ -112,6 +112,38 @@ auto json::parse(std::string_view text) -> stdx::option<json> {
     return json(std::move(parsed));
 }
 
+auto json::parse_top_level(std::string_view text) -> stdx::option<json> {
+    using event = nlohmann::json::parse_event_t;
+    const nlohmann::json::parser_callback_t shallow{
+        [](int depth, event kind, nlohmann::json& /*parsed*/) {
+            // A container starting below the outer object is skipped, and never built
+            return !((kind == event::object_start || kind == event::array_start) && depth > 0);
+        }};
+    auto parsed = nlohmann::json::parse(text, shallow, false);
+    if (parsed.is_discarded()) { return stdx::none; }
+    return json(std::move(parsed));
+}
+
+auto json::parse_client_head(std::string_view text) -> stdx::option<json> {
+    using event = nlohmann::json::parse_event_t;
+    const nlohmann::json::parser_callback_t head{[](int depth, event kind, nlohmann::json& parsed) {
+        switch (kind) {
+        case event::key: {
+            const auto& key{parsed.get_ref<const std::string&>()};
+            if (depth == 1) { return true; }
+            if (depth == 2) { return key == "textDocument"; }
+            return depth == 3 && (key == "uri" || key == "version");
+        }
+        case event::object_start: return depth <= 2;
+        case event::array_start:  return depth == 0;
+        default:                  return true;
+        }
+    }};
+    auto                                    parsed = nlohmann::json::parse(text, head, false);
+    if (parsed.is_discarded()) { return stdx::none; }
+    return json(std::move(parsed));
+}
+
 auto json::set(std::string_view key, json value) -> json& {
     ASSERT(value_.is_null() || value_.is_object(), "Only an object or null has members to set");
     value_[std::string{key}] = std::move(value.value_);
