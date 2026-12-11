@@ -379,7 +379,7 @@ auto lsp_supervisor::execute() -> stdx::result<void, clap::error> {
                                            saved)}}));
             // The client's reader may be waiting on its next message, so it isn't waited for
             std::cout.flush();
-            std::quick_exit(1);
+            std::_Exit(1);
         }
         lsp::write_message(
             std::cout,
