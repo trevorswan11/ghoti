@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -112,6 +114,34 @@ TEST_CASE("An `if` arm's inferred cast takes the type the `if` is used as (#861)
     SECTION("The arm's range check still traps") {
         CHECK(run("let x: u8 = if (true) @intCast(ms.len + 300) else 0; return x;") != 0);
     }
+}
+
+TEST_CASE("`@ptrFromInt` takes its pointer type from context when it isn't written (#1028)") {
+    CHECK(helpers::compile_and_run(R"(
+        const at = fn(comptime T: type, base: ^mut T, index: usize): ^mut T {
+            const ZST = @sizeOf(T) == 0;
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(index + 1) else base + index;
+            return ptr;
+        };
+
+        pub const main = fn(): i32 {
+            let mut values = [_]mut i32{ 3, 4, 5 };
+            let address: usize = @intFromPtr(^mut values[1]);
+            let p: ^mut i32 = @ptrFromInt(address);
+            let q: ^mut i32 = @ptrFromInt(^mut i32, address);
+            if (p != q) return 1;
+            return *p + *at(i32, ^mut values[0], 2);
+        };
+    )") == 9);
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let address: usize = 16;
+            const p = @ptrFromInt(address);
+            _ = p;
+            return 0;
+        };
+    )",
+                          sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests
