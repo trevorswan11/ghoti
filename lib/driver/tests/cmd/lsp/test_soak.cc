@@ -70,10 +70,16 @@ TEST_CASE("the language server's memory levels off over a long editing session",
         repo / "examples" / "allocator.gh",
     };
 
-    lsp_session session{{.debounce_ms = "150", .workspace = repo}};
-    const auto  main_uri{path_utils::path_to_uri(main_file)};
-    const auto  main_text{path_utils::read_file(main_file)};
-    const auto  main_body{first_body(main_text)};
+    // `GHOTI_SOAK_LOG` keeps the server's own log, which says why it stopped if it does
+    std::vector<std::string> arguments;
+    if (const auto log{get_env("GHOTI_SOAK_LOG")}) {
+        arguments = {"--log-file", std::string{*log}};
+    }
+    lsp_session session{
+        {.debounce_ms = "150", .workspace = repo, .arguments = std::move(arguments)}};
+    const auto main_uri{path_utils::path_to_uri(main_file)};
+    const auto main_text{path_utils::read_file(main_file)};
+    const auto main_body{first_body(main_text)};
     session.open(main_uri, main_text);
 
     const auto       budget{std::chrono::minutes{UNWRAP(string_utils::parse_int<u32>(*minutes))}};
