@@ -1152,8 +1152,7 @@ auto analyzer::local_constant_address(ref           operand_ref,
     const auto local{addressed_local(operand_ref, src)};
     if (!local) { return stdx::none; }
 
-    // A `let` has storage of its own at runtime, whose address a `const` can't hold. Code run
-    // wholly at compile time, like a function a `comptime` call folds, has no such `let`
+    // A `let` has storage of its own at runtime, whose address a `const` can't hold
     if (mod().tag_of(local->binding) != tag::const_local) {
         if (!folding_local_ || folding_frame_ != frame_) { return stdx::none; }
         std::vector<diagnostic_fix> fixes;
@@ -1176,8 +1175,7 @@ auto analyzer::local_constant_address(ref           operand_ref,
                             std::move(fixes));
     }
 
-    // An address into a local `const` names the one global its whole value is kept in, which a
-    // body run wholly at compile time has no use for
+    // An address into a local `const` names the one global its whole value is kept in
     if (!gir_fn_) { return stdx::none; }
     const auto base{TRY(resolve(inst_ref(local->binding), src))};
     const auto value{comptime_value(base)};

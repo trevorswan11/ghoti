@@ -96,6 +96,8 @@ class compilation {
     using type_set_t = ankerl::unordered_dense::set<gsl::not_null<const sema::type*>>;
     using var_vec_t =
         std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<sema::type*>>>;
+    // A unit with one of its declarations
+    using placed_decl = std::pair<gsl::not_null<const unit*>, decl_id>;
 
   public:
     compilation(sema::context& ctx, const program& prog, const analyze_options& opts);
@@ -597,11 +599,11 @@ class compilation {
     [[nodiscard]] auto literal_global_name(std::string_view kind) -> std::string {
         return fmt::format(".{}.{}", kind, literal_globals_++);
     }
-    // Records that a declaration's value was given a GIR global
     // The analysis state of a member of a type or applied impl, kept here when a parent sealed it
     [[nodiscard]] auto member_state(nominal& n, decl_id decl) -> decl_state&;
     [[nodiscard]] auto member_state(impl_instance& applied, decl_id decl) -> decl_state&;
-    auto               note_storage(const unit& u, decl_id decl) -> void {
+    // Records that a declaration's value was given a GIR global
+    auto note_storage(const unit& u, decl_id decl) -> void {
         decls_[u.index][std::to_underlying(decl)].has_storage = true;
     }
     [[nodiscard]] auto has_storage(const unit& u, decl_id decl) const -> bool {
@@ -613,8 +615,6 @@ class compilation {
         return decls_[home->index][std::to_underlying(at)].status == decl_status::IN_PROGRESS;
     }
 
-    // A unit with one of its declarations
-    using placed_decl = std::pair<gsl::not_null<const unit*>, decl_id>;
     // Where a declaration is analyzed: in a revised module's old unit when it was written there
     [[nodiscard]] auto home_of(const unit& u, decl_id decl) const -> placed_decl;
     // Where a declaration is written now: in the unit revising `u`, when it still writes it
@@ -1007,12 +1007,12 @@ class compilation {
     eval_limits                                                       limits_;
     // Each module's `NOLINT` comments, read the first time one of its warnings is reported
     ankerl::unordered_dense::map<const mod::module_t*, sema::suppressions> suppressions_;
-    bool                                                              step_limit_reported_{false};
-    stdx::option<runtime_site>                                        runtime_site_;
-    ankerl::unordered_dense::map<u64, diagnostic_note>                break_origins_;
-    stdx::option<origin_hint>                                         origin_hint_;
-    u32                                                               next_frame_{0};
-    u32                                                               index_passes_{0};
+    bool                                               step_limit_reported_{false};
+    stdx::option<runtime_site>                         runtime_site_;
+    ankerl::unordered_dense::map<u64, diagnostic_note> break_origins_;
+    stdx::option<origin_hint>                          origin_hint_;
+    u32                                                next_frame_{0};
+    u32                                                index_passes_{0};
     // Per module, each interface method's name by the index of its signature's node
     ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>,
                                  ankerl::unordered_dense::map<usize, ast::node_id>>
@@ -1021,10 +1021,10 @@ class compilation {
     // Per struct type, the folded default of each field analysis evaluated one for
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
                                  std::vector<stdx::option<ip::index>>>
-                                         field_defaults_;
-    u32                                  literal_globals_{0};
+                                                         field_defaults_;
+    u32                                                  literal_globals_{0};
     ankerl::unordered_dense::map<ip::index, std::string> local_constant_globals_;
-    std::vector<gsl::not_null<nominal*>> nominals_;
+    std::vector<gsl::not_null<nominal*>>                 nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow
     u64 nominal_base_{0};
     ankerl::unordered_dense::map<merge_key, gsl::not_null<sema::type*>, merge_key_hash> merges_;
