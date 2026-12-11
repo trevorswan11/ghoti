@@ -95,8 +95,9 @@ struct instance {
     bool        infers_return{false};
     bool        analyzed{false};
     std::string source_name{};
-    // The values the body's `capture`s read
+    // The values the body's `capture`s read, and which of them hold a pack as an array
     std::vector<ip::index> captures{};
+    std::vector<u32>       pack_captures{};
     // The type a member function's `self` has, before its modifier
     stdx::option<sema::type&> self_type{};
     // The `self` parameter's modifier, for a method
@@ -169,6 +170,7 @@ struct generic_fn {
     std::string                  name;
     bool                         weak{false};
     std::vector<ip::index>       captures{};
+    std::vector<u32>             pack_captures{};
     stdx::option<sema::type&>    self_type{};
     stdx::option<nominal&>       scope{};
     stdx::option<impl_instance&> impl{};
@@ -201,7 +203,9 @@ struct generic_fn {
 
 // What a function declared inside a type sees of it
 struct member_context {
-    std::vector<ip::index>    captures{};
+    std::vector<ip::index> captures{};
+    // The captures holding a pack, as an array of its values
+    std::vector<u32>          pack_captures{};
     stdx::option<sema::type&> self_type{};
     // The prefix a ctor instance's members are named under: `Box__u8`
     std::string_view       symbol_prefix{};

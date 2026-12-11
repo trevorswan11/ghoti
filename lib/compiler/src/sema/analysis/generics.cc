@@ -331,16 +331,17 @@ auto compilation::declare_generic(const unit&           u,
     }
 
     auto& fn{*generics_.emplace_back(arena_.make<generic_fn>(generic_fn{
-        .owner     = units_[u.index],
-        .decl      = decl,
-        .func      = func,
-        .name      = std::move(name),
-        .weak      = d.has(decl_flags::WEAK),
-        .captures  = member.captures,
-        .self_type = member.self_type,
-        .scope     = member.scope,
-        .impl      = member.impl,
-        .enclosing = enclosing,
+        .owner         = units_[u.index],
+        .decl          = decl,
+        .func          = func,
+        .name          = std::move(name),
+        .weak          = d.has(decl_flags::WEAK),
+        .captures      = member.captures,
+        .pack_captures = member.pack_captures,
+        .self_type     = member.self_type,
+        .scope         = member.scope,
+        .impl          = member.impl,
+        .enclosing     = enclosing,
     }))};
     return generic_ref{&fn};
 }
@@ -524,6 +525,7 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
         .infers_return = binding.infers_return,
         .source_name   = generic_source_name(g),
         .captures      = g.captures,
+        .pack_captures = g.pack_captures,
         .self_type     = g.self_type,
         .self_modifier = binding.self_modifier,
         .impl          = g.impl,
@@ -613,8 +615,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // Parameter types are read in the template's scope, where earlier parameters are bound
     analyzer sig{comp_, *g.owner};
-    sig.enter(member_context{
-        .captures = g.captures, .self_type = g.self_type, .scope = g.scope, .impl = g.impl});
+    sig.enter(member_context{.captures      = g.captures,
+                             .pack_captures = g.pack_captures,
+                             .self_type     = g.self_type,
+                             .scope         = g.scope,
+                             .impl          = g.impl});
     // Bounds reading earlier params (e.g. `impl Fn(x: T)`) defer until prior params bind
     std::vector<inst_id> pending;
     const auto           prepare_pending{[&] {

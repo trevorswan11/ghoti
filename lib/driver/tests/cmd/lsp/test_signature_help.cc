@@ -282,4 +282,17 @@ TEST_CASE("signature help is null outside a call") {
     CHECK(help_at("pub const main = fn(): i32 { return 0; };\n", {0, 36}).is_null());
 }
 
+TEST_CASE("signature help shows a typed pack and keeps it active for every argument after it") {
+    const auto help = help_at("const sum = fn(scale: i64, r: i64...): i64 { return scale; };\n"
+                              "pub const main = fn(): i32 {\n"
+                              "    return @intCast(sum(2, 1, 2, 3));\n"
+                              "};\n",
+                              {2, 31});
+    REQUIRE_FALSE(help.is_null());
+    const auto& sig{help["signatures"][0]};
+    INFO(sig.dump());
+    CHECK(read<std::string>(sig["label"]).contains("r: i64..."));
+    CHECK(active_parameter(help) == "r: i64...");
+}
+
 } // namespace ghoti::tests

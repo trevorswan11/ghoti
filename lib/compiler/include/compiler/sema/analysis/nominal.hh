@@ -43,6 +43,8 @@ struct nominal {
     std::vector<big_int> enum_values{};
     // The comptime values its `capture`s read
     std::vector<ip::index> captures{};
+    // The captures that hold a pack, as an array of its values, which a member reads as a pack
+    std::vector<u32> pack_captures{};
     // The call instance's symbol, which its members are named under
     std::string symbol_prefix{};
     // A ctor instance's member declarations, each analyzed for this instance alone

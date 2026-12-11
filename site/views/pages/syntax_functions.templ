@@ -101,6 +101,16 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 				<li>With <code>{ "if comptime (rest.len == 0)" }</code>, a function can recurse over <code>{ "rest[1..]..." }</code> one element at a time</li>
 			</ul>
 		</li>
+		<li>
+			A typed pack <code>{ "r: T..." }</code> takes any number of arguments that each coerce to <code>T</code>, so an untyped number takes <code>T</code> rather than a default
+			<ul>
+				<li><code>T</code> is known before the pack: a concrete type, or an earlier parameter as in <code>{ "fn(comptime T: type, r: T...): T" }</code>. It isn't inferred from the arguments</li>
+				<li>A function gets one instance per number of arguments, and the pack may be empty</li>
+				<li><code>{ "comptime Ts: type..." }</code> is a pack of types, and <code>{ "comptime xs: T..." }</code> a pack of compile-time values of <code>T</code></li>
+				<li>A type constructor can take one, as in <code>{ "const Many = fn(comptime Ts: type...): type { ... }" }</code>, and makes one type per type list</li>
+				<li>Everything above works on it: <code>{ "r.len" }</code>, <code>{ "r[k]" }</code>, slices, <code>{ "unroll for (r)" }</code> and <code>{ "f(r...)" }</code></li>
+			</ul>
+		</li>
 	</ul>
 	<h2>Calling conventions</h2>
 	<ul>

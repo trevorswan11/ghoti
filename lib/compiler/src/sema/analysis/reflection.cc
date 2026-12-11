@@ -399,8 +399,11 @@ auto analyzer::generic_attributes(generic_fn& g, const source& src)
     }
 
     analyzer sig{comp_, *g.owner};
-    sig.enter(member_context{
-        .captures = g.captures, .self_type = g.self_type, .scope = g.scope, .impl = g.impl});
+    sig.enter(member_context{.captures      = g.captures,
+                             .pack_captures = g.pack_captures,
+                             .self_type     = g.self_type,
+                             .scope         = g.scope,
+                             .impl          = g.impl});
     const auto& d{m.decl_at(g.decl)};
     auto        folded{TRY(sig.fold_attributes(attrs,
                                                {.target      = ast::attribute_target::FN,

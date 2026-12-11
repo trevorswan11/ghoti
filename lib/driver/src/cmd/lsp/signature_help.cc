@@ -163,10 +163,12 @@ auto written_signature(const mod::module_t&      owner,
             end = tree.end_location_of(*param.explicit_type);
         }
         const source_span name_span{tree.location_of(param.name), tree.end_location_of(param.name)};
+        // A pack's `...` follows its type, past where the type ends
         params.emplace_back(fmt::format(
-            "{}{}",
+            "{}{}{}",
             param.is_comptime_written ? "comptime " : "",
-            collapse_whitespace(owner.source_between(tree.location_of(param.name), end))));
+            collapse_whitespace(owner.source_between(tree.location_of(param.name), end)),
+            param.is_pack ? "..." : ""));
         const auto doc{tree.doc_for(name_span)};
         docs.emplace_back(doc ? std::string{*doc} : std::string{});
     }

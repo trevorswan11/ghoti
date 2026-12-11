@@ -1204,12 +1204,12 @@ auto parse_function_header(syntax::parser& parser)
                         .param_index = static_cast<u32>(parameters.size()),
                         .interfaces  = std::move(*bound),
                     });
+                }
 
-                    // `rest: impl I...`: the pack marker follows the bound's type expression.
-                    if (parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
-                        parser.advance();
-                        is_pack = true;
-                    }
+                // `r: T...` and `rest: impl I...`: the pack marker follows the type
+                if (!initialized && parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
+                    parser.advance();
+                    is_pack = true;
                 }
             }
 
@@ -1221,8 +1221,9 @@ auto parse_function_header(syntax::parser& parser)
             if (default_value && !first_default) { first_default.emplace(*default_value); }
             // `comptime T: type` is spelled out for consistency, but a `type` binds through
             // generic instantiation rather than by folding the argument to a value
+            // A pack of types (`comptime Ts: type...`) binds its values like any `comptime` pack
             const bool type_param{
-                param_explicit_type && param_explicit_type->get_modifier().is_value() &&
+                !is_pack && param_explicit_type && param_explicit_type->get_modifier().is_value() &&
                 param_explicit_type->get_token_type() == syntax::token_type_t::TYPE_TYPE};
             // An untyped number only exists at compile time
             const bool untyped_param{

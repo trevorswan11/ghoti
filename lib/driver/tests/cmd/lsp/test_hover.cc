@@ -598,4 +598,17 @@ TEST_CASE("hover on a local type shows its layout, and a local constant its valu
     CHECK(hover_code(source, {2, 10}) == "const n: comptime_int = 12");
 }
 
+TEST_CASE("hover on a typed pack and a pack of types shows them as written") {
+    constexpr std::string_view source{
+        "const sum = fn(r: i64...): i64 { return @intCast(r.len); };\n"
+        "const count = fn(comptime Ts: type...): usize { return Ts.len; };\n"
+        "pub const main = fn(): i32 { return @intCast(sum(1, 2) + @as(i64, count(u8))); };\n"};
+    const auto sum{hover_code(source, {0, 7})};
+    INFO(sum);
+    CHECK(sum.contains("fn(r: i64...): i64"));
+    const auto count{hover_code(source, {1, 7})};
+    INFO(count);
+    CHECK(count.contains("fn(comptime Ts: type...): usize"));
+}
+
 } // namespace ghoti::tests
