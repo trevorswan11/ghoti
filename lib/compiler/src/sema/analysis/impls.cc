@@ -634,13 +634,11 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
         return element(elem_ref, arr.underlying);
     }
     case tag::builtin: {
-        // A type builtin matches every type it can build, binding the parameters written in its
-        // arguments: `@Int(s, n)`, `@Float(n)`, `@Vector(n, T)`, and `@Array`, `@Slice` and
-        // `@Pointer` as `[n]T`, `[]T` and `^T` are
+        // A type builtin matches every type it can build, binding the params written in its args
         using syntax::builtin_t;
         const auto which{static_cast<builtin_t>(rec.u32_field())};
         const auto args{rec.refs_field()};
-        const auto names{[&]() -> gsl::span<const std::string_view> {
+        const auto names{[&] -> gsl::span<const std::string_view> {
             static constexpr std::array INT{std::string_view{"signedness"},
                                             std::string_view{"bits"}};
             static constexpr std::array FLOAT{std::string_view{"bits"}};

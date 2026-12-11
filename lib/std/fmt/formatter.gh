@@ -316,7 +316,7 @@ const display_of = fn(value: &impl fmt.Display, f: &mut Formatter): Result(void,
 const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Result(void, Error) {
     let spec = f.spec;
     if comptime (mode == .display) return format_str(f, text);
-    // Text has no kind but `s`, which leaving it out means
+    // Leaving out kind for text is implicitly `s`
     match (spec.kind.unwrap_or(.s)) {
         .s => {},
         _ => return .fail(.bad_spec),

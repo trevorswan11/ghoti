@@ -227,7 +227,6 @@ impl Debug for isize {
     };
 }
 
-// Every float width
 impl(n: u16) Display for @Float(n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return f.display(*self);
@@ -519,8 +518,8 @@ test format "vectors, as lists of their lanes" {
     check("[1, -2, 3, 4]", "{}", v);
     let w: @Vector(3, u8) = .{ 10, 11, 255 };
     check("[a, b, ff]", "{:x?}", w);
-    @expect(comptime @implements(@Vector(4, i32), Display) and @implements(@Vector(2, f32), Debug));
-    @expect(comptime @implements(f16, Display) and @implements(f128, Debug));
+    comptime @expect(@implements(@Vector(4, i32), Display) and @implements(@Vector(2, f32), Debug));
+    comptime @expect(@implements(f16, Display) and @implements(f128, Debug));
 }
 
 test format "arrays, slices, and references" {
