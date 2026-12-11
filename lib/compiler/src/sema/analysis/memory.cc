@@ -1310,6 +1310,11 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         }
     }
 
+    // Hover shows a local `const`'s value and a local type's layout, as for a module-level one
+    if (comp_.indexing(u_)) {
+        if (const auto node{src.as_opt<ast::node_id>()}) { note_value(*node, yielded); }
+    }
+
     // A known vector in a runtime body is built where it is declared
     const auto vector_value{comptime_value(yielded)};
     if (vector_value && gir_fn_ && !is_comptime() && sema::is_vector(type_of(yielded)) &&

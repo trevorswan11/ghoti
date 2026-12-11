@@ -572,4 +572,30 @@ TEST_CASE("hover on a type shows its body, layout and the interfaces it implemen
     CHECK(many.contains("    l: u8,\n    // 2 more\n}"));
 }
 
+TEST_CASE("hover on a local in a generic nothing instantiates shows it as written (#1046)") {
+    constexpr std::string_view source{"const gen = fn(x: auto): void {\n"
+                                      "    let inner = x;\n"
+                                      "    let typed: i32 = 1;\n"
+                                      "};\n"
+                                      "pub const main = fn(): i32 { return 0; };\n"};
+    const auto                 inner{hover_text(source, {1, 8})};
+    INFO(inner);
+    CHECK(hover_code(source, {1, 8}) == "let inner");
+    CHECK(inner.contains("No type yet: nothing has called or instantiated `gen`"));
+    CHECK(hover_code(source, {2, 8}) == "let typed: i32");
+}
+
+TEST_CASE("hover on a local type shows its layout, and a local constant its value (#1047)") {
+    constexpr std::string_view source{"pub const main = fn(): i32 {\n"
+                                      "    const L = struct { a: u8, b: u64 };\n"
+                                      "    const n = 3 * 4;\n"
+                                      "    let l: L = .{ .a = 1, .b = 2 };\n"
+                                      "    return n + @intCast(l.b);\n"
+                                      "};\n"};
+    const auto                 local_type{hover_text(source, {1, 10})};
+    INFO(local_type);
+    CHECK(local_type.contains("Size 16 bytes, alignment 8"));
+    CHECK(hover_code(source, {2, 10}) == "const n: comptime_int = 12");
+}
+
 } // namespace ghoti::tests
