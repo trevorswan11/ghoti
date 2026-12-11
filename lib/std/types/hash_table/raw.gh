@@ -191,15 +191,105 @@ const RawTableInner = struct {
                 insert_index = self.find_insert_index_in_group(&group, &probe);
             }
 
-            match (insert_index) {
-                .some(|index|) => {
-                    if (group.match_empty().any_bit_set()) {
-                        return .fail(self.fix_insert_index(index));
-                    }
-                },
-                .none => {},
+            if (insert_index) |index| {
+                if (group.match_empty().any_bit_set()) {
+                    return .fail(self.fix_insert_index(index));
+                }
+            }
+            probe.move_next(self.bucket_mask);
+        }
+    };
+
+    /// Searches for an empty or deleted bucket which is suitable for inserting a new
+    /// element and sets the hash for that slot. Returns an index of that slot and the
+    /// old control byte stored in the found index.
+    ///
+    /// This function does not check if the given element exists in the table. Also,
+    /// this function does not check if there is enough space in the table to insert
+    /// a new element. The caller of the function must make sure that the table has at
+    /// least 1 empty or deleted `bucket`, otherwise this function will never return
+    /// (will go into an infinite loop) for tables larger than the group width, or
+    /// return an index outside of the table indices range if the table is less than
+    /// the group width.
+    ///
+    /// If there is at least 1 empty or deleted `bucket` in the table, the function is
+    /// guaranteed to return an `index` in the range `0..self.num_buckets()`, but in any case,
+    /// if this function returns an `index` it will be in the range `0..=self.num_buckets()`.
+    ///
+    /// This function does not make any changes to the `data` parts of the table,
+    /// or any changes to the `items` or `growth_left` field of the table.
+    @[inline(.always)] const prepare_insert_index = fn(&mut self, hash: u64): Pair(usize, Tag) {
+        let index = self.find_insert_index(hash);
+        let old_ctrl = *self.ctrl_ptr(index);
+        self.set_ctrl_hash(index, hash);
+        return .new(index, old_ctrl);
+    };
+
+    /// Searches for an empty or deleted bucket which is suitable for inserting
+    /// a new element, returning the `index` for the new [`Bucket`].
+    ///
+    /// This function does not make any changes to the `data` part of the table, or any
+    /// changes to the `items` or `growth_left` field of the table.
+    ///
+    /// The table must have at least 1 empty or deleted `bucket`, otherwise this function
+    /// will never return (will go into an infinite loop) for tables larger than the group
+    /// width, or return an index outside of the table indices range if the table is less
+    /// than the group width.
+    ///
+    /// If there is at least 1 empty or deleted `bucket` in the table, the function is
+    /// guaranteed to return an index in the range `0..self.num_buckets()`, but in any case,
+    /// it will contain an index in the range `0..=self.num_buckets()`.
+    @[inline(.always)] const find_insert_index = fn(&self, hash: u64): usize {
+        let mut probe = self.probe_seq(hash);
+        loop {
+            let group = Group.load(self.ctrl_ptr(probe.pos));
+            let index = self.find_insert_index_in_group(&group, &probe);
+            if (index) |idx| {
+                return self.fix_insert_index(idx);
+            }
+            probe.move_next(self.bucket_mask);
+        }
+    };
+
+    /// Searches for an element in a table, returning the `index` of the found element.
+    /// This uses dynamic dispatch to reduce the amount of code generated, but it is
+    /// eliminated by LLVM optimizations.
+    ///
+    /// This function does not make any changes to the `data` part of the table, or any
+    /// changes to the `items` or `growth_left` field of the table.
+    ///
+    /// The table must have at least 1 empty `bucket`, otherwise, if the
+    /// `eq: &dyn Fn(usize) -> bool` function does not return `true`,
+    /// this function will also never return (will go into an infinite loop).
+    ///
+    /// This function is guaranteed to provide the `eq: &dyn Fn(usize) -> bool`
+    /// function with only `FULL` buckets' indices and return the `index` of the found
+    /// element as `Some(index)`, so the index will always be in the range
+    /// `0..self.num_buckets()`.
+    @[inline(.always)] const find_inner = fn(
+        &self,
+        hash: u64,
+        eq: &dyn Fn(index: usize): bool,
+    ): Option(usize) {
+        let tag_hash: Tag = .new(hash);
+        let mut probe = self.probe_seq(hash);
+
+        loop {
+            let group = Group.load(self.ctrl_ptr(probe.pos));
+            let mut iter = group.match_tag(tag_hash).iter();
+            while (iter.next()) |bit| {
+                let index = (probe.pos + bit) & self.bucket_mask;
+
+                if (eq(index)) {
+                    @branchHint(.likely);
+                    return .of(index);
+                }
             }
 
+            if (group.match_empty().any_bit_set()) {
+                @branchHint(.likely);
+                return .empty;
+            }
             probe.move_next(self.bucket_mask);
         }
     };
@@ -243,5 +333,78 @@ const RawTableInner = struct {
             .pos = h1(hash) & self.bucket_mask,
             .stride = 0,
         };
+    };
+
+    @[inline(.always)] const record_item_insert_at = fn(
+        &mut self,
+        index: usize,
+        old_ctrl: Tag,
+        new_ctrl: Tag,
+    ): void {
+        self.growth_left -= @intFromBool(old_ctrl.special_is_empty());
+        self.set_ctrl(index, new_ctrl);
+        self.items += 1;
+    };
+
+    @[inline(.always)] const is_in_same_group = fn(&self, i: usize, new_i: usize, hash: u64): bool {
+        let probe_seq_pos = self.probe_seq(hash).pos;
+        let probe_index = fn(pos: usize): usize {
+            return ((pos -% probe_seq_pos) & self.bucket_mask) / Group.width;
+        };
+
+        return probe_index(i) == probe_index(new_i);
+    };
+
+    /// Replaces the hash in the control byte at the given index with the provided one,
+    /// and possibly also replicates the new control byte at the end of the array of control
+    /// bytes, returning the old control byte.
+    ///
+    /// This function does not make any changes to the `data` parts of the table,
+    /// or any changes to the `items` or `growth_left` field of the table.
+    @[inline(.always)] const replace_ctrl_hash = fn(&mut self, index: usize, hash: u64): Tag {
+        let prev_ctrl = *self.ctrl_ptr(index);
+        self.set_ctrl_hash(index, hash);
+        return prev_ctrl;
+    };
+
+    /// Sets a control byte, and possibly also the replicated control byte at
+    /// the end of the array.
+    ///
+    /// This function does not make any changes to the `data` parts of the table,
+    /// or any changes to the `items` or `growth_left` field of the table.
+    const set_ctrl = fn(&mut self, index: usize, ctrl: Tag): void {
+        // Replicate the first Group::WIDTH control bytes at the end of
+        // the array without using a branch. If the tables smaller than
+        // the group width (self.num_buckets() < Group::WIDTH),
+        // `index2 = Group::WIDTH + index`, otherwise `index2` is:
+        //
+        // - If index >= Group::WIDTH then index == index2.
+        // - Otherwise index2 == self.bucket_mask + 1 + index.
+        //
+        // The very last replicated control byte is never actually read because
+        // we mask the initial index for unaligned loads, but we write it
+        // anyways because it makes the set_ctrl implementation simpler.
+        //
+        // If there are fewer buckets than Group::WIDTH then this code will
+        // replicate the buckets at the end of the trailing group. For example
+        // with 2 buckets and a group size of 4, the control bytes will look
+        // like this:
+        //
+        //     Real    |             Replicated
+        // ---------------------------------------------
+        // | [A] | [B] | [Tag::EMPTY] | [EMPTY] | [A] | [B] |
+        // ---------------------------------------------
+        let index2 = ((index -% Group.width) & self.bucket_mask) + Group.width;
+        *self.ctrl_ptr(index) = ctrl;
+        *self.ctrl_ptr(index2) = ctrl;
+    };
+
+    /// Sets a control byte to the hash, and possibly also the replicated control byte at
+    /// the end of the array.
+    ///
+    /// This function does not make any changes to the `data` parts of the table,
+    /// or any changes to the `items` or `growth_left` field of the table.
+    @[inline(.always)] const set_ctrl_hash = fn(&mut self, index: usize, hash: u64): void {
+        self.set_ctrl(index, .new(hash));
     };
 };
