@@ -88,8 +88,19 @@ constexpr std::string_view REFERENCE_TARGET{
     case tag::slice_type:
     case tag::slice_type_aligned:
     case tag::array_type:         return true;
-    case tag::builtin:            return builtin_called(m, inst) == syntax::builtin_t::INT;
-    default:                      return false;
+    case tag::builtin:            {
+        using syntax::builtin_t;
+        switch (builtin_called(m, inst)) {
+        case builtin_t::INT:
+        case builtin_t::FLOAT:
+        case builtin_t::VECTOR:
+        case builtin_t::ARRAY:
+        case builtin_t::SLICE:
+        case builtin_t::POINTER: return true;
+        default:                 return false;
+        }
+    }
+    default: return false;
     }
 }
 
@@ -383,7 +394,7 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     } else if (!pattern || !is_impl_shape(m, *pattern)) {
         return broken("A parameterized impl's target calls a type constructor with its "
                       "parameters, as in `impl(T: type) I for Box(T)`, or spells a slice, array, "
-                      "pointer, reference or `@Int` over them");
+                      "pointer, `@Int`, `@Float` or `@Vector` over them");
     }
     if (!blanket) {
         const bool calls{m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call};
@@ -623,16 +634,71 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
         return element(elem_ref, arr.underlying);
     }
     case tag::builtin: {
-        // `@Int(...)` matches every integer of a width it can spell
-        rec.skip_u32();
+        // A type builtin matches every type it can build, binding the parameters written in its
+        // arguments: `@Int(s, n)`, `@Float(n)`, `@Vector(n, T)`, and `@Array`, `@Slice` and
+        // `@Pointer` as `[n]T`, `[]T` and `^T` are
+        using syntax::builtin_t;
+        const auto which{static_cast<builtin_t>(rec.u32_field())};
         const auto args{rec.refs_field()};
-        if (target.get_kind() != sema::type_kind::INT) { return false; }
-        const auto& info{target.get_data().as<sema::types::integer>()};
-        const auto  desc{args.size() == 1 ? as_inst(args[0]) : stdx::none};
+        const auto names{[&]() -> gsl::span<const std::string_view> {
+            static constexpr std::array INT{std::string_view{"signedness"},
+                                            std::string_view{"bits"}};
+            static constexpr std::array FLOAT{std::string_view{"bits"}};
+            static constexpr std::array VECTOR{std::string_view{"len"}, std::string_view{"child"}};
+            static constexpr std::array ARRAY{std::string_view{"len"},
+                                              std::string_view{"child"},
+                                              std::string_view{"sentinel"},
+                                              std::string_view{"is_mut"},
+                                              std::string_view{"is_volatile"}};
+            static constexpr std::array SLICE{std::string_view{"child"},
+                                              std::string_view{"sentinel"},
+                                              std::string_view{"is_mut"},
+                                              std::string_view{"is_volatile"},
+                                              std::string_view{"alignment"}};
+            static constexpr std::array POINTER{std::string_view{"child"},
+                                                std::string_view{"is_mut"},
+                                                std::string_view{"is_volatile"},
+                                                std::string_view{"alignment"}};
+            switch (which) {
+            case builtin_t::INT:     return INT;
+            case builtin_t::FLOAT:   return FLOAT;
+            case builtin_t::VECTOR:  return VECTOR;
+            case builtin_t::ARRAY:   return ARRAY;
+            case builtin_t::SLICE:   return SLICE;
+            case builtin_t::POINTER: return POINTER;
+            default:                 return {};
+            }
+        }()};
+
+        // The kind each one builds
+        const auto  kind{target.get_kind()};
+        const auto& data{target.get_data()};
+        switch (which) {
+        case builtin_t::INT:
+            if (kind != sema::type_kind::INT) { return false; }
+            break;
+        case builtin_t::FLOAT:
+            if (!sema::is_float(kind)) { return false; }
+            break;
+        case builtin_t::VECTOR:
+            if (!sema::vector_of(target)) { return false; }
+            break;
+        case builtin_t::ARRAY:
+            if (kind != sema::type_kind::ARRAY) { return false; }
+            break;
+        case builtin_t::SLICE:
+            if (kind != sema::type_kind::SLICE) { return false; }
+            break;
+        case builtin_t::POINTER:
+            if (kind != sema::type_kind::POINTER) { return false; }
+            break;
+        default: unified.fixed = true; return true;
+        }
+
+        // Written by position, or as one descriptor naming its fields
+        const auto desc{args.size() == 1 ? as_inst(args[0]) : stdx::none};
         std::vector<std::pair<std::string_view, ref>> given;
-        if (args.size() == 2) {
-            given = {{"signedness", args[0]}, {"bits", args[1]}};
-        } else if (desc && m.tag_of(*desc) == tag::init_struct) {
+        if (desc && m.tag_of(*desc) == tag::init_struct) {
             record_reader fields{m, m.data_of(*desc).pl.extra};
             fields.skip_ref();
             const auto count{fields.count()};
@@ -640,26 +706,74 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
                 const auto name{fields.str_field()};
                 given.emplace_back(name, *fields.ref_field());
             }
+        } else if (args.size() <= names.size()) {
+            for (usize i{0}; i < args.size(); ++i) { given.emplace_back(names[i], args[i]); }
         } else {
             unified.fixed = true;
             return true;
         }
 
+        // What the target has for each field a builtin's descriptor names
         const auto at{m.src_of(shape)};
+        const auto child_of{[&]() -> sema::type& {
+            if (const auto vec{sema::vector_of(target)}) { return vec->underlying; }
+            if (const auto arr{data.as_opt<sema::types::array>()}) { return arr->underlying; }
+            if (const auto sl{data.as_opt<sema::types::slice>()}) { return sl->underlying; }
+            return data.as<sema::types::pointer>().underlying;
+        }};
+        const auto count_of{[&](std::string_view name) -> u128 {
+            if (name == "bits") {
+                if (const auto info{data.as_opt<sema::types::integer>()}) { return info->bits; }
+                return sema::float_bits(kind);
+            }
+            if (const auto vec{sema::vector_of(target)}) { return vec->len; }
+            return data.as<sema::types::array>().len;
+        }};
+        const auto flag_of{[&](std::string_view name) -> stdx::option<bool> {
+            if (name == "is_mut") { return !target.is_constant(); }
+            if (name == "is_volatile") { return target.is_volatile(); }
+            if (name == "sentinel") {
+                if (const auto arr{data.as_opt<sema::types::array>()}) {
+                    return arr->null_terminated;
+                }
+                if (const auto sl{data.as_opt<sema::types::slice>()}) {
+                    return sl->null_terminated;
+                }
+            }
+            return stdx::none;
+        }};
         for (const auto& [name, value] : given) {
+            if (!std::ranges::contains(names, name)) {
+                unified.fixed = true;
+                continue;
+            }
+            if (name == "child") {
+                if (!TRY(element(value, child_of()))) { return false; }
+                continue;
+            }
             const auto k{param_at(value)};
-            if (!k || (name != "bits" && name != "signedness")) {
+            if (!k) {
                 unified.fixed = true;
                 continue;
             }
 
             auto& declared{*TRY(impl_param_type(entry, params[*k]))};
-            if (name == "bits") {
-                const auto width{intern_int(constants(), big_int{u128{info.bits}}, declared)};
-                if (!bind(*k, width)) { return false; }
+            if (name == "bits" || name == "len") {
+                const auto count{intern_int(constants(), big_int{count_of(name)}, declared)};
+                if (!bind(*k, count)) { return false; }
                 continue;
             }
+            if (const auto flag{flag_of(name)}) {
+                if (!bind(*k, constants().intern(*flag, declared))) { return false; }
+                continue;
+            }
+            if (name != "signedness") {
+                unified.fixed = true;
+                continue;
+            }
+
             // The parameter is a `Signedness`, whose variants are named for the two
+            const auto& info{data.as<sema::types::integer>()};
             TRY(require_fields(*entry.owner, at, declared));
             const auto en{declared.get_data().as_opt<sema::types::enum_t>()};
             const auto n{nominal_of(declared)};

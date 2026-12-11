@@ -227,63 +227,14 @@ impl Debug for isize {
     };
 }
 
-// TODO(tcs): Use @Float?
-
-impl Display for f16 {
+// Every float width
+impl(n: u16) Display for @Float(n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return f.display(*self);
     };
 }
 
-impl Debug for f16 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
-    };
-}
-
-impl Display for f32 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
-    };
-}
-
-impl Debug for f32 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
-    };
-}
-
-impl Display for f64 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
-    };
-}
-
-impl Debug for f64 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
-    };
-}
-
-impl Display for f80 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
-    };
-}
-
-impl Debug for f80 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
-    };
-}
-
-impl Display for f128 {
-    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
-    };
-}
-
-impl Debug for f128 {
+impl(n: u16) Debug for @Float(n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return f.debug(*self);
     };
@@ -333,6 +284,19 @@ impl(T: type, n: usize) Display for [n]T where T: Display {
 }
 
 impl(T: type, n: usize) Debug for [n]T where T: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.debug(*self);
+    };
+}
+
+// A vector's lanes, written as a list: `[1, 2, 3, 4]`
+impl(n: u32, T: type) Display for @Vector(n, T) where T: Display {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        return f.display(*self);
+    };
+}
+
+impl(n: u32, T: type) Debug for @Vector(n, T) where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return f.debug(*self);
     };
@@ -548,6 +512,15 @@ test format "a reference's address with {:p}" {
             @expect(false, "format failed");
         },
     }
+}
+
+test format "vectors, as lists of their lanes" {
+    let v: @Vector(4, i32) = .{ 1, -2, 3, 4 };
+    check("[1, -2, 3, 4]", "{}", v);
+    let w: @Vector(3, u8) = .{ 10, 11, 255 };
+    check("[a, b, ff]", "{:x?}", w);
+    @expect(comptime @implements(@Vector(4, i32), Display) and @implements(@Vector(2, f32), Debug));
+    @expect(comptime @implements(f16, Display) and @implements(f128, Debug));
 }
 
 test format "arrays, slices, and references" {

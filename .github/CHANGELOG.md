@@ -1609,6 +1609,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 
 - A struct pattern binds a field to a name of its own with `.|name|`, which is `.name = |name|`: `let .{ .|size|, .ctrl = .some(|c|) } = self;`. The capture's modifier comes along, as `.|&mut size|`, and a raw name works, as `.|@"type"|`. It names a field, so an array pattern rejects it, suggesting `|name|`, and a duplicate or private field is reported at its `.` (#986)
 - `base with .{ .f = v, ... }` is a copy of the struct `base` with the listed fields replaced: `const release = debug with .{ .safety = false };`. The base runs once, before the replacements in written order, and a reference is read and copied. Each replacement takes its field's type, each field must exist, be named once and be writable where the `with` is, and an empty `with .{}` is an error. It binds as tightly as a call, chains, and folds at compile time. `with` is the operator only before `.{`, so it stays free as a name (#942)
+- An impl target can be `@Float(n)`, covering every float width, or `@Vector(n, T)`, every vector, as `@Int(s, n)` covers every integer width. `@Array`, `@Slice` and `@Pointer` match as `[n]T`, `[]T` and `^T` do, and a parameter in a flag's place binds it: `impl(T: type, m: bool) I for @Pointer(T, m)`
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
     - A message known at compile time is still a constant; any other is passed to `panic_handler` or `assert_handler` as it is
@@ -1703,7 +1704,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `debug_struct` and `debug_list` build `.{ .a = 1, .b = 2 }` and `[a, b]` as the derived impls do; `{:#?}` puts each field or element on a line of its own, indented by how deep it nests
     - `Display` is always written by hand. `Debug` has a default, so structs, unions and enums take `@[derive(std.fmt.Debug)]`, including type constructors, whose instances derive where their fields allow; `@[mark(std.fmt.Skip)]` leaves a field out
     - A struct or union with no impl is an error rather than printed by reflection. Under `{:?}` the error offers a fix that derives `std.fmt.Debug`, and a `{}` on a type with only `Debug` says to use `{:?}`
-    - Integers, floats, `bool`, `void`, pointers, and slices and arrays of either kind implement both, as `Option` and `Result` implement `Debug` and `std.AnyError` both. An enum without an impl still prints its tag's name, but needs a derive to be a field of a derived type
+    - Integers, floats, vectors, `bool`, `void`, pointers, and slices and arrays of either kind implement both, as `Option` and `Result` implement `Debug` and `std.AnyError` both. An enum without an impl still prints its tag's name, but needs a derive to be a field of a derived type
     - `?` is no longer a kind: it follows any kind and picks `Debug`, so `{:x?}`, `{:>8?}` and `{:#?}` work. Strings quote and escape only under it
     - `std.fmt.format_value` is removed; call `value` on a `Formatter`
 - **Breaking:** `std.meta.Skip` is `std.cmp.Skip`, as the docs already named it. A derive honors a `Skip` declared in its interface's own module in place of it, which is how `std.fmt.Skip` leaves `std.cmp.Skip`'d fields in `Debug`
+- `std.fmt` implements `Display` and `Debug` for floats through one `@Float(n)` impl each, and for vectors, written as a list of their lanes
+- Fixed: `{:?}` on a string failed with `bad_spec` unless the spec named the `s` kind
