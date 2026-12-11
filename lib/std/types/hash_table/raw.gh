@@ -63,13 +63,13 @@ const RawTableInner = struct {
 
     /// Allocates a new `RawTableInner` with the given number of buckets.
     /// The control bytes and buckets are left uninitialized.
-    pub const new = fn(
+    const new = fn(
         allocator: Allocator,
         table_layout: TableLayout,
         buckets: usize,
     ): Result(RawTableInner, AllocError) {
         @assert(math.is_power_of_two(buckets));
-        let mut .some(.{ .first = |layout|, .second = |ctrl_offset| }) =
+        let .some(.{ .first = |layout|, .second = |ctrl_offset| }) =
             table_layout.calculate_layout_for(buckets) else return .fail(
             .out_of_memory,
         );
@@ -88,8 +88,8 @@ const RawTableInner = struct {
     /// Attempts to allocate a new `RawTableInner` with at least enough
     /// capacity for inserting the given number of elements without reallocating.
     ///
-    /// All the control bytes are initialized with the `Tag::EMPTY` bytes.
-    pub const with_capacity = fn(
+    /// All the control bytes are initialized to `Tag.empty`.
+    const with_capacity = fn(
         allocator: Allocator,
         table_layout: TableLayout,
         capacity: usize,
@@ -105,7 +105,7 @@ const RawTableInner = struct {
     ///
     /// In tables smaller than the group width (`self.num_buckets() < Group.width`), trailing control
     /// bytes outside the range of the table are filled with `Tag.empty` entries. These will unfortunately
-    /// trigger a match of [`RawTableInner::find_insert_index_in_group`] function. This is because
+    /// trigger a match in `find_insert_index_in_group`. This is because
     /// the `.some(bit)` returned by `group.match_empty_or_deleted().lowest_set_bit()` after masking
     /// (`(probe_seq.pos + bit) & self.bucket_mask`) may point to a full bucket that is already occupied.
     /// We detect this situation here and perform a second scan starting at the beginning of the table.
@@ -128,7 +128,7 @@ const RawTableInner = struct {
     /// **This may have false positives and must be fixed up with `fix_insert_index`
     /// before it's used.**
     ///
-    /// The function is guaranteed to return the index of an empty or deleted [`Bucket`]
+    /// The function is guaranteed to return the index of an empty or deleted bucket
     /// in the range `0..self.num_buckets()` (`0..=self.bucket_mask`).
     @[inline(.always)] const find_insert_index_in_group = fn(
         &self,
@@ -142,7 +142,7 @@ const RawTableInner = struct {
     };
 
     /// Searches for an element in the table, or a potential slot where that element could
-    /// be inserted (an empty or deleted [`Bucket`] index).
+    /// be inserted (the index of an empty or deleted bucket).
     ///
     /// This uses dynamic dispatch to reduce the amount of code generated, but that is
     /// eliminated by LLVM optimizations.
@@ -151,17 +151,17 @@ const RawTableInner = struct {
     /// changes to the `items` or `growth_left` field of the table.
     ///
     /// The table must have at least 1 empty or deleted `bucket`, otherwise, if the
-    /// `eq: &mut dyn FnMut(usize) -> bool` function does not return `true`, this function
+    /// `eq` callback does not return `true`, this function
     /// will never return (will go into an infinite loop) for tables larger than the group
     /// width, or return an index outside of the table indices range if the table is less
     /// than the group width.
     ///
-    /// This function is guaranteed to provide the `eq: &mut dyn FnMut(usize) -> bool`
-    /// function with only `FULL` buckets' indices and return the `index` of the found
-    /// element (as `Ok(index)`). If the element is not found and there is at least 1
-    /// empty or deleted [`Bucket`] in the table, the function is guaranteed to return
+    /// This function is guaranteed to provide the `eq`
+    /// callback with only full buckets' indices and return the `index` of the found
+    /// element (as `.of(index)`). If the element is not found and there is at least 1
+    /// empty or deleted bucket in the table, the function is guaranteed to return
     /// an index in the range `0..self.num_buckets()`, but in any case, if this function
-    /// returns `Err`, it will contain an index in the range `0..=self.num_buckets()`.
+    /// returns `.fail(index)`, `index` is in the range `0..=self.num_buckets()`.
     @[inline(.always)] const find_or_find_insert_index_inner = fn(
         &self,
         hash: u64,
@@ -226,7 +226,7 @@ const RawTableInner = struct {
     };
 
     /// Searches for an empty or deleted bucket which is suitable for inserting
-    /// a new element, returning the `index` for the new [`Bucket`].
+    /// a new element, returning the `index` for the new bucket.
     ///
     /// This function does not make any changes to the `data` part of the table, or any
     /// changes to the `items` or `growth_left` field of the table.
@@ -259,12 +259,12 @@ const RawTableInner = struct {
     /// changes to the `items` or `growth_left` field of the table.
     ///
     /// The table must have at least 1 empty `bucket`, otherwise, if the
-    /// `eq: &dyn Fn(usize) -> bool` function does not return `true`,
+    /// `eq` callback does not return `true`,
     /// this function will also never return (will go into an infinite loop).
     ///
-    /// This function is guaranteed to provide the `eq: &dyn Fn(usize) -> bool`
-    /// function with only `FULL` buckets' indices and return the `index` of the found
-    /// element as `Some(index)`, so the index will always be in the range
+    /// This function is guaranteed to provide the `eq`
+    /// callback with only full buckets' indices and return the `index` of the found
+    /// element as `.of(index)`, so the index will always be in the range
     /// `0..self.num_buckets()`.
     @[inline(.always)] const find_inner = fn(
         &self,
@@ -373,26 +373,26 @@ const RawTableInner = struct {
     /// This function does not make any changes to the `data` parts of the table,
     /// or any changes to the `items` or `growth_left` field of the table.
     const set_ctrl = fn(&mut self, index: usize, ctrl: Tag): void {
-        // Replicate the first Group::WIDTH control bytes at the end of
+        // Replicate the first Group.width control bytes at the end of
         // the array without using a branch. If the tables smaller than
-        // the group width (self.num_buckets() < Group::WIDTH),
-        // `index2 = Group::WIDTH + index`, otherwise `index2` is:
+        // the group width (self.num_buckets() < Group.width),
+        // `index2 = Group.width + index`, otherwise `index2` is:
         //
-        // - If index >= Group::WIDTH then index == index2.
+        // - If index >= Group.width then index == index2.
         // - Otherwise index2 == self.bucket_mask + 1 + index.
         //
         // The very last replicated control byte is never actually read because
         // we mask the initial index for unaligned loads, but we write it
         // anyways because it makes the set_ctrl implementation simpler.
         //
-        // If there are fewer buckets than Group::WIDTH then this code will
+        // If there are fewer buckets than Group.width then this code will
         // replicate the buckets at the end of the trailing group. For example
         // with 2 buckets and a group size of 4, the control bytes will look
         // like this:
         //
         //     Real    |             Replicated
         // ---------------------------------------------
-        // | [A] | [B] | [Tag::EMPTY] | [EMPTY] | [A] | [B] |
+        // | [A] | [B] | [Tag.empty] | [Tag.empty] | [A] | [B] |
         // ---------------------------------------------
         let index2 = ((index -% Group.width) & self.bucket_mask) + Group.width;
         *self.ctrl_ptr(index) = ctrl;
