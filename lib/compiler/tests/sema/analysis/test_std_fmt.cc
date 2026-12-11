@@ -1,0 +1,106 @@
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "compiler/module/file_loader.hh"
+#include "compiler/module/stdlib.hh"
+#include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
+#include "support/diagnostic.hh"
+#include "support/tempfile.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// The errors of `source` analyzed with the real std
+[[nodiscard]] auto errors_with_std(std::string_view source) -> helpers::program_diagnostics {
+    tempfile root{"std_fmt.gh"};
+    {
+        std::ofstream out{root.path};
+        out << source;
+    }
+    mod::file_loader                                    loader;
+    const std::pair<std::string, std::filesystem::path> std_lib{"std", UNWRAP(mod::find_stdlib())};
+    return helpers::diagnostics_of(loader, root.path, {}, {&std_lib, 1});
+}
+
+} // namespace
+
+TEST_CASE("A struct with no Debug under {:?} is an error that offers to derive it") {
+    const auto found{errors_with_std(R"(
+import std;
+const P = struct { x: i32 };
+pub const main = fn(): i32 {
+    let p: P = .{ .x = 1 };
+    std.io.print("{:?}", p)!;
+    return 0;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    const auto& error{found.errors[0]};
+    CHECK(error.get_error() == sema::error::UNSATISFIED_BOUND);
+    CHECK(error.get_message().value_or("").starts_with("`P` does not implement `Debug`"));
+    REQUIRE(error.get_fixes().size() == 1);
+    const auto& fix{error.get_fixes()[0]};
+    CHECK(fix.title == "Derive 'std.fmt.Debug'");
+    REQUIRE(fix.edits.size() == 1);
+    CHECK(fix.edits[0].replacement == "@[derive(std.fmt.Debug)] ");
+    CHECK(fix.edits[0].span.start == source_location{2, 0});
+}
+
+TEST_CASE("A {} on a type with only Debug says to use {:?}") {
+    const auto found{errors_with_std(R"(
+import std;
+@[derive(std.fmt.Debug)]
+const P = struct { x: i32 };
+pub const main = fn(): i32 {
+    let p: P = .{ .x = 1 };
+    std.io.print("{}", p)!;
+    return 0;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_message().value_or("").ends_with(
+        "P implements only `std.fmt.Debug`; format it with `{:?}`"));
+}
+
+TEST_CASE("A derived Debug needs each field to have one, except those std.fmt.Skip marks") {
+    const auto unmet{errors_with_std(R"(
+import std;
+const Inner = struct { v: i32 };
+@[derive(std.fmt.Debug)]
+pub const Outer = struct { inner: Inner };
+pub const main = fn(): i32 { return 0; };
+)")};
+    REQUIRE(unmet.errors.size() == 1);
+    CHECK(unmet.errors[0].get_message().value_or("").contains(
+        "field `inner` is a 'Inner', which doesn't implement it"));
+
+    const auto skipped{errors_with_std(R"(
+import std;
+const Inner = struct { v: i32 };
+@[derive(std.fmt.Debug)]
+pub const Outer = struct { @[mark(std.fmt.Skip)] inner: Inner, n: u8 };
+pub const main = fn(): i32 { return 0; };
+)")};
+    CHECK(skipped.errors.empty());
+
+    // `std.cmp.Skip` is for the comparisons and the hash, so the field still needs `Debug`
+    const auto compared{errors_with_std(R"(
+import std;
+const Inner = struct { v: i32 };
+@[derive(std.fmt.Debug)]
+pub const Outer = struct { @[mark(std.cmp.Skip)] inner: Inner };
+pub const main = fn(): i32 { return 0; };
+)")};
+    CHECK(compared.errors.size() == 1);
+}
+
+} // namespace ghoti::tests

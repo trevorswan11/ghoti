@@ -149,7 +149,7 @@ pub const format = fn(
     spec: std.fmt.Spec,
 ): std.Result(void, std.fmt.Error) {
     return match (spec.kind.unwrap_or(.d)) {
-        .d, .@"?" => format_radix(w, value, 10, .lower, spec),
+        .d => format_radix(w, value, 10, .lower, spec),
         .x => format_radix(w, value, 16, .lower, spec),
         .X => format_radix(w, value, 16, .upper, spec),
         .b => format_radix(w, value, 2, .lower, spec),
@@ -257,7 +257,7 @@ test format "kinds and alt prefixes" {
     check_fmt(255u32, .{ .kind = .of(.X) }, "FF");
     check_fmt(5u32, .{ .kind = .of(.b) }, "101");
     check_fmt(8u32, .{ .kind = .of(.o) }, "10");
-    check_fmt(-7i32, .{ .kind = .of(.@"?") }, "-7");
+    check_fmt(-7i32, .{ .debug = true }, "-7");
     check_fmt(255u32, .{ .alt = true, .kind = .of(.x) }, "0xff");
     check_fmt(255u32, .{ .alt = true, .kind = .of(.X) }, "0xFF");
     check_fmt(

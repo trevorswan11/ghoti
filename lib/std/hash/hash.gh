@@ -94,7 +94,7 @@ pub const Hasher = interface {
 /// - References are transparent and do not implement this, and floats don't as they aren't Equatable.
 pub const Hashable = interface : std.cmp.Equatable {
     /// The default hashes a struct field by field.
-    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Fields marked with `std.cmp.Skip` are skipped
     /// - Structs are compared in field declration order
     /// - Union must be tagged and are compared by their tag, then their payload
     pub const hash = fn(&self, hasher: &mut impl Hasher): void {
@@ -102,7 +102,7 @@ pub const Hashable = interface : std.cmp.Equatable {
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
-                if comptime (!std.meta.has_marker(field, std.meta.Skip)) {
+                if comptime (!std.meta.has_marker(field, std.cmp.Skip)) {
                     require_field(T, field.name, field.type);
                     @field(self, field.name).hash(hasher);
                 }
@@ -114,7 +114,7 @@ pub const Hashable = interface : std.cmp.Equatable {
             unroll for (info.union.fields, 0..) |field, i| {
                 if (tag == field.name) {
                     hasher.write_usize(i);
-                    if comptime (!std.meta.has_marker(field, std.meta.Skip)) {
+                    if comptime (!std.meta.has_marker(field, std.cmp.Skip)) {
                         require_field(T, field.name, field.type);
                         @field(self, field.name).hash(hasher);
                     }
@@ -261,7 +261,7 @@ test Hashable "a slice writes its length, then its items" {
 
 @[derive(std.cmp.Equatable, Hashable)] const Entry = struct {
     key: u32,
-    @[mark(std.meta.Skip)] hits: u32,
+    @[mark(std.cmp.Skip)] hits: u32,
 };
 
 @[derive(std.cmp.Equatable, Hashable)] const Shape = union(enum) {

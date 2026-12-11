@@ -11,7 +11,9 @@
 #include <stdx/types.hh>
 
 #include "compiler/gir/instruction.hh"
+#include "compiler/module/memory_loader.hh"
 #include "compiler/sema/error.hh"
+#include "helpers/analysis.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
@@ -888,6 +890,25 @@ TEST_CASE("A `comptime` block can't break out of a runtime loop") {
         };
     )",
                           sema::error::ILLEGAL_CONTROL_FLOW));
+}
+
+TEST_CASE("A mismatch between two types that print alike says they are different types") {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, std::string{R"(
+import "other.gh" as other;
+const Error = enum { mine };
+pub const f = fn(): Error {
+    return other.make();
+};
+)"});
+    loader.add("other.gh",
+               std::string{"pub const Error = enum { theirs };\n"
+                           "pub const make = fn(): Error { return .theirs; };\n"});
+    const auto found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {})};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::RETURN_TYPE_MISMATCH);
+    CHECK(found.errors[0].get_message().value_or("").ends_with(
+        "; these are two different types named 'Error'"));
 }
 
 } // namespace ghoti::tests

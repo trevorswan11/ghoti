@@ -220,4 +220,24 @@ TEST_CASE("A reference to a reference is an error at compile time too") {
                           sema::error::ILLEGAL_REFERENCE_TO_REFERENCE));
 }
 
+TEST_CASE("A reference into compile-time memory passed to a parameter read at compile time") {
+    CHECK(helpers::raised(R"(
+        const S = struct { v: i32 };
+        const read = fn(s: &mut S): i32 {
+            const v = s.v;
+            return v;
+        };
+        const run = fn(): i32 {
+            let mut s: S = .{ .v = 7 };
+            let mut t: S = .{ .v = 5 };
+            return read(&mut s) * 10 + read(&mut t);
+        };
+        const x = run();
+        pub const main = fn(): i32 {
+            return x;
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 } // namespace ghoti::tests

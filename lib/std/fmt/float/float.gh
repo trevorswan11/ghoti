@@ -87,7 +87,7 @@ pub const format = fn(
     const Wide = DecimalInt(T);
 
     let mode: Mode = match (spec.kind.unwrap_or(.d)) {
-        .d, .f, .@"?" => .decimal,
+        .d, .f => .decimal,
         .e => .scientific,
         .x, .X, .b, .o, .c, .s, .p => return .fail(.bad_spec),
     };
@@ -615,7 +615,7 @@ test format "kinds" {
     check_fmt(1.5f64, .{}, "1.5");
     check_fmt(1.5f64, .{ .kind = .of(.d) }, "1.5");
     check_fmt(1.5f64, .{ .kind = .of(.f) }, "1.5");
-    check_fmt(1.5f64, .{ .kind = .of(.@"?") }, "1.5");
+    check_fmt(1.5f64, .{ .debug = true }, "1.5");
     check_fmt(1500.0f32, .{ .kind = .of(.e) }, "1.5e3");
     check_fmt(1.25f64, .{ .kind = .of(.f), .precision = .of(1) }, "1.3");
 }

@@ -663,7 +663,7 @@ pub const Order = enum {
 /// Floats implement this, where NaN is equal to nothing.
 pub const PartialEquatable = interface {
     /// Whether the two are equal.
-    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Fields marked with `std.cmp.Skip` are skipped
     /// - Structs are compared in field declration order
     /// - Union must be tagged and are compared by their tag, then their payload
     pub const eq = fn(&self, other: &@This()): bool {
@@ -702,7 +702,7 @@ pub const Equatable = interface : PartialEquatable {};
 /// It must agree with `eq`.
 pub const PartialComparable = interface : PartialEquatable {
     /// How the two order if they do. A totally ordered type answers through `cmp`
-    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Fields marked with `std.cmp.Skip` are skipped
     /// - Structs are compared in field declration order
     /// - Union must be tagged and are compared by their tag, then their payload
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
@@ -745,7 +745,7 @@ pub const PartialComparable = interface : PartialEquatable {
 /// A total order, agreeing with `eq`
 pub const Comparable = interface : PartialComparable + Equatable {
     /// How the two order
-    /// - Fields marked with `std.meta.Skip` are skipped
+    /// - Fields marked with `std.cmp.Skip` are skipped
     /// - Structs are compared in field declration order
     /// - Union must be tagged and are compared by their tag, then their payload
     pub const cmp = fn(&self, other: &@This()): Order {

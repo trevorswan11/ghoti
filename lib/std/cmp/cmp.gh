@@ -4,6 +4,7 @@ pub const PartialEquatable = builtin.PartialEquatable;
 pub const Equatable = builtin.Equatable;
 pub const PartialComparable = builtin.PartialComparable;
 pub const Comparable = builtin.Comparable;
+pub const Skip = builtin.Skip;
 
 test Order "then chains keys and reverse flips" {
     @expect(Order.eq.then(.lt) == .lt);
@@ -49,4 +50,13 @@ test Comparable "operators, max, min and clamp go through the impls" {
     @expect((Version{ .major = 3, .minor = 0 }).clamp(v1, v2) == v2);
     @expect(@implements(Version, Comparable) and @implements(Version, PartialEquatable));
     @expect(@implements(i32, Comparable) and !@implements(f64, Comparable));
+}
+
+@[derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
+
+test Skip "a skipped field is left out of derived comparisons" {
+    const a = Entry{ .key = 1, .hits = 5 };
+    const b = Entry{ .key = 1, .hits = 9 };
+    @expect(a == b and !(a < b));
+    @expect(a < Entry{ .key = 2, .hits = 0 });
 }

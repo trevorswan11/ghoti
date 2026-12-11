@@ -65,6 +65,13 @@ struct program {
                                    [&](lsp::json_view d) { return d.value("code", "") == code; });
     }
 
+    // Whether a quick fix titled `title` is offered
+    [[nodiscard]] auto offers(std::string_view title) const -> bool {
+        const auto actions = analyzed().second;
+        return std::ranges::any_of(
+            actions, [&](lsp::json_view action) { return action.value("title", "") == title; });
+    }
+
     // The program after the quick fix titled `title` is applied
     [[nodiscard]] auto fixed_by(std::string_view title) const -> program {
         const auto actions = analyzed().second;
@@ -238,6 +245,52 @@ TEST_CASE("a comparison a generic's bounds don't allow adds the bound that does"
     const auto fixed{bounded.fixed_by("Bound it by 'builtin.PartialComparable' too")};
     CHECK(fixed.main.contains("where T: builtin.PartialEquatable + builtin.PartialComparable {"));
     CHECK_FALSE(fixed.reports("BODY_EXCEEDS_BOUNDS"));
+}
+
+TEST_CASE("a type an `impl I` parameter turns away derives `I` when it can") {
+    const program missing{"const Named = interface {\n"
+                          "    pub const name = fn(&self): []u8 { return \"x\"; };\n"
+                          "};\n"
+                          "const Thing = struct {};\n"
+                          "const show = fn(v: impl Named): []u8 { return v.name(); };\n"
+                          "pub const s = show(Thing{});\n"};
+    REQUIRE(missing.reports("UNSATISFIED_BOUND"));
+    const auto fixed{missing.fixed_by("Derive 'Named'")};
+    CHECK(fixed.main.contains("@[derive(Named)] const Thing = struct {};\n"));
+    CHECK_FALSE(fixed.reports("UNSATISFIED_BOUND"));
+
+    // A written list takes it after the others
+    const program listed{"const Named = interface {\n"
+                         "    pub const name = fn(&self): []u8 { return \"x\"; };\n"
+                         "};\n"
+                         "@[derive(builtin.PartialEquatable)]\n"
+                         "pub const Thing = struct {};\n"
+                         "const show = fn(v: impl Named): []u8 { return v.name(); };\n"
+                         "pub const s = show(Thing{});\n"};
+    REQUIRE(listed.reports("UNSATISFIED_BOUND"));
+    const auto added{listed.fixed_by("Derive 'Named'")};
+    CHECK(added.main.contains("@[derive(builtin.PartialEquatable, Named)]\npub const Thing"));
+    CHECK_FALSE(added.reports("UNSATISFIED_BOUND"));
+
+    // A field that doesn't implement it would only move the error to the derive
+    const program held{"const Named = interface {\n"
+                       "    pub const name = fn(&self): []u8 { return \"x\"; };\n"
+                       "};\n"
+                       "const Thing = struct { v: i32 };\n"
+                       "const show = fn(v: impl Named): []u8 { return v.name(); };\n"
+                       "pub const s = show(Thing{ .v = 1 });\n"};
+    REQUIRE(held.reports("UNSATISFIED_BOUND"));
+    CHECK_FALSE(held.offers("Derive 'Named'"));
+
+    // An interface with a method left to write can't be derived
+    const program bodyless{"const Named = interface {\n"
+                           "    pub const name = fn(&self): []u8;\n"
+                           "};\n"
+                           "const Thing = struct {};\n"
+                           "const show = fn(v: impl Named): []u8 { return v.name(); };\n"
+                           "pub const s = show(Thing{});\n"};
+    REQUIRE(bodyless.reports("UNSATISFIED_BOUND"));
+    CHECK_FALSE(bodyless.offers("Derive 'Named'"));
 }
 
 TEST_CASE("an unused result is discarded, or unwrapped when it can fail") {

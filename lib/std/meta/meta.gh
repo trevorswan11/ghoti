@@ -24,17 +24,6 @@ pub const Visibility = builtin.Visibility;
 pub const Linkage = builtin.Linkage;
 pub const ExportOptions = builtin.ExportOptions;
 
-pub const Skip = builtin.Skip;
-
-@[derive(std.cmp.Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
-
-test Skip "a skipped field is left out of derived comparisons" {
-    const a = Entry{ .key = 1, .hits = 5 };
-    const b = Entry{ .key = 1, .hits = 9 };
-    @expect(a == b and !(a < b));
-    @expect(a < Entry{ .key = 2, .hits = 0 });
-}
-
 pub const has_marker = builtin.has_marker;
 
 const Units = struct {};

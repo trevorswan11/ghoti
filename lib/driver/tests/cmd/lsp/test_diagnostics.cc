@@ -160,6 +160,43 @@ pub const x = dep.one;
     CHECK(related["location"]["range"]["start"]["character"] == 10);
 }
 
+TEST_CASE("An error in an instance made from this file is placed at the call that made it") {
+    mod::overlay_loader loader;
+    CHECK(loader.add(std::filesystem::path{"test_diagnostics_lib.gh"}, "pub const one = 1;\n"));
+    const std::filesystem::path path{"test_diagnostics_caller.gh"};
+    CHECK(loader.add(path, R"(
+import "test_diagnostics_lib.gh" as lib;
+pub const x = lib.one;
+)"));
+
+    auto                         session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    auto                         module{UNWRAP(session->analyze(path))};
+    stdx::option<mod::module_t&> dep;
+    for (const auto id : module->ast.nodes_of<ast::import_stmt>()) {
+        const auto named{module->ast.get_as<ast::import_stmt>(id).get_name(module->ast)};
+        REQUIRE(named);
+        dep = module->get_sema_type_opt(named->first)
+                  ->get_data()
+                  .as<sema::types::module_t>()
+                  .imported;
+    }
+    REQUIRE(dep);
+
+    // The library's error names this file's call through its instance note
+    sema::diagnostics list;
+    sema::diagnostic  foreign{"wrong", sema::error::TYPE_MISMATCH, source_span{{0, 10}, {0, 13}}};
+    foreign.set_origin(*dep);
+    foreign.with_note("in the instance of 'lib.f' called here",
+                      located_span{module->path, source_span{{2, 14}, {2, 21}}});
+    list.push_back(foreign);
+    module->diagnostics.emplace<sema::diagnostics>(std::move(list));
+
+    const auto diagnostics = lsp::to_lsp_diagnostics(*module);
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics[0]["range"]["start"]["line"] == 2);
+    CHECK(diagnostics[0]["range"]["start"]["character"] == 14);
+}
+
 TEST_CASE("to_lsp_diagnostics reports a `@compileLog` as information") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_diagnostics_compile_log.gh"};

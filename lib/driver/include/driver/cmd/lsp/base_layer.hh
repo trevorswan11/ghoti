@@ -26,6 +26,7 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
+#include "support/stack_thread.hh"
 
 namespace ghoti::lsp {
 
@@ -151,7 +152,7 @@ class base_builder {
     stdx::option<mod::overlay_loader> wanted_;
     bool                              building_{false};
     std::atomic<bool>                 stopping_{false};
-    std::jthread thread_; // Last, so the thread stops before anything it uses is destroyed
+    stack_thread thread_; // Last, so the thread stops before anything it uses is destroyed
 };
 
 } // namespace ghoti::lsp

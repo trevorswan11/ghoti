@@ -365,6 +365,10 @@ auto compilation::mangle_value(ip::index value) -> std::string {
         return copy->symbol.substr(PREFIX_LEN);
     }
 
+    // Compile-time memory lives only in this analysis, as does an instance taking it
+    if (holds_memory(constants(), value)) {
+        return fmt::format("mem{}", std::to_underlying(value));
+    }
     return gir::const_value::from_interned(constants(), value).mangle();
 }
 

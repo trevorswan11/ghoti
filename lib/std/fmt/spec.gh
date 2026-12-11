@@ -53,25 +53,26 @@ pub const Kind = enum : u8 {
     e = 'e',
     f = 'f',
     p = 'p',
-    @"?" = '?',
 
     /// Checks if the provided byte is a valid kind character
     pub const is_valid = fn(comptime byte: u8): bool {
         return match comptime (byte) {
-            'd', 'x', 'X', 'b', 'o', 'c', 's', 'e', 'f', 'p', '?' => true,
+            'd', 'x', 'X', 'b', 'o', 'c', 's', 'e', 'f', 'p' => true,
             _ => false,
         };
     };
 };
 
 test Kind.is_valid "at compile time" {
-    const kinds = [_]u8{ 'd', 'x', 'X', 'b', 'o', 'c', 's', 'e', 'f', 'p', '?' };
+    const kinds = [_]u8{ 'd', 'x', 'X', 'b', 'o', 'c', 's', 'e', 'f', 'p' };
     unroll for (kinds) |kind| {
         const k = Kind.is_valid(kind);
         @expect(k == true);
     }
     const k_invalid = Kind.is_valid('z');
     @expect(k_invalid == false);
+    // `?` picks `Debug` over `Display` rather than naming a kind
+    @expect(!Kind.is_valid('?'));
 }
 
 pub const Spec = struct {
@@ -84,6 +85,14 @@ pub const Spec = struct {
     pub width: std.Option(usize) = .empty,
     pub precision: std.Option(usize) = .empty,
     pub kind: std.Option(Kind) = .empty, // none means default '{}'
+    /// `?`: formats through `std.fmt.Debug` rather than `std.fmt.Display`. With `#`, the
+    /// builders print one field or element per line
+    pub debug: bool = false,
+
+    /// Whether `{:#?}` asked for the builders' multi-line form
+    pub const pretty = fn(&self): bool {
+        return self.debug and self.alt;
+    };
 
     /// Populates the spec with parsed information from its body
     pub const parse_body = fn(&mut self, comptime fmt: []u8, comptime start: usize): usize {
@@ -136,11 +145,17 @@ pub const Spec = struct {
         }
 
         // kind
-        if comptime (i < fmt.len and fmt[i] != '}') {
+        if comptime (i < fmt.len and fmt[i] != '}' and fmt[i] != '?') {
             if comptime (!Kind.is_valid(fmt[i])) {
                 @compileError("bad spec: unrecognized type char");
             }
             self.kind = .of(@fromBackingInt(fmt[i]));
+            i += 1;
+        }
+
+        // debug
+        if comptime (i < fmt.len and fmt[i] == '?') {
+            self.debug = true;
             i += 1;
         }
 
@@ -209,6 +224,14 @@ test Placeholder.parse "at compile time" {
     @expect(p_spec.spec.zero == true);
     @expect(p_spec.spec.width == .of(8uz));
     @expect(p_spec.spec.kind == .of(Kind.x));
+
+    // `?` follows any kind and picks `Debug`
+    const p_debug: Placeholder = .parse("{:>6?}", 0);
+    @expect(p_debug.next == 6);
+    @expect(p_debug.spec.debug and p_debug.spec.kind == .none);
+    @expect(p_debug.spec.width == .of(6uz));
+    const p_hex: Placeholder = .parse("{:#x?}", 0);
+    @expect(p_hex.spec.debug and p_hex.spec.kind == .of(Kind.x) and p_hex.spec.pretty());
 }
 
 pub const is_digit = fn(comptime c: u8): bool {

@@ -265,11 +265,16 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
                                        loc.column + 1,
                                        entry.value("message", ""))};
 
-        // Shown at the import that brings the module in, with the error's own place related
-        const auto via{import_leading_to(module, *origin)};
+        // Shown where this file's code made the instance it's in,  with the actual place related
+        stdx::option<source_span> called;
+        for (const auto& note : d.get_notes()) {
+            if (note.at && note.at->path == module.path) { called = note.at->span; }
+        }
+        const auto via{called ? stdx::option<source_span>{} : import_leading_to(module, *origin)};
         entry.set("range",
-                  via ? range_of(*via, module.source)
-                      : range_of(source_location{0, 0}, module.source));
+                  called ? range_of(*called, module.source)
+                  : via  ? range_of(*via, module.source)
+                         : range_of(source_location{0, 0}, module.source));
         auto related = json::array();
         if (const auto& span{d.get_span()}) {
             related.push_back(

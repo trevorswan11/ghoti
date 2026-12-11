@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,8 @@
 #include <stdx/utility.hh>
 
 #include "compiler/arena.hh"
+#include "compiler/ast/ast.hh"
+#include "compiler/ast/statement.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/analysis/analyzer.hh"
@@ -30,6 +33,8 @@
 #include "compiler/sema/analysis/operand.hh"
 #include "compiler/sema/analysis/result.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/fixes.hh"
+#include "compiler/sema/std_names.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "compiler/syntax/builtins.hh"
@@ -1241,7 +1246,7 @@ auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
     const auto fields{st ? st->fields : un->fields};
     const auto names{st ? st->field_names : un->field_names};
     const auto markers{st ? st->field_markers : un->field_markers};
-    const auto skip{TRY(prelude_type("Skip", u, at))};
+    const auto skip{TRY(skip_marker_for(iface, u, at))};
     for (usize i{0}; i < fields.size(); ++i) {
         // A `void` variant has nothing to compare, and a skipped field is left out
         if (!fields[i]) { continue; }
@@ -1253,6 +1258,110 @@ auto compilation::derived_fields_hold(impl_instance& applied) -> result<bool> {
                                 ctx_.type_display_name(*fields[i])));
     }
     return true;
+}
+
+auto compilation::skip_marker_for(sema::type& iface, const unit& u, const source& at)
+    -> result<gsl::not_null<sema::type*>> {
+    // A `Skip` declared beside the interface leaves fields out of it, `builtin.Skip` otherwise
+    gsl::not_null<sema::type*> skip{TRY(prelude_type("Skip", u, at))};
+    if (const auto n{nominal_of(iface)}) {
+        const auto& owner{*n->owner};
+        for (const auto decl : owner.uir->root_namespace().decls) {
+            const auto& d{owner.uir->decl_at(decl)};
+            if (owner.uir->string(d.name) != "Skip" || !d.node) { continue; }
+            const auto value{TRY(analyze_decl(owner, decl, *d.node))};
+            const auto index{value.as_opt<ip::index>()};
+            if (index && constants().is_type(*index)) { skip = &constants().type_at(*index); }
+            break;
+        }
+    }
+    return skip;
+}
+
+auto compilation::derive_fix_for(sema::type& target, sema::type& iface)
+    -> result<stdx::option<diagnostic_fix>> {
+    const auto kind{target.get_kind()};
+    if (kind != sema::type_kind::STRUCT && kind != sema::type_kind::UNION &&
+        kind != sema::type_kind::ENUM) {
+        return stdx::option<diagnostic_fix>{};
+    }
+    const auto declared{nominal_of(target)};
+    const auto n{nominal_of(iface)};
+    if (!declared || !n || declared->synthesized) { return stdx::option<diagnostic_fix>{}; }
+
+    // Only an interface whose every member has a default can be derived
+    for (const auto& method : interface_methods(*n)) {
+        record_reader fn{*n->owner->uir, n->owner->uir->data_of(method.func).pl.extra};
+        fn.skip_body().skip_body().skip_body().skip_u32();
+        if ((fn.u32_field() & flags::BODYLESS) != 0) { return stdx::option<diagnostic_fix>{}; }
+    }
+    for (const auto& item : associated_items(*n->owner->uir, n->inst, true)) {
+        if (!item.defaulted) { return stdx::option<diagnostic_fix>{}; }
+    }
+
+    // The interface as the type's module names it: bare in its own module, or through `std`
+    const auto& owner{*declared->owner};
+    const auto  std_mod{ctx_.modules.find_loaded_library_module("std")};
+    const auto  std_dir{std_mod ? std_mod->path.parent_path() : std::filesystem::path{}};
+    const auto  in_std{[&](const std::filesystem::path& path) {
+        if (std_dir.empty()) { return false; }
+        const auto rel{path.lexically_relative(std_dir)};
+        return !rel.empty() && *rel.begin() != "..";
+    }};
+    if (in_std(owner.source->path) || is_prelude_source(owner)) {
+        return stdx::option<diagnostic_fix>{};
+    }
+
+    std::string spelled;
+    const auto& iface_path{n->owner->source->path};
+    if (n->owner == declared->owner) {
+        spelled = n->name;
+    } else if (is_prelude_source(*n->owner)) {
+        const auto path{std_mod ? sema::std_path_of(n->name) : stdx::none};
+        spelled = path ? std::string{*path} : fmt::format("builtin.{}", n->name);
+    } else if (in_std(iface_path)) {
+        // `std/<dir>/<dir>.gh` is `std.<dir>`, and `std/std.gh` is `std` itself
+        const auto stem{iface_path.stem().string()};
+        if (iface_path == std_mod->path) {
+            spelled = fmt::format("std.{}", n->name);
+        } else if (iface_path.parent_path().filename() == stem &&
+                   iface_path.parent_path().parent_path() == std_dir) {
+            spelled = fmt::format("std.{}.{}", stem, n->name);
+        } else {
+            return stdx::option<diagnostic_fix>{};
+        }
+    } else {
+        return stdx::option<diagnostic_fix>{};
+    }
+
+    // Each field the derive reads must implement the interface itself, as the derive asks
+    const auto st{target.get_data().as_opt<sema::types::struct_t>()};
+    const auto un{target.get_data().as_opt<sema::types::union_t>()};
+    if (st || un) {
+        const auto& at{owner.uir->src_of(declared->inst)};
+        const auto  skip{TRY(skip_marker_for(iface, owner, at))};
+        const auto  fields{st ? st->fields : un->fields};
+        const auto  markers{st ? st->field_markers : un->field_markers};
+        for (usize i{0}; i < fields.size(); ++i) {
+            if (!fields[i]) { continue; }
+            if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
+            if (!TRY(implements(*fields[i], iface))) { return stdx::option<diagnostic_fix>{}; }
+        }
+    }
+
+    // The declaration whose value wrote the type
+    const auto written{owner.uir->src_of(declared->inst).as_opt<ast::node_id>()};
+    if (!written) { return stdx::option<diagnostic_fix>{}; }
+    const auto& tree{owner.source->ast};
+    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+        const auto& decl{tree.get_as<ast::decl_stmt>(id)};
+        const auto  value{decl.value.transform([](ast::expr_handle v) { return ast::node_id{v}; })};
+        if (value && value->get_kind() == written->get_kind() &&
+            value->get_index() == written->get_index()) {
+            return sema::derive_fix(*owner.source, id, spelled);
+        }
+    }
+    return stdx::option<diagnostic_fix>{};
 }
 
 auto compilation::scan_impls(sema::type& target) -> result<void> {

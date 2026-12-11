@@ -16,6 +16,7 @@
 #include "compiler/module/parse_cache.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "support/stack_thread.hh"
 
 namespace ghoti::lsp {
 
@@ -75,7 +76,7 @@ class analysis_worker {
     stdx::option<analysis_inputs>            next_;
     std::vector<stdx::rc<analysis_snapshot>> retired_;
     std::atomic<bool>                        cancel_{false};
-    std::jthread thread_; // Last, so the thread stops before anything it uses is destroyed
+    stack_thread thread_; // Last, so the thread stops before anything it uses is destroyed
 };
 
 } // namespace ghoti::lsp

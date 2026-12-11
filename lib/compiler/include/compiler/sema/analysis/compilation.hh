@@ -378,6 +378,12 @@ class compilation {
         -> const impl_entry&;
     // Whether every field of a derived impl's target implements the derived interface
     [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
+    // The fix deriving `iface` for `target`, when every member of `iface` has a default
+    [[nodiscard]] auto derive_fix_for(sema::type& target, sema::type& iface)
+        -> result<stdx::option<diagnostic_fix>>;
+    // The `Skip` marker that leaves a field out of a derive of `iface`
+    [[nodiscard]] auto skip_marker_for(sema::type& iface, const unit& u, const source& at)
+        -> result<gsl::not_null<sema::type*>>;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(sema::type& target, sema::type& iface) -> result<bool>;
     // Which of `builtin`'s comparison interfaces `iface` is, if it is one
