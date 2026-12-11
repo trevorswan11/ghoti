@@ -27,13 +27,9 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
     pub const TestingAllocator = std.heap.GeneralPurposeAllocator(allocator_config);
 
-    let mut page_backing: std.heap.PageAllocator = .{};
-
     /// The state behind `allocator`. The test runner checks it for leaks after
     /// every test and empties it before the next.
-    pub let mut allocator_instance: TestingAllocator = .{
-        .backing = .{ .vtable = ^mut page_backing },
-    };
+    pub let mut allocator_instance: TestingAllocator = .{ .backing = std.heap.page_allocator };
 
     /// A general purpose debug allocator for tests. Checks memory leaks and misuse,
     /// failing with each problem reported at the end of a test.
