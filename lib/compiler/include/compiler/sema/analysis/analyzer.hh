@@ -733,9 +733,15 @@ class analyzer {
     // A `dyn` object's `{ data, vtable }` stored in a slot typed by the bare `dyn`
     [[nodiscard]] auto spill_dyn(const operand& object, sema::type& dyn, const source& src)
         -> result<gir::value>;
-    // `@dynCast(^T, w)` reads `w`'s data pointer as a `^T`, unchecked
-    [[nodiscard]] auto builtin_dyn_cast(gsl::span<const ref> args, const source& src)
+    // `@dynCast(^T, w)` reads `w`'s data pointer as a `^T`, unchecked, and `@dynCast(w)` takes
+    // `^T` from where it's used
+    [[nodiscard]] auto builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto dyn_cast_to(sema::type&   target,
+                                   const source& target_at,
+                                   ref           object_ref,
+                                   const source& object_at,
+                                   const source& src) -> result<operand>;
     // The comptime values a type declaration captures from the body around it
     [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind)
         -> result<std::vector<ip::index>>;
