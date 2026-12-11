@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -55,7 +56,18 @@ namespace {
 } // namespace
 
 lsp_session::lsp_session(options opts)
-    : proc_{stdx::make_box<piped_process>(mock_argv{server_argv(opts)})} {
+    : proc_{stdx::make_box<piped_process>(mock_argv{server_argv(opts)})}, stderr_reader_{[this] {
+          // The last of the log is what says why a server stopped
+          constexpr usize KEPT{64UZ * 1'024};
+          for (std::string line; std::getline(proc_->stderr_stream(), line);) {
+              const std::scoped_lock lock{stderr_mutex_};
+              stderr_tail_ += line;
+              stderr_tail_ += '\n';
+              if (stderr_tail_.size() > 2 * KEPT) {
+                  stderr_tail_.erase(0, stderr_tail_.size() - KEPT);
+              }
+          }
+      }} {
     REQUIRE(proc_->is_running());
     configuration_ = std::move(opts.configuration);
     if (!opts.initialize) { return; }
@@ -175,6 +187,17 @@ auto lsp_session::shut_down() -> stdx::option<u32> {
     return proc_->close_stdin_and_wait();
 }
 
+auto lsp_session::server_log() const -> std::string {
+    const std::scoped_lock lock{stderr_mutex_};
+    return stderr_tail_;
+}
+
+auto lsp_session::read_next() -> lsp::json {
+    auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
+    if (!message) { FAIL("the server closed its output; its log ends:\n" << server_log()); }
+    return std::move(*message);
+}
+
 auto lsp_session::send(const lsp::json& message) -> void {
     lsp::write_message(proc_->stdin_stream(), message);
 }
@@ -186,26 +209,21 @@ auto lsp_session::await_response(i64 id) -> lsp::json {
             responses_.erase(kept);
             return response;
         }
-        auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
-        REQUIRE(message);
-        if (const auto answered{(*message)["id"].get_as_opt<i64>()}) {
+        auto message = read_next();
+        if (const auto answered{message["id"].get_as_opt<i64>()}) {
             INFO("a second response to request " << *answered);
             REQUIRE(answered_.insert(*answered).second);
-            responses_.insert_or_assign(*answered, std::move(*message));
+            responses_.insert_or_assign(*answered, std::move(message));
             continue;
         }
-        keep(*message);
+        keep(message);
     }
 }
 
 auto lsp_session::await_diagnostics(std::string_view uri) -> void {
     // A response read since the text changed may have been preceded by them already
     const auto key{document_key(uri)};
-    while (published_[key] <= awaited_[key]) {
-        auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
-        REQUIRE(message);
-        keep(*message);
-    }
+    while (published_[key] <= awaited_[key]) { keep(read_next()); }
 }
 
 auto lsp_session::notifications(std::string_view method) const -> std::vector<lsp::json> {
@@ -217,11 +235,7 @@ auto lsp_session::notifications(std::string_view method) const -> std::vector<ls
 }
 
 auto lsp_session::await_notification(std::string_view method) -> lsp::json {
-    while (notifications(method).empty()) {
-        auto message = lsp::read_message(proc_->stdout_stream(), std::cerr);
-        REQUIRE(message);
-        keep(*message);
-    }
+    while (notifications(method).empty()) { keep(read_next()); }
     return notifications(method).back();
 }
 
