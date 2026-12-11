@@ -635,8 +635,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         prepare_pending();
         const auto    param{params[i]};
         record_reader p{m, m.data_of(param).pl.extra};
-        p.skip_str();
-        const auto type_body{p.body_field()};
+        const auto    param_name{p.str_field()};
+        const auto    type_body{p.body_field()};
         p.skip_body(); // A default is computed by the wrapper a short call is sent to
         const auto  param_flags{p.u32_field()};
         const auto  modifier{p.u32_field()};
@@ -678,7 +678,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                         .arg_index = written_arg(j),
                         .callee    = comp_.lasting_name(generic_source_name(g)),
                     };
-                    const auto index{TRY(comptime_argument(args[j], declared, use, src))};
+                    const auto index{
+                        TRY(comptime_argument(args[j], declared, use, src, param_name))};
                     auto&      type{declared ? *declared : type_of(operand{index})};
                     for (const auto& bound : bounds) {
                         if (bounds_param(bound, i)) {
@@ -790,8 +791,13 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 .arg_index = written_arg(i),
                 .callee    = comp_.lasting_name(generic_source_name(g)),
             };
-            const auto index{TRY(comptime_argument(
-                args[i], declared, use, src, inferred_comptime_reason(*g.owner, g.func, param)))};
+            const auto index{
+                TRY(comptime_argument(args[i],
+                                      declared,
+                                      use,
+                                      src,
+                                      param_name,
+                                      inferred_comptime_reason(*g.owner, g.func, param)))};
             auto&      type{declared ? *declared : type_of(arg)};
             for (const auto& bound : bounds) {
                 if (bounds_param(bound, i)) {
@@ -1002,6 +1008,7 @@ auto analyzer::comptime_argument(const call_arg&           arg,
                                  stdx::option<sema::type&> declared,
                                  const use_site&           use,
                                  const source&             src,
+                                 std::string_view          name,
                                  stdx::option<std::string> reason) -> result<ip::index> {
     // An untyped parameter holds an enum literal by its name
     if (const auto literal{arg.value.as_opt<enum_literal>()}; literal && !declared) {
@@ -1031,6 +1038,8 @@ auto analyzer::comptime_argument(const call_arg&           arg,
                                         comp_.ctx().type_display_name(*declared)));
     }
 
+    // Only what this argument's evaluation needed at runtime can explain why it failed
+    comp_.forget_runtime_site();
     auto known{[&] -> result<operand> {
         const auto scope{comptime_scope()};
         auto       value{arg.value};
@@ -1060,14 +1069,22 @@ auto analyzer::comptime_argument(const call_arg&           arg,
         return *comptime_value(*known);
     }
 
-    // A parameter the body made compile-time says why its argument had to be known
-    if (!known && known.error() == stop::RUNTIME && reason) {
+    // Reported at the argument, naming its parameter, and a parameter the body made compile-time
+    // says why its argument had to be known
+    if (!known && known.error() == stop::RUNTIME) {
+        // A name's ref is the binding it names, so the call's own argument says where it's written
+        const auto written{arg.written.and_then(as_inst)};
+        const auto at{use.arg_index > 0 ? arg_src(src, use.arg_index - 1) : stdx::none};
         return comp_.report_runtime_need(
             u_,
-            stdx::none,
+            at        ? *at
+            : written ? src_of(*written)
+                      : src,
             sema::error::COMPTIME_EVALUATION_FAILED,
-            fmt::format("argument to a comptime parameter must be a compile-time constant{}",
-                        *reason));
+            fmt::format("argument to a comptime parameter must be a compile-time constant, but "
+                        "the one for `comptime {}` is only known at runtime{}",
+                        name,
+                        reason.value_or("")));
     }
 
     const auto checked{TRY(at_comptime_boundary(std::move(known), src))};
