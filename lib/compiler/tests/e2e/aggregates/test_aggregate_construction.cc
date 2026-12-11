@@ -117,7 +117,7 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<module-scope const>`") {
 TEST_CASE("`@Struct`'s `default_value` accepts `^<local const>`") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let local_default: i32 = 99;
+            const local_default: i32 = 99;
             const T = @Struct(builtin.StructInfo{
                 .fields = [2]builtin.StructFieldInfo{
                     .{ .name = "x", .@"type" = i32 },

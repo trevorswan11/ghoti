@@ -1095,6 +1095,97 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
     return reference_to(operand_ref, bits, is_pointer, src);
 }
 
+auto analyzer::addressed_local(ref operand_ref, const source& src) -> stdx::option<local_address> {
+    std::vector<u64> path;
+    auto             at{operand_ref};
+    while (const auto inst{as_inst(at)}) {
+        const auto kind{mod().tag_of(*inst)};
+        if (kind == tag::let_value || kind == tag::const_local || kind == tag::alloc_mut) {
+            std::ranges::reverse(path);
+            return local_address{.binding = *inst, .path = std::move(path)};
+        }
+        // `^a[i]` addresses the element in place, and `^a.f` the field
+        if (kind == tag::elem_val || kind == tag::elem_ptr) {
+            ref object_ref{};
+            ref index_ref{};
+            if (kind == tag::elem_val) {
+                const auto& d{mod().data_of(*inst)};
+                object_ref = d.bin.lhs;
+                index_ref  = d.bin.rhs;
+            } else {
+                auto rec{record(*inst)};
+                object_ref = *rec.ref_field();
+                index_ref  = *rec.ref_field();
+            }
+            const auto index{resolve(index_ref, src)};
+            const auto known{index ? comptime_value(*index) : stdx::none};
+            const auto value{known ? int_of(comp_.constants(), *known) : stdx::none};
+            const auto step{value ? value->to_u128() : stdx::none};
+            if (!step) { return stdx::none; }
+            path.push_back(static_cast<u64>(*step));
+            at = object_ref;
+            continue;
+        }
+        if (kind == tag::field_val || kind == tag::field_ptr) {
+            auto       rec{record(*inst)};
+            const auto object_ref{*rec.ref_field()};
+            const auto name{rec.str_field()};
+            const auto object{resolve(object_ref, src)};
+            if (!object) { return stdx::none; }
+            const auto st{type_of(*object).get_data().as_opt<sema::types::struct_t>()};
+            if (!st) { return stdx::none; }
+            const auto field{std::ranges::find(st->field_names, name)};
+            if (field == st->field_names.end()) { return stdx::none; }
+            path.push_back(static_cast<u64>(field - st->field_names.begin()));
+            at = object_ref;
+            continue;
+        }
+        return stdx::none;
+    }
+    return stdx::none;
+}
+
+auto analyzer::local_constant_address(ref           operand_ref,
+                                      ip::index     known,
+                                      sema::type&   type,
+                                      const source& src) -> result<stdx::option<operand>> {
+    const auto local{addressed_local(operand_ref, src)};
+    if (!local) { return stdx::none; }
+
+    // A `let` has storage of its own at runtime, whose address a `const` can't hold
+    if (mod().tag_of(local->binding) != tag::const_local) {
+        if (!folding_local_ || folding_frame_ != frame_) { return stdx::none; }
+        std::vector<diagnostic_fix> fixes;
+        if (folding_local_) {
+            constexpr std::string_view CONST{"const"};
+            const auto                 start{comp_.location_of(u_, src_of(*folding_local_))};
+            const source_span          keyword{start, {start.line, start.column + CONST.size()}};
+            if (u_.source->source_between(keyword.start, keyword.end) == CONST) {
+                fixes.push_back({.title         = "Declare it with 'let'",
+                                 .edits         = {{.span = keyword, .replacement = "let"}},
+                                 .applicability = fix_applicability::MACHINE});
+            }
+        }
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_MUT_NOT_FOLDABLE,
+                            "A `const` is fixed at compile time, but this takes the address of a "
+                            "runtime local, which only exists once the code runs",
+                            stdx::none,
+                            std::move(fixes));
+    }
+
+    // An address into a local `const` names the one global its whole value is kept in
+    if (!gir_fn_) { return stdx::none; }
+    const auto base{TRY(resolve(inst_ref(local->binding), src))};
+    const auto value{comptime_value(base)};
+    if (!value) { return stdx::none; }
+    const auto symbol{comp_.local_constant_global(*value, type_of(base))};
+    return stdx::option<operand>{comp_.constants().intern(
+        ip::address_value{.symbol = std::string{symbol}, .pointee = {known}, .path = local->path},
+        type)};
+}
+
 auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
     -> result<operand> {
     // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
@@ -1211,6 +1302,11 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
             }
         }
 
+        if (symbol.empty()) {
+            if (auto local{TRY(local_constant_address(operand_ref, *known, address_type, src))}) {
+                return std::move(*local);
+            }
+        }
         return comp_.constants().intern(
             ip::address_value{.symbol = std::move(symbol), .pointee = {*known}}, address_type);
     }
