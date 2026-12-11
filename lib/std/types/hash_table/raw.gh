@@ -9,8 +9,11 @@ import "bucket.gh" as bucket;
 
 const Pair = std.Pair;
 const Option = std.Option;
+const Result = std.Result;
 const mem = std.mem;
 const Layout = mem.Layout;
+const Allocator = mem.Allocator;
+const AllocError = mem.AllocError;
 const math = std.math;
 
 const Tag = control.Tag;
@@ -22,4 +25,98 @@ const Bucket = bucket.Bucket;
 const TableLayout = bucket.TableLayout;
 const capacity_to_buckets = bucket.capacity_to_buckets;
 const bucket_mask_to_capacity = bucket.bucket_mask_to_capacity;
+const maximum_buckets_in = bucket.maximum_buckets_in;
 const offset_from = bucket.offset_from;
+
+/// Non-generic part of `RawTable` which allows functions to be instantiated only once regardless
+/// of how many different key-value types are used.
+const RawTableInner = struct {
+    /// Mask to get an index from a hash value.
+    /// The value is one less than the number of buckets in the table.
+    bucket_mask: usize,
+
+    // [Padding], T_n, ..., T1, T0, C0, C1, ...
+    //                              ^ points here
+    ctrl: ^mut u8,
+
+    /// Number of elements that can be inserted before we need to grow the table
+    growth_left: usize,
+
+    /// Number of elements in the table, only really used by len()
+    items: usize,
+
+    @[align(Group.width)] let mut empty_ctrl: [Group.width]mut u8 = @splat(@backingInt(Tag.empty));
+
+    /// A new empty hash table without allocating any memory.
+    ///
+    /// In effect this is a table with exactly 1 bucket. However we can
+    /// leave the data pointer dangling since that bucket is never accessed
+    /// due to our load factor forcing us to always have at least 1 free bucket.
+    @[inline(.always)] const empty = fn(): RawTableInner {
+        return .{
+            .ctrl = empty_ctrl.ptr,
+            .bucket_mask = 0,
+            .items = 0,
+            .growth_left = 0,
+        };
+    };
+
+    /// Allocates a new `RawTableInner` with the given number of buckets.
+    /// The control bytes and buckets are left uninitialized.
+    pub const new = fn(
+        allocator: Allocator,
+        table_layout: TableLayout,
+        buckets: usize,
+    ): Result(RawTableInner, AllocError) {
+        @assert(math.is_power_of_two(buckets));
+        let mut .some(.{ .first = |layout|, .second = |ctrl_offset| }) =
+            table_layout.calculate_layout_for(buckets) else return .fail(
+            .out_of_memory,
+        );
+
+        let ptr = allocator.alloc_layout(layout)?;
+        let ctrl = ptr.ptr + ctrl_offset;
+        let bucket_mask = buckets - 1;
+        return .of(.{
+            .ctrl = ctrl,
+            .bucket_mask = bucket_mask,
+            .items = 0,
+            .growth_left = bucket_mask_to_capacity(bucket_mask),
+        });
+    };
+
+    /// Attempts to allocate a new `RawTableInner` with at least enough
+    /// capacity for inserting the given number of elements without reallocating.
+    ///
+    /// All the control bytes are initialized with the `Tag::EMPTY` bytes.
+    pub const with_capacity = fn(
+        allocator: Allocator,
+        table_layout: TableLayout,
+        capacity: usize,
+    ): Result(RawTableInner, AllocError) {
+        if (capacity == 0) return .of(empty());
+        let buckets = capacity_to_buckets(capacity, table_layout).ok_or(AllocError.out_of_memory)?;
+        let mut result = new(allocator, table_layout, buckets)?;
+        result.ctrl_slice().fill_empty();
+        return .of(result);
+    };
+
+    /// Gets the slice of all control bytes, as possibly uninitialized tags.
+    @[inline(.always)] const ctrl_slice = fn(&mut self): []mut Tag {
+        return @sliceFromPtr(@ptrCast(^mut Tag, self.ctrl), self.num_ctrl_bytes());
+    };
+
+    @[inline(.always)] const num_buckets = fn (&self): usize {
+        return self.bucket_mask + 1;
+    };
+
+    @[inline(.always)]
+    const num_ctrl_bytes = fn (&self): usize {
+        return self.bucket_mask + 1 + Group.width;
+    };
+
+    @[inline(.always)]
+    const is_empty_singleton = fn(&self): bool {
+        return self.bucket_mask == 0;
+    };
+};

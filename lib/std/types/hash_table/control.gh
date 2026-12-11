@@ -84,19 +84,20 @@ import std;
 };
 
 /// Extension interface for slices of tags.
+/// Takes `self` by value since the slice already points at the tags it writes,
 pub const TagSliceExt = interface {
     /// Fills the control with the given tag.
-    pub const fill_tag = fn(&mut self, tag: Tag): void;
+    pub const fill_tag = fn(self, tag: Tag): void;
 
     /// Clears out the control.
-    @[inline(.always)] pub const fill_empty = fn(&mut self): void {
+    @[inline(.always)] pub const fill_empty = fn(self): void {
         self.fill_tag(.empty);
     };
 };
 
 impl TagSliceExt for []mut Tag {
-    pub const fill_tag = fn(&mut self, tag: Tag): void {
-        @memset(*self, @backingInt(tag));
+    pub const fill_tag = fn(self, tag: Tag): void {
+        @memset(self, @backingInt(tag));
     };
 }
 
@@ -105,6 +106,14 @@ test TagSliceExt {
     let mut tags: []mut Tag = backing;
     tags.fill_tag(.empty);
     @expect(std.mem.eql(Tag, tags, @splat([10]mut Tag, Tag.empty)));
+}
+
+test TagSliceExt "fills a temporary slice" {
+    let mut backing: [8]mut Tag = @splat(Tag.empty);
+    backing[0..4].fill_tag(.deleted);
+    @expect(backing[3] == Tag.deleted and backing[4] == Tag.empty);
+    backing[2..6].fill_empty();
+    @expect(backing[1] == Tag.deleted and backing[2] == Tag.empty and backing[5] == Tag.empty);
 }
 
 /// `w` with its bytes in little-endian order, so the lowest address is the lowest byte

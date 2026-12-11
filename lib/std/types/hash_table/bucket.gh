@@ -29,7 +29,7 @@ const Group = control.Group;
 /// Returns `None` if an overflow occurs.
 ///
 /// This ensures that `buckets * table_layout.size >= table_layout.ctrl_align`.
-pub const capacity_to_buckets = fn(cap: usize, comptime table_layout: TableLayout): Option(usize) {
+pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Option(usize) {
     @assert(cap != 0);
 
     // For small tables we require at least 1 empty bucket so that lookups are
@@ -231,13 +231,13 @@ pub const TableLayout = struct {
         let words = new(u32).calculate_layout_for(8)?;
         @expect(words.second == 32);
         @expect(words.first.size == 32 + 8 + Group.width);
-        @expect(words.first.align == @max(4, Group.width));
+        @expect(words.first.align.to_byte_units() == @max(4, Group.width));
 
         // Data that doesn't end on the control alignment is padded up to it
         let odd = new([3]u8).calculate_layout_for(4)?;
         @expect(odd.second == 16);
         @expect(odd.first.size == 16 + 4 + Group.width);
-        @expect(odd.first.align == Group.width);
+        @expect(odd.first.align.to_byte_units() == Group.width);
     }
 
     test calculate_layout_for "zero-sized types have no data section" {
@@ -246,7 +246,7 @@ pub const TableLayout = struct {
         let layout = new(Empty).calculate_layout_for(16)?;
         @expect(layout.second == 0);
         @expect(layout.first.size == 16 + Group.width);
-        @expect(layout.first.align == Group.width);
+        @expect(layout.first.align.to_byte_units() == Group.width);
     }
 
     test calculate_layout_for "overflow" {
@@ -262,6 +262,38 @@ pub const TableLayout = struct {
         let fits = new(u8).calculate_layout_for(quarter / 2)?;
         @expect(fits.first.size == quarter + Group.width);
     }
+};
+
+/// Finds the largest number of buckets that can fit in `allocation_size`
+/// provided the given TableLayout.
+///
+/// This relies on some invariants of `capacity_to_buckets`, so only feed in
+/// an `allocation_size` calculated from `capacity_to_buckets`.
+pub const maximum_buckets_in = fn(
+    allocation_size: usize,
+    table_layout: TableLayout,
+    group_width: usize,
+): usize {
+    // Given an equation like:
+    //   z >= x * y + x + g
+    // x can be maximized by doing:
+    //   x = (z - g) / (y + 1)
+    // If you squint:
+    //   x is the number of buckets
+    //   y is the table_layout.size
+    //   z is the size of the allocation
+    //   g is the group width
+    // But this is ignoring the padding needed for ctrl_align.
+    // If we remember these restrictions:
+    //   x is always a power of 2
+    //   Layout size for T must always be a multiple of T
+    // Then the alignment can be ignored if we add the constraint:
+    //   x * y >= table_layout.ctrl_align
+    // This is taken care of by `capacity_to_buckets`.
+    // It may be helpful to understand this if you remember that:
+    //   ctrl_offset = align(x * y, ctrl_align)
+    let x = (allocation_size - group_width) / (table_layout.size + 1);
+    return math.floor_power_of_two(usize, x);
 };
 
 /// A reference to a hash table bucket containing a `T`.
@@ -283,7 +315,7 @@ pub const Bucket = fn(comptime T: type): type {
             return .{ .ptr = ptr };
         };
 
-        /// Creates a [`Bucket`] that contains a pointer to the data.
+        /// Creates a `Bucket` that contains a pointer to the data.
         /// The pointer calculation is performed by calculating the
         /// offset from given `base` pointer (convenience for
         /// `base - index`).
@@ -315,19 +347,19 @@ pub const Bucket = fn(comptime T: type): type {
             //
             // where: T0...Tlast - our stored data; C0...Clast - control bytes
             // or metadata for data.
-            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(^mut T, index + 1) else base - index;
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(index + 1) else base - index;
             return new(ptr);
         };
 
-        /// Calculates the index of a [`Bucket`] as distance between two pointers
+        /// Calculates the index of a `Bucket` as distance between two pointers
         /// (convenience for `offset_from(base, self.ptr)`).
         /// The returned value is in units of T: the distance in bytes divided by
-        /// [`@sizeOf(T)`].
+        /// `@sizeOf(T)`.
         ///
         /// If the `T` is a ZST, then we return the index of the element in
         /// the table so that `erase` works properly (return `@intFromPtr(self.ptr) - 1`).
         ///
-        /// This function is the inverse of [`from_base_index`].
+        /// This function is the inverse of `from_base_index`.
         @[inline(.always)] pub const to_base_index = fn(self, base: ^mut T): usize {
             // If @sizeOf(T) != 0 then return an index under which we used to store the
             // `element` in the data part of the table (we start counting from "0", so
@@ -353,7 +385,7 @@ pub const Bucket = fn(comptime T: type): type {
             return if comptime (ZST) @intFromPtr(self.ptr) - 1 else offset_from(base, self.ptr);
         };
 
-        /// Create a new [`Bucket`] that is offset from the `self` by the given
+        /// Create a new `Bucket` that is offset from the `self` by the given
         /// `offset`. The pointer calculation is performed by calculating the
         /// offset from `self` pointer (convenience for `self.ptr - offset`).
         /// This function is used for iterators.
@@ -361,7 +393,7 @@ pub const Bucket = fn(comptime T: type): type {
         /// `offset` is in units of `T`; e.g., a `offset` of 3 represents a pointer
         /// offset of `3 * @sizeOf(T)` bytes.
         @[inline(.always)] pub const next_n = fn(self, offset: usize): Self {
-            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(^mut T, @intFromPtr(self.ptr) + offset)
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(@intFromPtr(self.ptr) + offset)
                 else self.ptr - offset;
             return new(ptr);
         };
@@ -370,7 +402,7 @@ pub const Bucket = fn(comptime T: type): type {
         ///
         /// If the `T` is a ZST, this is a dangling pointer aligned for `T`.
         @[inline(.always)] pub const as_ptr = fn(self): ^mut T {
-            return if comptime (ZST) @ptrFromInt(^mut T, @alignOf(T)) else self.ptr - 1;
+            return if comptime (ZST) @ptrFromInt(@alignOf(T)) else self.ptr - 1;
         };
 
         /// Reads the `value` from `self`
@@ -438,7 +470,7 @@ test Bucket "of a ZST tracks its index" {
     const Empty = struct {};
 
     const B = Bucket(Empty);
-    let base = @ptrFromInt(^mut Empty, 1);
+    let base: ^mut Empty = @ptrFromInt(1);
     let bucket = B.from_base_index(base, 5);
     @expect(bucket.to_base_index(base) == 5);
     @expect(bucket.next_n(2).to_base_index(base) == 7);
