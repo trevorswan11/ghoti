@@ -1468,6 +1468,16 @@ auto analyzer::comptime_deref(const operand& ptr) -> stdx::option<operand> {
     return stdx::none;
 }
 
+auto analyzer::read_through_pointer(const operand& ptr, const source& src) -> result<operand> {
+    if (const auto memory{memory_place(ptr)}) { return load_comptime(*memory); }
+    if (is_comptime()) {
+        if (const auto referent{comptime_referent(ptr)}) { return operand{*referent}; }
+        if (const auto value{comptime_deref(ptr)}) { return *value; }
+        return comp_.needs_runtime(u_, src);
+    }
+    return operand{TRY(read(TRY(pointer_place(ptr, src)), src))};
+}
+
 auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
