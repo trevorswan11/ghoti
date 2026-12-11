@@ -502,7 +502,7 @@ pub const GenericGroup = struct {
 
 /// 16-byte control groups mixing `empty` (0xff), `deleted` (0x80) and full tags.
 /// Also contains 0x5a the probe tag and 0x5b its SWAR false-positive neighbour
-const group_patterns: [7][]u8 = .{
+const group_patterns = [_][]u8{
     "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
     "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80",
     "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",

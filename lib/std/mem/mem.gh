@@ -599,6 +599,57 @@ test read_packed_int {
     @expect(read_packed_int(u24, wide, 8, .little) == 0x123456);
 }
 
+/// Calculates the distance between two pointers as `to` - `from`.
+/// The returned value is in units of T = @TypeOf(*to, *from): the distance in bytes divided by @sizeOf(T).
+@[inline(.always)] pub const offset_from = fn(to: ^auto, from: @TypeOf(to)): isize {
+    const T = @TypeOf(*to);
+    return @divExact(
+        @bitCast(isize, @intFromPtr(to)) - @bitCast(isize, @intFromPtr(from)),
+        @sizeOf(T),
+    );
+};
+
+test offset_from "basic primitive array" {
+    let arr = [_]u32{ 10, 20, 30, 40, 50 };
+    let p0 = ^arr[0];
+    let p2 = ^arr[2];
+    let p4 = ^arr[4];
+
+    // Zero distance (same pointer)
+    @expect(offset_from(p0, p0) == 0);
+    @expect(offset_from(p4, p4) == 0);
+
+    // Positive distance (to > from)
+    @expect(offset_from(p2, p0) == 2);
+    @expect(offset_from(p4, p0) == 4);
+    @expect(offset_from(p4, p2) == 2);
+
+    // Negative distance (to < from)
+    @expect(offset_from(p0, p2) == -2);
+    @expect(offset_from(p0, p4) == -4);
+    @expect(offset_from(p2, p4) == -2);
+}
+
+test offset_from "padded struct" {
+    const Padded = struct {
+        a: u64,
+        b: u8,
+    };
+
+    let items = [_]Padded{
+        .{ .a = 1, .b = 10 },
+        .{ .a = 2, .b = 20 },
+        .{ .a = 3, .b = 30 },
+    };
+
+    let first = ^items[0];
+    let last = ^items[2];
+
+    // Ensures @sizeOf(T) uses padded stride (16 bytes), not unpadded size (9 bytes)
+    @expect(offset_from(last, first) == 2);
+    @expect(offset_from(first, last) == -2);
+}
+
 const optimize = core.mem.optimize;
 
 pub const do_not_optimize_away = optimize.do_not_optimize_away;
