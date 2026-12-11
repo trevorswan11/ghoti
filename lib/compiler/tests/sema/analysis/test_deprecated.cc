@@ -86,6 +86,22 @@ TEST_CASE("Using a @[deprecated] declaration warns once per use site") {
         warnings, "'older' is deprecated: use `newer`", "'older' is deprecated: use `newer`");
 }
 
+TEST_CASE("NOLINT(deprecated) leaves out a deprecated use, even under --deprecated=error") {
+    constexpr std::string_view source{R"(
+        @[deprecated("use `newer`")]
+        const older = fn(x: i32): i32 { return x; };
+        pub const main = fn(): i32 {
+            const kept = older(1); // NOLINT(deprecated)
+            // NOLINTNEXTLINE
+            const also = older(2);
+            return kept + also + older(3);
+        };
+    )"};
+    helpers::check_errors_against<std::string>(warnings_of(source),
+                                               "'older' is deprecated: use `newer`");
+    CHECK(analyzed(source, sema::deprecation_policy::DENY).errors.size() == 1);
+}
+
 TEST_CASE("A deprecated item may use deprecated names without warning") {
     CHECK(warnings_of(R"(
         @[deprecated] const older = fn(): i32 { return 1; };

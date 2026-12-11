@@ -38,6 +38,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
+#include "compiler/sema/suppressions.hh"
 #include "compiler/sema/type.hh"
 #include "compiler/sema/uir/uir.hh"
 #include "support/diagnostic.hh"
@@ -561,6 +562,8 @@ class compilation {
     [[nodiscard]] auto qualified_name(const instance& fn) const -> std::string;
     // `Type.name` for a member function and `name` for any other, as a call's errors name it
     [[nodiscard]] auto callee_name(const instance& fn) -> std::string_view;
+    // Whether a `NOLINT` comment in `u` leaves out the warning `code` at `at`
+    [[nodiscard]] auto suppressed(const unit& u, source_location at, sema::error code) -> bool;
     // A use of a deprecated name, a warning or an error by the deprecation policy, once a site
     auto report_deprecated(const unit& u, const source& src, std::string message) -> void;
     // A warning, reported once a site however often the code holding it is analyzed
@@ -999,6 +1002,8 @@ class compilation {
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
     eval_limits                                                       limits_;
+    // Each module's `NOLINT` comments, read the first time one of its warnings is reported
+    ankerl::unordered_dense::map<const mod::module_t*, sema::suppressions> suppressions_;
     bool                                                              step_limit_reported_{false};
     stdx::option<runtime_site>                                        runtime_site_;
     ankerl::unordered_dense::map<u64, diagnostic_note>                break_origins_;

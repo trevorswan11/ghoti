@@ -67,8 +67,8 @@ impl Sized for Box {
     };
 }
 
-const Alloc = std.mem.Allocator;
-const Cmp = builtin.Comparable;
+const Alloc = std.mem.Allocator; // NOLINT(unused)
+const Cmp = builtin.Comparable; // NOLINT(unused)
 
 const larger = fn(comptime T: type, a: T, b: T): T where T: builtin.Comparable {
     return if (a < b) b else a;

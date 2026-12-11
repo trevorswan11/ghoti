@@ -1,4 +1,5 @@
 #include "compiler/sema/unused.hh"
+#include "compiler/sema/suppressions.hh"
 
 #include <algorithm>
 #include <array>
@@ -229,11 +230,13 @@ auto unused_reports(const mod::module_t& m, gsl::span<const std::string_view> ke
     if (m.is_start || !m.parse_diagnostics.empty()) { return {}; }
 
     std::vector<unused_report> reports;
+    const auto                 nolint{suppressions::of(std::string_view{m.source})};
     for (const auto& found : unused_names(m)) {
         if (found.kind == unused_kind::DECLARATION &&
             std::ranges::find(kept, found.name) != kept.end()) {
             continue;
         }
+        if (nolint.suppresses(found.named.start.line, error::UNUSED_DECLARATION)) { continue; }
         const auto what{[&] {
             switch (found.kind) {
             case unused_kind::LOCAL:       return "Local";
