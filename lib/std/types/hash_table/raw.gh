@@ -132,6 +132,26 @@ const RawTableInner = struct {
         return .of(result);
     };
 
+    test with_capacity {
+        let layout: TableLayout = .new(u64);
+        @expect(with_capacity(std.testing.allocator, layout, 0)?.is_empty_singleton());
+
+        let mut table = with_capacity(std.testing.allocator, layout, 20)?;
+        defer table.free_buckets(std.testing.allocator, layout);
+        @expect(table.num_buckets() == 32);
+        @expect(table.growth_left == 28);
+        for (table.ctrl_slice()) |tag| {
+            @expect(tag == Tag.empty);
+        }
+    }
+
+    test with_capacity "reports capacity overflow" {
+        let result = with_capacity(std.testing.allocator, .new(u64), math.max_int(usize));
+        @expect(result.is_err_and(fn(err: &AllocError): bool {
+            return *err == .out_of_memory;
+        }));
+    }
+
     /// Deallocates the table.
     @[inline(.always)] const free_buckets = fn(
         &mut self,
