@@ -551,7 +551,7 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     // A crash on purpose, for the supervisor's tests, when the environment allows it
     if (method == "ghoti/crashForTest" &&
         get_env("GHOTI_LSP_ALLOW_TEST_CRASH").value_or("") == "1") {
-        std::quick_exit(3);
+        std::_Exit(3);
     }
     if (method == "shutdown") { return handle_shutdown(); }
     if (method == "initialized") {
