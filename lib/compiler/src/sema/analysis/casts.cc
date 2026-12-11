@@ -55,6 +55,7 @@ using syntax::builtin_t;
     case builtin_t::INT_FROM_FLOAT:
     case builtin_t::FLOAT_FROM_INT:
     case builtin_t::FLOAT_CAST:
+    case builtin_t::PTR_FROM_INT:
     case builtin_t::SPLAT:            return true;
     default:                          return false;
     }
@@ -111,8 +112,7 @@ auto analyzer::builtin_cast(inst_id inst, builtin_t which, gsl::span<const ref> 
     }};
     switch (which) {
     case builtin_t::PTR_CAST:
-    case builtin_t::ALIGN_CAST:
-    case builtin_t::PTR_FROM_INT: {
+    case builtin_t::ALIGN_CAST: {
         TRY(expect(2));
         auto& target{*TRY(resolve_type(args[0], src))};
         return apply_cast(inst, which, target, args[1]);

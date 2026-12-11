@@ -134,7 +134,7 @@
           "name": "@ptrFromInt",
           "signature": "@ptrFromInt(comptime T: type, expression: usize): T",
           "doc": [
-            "Returns a pointer type `T` at the memory address represented by the `usize` integer. `T` must be a pointer type."
+            "Returns a pointer type `T` at the memory address represented by the `usize` integer. `T` must be a pointer type, and can be omitted when inferable from context, as in `let p: ^mut u8 = @ptrFromInt(address)`."
           ]
         },
         {
