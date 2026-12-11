@@ -1,11 +1,11 @@
 #include "compiler/sema/unused.hh"
-#include "compiler/sema/suppressions.hh"
 
 #include <algorithm>
 #include <array>
 #include <deque>
 #include <filesystem>
 #include <limits>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +23,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/suppressions.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
@@ -58,9 +59,12 @@ class spellings {
                             source_location  to) const -> bool {
         const auto found{at_.find(name)};
         if (found == at_.end()) { return false; }
-        return std::ranges::any_of(found->second, [&](source_location at) {
-            return at != declared && from <= at && at < to;
-        });
+        // Lexed in order, so a name's spellings are sorted
+        const auto& spots{found->second};
+        for (auto at{std::ranges::lower_bound(spots, from)}; at != spots.end() && *at < to; ++at) {
+            if (*at != declared) { return true; }
+        }
+        return false;
     }
 
   private:
@@ -188,19 +192,24 @@ class finder {
         }
 
         // A local is in scope from its declaration to the end of the body around it
+        struct local {
+            ast::node_id              id;
+            source_span               statement;
+            stdx::option<source_span> around{};
+        };
+        std::vector<local> locals;
         for (const auto id : tree_.nodes_of<ast::decl_stmt>()) {
             if (members_.contains(id.get_index())) { continue; }
             const auto& decl{tree_.get_as<ast::decl_stmt>(id)};
             if (decl.is_synthesized || decl.destructure) { continue; }
-            const auto                statement{span_of(id)};
-            stdx::option<source_span> around;
-            // The innermost body holding the statement
-            for (const auto held : bodies) {
-                const bool holds{held.start <= statement.start && statement.end <= held.end};
-                if (holds && (!around || around->start <= held.start)) { around = held; }
-            }
+            locals.emplace_back<local>({.id = id, .statement = span_of(id)});
+        }
+        innermost_bodies(bodies, locals);
+
+        for (const auto& [id, statement, around] : locals) {
             if (!around) { continue; }
-            const auto name{tree_.get_as_opt<ast::identifier_expr>(decl.name)};
+            const auto& decl{tree_.get_as<ast::decl_stmt>(id)};
+            const auto  name{tree_.get_as_opt<ast::identifier_expr>(decl.name)};
             if (!name || exempt(name->name)) { continue; }
             const auto at{span_of(ast::node_id{decl.name})};
             if (!spelled_.used(name->name, at.start, at.start, around->end)) {
@@ -209,6 +218,37 @@ class finder {
         }
     }
 
+    // Sets each local's innermost body holding its statement
+    static auto innermost_bodies(std::vector<source_span> bodies, auto& locals) -> void {
+        // Bodies nest or don't meet, so one walk in source order keeps the open ones on a stack
+        std::ranges::sort(bodies, [](const source_span& a, const source_span& b) {
+            return a.start != b.start ? a.start < b.start : b.end < a.end;
+        });
+        std::vector<usize> order(locals.size());
+        for (usize i{0}; i < order.size(); ++i) { order[i] = i; }
+        std::ranges::sort(order, [&](usize a, usize b) {
+            return locals[a].statement.start < locals[b].statement.start;
+        });
+
+        std::vector<source_span> open;
+        usize                    next{0};
+        for (const auto i : order) {
+            auto& at{locals[i]};
+            for (; next < bodies.size() && bodies[next].start <= at.statement.start; ++next) {
+                while (!open.empty() && open.back().end <= bodies[next].start) { open.pop_back(); }
+                open.push_back(bodies[next]);
+            }
+            while (!open.empty() && open.back().end <= at.statement.start) { open.pop_back(); }
+            for (const auto& held : open | std::views::reverse) {
+                if (at.statement.end <= held.end) {
+                    at.around = held;
+                    break;
+                }
+            }
+        }
+    }
+
+  private:
     const ast::AST& tree_;
     spellings       spelled_;
     // Past every position in the file
