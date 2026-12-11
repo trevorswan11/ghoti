@@ -85,18 +85,8 @@ auto module_t::source_of(ast::explicit_type_id id) const -> std::string_view {
 
 auto module_t::source_between(source_location from, source_location to) const -> std::string_view {
     const std::string_view text{source};
-    const auto             offset_of{[&](const source_location& loc) -> usize {
-        usize offset{0};
-        for (usize line{0}; line < loc.line && offset < text.size(); ++line) {
-            const auto newline{text.find('\n', offset)};
-            if (newline == std::string_view::npos) { return text.size(); }
-            offset = newline + 1;
-        }
-        return std::min(offset + loc.column, text.size());
-    }};
-    // `end_location_of` ends just past the node's last token
-    const auto start{offset_of(from)};
-    const auto end{offset_of(to)};
+    const auto start{source.offset_of(from)};
+    const auto end{source.offset_of(to)};
     return start < end ? stdx::string::substr(text, start, end - start) : std::string_view{};
 }
 
