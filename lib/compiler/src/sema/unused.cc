@@ -1,5 +1,4 @@
 #include "compiler/sema/unused.hh"
-#include "compiler/sema/suppressions.hh"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +23,7 @@
 #include "compiler/ast/statement.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
+#include "compiler/sema/suppressions.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
@@ -202,7 +202,7 @@ class finder {
             if (members_.contains(id.get_index())) { continue; }
             const auto& decl{tree_.get_as<ast::decl_stmt>(id)};
             if (decl.is_synthesized || decl.destructure) { continue; }
-            locals.push_back({.id = id, .statement = span_of(id)});
+            locals.emplace_back<local>({.id = id, .statement = span_of(id)});
         }
         innermost_bodies(bodies, locals);
 
@@ -218,9 +218,9 @@ class finder {
         }
     }
 
-    // Sets each local's innermost body holding its statement. Bodies nest or don't meet, so one
-    // walk in source order keeps the open ones on a stack
+    // Sets each local's innermost body holding its statement
     static auto innermost_bodies(std::vector<source_span> bodies, auto& locals) -> void {
+        // Bodies nest or don't meet, so one walk in source order keeps the open ones on a stack
         std::ranges::sort(bodies, [](const source_span& a, const source_span& b) {
             return a.start != b.start ? a.start < b.start : b.end < a.end;
         });
@@ -248,6 +248,7 @@ class finder {
         }
     }
 
+  private:
     const ast::AST& tree_;
     spellings       spelled_;
     // Past every position in the file
