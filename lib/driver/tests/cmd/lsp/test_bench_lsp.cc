@@ -293,6 +293,7 @@ constexpr std::array BUDGETS{
     budget{"repo", "cold start to diagnostics", 1'000, 300},
     budget{"big80k", "references", 50, 50},
     budget{"big16k", "formatting, changed", 150, 150},
+    budget{"repo", PEAK_MEMORY, 600, 400},
 };
 
 // How far a number may drift above its baseline before it counts as a regression
@@ -417,11 +418,14 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
             if (name != limit.workload) { continue; }
             for (const auto& [metric, ms] : numbers) {
                 if (metric != limit.metric) { continue; }
-                INFO(fmt::format("{} {}: {:.1f} ms, budget {:.0f} ms after {}",
+                const auto unit{metric == PEAK_MEMORY ? "" : " ms"};
+                INFO(fmt::format("{} {}: {:.1f}{}, budget {:.0f}{} after {}",
                                  name,
                                  metric,
                                  ms,
+                                 unit,
                                  ceiling,
+                                 unit,
                                  budget_phase));
                 CHECK(ms <= ceiling);
             }

@@ -330,6 +330,19 @@ const TestArtifacts = struct {
         const lsp_incremental_step = b.step("test-lsp-incremental", "Check the language server's layered analyses against fresh ones over scripted edits (use --release)");
         lsp_incremental_step.dependOn(&lsp_incremental.step);
 
+        // A long editing session over the repo, failing if the server's memory keeps climbing
+        const soak_minutes = b.option(u32, "soak-minutes", "How long soak-lsp edits for (default: 120)") orelse 120;
+        const soak = BuildHelper.runArtifactWithEnv(b, self.driver_tests, &.{
+            stdlib_env[0],
+            .{ .name = "GHOTI_REPO_ROOT", .value = .{ .directory = b.path(".") } },
+            .{ .name = "GHOTI_SOAK_MINUTES", .value = .{ .string = b.fmt("{d}", .{soak_minutes}) } },
+        });
+        soak.addArg("[.lsp-soak]");
+        soak.has_side_effects = true;
+        soak.step.dependOn(b.getInstallStep());
+        const soak_step = b.step("soak-lsp", "Edit with the language server for -Dsoak-minutes, failing if its memory keeps growing (use --release)");
+        soak_step.dependOn(&soak.step);
+
         // The language server's latency, held to a baseline kept in zig-out/bench-lsp
         const bench_record = b.option(bool, "bench-record", "Make this bench-lsp run the baseline later runs are held to") orelse false;
         const bench_budget = b.option([]const u8, "bench-budget", "Also hold bench-lsp to the plan's budgets after a phase: none, phase1 or phase2 (default: none)") orelse "none";

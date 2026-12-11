@@ -1,8 +1,10 @@
 #pragma once
 
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
@@ -104,11 +106,16 @@ class lsp_session {
     [[nodiscard]] auto peak_memory_bytes() const -> stdx::option<u64> {
         return proc_->peak_memory_bytes();
     }
+    // The memory the server holds now, in bytes
+    [[nodiscard]] auto memory_bytes() const -> stdx::option<u64> { return proc_->memory_bytes(); }
 
     // What `workspace/configuration` answers with from here on
     auto set_configuration(lsp::json configuration) -> void {
         configuration_ = std::move(configuration);
     }
+
+    // The end of what the server wrote to its stderr, its log
+    [[nodiscard]] auto server_log() const -> std::string;
 
     // Sends `shutdown` and `exit`, returning the server's exit code
     auto shut_down() -> stdx::option<u32>;
@@ -118,6 +125,8 @@ class lsp_session {
     auto keep(const lsp::json& notification) -> void;
     // `marked_text` with its markers removed, recording each one's position
     [[nodiscard]] auto unmark(std::string_view marked_text) -> std::string;
+    // The next message from the server, failing with its log if it closed its output
+    [[nodiscard]] auto read_next() -> lsp::json;
 
   private:
     stdx::box<piped_process>                             proc_;
@@ -136,6 +145,10 @@ class lsp_session {
     // The count when each document's diagnostics' text last changed
     ankerl::unordered_dense::map<std::string, usize> awaited_;
     bool                                             shut_down_{false};
+    // Read as the server writes it, since a full stderr pipe would stop the server mid-session
+    mutable std::mutex                               stderr_mutex_;
+    std::string                                      stderr_tail_;
+    std::jthread                                     stderr_reader_;
     lsp::json                                        configuration_;
     std::vector<std::pair<std::string, lsp::json>>   notifications_;
 };

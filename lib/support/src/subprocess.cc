@@ -629,6 +629,37 @@ auto piped_process::peak_memory_bytes() const -> stdx::option<u64> {
 #endif
 }
 
+auto piped_process::memory_bytes() const -> stdx::option<u64> {
+    if (!is_running()) { return stdx::none; }
+#if GHOTI_WINDOWS
+    ::PROCESS_MEMORY_COUNTERS_EX counters{};
+    if (::K32GetProcessMemoryInfo(impl_->process,
+                                  reinterpret_cast<::PROCESS_MEMORY_COUNTERS*>(&counters),
+                                  sizeof(counters)) == 0) {
+        return stdx::none;
+    }
+    return u64{counters.PrivateUsage};
+#elif GHOTI_APPLE
+    ::rusage_info_v4 usage{};
+    if (::proc_pid_rusage(impl_->pid, RUSAGE_INFO_V4, reinterpret_cast<::rusage_info_t*>(&usage)) !=
+        0) {
+        return stdx::none;
+    }
+    return u64{usage.ri_phys_footprint};
+#elif GHOTI_LINUX
+    // `VmRSS:    123456 kB`
+    constexpr std::string_view RESIDENT{"VmRSS:"};
+    constexpr u64              KIB{1'024};
+    std::ifstream              status{fmt::format("/proc/{}/status", impl_->pid)};
+    for (std::string line; std::getline(status, line);) {
+        if (line.starts_with(RESIDENT)) { return std::stoull(line.substr(RESIDENT.size())) * KIB; }
+    }
+    return stdx::none;
+#else
+    return stdx::none;
+#endif
+}
+
 #if GHOTI_WINDOWS
 
 piped_process::piped_process(const mock_argv& args) {
