@@ -104,6 +104,8 @@ class lsp_session {
     [[nodiscard]] auto peak_memory_bytes() const -> stdx::option<u64> {
         return proc_->peak_memory_bytes();
     }
+    // The memory the server holds now, in bytes
+    [[nodiscard]] auto memory_bytes() const -> stdx::option<u64> { return proc_->memory_bytes(); }
 
     // What `workspace/configuration` answers with from here on
     auto set_configuration(lsp::json configuration) -> void {

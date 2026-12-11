@@ -111,6 +111,9 @@ class piped_process {
 
     // The most physical memory the running child has held at once, in bytes
     [[nodiscard]] auto peak_memory_bytes() const -> stdx::option<u64>;
+    // The memory the running child holds now, in bytes: what it committed for itself on Windows,
+    // its resident set elsewhere, so a leak shows while the system can still page it out
+    [[nodiscard]] auto memory_bytes() const -> stdx::option<u64>;
 
   private:
     struct impl;
