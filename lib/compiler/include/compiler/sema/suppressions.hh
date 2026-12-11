@@ -11,7 +11,7 @@
 
 namespace ghoti::sema {
 
-// The family a warning's `NOLINT` names it by: `unused`, `deprecated`, `aliased-capture`
+// The family a warning's `NOLINT` names it by
 [[nodiscard]] auto warning_family(error code) noexcept -> stdx::option<std::string_view>;
 
 // The warnings a file's `NOLINT` comments leave out, line by line:
