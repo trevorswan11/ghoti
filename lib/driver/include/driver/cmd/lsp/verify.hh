@@ -7,10 +7,8 @@
 
 namespace ghoti::lsp {
 
-// Where `layered` answers differently from `fresh`, an analysis of the same inputs from nothing.
-// One line for each diagnostic or workspace symbol only one of them has, led by its file
-[[nodiscard]] auto incremental_differences(const analysis_snapshot& layered,
-                                           const analysis_snapshot& fresh)
+// Where `layered` answers differently from `fresh`, an analysis of the same inputs from nothing
+[[nodiscard]] auto incremental_differences(analysis_snapshot& layered, analysis_snapshot& fresh)
     -> std::vector<std::string>;
 
 } // namespace ghoti::lsp

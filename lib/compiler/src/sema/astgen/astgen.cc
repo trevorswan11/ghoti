@@ -1061,6 +1061,12 @@ auto index_names(mod::module_t& m, gsl::span<const name_use> names) -> void {
             // A use reads its declaration's type, which Sema gave the declared name
             if (name.name && !m.has_sema_type(id) && m.has_sema_type(*name.name)) {
                 m.set_sema_type(id, m.get_sema_type(*name.name));
+                // and is as instance-dependent as it
+                if constexpr (std::same_as<decltype(id), ast::node_id>) {
+                    if (m.index.per_instance(name.name->get_index())) {
+                        m.index.note_per_instance(id.get_index());
+                    }
+                }
             }
         });
     }

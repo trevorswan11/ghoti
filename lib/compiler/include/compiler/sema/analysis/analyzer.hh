@@ -1723,6 +1723,8 @@ class analyzer {
     auto note_value(ast::node_id decl, const operand& value) -> void;
     // Types a name, which the pass over a generic's declared bounds takes from an instance
     auto index_type(ast::node_id name, sema::type& type) -> void;
+    // Whether this body is one of a generic function's or type constructor's instances
+    [[nodiscard]] auto in_instance() const noexcept -> bool;
     // Types the `.name` at `at` as what its use expects, which is what completion offers there
     auto note_expected(const source& at, sema::type& expected) -> void;
     // The same for each `.name` among a call's `args`, for a call that goes no further

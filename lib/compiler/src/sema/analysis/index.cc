@@ -107,8 +107,17 @@ auto analyzer::is_typed(const operand& value) -> bool {
              value.is<slice_literal>() || value.is<pack_ref>());
 }
 
+auto analyzer::in_instance() const noexcept -> bool {
+    return !captures_.empty() || (fn_ && (fn_->from_generic || !fn_->bindings.empty()));
+}
+
 auto analyzer::index_type(ast::node_id name, sema::type& type) -> void {
     auto& m{*u_.source};
+    // A name another body typed differently reads as whichever came first
+    const auto typed{m.get_sema_type_opt(name)};
+    if (in_instance() || (typed && &*typed != &type)) {
+        m.index.note_per_instance(name.get_index());
+    }
     // The first instance of a generic body stands for the others until its bounds are read
     if (comp_.checking_bounds()) {
         m.set_sema_type(name, type);
@@ -225,7 +234,9 @@ auto analyzer::note_resolved_member(const source& src, const operand& member) ->
     auto&      m{*u_.source};
     const auto name{named_identifier(m, src, true)};
     // `.name` hovered first as the literal it's written as, so its member's type replaces that
-    if (name) { m.set_sema_type(*name, type_of(member)); }
+    if (!name) { return; }
+    if (in_instance()) { m.index.note_per_instance(name->get_index()); }
+    m.set_sema_type(*name, type_of(member));
 }
 
 auto analyzer::note_member(const source&             src,

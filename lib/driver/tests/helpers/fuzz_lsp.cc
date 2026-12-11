@@ -344,6 +344,8 @@ auto session_uri(const harness& h, std::string_view name) -> std::string {
 }
 
 auto run_lsp(const harness& h, std::string_view name, std::string_view script) -> outcome {
+    // What the server logs when an incremental analysis answers differently from a fresh one
+    constexpr std::string_view INCREMENTAL_DIFFERS{"incremental analysis differs from a fresh one"};
     const auto script_path{h.work_dir / fmt::format("{}.lsp", name)};
     {
         std::ofstream out{script_path, std::ios::binary};
@@ -351,8 +353,14 @@ auto run_lsp(const harness& h, std::string_view name, std::string_view script) -
     }
 
     const auto debounce{DEBOUNCES[std::hash<std::string_view>{}(name) % DEBOUNCES.size()]};
-    auto       run{h.run_command(name, {"lsp", "--debounce-ms", debounce}, script_path)};
-    run.check = oracle::LSP;
+    // Each analysis is checked against one from nothing, which says where its answers differ
+    auto run{h.run_command(name,
+                           {"lsp", "--debounce-ms", debounce},
+                           script_path,
+                           stdx::none,
+                           {{"GHOTI_LSP_VERIFY_INCREMENTAL", "1"}})};
+    run.check   = oracle::LSP;
+    run.flagged = run.flagged || run.output.contains(INCREMENTAL_DIFFERS);
     if (is_compiler_bug(run)) {
         std::error_code ec;
         std::filesystem::rename(script_path, h.cases_dir / fmt::format("{}.lsp", name), ec);
