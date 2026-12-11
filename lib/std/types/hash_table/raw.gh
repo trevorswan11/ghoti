@@ -97,6 +97,25 @@ const RawTableInner = struct {
         });
     };
 
+    test new {
+        let layout: TableLayout = .new(u64);
+        let mut table = new(std.testing.allocator, layout, 8)?;
+        defer table.free_buckets(std.testing.allocator, layout);
+        @expect(table.bucket_mask == 7);
+        @expect(table.items == 0);
+        @expect(table.growth_left == 7);
+        @expect(table.num_ctrl_bytes() == 8 + Group.width);
+    }
+
+    test new "fails cleanly when the allocator does" {
+        let mut failing: std.testing.FailingAllocator(.{
+            .fail_index = .of(0uz),
+        }) = .new(std.testing.allocator);
+        @expect(new(failing.allocator(), .new(u64), 8).is_err_and(fn(err: &AllocError): bool {
+            return *err == ;
+        }));
+    }
+
     /// Attempts to allocate a new `RawTableInner` with at least enough
     /// capacity for inserting the given number of elements without reallocating.
     ///
