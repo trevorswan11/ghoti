@@ -1,0 +1,448 @@
+//! Bucket sizing, table layout, and bucket pointers for the raw table.
+//!
+//! Based on MIT licensed implementations:
+//! - https://github.com/rust-lang/hashbrown/blob/main/src/raw.rs
+import std;
+
+import "control.gh" as control;
+
+const Pair = std.Pair;
+const Option = std.Option;
+const mem = std.mem;
+const Layout = mem.Layout;
+const math = std.math;
+
+const Group = control.Group;
+
+/// Computes `std.mem.offset_from`.
+///
+/// Asserts that `to` >= `from`
+@[inline(.always)] pub const offset_from = fn(to: ^auto, from: @TypeOf(to)): usize {
+    let diff = mem.offset_from(to, from);
+    @assert(diff >= 0);
+    return @intCast(diff);
+};
+
+/// Returns the number of buckets needed to hold the given number of items,
+/// taking the maximum load factor into account.
+///
+/// Returns `None` if an overflow occurs.
+///
+/// This ensures that `buckets * table_layout.size >= table_layout.ctrl_align`.
+pub const capacity_to_buckets = fn(cap: usize, comptime table_layout: TableLayout): Option(usize) {
+    @assert(cap != 0);
+
+    // For small tables we require at least 1 empty bucket so that lookups are
+    // guaranteed to terminate if an element doesn't exist in the table.
+    if (cap < 15) {
+        // Consider a small TableLayout like { size: 1, ctrl_align: 16 } on a
+        // platform with Group::WIDTH of 16 (like x86_64 with SSE2). For small
+        // bucket sizes, this ends up wasting quite a few bytes just to pad to
+        // the relatively larger ctrl_align:
+        //
+        // | capacity | buckets | bytes allocated | bytes per item |
+        // | -------- | ------- | --------------- | -------------- |
+        // |        3 |       4 |              36 | (Yikes!)  12.0 |
+        // |        7 |       8 |              40 | (Poor)     5.7 |
+        // |       14 |      16 |              48 |            3.4 |
+        // |       28 |      32 |              80 |            3.3 |
+        //
+        // In general, buckets * table_layout.size >= table_layout.ctrl_align
+        // must be true to avoid these edges. This is implemented by adjusting
+        // the minimum capacity upwards for small items. This code only needs
+        // to handle ctrl_align which are less than or equal to Group::WIDTH,
+        // because valid layout sizes are always a multiple of the alignment,
+        // so anything with alignment over the Group::WIDTH won't hit this edge
+        // case.
+
+        // This is brittle, e.g. if we ever add 32 byte groups, it will select
+        // 3 regardless of the table_layout.size.
+        let min_cap = match (.{ @as(usize, Group.width), table_layout.size }) {
+            .{ 16, 0..=1 } => 14,
+            .{ 16, 2..=3 }, .{ 8, 0..=1 } => 7,
+            _ => 3,
+        };
+        cap = @max(min_cap, cap);
+
+        // We don't bother with a table size of 2 buckets since that can only
+        // hold a single element. Instead, we skip directly to a 4 bucket table
+        // which can hold 3 elements.
+        let buckets = if (cap < 4) 4 else if (cap < 8) 8 else 16;
+        ensure_bucket_bytes_at_least_ctrl_align(table_layout, buckets);
+        return .of(buckets);
+    }
+
+    // Otherwise require 1/8 buckets to be empty (87.5% load)
+    //
+    // Be careful when modifying this, calculate_layout relies on the
+    // overflow check here.
+    let adjusted_cap = cap.checked_mul(8)? / 7;
+
+    // Any overflows will have been caught by the checked_mul. Also, any
+    // rounding errors from the division above will be cleaned up by
+    // next_power_of_two (which can't overflow because of the previous division).
+    let buckets = math.ceil_power_of_two(usize, adjusted_cap)?;
+    ensure_bucket_bytes_at_least_ctrl_align(table_layout, buckets);
+    return .of(buckets);
+};
+
+test capacity_to_buckets {
+    const words = TableLayout.new(u64);
+    // Small tables keep at least one bucket empty
+    @expect(capacity_to_buckets(1, words)? == 4);
+    @expect(capacity_to_buckets(3, words)? == 4);
+    @expect(capacity_to_buckets(4, words)? == 8);
+    @expect(capacity_to_buckets(7, words)? == 8);
+    @expect(capacity_to_buckets(8, words)? == 16);
+    @expect(capacity_to_buckets(14, words)? == 16);
+
+    // Larger tables load up to 7/8
+    @expect(capacity_to_buckets(15, words)? == 32);
+    @expect(capacity_to_buckets(28, words)? == 32);
+    @expect(capacity_to_buckets(29, words)? == 64);
+    @expect(capacity_to_buckets(100, words)? == 128);
+    @expect(capacity_to_buckets(1 << 20, words)? == 1 << 21);
+}
+
+/// `buckets * size >= ctrl_align`, so tiny elements don't pad out to the group width
+@[testing] const check_minimum_buckets = fn(comptime T: type): void {
+    const layout = TableLayout.new(T);
+    let buckets = capacity_to_buckets(1, layout).unwrap();
+    @expect(buckets * @sizeOf(T) >= layout.ctrl_align);
+    @expect(math.is_power_of_two(buckets));
+};
+
+test capacity_to_buckets "fills the control alignment for small types" {
+    check_minimum_buckets(u8);
+    check_minimum_buckets(u16);
+    check_minimum_buckets([3]u8);
+    check_minimum_buckets(u32);
+    @expect(capacity_to_buckets(1, .new(u8))? == Group.width);
+}
+
+test capacity_to_buckets "leaves room for the requested capacity" {
+    const words = TableLayout.new(u64);
+    for (1..200) |cap| {
+        let buckets = capacity_to_buckets(cap, words)?;
+        @expect(math.is_power_of_two(buckets));
+        @expect(bucket_mask_to_capacity(buckets - 1) >= cap);
+    }
+}
+
+test capacity_to_buckets "overflow" {
+    const words = TableLayout.new(u64);
+    // `cap * 8` overflows
+    @expect(capacity_to_buckets(math.max_int(usize) / 8 + 1, words).is_none());
+    // The `/ 7` keeps the next power of two in range
+    @expect(capacity_to_buckets(math.max_int(usize) / 8, words).is_some());
+}
+
+// `maximum_buckets_in` relies on the property that for non-ZST `T`, any
+// chosen `buckets` will satisfy `buckets * table_layout.size >=
+// table_layout.ctrl_align`, so `calculate_layout_for` does not need to add
+// extra padding beyond `table_layout.size * buckets`. If small-table bucket
+// selection or growth policy changes, revisit `maximum_buckets_in`.
+@[inline(.always)] const ensure_bucket_bytes_at_least_ctrl_align = fn(
+    table_layout: TableLayout,
+    buckets: usize,
+): void {
+    if (table_layout.size != 0) {
+        let prod = table_layout.size *| buckets;
+        @assert(prod >= table_layout.ctrl_align);
+    }
+};
+
+/// Returns the maximum effective capacity for the given bucket mask, taking
+/// the maximum load factor into account.
+@[inline(.always)] pub const bucket_mask_to_capacity = fn(bucket_mask: usize): usize {
+    if (bucket_mask < 8) {
+        // For tables with 1/2/4/8 buckets, we always reserve one empty slot.
+        // Keep in mind that the bucket mask is one less than the bucket count.
+        return bucket_mask;
+    }
+
+    // `bucket_mask` is bounded by the maximum allocation size, so it can
+    // never be `max_int(usize)` and the `+ 1` below cannot overflow.
+    @assert(bucket_mask != math.max_int(usize));
+    // For larger tables we reserve 12.5% of the slots as empty.
+    return ((bucket_mask + 1) / 8) * 7;
+};
+
+test bucket_mask_to_capacity {
+    // 1, 2, 4 and 8 buckets keep one empty
+    @expect(bucket_mask_to_capacity(0) == 0);
+    @expect(bucket_mask_to_capacity(1) == 1);
+    @expect(bucket_mask_to_capacity(3) == 3);
+    @expect(bucket_mask_to_capacity(7) == 7);
+    // Larger tables keep 1/8 empty
+    @expect(bucket_mask_to_capacity(15) == 14);
+    @expect(bucket_mask_to_capacity(31) == 28);
+    @expect(bucket_mask_to_capacity(1023) == 896);
+}
+
+/// Helper which allows the max calculation for `ctrl_align` to be statically computed for each `T`
+/// while keeping the rest of `calculate_layout_for` independent of `T`
+pub const TableLayout = struct {
+    pub size: usize,
+    pub ctrl_align: usize,
+
+    @[inline(.always)] pub const new = fn(comptime T: type): TableLayout {
+        return .{
+            .size = @sizeOf(T),
+            .ctrl_align = @max(@alignOf(T), Group.width),
+        };
+    };
+
+    /// Calculcates the layout for the constructed type's TableLayout.
+    /// Asserts that `buckets` is a power of two
+    @[inline(.always)] pub const calculate_layout_for = fn(
+        self,
+        buckets: usize,
+    ): Option(Pair(Layout, usize)) {
+        @assert(math.is_power_of_two(buckets));
+
+        let .{ .|size|, .|ctrl_align| } = self;
+        let ctrl_offset =
+            size.checked_mul(buckets)?.checked_add(ctrl_align - 1)? & ~(ctrl_align - 1);
+        let len = ctrl_offset.checked_add(buckets + Group.width)?;
+
+        // The allocation must not exceed the max of `isize` once padded to its alignment,
+        // so that pointer offsets inside it stay in bounds.
+        if (len > math.max_int(isize) - (ctrl_align - 1)) return .empty;
+        return .of(.new(.from_size_align(len, ctrl_align), ctrl_offset));
+    };
+
+    test new {
+        let small = new(u8);
+        @expect(small.size == 1 and small.ctrl_align == Group.width);
+
+        let word = new(u64);
+        @expect(word.size == 8 and word.ctrl_align == @max(8, Group.width));
+
+        const Wide = struct { a: u64, b: u8 };
+
+        let wide = new(Wide);
+        @expect(wide.size == @sizeOf(Wide));
+        @expect(wide.ctrl_align == @max(@alignOf(Wide), Group.width));
+    }
+
+    test calculate_layout_for {
+        // Data fills the front exactly, with control bytes for every bucket plus a mirrored group
+        let words = new(u32).calculate_layout_for(8)?;
+        @expect(words.second == 32);
+        @expect(words.first.size == 32 + 8 + Group.width);
+        @expect(words.first.align == @max(4, Group.width));
+
+        // Data that doesn't end on the control alignment is padded up to it
+        let odd = new([3]u8).calculate_layout_for(4)?;
+        @expect(odd.second == 16);
+        @expect(odd.first.size == 16 + 4 + Group.width);
+        @expect(odd.first.align == Group.width);
+    }
+
+    test calculate_layout_for "zero-sized types have no data section" {
+        const Empty = struct {};
+
+        let layout = new(Empty).calculate_layout_for(16)?;
+        @expect(layout.second == 0);
+        @expect(layout.first.size == 16 + Group.width);
+        @expect(layout.first.align == Group.width);
+    }
+
+    test calculate_layout_for "overflow" {
+        const quarter = math.max_int(usize) / 4 + 1;
+        // Overflows computing the data size
+        @expect(new(u64).calculate_layout_for(quarter).is_none());
+        // Overflows adding the control bytes
+        @expect(new(u8).calculate_layout_for(quarter * 2).is_none());
+        // Fits in `usize` but goes past the max of `isize`
+        @expect(new(u16).calculate_layout_for(quarter).is_none());
+        @expect(new(u8).calculate_layout_for(quarter).is_none());
+        // Half of that fits
+        let fits = new(u8).calculate_layout_for(quarter / 2)?;
+        @expect(fits.first.size == quarter + Group.width);
+    }
+};
+
+/// A reference to a hash table bucket containing a `T`.
+///
+/// This is usually just a pointer to the element itself. However if the element
+/// is a ZST, then we instead track the index of the element in the table so
+/// that `erase` works properly.
+pub const Bucket = fn(comptime T: type): type {
+    return struct {
+        /// This is a pointer to next element rather than element itself.
+        /// Needed to maintain pointer arithmetic invariants, as
+        /// keeping direct pointer to element introduces difficulty.
+        ptr: ^mut T,
+
+        const Self = @This();
+        const ZST = @sizeOf(T) == 0;
+
+        pub const new = fn(ptr: ^mut T): Self {
+            return .{ .ptr = ptr };
+        };
+
+        /// Creates a [`Bucket`] that contains a pointer to the data.
+        /// The pointer calculation is performed by calculating the
+        /// offset from given `base` pointer (convenience for
+        /// `base - index`).
+        ///
+        /// `index` is in units of `T`; e.g., an `index` of 3 represents a pointer
+        /// offset of `3 * @sizeOf(T)` bytes.
+        ///
+        /// If the `T` is a ZST, then we instead track the index of the element
+        /// in the table so that `erase` works properly (return
+        /// `@ptrFromInt(^mut T, index + 1)`)
+        @[inline(.always)] pub const from_base_index = fn(base: ^mut T, index: usize): Self {
+            // If @sizeOf(T) != 0 then return a pointer to an `element` in
+            // the data part of the table (we start counting from "0", so that
+            // in the expression T[last], the "last" index actually one less than the
+            // "buckets" number in the table, i.e. "last = RawTableInner.bucket_mask"):
+            //
+            //                   `from_base_index(base, 1).as_ptr()` returns a pointer that
+            //                   points here in the data part of the table
+            //                   (to the start of T1)
+            //                        |
+            //                        |        `base: ^mut T` must point here
+            //                        |         (to the end of T0 or to the start of C0)
+            //                        v         v
+            // [Padding], Tlast, ..., |T1|, T0, |C0, C1, ..., Clast
+            //                           ^
+            //                           `from_base_index(base, 1)` returns a pointer
+            //                           that points here in the data part of the table
+            //                           (to the end of T1)
+            //
+            // where: T0...Tlast - our stored data; C0...Clast - control bytes
+            // or metadata for data.
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(^mut T, index + 1) else base - index;
+            return new(ptr);
+        };
+
+        /// Calculates the index of a [`Bucket`] as distance between two pointers
+        /// (convenience for `offset_from(base, self.ptr)`).
+        /// The returned value is in units of T: the distance in bytes divided by
+        /// [`@sizeOf(T)`].
+        ///
+        /// If the `T` is a ZST, then we return the index of the element in
+        /// the table so that `erase` works properly (return `@intFromPtr(self.ptr) - 1`).
+        ///
+        /// This function is the inverse of [`from_base_index`].
+        @[inline(.always)] pub const to_base_index = fn(self, base: ^mut T): usize {
+            // If @sizeOf(T) != 0 then return an index under which we used to store the
+            // `element` in the data part of the table (we start counting from "0", so
+            // that in the expression T[last], the "last" index actually is one less than the
+            // "buckets" number in the table, i.e. "last = RawTableInner.bucket_mask").
+            // For example for 5th element in table calculation is performed like this:
+            //
+            //                        @sizeOf(T)
+            //                          |
+            //                          |         `self = from_base_index(base, 5)` that returns pointer
+            //                          |         that points here in the data part of the table
+            //                          |         (to the end of T5)
+            //                          |           |                    `base: ^mut T` must point here
+            //                          v           |                    (to the end of T0 or to the start of C0)
+            //                        /???\         v                      v
+            // [Padding], Tlast, ..., |T10|, ..., T5|, T4, T3, T2, T1, T0, |C0, C1, C2, C3, C4, C5, ..., C10, ..., Clast
+            //                                      \__________  __________/
+            //                                                 \/
+            //                                     `bucket.to_base_index(base)` = 5
+            //                                     (@intFromPtr(base) - @intFromPtr(self.ptr)) / @sizeOf(T)
+            //
+            // where: T0...Tlast - our stored data; C0...Clast - control bytes or metadata for data.
+            return if comptime (ZST) @intFromPtr(self.ptr) - 1 else offset_from(base, self.ptr);
+        };
+
+        /// Create a new [`Bucket`] that is offset from the `self` by the given
+        /// `offset`. The pointer calculation is performed by calculating the
+        /// offset from `self` pointer (convenience for `self.ptr - offset`).
+        /// This function is used for iterators.
+        ///
+        /// `offset` is in units of `T`; e.g., a `offset` of 3 represents a pointer
+        /// offset of `3 * @sizeOf(T)` bytes.
+        @[inline(.always)] pub const next_n = fn(self, offset: usize): Self {
+            let ptr: ^mut T = if comptime (ZST) @ptrFromInt(^mut T, @intFromPtr(self.ptr) + offset)
+                else self.ptr - offset;
+            return new(ptr);
+        };
+
+        /// Acquires the raw pointer to the element, one before `ptr`.
+        ///
+        /// If the `T` is a ZST, this is a dangling pointer aligned for `T`.
+        @[inline(.always)] pub const as_ptr = fn(self): ^mut T {
+            return if comptime (ZST) @ptrFromInt(^mut T, @alignOf(T)) else self.ptr - 1;
+        };
+
+        /// Reads the `value` from `self`
+        @[inline(.always)] pub const read = fn(self): T {
+            return *self.as_ptr();
+        };
+
+        /// Overwrites a memory location with the given `value`
+        @[inline(.always)] pub const write = fn(self, val: T): void {
+            *self.as_ptr() = val;
+        };
+
+        /// Acquires a constant reference to the element.
+        ///
+        /// It is invalidated when the table resizes or is freed.
+        @[inline(.always)] pub const as_ref = fn(self): &T {
+            return &*self.as_ptr();
+        };
+
+        /// Acquires a mutable reference to the element.
+        ///
+        /// It is invalidated when the table resizes or is freed.
+        @[inline(.always)] pub const as_mut = fn(self): &mut T {
+            return &mut *self.as_ptr();
+        };
+    };
+};
+
+test Bucket "indexes back from the base" {
+    // Data is laid out backwards from the control bytes: T3, T2, T1, T0 | C0 ...
+    let mut data = [_]mut u32{ 30, 20, 10, 0 };
+    let base: ^mut u32 = ^mut data[3] + 1;
+    const B = Bucket(u32);
+
+    for (0..4) |i| {
+        let bucket = B.from_base_index(base, i);
+        @expect(bucket.to_base_index(base) == i);
+        @expect(bucket.as_ptr() == ^mut data[3 - i]);
+        @expect(bucket.read() == @as(u32, @intCast(i)) * 10);
+        @expect(*bucket.as_ref() == @as(u32, @intCast(i)) * 10);
+    }
+
+    // `next_n` walks towards higher indices, which are lower addresses
+    let first = B.from_base_index(base, 0);
+    @expect(first.next_n(0).to_base_index(base) == 0);
+    @expect(first.next_n(3).to_base_index(base) == 3);
+    @expect(B.from_base_index(base, 1).next_n(2).read() == 30);
+}
+
+test Bucket "writes through to its element" {
+    let mut data = [_]mut u64{ 0, 0, 0, 0 };
+    let base: ^mut u64 = ^mut data[3] + 1;
+    const B = Bucket(u64);
+
+    B.from_base_index(base, 0).write(7);
+    B.from_base_index(base, 2).write(9);
+    *B.from_base_index(base, 3).as_mut() += 5;
+    @expect(data[3] == 7);
+    @expect(data[2] == 0);
+    @expect(data[1] == 9);
+    @expect(data[0] == 5);
+}
+
+test Bucket "of a ZST tracks its index" {
+    const Empty = struct {};
+
+    const B = Bucket(Empty);
+    let base = @ptrFromInt(^mut Empty, 1);
+    let bucket = B.from_base_index(base, 5);
+    @expect(bucket.to_base_index(base) == 5);
+    @expect(bucket.next_n(2).to_base_index(base) == 7);
+    @expect(@intFromPtr(bucket.as_ptr()) == @alignOf(Empty));
+    bucket.write(.{});
+    _ = bucket.read();
+}

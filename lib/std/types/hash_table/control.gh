@@ -547,3 +547,65 @@ test Group "loads unaligned" {
     @expect(g.match_empty().lowest_set_bit()? == 2);
     @expect(g.match_empty_or_deleted().leading_zeros() == Group.width - 5);
 }
+
+/// Primary hash function, used to select the initial bucket to probe from.
+@[inline(.always)] pub const h1 = fn(hash: u64): usize {
+    // On 32-bit platforms we simply ignore the higher hash bits.
+    return @truncate(hash);
+};
+
+/// Probe sequence based on triangular numbers, which is guaranteed (since our
+/// table size is a power of two) to visit every group of elements exactly once.
+///
+/// A triangular probe has us jump by 1 more group every time. So first we
+/// jump by 1 group (meaning we just continue our linear scan), then 2 groups
+/// (skipping over 1 group), then 3 groups (skipping over 2 groups), and so on.
+///
+/// Proof that the probe will visit every group in the table:
+/// <https://fgiesen.wordpress.com/2015/02/22/triangular-numbers-mod-2n/>
+pub const ProbeSeq = struct {
+    pub pos: usize,
+    pub stride: usize,
+
+    @[inline(.always)] pub const move_next = fn(&mut self, bucket_mask: usize): void {
+        // We should have found an empty bucket by now and ended the probe.
+        @assert(self.stride <= bucket_mask, "Went past end of probe sequence");
+
+        self.stride +%= Group.width;
+        self.pos = (self.pos +% self.stride) & bucket_mask;
+    };
+
+    test move_next {
+        const mask = 8 * Group.width - 1;
+        let mut seq: ProbeSeq = .{ .pos = 3, .stride = 0 };
+        seq.move_next(mask);
+        @expect(seq.stride == Group.width and seq.pos == 3 + Group.width);
+        seq.move_next(mask);
+        @expect(seq.stride == 2 * Group.width and seq.pos == 3 + 3 * Group.width);
+
+        // Wraps around the end of the table
+        seq.move_next(mask);
+        seq.move_next(mask);
+        @expect(seq.pos == (3 + 10 * Group.width) & mask);
+    }
+};
+
+test ProbeSeq "visits every group exactly once" {
+    const groups = 16;
+    const mask = groups * Group.width - 1;
+    for ([_]usize{ 0, 1, 7, mask - 2, mask }) |start| {
+        let mut seen: [groups]mut bool = @splat(false);
+        let mut seq: ProbeSeq = .{ .pos = start, .stride = 0 };
+        for (0..groups) |i| {
+            if (i != 0) seq.move_next(mask);
+            // Every position stays `start` modulo the group width
+            @expect(seq.pos % Group.width == start % Group.width);
+            let group = seq.pos / Group.width;
+            @expect(!seen[group]);
+            seen[group] = true;
+        }
+        for (seen) |s| {
+            @expect(s);
+        }
+    }
+}

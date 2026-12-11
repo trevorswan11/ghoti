@@ -5,9 +5,11 @@
 import std;
 
 import "control.gh" as _;
+import "bucket.gh" as _;
 import "raw.gh" as _;
 
 test {
     import "control.gh";
+    import "bucket.gh";
     import "raw.gh";
 }
