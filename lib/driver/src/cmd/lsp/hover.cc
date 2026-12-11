@@ -614,6 +614,82 @@ auto interface_member_line(const mod::module_t& owner, const sema::index::symbol
     return stdx::none;
 }
 
+// What binds the capture named at `name`: `Element of `items``, `Payload of `next()``
+auto binder_of(const mod::module_t& owner, ast::node_id name) -> stdx::option<std::string> {
+    const auto& tree{owner.ast};
+    const auto  names{[&](const stdx::option<ast::capture_t>& capture) {
+        return capture && ast::node_id{capture->payload}.get_index() == name.get_index();
+    }};
+    const auto  written{[&](auto id) { return collapse_whitespace(owner.source_of(id)); }};
+
+    for (const auto id : tree.nodes_of<ast::for_loop_expr>()) {
+        const auto& loop{tree.get_as<ast::for_loop_expr>(id)};
+        for (usize i{0}; i < loop.captures.size(); ++i) {
+            if (!names(loop.captures[i]) || i >= loop.iterables.size()) { continue; }
+            const auto iterable{loop.iterables[i]};
+            const auto what{tree.get_as_opt<ast::range_expr>(iterable) ? "Index in" : "Element of"};
+            return fmt::format("{} `{}`, in a `for` loop", what, written(iterable));
+        }
+    }
+    // `if (x) |v|` and `while (x) |v|`, and what their `else |e|` takes
+    const auto conditional{[&](ast::expr_handle                    condition,
+                               const stdx::option<ast::capture_t>& payload,
+                               const stdx::option<ast::capture_t>& residual,
+                               std::string_view keyword) -> stdx::option<std::string> {
+        if (names(payload)) {
+            return fmt::format("Payload of `{}`, in `{}`", written(condition), keyword);
+        }
+        if (names(residual)) {
+            return fmt::format(
+                "What `{}` held instead, in `{}`'s `else`", written(condition), keyword);
+        }
+        return stdx::none;
+    }};
+    for (const auto id : tree.nodes_of<ast::if_expr>()) {
+        const auto& branch{tree.get_as<ast::if_expr>(id)};
+        if (!branch.condition) { continue; }
+        if (auto found{conditional(
+                *branch.condition, branch.payload_capture, branch.else_capture, "if")}) {
+            return found;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::while_loop_expr>()) {
+        const auto& loop{tree.get_as<ast::while_loop_expr>(id)};
+        if (auto found{
+                conditional(loop.condition, loop.payload_capture, loop.else_capture, "while")}) {
+            return found;
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::match_expr>()) {
+        const auto& matched{tree.get_as<ast::match_expr>(id)};
+        for (const auto& arm : matched.arms) {
+            if (names(arm.capture)) {
+                return fmt::format("Bound by a `match` arm on `{}`", written(matched.matcher));
+            }
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::errdefer_stmt>()) {
+        const auto& deferred{tree.get_as<ast::errdefer_stmt>(id)};
+        if (deferred.capture && ast::node_id{*deferred.capture}.get_index() == name.get_index()) {
+            return std::string{"The error an `errdefer` runs for"};
+        }
+    }
+    const auto pattern{[&](const ast::capture_t& capture) {
+        return ast::node_id{capture.payload}.get_index() == name.get_index();
+    }};
+    for (const auto id : tree.nodes_of<ast::capture_pattern_expr>()) {
+        if (pattern(tree.get_as<ast::capture_pattern_expr>(id).capture)) {
+            return std::string{"Bound by a pattern"};
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::bound_pattern_expr>()) {
+        if (pattern(tree.get_as<ast::bound_pattern_expr>(id).capture)) {
+            return std::string{"Bound by a pattern"};
+        }
+    }
+    return stdx::none;
+}
+
 // What kind of thing a symbol is and what holds it: `Field of `Point``
 auto origin_of(const symbol_record& record) -> stdx::option<std::string> {
     using sema::index::symbol_kind;
@@ -900,7 +976,16 @@ class name_card_builder {
     auto facts() const -> std::vector<std::string> {
         std::vector<std::string> out;
         if (record_) {
-            if (auto origin{origin_of(*record_)}) { out.emplace_back(std::move(*origin)); }
+            // A capture says what it was taken from, and where
+            auto binder{record_->kind == sema::index::symbol_kind::BINDING && symbol_
+                            ? binder_of(*symbol_->owner, symbol_->name)
+                            : stdx::none};
+            if (binder && !record_->container.empty()) {
+                *binder += fmt::format(" in `{}`", record_->container);
+            }
+            if (auto origin{binder ? std::move(binder) : origin_of(*record_)}) {
+                out.emplace_back(std::move(*origin));
+            }
         }
 
         if (const auto target{type_ ? stdx::none : aliased()}) {

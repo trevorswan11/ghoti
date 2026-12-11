@@ -175,7 +175,8 @@ TEST_CASE("hover types the names a loop or an `if` binds") {
     CHECK(hover_code(source, {3, 18}) == "each: i32");
     CHECK(hover_code(source, {3, 35}) == "each: i32");
     CHECK(hover_code(source, {4, 16}) == "more: i32");
-    CHECK(hover_text(source, {3, 18}).contains("Bound in `sum`"));
+    CHECK(hover_text(source, {3, 18}).contains("Element of `values`, in a `for` loop in `sum`"));
+    CHECK(hover_text(source, {4, 16}).contains("Payload of `extra`, in `if` in `sum`"));
 }
 
 TEST_CASE("hover on an untyped initializer shows the type it initializes") {
@@ -187,6 +188,27 @@ TEST_CASE("hover on an untyped initializer shows the type it initializes") {
                                       "};\n"};
     CHECK(hover_code(source, {1, 33}) == "Pair");
     CHECK(hover_code(source, {3, 20}) == "Pair");
+}
+
+TEST_CASE("hover on a capture says what binds it") {
+    constexpr std::string_view source{
+        "const Color = enum { red, green };\n"
+        "pub const main = fn(): i32 {\n"
+        "    const items = [_]i32{ 1, 2 };\n"
+        "    let mut total: i32 = 0;\n"
+        "    for (items, 0..) |item, at| { total += item + @intCast(at); }\n"
+        "    const maybe: builtin.Option(i32) = .{ .some = 3 };\n"
+        "    if (maybe) |value| { total += value; }\n"
+        "    const c: Color = .red;\n"
+        "    match (c) { .red => |tag| { _ = tag; }, _ => {} }\n"
+        "    return total;\n"
+        "};\n"};
+    CHECK(hover_text(source, {4, 22}).contains("Element of `items`, in a `for` loop"));
+    CHECK(hover_text(source, {4, 28}).contains("Index in `0..`, in a `for` loop"));
+    INFO(hover_text(source, {6, 16}));
+    CHECK(hover_text(source, {6, 16}).contains("Payload of `maybe`, in `if`"));
+    CHECK(hover_text(source, {8, 25}).contains("Bound by a `match` arm on `c`"));
+    CHECK_FALSE(hover_text(source, {4, 22}).contains("Bound in"));
 }
 
 TEST_CASE("hover shows a number literal's own type") {
@@ -330,7 +352,7 @@ TEST_CASE("hover describes `with` where it's the operator and not where it's a n
                                       "    return q.x + q.with;\n"
                                       "};\n"};
     CHECK(hover_text(source, {3, 15}).contains("a copy of the value with those fields replaced"));
-    CHECK_FALSE(hover_text(source, {4, 20}).contains("fields replaced"));
+    CHECK_FALSE(hover_text(source, {4, 22}).contains("fields replaced"));
 }
 
 TEST_CASE(
