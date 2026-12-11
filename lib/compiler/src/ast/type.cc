@@ -4,7 +4,6 @@
 #include <vector>
 
 #include <stdx/option.hh>
-#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
 #include "compiler/ast/expression.hh"
@@ -16,6 +15,7 @@
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "support/profile.hh"
 
 namespace ghoti::ast {
 
@@ -76,7 +76,7 @@ auto check_function_type_modifier(type_modifier modifier, const syntax::token_t&
 
 auto explicit_function_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_function_type, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
 
@@ -158,7 +158,7 @@ auto explicit_function_type::parse(syntax::parser& parser, bool allow_trailing_b
 
 auto explicit_dyn_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_dyn_type, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     // current == `dyn`
     parser.advance(); // current == first name token
     const auto  name_start{parser.get_current_token()};
@@ -287,7 +287,7 @@ auto explicit_type::parse_aligned_pointer(syntax::parser&        parser,
 
 auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto nesting{TRY(parser.enter_nesting())};
     // Always check for a modifier and advance past it if present
     const auto    modifier_token{parser.get_peek_token()};
@@ -548,7 +548,7 @@ namespace {
 
 auto explicit_type::parse_opt_init(syntax::parser& parser)
     -> stdx::result<std::pair<stdx::option<explicit_type_id>, bool>, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto [type, initialized]{TRY(parse_type_and_initializer(parser))};
 
     // Advance again to prepare for rhs

@@ -6,7 +6,6 @@
 #include <utility>
 
 #include <stdx/option.hh>
-#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -17,6 +16,7 @@
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "compiler/syntax/trvia.hh"
+#include "support/profile.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::syntax {
@@ -45,7 +45,7 @@ auto classify_comment(token_t token) noexcept -> token_t {
 auto lexer::reset(std::string_view input) noexcept -> void { *this = lexer{input}; }
 
 auto lexer::advance() noexcept -> token_t {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     skip_whitespace();
 
     token_t    token{{}, {}, line_no_, col_no_};

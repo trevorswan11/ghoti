@@ -11,7 +11,6 @@
 #include <fmt/format.h>
 #include <stdx/fixed/enum_map.hh>
 #include <stdx/option.hh>
-#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
 #include "compiler/ast/ast.hh"
@@ -27,12 +26,13 @@
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
+#include "support/profile.hh"
 
 namespace ghoti::ast {
 
 auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto                          start_token{parser.get_current_token()};
     const syntax::parser::pattern_scope plain_scope{parser, false};
     const syntax::parser::block_scope   block_scope{parser};
@@ -63,7 +63,7 @@ auto block_stmt::parse(syntax::parser& parser, bool is_comptime)
 
 auto break_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // Labels are optional
@@ -128,7 +128,7 @@ namespace {
 } // namespace
 
 auto cfg_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     using syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
 
@@ -157,7 +157,7 @@ auto cfg_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax
 
 auto continue_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // Labels are optional
@@ -259,7 +259,7 @@ struct binding_args {
 } // namespace
 
 auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto                   statement_start{parser.mark_statement()};
     const auto                   span_start{parser.get_current_token()};
     stdx::option<attribute_list> attributes;
@@ -459,7 +459,7 @@ auto decl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synta
 }
 
 auto defer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.peek_token_is(syntax::token_type_t::END) ||
         parser.peek_token_is(syntax::token_type_t::SEMICOLON)) {
@@ -480,7 +480,7 @@ auto defer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, synt
 }
 
 auto errdefer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     stdx::option<discardable_ident_handle> capture;
@@ -518,7 +518,7 @@ auto errdefer_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, s
 }
 
 auto discard_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     TRY(parser.expect_peek(syntax::token_type_t::ASSIGN));
@@ -538,7 +538,7 @@ auto discard_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, sy
 
 auto expr_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     // A statement led by a block-like expression ends with it: `if (c) { ... }` then `*p = 1;`
     // are two statements, not a product assigned to
@@ -615,7 +615,7 @@ namespace {
 
 auto import_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
     // A start token of public is guaranteed to be followed by an import
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     if (parser.current_token_is(syntax::token_type_t::PUBLIC)) { parser.advance(); }
     auto imported_core{TRY(parse_import_payload(parser))};
@@ -655,7 +655,7 @@ auto import_stmt::get_name(const AST& tree) const noexcept
 
 auto return_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     stdx::option<expr_handle> value;
@@ -678,7 +678,7 @@ auto return_stmt::parse(syntax::parser& parser, syntax::semicolon_behavior behav
 }
 
 auto test_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
     // The identifier under test, spelled as a name and its members
@@ -753,7 +753,7 @@ namespace {
 } // namespace
 
 auto impl_stmt::parse(syntax::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     const auto start_token{parser.get_current_token()};
 

@@ -23,6 +23,7 @@ pub fn build(b: *std.Build) !void {
     });
 
     const profile = b.option(bool, "profile", "Enable chromium tracing") orelse false;
+    const profile_fine = b.option(bool, "profile-fine", "With -Dprofile, also trace each token, node and instruction") orelse false;
     const stdx_dep = b.dependency("stdx", .{
         .target = b.graph.host,
         .optimize = optimize,
@@ -86,6 +87,7 @@ pub fn build(b: *std.Build) !void {
         .site_builder = site_builder,
         .stdx_dep = stdx_dep,
         .profile = profile,
+        .profile_fine = profile and profile_fine,
     });
     for (cdb_steps.wrapped.items) |cdb_step| cdb_gen.step.dependOn(cdb_step);
 
@@ -530,6 +532,8 @@ fn addArtifacts(
         site_builder: ?*SiteBuilder = null,
         stdx_dep: *std.Build.Dependency,
         profile: bool = false,
+        // Whether the per-token, per-node and per-instruction hooks are traced too
+        profile_fine: bool = false,
         // False for a second host build, since kaleidoscope's options can only be declared once
         kaleidoscope: bool = true,
         // Whether `std::terminate`, as a failed assertion, prints a stack trace first
@@ -562,6 +566,7 @@ fn addArtifacts(
         .GHOTI_APPLE = target.result.os.tag == .macos,
         .GHOTI_ASM_HOST_X86_64 = target.result.cpu.arch == .x86_64,
         .GHOTI_ASM_HOST_AARCH64 = target.result.cpu.arch == .aarch64,
+        .GHOTI_PROFILE_FINE = config.profile_fine,
     });
     const libstdx = config.stdx_dep.artifact("stdx");
     const building_for_host = config.target == null;

@@ -11,7 +11,6 @@
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
-#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/type_traits.hh>
@@ -25,6 +24,7 @@
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
+#include "support/profile.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::ast {
@@ -172,7 +172,7 @@ struct int_suffix {
 
 auto int_literal_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     const auto slice{start_token.slice};
 
@@ -268,7 +268,7 @@ auto int_literal_expr::as_float(float_format format) const -> f128 {
 
 auto float_literal_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     const auto slice{start_token.slice};
 
@@ -350,12 +350,12 @@ auto float_literal_expr::value_in(float_format format) const -> f128 {
 }
 
 auto bool_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     return parser.add_expr<bool_expr>(parser.get_current_token());
 }
 
 auto void_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACE));
     return parser.add_expr<void_expr>(start_token);
@@ -363,18 +363,18 @@ auto void_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, synta
 
 auto undefined_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     return parser.add_expr<undefined_expr>(parser.get_current_token());
 }
 
 auto nullptr_expr::parse(syntax::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     return parser.add_expr<nullptr_expr>(parser.get_current_token());
 }
 
 auto unreachable_expr::parse(syntax::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic> {
-    PROFILE_FUNCTION();
+    PROFILE_FINE_FUNCTION();
     return parser.add_expr<unreachable_expr>(parser.get_current_token());
 }
 
