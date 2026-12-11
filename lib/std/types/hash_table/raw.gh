@@ -182,6 +182,18 @@ const RawTableInner = struct {
         return .new(self.ctrl - ctrl_offset, layout);
     };
 
+    test allocation_info {
+        let layout: TableLayout = .new(u32);
+        let mut table = with_capacity(std.testing.allocator, layout, 10)?;
+        defer table.free_buckets(std.testing.allocator, layout);
+
+        let .some(.{ .first = |want|, .second = |ctrl_offset| }) =
+            layout.calculate_layout_for(table.num_buckets()) else unreachable;
+        let .{ .first = |ptr|, .second = |got_layout| } = table.allocation_info(layout);
+        @expect(ptr == table.ctrl - ctrl_offset);
+        @expect(got_layout == want);
+    }
+
     /// Marks all table buckets as empty.
     @[inline(.always)] const clear = fn(&mut self): void {
         if (!self.is_empty_singleton()) {
