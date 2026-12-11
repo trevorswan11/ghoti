@@ -25,6 +25,8 @@ pub const Linkage = builtin.Linkage;
 pub const ExportOptions = builtin.ExportOptions;
 
 pub const has_marker = builtin.has_marker;
+pub const callable = builtin.callable;
+pub const return_type = builtin.return_type;
 
 const Units = struct {};
 
@@ -88,20 +90,6 @@ test Elem "of slices and arrays" {
     @expect(Elem([]mut i32) == i32);
     @expect(Elem([4uz]u64) == u64);
 }
-
-/// The return type of a callable type: a function, a closure, or an erased `fn`, directly or
-/// through a `^` / `&`
-pub const return_type = fn(comptime T: type): type {
-    const info = @typeInfo(T);
-    if comptime (info == .pointer) {
-        return return_type(info.pointer.child);
-    }
-    if comptime (info == .reference) {
-        return return_type(info.reference.child);
-    }
-    @assert(info == .function, "return_type expects a callable type");
-    return info.function.return_type;
-};
 
 test return_type "of global functions" {
     @expect(return_type(@TypeOf(return_type)) == type);
