@@ -203,6 +203,39 @@ const RawTableInner = struct {
         self.growth_left = bucket_mask_to_capacity(self.bucket_mask);
     };
 
+    test clear {
+        let mut table = with_keys(20, 20);
+        defer free_test_table(&mut table);
+        table.clear();
+        @expect(table.items == 0);
+        @expect(table.growth_left == bucket_mask_to_capacity(table.bucket_mask));
+        for (table.ctrl_slice()) |tag| {
+            @expect(tag == Tag.empty);
+        }
+        for (0..20) |key| {
+            @expect(find_key(&table, @as(u64, key)) == .empty);
+        }
+
+        // The empty singleton has nothing to clear
+        let mut singleton = empty();
+        singleton.clear();
+        @expect(singleton.is_empty_singleton() and singleton.growth_left == 0);
+    }
+
+    /// Returns the total amount of memory allocated internally by the hash table, in bytes.
+    @[inline(.always)] const allocation_size_or_zero = fn(&self, table_layout: TableLayout): usize {
+        if (self.is_empty_singleton()) return 0;
+        return self.allocation_info(table_layout).second.size;
+    };
+
+    test allocation_size_or_zero {
+        let layout: TableLayout = .new(u64);
+        @expect(empty().allocation_size_or_zero(layout) == 0);
+        let mut table = with_capacity(std.testing.allocator, layout, 4)?;
+        defer table.free_buckets(std.testing.allocator, layout);
+        @expect(table.allocation_size_or_zero(layout) == table.allocation_info(layout).second.size);
+    }
+
     /// Fixes up an insertion index returned by the `find_insert_index_in_group` method.
     ///
     /// In tables smaller than the group width (`self.num_buckets() < Group.width`), trailing control
@@ -225,6 +258,17 @@ const RawTableInner = struct {
         return index;
     };
 
+    test fix_insert_index {
+        let mut table = with_keys(3, 0);
+        defer free_test_table(&mut table);
+        @expect(table.num_buckets() == 4);
+        table.set_ctrl(0, .new(mix(0)));
+        @expect(table.is_bucket_full(0));
+        let fixed = table.fix_insert_index(0);
+        @expect(fixed != 0 and !table.is_bucket_full(fixed));
+        @expect(table.fix_insert_index(2) == 2);
+    }
+
     /// Finds the position to insert something in a group.
     ///
     /// **This may have false positives and must be fixed up with `fix_insert_index`
@@ -242,6 +286,21 @@ const RawTableInner = struct {
         }
         return .empty;
     };
+
+    test find_insert_index_in_group {
+        let mut table = with_keys(28, 0);
+        defer free_test_table(&mut table);
+        let probe: ProbeSeq = .{ .pos = 5, .stride = 0 };
+        let group = Group.load(table.ctrl_ptr(probe.pos));
+        @expect(table.find_insert_index_in_group(&group, &probe) == .of(5));
+
+        // Fill the whole group
+        for (0..Group.width) |i| {
+            table.set_ctrl(5 + i, .new(0));
+        }
+        let full = Group.load(table.ctrl_ptr(probe.pos));
+        @expect(table.find_insert_index_in_group(&full, &probe) == .empty);
+    }
 
     /// Searches for an element in the table, or a potential slot where that element could
     /// be inserted (the index of an empty or deleted bucket).
@@ -302,6 +361,30 @@ const RawTableInner = struct {
         }
     };
 
+    test find_or_find_insert_index_inner {
+        let mut table = with_keys(20, 20);
+        defer free_test_table(&mut table);
+        for (0..20) |k| {
+            let key: u64 = @as(u64, k);
+            let eq = fn(index: usize): bool {
+                return table.bucket(u64, index).read() == key;
+            };
+
+            let index = find_key(&table, key).unwrap();
+            @expect(table.find_or_find_insert_index_inner(mix(key), &eq) == .of(index));
+        }
+
+        // A missing key yields a free slot instead
+        let never = fn(_: usize): bool {
+            return false;
+        };
+
+        let result = table.find_or_find_insert_index_inner(mix(1000), &never);
+        @expect(result == .err);
+        let .err(|slot|) = result else unreachable;
+        @expect(slot < table.num_buckets() and !table.is_bucket_full(slot));
+    }
+
     /// Searches for an empty or deleted bucket which is suitable for inserting a new
     /// element and sets the hash for that slot. Returns an index of that slot and the
     /// old control byte stored in the found index.
@@ -326,6 +409,16 @@ const RawTableInner = struct {
         self.set_ctrl_hash(index, hash);
         return .new(index, old_ctrl);
     };
+
+    test prepare_insert_index {
+        let mut table = with_keys(8, 0);
+        defer free_test_table(&mut table);
+        let hash = mix(7);
+        let .{ .first = |index|, .second = |old_ctrl| } = table.prepare_insert_index(hash);
+        @expect(old_ctrl == Tag.empty);
+        @expect(*table.ctrl_ptr(index) == Tag.new(hash));
+        @expect(table.items == 0);
+    }
 
     /// Searches for an empty or deleted bucket which is suitable for inserting
     /// a new element, returning the `index` for the new bucket.
@@ -352,6 +445,15 @@ const RawTableInner = struct {
             probe.move_next(self.bucket_mask);
         }
     };
+
+    test find_insert_index {
+        let mut table = with_keys(28, 27);
+        defer free_test_table(&mut table);
+        for (0..10) |k| {
+            let index = table.find_insert_index(mix(@as(u64, k) + 100));
+            @expect(index < table.num_buckets() and !table.is_bucket_full(index));
+        }
+    }
 
     /// Searches for an element in a table, returning the `index` of the found element.
     /// This uses dynamic dispatch to reduce the amount of code generated, but it is
@@ -395,6 +497,17 @@ const RawTableInner = struct {
             probe.move_next(self.bucket_mask);
         }
     };
+
+    test find_inner {
+        let mut table = with_keys(100, 100);
+        defer free_test_table(&mut table);
+        for (0..100) |key| {
+            let index = find_key(&table, @as(u64, key)).unwrap();
+            @expect(table.bucket(u64, index).read() == @as(u64, key));
+        }
+        @expect(find_key(&table, 100) == .empty);
+        @expect(find_key(&empty(), 0) == .empty);
+    }
 
     /// Erases the [`Bucket`]'s control byte at the given index so that it does not
     /// triggered as full, decreases the `items` of the table and, if it can be done,
@@ -459,6 +572,46 @@ const RawTableInner = struct {
         self.items -= 1;
     };
 
+    test erase {
+        let mut table = with_keys(20, 20);
+        defer free_test_table(&mut table);
+        for (0..10) |key| {
+            let index = find_key(&table, @as(u64, key)).unwrap();
+            let growth = table.growth_left;
+            table.erase(index);
+            @expect(!table.is_bucket_full(index));
+            @expect(find_key(&table, @as(u64, key)) == .empty);
+            let freed = *table.ctrl_ptr(index) == Tag.empty;
+            @expect(table.growth_left == growth + @intFromBool(freed));
+        }
+        @expect(table.items == 10);
+        verify(&table, 10, 20);
+    }
+
+    test erase "frees the slot when no probe can run past it" {
+        let mut table = with_keys(100, 3);
+        defer free_test_table(&mut table);
+        let capacity = bucket_mask_to_capacity(table.bucket_mask);
+        for (0..3) |key| {
+            table.erase(find_key(&table, @as(u64, key)).unwrap());
+        }
+        @expect(table.items == 0 and table.growth_left == capacity);
+    }
+
+    test erase "leaves a tombstone inside a full run" {
+        let mut table = with_keys(28, 0);
+        defer free_test_table(&mut table);
+        for (0..table.num_buckets()) |i| {
+            table.set_ctrl(i, .new(0));
+        }
+        table.items = table.num_buckets();
+        table.growth_left = 0;
+        table.erase(5);
+        @expect(*table.ctrl_ptr(5) == Tag.deleted);
+        @expect(table.growth_left == 0);
+        @expect(table.items == table.num_buckets() - 1);
+    }
+
     /// Returns a pointer to a control byte.
     @[inline(.always)] const ctrl_ptr = fn(&self, index: usize): ^mut Tag {
         @assert(index < self.num_ctrl_bytes());
@@ -470,6 +623,15 @@ const RawTableInner = struct {
         return @sliceFromPtr(@ptrCast(^mut Tag, self.ctrl), self.num_ctrl_bytes());
     };
 
+    test ctrl_slice {
+        let mut table = with_keys(4, 0);
+        defer free_test_table(&mut table);
+        let ctrl = table.ctrl_slice();
+        @expect(ctrl.len == table.num_ctrl_bytes());
+        @expect(@intFromPtr(ctrl.ptr) == @intFromPtr(table.ctrl));
+        @expect(table.ctrl_ptr(3) == ^mut ctrl[3]);
+    }
+
     @[inline(.always)] const num_buckets = fn(&self): usize {
         return self.bucket_mask + 1;
     };
@@ -479,6 +641,16 @@ const RawTableInner = struct {
         @assert(index < self.num_buckets());
         return (*self.ctrl_ptr(index)).is_full();
     };
+
+    test is_bucket_full {
+        let mut table = with_keys(4, 0);
+        defer free_test_table(&mut table);
+        @expect(!table.is_bucket_full(1));
+        table.set_ctrl(1, .new(42));
+        @expect(table.is_bucket_full(1));
+        table.set_ctrl(1, Tag.deleted);
+        @expect(!table.is_bucket_full(1));
+    }
 
     @[inline(.always)] const num_ctrl_bytes = fn(&self): usize {
         return self.bucket_mask + 1 + Group.width;
@@ -494,23 +666,58 @@ const RawTableInner = struct {
     /// This function actually returns a pointer to the end of the `data element` at
     /// index "0" (zero).
     ///
-    /// The caller must ensure that the `RawTableInner` outlives the returned [`NonNull<T>`],
-    /// otherwise using it may result in [`undefined behavior`].
+    /// The returned pointer is only valid while the table's allocation is.
     @[inline(.always)] const data_end = fn(&self, comptime T: type): ^mut T {
         return @ptrCast(^mut T, self.ctrl);
     };
 
-    /// Returns a raw `*mut u8` pointer to the start of the `data` element in the table
-    /// (convenience for `self.data_end::<u8>().as_ptr().sub((index + 1) * size_of)`).
+    test data_end {
+        let mut table = with_keys(4, 0);
+        defer free_test_table(&mut table);
+        @expect(@intFromPtr(table.data_end(u64)) == @intFromPtr(table.ctrl));
+    }
+
+    /// Returns a `^mut u8` pointer to the start of the `data` element in the table
+    /// (convenience for `self.data_end(u8) - (index + 1) * size_of`).
     ///
-    /// The caller must ensure that the `RawTableInner` outlives the returned `*mut u8`,
-    /// otherwise using it may result in [`undefined behavior`].
+    /// The returned pointer is only valid while the table's allocation is.
     @[inline(.always)] const bucket_ptr = fn(&self, index: usize, size_of: usize): ^mut u8 {
         @assert(self.bucket_mask != 0);
         @assert(index < self.num_buckets());
         let base = self.data_end(u8);
         return base - (index + 1) * size_of;
     };
+
+    test bucket_ptr {
+        let mut table = with_keys(8, 0);
+        defer free_test_table(&mut table);
+        for (0..table.num_buckets()) |i| {
+            @expect(table.bucket_ptr(i, @sizeOf(u64)) == table.ctrl - (i + 1) * @sizeOf(u64));
+        }
+    }
+
+    /// Returns the `Bucket` at `index`, viewing the table's elements as `T`.
+    ///
+    /// `T` must be the type of the elements stored in the table.
+    @[inline(.always)] const bucket = fn(&self, comptime T: type, index: usize): Bucket(T) {
+        @assert(self.bucket_mask != 0);
+        @assert(index < self.num_buckets());
+        return .from_base_index(self.data_end(T), index);
+    };
+
+    test bucket {
+        let mut table = with_keys(8, 0);
+        defer free_test_table(&mut table);
+        for (0..table.num_buckets()) |i| {
+            let b = table.bucket(u64, i);
+            @expect(@intFromPtr(b.as_ptr()) == @intFromPtr(table.bucket_ptr(i, @sizeOf(u64))));
+            @expect(b.to_base_index(table.data_end(u64)) == i);
+            b.write(@intCast(u64, i) * 10);
+        }
+        for (0..table.num_buckets()) |i| {
+            @expect(table.bucket(u64, i).read() == @intCast(u64, i) * 10);
+        }
+    }
 
     /// Returns an iterator-like object for a probe sequence on the table.
     ///
@@ -524,6 +731,14 @@ const RawTableInner = struct {
         };
     };
 
+    test probe_seq {
+        let mut table = with_keys(28, 0);
+        defer free_test_table(&mut table);
+        let probe = table.probe_seq(0x1234_5678_9abc_def0);
+        @expect(probe.pos == h1(0x1234_5678_9abc_def0) & table.bucket_mask);
+        @expect(probe.stride == 0);
+    }
+
     @[inline(.always)] const record_item_insert_at = fn(
         &mut self,
         index: usize,
@@ -535,6 +750,17 @@ const RawTableInner = struct {
         self.items += 1;
     };
 
+    test record_item_insert_at {
+        let mut table = with_keys(8, 0);
+        defer free_test_table(&mut table);
+        let growth = table.growth_left;
+        table.record_item_insert_at(2, Tag.empty, .new(1));
+        @expect(table.items == 1 and table.growth_left == growth - 1);
+        table.set_ctrl(3, Tag.deleted);
+        table.record_item_insert_at(3, Tag.deleted, .new(2));
+        @expect(table.items == 2 and table.growth_left == growth - 1);
+    }
+
     @[inline(.always)] const is_in_same_group = fn(&self, i: usize, new_i: usize, hash: u64): bool {
         let probe_seq_pos = self.probe_seq(hash).pos;
         let probe_index = fn(pos: usize): usize {
@@ -543,6 +769,15 @@ const RawTableInner = struct {
 
         return probe_index(i) == probe_index(new_i);
     };
+
+    test is_in_same_group {
+        let mut table = with_keys(100, 0);
+        defer free_test_table(&mut table);
+        let hash: u64 = 0;
+        @expect(table.probe_seq(hash).pos == 0);
+        @expect(table.is_in_same_group(0, Group.width - 1, hash));
+        @expect(!table.is_in_same_group(0, Group.width, hash));
+    }
 
     /// Replaces the hash in the control byte at the given index with the provided one,
     /// and possibly also replicates the new control byte at the end of the array of control
@@ -555,6 +790,14 @@ const RawTableInner = struct {
         self.set_ctrl_hash(index, hash);
         return prev_ctrl;
     };
+
+    test replace_ctrl_hash {
+        let mut table = with_keys(8, 0);
+        defer free_test_table(&mut table);
+        @expect(table.replace_ctrl_hash(1, 5) == Tag.empty);
+        @expect(table.replace_ctrl_hash(1, 6) == Tag.new(5));
+        @expect(*table.ctrl_ptr(1) == Tag.new(6));
+    }
 
     /// Sets a control byte, and possibly also the replicated control byte at
     /// the end of the array.
@@ -587,6 +830,26 @@ const RawTableInner = struct {
         *self.ctrl_ptr(index) = ctrl;
         *self.ctrl_ptr(index2) = ctrl;
     };
+
+    test set_ctrl "small table" {
+        let mut small = with_keys(3, 0);
+        defer free_test_table(&mut small);
+        small.set_ctrl(1, .new(9));
+        @expect(*small.ctrl_ptr(1) == Tag.new(9));
+        @expect(*small.ctrl_ptr(Group.width + 1) == Tag.new(9));
+    }
+
+    test set_ctrl "large table" {
+        let mut large = with_keys(100, 0);
+        defer free_test_table(&mut large);
+        large.set_ctrl(1, .new(9));
+        @expect(*large.ctrl_ptr(large.num_buckets() + 1) == Tag.new(9));
+
+        // Buckets past the first group have no mirror
+        large.set_ctrl(Group.width + 1, .new(9));
+        @expect(*large.ctrl_ptr(Group.width + 1) == Tag.new(9));
+        verify_mirror(&large);
+    }
 
     /// Sets a control byte to the hash, and possibly also the replicated control byte at
     /// the end of the array.
