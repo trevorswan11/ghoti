@@ -634,30 +634,30 @@
         },
         {
           "name": "@addWithOverflow",
-          "signature": "@addWithOverflow(a: T, b: T, result: &mut T): bool",
+          "signature": "@addWithOverflow(a: T, b: T): struct { T, bool }",
           "doc": [
-            "Integer-only. Writes the wrapped sum through `result`, which must point at the operands' peer type `T`, and returns whether the addition overflowed. For the same wrapped value without the overflow flag, use the wrapping operator `+%` (see the [types](/doc/syntax/types) page), which never traps under `--runtime-safety`. To clamp to the type's range on overflow instead, use the saturating operator `+|`."
+            "Integer-only. Returns a tuple of the wrapped sum, in the operands' peer type `T`, and whether the addition overflowed, as in `let .{ |sum|, |overflowed| } = @addWithOverflow(a, b);`. At least one operand needs a type, and vector operands give a vector of sums and a vector of flags. For the same wrapped value without the overflow flag, use the wrapping operator `+%` (see the [types](/doc/syntax/types) page), which never traps under `--runtime-safety`. To clamp to the type's range on overflow instead, use the saturating operator `+|`."
           ]
         },
         {
           "name": "@subWithOverflow",
-          "signature": "@subWithOverflow(a: T, b: T, result: &mut T): bool",
+          "signature": "@subWithOverflow(a: T, b: T): struct { T, bool }",
           "doc": [
-            "Integer-only. Writes the wrapped difference through `result`, which must point at the operands' peer type `T`, and returns whether the subtraction overflowed. The wrapping operator is `-%` and the saturating one `-|`."
+            "Integer-only. Returns a tuple of the wrapped difference, in the operands' peer type `T`, and whether the subtraction overflowed. The wrapping operator is `-%` and the saturating one `-|`."
           ]
         },
         {
           "name": "@mulWithOverflow",
-          "signature": "@mulWithOverflow(a: T, b: T, result: &mut T): bool",
+          "signature": "@mulWithOverflow(a: T, b: T): struct { T, bool }",
           "doc": [
-            "Integer-only. Writes the wrapped product through `result`, which must point at the operands' peer type `T`, and returns whether the multiplication overflowed. The wrapping operator is `*%` and the saturating one `*|`."
+            "Integer-only. Returns a tuple of the wrapped product, in the operands' peer type `T`, and whether the multiplication overflowed. The wrapping operator is `*%` and the saturating one `*|`."
           ]
         },
         {
           "name": "@shlWithOverflow",
-          "signature": "@shlWithOverflow(a: T, b: auto, result: &mut T): bool",
+          "signature": "@shlWithOverflow(a: T, b: auto): struct { T, bool }",
           "doc": [
-            "Integer-only. Writes the wrapped left shift through `result`, which must point at `a`'s type, and returns whether any set bit was shifted out. The shift count keeps its own type. The wrapping operator is `<<%` and the saturating one `<<|`."
+            "Integer-only. Returns a tuple of the wrapped left shift, in `a`'s type, and whether any set bit was shifted out. The shift count keeps its own type. The wrapping operator is `<<%` and the saturating one `<<|`."
           ]
         }
       ]
@@ -853,7 +853,7 @@
           "name": "@cmpxchgWeak",
           "signature": "@cmpxchgWeak(comptime T: type, ptr: auto, expected: auto, new: auto, succ_order: MemoryOrder, fail_order: MemoryOrder, out: auto): bool",
           "doc": [
-            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s bool, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, which follows the same `&mut T` / `^mut T` convention as `@addWithOverflow`'s result slot. `T` can be omitted, as the pointee of `ptr`.",
+            "Compares `*ptr` against `expected`; if equal, atomically stores `new` and returns `true` (**success**). If not equal, no store happens and it returns `false`, the inverse sense of `@addWithOverflow`'s flag, which signals failure. Either way, `*ptr`'s current value (matched or not) is written through `out`, a `&mut T` or `^mut T`. `T` can be omitted, as the pointee of `ptr`.",
             "`fail_order` may not be `release` or `acq_rel`, and may not be stronger than `succ_order`. The weak form may spuriously fail even when `*ptr` does equal `expected`, which is typically cheaper in a retry loop on some targets."
           ]
         },
