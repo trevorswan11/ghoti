@@ -38,21 +38,18 @@ using gir::instruction_kind;
 // The most values a range used as a value, an array of them, may hold
 constexpr usize MAX_RANGE_VALUES{usize{1} << 20};
 
-// A range's bounds as its record lists them
-struct range_bounds {
-    stdx::option<ref> lo;
-    stdx::option<ref> hi;
-    bool              inclusive;
-};
-
 [[nodiscard]] auto bounds_of(const module_t& m, inst_id range) -> range_bounds {
+    return range_bounds_of(m, range);
+}
+
+} // namespace
+
+auto range_bounds_of(const module_t& m, inst_id range) -> range_bounds {
     record_reader rec{m, m.data_of(range).pl.extra};
     const auto    lo{rec.ref_field()};
     const auto    hi{rec.ref_field()};
     return {.lo = lo, .hi = hi, .inclusive = (rec.u32_field() & flags::INCLUSIVE) != 0};
 }
-
-} // namespace
 
 auto analyzer::reject_type_iterable(ip::index known, const source& src) -> result<void> {
     auto& pool{comp_.constants()};

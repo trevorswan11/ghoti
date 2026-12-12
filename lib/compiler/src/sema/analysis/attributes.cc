@@ -118,6 +118,40 @@ auto analyzer::attribute_alignment(const attribute_item& item) -> stdx::option<s
     return stdx::none;
 }
 
+auto analyzer::attribute_excludes(const attribute_item& item)
+    -> stdx::option<sema::excluded_values> {
+    const auto  arg{item.args.front()};
+    const auto& src{attribute_arg_src(arg, item.src)};
+    const auto  bound{[&](ref at) -> stdx::option<big_int> {
+        const auto index{attribute_value(at, stdx::none, attribute_arg_src(at, src))};
+        return index ? int_of(comp_.constants(), *index) : stdx::none;
+    }};
+    const auto  values{[&] -> stdx::option<sema::excluded_values> {
+        // A range is read by its bounds, never built as the array of its values
+        const auto inst{as_inst(arg)};
+        if (!inst || mod().tag_of(*inst) != tag::range) {
+            return bound(arg).transform(
+                [](const big_int& one) { return sema::excluded_values{.lo = one, .hi = one}; });
+        }
+
+        const auto range{range_bounds_of(mod(), *inst)};
+        if (!range.lo || !range.hi || !range.inclusive) { return stdx::none; }
+        const auto lo{bound(*range.lo)};
+        const auto hi{bound(*range.hi)};
+        if (!lo || !hi || *hi < *lo) { return stdx::none; }
+        return sema::excluded_values{.lo = *lo, .hi = *hi};
+    }()};
+    if (!values) {
+        DISCARD(comp_.report(u_,
+                             src,
+                             sema::error::ILLEGAL_ATTRIBUTE,
+                             "Attribute 'excludes' requires a compile-time integer or an "
+                             "ascending range `lo..=hi` of them"));
+    }
+
+    return values;
+}
+
 auto analyzer::attribute_visibility(const attribute_item& item)
     -> stdx::option<ast::symbol_visibility> {
     const auto variant{attribute_variant(item, item.args.front(), "Visibility")};
@@ -282,6 +316,7 @@ auto analyzer::fold_attributes(gsl::span<const inst_id> body, const attribute_si
         case attribute_kind::MARK:
             resolved.markers.emplace_back(TRY(resolve_type(item.args.front(), item.src)));
             break;
+        case attribute_kind::EXCLUDES: resolved.excludes = attribute_excludes(item); break;
         }
     }
 

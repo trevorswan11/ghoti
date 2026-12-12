@@ -96,12 +96,14 @@ auto compilation::synthesize_struct(nominal&                         n,
     auto names{make_uninit_span<std::string_view>(ctx_.arena, fields.size())};
     auto publics{make_uninit_span<bool>(ctx_.arena, fields.size())};
     auto markers{ctx_.arena.make_span<gsl::span<const gsl::not_null<sema::type*>>>(fields.size())};
+    auto valid{ctx_.arena.make_span<stdx::option<sema::valid_range>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
         alignments[i]  = fields[i].alignment;
         names[i]       = lasting_name(fields[i].name);
         publics[i]     = fields[i].is_public;
         markers[i]     = lasting_markers(fields[i].markers);
+        valid[i]       = fields[i].valid;
         n.synthetic_defaults.emplace_back(fields[i].default_value);
     }
 
@@ -114,7 +116,12 @@ auto compilation::synthesize_struct(nominal&                         n,
                                            alignments,
                                            gsl::span<const std::string_view>{names},
                                            gsl::span<const bool>{publics},
-                                           markers);
+                                           markers,
+                                           stdx::option<sema::type&>{},
+                                           stdx::option<ast::node_id>{},
+                                           false,
+                                           false,
+                                           valid);
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -514,6 +521,43 @@ auto analyzer::descriptor_fields(ip::index        desc,
     return out;
 }
 
+auto analyzer::descriptor_excludes(ip::index                     desc,
+                                   std::vector<synthetic_field>& fields,
+                                   bool                          plain_layout,
+                                   const source&                 src) -> result<void> {
+    auto&      pool{comp_.constants()};
+    const auto list_index{TRY(known_field(desc, "fields", src))};
+    const auto list{list_index ? known_as<ip::aggregate_value>(pool, *list_index) : stdx::none};
+    if (!list) { return {}; }
+    // Reading a field interns, which may move the list
+    const std::vector<stdx::option<ip::index>> elements{list->elements};
+    for (usize i{0}; i < fields.size() && i < elements.size(); ++i) {
+        if (!elements[i]) { continue; }
+        const auto option{TRY(known_field(*elements[i], "excludes", src))};
+        const auto range{option ? option_payload(pool, *option) : stdx::none};
+        if (!range) { continue; }
+        const auto first_index{TRY(known_field(*range, "first", src))};
+        const auto last_index{TRY(known_field(*range, "last", src))};
+        const auto first{first_index ? int_of(pool, *first_index) : stdx::none};
+        const auto last{last_index ? int_of(pool, *last_index) : stdx::none};
+        if (!first || !last || *last < *first) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                fmt::format("'@Struct': field '{}' excludes need 'first' no "
+                                            "greater than 'last'",
+                                            fields[i].name));
+        }
+
+        const auto reported{comp_.report_count()};
+        fields[i].valid = field_valid_range(
+            sema::excluded_values{.lo = *first, .hi = *last}, *fields[i].type, plain_layout, src);
+        if (comp_.report_count() != reported) { return stdx::err{stop::POISON}; }
+    }
+
+    return {};
+}
+
 auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     const auto desc{TRY(descriptor(args, "@Struct", "StructInfo", src))};
@@ -530,7 +574,8 @@ auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const sou
                                         is_extern ? "is_packed" : "is_extern"));
     }
 
-    const auto fields{TRY(descriptor_fields(desc, "@Struct", true, src))};
+    auto fields{TRY(descriptor_fields(desc, "@Struct", true, src))};
+    TRY(descriptor_excludes(desc, fields, !*is_extern && !*is_packed, src));
     const auto is_tuple_index{TRY(known_field(desc, "is_tuple", src))};
     const auto is_tuple{is_tuple_index ? known_as<bool>(pool, *is_tuple_index) : stdx::none};
     if (is_tuple && *is_tuple) { return built_tuple(fields, *is_extern, *is_packed, src); }

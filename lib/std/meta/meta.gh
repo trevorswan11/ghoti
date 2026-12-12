@@ -9,6 +9,7 @@ pub const ArrayInfo = builtin.ArrayInfo;
 pub const VectorInfo = builtin.VectorInfo;
 pub const StructInfo = builtin.StructInfo;
 pub const StructFieldInfo = builtin.StructFieldInfo;
+pub const ExcludedRange = builtin.ExcludedRange;
 pub const UnionInfo = builtin.UnionInfo;
 pub const UnionFieldInfo = builtin.UnionFieldInfo;
 pub const EnumInfo = builtin.EnumInfo;

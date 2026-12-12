@@ -14,6 +14,7 @@
 #include "compiler/ast/id.hh"
 #include "compiler/ast/traits.hh"
 #include "compiler/sema/alignment.hh"
+#include "support/big_int.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
@@ -47,6 +48,14 @@ template <ast::IndexableID ID, typename T> struct side_table {
 class type;
 
 // The folded result of an `@[...]` list on a declaration or function literal
+// The values a field's `@[excludes(lo..=hi)]` names, as written
+struct excluded_values {
+    big_int lo;
+    big_int hi;
+
+    [[nodiscard]] auto operator==(const excluded_values&) const noexcept -> bool = default;
+};
+
 struct resolved_attributes {
     bool                           discardable{false};
     stdx::option<ast::inline_mode> inlining{};
@@ -62,6 +71,7 @@ struct resolved_attributes {
     stdx::option<sema::alignment>        alignment{};
     // A field's `@[mark(M)]` types, in written order
     std::vector<gsl::not_null<type*>> markers{};
+    stdx::option<excluded_values>     excludes{};
 
     [[nodiscard]] auto operator==(const resolved_attributes&) const noexcept -> bool = default;
 };

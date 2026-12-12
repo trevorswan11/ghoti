@@ -91,6 +91,12 @@ struct vector_lane_at {
 };
 
 // An addressable slot that loads read and stores write
+// A field with `@[excludes(...)]`, which every write is checked against
+struct ranged_field {
+    sema::valid_range valid;
+    std::string_view  name;
+};
+
 struct place {
     gir::value                 address;
     gsl::not_null<sema::type*> pointee;
@@ -108,6 +114,8 @@ struct place {
     bool poly{false};
     // Reached through a pointer, reference or slice, so not stored in the variable it was named by
     bool indirect{false};
+    // A field that may not hold every value of its type, so it's never borrowed mutably
+    stdx::option<ranged_field> ranged{};
 };
 
 // The index of the field `name` among `names`, none when there is no such field

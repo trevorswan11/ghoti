@@ -79,10 +79,15 @@ namespace {
 struct field_niches {
     explicit field_niches(const codegen::type_layout& target) : layout{target} {}
 
-    auto add(const sema::type& field, usize align) -> void {
+    // `valid` is what a field with `@[excludes(...)]` may hold
+    auto add(const sema::type&               field,
+             usize                           align,
+             stdx::option<sema::valid_range> valid = stdx::none) -> void {
         offset = round_up(offset, align);
-        if (const auto found{niche_of(field, layout)};
-            found && (!best || found->valid.spare() > best->valid.spare())) {
+        const auto found{
+            valid ? stdx::option<niche>{niche{.offset = 0, .valid = *valid, .is_pointer = false}}
+                  : niche_of(field, layout)};
+        if (found && (!best || found->valid.spare() > best->valid.spare())) {
             best = niche{.offset     = offset + found->offset,
                          .valid      = found->valid,
                          .is_pointer = found->is_pointer};
@@ -144,7 +149,7 @@ auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> std
         field_niches found{layout};
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (!st->fields[i]) { return stdx::none; }
-            found.add(*st->fields[i], struct_field_align(*st, i, layout));
+            found.add(*st->fields[i], struct_field_align(*st, i, layout), st->valid_of(i));
         }
         return found.best;
     }

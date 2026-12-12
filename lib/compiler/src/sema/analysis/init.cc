@@ -224,7 +224,9 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
 
     const auto field_value{[&](usize index, ref value_ref) -> result<operand> {
         const auto value{TRY(resolve_value(value_ref, src))};
-        return coerce_to(value, st.type_at(index), src, {.what = use_site::kind::STORE});
+        const auto stored{
+            TRY(coerce_to(value, st.type_at(index), src, {.what = use_site::kind::STORE}))};
+        return checked_field(type, index, stored, src);
     }};
 
     if (is_comptime()) {
@@ -380,7 +382,9 @@ auto analyzer::build_fields(sema::type& type, gsl::span<const operand> values, c
     -> result<operand> {
     const auto& st{type.get_data().as<sema::types::struct_t>()};
     const auto  element{[&](usize i) -> result<operand> {
-        return coerce_to(values[i], st.type_at(i), src, {.what = use_site::kind::STORE});
+        const auto stored{
+            TRY(coerce_to(values[i], st.type_at(i), src, {.what = use_site::kind::STORE}))};
+        return checked_field(type, i, stored, src);
     }};
 
     // A tuple holding a type has no runtime form
@@ -521,7 +525,9 @@ auto analyzer::analyze_with_init(inst_id inst) -> result<operand> {
 
     const auto replacement{[&](usize i) -> result<operand> {
         const auto value{TRY(resolve_value(entries[i].value, src))};
-        return coerce_to(value, st->type_at(indices[i]), src, {.what = use_site::kind::STORE});
+        const auto stored{
+            TRY(coerce_to(value, st->type_at(indices[i]), src, {.what = use_site::kind::STORE}))};
+        return checked_field(type, indices[i], stored, src);
     }};
 
     // Known values fold into a new aggregate of the base's fields and the replacements
@@ -603,7 +609,7 @@ auto analyzer::field_default(sema::type&           type,
                              const source&         src) -> result<operand> {
     auto value{TRY(evaluate_field_default(type, index, from, src))};
     if (const auto known{comptime_value(value)}) { comp_.note_field_default(type, index, *known); }
-    return value;
+    return checked_field(type, index, value, src);
 }
 
 auto analyzer::evaluate_field_default(sema::type&           type,

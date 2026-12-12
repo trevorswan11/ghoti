@@ -126,6 +126,36 @@ auto analyzer::info_alignment(std::string_view              type_name,
     return info_option(type_name, "alignment", bytes, src);
 }
 
+auto analyzer::excluded_of(const sema::valid_range& valid, const sema::type& type) const
+    -> sema::excluded_values {
+    // The excluded values lie just past the valid range on both sides
+    const auto domain{domain_of(type)};
+    const auto bound{[&](u128 pattern) {
+        const std::vector<u64> words{static_cast<u64>(pattern), static_cast<u64>(pattern >> 64)};
+        return big_int::from_words(words, domain.bits, domain.is_signed);
+    }};
+    return sema::excluded_values{.lo = bound((valid.end + 1) & valid.mask()),
+                                 .hi = bound((valid.start - 1) & valid.mask())};
+}
+
+auto analyzer::info_excludes(stdx::option<sema::valid_range> valid,
+                             sema::type&                     type,
+                             const source&                   src) -> result<ip::index> {
+    stdx::option<ip::index> range;
+    if (valid) {
+        auto&            pool{comp_.constants()};
+        auto&            int_type{builtin(sema::type_kind::COMPTIME_INT)};
+        const auto       excluded{excluded_of(*valid, type)};
+        const std::array bounds{
+            info_field{"first", intern_int(pool, excluded.lo, int_type)},
+            info_field{"last", intern_int(pool, excluded.hi, int_type)},
+        };
+        range = TRY(info_struct("ExcludedRange", bounds, src));
+    }
+
+    return info_option("StructFieldInfo", "excludes", range, src);
+}
+
 auto analyzer::type_info(sema::type&                                    type,
                          stdx::option<const sema::resolved_attributes&> declared,
                          const source&                                  src) -> result<ip::index> {
@@ -314,6 +344,7 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
                        info_types(i < st.field_markers.size()
                                       ? st.field_markers[i]
                                       : gsl::span<const gsl::not_null<sema::type*>>{})},
+            info_field{"excludes", TRY(info_excludes(st.valid_of(i), st.type_at(i), src))},
         };
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));
     }
