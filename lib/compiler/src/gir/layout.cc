@@ -46,7 +46,6 @@ namespace {
 }
 
 // `union(E)` keeps its tag in `E`'s backing integer, any other in the smallest unsigned integer
-// that holds its variant count
 [[nodiscard]] auto tag_bits_of(const sema::types::union_t& un, const codegen::type_layout& layout)
     -> u16 {
     if (un.tag_enum) {
