@@ -617,7 +617,7 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
 
     // Mirrors `builtin.SourceLocation`; its `function: Option([:0]u8)` payload lays out like a
     // slice
-    auto* option_ty{llvm::StructType::get(context_, {types_.get_int32_ty(), slice_ty})};
+    auto* option_ty{llvm::StructType::get(context_, {types_.get_int8_ty(), slice_ty})};
     auto* loc_struct_ty{llvm::StructType::get(
         context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), option_ty})};
     // Mirrors `builtin.Test { name: []u8, loc: SourceLocation, func: extern fn(): bool }`
