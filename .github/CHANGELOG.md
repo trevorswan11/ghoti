@@ -713,7 +713,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a raw identifier spelling a primitive (`const @"f128" = struct { ... }`) took over the primitive's name, so `f128` meant the struct inside its own module, while `@"u8"` named the primitive instead of the declaration
 - `@[testing]` marks a test helper: it may use `@expect`, `@require`, and `@skip`, so a check that takes more than one expression can live in a function instead of returning a `bool`
     - A `@require` or `@skip` in a helper stops the test that called it, through any helpers in between
-    - A helper is only called directly, from a test or another `@[testing]` function
+    - Only a test or another `@[testing]` function may use a helper: call it, pass it along, or call it from a closure written inside it
         - A call leaving a helper's defaulted arguments off is one too
 - `@expect`, `@require`, and `@skip` work at compile time, so a test checks a `comptime` value with the testing builtins instead of `@assert`: `comptime { @expect(max(1, 2) == 2); }`
     - A failing `@expect` is a compile error and the rest of the evaluation still runs and reports; a failing `@require` stops it
@@ -1270,6 +1270,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The language server handles `.|name|` pattern fields: completion after `.|` offers the fields the pattern's other entries leave out, rename splits one into `.field = |binding|` when the field or the binding is renamed and the other isn't, and the field is found at its `.` by hover, definition and references (#986)
 - Fixed: renaming a field, or finding its references, missed the field names written in struct patterns (#986)
 - The language server knows `with`: hover on it describes it, completion inside its `.{` offers the base's fields the list leaves out, and rename and references count its fields as uses (#942)
+- **Breaking:** `@memset(dest, value)` fills each element with `value`, which takes the element type, instead of repeating a byte through them: `@memset(u16s, 7)` stores `7`, not `0x0707`, and a `bool` or struct fills its slice too, so `ArrayList(T).resize` works for any `T`. A value whose bytes are all one byte (`0`, `0xff`, `false`) is still filled as bytes, and any other is stored per element (#1071)
+- Fixed: inside a struct, a `const` initializer that took the address of a sibling `let` member, as `.{ .ctrl = ^empty_ctrl }`, got the address of a folded copy instead of the global (#1062)
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file

@@ -2213,9 +2213,12 @@ class analyzer {
         -> result<ip::index>;
     // Where lane `i` of `len` lanes `width` bits wide lies, by the target's byte order
     [[nodiscard]] auto lane_offset(usize i, usize len, u64 width) const -> u64;
-    // The value a `@memset` writes into a `type`, the byte repeated through every part
-    [[nodiscard]] auto filled_value(sema::type& type, u8 byte, const source& src)
-        -> result<ip::index>;
+    // The one byte every byte of a known scalar is, which a `@memset` may fill with
+    [[nodiscard]] auto fill_byte(ip::index value, const sema::type& elem, const source& src)
+        -> result<stdx::option<u8>>;
+    // Stores `value` into each element of a `@memset` destination
+    [[nodiscard]] auto fill_each(const mem_view& dest, sema::type& elem, const gir::value& value)
+        -> result<void>;
     // Panics unless the integer fits the target, where the cast could lose it
     [[nodiscard]] auto int_cast_guard(const gir::value& value,
                                       const sema::type& target,

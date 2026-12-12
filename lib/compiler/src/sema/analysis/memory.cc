@@ -354,48 +354,10 @@ auto analyzer::comptime_range_copy(const operand&   dest,
     return {};
 }
 
-auto analyzer::filled_value(sema::type& type, u8 byte, const source& src) -> result<ip::index> {
-    auto& pool{comp_.constants()};
-    // A type that failed has reported why, and has no parts to fill
-    TRY(layout_ready(type, src));
-
-    // An aggregate's parts each hold the byte through their own width
-    const auto fill_all{[&](auto&& types) -> result<ip::index> {
-        std::vector<stdx::option<ip::index>> parts;
-        for (auto& part : types) { parts.emplace_back(TRY(filled_value(part, byte, src))); }
-        return pool.intern(ip::aggregate_value{std::move(parts)}, type);
-    }};
-    if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
-        return fill_all(std::vector<std::reference_wrapper<sema::type>>(arr->len, arr->underlying));
-    }
-    if (const auto st{type.get_data().as_opt<sema::types::struct_t>()};
-        st && !st->is_bit_packed()) {
-        std::vector<std::reference_wrapper<sema::type>> fields;
-        for (usize i{0}; i < st->fields.size(); ++i) { fields.emplace_back(st->type_at(i)); }
-        return fill_all(fields);
-    }
-
-    const auto width{bit_width(type)};
-    if (!width || *width % 8 != 0) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_EVALUATION_FAILED,
-                            fmt::format("`@memset` can't fill a '{}' at compile time",
-                                        comp_.ctx().type_display_name(type)));
-    }
-
-    big_int pattern{};
-    for (u64 k{0}; k < *width / 8; ++k) { pattern = pattern | big_int{u128{byte}}.shl(k * 8); }
-    return value_of_bits(pattern, type, src);
-}
-
 auto analyzer::comptime_fill(const operand& dest, const operand& value, const source& src)
     -> result<void> {
     const auto into{TRY(comptime_range(dest, "@memset", src))};
     auto&      ctx{comp_.ctx()};
-    auto&      pool{comp_.constants()};
-    const auto byte{
-        TRY(coerce_to(value, ctx.get_int(8, false), src, {.what = use_site::kind::STORE}))};
 
     // Every value the fill writes is built and stored one at a time, so too many never finish
     if (saturating_mul(into.len, values_in(*into.elem)) > MAX_MATERIALIZED_ELEMENTS) {
@@ -408,13 +370,9 @@ auto analyzer::comptime_fill(const operand& dest, const operand& value, const so
                                         ctx.type_display_name(*into.elem)));
     }
 
-    // Each element is the byte repeated through its width, as the runtime fill writes it
-    operand filled{byte};
-    if (!sema::is_same_unqualified(*into.elem, ctx.get_int(8, false))) {
-        const auto known{int_of(pool, TRY(require_comptime(byte, src)))};
-        filled = operand{TRY(filled_value(*into.elem, static_cast<u8>(*known->to_u128()), src))};
-    }
-
+    // Each element takes the value itself, as the runtime fill stores it
+    const auto filled{TRY(coerce_to(value, *into.elem, src, {.what = use_site::kind::STORE}))};
+    DISCARD(TRY(require_comptime(filled, src)));
     for (u64 i{0}; i < into.len; ++i) {
         auto element{into.array};
         element.path.emplace_back(comptime_step{static_cast<u32>(into.offset + i), into.elem});

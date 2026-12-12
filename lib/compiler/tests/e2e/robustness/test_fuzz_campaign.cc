@@ -760,7 +760,11 @@ TEST_CASE("Comparing a float with a very wide comptime_int finishes (#706)") {
 TEST_CASE("A compile-time @memset too large to run is reported (#712)") {
     CHECK(helpers::raised(R"(
         const S = struct { a: i32, b: [2147483647]u8 };
-        const t = fn(): i32 { let mut a: [15]mut S = undefined; @memset(a[0..], 1); return a[0].a; };
+        const t = fn(): i32 {
+            let mut a: [15]mut S = undefined;
+            @memset(a[0..], undefined);
+            return a[0].a;
+        };
         const x = t();
         pub const main = fn(): i32 { return x; };
     )",

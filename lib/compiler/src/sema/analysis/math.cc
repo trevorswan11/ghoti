@@ -990,6 +990,75 @@ auto analyzer::buffer_view(ref arg_ref, const operand& given, u32 role, const so
     };
 }
 
+auto analyzer::fill_byte(ip::index value, const sema::type& elem, const source& src)
+    -> result<stdx::option<u8>> {
+    // Only a scalar's bytes are all its storage holds
+    switch (elem.get_kind()) {
+    case sema::type_kind::BOOL: {
+        const auto known{comp_.constants().value_at(value).data.as_opt<bool>()};
+        if (!known) { return stdx::option<u8>{}; }
+        return stdx::option<u8>{static_cast<u8>(*known ? 1 : 0)};
+    }
+    case sema::type_kind::INT:
+    case sema::type_kind::ISIZE:
+    case sema::type_kind::USIZE:
+    case sema::type_kind::ENUM:
+    case sema::type_kind::F16:
+    case sema::type_kind::F32:
+    case sema::type_kind::F64:
+    case sema::type_kind::F128:  break;
+    default:                     return stdx::option<u8>{};
+    }
+
+    const auto width{bit_width(elem)};
+    if (!width || *width == 0 || *width % 8 != 0) { return stdx::option<u8>{}; }
+    const auto bits{TRY(bits_of(value, elem, src))};
+    const auto first{static_cast<u8>(*(bits & big_int{u128{0xff}}).to_u128())};
+    for (u64 k{1}; k < *width / 8; ++k) {
+        if (static_cast<u8>(*(bits.shr(k * 8) & big_int{u128{0xff}}).to_u128()) != first) {
+            return stdx::option<u8>{};
+        }
+    }
+    return stdx::option<u8>{first};
+}
+
+auto analyzer::fill_each(const mem_view& dest, sema::type& elem, const gir::value& value)
+    -> result<void> {
+    auto&            ctx{comp_.ctx()};
+    auto&            pool{comp_.constants()};
+    auto&            usize_type{builtin(sema::type_kind::USIZE)};
+    auto&            bool_type{builtin(sema::type_kind::BOOL)};
+    auto&            elem_ptr{ctx.get_pointer(sema::types::mut::MUTABLE, elem)};
+    const gir::value base{dest.data.data, elem_ptr};
+    const auto       counter{builder_.emit_alloca(usize_type)};
+    builder_.emit_store(counter, usize_constant(0)).is_initializer = true;
+
+    const auto cond_seg{new_segment()};
+    const auto body_seg{new_segment()};
+    const auto exit{new_segment()};
+    emit_goto(cond_seg);
+    switch_to(cond_seg);
+    const gir::value at{builder_.emit_load(gir::value{counter, usize_type}, usize_type),
+                        usize_type};
+    const gir::value within{
+        builder_.emit_binary(gir::instruction_kind::LT, at, dest.count, bool_type), bool_type};
+    builder_.emit_cond_goto(within, body_seg, exit);
+
+    switch_to(body_seg);
+    const auto slot{builder_.emit_get_element_ptr(base, {at}, elem_ptr)};
+    builder_.emit_store(gir::value{slot, elem_ptr}, value);
+    const gir::value next{
+        builder_.emit_binary(gir::instruction_kind::ADD,
+                             at,
+                             constant(pool.intern(i64{1}, usize_type), usize_type),
+                             usize_type),
+        usize_type};
+    builder_.emit_store(counter, next);
+    emit_goto(cond_seg);
+    switch_to(exit);
+    return {};
+}
+
 auto analyzer::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     const auto name{syntax::builtin_name(which)};
@@ -1029,11 +1098,29 @@ auto analyzer::builtin_mem(syntax::builtin_t which, gsl::span<const ref> args, c
     const auto bytes{*dest->bytes};
 
     if (which == syntax::builtin_t::MEMSET) {
+        ASSERT(dest->elem, "a `@memset` destination knows its element type");
+        auto&      elem{*dest->elem};
+        auto&      byte_type{ctx.get_int(8, false)};
         const auto fill_value{TRY(resolve_value(args[1], src))};
-        const auto byte{TRY(
-            coerce_to(fill_value, ctx.get_int(8, false), src, {.what = use_site::kind::STORE}))};
-        const auto fill{TRY(as_runtime(byte, src))};
-        DISCARD(builder_.emit_builtin_call(name, {dest->data, fill, bytes}, void_type));
+        const auto typed{TRY(coerce_to(fill_value, elem, src, {.what = use_site::kind::STORE}))};
+
+        // A byte, or a known value whose bytes are all one, fills as bytes
+        stdx::option<gir::value> byte;
+        if (sema::is_same_unqualified(elem, byte_type)) {
+            byte = TRY(as_runtime(typed, src));
+        } else if (const auto known{comptime_value(typed)}) {
+            if (const auto repeated{TRY(fill_byte(*known, elem, src))}) {
+                byte = constant(comp_.constants().intern(i64{*repeated}, byte_type), byte_type);
+            }
+        }
+        if (byte) {
+            DISCARD(builder_.emit_builtin_call(name, {dest->data, *byte, bytes}, void_type));
+            return void_value();
+        }
+
+        // Any other value is stored into each element, which LLVM vectorizes
+        const auto value{TRY(as_runtime(typed, src))};
+        TRY(fill_each(*dest, elem, value));
         return void_value();
     }
 

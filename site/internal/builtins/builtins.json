@@ -509,7 +509,7 @@
           "name": "@memset",
           "signature": "@memset(mem: auto, expression: auto): void",
           "doc": [
-            "Sets all values in the array or slice to the expression."
+            "Sets every element of the array or slice to the expression, which takes the element type: `@memset(u16s, 7)` stores `7` into each `u16`, and `@memset(points, .{ .x = 0, .y = 1 })` stores a struct."
           ]
         },
         {

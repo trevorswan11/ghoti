@@ -68,7 +68,7 @@ TEST_CASE("A compile-time `@memset` fills an integer past 128 bits") {
     CHECK(helpers::compile_and_run(R"(
         const t = fn(): u256 {
             let mut a: [1]mut u256 = undefined;
-            @memset(a[0..], 0xab);
+            @memset(a[0..], 0xab << 248);
             return a[0];
         };
         const v = t();
