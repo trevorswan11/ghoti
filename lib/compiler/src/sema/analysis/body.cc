@@ -317,6 +317,21 @@ auto analyzer::analyze_function() -> result<void> {
     return {};
 }
 
+auto analyzer::forget_untyped_target(inst_id failed) -> void {
+    // A `let mut` whose first store failed never got a type, so it holds no value either
+    if (mod().tag_of(failed) != tag::store) { return; }
+    const auto target{as_inst(mod().data_of(failed).bin.lhs)};
+    if (!target || mod().tag_of(*target) != tag::alloc_mut) { return; }
+    const auto held{values_.find(*target)};
+    if (held == values_.end()) { return; }
+    const auto slot{held->second.as_opt<place>()};
+    if (!slot || slot->address.type || slot->pointee->get_kind() != sema::type_kind::UNDEFINED) {
+        return;
+    }
+    values_.erase(held);
+    failed_.insert(*target);
+}
+
 auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     const bool hintless{std::exchange(hintless_body_, false)};
     body_hints_.emplace_back(hintless ? stdx::none : hint_inst_of(body));
@@ -401,6 +416,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         auto       value{tested_calls_.contains(inst) ? tested_call(inst) : analyze_inst(inst)};
         if (!value) {
             failed_.insert(inst);
+            forget_untyped_target(inst);
             // Failed instructions poison dependents so other errors report; `@compileError` halts
             if (is_comptime() || comp_.compile_errors_reached() != reached) {
                 return stdx::err{value.error()};

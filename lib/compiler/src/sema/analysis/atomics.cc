@@ -102,10 +102,21 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
         default:                        return 3;
         }
     }()};
-    TRY(expect_arity(args, arity, src));
-    auto&      void_type{builtin(sema::type_kind::VOID_)};
-    const auto order_arg{[&](usize i, std::string_view what) {
-        return atomic_enum_arg(which, args, i, "MemoryOrder", what, src);
+    // `T` may be left out, since it's the pointee of `ptr`, and the arguments after it move up one
+    const bool names_type{which != builtin_t::FENCE && which != builtin_t::ATOMIC_STORE};
+    // A call one short whose first argument is a type is still missing an argument
+    const auto first_is_type{[&] -> result<bool> {
+        if (args.empty()) { return false; }
+        const auto first{TRY(resolve(args.front(), src))};
+        const auto known{comptime_value(first)};
+        return known && comp_.constants().is_type(*known);
+    }};
+    const bool omits_type{names_type && args.size() + 1 == arity && !TRY(first_is_type())};
+    if (!omits_type) { TRY(expect_arity(args, arity, src)); }
+    const usize skip{omits_type ? 1UZ : 0UZ};
+    auto&       void_type{builtin(sema::type_kind::VOID_)};
+    const auto  order_arg{[&](usize i, std::string_view what) {
+        return atomic_enum_arg(which, args, i - skip, "MemoryOrder", what, src);
     }};
 
     if (which == builtin_t::FENCE) {
@@ -124,7 +135,7 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
     }
 
     // `@atomicStore` names no `T`, which is the pointee of its `ptr`
-    const bool                has_type{which != builtin_t::ATOMIC_STORE};
+    const bool                has_type{names_type && !omits_type};
     const usize               ptr_i{has_type ? 1UZ : 0UZ};
     const auto                ptr_at{arg_src(src, ptr_i).value_or(src)};
     stdx::option<sema::type&> named;
@@ -184,7 +195,8 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
     }
 
     // Every value operand is a `T`, an untyped number taking it
-    const auto operand_as_t{[&](usize i, std::string_view what) -> result<gir::value> {
+    const auto operand_as_t{[&](usize written, std::string_view what) -> result<gir::value> {
+        const auto i{written - skip};
         const auto at{arg_src(src, i).value_or(src)};
         const auto given{TRY(resolve_value(args[i], src))};
         auto&      from{type_of(given)};
@@ -246,7 +258,7 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
         return void_value();
     }
     case builtin_t::ATOMIC_RMW: {
-        const auto op{TRY(atomic_enum_arg(which, args, 2, "AtomicRmwOp", "op", src))};
+        const auto op{TRY(atomic_enum_arg(which, args, 2 - skip, "AtomicRmwOp", "op", src))};
         if (!is_rmw_op(op.name)) {
             return fail(op.at,
                         fmt::format("'{}' has no atomic RMW operation named '{}'", name, op.name));
@@ -295,8 +307,8 @@ auto analyzer::builtin_atomic(builtin_t which, gsl::span<const ref> args, const 
                                 success.name));
     }
 
-    const auto out_at{arg_src(src, 6).value_or(src)};
-    const auto out{TRY(resolve_value(args[6], src))};
+    const auto out_at{arg_src(src, 6 - skip).value_or(src)};
+    const auto out{TRY(resolve_value(args[6 - skip], src))};
     auto&      out_type{type_of(out)};
     const auto out_pointee{sema::pointee_of(out_type)};
     if (!out_pointee || out_type.is_constant() || !sema::is_same_unqualified(*out_pointee, t)) {

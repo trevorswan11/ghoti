@@ -29,7 +29,6 @@
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
-#include "support/profile.hh"
 
 namespace ghoti::syntax {
 

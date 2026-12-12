@@ -736,9 +736,14 @@ class analyzer {
     // A `dyn` object's `{ data, vtable }` stored in a slot typed by the bare `dyn`
     [[nodiscard]] auto spill_dyn(const operand& object, sema::type& dyn, const source& src)
         -> result<gir::value>;
-    // `@dynCast(^T, w)` reads `w`'s data pointer as a `^T`, unchecked
-    [[nodiscard]] auto builtin_dyn_cast(gsl::span<const ref> args, const source& src)
+    // `@dynCast(^T, w)` reads `w`'s data pointer as a `^T`, unchecked, or with an inferred dest
+    [[nodiscard]] auto builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto dyn_cast_to(sema::type&   target,
+                                   const source& target_at,
+                                   ref           object_ref,
+                                   const source& object_at,
+                                   const source& src) -> result<operand>;
     // The comptime values a type declaration captures from the body around it
     [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind)
         -> result<std::vector<ip::index>>;
@@ -1380,6 +1385,8 @@ class analyzer {
 
     // Locals and memory (memory.cc)
     [[nodiscard]] auto analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result<operand>;
+    // Leaves a `let mut` its failed first store never typed holding no value, as a failed one does
+    auto forget_untyped_target(inst_id failed) -> void;
     // Reports an untyped `undefined` bound at runtime, which has nothing to be
     [[nodiscard]] auto reject_untyped_undefined(const operand& value, const source& src)
         -> result<void>;
@@ -1662,11 +1669,12 @@ class analyzer {
     [[nodiscard]] auto inferred_comptime_reason(const unit& owner,
                                                 inst_id     func,
                                                 inst_id param) const -> stdx::option<std::string>;
-    // A comptime argument's value, reporting one only known at runtime
+    // Comptime arg value for `name`; reports runtime-only values at the argument site
     [[nodiscard]] auto comptime_argument(const call_arg&           arg,
                                          stdx::option<sema::type&> declared,
                                          const use_site&           use,
                                          const source&             src,
+                                         std::string_view          name,
                                          stdx::option<std::string> reason = stdx::none)
         -> result<ip::index>;
     // The narrowest of `i32`, `i64`, `u64`, `i128` and `u128` holding a `comptime_int`
@@ -2193,6 +2201,10 @@ class analyzer {
     [[nodiscard]] auto builtin_this(const source& src) -> result<operand>;
     // Resolves what `@sizeOf(type)` needs, reporting a layout that depends on itself
     [[nodiscard]] auto layout_ready(sema::type& type, const source& src) -> result<void>;
+    // `p + n`'s type, keeping only the alignment the step leaves `p`'s address
+    [[nodiscard]] auto stepped_pointer(sema::type&    ptr_type,
+                                       const operand& count,
+                                       const source&  src) -> result<gsl::not_null<sema::type*>>;
     // `op` as `target`, a pointer or slice like it at a smaller alignment, none otherwise
     [[nodiscard]] auto
     lowered_alignment(const operand& op, sema::type& from, sema::type& target, const source& src)

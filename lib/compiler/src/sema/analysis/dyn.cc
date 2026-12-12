@@ -894,10 +894,23 @@ auto analyzer::spill_dyn(const operand& object, sema::type& dyn, const source& s
     return gir::value{spilled, dyn};
 }
 
-auto analyzer::builtin_dyn_cast(gsl::span<const ref> args, const source& src) -> result<operand> {
-    TRY(expect_arity(args, 2, src));
+auto analyzer::builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 1, 2, src));
+    if (args.size() == 1) { return cast_ref{inst}; }
     const auto target_at{arg_src(src, 0).value_or(src)};
-    auto&      target{*TRY(resolve_type(args[0], target_at))};
+    return dyn_cast_to(*TRY(resolve_type(args[0], target_at)),
+                       target_at,
+                       args[1],
+                       arg_src(src, 1).value_or(src),
+                       src);
+}
+
+auto analyzer::dyn_cast_to(sema::type&   target,
+                           const source& target_at,
+                           ref           object_ref,
+                           const source& object_at,
+                           const source& src) -> result<operand> {
     if (target.get_kind() != sema::type_kind::POINTER &&
         target.get_kind() != sema::type_kind::REFERENCE) {
         return comp_.report(u_,
@@ -906,8 +919,7 @@ auto analyzer::builtin_dyn_cast(gsl::span<const ref> args, const source& src) ->
                             "`@dynCast` target must be a pointer or reference type (`^T` / `&T`)");
     }
 
-    const auto object_at{arg_src(src, 1).value_or(src)};
-    const auto object{TRY(resolve(args[1], object_at))};
+    const auto object{TRY(resolve(object_ref, object_at))};
     auto&      from{type_of(object)};
     const auto dyn{dyn_behind(from)};
     if (!dyn) {

@@ -11,6 +11,7 @@
 #include <stdx/assert.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/type_traits.hh>
@@ -24,7 +25,6 @@
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
-#include "support/profile.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::ast {
