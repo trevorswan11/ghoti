@@ -319,6 +319,34 @@ pub const as_bytes = fn(xs: []auto): []u8 {
     return @sliceFromPtr(@ptrCast(^u8, xs.ptr), xs.len * @sizeOf(Elem));
 };
 
+/// Swaps the `n` elements at `a` with the `n` elements at `b`.
+///
+/// Asserts that the two regions do not overlap.
+pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: usize): void {
+    if comptime (@sizeOf(T) == 0) return;
+    let bytes = n * @sizeOf(T);
+    @assert(
+        @intFromPtr(a) + bytes <= @intFromPtr(b) or @intFromPtr(b) + bytes <= @intFromPtr(a),
+        "swap_nonoverlapping regions overlap",
+    );
+    for (0..n) |i| {
+        let tmp = a[i];
+        a[i] = b[i];
+        b[i] = tmp;
+    }
+};
+
+test swap_nonoverlapping {
+    let mut buf: [6]mut u32 = .{ 1, 2, 3, 4, 5, 6 };
+    swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[3], 3);
+    @expect(eql(u32, buf[0..], &.{ 4, 5, 6, 1, 2, 3 }));
+
+    swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[1], 1);
+    @expect(eql(u32, buf[0..], &.{ 5, 4, 6, 1, 2, 3 }));
+    swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[0], 0);
+    @expect(eql(u32, buf[0..], &.{ 5, 4, 6, 1, 2, 3 }));
+}
+
 /// How many bytes `eql_bytes` compares at once
 const scan_bytes =
     if (std.simd.suggest_lanes(u8) > 1) std.simd.suggest_lanes(u8) else @sizeOf(usize);
