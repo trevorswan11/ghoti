@@ -462,15 +462,13 @@ const __trunctfxf2 = fn(a: f128) callconv(.c): compiler_rt.f80 {
         let round_bits = a_abs & round_mask;
         if (round_bits > halfway) {
             // Round to nearest
-            let mut add_res: u64 = undefined;
-            let overflow = @addWithOverflow(res.fraction, 1, &mut add_res);
+            let .{ |add_res|, |overflow| } = @addWithOverflow(res.fraction, 1);
             res.fraction = add_res;
             res.exp += @intFromBool(overflow);
             res.fraction |= @intFromBool(u64, overflow) << 63; // Restore integer bit after carry
         } else if (round_bits == halfway) {
             // Ties to even
-            let mut add_res: u64 = undefined;
-            let overflow = @addWithOverflow(res.fraction, res.fraction & 1, &mut add_res);
+            let .{ |add_res|, |overflow| } = @addWithOverflow(res.fraction, res.fraction & 1);
             res.fraction = add_res;
             res.exp += @intFromBool(overflow);
             res.fraction |= @intFromBool(u64, overflow) << 63; // Restore integer bit after carry

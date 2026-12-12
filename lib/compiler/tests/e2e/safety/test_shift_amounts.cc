@@ -43,11 +43,9 @@ TEST_CASE("@shlWithOverflow takes a count of any integer type") {
         pub const main = fn(): i32 {
             let mut x: u64 = 3;
             let mut s: u6 = 2;
-            let mut out: u64 = 0;
-            let of = @shlWithOverflow(x, s, &mut out);
+            let .{ |out|, |of| } = @shlWithOverflow(x, s);
             let mut far: u32 = 70;
-            let mut gone: u64 = 1;
-            let of_far = @shlWithOverflow(x, far, &mut gone);
+            let .{ |gone|, |of_far| } = @shlWithOverflow(x, far);
             return if (of or !of_far or gone != 0) 0; else @intCast(i32, out);
         };
     )") == 12);

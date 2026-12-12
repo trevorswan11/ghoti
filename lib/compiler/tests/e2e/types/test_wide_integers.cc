@@ -128,9 +128,9 @@ TEST_CASE("multiplying and dividing integers past the inline width goes through 
             if (sn % sb != -7) { return 5; }
             if (sa * sb != -@intCast(i2048, product)) { return 6; }
 
-            let mut wrapped: u2048 = 0;
-            if (!@mulWithOverflow(product, b, ^mut wrapped)) { return 7; }
-            if (@mulWithOverflow(a, b, ^mut wrapped) or wrapped != product) { return 8; }
+            if (!@mulWithOverflow(product, b).1) { return 7; }
+            let .{ |wrapped|, |overflowed| } = @mulWithOverflow(a, b);
+            if (overflowed or wrapped != product) { return 8; }
             let max = ~@as(u2048, 0);
             if (product *| b != max) { return 9; }
             let smax = @intCast(i2048, max >> 1);

@@ -2074,7 +2074,7 @@ class analyzer {
     [[nodiscard]] auto builtin_mul_add(gsl::span<const ref> args, const source& src)
         -> result<operand>;
 
-    // `@addWithOverflow` and the others, which write the wrapped result through a reference
+    // `@addWithOverflow` and the others, a tuple of the wrapped result and whether it overflowed
     [[nodiscard]] auto builtin_overflow(syntax::builtin_t    which,
                                         gsl::span<const ref> args,
                                         const source&        src) -> result<operand>;

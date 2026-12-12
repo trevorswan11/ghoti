@@ -43,8 +43,8 @@ const node_capacity = fn(addr: usize): usize {
 /// starts, or `none` if that address overflows.
 const aligned_index = fn(buf: usize, end_index: usize, alignment: Alignment): std.Option(usize) {
     let mask = alignment.to_byte_units() - 1uz;
-    let mut bumped: usize = undefined;
-    if (@addWithOverflow(buf + end_index, mask, &mut bumped)) return .none;
+    let .{ |bumped|, |bumped_overflowed| } = @addWithOverflow(buf + end_index, mask);
+    if (bumped_overflowed) return .none;
     return .some((bumped & ~mask) - buf);
 };
 

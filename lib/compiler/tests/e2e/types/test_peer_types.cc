@@ -326,21 +326,14 @@ TEST_CASE("builtins with two operands convert them to their peer") {
         if (@rem(wide, byte) != 0 or @mod(small, word) != 4) { return 6; }
         if (@TypeOf(@min(word, 7) + @max(3, wide)) != i64) { return 7; }
 
-        let mut sum: i64 = 0;
-        if (@addWithOverflow(small, wide, &mut sum)) { return 8; }
-        if (sum != 999999999995) { return 9; }
-        let mut product: i64 = 0;
-        if (!@mulWithOverflow(wide, wide, &mut product)) { return 10; }
-        let mut narrow: u8 = 0;
-        if (!@addWithOverflow(byte, 100, &mut narrow)) { return 11; }
+        let sum = @addWithOverflow(small, wide);
+        if (@TypeOf(sum) != struct { i64, bool } or sum.1) { return 8; }
+        if (sum.0 != 999999999995) { return 9; }
+        if (!@mulWithOverflow(wide, wide).1) { return 10; }
+        let .{ |narrow|, |carried| } = @addWithOverflow(byte, 100);
+        if (!carried or @TypeOf(narrow) != u8) { return 11; }
         if (narrow != 44) { return 12; }
     )") == 0);
-
-    const auto slot{no_peer(R"(
-        let mut out: i32 = 0;
-        const overflowed = @addWithOverflow(word, wide, &mut out);
-    )")};
-    CHECK(slot.message_contains("expects its third argument to be a '&mut i64' result reference"));
 }
 
 TEST_CASE("@TypeOf takes any number of operands") {

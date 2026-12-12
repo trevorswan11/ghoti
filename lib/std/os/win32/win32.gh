@@ -348,8 +348,8 @@ pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
         "alignment must be a power of two",
     );
     if (alignment <= allocation_granularity()) return alloc(len);
-    let mut probe_len: usize = undefined;
-    if (@addWithOverflow(len, alignment, ^mut probe_len)) return .err(.ERROR_NOT_ENOUGH_MEMORY);
+    let .{ |probe_len|, |probe_len_overflowed| } = @addWithOverflow(len, alignment);
+    if (probe_len_overflowed) return .err(.ERROR_NOT_ENOUGH_MEMORY);
     for (0uz..ALIGNED_ALLOC_ATTEMPTS) |_| {
         let probe = VirtualAlloc(nullptr, probe_len, MEM_RESERVE, PAGE_NOACCESS);
         if (!probe) return .err(@fromBackingInt(GetLastError()));

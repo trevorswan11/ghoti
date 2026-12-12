@@ -639,8 +639,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             ret_addr: usize,
         ): usize {
             let pad = large_pad(alignment);
-            let mut total: usize = undefined;
-            if (@addWithOverflow(pad, len, ^mut total)) return 0uz;
+            let .{ |total|, |total_overflowed| } = @addWithOverflow(pad, len);
+            if (total_overflowed) return 0uz;
             let base = match (self.backing.raw_alloc(
                 total,
                 backing_alignment(alignment),
@@ -745,8 +745,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             if (size_class(new_len, alignment) != .none) return 0uz;
             if (!self.limit_allows_resize(memory.len, new_len)) return 0uz;
             let pad = large_pad(alignment);
-            let mut new_total: usize = undefined;
-            if (@addWithOverflow(pad, new_len, ^mut new_total)) return 0uz;
+            let .{ |new_total|, |new_total_overflowed| } = @addWithOverflow(pad, new_len);
+            if (new_total_overflowed) return 0uz;
             let old_block = @sliceFromPtr(@ptrFromInt(^mut u8, h.base), h.total_len);
             let back_align = backing_alignment(alignment);
             if (!may_move) {

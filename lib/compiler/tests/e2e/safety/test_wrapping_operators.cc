@@ -104,12 +104,11 @@ TEST_CASE("wrapping operators never trap under --runtime-safety") {
     )") == 0);
 }
 
-TEST_CASE("+% matches the wrapped value @addWithOverflow writes on overflow") {
+TEST_CASE("+% matches the wrapped value @addWithOverflow returns on overflow") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut a: i32 = 2000000000;
-            let mut out: i32 = 0;
-            _ = @addWithOverflow(a, a, &mut out);
+            let out = @addWithOverflow(a, a).0;
             let wrapped: i32 = a +% a;
             if (wrapped != out) { return 1; }
             return 0;
@@ -117,12 +116,11 @@ TEST_CASE("+% matches the wrapped value @addWithOverflow writes on overflow") {
     )") == 0);
 }
 
-TEST_CASE("<<% matches the wrapped value @shlWithOverflow writes on overflow") {
+TEST_CASE("<<% matches the wrapped value @shlWithOverflow returns on overflow") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut a: u8 = 1;
-            let mut out: u8 = 0;
-            _ = @shlWithOverflow(a, 9u8, &mut out);
+            let out = @shlWithOverflow(a, 9u8).0;
             let wrapped: u8 = a <<% 9;
             if (wrapped != out) { return 1; }
             return 0;
@@ -141,8 +139,7 @@ TEST_CASE("`@shlWithOverflow` takes an untyped shift count") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let a: u8 = 1;
-            let mut out: u8 = 0;
-            _ = @shlWithOverflow(a, 3, &mut out);
+            let out = @shlWithOverflow(a, 3).0;
             return @as(i32, out);
         };
     )") == 8);
