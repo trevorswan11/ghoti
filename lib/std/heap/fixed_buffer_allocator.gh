@@ -71,8 +71,8 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
         // Align the address, not the index: the buffer itself may be unaligned.
         let base = @intFromPtr(self.buffer.ptr);
         let mask = alignment.to_byte_units() - 1uz;
-        let mut bumped: usize = undefined;
-        if (@addWithOverflow(base + self.end_index, mask, ^mut bumped)) return .none;
+        let .{ |bumped|, |bumped_overflowed| } = @addWithOverflow(base + self.end_index, mask);
+        if (bumped_overflowed) return .none;
         let start = (bumped & ~mask) - base;
         if (start > self.buffer.len or len > self.buffer.len - start) return .none;
         self.end_index = start + len;

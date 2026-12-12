@@ -188,8 +188,8 @@ pub const Allocator = struct {
         ret_addr: usize,
     ): std.Result([]mut T, AllocError) {
         // Guard the byte-count multiply against overflow before it reaches the allocator.
-        let mut size: usize = undefined;
-        if (@mulWithOverflow(@sizeOf(T), len, ^mut size)) {
+        let .{ |size|, |size_overflowed| } = @mulWithOverflow(@sizeOf(T), len);
+        if (size_overflowed) {
             return .err(.out_of_memory);
         }
         if (size == 0uz) {
@@ -218,8 +218,7 @@ pub const Allocator = struct {
         const sentinel_len: usize = if comptime (info.slice.sentinel) 1uz else 0uz;
         let len = mem.len + sentinel_len;
         if (len == 0uz) return;
-        let mut size: usize = undefined;
-        let overflowed = @mulWithOverflow(@sizeOf(T), len, ^mut size);
+        let .{ |size|, |overflowed| } = @mulWithOverflow(@sizeOf(T), len);
         @assert(!overflowed, "Attempt to free overflowed allocation");
         if (size == 0uz) return; // zero-sized elements were never allocated
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), size);
@@ -248,12 +247,11 @@ pub const Allocator = struct {
         if comptime (@sizeOf(T) == 0) {
             return true;
         }
-        let mut new_size: usize = undefined;
-        if (@mulWithOverflow(@sizeOf(T), new_len, ^mut new_size)) {
+        let .{ |new_size|, |new_size_overflowed| } = @mulWithOverflow(@sizeOf(T), new_len);
+        if (new_size_overflowed) {
             return false;
         }
-        let mut old_size: usize = undefined;
-        let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut old_size);
+        let .{ |old_size|, |overflowed| } = @mulWithOverflow(@sizeOf(T), mem.len);
         @assert(!overflowed, "Attempt to resize overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
         return self.raw_resize(raw, .of(T), new_size, ret_addr);
@@ -292,12 +290,11 @@ pub const Allocator = struct {
         if comptime (@sizeOf(T) == 0) {
             return .of(@sliceFromPtr(mem.ptr, new_len));
         }
-        let mut new_size: usize = undefined;
-        if (@mulWithOverflow(@sizeOf(T), new_len, ^mut new_size)) {
+        let .{ |new_size|, |new_size_overflowed| } = @mulWithOverflow(@sizeOf(T), new_len);
+        if (new_size_overflowed) {
             return .none;
         }
-        let mut old_size: usize = undefined;
-        let overflowed = @mulWithOverflow(@sizeOf(T), mem.len, ^mut old_size);
+        let .{ |old_size|, |overflowed| } = @mulWithOverflow(@sizeOf(T), mem.len);
         @assert(!overflowed, "Attempt to remap overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
         return self.raw_remap(raw, .of(T), new_size, ret_addr).map(fn(new_ptr: ^mut u8): []mut T {
@@ -358,8 +355,8 @@ pub const Allocator = struct {
 
     /// Copies `slice` to newly allocated memory, appending a null terminator. Caller owns the memory.
     pub const dupeZ = fn(self, comptime T: type, slice: []T): std.Result([:0]mut T, AllocError) {
-        let mut len_with_null: usize = undefined;
-        if (@addWithOverflow(slice.len, 1uz, ^mut len_with_null)) {
+        let .{ |len_with_null|, |len_with_null_overflowed| } = @addWithOverflow(slice.len, 1uz);
+        if (len_with_null_overflowed) {
             return .err(.out_of_memory);
         }
         let new_buf = self.alloc_with_ret_addr(T, len_with_null, @returnAddress())?;

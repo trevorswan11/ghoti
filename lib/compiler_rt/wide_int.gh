@@ -371,8 +371,8 @@ const Rng = struct {
     @expect(wide_mul(T, a, b) == a *% b);
 
     let mut product: T = undefined;
-    let mut native: T = undefined;
-    @expect(wide_mul_overflows(T, a, b, ^mut product) == @mulWithOverflow(a, b, ^mut native));
+    let .{ |native|, |overflowed| } = @mulWithOverflow(a, b);
+    @expect(wide_mul_overflows(T, a, b, ^mut product) == overflowed);
     @expect(product == native);
 
     if (b == 0 or (is_signed_int(T) and b == -1)) {

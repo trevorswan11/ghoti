@@ -87,8 +87,8 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 
         // mmap results are page-aligned, so aligning skips at most this much.
         let slack = alignment - ps;
-        let mut map_len: usize = undefined;
-        if (@addWithOverflow(page_len, slack, ^mut map_len)) return .fail(.ENOMEM);
+        let .{ |map_len|, |map_len_overflowed| } = @addWithOverflow(page_len, slack);
+        if (map_len_overflowed) return .fail(.ENOMEM);
         let base = backend.alloc(map_len)?;
 
         let base_addr = @intFromPtr(base);

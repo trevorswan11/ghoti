@@ -223,8 +223,8 @@ pub const add = fn(
     a: auto,
     b: auto,
 ): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
-    let mut sum: @TypeOf(a, b) = undefined;
-    if (@addWithOverflow(a, b, &mut sum)) return .none;
+    let .{ |sum|, |sum_overflowed| } = @addWithOverflow(a, b);
+    if (sum_overflowed) return .none;
     return .some(sum);
 };
 
