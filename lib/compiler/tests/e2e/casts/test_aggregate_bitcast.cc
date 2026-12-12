@@ -114,6 +114,10 @@ TEST_CASE("`@bitCast` rejects pointers, bools and enums, and undefined elements 
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised("const f = fn(): u8 { return @bitCast(true); };",
                           sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(x: u8): [1]bool { return @bitCast([1]bool, x); };",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("const f = fn(x: u16): [1][2]bool { return @bitCast([1][2]bool, x); };",
+                          sema::error::TYPE_MISMATCH));
     CHECK(
         helpers::raised("const E = enum : u8 { a }; const f = fn(): u8 { return @bitCast(E.a); };",
                         sema::error::TYPE_MISMATCH));
