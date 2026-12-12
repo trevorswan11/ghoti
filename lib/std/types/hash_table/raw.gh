@@ -28,6 +28,163 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 const maximum_buckets_in = bucket_.maximum_buckets_in;
 const offset_from = bucket_.offset_from;
 
+pub const RawTable = fn(comptime T: type): type {
+    return struct {
+        table: RawTableInner,
+
+        const Self = @This();
+        const layout: TableLayout = .new(T);
+
+        /// An empty table, which allocates nothing.
+        pub const empty: Self = .{ .table = .empty };
+
+        /// Allocates a new hash table using the given allocator, with at least enough capacity for
+        /// inserting the given number of elements without reallocating.
+        pub const with_capacity = fn(
+            allocator: Allocator,
+            cap: usize,
+        ): Result(Self, AllocError) {
+            return .{
+                .table = .with_capacity(allocator, layout, cap)?,
+            };
+        };
+
+        /// Deallocates the table.
+        ///
+        /// The caller is responsible for freeing data in the table in order to prevent
+        /// a memory leak.
+        pub const deinit = fn(&mut self, allocator: Allocator): void {
+            if (!self.table.is_empty_singleton()) self.table.free_buckets(allocator, layout);
+            self = .empty;
+        };
+
+        /// Returns the total amount of memory allocated internally by the hash
+        /// table, in bytes.
+        ///
+        /// The returned number is informational only. It is intended to be
+        /// primarily used for memory profiling.
+        @[inline(.always)] pub const allocation_size = fn(&self): usize {
+            return self.table.allocation_size_or_zero(layout);
+        };
+
+        /// Returns the index of a bucket from a `Bucket`.
+        @[inline(.always)] pub const bucket_index = fn(&self, buck: &Bucket(T)): usize {
+            return buck.to_base_index(self.data_end());
+        };
+
+        /// Returns a pointer to an element in the table.
+        ///
+        /// The caller must ensure that the `RawTable` outlives the returned [`Bucket<T>`],
+        /// otherwise using it may result in `undefined behavior`.
+        @[inline(.always)] pub const bucket = fn(&self, index: usize): Bucket(T) {
+            // If size_of::<T>() != 0 then return a pointer to the `element` in the `data part` of the table
+            // (we start counting from "0", so that in the expression T[n], the "n" index actually one less than
+            // the "buckets" number of our `RawTable`, i.e. "n = RawTable::num_buckets() - 1"):
+            //
+            //           `table.bucket(3).as_ptr()` returns a pointer that points here in the `data`
+            //           part of the `RawTable`, i.e. to the start of T3 (see `Bucket::as_ptr`)
+            //                  |
+            //                  |               `base = self.data_end()` points here
+            //                  |               (to the start of CT0 or to the end of T0)
+            //                  v                 v
+            // [Pad], T_n, ..., |T3|, T2, T1, T0, |CT0, CT1, CT2, CT3, ..., CT_n, CTa_0, CTa_1, ..., CTa_m
+            //                     ^                                              \__________  __________/
+            //        `table.bucket(3)` returns a pointer that points                        \/
+            //         here in the `data` part of the `RawTable` (to              additional control bytes
+            //         the end of T3)                                              `m = Group::WIDTH - 1`
+            //
+            // where: T0...T_n  - our stored data;
+            //        CT0...CT_n - control bytes or metadata for `data`;
+            //        CTa_0...CTa_m - additional control bytes (so that the search with loading `Group` bytes from
+            //                        the heap works properly, even if the result of `h1(hash) & self.table.bucket_mask`
+            //                        is equal to `self.table.bucket_mask`). See also `RawTableInner::set_ctrl` function.
+            //
+            // P.S. `h1(hash) & self.table.bucket_mask` is the same as `hash as usize % self.num_buckets()` because the number
+            // of buckets is a power of two, and `self.table.bucket_mask = self.num_buckets() - 1`.
+            @assert(self.table.bucket_mask != 0);
+            @assert(index < self.num_buckets());
+            return .from_base_index(self.data_end(), index);
+        };
+
+        /// Erases an element from the table.
+        @[inline(.always)] pub const erase = fn(&mut self, item: &Bucket(T)): void {
+            let index = self.bucket_index(item);
+            self.table.erase(index);
+        };
+
+        /// Removes an element from the table, returning it.
+        ///
+        /// This also returns an index to the newly free bucket.
+        @[inline(.always)] pub const remove = fn(&mut self, item: &Bucket(T)): Pair(T, usize) {
+            self.erase(item);
+            return .new(item.read(), self.bucket_index(&item));
+        };
+
+        // TODO(tcs) #943: Just use a tuple
+        const TaggedRemoval = struct {
+            pub item: T,
+            pub index: usize,
+            pub tag: Tag,
+        };
+
+        /// Removes an element from the table, returning it.
+        ///
+        /// This also returns an index to the newly free bucket
+        /// and the former `Tag` for that bucket.
+        @[inline(.always)] pub const remove_tagged = fn(
+            &mut self,
+            item: &Bucket(T),
+        ): TaggedRemoval {
+            let index = self.bucket_index(item);
+            let tag = *self.table.ctrl_ptr(index);
+            self.table.erase(index);
+            return .{
+                .item = item.read(),
+                .index = index,
+                .tag = tag,
+            };
+        };
+
+        /// Returns pointer to one past last `data` element in the table as viewed from
+        /// the start point of the allocation.
+        ///
+        /// The caller must ensure that the `RawTable` outlives the returned pointer,
+        /// otherwise using it may result in `undefined behavior`.
+        @[inline(.always)] const data_end = fn(&self): ^mut T {
+            return self.table.date_end(T);
+        };
+
+        /// Returns the number of elements the map can hold without reallocating.
+        ///
+        /// This number is a lower bound; the table might be able to hold
+        /// more, but is guaranteed to be able to hold at least this many.
+        @[inline(.always)] pub const capacity = fn(&self): usize {
+            return self.table.items + self.table.growth_left;
+        };
+
+        /// Returns the number of elements in the table.
+        @[inline(.always)] pub const len = fn(&self): usize {
+            return self.table.items;
+        };
+
+        /// Returns `true` if the table contains no elements.
+        @[inline(.always)] pub const is_empty = fn(&self): bool {
+            return self.len() == 0;
+        };
+
+        /// Returns the number of buckets in the table.
+        @[inline(.always)] pub const num_buckets = fn(&self): usize {
+            return self.table.bucket_mask + 1;
+        };
+
+        /// Checks whether the bucket at `index` is full.
+        /// Asserts that the index is less than the number of buckets
+        @[inline(.always)] pub const is_bucket_full = fn(&self, index: usize): bool {
+            return self.table.is_bucket_full(index);
+        };
+    };
+};
+
 /// Non-generic part of `RawTable` which allows functions to be instantiated only once regardless
 /// of how many different key-value types are used.
 const RawTableInner = struct {
