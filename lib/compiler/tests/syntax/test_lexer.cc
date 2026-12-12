@@ -187,6 +187,64 @@ TEST_CASE("Lexing numbers") {
                });
 }
 
+TEST_CASE("Digits after a member `.` are a tuple element index") {
+    test_lexer("t.0.1 x.5 f().12.len",
+               {
+                   {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::INT_10, "0"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::INT_10, "1"},
+                   {token_type_t::IDENT, "x"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::INT_10, "5"},
+                   {token_type_t::IDENT, "f"},
+                   {token_type_t::LPAREN, "("},
+                   {token_type_t::RPAREN, ")"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::INT_10, "12"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::IDENT, "len"},
+               });
+
+    // No fraction, exponent, prefix, separator or suffix
+    test_lexer("t.0e1 t.0x1F t.1_0 t.2u8",
+               {
+                   {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::ILLEGAL, "0e1"},
+                   {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::ILLEGAL, "0x1F"},
+                   {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::ILLEGAL, "1_0"},
+                   {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},
+                   {token_type_t::ILLEGAL, "2u8"},
+               });
+}
+
+TEST_CASE("Element index lexing leaves floats and ranges alone") {
+    test_lexer("1.5 0..1 x[1..] t.0..t.1 a.0 .. 2.5 t.0 // c\n.1",
+               {
+                   {token_type_t::REAL, "1.5"},   {token_type_t::INT_10, "0"},
+                   {token_type_t::DOT_DOT, ".."}, {token_type_t::INT_10, "1"},
+                   {token_type_t::IDENT, "x"},    {token_type_t::LBRACKET, "["},
+                   {token_type_t::INT_10, "1"},   {token_type_t::DOT_DOT, ".."},
+                   {token_type_t::RBRACKET, "]"}, {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},      {token_type_t::INT_10, "0"},
+                   {token_type_t::DOT_DOT, ".."}, {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},      {token_type_t::INT_10, "1"},
+                   {token_type_t::IDENT, "a"},    {token_type_t::DOT, "."},
+                   {token_type_t::INT_10, "0"},   {token_type_t::DOT_DOT, ".."},
+                   {token_type_t::REAL, "2.5"},   {token_type_t::IDENT, "t"},
+                   {token_type_t::DOT, "."},      {token_type_t::INT_10, "0"},
+                   {token_type_t::COMMENT, " c"}, {token_type_t::DOT, "."},
+                   {token_type_t::INT_10, "1"},
+               });
+}
+
 TEST_CASE("Lexing illegal floats") {
     // Suffix characters attach to the number; the parser validates the suffix grammar.
     test_lexer(".0 1..2 3.4.5 5f32",

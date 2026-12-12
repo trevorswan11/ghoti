@@ -48,7 +48,7 @@ class lexer {
       public:
         constexpr explicit snapshot(const lexer& l) noexcept
             : pos_{l.pos_}, peek_pos_{l.peek_pos_}, current_byte_{l.current_byte_},
-              line_no_{l.line_no_}, col_no_{l.col_no_} {}
+              line_no_{l.line_no_}, col_no_{l.col_no_}, after_dot_{l.after_dot_} {}
 
       private:
         usize pos_;
@@ -56,6 +56,7 @@ class lexer {
         char  current_byte_;
         usize line_no_;
         usize col_no_;
+        bool  after_dot_;
 
         friend class lexer;
     };
@@ -83,6 +84,7 @@ class lexer {
 
     [[nodiscard]] auto at_end() const noexcept -> bool { return pos_ >= input_.size(); }
 
+    auto        scan_token() noexcept -> token_t;
     auto        skip_whitespace() noexcept -> void;
     static auto lu_builtin(std::string_view ident) noexcept -> token_type_t;
     static auto lu_ident(std::string_view ident) noexcept -> token_type_t;
@@ -92,6 +94,8 @@ class lexer {
     [[nodiscard]] auto read_operator() const noexcept -> stdx::option<token_t>;
     auto               read_ident(bool builtin) noexcept -> std::string_view;
     auto               read_number() noexcept -> token_t;
+    // The digits of a tuple element name, `t.0`, which take no fraction, exponent or suffix
+    auto read_element_index() noexcept -> token_t;
     // Consumes an escape sequence's introducer and code, reporting whether ghoti recognizes it
     auto read_escape() noexcept -> bool;
     auto read_string() noexcept -> token_t;
@@ -109,6 +113,7 @@ class lexer {
         current_byte_ = state.current_byte_;
         line_no_      = state.line_no_;
         col_no_       = state.col_no_;
+        after_dot_    = state.after_dot_;
     }
 
   private:
@@ -119,6 +124,9 @@ class lexer {
 
     usize line_no_{0};
     usize col_no_{0};
+
+    // Whether the last token was a `.`, so a digit run names a tuple element
+    bool after_dot_{false};
 
     friend class parser;
 };

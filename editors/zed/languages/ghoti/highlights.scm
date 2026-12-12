@@ -38,6 +38,7 @@
 (field_initializer name: (identifier) @property)
 (enumerator name: (identifier) @property)
 (dot_expression member: (identifier) @property)
+(dot_expression member: (element_index) @number)
 (implicit_access_expression member: (identifier) @property)
 
 ; Interface associated items and dyn associated-type bindings
@@ -74,6 +75,7 @@
 (decl_statement type: (identifier) @type)
 (parameter type: (identifier) @type)
 (field_declaration type: (identifier) @type)
+(tuple_type element: (identifier) @type)
 (function_expression return_type: (identifier) @type)
 (function_type return_type: (identifier) @type)
 (interface_method return_type: (identifier) @type)

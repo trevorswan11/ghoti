@@ -220,6 +220,12 @@ auto generator::finish_aggregate(source src)
 }
 
 auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
+    if (node.is_tuple()) {
+        report(src.visit([&](auto id) { return ast_.location_of(id); }),
+               sema::error::FEATURE_NOT_SUPPORTED,
+               "Tuple types are not supported yet");
+        return add(tag::poison, {}, src);
+    }
     // Like a union's tag, the backing integer lowers in the enclosing scope before the members
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> backing;

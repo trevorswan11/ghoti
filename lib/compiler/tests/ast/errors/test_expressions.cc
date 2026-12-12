@@ -233,11 +233,10 @@ TEST_CASE("Missing inner member of dot expression") {
 }
 
 TEST_CASE("Illegal inner member of dot expression") {
-    helpers::test_parser_fail("A.2;",
-                              syntax::diagnostic{"Expected an identifier, found an integer literal",
-                                                 syntax::error::UNEXPECTED_TOKEN,
-                                                 0,
-                                                 2});
+    helpers::test_parser_fail(
+        "A.(b);",
+        syntax::diagnostic{
+            "Expected an identifier, found '('", syntax::error::UNEXPECTED_TOKEN, 0, 2});
 }
 
 } // namespace ghoti::tests

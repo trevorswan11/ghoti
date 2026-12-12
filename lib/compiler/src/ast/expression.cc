@@ -2279,6 +2279,20 @@ namespace {
     return parser.add_expr<identifier_expr>(token, name);
 }
 
+// A tuple element's index after a `.`, with the parser on it; its name keeps the integer token
+[[nodiscard]] auto parse_element_index(syntax::parser& parser)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    const auto token{parser.get_current_token()};
+    if (token.slice.size() > 1 && token.slice.starts_with('0')) {
+        return make_syntax_err(
+            fmt::format("A tuple element index cannot have a leading zero, found '{}'",
+                        token.slice),
+            syntax::error::ILLEGAL_IDENTIFIER,
+            token);
+    }
+    return parser.add_expr<identifier_expr>(token, parser.get_ast().intern(token.slice));
+}
+
 } // namespace
 
 auto dot_expr::parse(syntax::parser& parser, expr_handle outer)
@@ -2290,6 +2304,11 @@ auto dot_expr::parse(syntax::parser& parser, expr_handle outer)
     if (parser.recovers() && next.line > start_token.line &&
         next.type != syntax::token_type_t::IDENT) {
         return stdx::err{parser.peek_error(syntax::token_type_t::IDENT)};
+    }
+    if (parser.peek_token_is(syntax::token_type_t::INT_10)) {
+        parser.advance();
+        const identifier_handle index{TRY(parse_element_index(parser))};
+        return parser.add_expr<dot_expr>(start_token, outer, index);
     }
     if (is_keyword_member(parser.get_peek_token())) {
         parser.advance();
@@ -2922,6 +2941,72 @@ parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_ext
     return backing;
 }
 
+// Whether the peek token is a field's name, an identifier with its `:` after it
+[[nodiscard]] auto peek_names_field(syntax::parser& parser) -> bool {
+    if (!parser.peek_token_is(syntax::token_type_t::IDENT)) { return false; }
+    syntax::parser::transaction lookahead{parser};
+    parser.advance();
+    return parser.peek_token_is(syntax::token_type_t::COLON);
+}
+
+// Whether the peek token is the `extern` of a type, as in `extern struct { ... }` or `extern fn()`
+[[nodiscard]] auto peek_opens_extern_type(syntax::parser& parser) -> bool {
+    using tt = syntax::token_type_t;
+    if (!parser.peek_token_is(tt::EXTERN)) { return false; }
+    syntax::parser::transaction lookahead{parser};
+    parser.advance();
+    return parser.peek_token_is(tt::STRUCT) || parser.peek_token_is(tt::UNION) ||
+           parser.peek_token_is(tt::PACKED) || parser.peek_token_is(tt::FUNCTION);
+}
+
+// Whether the peek token opens something only a named struct's body holds
+[[nodiscard]] auto peek_opens_named_body(syntax::parser& parser) -> bool {
+    using tt = syntax::token_type_t;
+    if (peek_opens_extern_type(parser)) { return false; }
+    return parser.peek_token_is(tt::BUILTIN_CFG) || parser.get_peek_token().is_member_token() ||
+           peek_names_field(parser);
+}
+
+[[nodiscard]] auto mixed_struct_body(const syntax::token_t& at) -> stdx::err<syntax::diagnostic> {
+    return make_syntax_err("A struct body cannot mix named fields and tuple elements",
+                           syntax::error::ILLEGAL_TUPLE_BODY,
+                           at);
+}
+
+struct tuple_elements {
+    std::vector<explicit_type_id> types;
+    bool                          force_break{false};
+};
+
+// The element types of a tuple body, up to its `}`
+[[nodiscard]] auto parse_tuple_elements(syntax::parser& parser)
+    -> stdx::result<tuple_elements, syntax::diagnostic> {
+    using tt = syntax::token_type_t;
+    tuple_elements elements;
+    bool           more{true};
+    while (!parser.peek_token_is(tt::RBRACE) && !parser.peek_token_is(tt::END)) {
+        if (peek_names_field(parser)) { return mixed_struct_body(parser.get_peek_token()); }
+        if (peek_opens_named_body(parser)) {
+            return make_syntax_err("A tuple holds only its element types; declare members, "
+                                   "attributes and `@cfg` groups on a named struct that wraps it",
+                                   syntax::error::ILLEGAL_TUPLE_BODY,
+                                   parser.get_peek_token());
+        }
+        if (!more) { break; }
+        elements.types.emplace_back(TRY(explicit_type::parse(parser)));
+        if (parser.peek_token_is(tt::ASSIGN)) {
+            return make_syntax_err("A tuple element cannot have a default value",
+                                   syntax::error::ILLEGAL_TUPLE_BODY,
+                                   parser.get_peek_token());
+        }
+        more = parser.peek_token_is(tt::COMMA);
+        if (!more) { continue; }
+        parser.advance();
+        elements.force_break |= parser.peek_token_is(tt::RBRACE);
+    }
+    return elements;
+}
+
 } // namespace
 
 auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
@@ -2933,8 +3018,21 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
     std::vector<field>     fields;
     std::vector<cfg_group> cfg_groups;
     bool                   fields_force_break{false};
+    tuple_elements         elements;
     while (!parser.peek_token_is(syntax::token_type_t::RBRACE) &&
            !parser.peek_token_is(syntax::token_type_t::END)) {
+        if (!peek_opens_named_body(parser)) {
+            if (!fields.empty() || !cfg_groups.empty()) {
+                return mixed_struct_body(parser.get_peek_token());
+            }
+            if (is_packed) {
+                return make_syntax_err(
+                    "A tuple cannot be `packed`", syntax::error::ILLEGAL_TUPLE_BODY, start_token);
+            }
+            elements           = TRY(parse_tuple_elements(parser));
+            fields_force_break = elements.force_break;
+            break;
+        }
         if (parser.peek_token_is(syntax::token_type_t::BUILTIN_CFG)) {
             if (cfg_group_targets_members(parser)) { break; } // handled by parse_members
             parser.advance();                                 // current == @cfg
@@ -3009,7 +3107,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                         is_packed,
                                         fields_force_break,
                                         std::move(tests),
-                                        backing_type);
+                                        backing_type,
+                                        std::move(elements.types));
 }
 
 auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)

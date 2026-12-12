@@ -104,7 +104,7 @@ class formatter {
                                 FieldItem&&    field_item,
                                 FieldEndLine&& field_end_line) -> syntax::doc_id;
 
-    [[nodiscard]] auto format_struct(const struct_expr& node) -> syntax::doc_id;
+    [[nodiscard]] auto format_struct(const struct_expr& node, usize close_line) -> syntax::doc_id;
     [[nodiscard]] auto format_union(const union_expr& node) -> syntax::doc_id;
     [[nodiscard]] auto format_enum(const enum_expr& node) -> syntax::doc_id;
     // `expr` formatted where an operator or a postfix follows it
