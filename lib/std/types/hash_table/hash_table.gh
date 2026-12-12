@@ -7,9 +7,13 @@ import std;
 import "control.gh" as _;
 import "bucket.gh" as _;
 import "raw.gh" as _;
+import "table.gh" as table;
+
+pub const HashTable = table.HashTable;
 
 test {
     import "control.gh";
     import "bucket.gh";
     import "raw.gh";
+    import "table.gh";
 }

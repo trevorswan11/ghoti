@@ -11,6 +11,7 @@ pub const Option = option.Option;
 pub const ArrayList = array_list.ArrayList;
 pub const AnyError = any_error.AnyError;
 pub const ErrorInfo = any_error.ErrorInfo;
+pub const HashTable = hash_table.HashTable;
 
 pub const SourceLocation = builtin.SourceLocation;
 
