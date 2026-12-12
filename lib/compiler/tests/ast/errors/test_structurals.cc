@@ -50,8 +50,8 @@ TEST_CASE("Illegal struct members") {
                            std::pair{0UZ, 9UZ}});
 
     helpers::test_parser_fail("struct { defer {}; };",
-                              syntax::diagnostic{"Expected an identifier, found 'defer'",
-                                                 syntax::error::UNEXPECTED_TOKEN,
+                              syntax::diagnostic{"Expected an expression, found 'defer'",
+                                                 syntax::error::MISSING_PREFIX_PARSER,
                                                  std::pair{0UZ, 9UZ}});
 }
 

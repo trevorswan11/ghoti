@@ -583,6 +583,10 @@ struct struct_expr {
     std::vector<stmt_handle> tests{};
     // The integer a `packed T(uN)` declares as its backing
     stdx::option<explicit_type_id> backing_type{};
+    // The element types of a tuple, `struct { T0, T1 }`, which has no fields or members
+    std::vector<explicit_type_id> elements{};
+
+    [[nodiscard]] auto is_tuple() const noexcept -> bool { return !elements.empty(); }
 
     [[nodiscard]] static auto parse(syntax::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {

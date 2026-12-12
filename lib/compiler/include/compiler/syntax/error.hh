@@ -114,6 +114,7 @@ enum class error : u8 {
     MISPLACED_IMPL_TYPE,
     ILLEGAL_CLOSURE_CAPTURE,
     MISPLACED_WHERE,
+    ILLEGAL_TUPLE_BODY,
 };
 
 using diagnostic  = diagnostic<error>;

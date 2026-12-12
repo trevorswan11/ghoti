@@ -46,6 +46,15 @@ auto lexer::reset(std::string_view input) noexcept -> void { *this = lexer{input
 
 auto lexer::advance() noexcept -> token_t {
     PROFILE_FINE_FUNCTION();
+    const auto token{scan_token()};
+    if (token.type != token_type_t::COMMENT && token.type != token_type_t::DOC_COMMENT &&
+        token.type != token_type_t::MODULE_DOC_COMMENT) {
+        after_dot_ = token.type == token_type_t::DOT;
+    }
+    return token;
+}
+
+auto lexer::scan_token() noexcept -> token_t {
     skip_whitespace();
 
     token_t    token{{}, {}, line_no_, col_no_};
@@ -94,7 +103,7 @@ auto lexer::advance() noexcept -> token_t {
         token.type  = lu_ident(token.slice);
         return token;
     } else if (string_utils::is_digit(current_byte_)) {
-        return read_number();
+        return after_dot_ ? read_element_index() : read_number();
     } else if (current_byte_ == '"') {
         return read_string();
     } else if (current_byte_ == '\'') {
@@ -258,6 +267,21 @@ auto lexer::read_ident(bool builtin) noexcept -> std::string_view {
     }
 
     return stdx::string::substr(input_, start, pos_ - start);
+}
+
+auto lexer::read_element_index() noexcept -> token_t {
+    const auto start{pos_};
+    const auto start_line{line_no_};
+    const auto start_col{col_no_};
+    while (string_utils::is_digit(current_byte_)) { read_character(); }
+
+    // Glued trailing characters (`t.0e1`, `t.0x1`, `t.1_0`) make the name malformed
+    auto type{token_type_t::INT_10};
+    while (!at_end() && (string_utils::is_alnum(current_byte_) || current_byte_ == '_')) {
+        read_character();
+        type = token_type_t::ILLEGAL;
+    }
+    return {type, stdx::string::substr(input_, start, pos_ - start), start_line, start_col};
 }
 
 auto lexer::read_number() noexcept -> token_t {

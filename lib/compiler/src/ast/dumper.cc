@@ -806,6 +806,19 @@ auto dumper::visit(stdx::option<node_id>, const struct_expr& node) -> void {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Extern: {}", indent_.current_branch(), node.is_extern);
     }
+    if (node.is_tuple()) {
+        {
+            const indent::guard g{indent_, false};
+            fmt::println(out_, "{}Packed: {}", indent_.current_branch(), node.is_packed);
+        }
+        const indent::guard g{indent_, true};
+        fmt::println(out_, "{}Elements:", indent_.current_branch());
+        dump_container(node.elements, [this](const explicit_type_id& element) -> void {
+            fmt::print(out_, "{}Type: ", indent_.current_branch());
+            dump(element);
+        });
+        return;
+    }
     {
         const indent::guard g{indent_,
                               !node.backing_type && !has_fields && !has_cfg && !has_members};

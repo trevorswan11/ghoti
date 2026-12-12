@@ -865,7 +865,20 @@ auto formatter::format_field_aggregate(const Node&    node,
     return doc_manager_.concat(std::move(head));
 }
 
-auto formatter::format_struct(const struct_expr& node) -> syntax::doc_id {
+auto formatter::format_struct(const struct_expr& node, usize close_line) -> syntax::doc_id {
+    if (node.is_tuple()) {
+        auto elements{format_commented_items(
+            node.elements.size(),
+            close_line,
+            [&](usize i) { return ast_.location_of(node.elements[i]).line; },
+            [&](usize i) { return ast_.end_location_of(node.elements[i]).line; },
+            [&](usize i) { return format(node.elements[i]); })};
+        return doc_manager_.concat(
+            {doc_manager_.text(node.is_extern ? "extern struct " : "struct "),
+             commented_delimited(
+                 "{", "}", std::move(elements), true, true, node.fields_force_break)});
+    }
+
     const auto keyword{node.backing_type ? doc_manager_.concat({doc_manager_.text("struct("),
                                                                 format(*node.backing_type),
                                                                 doc_manager_.text(") ")})
@@ -2222,8 +2235,8 @@ auto formatter::visit(node_id, const type_expr& node) -> syntax::doc_id {
     return format(node.type);
 }
 
-auto formatter::visit(node_id, const struct_expr& node) -> syntax::doc_id {
-    return format_struct(node);
+auto formatter::visit(node_id id, const struct_expr& node) -> syntax::doc_id {
+    return format_struct(node, ast_.end_location_of(id).line);
 }
 
 auto formatter::visit(node_id, const union_expr& node) -> syntax::doc_id {
@@ -2730,7 +2743,7 @@ auto formatter::visit(explicit_type_id id, const explicit_type_id& node) -> synt
 }
 
 auto formatter::visit(explicit_type_id id, const struct_expr& node) -> syntax::doc_id {
-    return with_modifier(id, format_struct(node));
+    return with_modifier(id, format_struct(node, ast_.end_location_of(id).line));
 }
 
 auto formatter::visit(explicit_type_id id, const enum_expr& node) -> syntax::doc_id {
