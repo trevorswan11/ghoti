@@ -409,6 +409,8 @@ struct initializer_expr {
         expr_handle                          value;
         // `.|name|` in a pattern, which stands for `.name = |name|`
         bool shorthand{false};
+        // A positional `value...`, which lists each value of a pack or tuple
+        bool spread{false};
     };
 
     stdx::option<expr_handle> object_type;

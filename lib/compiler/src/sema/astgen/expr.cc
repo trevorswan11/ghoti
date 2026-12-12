@@ -836,8 +836,14 @@ auto generator::lower_node(ast::node_id id, const ast::initializer_expr& node) -
                           })};
     if (positional) {
         std::vector<ref> values;
-        for (const auto& init : node.initializers) { values.emplace_back(expr(init.value)); }
-        return add_pl(tag::init_array, writer().ref_field(type_ref).refs_field(values), id);
+        std::vector<u32> pack_mask((node.initializers.size() + 31) / 32, 0);
+        for (usize i{0}; i < node.initializers.size(); ++i) {
+            values.emplace_back(expr(node.initializers[i].value));
+            if (node.initializers[i].spread) { pack_mask[i / 32] |= 1U << (i % 32); }
+        }
+        return add_pl(tag::init_array,
+                      writer().ref_field(type_ref).refs_field(values).words_field(pack_mask),
+                      id);
     }
     std::vector<std::pair<std::string_view, ref>> fields;
     for (const auto& init : node.initializers) {
@@ -1146,6 +1152,12 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
             report(location_of(node.matcher),
                    sema::error::ILLEGAL_MATCH_PATTERN,
                    "A match on several values lists them all by position or all by name");
+        } else if (std::ranges::any_of(listed->initializers,
+                                       [](const auto& entry) { return entry.spread; })) {
+            report(location_of(node.matcher),
+                   sema::error::ILLEGAL_MATCH_PATTERN,
+                   "A match on several values lists each one, so it can't spread a pack; bind "
+                   "them first, as in `let t = .{{ rest... }};`");
         } else if (listed->initializers.size() == 1) {
             report(location_of(node.matcher),
                    sema::error::ILLEGAL_MATCH_PATTERN,

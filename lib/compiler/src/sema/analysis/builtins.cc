@@ -304,11 +304,13 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
         const auto body{rec.body_field()};
         const auto value{TRY(unevaluated(body))};
 
-        // A list of values is a tuple of them
-        if (is_positional_literal(value)) {
+        // A list of values is a tuple of them, as is a pack named as a value
+        const auto pack{value.as_opt<pack_ref>()};
+        if (pack || is_positional_literal(value)) {
             const auto& at{body.empty() ? src : src_of(body.back())};
             peers.emplace_back<sema::peer_operand>(
-                {.type = TRY(tuple_literal_type(value.as<anon_init>().inst, at))});
+                {.type = pack ? TRY(pack_tuple_type(*pack, at))
+                              : TRY(tuple_literal_type(value.as<anon_init>().inst, at))});
             sources.emplace_back(at);
             continue;
         }

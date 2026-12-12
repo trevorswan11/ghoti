@@ -885,6 +885,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         }
 
         auto& type{tuple_arg ? *TRY(tuple_literal_type(arg.as<anon_init>().inst, src))
+                   : is_auto && arg.is<pack_ref>() ? *TRY(pack_tuple_type(arg.as<pack_ref>(), src))
                    : declared && placeholder_args_ ? *declared
                    : declared                      ? *TRY(matched_type(*declared, arg, src))
                                                    : inferred_type(arg)};

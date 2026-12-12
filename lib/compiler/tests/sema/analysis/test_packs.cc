@@ -77,10 +77,14 @@ TEST_CASE("an `impl I...` bound is enforced against every pack argument") {
                           sema::error::UNSATISFIED_BOUND));
 }
 
-TEST_CASE("a bare parameter pack is out of position") {
+TEST_CASE("a parameter pack named as a value is the tuple of its values") {
+    helpers::expect_accepted(R"(
+        const f = fn(rest...): i32 { let mut v = rest; v.0 += 1; return v.0 + v.1; };
+        const use = fn(): i32 { return f(1, 2); };
+    )");
     CHECK(helpers::raised(R"(
-        const f = fn(rest...): void { let mut v = rest; };
-        const use = fn(): void { f(1, 2); };
+        const f = fn(rest...): i32 { return rest.missing(); };
+        const use = fn(): i32 { return f(1, 2); };
     )",
                           sema::error::PACK_USE_OUT_OF_POSITION));
 }

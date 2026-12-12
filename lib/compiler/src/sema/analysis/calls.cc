@@ -147,17 +147,24 @@ auto analyzer::call_expanding(const operand&       callee,
     // `f(rest...)` passes each of the pack's values as an argument of its own
     const auto generic{callee.as_opt<generic_ref>()};
     const auto function{callee.as_opt<function_ref>()};
-    if (!generic && !function) {
+    auto       values{TRY(expanded_args(args, pack_mask, src))};
+    if (generic) { return call_generic(*generic->fn, std::move(values), src, callee_src); }
+    if (function) { return call_expanded(*function->fn, std::move(values), src, callee_src); }
+
+    // A function value takes the values in order, as its type lists them
+    auto&      callee_type{type_of(callee)};
+    const auto pointee{callee_type.get_data().as_opt<sema::types::pointer>()};
+    const auto fn_type{
+        (pointee ? pointee->underlying : callee_type).get_data().as_opt<sema::types::function>()};
+    if (!fn_type || comp_.closure_body(callee_type) || comp_.closure_generic(callee_type) ||
+        is_comptime()) {
         return comp_.report(u_,
                             src,
                             sema::error::PACK_USE_OUT_OF_POSITION,
-                            "A pack is spread only into a call of a function or generic named "
-                            "directly");
+                            "A pack or tuple is spread only into a call of a function, a generic "
+                            "or a function value");
     }
-
-    auto values{TRY(expanded_args(args, pack_mask, src))};
-    if (generic) { return call_generic(*generic->fn, std::move(values), src, callee_src); }
-    return call_expanded(*function->fn, std::move(values), src, callee_src);
+    return call_value(TRY(as_runtime(callee, src)), *fn_type, values, src);
 }
 
 auto analyzer::expanded_args(gsl::span<const ref> args,
@@ -165,22 +172,15 @@ auto analyzer::expanded_args(gsl::span<const ref> args,
                              const source&        src) -> result<std::vector<call_arg>> {
     std::vector<call_arg> values;
     for (usize i{0}; i < args.size(); ++i) {
-        const auto value{TRY(resolve_value(args[i], src))};
         const bool spread{(pack_mask[i / 32] & (1U << (i % 32))) != 0};
-        const auto pack{value.as_opt<pack_ref>()};
         if (!spread) {
-            values.emplace_back(call_arg{.value = value, .written = args[i]});
+            values.emplace_back(
+                call_arg{.value = TRY(resolve_value(args[i], src)), .written = args[i]});
             continue;
         }
 
-        if (!pack) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::PACK_EXPANSION_MISPLACED,
-                                "'...' may only expand the enclosing parameter pack");
-        }
-        for (const auto& element : packs_[pack->index]) {
-            values.emplace_back(call_arg{.value = element, .written = stdx::none});
+        for (auto& element : TRY(spread_values(args[i], src))) {
+            values.emplace_back(call_arg{.value = std::move(element), .written = stdx::none});
         }
     }
 
@@ -342,7 +342,7 @@ auto analyzer::field_call_unmodified(inst_id              inst,
         const auto un{owner->get_data().as_opt<sema::types::union_t>()};
         if ((st && std::ranges::contains(st->field_names, name)) ||
             (un && std::ranges::contains(un->field_names, name))) {
-            return call_through_field(object_ref, name, args, src);
+            return call_through_field(object_ref, name, args, pack_mask, src);
         }
 
         // A method only an impl the interface fixes gives waits for the type it must return
@@ -417,11 +417,12 @@ auto analyzer::field_call_unmodified(inst_id              inst,
 auto analyzer::call_through_field(ref                  object_ref,
                                   std::string_view     name,
                                   gsl::span<const ref> args,
+                                  gsl::span<const u32> pack_mask,
                                   const source&        src) -> result<operand> {
     // A known aggregate's field holds a known function, which is called directly
     if (const auto known{comptime_value(TRY(resolve(object_ref, src)))}) {
         const auto field{TRY(comptime_field(*known, name, src))};
-        return call_operand(field, args, src, src);
+        return call_expanding(field, args, pack_mask, src, src);
     }
 
     TRY(require_runtime(src));
@@ -444,6 +445,11 @@ auto analyzer::call_through_field(ref                  object_ref,
                             sema::error::NON_CALLABLE_EXPRESSION,
                             fmt::format("Expression of type '{}' is not callable",
                                         comp_.ctx().type_display_name(field_type)));
+    }
+    // A pack or tuple spread into the call gives one argument per value
+    if (std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })) {
+        const auto values{TRY(expanded_args(args, pack_mask, src))};
+        return call_value(TRY(read(field, src)), *fn, values, src);
     }
     return call_value(TRY(read(field, src)), *fn, args, src);
 }
@@ -584,16 +590,24 @@ auto analyzer::argument_for(const sema::type& param,
 
 auto analyzer::call_value(const gir::value&            callee,
                           const sema::types::function& fn,
+                          gsl::span<const call_arg>    args,
+                          const source&                src) -> result<operand> {
+    TRY(check_value_arity(fn, args.size(), src));
+    std::vector<gir::value> values;
+    values.reserve(args.size());
+    for (usize i{0}; i < args.size(); ++i) {
+        const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
+        const auto     coerced{TRY(coerce_to(args[i].value, *fn.params[i], src, site))};
+        values.emplace_back(TRY(as_runtime(coerced, src)));
+    }
+    return indirect_call(callee, fn, std::move(values));
+}
+
+auto analyzer::call_value(const gir::value&            callee,
+                          const sema::types::function& fn,
                           gsl::span<const ref>         args,
                           const source&                src) -> result<operand> {
-    if (args.size() != fn.params.size()) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", fn.params.size(), args.size()));
-    }
-
+    TRY(check_value_arity(fn, args.size(), src));
     std::vector<gir::value> values;
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
@@ -602,7 +616,21 @@ auto analyzer::call_value(const gir::value&            callee,
         const auto     coerced{TRY(coerce_to(given, *fn.params[i], src, site))};
         values.emplace_back(TRY(as_runtime(coerced, src)));
     }
+    return indirect_call(callee, fn, std::move(values));
+}
 
+auto analyzer::check_value_arity(const sema::types::function& fn, usize given, const source& src)
+    -> result<void> {
+    if (given == fn.params.size()) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::ARITY_MISMATCH,
+                        fmt::format("Expected {} arguments, found {}", fn.params.size(), given));
+}
+
+auto analyzer::indirect_call(const gir::value&            callee,
+                             const sema::types::function& fn,
+                             std::vector<gir::value>      values) -> operand {
     auto&      ret{fn.return_type};
     const auto result{builder_.emit_indirect_call(callee, std::move(values), ret)};
     if (!result) { return void_value(); }

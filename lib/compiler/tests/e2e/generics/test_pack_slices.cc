@@ -202,12 +202,11 @@ TEST_CASE("An `unroll for` pack slice bound reads its parameter at compile time"
         sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
-TEST_CASE("A pack slice is only usable through `...`") {
-    CHECK(helpers::raised(R"(
-        const f = fn(rest...): i32 { let s = rest[1..]; return 0; };
-        const use = fn(): void { _ = f(1, 2); };
-    )",
-                          sema::error::MALFORMED_PACK_USE));
+TEST_CASE("A pack slice bound to a name is the tuple of its values") {
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(rest...): i32 { let s = rest[1..]; return s.0 + @as(i32, @intCast(s.len)); };
+        pub const main = fn(): i32 { return f(1, 2, 3); };
+    )") == 4);
 }
 
 TEST_CASE("Slicing something other than a pack still cannot be expanded") {

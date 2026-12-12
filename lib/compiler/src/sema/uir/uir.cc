@@ -169,7 +169,8 @@ constexpr std::array CONST_LOCAL{
 constexpr std::array REF_OF{field{REF, "operand"}, field{U32, "flags", {}, PTR_FLAGS}};
 constexpr std::array INIT_STRUCT{field{REF, "type"}, field{LIST, "fields", INIT_ITEMS}};
 constexpr std::array WITH_INIT{field{REF, "base"}, field{LIST, "fields", INIT_ITEMS}};
-constexpr std::array INIT_ARRAY{field{REF, "type"}, field{REFS, "values"}};
+constexpr std::array INIT_ARRAY{
+    field{REF, "type"}, field{REFS, "values"}, field{WORDS, "pack_mask"}};
 constexpr std::array ARRAY_LIT{field{REF, "len"},
                                field{REF, "elem"},
                                field{U32, "flags", {}, PTR_FLAGS},

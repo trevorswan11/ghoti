@@ -213,6 +213,10 @@ auto analyzer::variant_call(sema::type&          target,
 
 auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
+    // A pack named as a value is the tuple of its values, which converts like any tuple
+    if (const auto pack{op.as_opt<pack_ref>()}) {
+        return coerce(TRY(pack_tuple(*pack, src)), target, src);
+    }
     if (const auto m{op.as_opt<merge_ref>()}) {
         if (!untyped_takes(op, target) && !TRY(merge_wraps(*m, target, src))) { return stdx::none; }
         return operand{TRY(materialize_merge(*m, target, src))};
@@ -868,7 +872,7 @@ auto analyzer::slice_literal_as(slice_literal lit, sema::type& target, const sou
                                         comp_.ctx().type_display_name(target)));
     }
 
-    const auto count{empty ? 0 : rec.refs_field().size()};
+    const auto count{empty ? 0 : TRY(positional_operands(lit.init, src)).size()};
     auto&      elem{slice.underlying};
     auto&      array{comp_.ctx().get_array(target.is_constant() ? sema::types::mut::CONSTANT
                                                                 : sema::types::mut::MUTABLE,
@@ -1263,6 +1267,8 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     if (const auto init{op.as_opt<anon_init>()}; init && positional_values(init->inst)) {
         return tuple_literal(init->inst, src);
     }
+    // A pack named as a value is the tuple of its values
+    if (const auto pack{op.as_opt<pack_ref>()}) { return pack_tuple(*pack, src); }
 
     if (const auto m{op.as_opt<merge_ref>()}) {
         // A lone untyped arrival, like a block breaking out a range, is that value

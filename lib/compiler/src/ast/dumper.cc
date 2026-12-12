@@ -581,6 +581,11 @@ auto dumper::visit(node_id, const initializer_expr& init) -> void {
                                dump(*initializer.member);
                            }
 
+                           if (initializer.spread) {
+                               const indent::guard g_inner{indent_, false};
+                               fmt::println(out_, "{}Spread: true", indent_.current_branch());
+                           }
+
                            {
                                const indent::guard g_inner{indent_, true};
                                fmt::print(out_, "{}Value: ", indent_.current_branch());

@@ -2466,6 +2466,19 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
         const auto value{TRY(parser.parse_expression())};
         initializers.emplace_back(member, value, false);
 
+        // `.{ pre, rest..., post }` lists each value of the pack or tuple just parsed
+        if (parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
+            if (named || parser.in_pattern()) {
+                return make_syntax_err(
+                    named ? "A named field takes one value, not a spread pack"
+                          : "A pattern lists a pattern for each value, so it can't spread a pack",
+                    syntax::error::PACK_EXPANSION_MISPLACED,
+                    parser.get_peek_token());
+            }
+            parser.advance();
+            initializers.back().spread = true;
+        }
+
         if (!parser.peek_token_is(syntax::token_type_t::RBRACE)) {
             TRY(parser.expect_peek(syntax::token_type_t::COMMA));
             // A comma right before `}` is a trailing comma: keep one entry per line.

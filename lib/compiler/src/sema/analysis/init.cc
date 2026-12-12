@@ -312,20 +312,68 @@ auto analyzer::init_tuple(inst_id inst, sema::type& type, const source& src) -> 
                             "names");
     }
 
+    const auto values{TRY(positional_operands(inst, src))};
     const auto count{type.get_data().as<sema::types::struct_t>().fields.size()};
-    if (refs->size() != count) {
+    if (values.size() != count) {
         return comp_.report(u_,
                             src,
                             sema::error::ARITY_MISMATCH,
                             fmt::format("Expected {} tuple element{}, found {}",
                                         count,
                                         string_utils::plural_suffix(count),
-                                        refs->size()));
+                                        values.size()));
     }
 
-    std::vector<operand> values;
-    for (const auto value_ref : *refs) { values.emplace_back(TRY(resolve_value(value_ref, src))); }
     return build_tuple(type, values, src);
+}
+
+auto analyzer::positional_operands(inst_id inst, const source& src)
+    -> result<std::vector<operand>> {
+    std::vector<operand> values;
+    if (mod().tag_of(inst) != tag::init_array) { return values; }
+    auto rec{record(inst)};
+    rec.skip_ref();
+    const auto refs{rec.refs_field()};
+    const auto mask{rec.words_field()};
+    for (usize i{0}; i < refs.size(); ++i) {
+        if ((mask[i / 32] & (1U << (i % 32))) == 0) {
+            values.emplace_back(TRY(resolve_value(refs[i], src)));
+            continue;
+        }
+        auto spread{TRY(spread_values(refs[i], src))};
+        std::ranges::move(spread, std::back_inserter(values));
+    }
+    return values;
+}
+
+auto analyzer::spread_values(ref spread_ref, const source& src) -> result<std::vector<operand>> {
+    const auto value{TRY(resolve_value(spread_ref, src))};
+    if (const auto pack{value.as_opt<pack_ref>()}) { return packs_[pack->index]; }
+
+    const auto tuple{indexed_tuple(value)};
+    if (!tuple) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::PACK_EXPANSION_MISPLACED,
+                            "'...' may only expand a parameter pack or a tuple");
+    }
+    std::vector<operand> values;
+    for (const auto name : tuple->field_names) {
+        values.emplace_back(TRY(field_value(spread_ref, name, src)));
+    }
+    return values;
+}
+
+auto analyzer::pack_tuple_type(pack_ref pack, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    std::vector<gsl::not_null<sema::type*>> types;
+    for (const auto& value : packs_[pack.index]) { types.emplace_back(&pack_element_type(value)); }
+    return tuple_type(types, false, src);
+}
+
+auto analyzer::pack_tuple(pack_ref pack, const source& src) -> result<operand> {
+    auto& type{*TRY(pack_tuple_type(pack, src))};
+    return build_tuple(type, packs_[pack.index], src);
 }
 
 auto analyzer::build_tuple(sema::type& type, gsl::span<const operand> values, const source& src)
@@ -358,15 +406,12 @@ auto analyzer::build_tuple(sema::type& type, gsl::span<const operand> values, co
 
 auto analyzer::tuple_literal_values(inst_id inst, const source& src)
     -> result<std::vector<operand>> {
-    const auto refs{positional_values(inst)};
-    ASSERT(refs, "only a positional initializer makes a tuple");
-    std::vector<operand> values;
-    for (const auto value_ref : *refs) {
-        auto value{TRY(resolve_value(value_ref, src))};
-        if (is_untyped_literal(value) || value.is<merge_ref>()) {
+    ASSERT(positional_values(inst), "only a positional initializer makes a tuple");
+    auto values{TRY(positional_operands(inst, src))};
+    for (auto& value : values) {
+        if (is_untyped_literal(value) || value.is<merge_ref>() || value.is<pack_ref>()) {
             value = TRY(concrete(value, src));
         }
-        values.emplace_back(std::move(value));
     }
     return values;
 }
@@ -662,35 +707,39 @@ auto analyzer::union_of(sema::type& type, usize index, const operand& given, con
 
 auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> result<operand> {
     // `T{ a, b }` and `.{ a, b }` list their values, `[N]T{ a, b }` its items
-    const auto values{[&] -> stdx::option<gsl::span<const ref>> {
-        if (mod().tag_of(inst) != tag::array_lit) { return positional_values(inst); }
-        auto rec{record(inst)};
-        rec.skip_ref().skip_ref().skip_u32();
-        return rec.refs_field();
-    }()};
-    if (!values) {
+    const bool array_lit{mod().tag_of(inst) == tag::array_lit};
+    if (!array_lit && !positional_values(inst)) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
                             "An array is initialized by position, as in `.{ a, b }`, not by field "
                             "names");
     }
+    const auto  values{TRY([&]() -> result<std::vector<operand>> {
+        if (!array_lit) { return positional_operands(inst, src); }
+        auto rec{record(inst)};
+        rec.skip_ref().skip_ref().skip_u32();
+        std::vector<operand> items;
+        for (const auto item : rec.refs_field()) {
+            items.emplace_back(TRY(resolve_value(item, src)));
+        }
+        return items;
+    }())};
     const auto& arr{type.get_data().as<sema::types::array>()};
     auto&       elem{arr.underlying};
-    if (values->size() != arr.len) {
+    if (values.size() != arr.len) {
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
                             fmt::format("Expected {} array element{}, found {}",
                                         arr.len,
                                         string_utils::plural_suffix(arr.len),
-                                        values->size()));
+                                        values.size()));
     }
 
     if (is_comptime()) {
         std::vector<stdx::option<ip::index>> elements;
-        for (const auto value_ref : *values) {
-            const auto given{TRY(resolve_value(value_ref, src))};
+        for (const auto& given : values) {
             const auto value{TRY(coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
             elements.emplace_back(TRY(require_comptime(value, src)));
         }
@@ -700,12 +749,11 @@ auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> 
 
     const auto                           slot{builder_.emit_alloca(type)};
     std::vector<stdx::option<ip::index>> known;
-    for (u64 i{0}; const auto value_ref : *values) {
+    for (u64 i{0}; const auto& given : values) {
         // A `[N]type` holds no runtime value
         if (elem.get_kind() != sema::type_kind::TYPE) {
             const auto at{
                 builder_.emit_get_element_ptr(gir::value{slot, type}, {usize_constant(i)}, elem)};
-            const auto given{TRY(resolve_value(value_ref, src))};
             const auto value{TRY(coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
             known.emplace_back(comptime_value(value));
             builder_.emit_store(gir::value{at, elem}, TRY(as_runtime(value, src))).is_initializer =
