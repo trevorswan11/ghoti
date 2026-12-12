@@ -229,4 +229,64 @@ TEST_CASE("A `mut?` array takes its mutability from the argument, like a `mut?` 
                           sema::error::ILLEGAL_POLY_MUTABILITY));
 }
 
+TEST_CASE("A `mut?` method's wrapped result takes the mutability of a `&` receiver (#1065)") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct {
+            pub v: i32,
+            pub const maybe = fn(&mut? self): builtin.Option(&mut? i32) {
+                return .some(&mut? self.v);
+            };
+        };
+        const read = fn(s: &S): builtin.Option(&i32) { return s.maybe(); };
+        const write = fn(s: &mut S): void { *s.maybe().unwrap() = 9; };
+        const Table = fn(comptime T: type): type {
+            return struct {
+                pub items: [2]T,
+                pub const last = fn(&mut? self): builtin.Option(&mut? T) {
+                    return .some(&mut? self.items[1]);
+                };
+            };
+        };
+        const last = fn(t: &Table(i32)): builtin.Option(&i32) { return t.last(); };
+        pub const main = fn(): i32 {
+            let mut s: S = .{ .v = 3 };
+            if (*read(&s).unwrap() != 3) { return 1; }
+            write(&mut s);
+            let t: Table(i32) = .{ .items = .{ 4, 5 } };
+            return s.v + *last(&t).unwrap();
+        };
+    )") == 14);
+}
+
+TEST_CASE("A generic `mut?` method's result takes the receiver's mutability (#1066)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime T: type): type {
+            return struct {
+                pub v: T,
+                pub const get = fn(&mut? self, f: impl Fn(x: &T): bool): builtin.Option(&mut? T) {
+                    if (!f(&self.v)) { return .none; }
+                    return .some(&mut? self.v);
+                };
+            };
+        };
+        const yes = fn(_: &i32): bool { return true; };
+        const read = fn(b: &Box(i32)): builtin.Option(&i32) { return b.get(yes); };
+        pub const main = fn(): i32 {
+            let mut b: Box(i32) = .{ .v = 1 };
+            *b.get(yes).unwrap() = 2;
+            let c: Box(i32) = .{ .v = 5 };
+            let r: builtin.Option(&i32) = c.get(yes);
+            return b.v + *r.unwrap() + *read(&b).unwrap();
+        };
+    )") == 9);
+    CHECK(helpers::raised(R"(
+        const Box = struct {
+            pub v: i32,
+            pub const get = fn(&mut? self, comptime k: i32): &mut? i32 { return &mut? self.v; };
+        };
+        pub const main = fn(): void { let b: Box = .{ .v = 1 }; *b.get(0) = 2; };
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+}
+
 } // namespace ghoti::tests
