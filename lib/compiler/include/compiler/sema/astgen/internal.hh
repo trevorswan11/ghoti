@@ -433,7 +433,11 @@ class generator {
         -> std::vector<inst_id>;
     // An expression statement, whose value must be void unless it is a statement form
     auto               statement_expr(ast::expr_handle expression, ast::node_id at) -> void;
-    auto               bind_capture(const ast::capture_t& capture, u32 slot, source src) -> void;
+    // `copies` makes a `|mut x|` capture's local copy here, which only a body that runs can hold
+    auto bind_capture(const ast::capture_t& capture, u32 slot, source src, bool copies = true)
+        -> void;
+    // A `let mut` local named `name` holding `bound`, which `|mut x|` binds in place of the value
+    auto mutable_copy(std::string_view name, ref bound, ast::node_id at, bool shadows) -> void;
     [[nodiscard]] auto pattern(ast::node_id id, pattern_slots& slots) -> ref;
     // A body yielding the expression's value
     [[nodiscard]] auto value_body(ast::expr_handle h) -> std::vector<inst_id>;

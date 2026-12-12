@@ -151,13 +151,15 @@ struct enum_expr {
         -> stdx::result<expr_handle, syntax::diagnostic>;
 };
 
-// `|v|`, `|&mut v|`, or `|_|`: a name a construct binds the value it hands to its body
+// `|v|`, `|mut v|`, `|&mut v|`, or `|_|`: a name a construct binds the value it hands to its body
 struct capture_t {
     // Only meaningful when `capture` holds a real (non-discarded) identifier
     type_modifier            modifier;
     discardable_ident_handle payload;
     // `|.{ .x = |x| }|`: `payload` is then a hidden name for the value the pattern takes apart
     stdx::option<match_pattern_handle> pattern{};
+    // `|mut v|`: a copy of the value the body may write to
+    bool is_mut{false};
 };
 
 struct for_loop_expr {

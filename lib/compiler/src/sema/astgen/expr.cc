@@ -940,7 +940,22 @@ auto generator::arm_value(ast::stmt_handle arm, bool discarded) -> std::vector<i
     return body;
 }
 
-auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src) -> void {
+auto generator::mutable_copy(std::string_view name, ref bound, ast::node_id at, bool shadows)
+    -> void {
+    const auto slot{add_pl(
+        tag::alloc_mut,
+        writer().str_field(name).ref_field(stdx::option<ref>{}).body_field(std::vector<inst_id>{}),
+        at)};
+    DISCARD(add_bin(tag::store, slot, bound, at));
+    note_declared(at);
+    DISCARD(declare(name,
+                    location_of(at),
+                    {.kind = binding_kind::PLACE, .value = slot, .name_node = at},
+                    shadows));
+}
+
+auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src, bool copies)
+    -> void {
     const auto name{ast_.get_as_opt<ast::identifier_expr>(capture.payload)};
     // A named capture is found at its name, which is where its type is hovered
     const auto at{name ? source{ast::node_id{capture.payload}} : src};
@@ -951,6 +966,10 @@ auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src
                                 .u32_field(static_cast<u32>(capture.modifier.get_raw())),
                             at)};
     if (!name) { return; }
+    if (capture.is_mut && copies) {
+        mutable_copy(name->name, bound, ast::node_id{capture.payload}, false);
+        return;
+    }
     note_declared(ast::node_id{capture.payload});
     DISCARD(declare(name->name,
                     location_of(*capture.payload),
@@ -1039,6 +1058,11 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
         if (added) {
             slots.order.emplace_back<named_capture>(
                 {ident->name, capture, location_of(*capture.payload)});
+        } else if (slots.order[slot->second].capture.is_mut != capture.is_mut) {
+            report(location_of(*capture.payload),
+                   sema::error::ILLEGAL_MATCH_PATTERN,
+                   "Name '{}' is a `mut` capture in one alternative and not in another",
+                   ident->name);
         }
         return add_pl(tag::pat_capture,
                       writer()
@@ -1213,6 +1237,8 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         const scope_guard scoped{*this, scope_kind::BLOCK};
         arm_record        record;
         pattern_slots     slots;
+        // What the arm's `|mut x|` captures bind, each copied where its body starts
+        std::vector<std::pair<ast::capture_t, ref>> copied;
         {
             const body_guard guard{*this, record.pattern_body};
             for (const auto alternative : arm.patterns) {
@@ -1229,6 +1255,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
                                .u32_field(slot)
                                .u32_field(static_cast<u32>(named.capture.modifier.get_raw())),
                            ast::node_id{named.capture.payload})};
+                if (named.capture.is_mut) { copied.emplace_back(named.capture, bound); }
                 if (!checks_destructuring) {
                     note_declared(ast::node_id{named.capture.payload});
                     DISCARD(declare(named.name,
@@ -1240,12 +1267,27 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
             }
             if (arm.capture) {
                 const auto slot{static_cast<u32>(slots.order.size())};
-                bind_capture(*arm.capture, slot, ast::node_id{arm.capture->payload});
+                bind_capture(*arm.capture, slot, ast::node_id{arm.capture->payload}, false);
                 record.capture = inst_ref(record.pattern_body.back());
+                if (arm.capture->is_mut && !arm.capture->payload.is<ast::discarded>()) {
+                    copied.emplace_back(*arm.capture, record.capture);
+                }
             }
         }
         if (arm.guard) { record.guard = value_body(*arm.guard); }
-        record.body = arm_value(arm.dispatch, statement);
+        if (copied.empty() || checks_destructuring) {
+            record.body = arm_value(arm.dispatch, statement);
+        } else {
+            // A guard reads the value matched, the body its own copy under the same name
+            const body_guard  guard{*this, record.body};
+            const scope_guard body_scope{*this, scope_kind::BLOCK};
+            for (const auto& [capture, bound] : copied) {
+                const ast::node_id at{capture.payload};
+                mutable_copy(name_of(ast::identifier_handle{at}), bound, at, true);
+            }
+            auto inner{arm_value(arm.dispatch, statement)};
+            record.body.insert(record.body.end(), inner.begin(), inner.end());
+        }
         arms.emplace_back(std::move(record));
     }
 

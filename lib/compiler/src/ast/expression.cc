@@ -847,6 +847,8 @@ namespace {
 
 [[nodiscard]] auto parse_capture_pattern(syntax::parser& parser)
     -> stdx::result<capture_t, syntax::diagnostic>;
+[[nodiscard]] auto parse_capture_mut(syntax::parser& parser)
+    -> stdx::result<bool, syntax::diagnostic>;
 [[nodiscard]] auto wrap_captured_block(syntax::parser&                parser,
                                        const stdx::option<capture_t>& capture,
                                        block_handle                   block,
@@ -914,11 +916,13 @@ auto for_loop_expr::parse(syntax::parser& parser, bool is_unrolled)
             captures.emplace_back(type_modifier{}, discarded);
         } else {
             // Always check for a modifier and advance past it if present
+            const bool          is_mut{TRY(parse_capture_mut(parser))};
             const type_modifier modifier{parser.get_current_token()};
             if (!modifier.is_value()) { parser.advance(); }
 
             const identifier_handle capture{TRY(identifier_expr::parse(parser))};
-            captures.emplace_back(modifier, capture);
+            captures.emplace_back<capture_t>(
+                {.modifier = modifier, .payload = capture, .is_mut = is_mut});
         }
 
         if (!parser.peek_token_is(syntax::token_type_t::BW_OR)) {
@@ -1771,6 +1775,14 @@ auto parse_destructure(syntax::parser&        parser,
     const auto              hidden_name{parser.next_hidden_name()};
     const identifier_handle hidden_ident{parser.add_written_identifier(span_start, hidden_name)};
 
+    const auto names{bound_names_of(ast, *pattern)};
+    if (is_const && std::ranges::any_of(names, [](const auto& n) { return n.capture.is_mut; })) {
+        return make_syntax_err("A `const` destructuring binds constants, so its captures can't "
+                               "be `mut`",
+                               syntax::error::ILLEGAL_CAPTURE,
+                               pattern_tok);
+    }
+
     // A pass that only looks at the source keeps it as written
     if (!parser.synthesizes_default_wrappers()) {
         const auto source{parser.add_node<stmt_handle, decl_stmt>(span_start,
@@ -1787,7 +1799,6 @@ auto parse_destructure(syntax::parser&        parser,
         return source;
     }
 
-    const auto names{bound_names_of(ast, *pattern)};
     const auto aliases{[&](auto&& pred) {
         return std::ranges::any_of(names,
                                    [&](const bound_name& n) { return pred(n.capture.modifier); });
@@ -1875,9 +1886,11 @@ auto parse_destructure(syntax::parser&        parser,
         const auto is_view{name.capture.modifier.is_ref() || name.capture.modifier.is_ptr()};
         if (is_view) { access = make_view_of(parser, name.capture.modifier, access); }
 
-        const auto binding{is_view ? decl_modifiers::LET
-                                   : modifiers & (decl_modifiers::LET | decl_modifiers::MUT |
-                                                  decl_modifiers::COMPTIME)};
+        const auto copied{name.capture.is_mut ? decl_modifiers::MUT : decl_modifiers{}};
+        const auto binding{is_view
+                               ? decl_modifiers::LET
+                               : copied | (modifiers & (decl_modifiers::LET | decl_modifiers::MUT |
+                                                        decl_modifiers::COMPTIME))};
         const auto decl{parser.add_node<stmt_handle, decl_stmt>(loc,
                                                                 start_token,
                                                                 bound,
@@ -1964,6 +1977,19 @@ namespace {
 }
 
 // `|v|`, `|&mut v|`, or `|_|`, with the current token on the opening `|`
+// The `mut` of `|mut v|`, a copy the body may write to, which a view of the value can't also be
+auto parse_capture_mut(syntax::parser& parser) -> stdx::result<bool, syntax::diagnostic> {
+    if (!parser.current_token_is(syntax::token_type_t::MUT)) { return false; }
+    parser.advance();
+    if (!type_modifier{parser.get_current_token()}.is_value()) {
+        return make_syntax_err("A `mut` capture is a copy; to write through to the value itself, "
+                               "capture it as `|&mut v|`",
+                               syntax::error::ILLEGAL_CAPTURE,
+                               parser.get_current_token());
+    }
+    return true;
+}
+
 auto parse_capture_body(syntax::parser& parser) -> stdx::result<capture_t, syntax::diagnostic> {
     if (starts_destructure_pattern(parser)) {
         parser.advance();
@@ -1982,18 +2008,18 @@ auto parse_capture_body(syntax::parser& parser) -> stdx::result<capture_t, synta
     }
 
     parser.advance();
+    const bool is_mut{TRY(parse_capture_mut(parser))};
     modifier = type_modifier{parser.get_current_token()};
-    if (!modifier.is_value()) {
-        parser.advance();
-        if (parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
-            return make_syntax_err("A discarded capture `_` can't take a modifier",
-                                   syntax::error::ILLEGAL_CAPTURE,
-                                   parser.get_current_token());
-        }
+    if (!modifier.is_value()) { parser.advance(); }
+    if ((is_mut || !modifier.is_value()) &&
+        parser.current_token_is(syntax::token_type_t::UNDERSCORE)) {
+        return make_syntax_err("A discarded capture `_` can't take a modifier",
+                               syntax::error::ILLEGAL_CAPTURE,
+                               parser.get_current_token());
     }
     const discardable_ident_handle payload{TRY(identifier_expr::parse(parser))};
     TRY(parser.expect_peek(syntax::token_type_t::BW_OR));
-    return capture_t{.modifier = modifier, .payload = payload};
+    return capture_t{.modifier = modifier, .payload = payload, .is_mut = is_mut};
 }
 
 // A capture after the current token, or none when no `|` follows
@@ -2422,6 +2448,7 @@ auto initializer_expr::parse(syntax::parser& parser, stdx::option<expr_handle> o
                 const syntax::parser::transaction tx{parser};
                 parser.advance();
                 parser.advance();
+                if (parser.current_token_is(syntax::token_type_t::MUT)) { parser.advance(); }
                 if (!type_modifier{parser.get_current_token()}.is_value()) { parser.advance(); }
                 return parser.get_current_token();
             }()};
