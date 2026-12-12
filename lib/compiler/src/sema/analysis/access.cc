@@ -69,7 +69,10 @@ auto analyzer::load(const place& p) -> gir::value {
         return gir::value{builder_.emit_load(p.address, pointee), plain};
     }
 
-    return gir::value{builder_.emit_load(p.address, pointee, p.alignment), plain};
+    const gir::value loaded{builder_.emit_load(p.address, pointee, p.alignment), plain};
+    // A field that excludes values tells the optimizer so where it's read
+    if (p.ranged) { builder_.get_segment()->get_instructions().back()->valid = p.ranged->valid; }
+    return loaded;
 }
 
 auto analyzer::settle(const place& p) -> place {
