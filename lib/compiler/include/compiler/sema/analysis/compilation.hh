@@ -734,6 +734,8 @@ class compilation {
 
     // Records where a comptime evaluation needed a runtime value and returns the deferred stop
     [[nodiscard]] auto needs_runtime(const unit& u, const source& src) -> stdx::err<stop>;
+    // Forgets where an earlier eval needed a runtime value to prevent error misattribution
+    auto forget_runtime_site() -> void { runtime_site_.reset(); }
     // Notes that the runtime need came through the immutable `let` named `name`
     auto note_runtime_let(const unit& u, std::string_view name, const source& init) -> void;
     // Reports the deferred need at `at`, or else at the operand that wasn't known
