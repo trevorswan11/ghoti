@@ -34,6 +34,7 @@
 #include "compiler/sema/uir/uir.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
+#include "support/string_utils.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -845,6 +846,43 @@ auto analyzer::aggregate_pattern(inst_id pat, sema::type& type, bool place_is_co
         for (usize i{0}; i < entries.size(); ++i) {
             auto sub{TRY(pattern_node(entries[i].second, element, place_is_const, false))};
             out->children.emplace_back(i, "", element, false, std::move(sub));
+        }
+
+        return out;
+    }
+
+    // A tuple's pattern lists a pattern for each element, as an array's does
+    if (const auto tuple{sema::tuple_of(type)}) {
+        for (usize i{0}; i < entries.size(); ++i) {
+            if (const auto member{shorthand_at(i)}) {
+                return mismatch(*member,
+                                sema::error::ILLEGAL_MATCH_PATTERN,
+                                fmt::format("A tuple pattern lists its elements by position; "
+                                            "write `|{}|` to bind this one",
+                                            entries[i].first));
+            }
+        }
+        if (named != 0) {
+            return mismatch(src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            "A tuple pattern lists its elements by position");
+        }
+
+        const auto arity{tuple->fields.size()};
+        if (entries.size() != arity) {
+            return mismatch(src,
+                            sema::error::ILLEGAL_MATCH_PATTERN,
+                            fmt::format("Pattern has {} element{}, but the tuple has {}",
+                                        entries.size(),
+                                        string_utils::plural_suffix(entries.size()),
+                                        arity));
+        }
+
+        auto out{make_node(pattern::node_kind::RECORD, type)};
+        for (usize i{0}; i < arity; ++i) {
+            auto& element{tuple->type_at(i)};
+            auto  sub{TRY(pattern_node(entries[i].second, element, place_is_const, false))};
+            out->children.emplace_back(i, tuple->field_names[i], element, false, std::move(sub));
         }
 
         return out;

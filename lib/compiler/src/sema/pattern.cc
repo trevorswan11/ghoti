@@ -777,6 +777,13 @@ class tree_builder {
         if (first_step == step_kind::PAYLOAD) {
             return fmt::format("{}({})", label, parts.front().second);
         }
+        // A tuple's elements are listed by position, the ones no test reached as `_`
+        if (const auto tuple{tuple_of(*tree_.occurrences[occ].value_type)};
+            tuple && first_step == step_kind::FIELD) {
+            std::vector<std::string> elements(tuple->fields.size(), "_");
+            for (const auto& [at, text] : parts) { elements[tree_.occurrences[at].index] = text; }
+            return fmt::format(".{{ {} }}", fmt::join(elements, ", "));
+        }
         if (first_step == step_kind::FIELD) {
             std::vector<std::string> fields;
             for (const auto& [at, text] : parts) {
