@@ -1341,11 +1341,8 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
                                       niche_constant(filled->at, filled->value_of(active_idx)));
             }
             if (un->payload.empty()) { return llvm::Constant::getNullValue(ty); }
-            auto* held{const_to_llvm(un->payload.front(),
-                                     types_.translate(*ud->fields[filled->data_variant]))};
-            // A lone pointer is wrapped, so it stays an aggregate
-            if (held->getType() == ty) { return held; }
-            return llvm::ConstantStruct::get(llvm::cast<llvm::StructType>(ty), {held});
+            auto* payload_ty{types_.translate(*ud->fields[filled->data_variant])};
+            return widened_constant(const_to_llvm(un->payload.front(), payload_ty), ty);
         }
 
         auto* st{llvm::dyn_cast<llvm::StructType>(ty)};
@@ -2309,6 +2306,39 @@ auto llvm_lowering::emit_union_payload_ptr(const gir::instruction& inst) -> llvm
     }()};
     if (inst.result) { set_local(*inst.result, at); }
     return at;
+}
+
+auto llvm_lowering::widened_constant(llvm::Constant* value, llvm::Type* ty) -> llvm::Constant* {
+    if (value->getType() == ty) { return value; }
+    if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
+        // A lone pointer is wrapped, so it stays an aggregate
+        if (st->getNumElements() == 1 && st->getElementType(0) == value->getType()) {
+            return llvm::ConstantStruct::get(st, {value});
+        }
+
+        // An array whose first element was widened is that element and then the rest
+        auto*                        from{llvm::dyn_cast<llvm::ArrayType>(value->getType())};
+        std::vector<llvm::Constant*> elems;
+        if (from && from->getNumElements() > 1) {
+            std::vector<llvm::Constant*> rest;
+            for (u32 i{1}; i < from->getNumElements(); ++i) {
+                rest.emplace_back(value->getAggregateElement(i));
+            }
+            auto* rest_ty{llvm::cast<llvm::ArrayType>(st->getElementType(1))};
+            elems = {widened_constant(value->getAggregateElement(0U), st->getElementType(0)),
+                     llvm::ConstantArray::get(rest_ty, rest)};
+        } else {
+            for (u32 i{0}; i < st->getNumElements(); ++i) {
+                elems.emplace_back(
+                    widened_constant(value->getAggregateElement(i), st->getElementType(i)));
+            }
+        }
+        return llvm::ConstantStruct::get(st, elems);
+    }
+
+    auto* held{llvm::dyn_cast<llvm::ConstantInt>(value)};
+    ASSERT(ty->isIntegerTy(), "Only a niche's integer is widened");
+    return llvm::ConstantInt::get(ty, held ? held->getZExtValue() : 0);
 }
 
 auto llvm_lowering::with_scalar_at(llvm::Constant* whole, u64 offset, llvm::Constant* scalar)

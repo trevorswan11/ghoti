@@ -1654,6 +1654,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - This changes the C ABI of a tagged union in an `extern fn` signature. A tagged union's layout is unspecified, so code that needs a fixed one uses an `extern struct` with an `extern union`
 - A tagged union with one payload and any number of empty variants keeps its tag in the payload, when the payload has a pointer that is never null: a reference, a slice or a function, on its own or in a struct, a tuple or an array. Each empty variant is a value the pointer never takes, so `Option(&T)` is the size of a pointer with `.none` as null, and `Option([]u8)` the size of a slice (#1005)
     - A union with more empty variants than the pointer has spare values keeps a separate tag, as `Option(Option(&T))` does
+- A tagged union also keeps its tag in the values a `bool`, an exhaustive enum or another union's tag never takes, and a union that used some of a payload's spare values hands on the rest. `Option(bool)` is 1 byte, as are `Option(Option(bool))` and `Option(E)` for an `E` backed by a `u8`, and `Option(Option(u8))` is 2 (#1006)
+    - Only the layout of an `Option` of a reference or a thin function is promised. Every other tagged union's layout is unspecified and may change
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
