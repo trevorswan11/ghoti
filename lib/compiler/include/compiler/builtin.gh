@@ -117,8 +117,8 @@ pub const Rewrappable = interface {
     pub const from_residual = fn(r: From): @This();
 };
 
-/// A type a success value of `Output` wraps into wherever the type is expected, as a `return` of
-/// an `i32` from a function returning `Option(i32)` does. Never the error side, and one level only
+/// A type a success value of `Output` wraps into wherever the type is expected.
+/// Never the error side, and one level only
 pub const Wrappable = interface {
     Output: type;
 

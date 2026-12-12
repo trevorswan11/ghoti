@@ -1340,8 +1340,7 @@ class analyzer {
     // Whether every value meeting at `m` is a `target` or one `target`'s success wrapping takes
     [[nodiscard]] auto merge_wraps(merge_ref m, sema::type& target, const source& src)
         -> result<bool>;
-    // `op` as a `target` that wraps its success values, as a `return` of an `i32` from a function
-    // returning `Option(i32)` does, none where `target` doesn't wrap it
+    // `op` as a wrapping `target` (like returning `i32` as `Option(i32)`); none if not
     [[nodiscard]] auto
     wrap_success(const operand& op, sema::type& target, const source& src, const use_site& site)
         -> result<stdx::option<operand>>;
