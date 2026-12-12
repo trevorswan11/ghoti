@@ -688,16 +688,23 @@ auto analyzer::call_method(sema::type&               owner,
         if (!self) { return not_a_method(owner, name, src); }
 
         std::vector<call_arg> values;
-        values.emplace_back(call_arg{.value = TRY(receiver(*how, *self, object_ref, src)).value});
+        const auto            self_arg{TRY(receiver(*how, *self, object_ref, src))};
+        values.emplace_back(call_arg{.value = self_arg.value});
         for (auto& arg : TRY(spread())) { values.emplace_back(std::move(arg)); }
 
         receiver_first_ = true;
-        if (!memory_place(values.front().value) || is_comptime()) {
-            return call_generic(g, std::move(values), src, src);
-        }
+        const auto result{TRY([&] {
+            if (!memory_place(values.front().value) || is_comptime()) {
+                return call_generic(g, std::move(values), src, src);
+            }
 
-        const auto scope{comptime_scope()};
-        return call_generic(g, std::move(values), src, src);
+            const auto scope{comptime_scope()};
+            return call_generic(g, std::move(values), src, src);
+        }())};
+
+        // A `mut?` method's result takes the mutability of the object it was called on
+        if (*how != modifier::POLY_REF && *how != modifier::POLY_PTR) { return result; }
+        return resolve_poly_result(result, self_arg.mut, src);
     }
 
     const auto fn{member.as_opt<function_ref>()};
@@ -764,9 +771,27 @@ auto analyzer::call_method(sema::type&               owner,
     // A `mut?` method's result takes the mutability of the object it was called on
     const auto how{*method.self_modifier};
     if (how != modifier::POLY_REF && how != modifier::POLY_PTR) { return result; }
-    const auto value{result.as_opt<gir::value>()};
-    if (!value) { return result; }
-    return gir::value{value->data, TRY(with_mutability(*value->type, self.mut, src)).get()};
+    return resolve_poly_result(result, self.mut, src);
+}
+
+auto analyzer::resolve_poly_result(const operand&                         called,
+                                   sema::types::mut::mutability_modifiers mut,
+                                   const source&                          src) -> result<operand> {
+    const auto value{called.as_opt<gir::value>()};
+    if (!value || !value->type) { return called; }
+    auto& from{*value->type};
+    auto& to{*TRY(with_mutability(from, mut, src))};
+    if (&to == &from) { return called; }
+
+    // A pointer or slice keeps its bits, but another instance of a type is another LLVM type
+    const bool same_repr{sema::pointee_of(to) || to.get_kind() == sema::type_kind::SLICE};
+    if (same_repr || !gir_fn_ || !value->data.is<gir::local_id>()) {
+        return gir::value{value->data, to};
+    }
+
+    // Laid out alike, it's read back from memory as the resolved instance
+    const auto slot{spill(*value, from, false)};
+    return gir::value{builder_.emit_load(slot.address, to), to};
 }
 
 auto analyzer::place_mutability(const place& base, const place& object)

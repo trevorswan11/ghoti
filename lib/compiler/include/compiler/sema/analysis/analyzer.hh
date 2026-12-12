@@ -581,6 +581,10 @@ class analyzer {
                                        sema::types::mut::mutability_modifiers mut,
                                        const source&                          src,
                                        u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
+    // A `mut?` call's result, its `mut?` views resolved to `mut`'s
+    [[nodiscard]] auto resolve_poly_result(const operand&                         called,
+                                           sema::types::mut::mutability_modifiers mut,
+                                           const source& src) -> result<operand>;
     // The mutability of an object a method reaches through a pointer or reference
     [[nodiscard]] static auto place_mutability(const place& base, const place& object)
         -> sema::types::mut::mutability_modifiers;

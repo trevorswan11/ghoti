@@ -1272,6 +1272,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The language server knows `with`: hover on it describes it, completion inside its `.{` offers the base's fields the list leaves out, and rename and references count its fields as uses (#942)
 - **Breaking:** `@memset(dest, value)` fills each element with `value`, which takes the element type, instead of repeating a byte through them: `@memset(u16s, 7)` stores `7`, not `0x0707`, and a `bool` or struct fills its slice too, so `ArrayList(T).resize` works for any `T`. A value whose bytes are all one byte (`0`, `0xff`, `false`) is still filled as bytes, and any other is stored per element (#1071)
 - Fixed: inside a struct, a `const` initializer that took the address of a sibling `let` member, as `.{ .ctrl = ^empty_ctrl }`, got the address of a folded copy instead of the global (#1062)
+- Fixed: a generic method of a type constructor's instance, one with a `comptime`, `auto` or `impl` parameter, couldn't read a container constant that depends on the type's parameter, as `const size: usize = @sizeOf(T)`, and reported it as not a constant expression (#1063)
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file

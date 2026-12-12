@@ -1302,4 +1302,25 @@ TEST_CASE("an instance stored as undefined resolves its fields for its storage (
     )") == 42);
 }
 
+TEST_CASE("A generic method of a ctor instance reads the instance's own constants (#1063)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime T: type): type {
+            return struct {
+                const plain: usize = @sizeOf(T);
+                pub const get_plain = fn(): usize { return plain; };
+                pub const by_fn = fn(h: impl Fn(i: usize): usize): usize { return h(plain); };
+                pub const by_comptime = fn(comptime k: usize): usize { return plain + k; };
+                pub const by_auto = fn(x: auto): usize { return plain + x; };
+            };
+        };
+        const id = fn(i: usize): usize { return i; };
+        pub const main = fn(): i32 {
+            const a = Box(u16).by_fn(id);
+            const b = Box(u32).get_plain() + Box(u32).by_fn(id);
+            const c = Box(u64).by_comptime(1) + Box(u8).by_auto(@as(usize, 2));
+            return @intCast(i32, a * 30 + b * 3 + c);
+        };
+    )") == 96);
+}
+
 } // namespace ghoti::tests

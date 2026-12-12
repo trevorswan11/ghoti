@@ -523,12 +523,17 @@ auto compilation::instance_for(generic_fn& g, generic_binding binding)
             ret.get_kind() == sema::type_kind::TYPE || sema::is_comptime_numeric(ret.get_kind()),
         .bindings      = std::move(binding.bindings),
         .infers_return = binding.infers_return,
-        .source_name   = generic_source_name(g),
+        // The scope names it where it's reported, so the source name is the bare one
+        .source_name   = g.scope && g.local_name.empty()
+                             ? std::string{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)}
+                             : generic_source_name(g),
         .captures      = g.captures,
         .pack_captures = g.pack_captures,
         .self_type     = g.self_type,
         .self_modifier = binding.self_modifier,
-        .impl          = g.impl,
+        // Its type's members read that type's own bindings, as a plain method's do
+        .scope = g.scope,
+        .impl  = g.impl,
     }))};
 
     fn.comptime_env = g.comptime_env;
@@ -1420,9 +1425,7 @@ auto analyzer::call_following_poly(instance&            target,
     }
 
     const auto result{TRY(call_with(target, std::move(values), src, through_member))};
-    const auto value{result.as_opt<gir::value>()};
-    if (!value) { return result; }
-    return gir::value{value->data, TRY(with_mutability(*value->type, mut, src)).get()};
+    return resolve_poly_result(result, mut, src);
 }
 
 auto analyzer::matched_type(sema::type& declared, const operand& arg, const source& src)
