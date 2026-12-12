@@ -95,4 +95,28 @@ match (h1) {
 		</li>
 		<li>Union 'members' can also be type aliases or <code>import</code> statements</li>
 	</ul>
+	<h2>Layout</h2>
+	<ul>
+		<li>A tagged union keeps a tag beside its payload: the smallest unsigned integer that holds its variant count, or the enum's backing integer for <code>union(E)</code></li>
+		<li>A union with one payload and any number of empty variants keeps no tag when the payload has values to spare. Each empty variant is one of the values the payload never takes: a null reference, slice or function, a <code>bool</code> past 1, an undeclared value of an exhaustive enum, a value an <code>{ "@[excludes(...)]" }</code> field leaves out, or what another union left of any of these</li>
+		<li>So <code>Option(&T)</code> is the size of a pointer, <code>Option(bool)</code> and <code>Option(Option(bool))</code> are 1 byte, and <code>Option(std.NonZero(u32))</code> is 4</li>
+		<li>
+			Only these layouts are promised, on every target:
+			<ul>
+				<li><code>Option(P)</code> has the size, alignment and C ABI of <code>P</code>, with <code>.none</code> as null or 0, where <code>P</code> is <code>&T</code>, <code>&mut T</code>, an <code>extern fn</code>, or a struct of one <code>{ "@[excludes(0)]" }</code> integer and nothing else, as <code>std.NonZero(T)</code> is</li>
+				<li>Any other union of one such payload and one empty variant is laid out the same way</li>
+			</ul>
+		</li>
+		<li>Every other tagged union's layout is unspecified and may change between releases. Code that needs a fixed one uses an <code>extern struct</code> with an <code>extern union</code></li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `extern("c", "getenv") const getenv: extern fn(name: ^u8): Option(&u8); // NULL is .none
+
+// @sizeOf(Option(&u8)) == @sizeOf(usize)
+// @sizeOf(Option(bool)) == 1
+// @sizeOf(Option(std.NonZero(u32))) == 4
+// @sizeOf(Option(u32)) == 8: every u32 is a value, so the tag is apart` }
+		</code>
+	</pre>
 }
