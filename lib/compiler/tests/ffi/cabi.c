@@ -111,6 +111,18 @@ typedef union {
     float  a;
     double d;
 } UFD;
+// ghoti's `union(enum) { i: i32, f: f32 }` and `union(enum) { some: u8, none: void }`
+typedef struct {
+    uint8_t tag;
+    union {
+        int32_t i;
+        float   f;
+    } payload;
+} TIF;
+typedef struct {
+    uint8_t tag;
+    uint8_t payload;
+} TB;
 typedef union {
     float a;
     float b[3];
@@ -185,6 +197,9 @@ DEFINE_ABI_SUITE(Nested,
                  {11, 22},
                  33'333)
 DEFINE_ABI_SUITE(UIF, FIELDS_EQ1(a, b, i), v.i += 1, .i = 0x12345678)
+DEFINE_ABI_SUITE(
+    TIF, (a.tag == b.tag && a.payload.i == b.payload.i), v.payload.i += 1, 0, {.i = 0x1234})
+DEFINE_ABI_SUITE(TB, (a.tag == b.tag && a.payload == b.payload), v.payload += 1, 0, 200)
 DEFINE_ABI_SUITE(UFD, FIELDS_EQ1(a, b, d), v.d += 1, .d = -3.75)
 DEFINE_ABI_SUITE(
     UF13,
