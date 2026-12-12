@@ -48,7 +48,7 @@ The server is `ghoti-lsp` in Zed's `lsp` settings. Everything under `settings` r
         "target": "x86_64-linux-gnu",
         "mode": "release_safe",
         "modules": { "mylib": "libs/mylib.gh" },
-        "unused": "error",
+        "warnings": { "all": "error", "unused-mut": "ignore" },
         "inlayHints": { "parameterNames": false, "implicitTypes": true },
         "workspace": { "exclude": ["build"], "fileCap": 2000 },
         "format": { "maxWidth": 120 }
@@ -60,6 +60,6 @@ The server is `ghoti-lsp` in Zed's `lsp` settings. Everything under `settings` r
 
 - `binary.path` and `binary.arguments` replace `ghoti` from `PATH` and its `lsp` argument; `binary.env` adds environment variables.
 - `initialization_options` takes the same keys as `settings`, read once when the server starts.
-- The other keys are `cpu`, `stdPath`, `deprecated`, `comptimeStepLimit` and `analysisTimeoutSeconds`. Relative paths are read from the first workspace folder.
+- The other keys are `cpu`, `stdPath`, `comptimeStepLimit` and `analysisTimeoutSeconds`. Relative paths are read from the first workspace folder.
 
 Completion items and symbols are highlighted as ghoti: a constant shows `LIMIT: i32 = 3`, a function its type, and a builtin its signature.
