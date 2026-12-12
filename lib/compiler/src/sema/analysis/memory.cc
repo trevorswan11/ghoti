@@ -997,7 +997,6 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     stdx::option<sema::type&> declared;
     if (type_ref) {
         auto&      written{*TRY(resolve_type(*type_ref, src))};
-        const bool pattern{written.get_data().is<sema::types::ctor_pattern>()};
         declared.emplace(*TRY(bound_type(written, init, src)));
         TRY(check_storable(*declared, src));
         value = TRY(coerce_to(
@@ -1006,8 +1005,8 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
             src,
             {.what = use_site::kind::STORE, .from = init_ref, .computes_in_target = true}));
 
-        // A pattern settled on a compile-time instance binds its value
-        if (pattern && sema::only_at_comptime(*declared)) {
+        // A type only compile time has binds its value, as a `const` would
+        if (sema::only_at_comptime(*declared)) {
             return operand{TRY(require_comptime(value, src))};
         }
     } else if (init.is<cast_ref>()) {

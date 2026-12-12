@@ -700,7 +700,8 @@ auto analyzer::union_of(sema::type& type, usize index, const operand& given, con
     const auto& ut{type.get_data().as<sema::types::union_t>()};
     auto&       field_type{ut.type_at(index)};
     const auto  value{TRY(coerce_to(given, field_type, src, {.what = use_site::kind::STORE}))};
-    if (is_comptime()) {
+    // A union holding a type or an untyped number has no runtime form
+    if (is_comptime() || sema::only_at_comptime(type)) {
         const auto payload{TRY(require_comptime(value, src))};
         return comp_.constants().intern(
             ip::union_value{.active_field = std::string{ut.field_names[index]},
