@@ -273,7 +273,7 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// An option referring to the value in place, mutable when the option is
+        /// An option referring to the value in place
         pub const as_ref = fn(&mut? self): Option(&mut? T) {
             return match (self) {
                 .some => |&mut? s| .{ .some = s },
@@ -530,7 +530,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// A result referring to the success value or error in place, mutable when the result is
+        /// A result referring to the success value or error in place
         pub const as_ref = fn(&mut? self): Result(&mut? T, &mut? E) {
             return match (self) {
                 .ok => |&mut? v| .{ .ok = v },

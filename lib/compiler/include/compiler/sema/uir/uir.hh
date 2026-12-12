@@ -450,8 +450,7 @@ class module_t {
     [[nodiscard]] auto field_arms_of(inst_id owner) const -> gsl::span<const stdx::option<u32>>;
     auto               set_field_arms(inst_id owner, std::vector<stdx::option<u32>> arms) -> void;
 
-    // What a method call reports if its method takes `self` mutably, a write to a variable that a
-    // closure copied before it
+    // Diagnostic for a mutable-`self` call writing a variable copied earlier by a closure
     [[nodiscard]] auto receiver_writes_of(inst_id call) const -> gsl::span<const sema::diagnostic>;
     auto               add_receiver_write(inst_id call, sema::diagnostic d) -> void;
 

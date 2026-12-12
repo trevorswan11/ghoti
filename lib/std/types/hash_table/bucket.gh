@@ -414,8 +414,7 @@ pub const Bucket = fn(comptime T: type): type {
             *self.as_ptr() = val;
         };
 
-        /// Acquires a reference to the element. A bucket points into the table, so the reference
-        /// is mutable; it converts to `&T` wherever only a read is needed.
+        /// Acquires a reference to the element.
         ///
         /// It is invalidated when the table resizes or is freed.
         @[inline(.always)] pub const as_ref = fn(self): &mut T {

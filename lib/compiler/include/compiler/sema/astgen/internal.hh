@@ -371,9 +371,7 @@ class generator {
                      const std::vector<capture_slot>&    captures,
                      bool                                moves,
                      stdx::option<const ast::decl_stmt&> decl) -> void;
-    // A write to `written`, and a use of `used`, checked against the copies closures made
-    // `receiver_call` is a method call on `written`, a write only if the method takes `self`
-    // mutably, which Sema decides
+    // Checks `written`/`used` vs. closure copies (`receiver_call` writes if Sema sees mut `self`)
     auto note_write(const binding&        written,
                     source_location       at,
                     stdx::option<inst_id> receiver_call = stdx::none) -> void;

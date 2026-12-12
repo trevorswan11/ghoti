@@ -240,8 +240,7 @@ pub const HashTable = fn(comptime T: type): type {
             return self.raw.allocation_size();
         };
 
-        /// Returns an iterator over references to every element, in no particular order, mutable
-        /// when the table is.
+        /// Returns an iterator over references to every element, in no particular order.
         ///
         /// The table must not change while the iterator is in use, except through the
         /// references it yields.
@@ -406,8 +405,7 @@ pub const VacantEntry = fn(comptime T: type): type {
     };
 };
 
-/// Iterator over references to every element of a `HashTable`, from `HashTable.iter`. `Ref` is
-/// `&T`, or `&mut T` when the iterator came from a mutable table.
+/// Iterator over references to every element of a `HashTable`, from `HashTable.iter`.
 pub const Iter = fn(comptime T: type, comptime Ref: type): type {
     return struct {
         inner: RawIter(T),
