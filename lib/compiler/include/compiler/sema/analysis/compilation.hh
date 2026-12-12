@@ -655,6 +655,10 @@ class compilation {
                                        inst_id                inst,
                                        sema::type_kind        kind,
                                        std::vector<ip::index> identity = {}) -> nominal&;
+    // The values the backing integer of an enum with `n`'s variants may hold
+    [[nodiscard]] auto
+    enum_valid_range(const nominal& n, sema::type& underlying, bool non_exhaustive) const
+        -> stdx::option<sema::valid_range>;
     // An enum with no declaration in any AST, its variants given here
     auto synthesize_enum(nominal&                                    n,
                          gsl::span<const std::string>                names,

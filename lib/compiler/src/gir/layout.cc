@@ -116,9 +116,19 @@ auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> std
         valid.end = valid.mask();
         return niche{.offset = offset, .valid = valid, .is_pointer = true};
     }};
+    // An integer scalar at the start of the type
+    const auto ranged{[](sema::valid_range valid) -> stdx::option<niche> {
+        if (valid.spare() == 0) { return stdx::none; }
+        return niche{.offset = 0, .valid = valid, .is_pointer = false};
+    }};
     switch (type.get_kind()) {
     case sema::type_kind::REFERENCE:
     case sema::type_kind::SLICE:     return non_null(0);
+    case sema::type_kind::BOOL:      return ranged({.start = 0, .end = 1, .bits = 8});
+    case sema::type_kind::ENUM:      {
+        const auto en{type.get_data().as_opt<sema::types::enum_t>()};
+        return en && en->valid ? ranged(*en->valid) : stdx::none;
+    }
     case sema::type_kind::FUNCTION:
         // A generic function's value is its environment, and an erased one's code follows its
         // context
@@ -151,10 +161,15 @@ auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> std
     case sema::type_kind::UNION: {
         const auto un{type.get_data().as_opt<sema::types::union_t>()};
         if (!un || !is_tagged(*un) || un->is_c_abi) { return stdx::none; }
-        // A union that keeps its tag in a niche hands on the values it left over
+        // A separate tag spares every value past its last variant
         const auto placed{union_layout_of(*un, layout)};
+        if (const auto tag{placed.tag.as_opt<separate_tag>()}) {
+            if (un->fields.empty()) { return stdx::none; }
+            return ranged({.start = 0, .end = un->fields.size() - 1, .bits = tag->bits});
+        }
+
+        // A union that keeps its tag in a niche hands on the values it left over
         const auto filled{placed.tag.as_opt<niche_filled>()};
-        if (!filled) { return stdx::none; }
         const auto left{filled->at.valid.grown(un->fields.size() - 1)};
         if (left.spare() == 0) { return stdx::none; }
         return niche{
