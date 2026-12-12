@@ -162,6 +162,7 @@ let mut a: [5uz:0]i32; // Null terminated array type` }
 			The sentinel comes after the elements and isn't counted in the length
 			<ul>
 				<li><code>[5uz:0]i32</code> has five elements, so <code>.len == 5</code>, and stores a sixth slot holding the sentinel, so its size is six <code>i32</code>s</li>
+				<li>The sentinel is an element of all zero bits, so zero must be a value of the element type: integers, floats, <code>bool</code>, <code>^T</code>, an enum with a variant of value 0, or an <code>Option</code> of a reference, whose zero is <code>.none</code>. A slice, a function or an enum with no zero variant is an error</li>
 				<li>The sentinel is readable at index <code>len</code>, through the array or a <code>[:0]T</code> slice of it, as in Zig; one past it is out of bounds</li>
 				<li>A string literal is a <code>[N:0]u8</code>, which coerces to <code>[N]u8</code> (its first <code>N</code> bytes), to a <code>[]u8</code>, and to a <code>[:0]u8</code></li>
 			</ul>

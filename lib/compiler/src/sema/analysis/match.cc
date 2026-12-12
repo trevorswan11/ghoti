@@ -2312,11 +2312,11 @@ auto analyzer::alias_type(ast::type_modifier modifier,
                              : &ctx.get_pointer(mut, value_type);
 }
 
-auto analyzer::occurrence_address(const match_lowering& m, usize occ) -> gir::value {
+auto analyzer::occurrence_address(const match_lowering& m, usize occ) -> result<gir::value> {
     const auto& at{m.tree.occurrences[occ]};
     if (!at.parent) { return m.roots.front(); }
     if (at.step == pattern::step_kind::SUBJECT) { return m.roots[at.index]; }
-    const auto parent{occurrence_address(m, *at.parent)};
+    const auto parent{TRY(occurrence_address(m, *at.parent))};
     auto&      field_type{*at.value_type};
     switch (at.step) {
     case pattern::step_kind::PAYLOAD: return union_payload(parent, at.index, field_type);
@@ -2330,9 +2330,12 @@ auto analyzer::occurrence_address(const match_lowering& m, usize occ) -> gir::va
         }
         break;
     case pattern::step_kind::DEREF: {
-        auto& ref_type{*m.tree.occurrences[*at.parent].value_type};
-        return gir::value{builder_.emit_load(gir::value{parent.data, ref_type}, ref_type),
-                          field_type};
+        auto&            ref_type{*m.tree.occurrences[*at.parent].value_type};
+        const gir::value held{builder_.emit_load(gir::value{parent.data, ref_type}, ref_type),
+                              ref_type};
+        // A `^` pattern reads through a pointer, which may be null
+        TRY(check_not_null(held, m.src));
+        return gir::value{held.data, field_type};
     }
     case pattern::step_kind::SLICE_BYTES: {
         auto&      slice_type{*m.tree.occurrences[*at.parent].value_type};
@@ -2371,7 +2374,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
             const auto slot{std::ranges::find_if(
                 m.slots[d.arm], [&](const capture_slot& s) { return s.name == name; })};
             if (slot == m.slots[d.arm].end() || slot->is_void) { continue; }
-            const auto address{occurrence_address(m, bind.occ)};
+            const auto address{TRY(occurrence_address(m, bind.occ))};
             if (slot->is_alias) {
                 builder_.emit_store(slot->address, gir::value{address.data, *slot->type})
                     .is_initializer = true;
@@ -2405,7 +2408,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
         return emit_decision(m, *d.fallthrough);
     }
     case pattern::decision_kind::SEQUENCE: {
-        const auto       address{occurrence_address(m, d.occ)};
+        const auto       address{TRY(occurrence_address(m, d.occ))};
         auto&            subject_type{*m.tree.occurrences[d.occ].value_type};
         const gir::value subject{
             builder_.emit_load(gir::value{address.data, subject_type}, subject_type), subject_type};
@@ -2421,7 +2424,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
     case pattern::decision_kind::SWITCH: break;
     }
 
-    const auto address{occurrence_address(m, d.occ)};
+    const auto address{TRY(occurrence_address(m, d.occ))};
     auto&      subject_type{*m.tree.occurrences[d.occ].value_type};
     const bool is_tag{d.cases.front().kind == pattern::test_kind::TAG};
     const auto subject{[&] {

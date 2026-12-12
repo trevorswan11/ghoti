@@ -892,6 +892,34 @@ auto analyzer::bits_of(ip::index value, const sema::type& type, const source& sr
                         "an address has no bit pattern at compile time");
 }
 
+auto analyzer::check_field_bits(const big_int&   bits,
+                                sema::type&      type,
+                                std::string_view name,
+                                const source&    src) -> result<void> {
+    // A reference is never null, and an exhaustive enum holds one of its variants
+    if (type.get_kind() == sema::type_kind::REFERENCE && bits.is_zero()) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::COMPTIME_EVALUATION_FAILED,
+            fmt::format("field '{}' is a reference, which these bits leave null", name));
+    }
+
+    const auto en{type.get_data().as_opt<sema::types::enum_t>()};
+    const auto n{en && !en->non_exhaustive ? comp_.nominal_of(type) : stdx::none};
+    if (!n) { return {}; }
+    const auto domain{domain_of(en->underlying)};
+    const auto held{wrap_int(bits, domain.bits, domain.is_signed)};
+    if (std::ranges::contains(n->enum_values, held)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::COMPTIME_EVALUATION_FAILED,
+                        fmt::format("field '{}' would hold {}, which is no variant of '{}'",
+                                    name,
+                                    held.to_string(),
+                                    comp_.ctx().type_display_name(type)));
+}
+
 auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source& src)
     -> result<ip::index> {
     auto&      pool{comp_.constants()};
@@ -930,6 +958,7 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
             auto&      field_type{st->type_at(i)};
             const auto at{extract(
                 bits, sema::packed_field_offset(*st, i, ptr_bits), field_width(field_type))};
+            TRY(check_field_bits(at, field_type, st->field_names[i], src));
             fields.emplace_back(TRY(value_of_bits(at, field_type, src)));
         }
         return pool.intern(ip::aggregate_value{std::move(fields)}, type);
@@ -954,7 +983,8 @@ auto analyzer::value_of_bits(const big_int& bits, sema::type& type, const source
     }
 
     // A pointer field's bits are its address, as `@ptrFromInt` makes it
-    if (type.get_kind() == sema::type_kind::POINTER) {
+    if (type.get_kind() == sema::type_kind::POINTER ||
+        type.get_kind() == sema::type_kind::REFERENCE) {
         return pool.intern(static_cast<u64>(*bit_pattern(bits, 64).to_u128()), type);
     }
 
@@ -1488,13 +1518,18 @@ auto analyzer::enum_cast_guard(const operand&    cast,
                                ref               operand_ref,
                                const source&     src) -> result<void> {
     const auto value{cast.as_opt<gir::value>()};
-    if (!runtime_safety() || !value || !from.type || !sema::is_integer(from.type->get_kind())) {
-        return {};
+    if (!runtime_safety() || !value || !from.type) { return {}; }
+
+    // A packed struct made of raw bits has each field checked as its own type
+    if (const auto st{value->type->get_data().as_opt<sema::types::struct_t>()};
+        st && st->is_bit_packed()) {
+        auto& type{*value->type};
+        return packed_fields_guard(spill(*value, type, false), src);
     }
 
-    auto&      enum_type{*value->type};
-    const auto en{enum_type.get_data().as_opt<sema::types::enum_t>()};
-    const auto n{comp_.nominal_of(enum_type)};
+    if (!sema::is_integer(from.type->get_kind())) { return {}; }
+    const auto en{value->type->get_data().as_opt<sema::types::enum_t>()};
+    const auto n{comp_.nominal_of(*value->type)};
     if (!en || en->non_exhaustive || !n || n->enum_values.empty()) { return {}; }
 
     // A value known at compile time to land on a variant needs no check
@@ -1503,11 +1538,52 @@ auto analyzer::enum_cast_guard(const operand&    cast,
         if (exact && std::ranges::contains(n->enum_values, *exact)) { return {}; }
     }
 
+    return enum_value_guard(*value, src);
+}
+
+auto analyzer::packed_fields_guard(const place& whole, const source& src) -> result<void> {
+    const auto& st{whole.pointee->get_data().as<sema::types::struct_t>()};
+    for (usize i{0}; i < st.fields.size(); ++i) {
+        auto&      field_type{st.type_at(i)};
+        const auto at{packed_place(whole, i, field_type)};
+        const auto inner{field_type.get_data().as_opt<sema::types::struct_t>()};
+        if (inner && inner->is_bit_packed()) {
+            TRY(packed_fields_guard(at, src));
+        } else if (field_type.get_kind() == sema::type_kind::ENUM) {
+            TRY(enum_value_guard(packed_read(at), src));
+        } else if (field_type.get_kind() == sema::type_kind::REFERENCE) {
+            // A reference is never null
+            auto&            usize_type{builtin(sema::type_kind::USIZE)};
+            auto&            bool_type{builtin(sema::type_kind::BOOL)};
+            const gir::value address{
+                builder_.emit_cast(instruction_kind::INT_FROM_PTR, packed_read(at), usize_type),
+                usize_type};
+            const gir::value set{
+                builder_.emit_binary(instruction_kind::NE, address, usize_constant(0), bool_type),
+                bool_type};
+            TRY(guard(set, "null reference", src));
+        }
+    }
+
+    return {};
+}
+
+auto analyzer::enum_value_guard(const gir::value& value, const source& src) -> result<void> {
+    const auto en{value.type->get_data().as_opt<sema::types::enum_t>()};
+    const auto n{comp_.nominal_of(*value.type)};
+    if (!en || en->non_exhaustive || !n || n->enum_values.empty()) { return {}; }
+
+    // An enum with a variant for every value of its integer can't hold a wrong one
+    if (const auto bits{domain_of(en->underlying).bits};
+        bits < 64 && n->enum_values.size() >= (u64{1} << bits)) {
+        return {};
+    }
+
     // Valid when the raw value is any variant's, compared in the enum's own integer type
     auto&                    underlying{en->underlying};
     auto&                    pool{comp_.constants()};
     auto&                    bool_type{builtin(sema::type_kind::BOOL)};
-    const gir::value         raw{builder_.emit_cast(instruction_kind::BIT_CAST, *value, underlying),
+    const gir::value         raw{builder_.emit_cast(instruction_kind::BIT_CAST, value, underlying),
                                  underlying};
     stdx::option<gir::value> ok;
     for (const auto& variant : n->enum_values) {

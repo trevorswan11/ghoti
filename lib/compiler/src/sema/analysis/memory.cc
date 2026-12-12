@@ -1538,6 +1538,14 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     if (destination.ranged) {
         TRY(check_excluded(*destination.ranged, stored, *destination.pointee, src));
     }
+    if (destination.non_null) {
+        if (const auto held{comptime_value(stored)};
+            held && known_is<ip::nullptr_value>(comp_.constants(), *held)) {
+            return comp_.report(
+                u_, src, sema::error::TYPE_MISMATCH, "A slice's pointer is never null");
+        }
+        TRY(check_not_null(TRY(as_runtime(stored, src)), src));
+    }
 
     // Storing `undefined` leaves the slot as it is, so nothing is emitted
     const auto known{comptime_value(value)};

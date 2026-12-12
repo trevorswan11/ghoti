@@ -1821,8 +1821,11 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     case builtin_t::REFERENCE:
         TRY(alignment());
         return interned_type(ctx.get_reference(mods, child));
-    case builtin_t::SLICE:
-        return interned_type(ctx.get_slice(mods, TRY(flag("sentinel")), child, TRY(alignment())));
+    case builtin_t::SLICE: {
+        const bool sentinel{TRY(flag("sentinel"))};
+        if (sentinel) { TRY(check_sentinel_element(child, src)); }
+        return interned_type(ctx.get_slice(mods, sentinel, child, TRY(alignment())));
+    }
     default: break;
     }
 
@@ -1830,8 +1833,9 @@ auto analyzer::builtin_shaped_type(syntax::builtin_t    which,
     const auto len{len_index ? int_of(pool, *len_index) : stdx::none};
     const auto small{len ? len->to_u128() : stdx::none};
     if (!small) { return missing("len"); }
-    return interned_type(
-        ctx.get_array(mods, TRY(flag("sentinel")), static_cast<usize>(*small), child));
+    const bool sentinel{TRY(flag("sentinel"))};
+    if (sentinel) { TRY(check_sentinel_element(child, src)); }
+    return interned_type(ctx.get_array(mods, sentinel, static_cast<usize>(*small), child));
 }
 
 auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> result<operand> {
