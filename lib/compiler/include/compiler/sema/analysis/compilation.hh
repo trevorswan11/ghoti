@@ -864,11 +864,11 @@ class compilation {
     // The ctor an impl target's call names, with the arguments written
     [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
         -> result<stdx::option<ctor_call>>;
-    // Matches `call` to `target`'s ctor instance at any depth, binding named params
     // Binds an impl's parameter in `a`, a pack parameter to the values its array holds
     auto bind_impl_param(analyzer& a, const module_t& m, inst_id param, ip::index value) -> void;
     // A pack's values as one array, which an impl binds a pack parameter to
     [[nodiscard]] auto pack_array(gsl::span<const ip::index> values) -> ip::index;
+    // Matches `call` to `target`'s ctor instance at any depth, binding named params
     [[nodiscard]] auto unify_impl_target(const impl_entry&        entry,
                                          gsl::span<const inst_id> params,
                                          inst_id                  call,

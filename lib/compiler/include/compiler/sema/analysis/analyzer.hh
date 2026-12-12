@@ -126,8 +126,7 @@ class analyzer {
     // The types a `where` item's subject names: one, or each of a pack's as `Ts...` does
     [[nodiscard]] auto where_subjects(gsl::span<const inst_id> subject, const source& at)
         -> result<std::vector<gsl::not_null<sema::type*>>>;
-    // The failure of `subject: iface`, as the `index`th item of a `where` clause, none when it
-    // holds
+    // The failure of `subject: iface`, as the `index` item of a `where` clause
     [[nodiscard]] auto
     unmet_bound(usize index, sema::type& subject, sema::type& iface, const source& at)
         -> result<stdx::option<where_failure>>;

@@ -236,8 +236,7 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         const bool pack{(p.u32_field() & flags::PARAM_PACK) != 0};
         const auto written{written_type(m, type_body)};
 
-        // A pack of types is checked as one element, a stand-in its `Ts...: I` bounds, named
-        // `Ts...` so the impl reads as `Many(Ts...)`
+        // A pack of types is checked as one element named `Ts...` so the impl reads nicely
         if (pack && written == well_known::type_type) {
             auto& stand_in{make_stand_in(u, lasting_name(fmt::format("{}...", name)), "impl")};
             const std::array elements{stand_in.get_ip_index()};
@@ -540,8 +539,7 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
         return j / 32 < ctor->pack_mask.size() && ((ctor->pack_mask[j / 32] >> (j % 32)) & 1U) != 0;
     }};
 
-    // An argument naming a parameter binds it, a ctor call unifies with the instance passed,
-    // and any other is fixed. A pack parameter spread last takes every argument left
+    // An argument naming a parameter binds it, a ctor call unifies with the instance passed
     if (ctor->args.size() >
         values.size() + (!ctor->args.empty() && spread(ctor->args.size() - 1))) {
         return false;
