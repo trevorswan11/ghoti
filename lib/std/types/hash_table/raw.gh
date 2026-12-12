@@ -25,14 +25,15 @@ const Bucket = bucket_.Bucket;
 const TableLayout = bucket_.TableLayout;
 const capacity_to_buckets = bucket_.capacity_to_buckets;
 const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
-const maximum_buckets_in = bucket_.maximum_buckets_in;
-const offset_from = bucket_.offset_from;
 
 pub const RawTable = fn(comptime T: type): type {
     return struct {
         table: RawTableInner,
 
         const Self = @This();
+
+        /// TODO(tcs) #1063: Functions with an `impl` parameter can't read `layout` yet,
+        /// so they call `TableLayout.new(T)` themselves
         const layout: TableLayout = .new(T);
 
         /// An empty table, which allocates nothing.
@@ -40,13 +41,8 @@ pub const RawTable = fn(comptime T: type): type {
 
         /// Allocates a new hash table using the given allocator, with at least enough capacity for
         /// inserting the given number of elements without reallocating.
-        pub const with_capacity = fn(
-            allocator: Allocator,
-            cap: usize,
-        ): Result(Self, AllocError) {
-            return .{
-                .table = .with_capacity(allocator, layout, cap)?,
-            };
+        pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
+            return .of(.{ .table = .with_capacity(allocator, layout, cap)? });
         };
 
         /// Deallocates the table.
@@ -67,6 +63,21 @@ pub const RawTable = fn(comptime T: type): type {
             return self.table.allocation_size_or_zero(layout);
         };
 
+        /// Returns pointer to one past last `data` element in the table as viewed from
+        /// the start point of the allocation.
+        ///
+        /// The returned pointer is only valid while the table's allocation is.
+        @[inline(.always)] const data_end = fn(&self): ^mut T {
+            return self.table.data_end(T);
+        };
+
+        /// Returns a pointer to the first `data` element in the table.
+        ///
+        /// This is the element in the last bucket.
+        @[inline(.always)] const data_start = fn(&self): ^mut T {
+            return self.data_end() - self.num_buckets();
+        };
+
         /// Returns the index of a bucket from a `Bucket`.
         @[inline(.always)] pub const bucket_index = fn(&self, buck: &Bucket(T)): usize {
             return buck.to_base_index(self.data_end());
@@ -74,39 +85,16 @@ pub const RawTable = fn(comptime T: type): type {
 
         /// Returns a pointer to an element in the table.
         ///
-        /// The caller must ensure that the `RawTable` outlives the returned [`Bucket<T>`],
-        /// otherwise using it may result in `undefined behavior`.
+        /// The returned `Bucket` is only valid while the table's allocation is.
         @[inline(.always)] pub const bucket = fn(&self, index: usize): Bucket(T) {
-            // If size_of::<T>() != 0 then return a pointer to the `element` in the `data part` of the table
-            // (we start counting from "0", so that in the expression T[n], the "n" index actually one less than
-            // the "buckets" number of our `RawTable`, i.e. "n = RawTable::num_buckets() - 1"):
-            //
-            //           `table.bucket(3).as_ptr()` returns a pointer that points here in the `data`
-            //           part of the `RawTable`, i.e. to the start of T3 (see `Bucket::as_ptr`)
-            //                  |
-            //                  |               `base = self.data_end()` points here
-            //                  |               (to the start of CT0 or to the end of T0)
-            //                  v                 v
-            // [Pad], T_n, ..., |T3|, T2, T1, T0, |CT0, CT1, CT2, CT3, ..., CT_n, CTa_0, CTa_1, ..., CTa_m
-            //                     ^                                              \__________  __________/
-            //        `table.bucket(3)` returns a pointer that points                        \/
-            //         here in the `data` part of the `RawTable` (to              additional control bytes
-            //         the end of T3)                                              `m = Group::WIDTH - 1`
-            //
-            // where: T0...T_n  - our stored data;
-            //        CT0...CT_n - control bytes or metadata for `data`;
-            //        CTa_0...CTa_m - additional control bytes (so that the search with loading `Group` bytes from
-            //                        the heap works properly, even if the result of `h1(hash) & self.table.bucket_mask`
-            //                        is equal to `self.table.bucket_mask`). See also `RawTableInner::set_ctrl` function.
-            //
-            // P.S. `h1(hash) & self.table.bucket_mask` is the same as `hash as usize % self.num_buckets()` because the number
-            // of buckets is a power of two, and `self.table.bucket_mask = self.num_buckets() - 1`.
             @assert(self.table.bucket_mask != 0);
             @assert(index < self.num_buckets());
             return .from_base_index(self.data_end(), index);
         };
 
         /// Erases an element from the table.
+        ///
+        /// The caller frees anything the element owns.
         @[inline(.always)] pub const erase = fn(&mut self, item: &Bucket(T)): void {
             let index = self.bucket_index(item);
             self.table.erase(index);
@@ -117,7 +105,7 @@ pub const RawTable = fn(comptime T: type): type {
         /// This also returns an index to the newly free bucket.
         @[inline(.always)] pub const remove = fn(&mut self, item: &Bucket(T)): Pair(T, usize) {
             self.erase(item);
-            return .new(item.read(), self.bucket_index(&item));
+            return .new(item.read(), self.bucket_index(item));
         };
 
         // TODO(tcs) #943: Just use a tuple
@@ -145,13 +133,286 @@ pub const RawTable = fn(comptime T: type): type {
             };
         };
 
-        /// Returns pointer to one past last `data` element in the table as viewed from
-        /// the start point of the allocation.
+        /// Finds and removes an element from the table, returning it.
+        pub const remove_entry = fn(
+            &mut self,
+            hash: u64,
+            eq: impl Fn(item: &T): bool,
+        ): Option(T) {
+            let found = self.find(hash, eq)?;
+            return .of(self.remove(&found).first);
+        };
+
+        /// Marks all table buckets as empty.
         ///
-        /// The caller must ensure that the `RawTable` outlives the returned pointer,
-        /// otherwise using it may result in `undefined behavior`.
-        @[inline(.always)] const data_end = fn(&self): ^mut T {
-            return self.table.date_end(T);
+        /// The caller frees anything the elements own first.
+        pub const clear = fn(&mut self): void {
+            self.table.clear();
+        };
+
+        /// Shrinks the table to fit `max(self.len(), min_size)` elements.
+        pub const shrink_to = fn(
+            &mut self,
+            allocator: Allocator,
+            min_size: usize,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(void, AllocError) {
+            const table_layout: TableLayout = .new(T);
+
+            // Calculate the minimal number of elements that we need to reserve
+            // space for.
+            let size = @max(self.table.items, min_size);
+            if (size == 0) {
+                self.deinit(allocator);
+                return .done;
+            }
+
+            // Calculate the number of buckets that we need for this number of
+            // elements. If the calculation overflows then the requested bucket
+            // count must be larger than what we have right now and nothing needs
+            // to be done.
+            let .some(|min_buckets|) = capacity_to_buckets(size, table_layout) else return .done;
+
+            // If we have more buckets than we need, shrink the table.
+            if (min_buckets < self.num_buckets()) {
+                // Fast path if the table is empty
+                if (self.table.items == 0) {
+                    let new_inner = RawTableInner.with_capacity(allocator, table_layout, size)?;
+                    self.deinit(allocator);
+                    self.table = new_inner;
+                } else {
+                    self.resize(allocator, size, hasher)?;
+                }
+            }
+            return .done;
+        };
+
+        /// Ensures that at least `additional` items can be inserted into the table
+        /// without reallocation.
+        ///
+        /// If allocation fails the table is left unchanged.
+        @[inline(.always)] pub const reserve = fn(
+            &mut self,
+            allocator: Allocator,
+            additional: usize,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(void, AllocError) {
+            if (additional > self.table.growth_left) {
+                @branchHint(.unlikely);
+                return self.reserve_rehash(allocator, additional, hasher);
+            }
+            return .done;
+        };
+
+        /// Out-of-line slow path for `reserve`.
+        ///
+        /// Only call this with `additional > self.table.growth_left`. Otherwise the empty
+        /// singleton could be rehashed in place.
+        const reserve_rehash = fn(
+            &mut self,
+            allocator: Allocator,
+            additional: usize,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(void, AllocError) {
+            let rehash = fn(table: &RawTableInner, index: usize): u64 {
+                return hasher(table.bucket(T, index).as_ref());
+            };
+
+            return self.table.reserve_rehash_inner(allocator, additional, &rehash, .new(T));
+        };
+
+        /// Allocates a new table of a different size and moves the contents of the
+        /// current table into it.
+        ///
+        /// If allocation fails, the table is left unchanged.
+        const resize = fn(
+            &mut self,
+            allocator: Allocator,
+            cap: usize,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(void, AllocError) {
+            let rehash = fn(table: &RawTableInner, index: usize): u64 {
+                return hasher(table.bucket(T, index).as_ref());
+            };
+
+            return self.table.resize_inner(allocator, cap, &rehash, .new(T));
+        };
+
+        /// Inserts a new element into the table, and returns its raw bucket.
+        ///
+        /// This does not check if the given element already exists in the table.
+        pub const insert = fn(
+            &mut self,
+            allocator: Allocator,
+            hash: u64,
+            value: T,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(Bucket(T), AllocError) {
+            let mut index = self.table.find_insert_index(hash);
+
+            // We can avoid growing the table once we have reached our load
+            // factor if we are replacing a tombstone. This works since the
+            // number of EMPTY slots does not change in this case.
+            let old_ctrl = *self.table.ctrl_ptr(index);
+            if (self.table.growth_left == 0 and old_ctrl.special_is_empty()) {
+                @branchHint(.unlikely);
+                self.reserve(allocator, 1, hasher)?;
+                index = self.table.find_insert_index(hash);
+            }
+            return .of(self.insert_at_index(hash, index, value));
+        };
+
+        /// Inserts a new element into the table, and returns a mutable reference to it.
+        ///
+        /// This does not check if the given element already exists in the table.
+        pub const insert_entry = fn(
+            &mut self,
+            allocator: Allocator,
+            hash: u64,
+            value: T,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(&mut T, AllocError) {
+            return .of(self.insert(allocator, hash, value, hasher)?.as_mut());
+        };
+
+        /// Inserts a new element into the table, without growing the table.
+        ///
+        /// There must be enough space in the table to insert the new element.
+        ///
+        /// This does not check if the given element already exists in the table.
+        pub const insert_assume_capacity = fn(&mut self, hash: u64, value: T): Bucket(T) {
+            let .{ .first = |index|, .second = |old_ctrl| } = self.table.prepare_insert_index(hash);
+            let buck = self.bucket(index);
+
+            // If we are replacing a DELETED entry then we don't need to update
+            // the load counter.
+            self.table.growth_left -= @intFromBool(old_ctrl.special_is_empty());
+
+            buck.write(value);
+            self.table.items += 1;
+            return buck;
+        };
+
+        /// Temporarily removes a bucket, applying the given function to the removed
+        /// element and optionally put back the returned value in the same bucket.
+        ///
+        /// Returns tag for bucket if the bucket is emptied out.
+        ///
+        /// This does not check if the given bucket is actually occupied.
+        pub const replace_bucket_with = fn(
+            &mut self,
+            buck: &Bucket(T),
+            f: impl Fn(item: T): Option(T),
+        ): Option(Tag) {
+            let index = self.bucket_index(buck);
+            let old_ctrl = *self.table.ctrl_ptr(index);
+            @assert(self.is_bucket_full(index));
+            let old_growth_left = self.table.growth_left;
+            let item = self.remove(buck).first;
+            if (f(item)) |new_item| {
+                self.table.growth_left = old_growth_left;
+                self.table.set_ctrl(index, old_ctrl);
+                self.table.items += 1;
+                self.bucket(index).write(new_item);
+                return .empty;
+            }
+            return .of(old_ctrl);
+        };
+
+        /// Searches for an element in the table. If the element is not found,
+        /// returns `.fail(index)` with the index of a slot where an element
+        /// with the same hash could be inserted.
+        ///
+        /// This function may resize the table if additional space is required for
+        /// inserting an element.
+        pub const find_or_find_insert_index = fn(
+            &mut self,
+            allocator: Allocator,
+            hash: u64,
+            eq: impl Fn(item: &T): bool,
+            hasher: impl Fn(item: &T): u64,
+        ): Result(Result(Bucket(T), usize), AllocError) {
+            self.reserve(allocator, 1, hasher)?;
+
+            let eq_index = fn(index: usize): bool {
+                return eq(self.bucket(index).as_ref());
+            };
+
+            let found = self.table.find_or_find_insert_index_inner(hash, &eq_index);
+            if (found) |index| return .of(.of(self.bucket(index)));
+            let .err(|index|) = found else unreachable;
+            return .of(.fail(index));
+        };
+
+        /// Inserts a new element into the table at the given index with the given hash,
+        /// and returns its raw bucket.
+        ///
+        /// `index` must have come from `find_or_find_insert_index`, with no changes to the
+        /// table since.
+        @[inline(.always)] pub const insert_at_index = fn(
+            &mut self,
+            hash: u64,
+            index: usize,
+            value: T,
+        ): Bucket(T) {
+            return self.insert_tagged_at_index(.new(hash), index, value);
+        };
+
+        /// Inserts a new element into the table at the given index with the given tag,
+        /// and returns its raw bucket.
+        ///
+        /// `index` must have come from `find_or_find_insert_index`, with no changes to the
+        /// table since.
+        @[inline(.always)] pub const insert_tagged_at_index = fn(
+            &mut self,
+            tag: Tag,
+            index: usize,
+            value: T,
+        ): Bucket(T) {
+            let old_ctrl = *self.table.ctrl_ptr(index);
+            self.table.record_item_insert_at(index, old_ctrl, tag);
+
+            let buck = self.bucket(index);
+            buck.write(value);
+            return buck;
+        };
+
+        /// Searches for an element in the table.
+        pub const find = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(Bucket(T)) {
+            let eq_index = fn(index: usize): bool {
+                return eq(self.bucket(index).as_ref());
+            };
+
+            let index = self.table.find_inner(hash, &eq_index)?;
+            return .of(self.bucket(index));
+        };
+
+        /// Gets a reference to an element in the table.
+        pub const get = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
+            return .of(self.find(hash, eq)?.as_ref());
+        };
+
+        /// Gets a mutable reference to an element in the table.
+        pub const get_mut = fn(&mut self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut T) {
+            return .of(self.find(hash, eq)?.as_mut());
+        };
+
+        /// Gets a reference to an element in the table at the given bucket index.
+        pub const get_bucket = fn(&self, index: usize): Option(&T) {
+            return .of(self.checked_bucket(index)?.as_ref());
+        };
+
+        /// Gets a mutable reference to an element in the table at the given bucket index.
+        pub const get_bucket_mut = fn(&mut self, index: usize): Option(&mut T) {
+            return .of(self.checked_bucket(index)?.as_mut());
+        };
+
+        /// Returns a pointer to an element in the table, if the bucket at `index` is full.
+        pub const checked_bucket = fn(&self, index: usize): Option(Bucket(T)) {
+            if (index < self.num_buckets() and self.is_bucket_full(index)) {
+                return .of(self.bucket(index));
+            }
+            return .empty;
         };
 
         /// Returns the number of elements the map can hold without reallocating.
@@ -181,6 +442,29 @@ pub const RawTable = fn(comptime T: type): type {
         /// Asserts that the index is less than the number of buckets
         @[inline(.always)] pub const is_bucket_full = fn(&self, index: usize): bool {
             return self.table.is_bucket_full(index);
+        };
+
+        /// Returns a copy of the table in a new allocation.
+        ///
+        /// Elements are copied bytewise, so anything they own is shared with the original.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
+            if (self.table.is_empty_singleton()) return .of(.empty);
+
+            let mut result: Self = .{
+                .table = .new(allocator, layout, self.num_buckets())?,
+            };
+            let ctrl_bytes = self.table.num_ctrl_bytes();
+            @memcpy(
+                @sliceFromPtr(result.table.ctrl, ctrl_bytes),
+                @sliceFromPtr(self.table.ctrl, ctrl_bytes),
+            );
+            if comptime (@sizeOf(T) != 0) {
+                let n = self.num_buckets();
+                @memcpy(@sliceFromPtr(result.data_start(), n), @sliceFromPtr(self.data_start(), n));
+            }
+            result.table.items = self.table.items;
+            result.table.growth_left = self.table.growth_left;
+            return .of(result);
         };
     };
 };
