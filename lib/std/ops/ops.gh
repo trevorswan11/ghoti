@@ -1,4 +1,5 @@
-//! The protocols behind postfix `?` and `!`.
+//! The protocols behind postfix `?` and `!`, and the success wrapping a fixed result type does.
 pub const Flow = builtin.Flow;
 pub const Unwrappable = builtin.Unwrappable;
 pub const Rewrappable = builtin.Rewrappable;
+pub const Wrappable = builtin.Wrappable;

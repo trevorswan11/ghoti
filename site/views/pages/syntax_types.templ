@@ -212,6 +212,14 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 				<li>It uses the same word a <code>match</code> uses to take it apart, as in <code>{ ".some(|x|)" }</code></li>
 			</ul>
 		</li>
+		<li>
+			A type that implements <code>{ "builtin.Wrappable" }</code> takes a value of its <code>Output</code> where it's expected: a <code>return</code>, a typed binding or an argument. <code>Option(T)</code> and <code>Result(T, E)</code> wrap a <code>T</code>, so <code>{ "return n * 10;" }</code> in a function returning <code>{ "Result(u32, E)" }</code> is <code>{ ".ok(n * 10)" }</code>
+			<ul>
+				<li>Only the success side: an <code>E</code> is never wrapped, and failures are written out as <code>{ ".err(e)" }</code></li>
+				<li>One level only, so an <code>i32</code> doesn't become an <code>{ "Option(Option(i32))" }</code>, and never between an operator's operands: <code>{ "o == 1" }</code> stays an error</li>
+				<li>A user type opts in with <code>{ "impl builtin.Wrappable for T { const Output = U; pub const from_output = fn(v: U): T { ... }; }" }</code></li>
+			</ul>
+		</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

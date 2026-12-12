@@ -30,6 +30,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Flow", "std.ops.Flow"},
     std_name{"Unwrappable", "std.ops.Unwrappable"},
     std_name{"Rewrappable", "std.ops.Rewrappable"},
+    std_name{"Wrappable", "std.ops.Wrappable"},
     std_name{"TypeInfo", "std.meta.TypeInfo"},
     std_name{"IntInfo", "std.meta.IntInfo"},
     std_name{"FloatInfo", "std.meta.FloatInfo"},

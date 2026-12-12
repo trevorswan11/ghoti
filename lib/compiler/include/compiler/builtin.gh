@@ -117,6 +117,14 @@ pub const Rewrappable = interface {
     pub const from_residual = fn(r: From): @This();
 };
 
+/// A type a success value of `Output` wraps into wherever the type is expected, as a `return` of
+/// an `i32` from a function returning `Option(i32)` does. Never the error side, and one level only
+pub const Wrappable = interface {
+    Output: type;
+
+    pub const from_output = fn(v: Output): @This();
+};
+
 /// A value of type `T`, or none.
 pub const Option = fn(comptime T: type): type {
     return union(enum) {
@@ -377,6 +385,13 @@ impl(T: type) Rewrappable for Option(T) {
     };
 }
 
+impl(T: type) Wrappable for Option(T) {
+    const Output = T;
+    pub const from_output = fn(v: T): @This() {
+        return .{ .some = v };
+    };
+}
+
 /// A success value of type `T` or an error of type `E`.
 pub const Result = fn(comptime T: type, comptime E: type): type {
     return union(enum) {
@@ -614,6 +629,13 @@ impl(T: type, E: type) Rewrappable for Result(T, E) {
     const From = E;
     pub const from_residual = fn(r: E): @This() {
         return .{ .err = r };
+    };
+}
+
+impl(T: type, E: type) Wrappable for Result(T, E) {
+    const Output = T;
+    pub const from_output = fn(v: T): @This() {
+        return .{ .ok = v };
     };
 }
 

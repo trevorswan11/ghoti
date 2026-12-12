@@ -1334,6 +1334,17 @@ class analyzer {
     [[nodiscard]] auto reject_runtime_to_comptime(const operand& op,
                                                   sema::type&    target,
                                                   const source&  src) -> result<void>;
+    // What a mismatch with a `target` that wraps success values adds: the type it wraps
+    [[nodiscard]] auto wrap_hint(const sema::type& from, sema::type& target, const source& src)
+        -> result<std::string>;
+    // Whether every value meeting at `m` is a `target` or one `target`'s success wrapping takes
+    [[nodiscard]] auto merge_wraps(merge_ref m, sema::type& target, const source& src)
+        -> result<bool>;
+    // `op` as a `target` that wraps its success values, as a `return` of an `i32` from a function
+    // returning `Option(i32)` does, none where `target` doesn't wrap it
+    [[nodiscard]] auto
+    wrap_success(const operand& op, sema::type& target, const source& src, const use_site& site)
+        -> result<stdx::option<operand>>;
     // `coerce`, reporting a missing conversion in the words of `site`
     [[nodiscard]] auto
     coerce_to(const operand& op, sema::type& target, const source& src, const use_site& site)
