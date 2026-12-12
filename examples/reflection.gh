@@ -7,7 +7,7 @@ const Point = @Struct(
         .{
             .name = "z",
             .type = i32,
-            .default_value = .of(@ptrCast(^opaque, ^1)),
+            .default_value = .some(@ptrCast(^opaque, ^1)),
         },
     },
 );

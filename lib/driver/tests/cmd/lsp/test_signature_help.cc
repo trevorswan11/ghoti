@@ -75,7 +75,7 @@ TEST_CASE("signature help on a builtin reads the builtin table") {
     // A default holding a call and a variadic tail each stay one parameter
     const auto pointer = help_at("const P = @Pointer(u8, true, false, );\n", {0, 35});
     REQUIRE_FALSE(pointer.is_null());
-    CHECK(active_parameter(pointer) == "alignment: Option(usize) = .empty");
+    CHECK(active_parameter(pointer) == "alignment: Option(usize) = .none");
     const auto call = help_at("const f = fn(a: i32, b: i32): i32 { return a + b; };\n"
                               "const r = @call(.auto, f, 1, 2);\n",
                               {1, 30});

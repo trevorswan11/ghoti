@@ -92,8 +92,8 @@ test Alignment.of {
 }
 
 test Alignment.from_byte_units_optional {
-    @expect(Alignment.from_byte_units_optional(.of(16uz)) == .of(Alignment.@"16"));
-    @expect(Alignment.from_byte_units_optional(.empty) == .none);
+    @expect(Alignment.from_byte_units_optional(.some(16uz)) == .some(Alignment.@"16"));
+    @expect(Alignment.from_byte_units_optional(.none) == .none);
 }
 
 test Alignment "orders by strictness, with max and min" {

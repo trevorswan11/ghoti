@@ -606,6 +606,12 @@ class analyzer {
     [[nodiscard]] auto dyn_interface(sema::type& t) -> stdx::option<sema::type&>;
     // Whether `owner` has `name` itself or from an impl the type alone picks
     [[nodiscard]] auto has_direct_member(sema::type& owner, std::string_view name) -> result<bool>;
+    // `.tag(x)` as the variant `tag` of the tagged union `target`, none when `tag` isn't a field
+    [[nodiscard]] auto variant_call(sema::type&          target,
+                                    std::string_view     name,
+                                    gsl::span<const ref> args,
+                                    const source&        call_src,
+                                    const source&        name_src) -> result<stdx::option<operand>>;
     // The field call `inst` through the impl whose interface its expected type `wanted` fixes
     [[nodiscard]] auto call_by_result(inst_id inst, sema::type& wanted, const source& src)
         -> result<operand>;

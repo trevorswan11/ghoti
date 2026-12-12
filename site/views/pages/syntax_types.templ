@@ -205,6 +205,13 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 			</ul>
 		</li>
 		<li>Generated types are done at compile time and functions which wish to return a type must have compile-time known parameters like types or integral constants</li>
+		<li>
+			Where the type is known, <code>{ ".tag(x)" }</code> builds the variant <code>tag</code> of a tagged union, as <code>{ ".{ .tag = x }" }</code> does, and a bare <code>.tag</code> builds a variant that holds nothing
+			<ul>
+				<li><code>{ "let h: Hand = .pen(3);" }</code>, <code>{ "let o: Option(i32) = .some(5);" }</code>, <code>{ "return .err(e);" }</code> and <code>{ "let r: Result(void, E) = .ok;" }</code></li>
+				<li>It uses the same word a <code>match</code> uses to take it apart, as in <code>{ ".some(|x|)" }</code></li>
+			</ul>
+		</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

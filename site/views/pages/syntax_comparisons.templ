@@ -8,7 +8,7 @@ templ SyntaxComparisonsPage() {
 			<ul>
 				<li><code>PartialEquatable</code>: <code>==</code> and <code>!=</code>, through <code>eq</code>. Floats implement it, NaN equal to nothing</li>
 				<li><code>Equatable</code>: <code>a == a</code> { "for" } every <code>a</code>, so the type is safe as a hash map key or in a sort. It adds no methods</li>
-				<li><code>PartialComparable</code>: <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>, through <code>partial_cmp</code>, which returns <code>.empty</code> { "for" } values that don't order, like a NaN</li>
+				<li><code>PartialComparable</code>: <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>, through <code>partial_cmp</code>, which returns <code>.none</code> { "for" } values that don't order, like a NaN</li>
 				<li><code>Comparable</code>: a total order, through <code>cmp</code>, plus <code>max</code>, <code>min</code> and <code>clamp</code>. A <code>Comparable</code> type's <code>partial_cmp</code> answers through its <code>cmp</code>, so the two can't disagree</li>
 			</ul>
 		</li>
@@ -18,7 +18,7 @@ templ SyntaxComparisonsPage() {
 	<h2>Operators</h2>
 	<ul>
 		<li><code>==</code> calls <code>eq</code>, and the ordering operators call <code>partial_cmp</code>, on any struct or union that implements the interface</li>
-		<li>An untyped side takes the other side's type, as <code>{ "p == .{ .x = 1, .y = 2 }" }</code>, and a <code>.name</code> the type has no field for is its declaration, as <code>opt == .empty</code></li>
+		<li>An untyped side takes the other side's type, as <code>{ "p == .{ .x = 1, .y = 2 }" }</code>, and a <code>.name</code> the type has no field for is its declaration, as <code>list == .empty</code> for an <code>ArrayList</code></li>
 		<li>Comparing a type without the interface is an error, with a note saying which impl to add</li>
 		<li>Comparisons of known values fold at compile time</li>
 	</ul>
@@ -31,7 +31,7 @@ templ SyntaxComparisonsPage() {
 				<li>Floats: only the partial two, since NaN equals nothing. <code>std.math.total_cmp</code> orders every float, NaNs included, and <code>std.math.total_order(f64)</code> sorts by it</li>
 				<li>Slices and arrays: as their elements do, comparing element by element and ordering lexicographically, a prefix first. <code>"abc" == "abc"</code> holds at runtime too</li>
 				<li><code>type</code>: only equality</li>
-				<li><code>Option</code> and <code>Result</code>: as their payloads do; <code>.empty</code> orders before any value</li>
+				<li><code>Option</code> and <code>Result</code>: as their payloads do; <code>.none</code> orders before any value</li>
 			</ul>
 		</li>
 	</ul>

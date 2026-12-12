@@ -10,6 +10,6 @@ impl std.io.Writer for CountingWriter {
     const Error = std.io.Error;
     pub const write = fn(&mut self, bytes: []u8): std.Result(usize, std.io.Error) {
         self.count += bytes.len;
-        return .of(bytes.len);
+        return .ok(bytes.len);
     };
 }

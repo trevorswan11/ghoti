@@ -393,28 +393,28 @@ const find_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T): 
             let a = matcher.block(slice.ptr + i);
             let b = matcher.block(slice.ptr + i + n);
             if (any_set(a | b)) {
-                if (any_set(a)) return .of(i + first_hit(n, hits(n, a)));
-                return .of(i + n + first_hit(n, hits(n, b)));
+                if (any_set(a)) return .some(i + first_hit(n, hits(n, a)));
+                return .some(i + n + first_hit(n, hits(n, b)));
             }
         }
         if (i + n <= slice.len) {
             let a = matcher.block(slice.ptr + i);
-            if (any_set(a)) return .of(i + first_hit(n, hits(n, a)));
+            if (any_set(a)) return .some(i + first_hit(n, hits(n, a)));
             i += n;
         }
         // The last block overlaps lanes already searched, which held no match
         if (i < slice.len) {
             let start = slice.len - n;
             let a = matcher.block(slice.ptr + start);
-            if (any_set(a)) return .of(start + first_hit(n, hits(n, a)));
+            if (any_set(a)) return .some(start + first_hit(n, hits(n, a)));
         }
-        return .empty;
+        return .none;
     }
 
     for (slice[i..], i..) |&x, j| {
-        if (matcher.item(x)) return .of(j);
+        if (matcher.item(x)) return .some(j);
     }
-    return .empty;
+    return .none;
 };
 
 const rfind_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T): std.Option(usize) {
@@ -429,28 +429,28 @@ const rfind_by = fn(comptime T: type, comptime M: type, matcher: M, slice: []T):
             let b = matcher.block(slice.ptr + end - n);
             let a = matcher.block(slice.ptr + end - 2 * n);
             if (any_set(a | b)) {
-                if (any_set(b)) return .of(end - n + last_hit(n, hits(n, b)));
-                return .of(end - 2 * n + last_hit(n, hits(n, a)));
+                if (any_set(b)) return .some(end - n + last_hit(n, hits(n, b)));
+                return .some(end - 2 * n + last_hit(n, hits(n, a)));
             }
         }
         if (end >= n) {
             let a = matcher.block(slice.ptr + end - n);
-            if (any_set(a)) return .of(end - n + last_hit(n, hits(n, a)));
+            if (any_set(a)) return .some(end - n + last_hit(n, hits(n, a)));
             end -= n;
         }
         // The first block overlaps lanes already searched, which held no match
         if (end > 0) {
             let a = matcher.block(slice.ptr);
-            if (any_set(a)) return .of(last_hit(n, hits(n, a)));
+            if (any_set(a)) return .some(last_hit(n, hits(n, a)));
         }
-        return .empty;
+        return .none;
     }
 
     while (end != 0) {
         end -= 1;
-        if (matcher.item(slice[end])) return .of(end);
+        if (matcher.item(slice[end])) return .some(end);
     }
-    return .empty;
+    return .none;
 };
 
 const count_by = fn(
@@ -522,8 +522,8 @@ const count_by = fn(
 };
 
 const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Option(usize) {
-    if (needle.len > haystack.len) return .empty;
-    if (needle.len == 0) return .of(0);
+    if (needle.len > haystack.len) return .none;
+    if (needle.len == 0) return .some(0);
     if (needle.len == 1) return find_item(T, .scalar, false, haystack, needle[0]);
 
     // Every position a match can start at is below `starts`
@@ -544,7 +544,7 @@ const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opti
             let mut h = hits(n, m);
             while (h != 0) : (h &= h - 1) {
                 let at = i + first_hit(n, h);
-                if (sequence_middle_matches(T, haystack, at, needle)) return .of(at);
+                if (sequence_middle_matches(T, haystack, at, needle)) return .some(at);
             }
         }
         if (i < starts) {
@@ -556,21 +556,21 @@ const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opti
             );
             while (h != 0) : (h &= h - 1) {
                 let at = start + first_hit(n, h);
-                if (sequence_middle_matches(T, haystack, at, needle)) return .of(at);
+                if (sequence_middle_matches(T, haystack, at, needle)) return .some(at);
             }
         }
-        return .empty;
+        return .none;
     }
 
     while (i < starts) : (i += 1) {
-        if (eql(T, haystack[i..][0..needle.len], needle)) return .of(i);
+        if (eql(T, haystack[i..][0..needle.len], needle)) return .some(i);
     }
-    return .empty;
+    return .none;
 };
 
 const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Option(usize) {
-    if (needle.len > haystack.len) return .empty;
-    if (needle.len == 0) return .of(haystack.len);
+    if (needle.len > haystack.len) return .none;
+    if (needle.len == 0) return .some(haystack.len);
     if (needle.len == 1) return rfind_item(T, .scalar, false, haystack, needle[0]);
 
     // Positions below `end` are still to be searched
@@ -591,7 +591,7 @@ const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opt
             let mut h = hits(n, m);
             while (h != 0) {
                 let k = last_hit(n, h);
-                if (sequence_middle_matches(T, haystack, base + k, needle)) return .of(base + k);
+                if (sequence_middle_matches(T, haystack, base + k, needle)) return .some(base + k);
                 h = keep_below(n, h, k);
             }
         }
@@ -603,18 +603,18 @@ const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opt
             );
             while (h != 0) {
                 let k = last_hit(n, h);
-                if (sequence_middle_matches(T, haystack, k, needle)) return .of(k);
+                if (sequence_middle_matches(T, haystack, k, needle)) return .some(k);
                 h = keep_below(n, h, k);
             }
         }
-        return .empty;
+        return .none;
     }
 
     while (end != 0) {
         end -= 1;
-        if (eql(T, haystack[end..][0..needle.len], needle)) return .of(end);
+        if (eql(T, haystack[end..][0..needle.len], needle)) return .some(end);
     }
-    return .empty;
+    return .none;
 };
 
 /// How many times `needle` matches without overlap, stopping early once there are `limit`
@@ -642,51 +642,51 @@ const count_up_to = fn(
 };
 
 test find "with each pattern" {
-    @expect(find(u8, .scalar, "abcabc", 'b') == .of(1));
+    @expect(find(u8, .scalar, "abcabc", 'b') == .some(1));
     @expect(find(u8, .scalar, "abcabc", 'z') == .none);
     @expect(find(u8, .scalar, "", 'a') == .none);
 
-    @expect(find(u8, .any, "hello, world", ", ") == .of(5));
+    @expect(find(u8, .any, "hello, world", ", ") == .some(5));
     @expect(find(u8, .any, "hello", "xyz") == .none);
     @expect(find(u8, .any, "hello", "") == .none);
 
-    @expect(find(u8, .not_any, "abc123", "123") == .of(0));
-    @expect(find(u8, .not_any, "123abc", "123") == .of(3));
+    @expect(find(u8, .not_any, "abc123", "123") == .some(0));
+    @expect(find(u8, .not_any, "123abc", "123") == .some(3));
     @expect(find(u8, .not_any, "123123", "123") == .none);
-    @expect(find(u8, .not_any, "abc", "") == .of(0));
+    @expect(find(u8, .not_any, "abc", "") == .some(0));
 
-    @expect(find(u8, .sequence, "one two three four five six", "four") == .of(14));
+    @expect(find(u8, .sequence, "one two three four five six", "four") == .some(14));
     @expect(find(u8, .sequence, "one two three four", "gour") == .none);
-    @expect(find(u8, .sequence, "foo", "foo") == .of(0));
+    @expect(find(u8, .sequence, "foo", "foo") == .some(0));
     @expect(find(u8, .sequence, "foo", "fool") == .none);
-    @expect(find(u8, .sequence, "foo", "") == .of(0));
-    @expect(find(u8, .sequence, "abcabc", "c") == .of(2));
+    @expect(find(u8, .sequence, "foo", "") == .some(0));
+    @expect(find(u8, .sequence, "abcabc", "c") == .some(2));
 
     const values = [_]i32{ 3, -1, 7, -1 };
-    @expect(find(i32, .scalar, &values, -1) == .of(1));
+    @expect(find(i32, .scalar, &values, -1) == .some(1));
 }
 
 test rfind "with each pattern" {
-    @expect(rfind(u8, .scalar, "abcabc", 'b') == .of(4));
+    @expect(rfind(u8, .scalar, "abcabc", 'b') == .some(4));
     @expect(rfind(u8, .scalar, "abcabc", 'z') == .none);
     @expect(rfind(u8, .scalar, "", 'a') == .none);
 
-    @expect(rfind(u8, .any, "a,b c", ", ") == .of(3));
+    @expect(rfind(u8, .any, "a,b c", ", ") == .some(3));
     @expect(rfind(u8, .any, "abc", "xyz") == .none);
 
-    @expect(rfind(u8, .not_any, "abc123", "123") == .of(2));
-    @expect(rfind(u8, .not_any, "123abc", "123") == .of(5));
+    @expect(rfind(u8, .not_any, "abc123", "123") == .some(2));
+    @expect(rfind(u8, .not_any, "123abc", "123") == .some(5));
     @expect(rfind(u8, .not_any, "", "123") == .none);
 
-    @expect(rfind(u8, .sequence, "one two three four five six", "six") == .of(24));
-    @expect(rfind(u8, .sequence, "abcabc", "abc") == .of(3));
-    @expect(rfind(u8, .sequence, "abc", "abc") == .of(0));
+    @expect(rfind(u8, .sequence, "one two three four five six", "six") == .some(24));
+    @expect(rfind(u8, .sequence, "abcabc", "abc") == .some(3));
+    @expect(rfind(u8, .sequence, "abc", "abc") == .some(0));
     @expect(rfind(u8, .sequence, "abc", "abcd") == .none);
     @expect(rfind(u8, .sequence, "abc", "x") == .none);
-    @expect(rfind(u8, .sequence, "abc", "") == .of(3));
+    @expect(rfind(u8, .sequence, "abc", "") == .some(3));
 
     const values = [_]i32{ 3, -1, 7, -1 };
-    @expect(rfind(i32, .scalar, &values, -1) == .of(3));
+    @expect(rfind(i32, .scalar, &values, -1) == .some(3));
 }
 
 test find "from an offset by slicing" {
@@ -694,7 +694,7 @@ test find "from an offset by slicing" {
     let at = find(u8, .scalar, s[2..], ',').map(fn(j: usize): usize {
         return j + 2;
     });
-    @expect(at == .of(3));
+    @expect(at == .some(3));
 }
 
 test contains {
@@ -760,13 +760,13 @@ test trim "with each pattern" {
 
 test find "at compile time" {
     const at = find(u8, .sequence, "roygbv", "gb");
-    @expect(at == .of(3));
+    @expect(at == .some(3));
     const last = rfind(u8, .scalar, "a,b,,c", ',');
-    @expect(last == .of(4));
+    @expect(last == .some(4));
     const n = count(u8, .scalar, "a,b,,c", ',');
     @expect(n == 3);
     const punctuation = find(u8, .any, "hello, world", "!?.,;:-");
-    @expect(punctuation == .of(5));
+    @expect(punctuation == .some(5));
     const trimmed = trim(u8, .any, "  roygbv\n", " \n");
     @expect(eql(u8, trimmed, "roygbv"));
 }
@@ -791,17 +791,17 @@ test find "at compile time" {
 
         for (0uz..size) |at| {
             hay[at] = 2;
-            @expect(find(T, .scalar, s, 2) == .of(at));
-            @expect(rfind(T, .scalar, s, 2) == .of(at));
-            @expect(find(T, .any, s, &.{ 5, 2 }) == .of(at));
-            @expect(rfind(T, .any, s, &.{ 5, 2 }) == .of(at));
-            @expect(find(T, .not_any, s, &.{ 1 }) == .of(at));
-            @expect(rfind(T, .not_any, s, &.{ 1 }) == .of(at));
+            @expect(find(T, .scalar, s, 2) == .some(at));
+            @expect(rfind(T, .scalar, s, 2) == .some(at));
+            @expect(find(T, .any, s, &.{ 5, 2 }) == .some(at));
+            @expect(rfind(T, .any, s, &.{ 5, 2 }) == .some(at));
+            @expect(find(T, .not_any, s, &.{ 1 }) == .some(at));
+            @expect(rfind(T, .not_any, s, &.{ 1 }) == .some(at));
             // Sets large enough for a byte table
-            @expect(find(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .of(at));
-            @expect(rfind(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .of(at));
-            @expect(find(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .of(at));
-            @expect(rfind(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .of(at));
+            @expect(find(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .some(at));
+            @expect(rfind(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }) == .some(at));
+            @expect(find(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .some(at));
+            @expect(rfind(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == .some(at));
             @expect(count(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }) == size - 1uz);
             @expect(trim(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }).len == 1);
             @expect(count(T, .scalar, s, 2) == 1);
@@ -813,16 +813,16 @@ test find "at compile time" {
 
             if (at + 1 < size) {
                 hay[at + 1] = 3;
-                @expect(find(T, .sequence, s, &.{ 2, 3 }) == .of(at));
-                @expect(rfind(T, .sequence, s, &.{ 2, 3 }) == .of(at));
+                @expect(find(T, .sequence, s, &.{ 2, 3 }) == .some(at));
+                @expect(rfind(T, .sequence, s, &.{ 2, 3 }) == .some(at));
                 @expect(find(T, .sequence, s, &.{ 3, 2 }) == .none);
                 @expect(count(T, .sequence, s, &.{ 2, 3 }) == 1);
                 hay[at + 1] = 1;
             }
             if (at + 2 < size) {
                 hay[at + 2] = 3;
-                @expect(find(T, .sequence, s, &.{ 2, 1, 3 }) == .of(at));
-                @expect(rfind(T, .sequence, s, &.{ 2, 1, 3 }) == .of(at));
+                @expect(find(T, .sequence, s, &.{ 2, 1, 3 }) == .some(at));
+                @expect(rfind(T, .sequence, s, &.{ 2, 1, 3 }) == .some(at));
                 @expect(find(T, .sequence, s, &.{ 2, 2, 3 }) == .none);
                 hay[at + 2] = 1;
             }
@@ -852,17 +852,17 @@ impl std.cmp.PartialEquatable for Point {
 test find "over a slice that isn't vectorized" {
     const P = Point;
     const ps = [_]P{ .{ .x = 1 }, .{ .x = 2 }, .{ .x = 3 }, .{ .x = 2 } };
-    @expect(find(P, .scalar, &ps, .{ .x = 2 }) == .of(1));
-    @expect(rfind(P, .scalar, &ps, .{ .x = 2 }) == .of(3));
-    @expect(find(P, .sequence, &ps, &.{ .{ .x = 2 }, .{ .x = 3 } }) == .of(1));
+    @expect(find(P, .scalar, &ps, .{ .x = 2 }) == .some(1));
+    @expect(rfind(P, .scalar, &ps, .{ .x = 2 }) == .some(3));
+    @expect(find(P, .sequence, &ps, &.{ .{ .x = 2 }, .{ .x = 3 } }) == .some(1));
     @expect(count(P, .scalar, &ps, .{ .x = 2 }) == 2);
 }
 
 test find "skips lanes that can't start a whole match" {
     // A first and last item that match while the middle doesn't, in and past the first block
     const hay = "axxb ayyb azzb axyb";
-    @expect(find(u8, .sequence, hay, "axyb") == .of(15));
-    @expect(rfind(u8, .sequence, hay, "axxb") == .of(0));
+    @expect(find(u8, .sequence, hay, "axyb") == .some(15));
+    @expect(rfind(u8, .sequence, hay, "axxb") == .some(0));
     @expect(count(u8, .sequence, hay, "a") == 4);
 }
 
@@ -870,7 +870,7 @@ test find "finds floats by ==" {
     const nan = std.math.nan(f32);
     const xs = [_]f32{ 1.0, nan, -0.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0 };
     @expect(find(f32, .scalar, &xs, nan) == .none);
-    @expect(find(f32, .scalar, &xs, 0.0) == .of(2));
+    @expect(find(f32, .scalar, &xs, 0.0) == .some(2));
 }
 
 test find "with sets of bytes on both sides of 0x80" {
@@ -895,13 +895,13 @@ test find "with sets of bytes on both sides of 0x80" {
         hay[37] = b;
         let in_big = set_has(u8, &set, b);
         let in_small = set_has(u8, set[0..4], b);
-        @expect((find(u8, .any, &hay, &set) == .of(37)) == in_big);
-        @expect((rfind(u8, .any, &hay, &set) == .of(37)) == in_big);
+        @expect((find(u8, .any, &hay, &set) == .some(37)) == in_big);
+        @expect((rfind(u8, .any, &hay, &set) == .some(37)) == in_big);
         @expect(count(u8, .any, &hay, &set) == @intFromBool(usize, in_big));
-        @expect((find(u8, .any, &hay, set[0..4]) == .of(37)) == in_small);
-        @expect(find(u8, .not_any, &hay, &.{ filler }) == .of(37));
+        @expect((find(u8, .any, &hay, set[0..4]) == .some(37)) == in_small);
+        @expect(find(u8, .not_any, &hay, &.{ filler }) == .some(37));
         // The filler is never in the set
-        @expect(find(u8, .not_any, &hay, &set) == .of(0));
-        @expect(rfind(u8, .not_any, &hay, &set) == .of(69));
+        @expect(find(u8, .not_any, &hay, &set) == .some(0));
+        @expect(rfind(u8, .not_any, &hay, &set) == .some(69));
     }
 }

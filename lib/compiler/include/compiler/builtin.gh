@@ -82,7 +82,7 @@ pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
-    pub function: Option([:0]u8) = .empty, /// The function it's in formatted as `module.Type.name`
+    pub function: Option([:0]u8) = .none, /// The function it's in formatted as `module.Type.name`
 };
 
 /// A test the test runner runs
@@ -123,10 +123,12 @@ pub const Option = fn(comptime T: type): type {
         some: T,
         none: void,
 
+        @[deprecated("use `.some(val)`")]
         pub const of = fn(val: T): @This() {
             return .{ .some = val };
         };
 
+        @[deprecated("use `.none`")]
         pub const empty: @This() = .{ .none = {} };
 
         /// Whether it holds a value
@@ -232,7 +234,7 @@ pub const Option = fn(comptime T: type): type {
         pub const and_then = fn(&self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
             return match (self) {
                 .some => |s| func(s),
-                .none => .empty,
+                .none => .none,
             };
         };
 
@@ -247,8 +249,8 @@ pub const Option = fn(comptime T: type): type {
         /// The value if `pred` accepts it, else none
         pub const filter = fn(&self, pred: impl Fn(val: &T): bool): @This() {
             return match (self) {
-                .some => |&s| if (pred(s)) *self else .empty,
-                .none => .empty,
+                .some => |&s| if (pred(s)) *self else .none,
+                .none => .none,
             };
         };
 
@@ -275,7 +277,7 @@ pub const Option = fn(comptime T: type): type {
         pub const as_ref = fn(&self): Option(&T) {
             return match (self) {
                 .some => |&s| .{ .some = s },
-                .none => .empty,
+                .none => .none,
             };
         };
 
@@ -283,27 +285,27 @@ pub const Option = fn(comptime T: type): type {
         pub const as_mut = fn(&mut self): Option(&mut T) {
             return match (self) {
                 .some => |&mut s| .{ .some = s },
-                .none => .empty,
+                .none => .none,
             };
         };
 
         /// The option as it was, leaving none in its place
         pub const take = fn(&mut self): @This() {
             let taken = *self;
-            *self = .empty;
+            *self = .none;
             return taken;
         };
 
         /// The option as it was, leaving `val` in its place
         pub const replace = fn(&mut self, val: T): @This() {
             let old = *self;
-            *self = .of(val);
+            *self = .some(val);
             return old;
         };
 
         /// The value, after putting `val` there if it held nothing
         pub const get_or_insert = fn(&mut self, val: T): &mut T {
-            if (*self == .none) *self = .of(val);
+            if (*self == .none) *self = .some(val);
             return match (self) {
                 .some => |&mut s| s,
                 .none => unreachable,
@@ -312,7 +314,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// The value, after putting what `func` computes there if it held nothing
         pub const get_or_insert_with = fn(&mut self, func: impl Fn(): T): &mut T {
-            if (*self == .none) *self = .of(func());
+            if (*self == .none) *self = .some(func());
             return match (self) {
                 .some => |&mut s| s,
                 .none => unreachable,
@@ -323,7 +325,7 @@ pub const Option = fn(comptime T: type): type {
         pub const flatten = fn(&self): T {
             return match (self) {
                 .some => |inner| inner,
-                .none => .empty,
+                .none => .none,
             };
         };
     };
@@ -350,9 +352,9 @@ impl(T: type) PartialComparable for Option(T) where T: PartialComparable {
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         return match (.{ self, other }) {
             .{ .some(|&a|), .some(|&b|) } => field_partial_order(a, b),
-            .{ .some, .none } => .of(.gt),
-            .{ .none, .some } => .of(.lt),
-            .{ .none, .none } => .of(.eq),
+            .{ .some, .none } => .some(.gt),
+            .{ .none, .some } => .some(.lt),
+            .{ .none, .none } => .some(.eq),
         };
     };
 }
@@ -381,15 +383,18 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         ok: T,
         err: E,
 
+        @[deprecated("use `.ok(val)`")]
         pub const of = fn(val: T): @This() {
             return .{ .ok = val };
         };
 
+        @[deprecated("use `.err(e)`")]
         pub const fail = fn(e: E): @This() {
             return .{ .err = e };
         };
 
         /// The successful result of a `Result(void, E)`
+        @[deprecated("use `.ok`")]
         pub const done: @This() = .{ .ok = {} };
 
         /// Whether it holds a success value
@@ -422,14 +427,14 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
         pub const ok_value = fn(&self): Option(T) {
             return match (self) {
                 .ok => |v| .{ .some = v },
-                .err => .empty,
+                .err => .none,
             };
         };
 
         /// The error as an option, none for a success value
         pub const err_value = fn(&self): Option(E) {
             return match (self) {
-                .ok => .empty,
+                .ok => .none,
                 .err => |e| .{ .some = e },
             };
         };
@@ -707,7 +712,7 @@ pub const PartialComparable = interface : PartialEquatable {
     /// - Union must be tagged and are compared by their tag, then their payload
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         const T = @This();
-        if comptime (@implements(T, Comparable)) return .of(self.cmp(other));
+        if comptime (@implements(T, Comparable)) return .some(self.cmp(other));
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
@@ -722,22 +727,22 @@ pub const PartialComparable = interface : PartialEquatable {
                     if (!equal) return order;
                 }
             }
-            return .of(.eq);
+            return .some(.eq);
         } else if comptime (info == .union) {
             require_tagged(T, "partial_cmp");
             let by_tag = field_order(tag_index(T, @tagName(*self)), tag_index(T, @tagName(*other)));
-            if (by_tag != .eq) return .of(by_tag);
+            if (by_tag != .eq) return .some(by_tag);
             let tag = @tagName(*self);
             unroll for (info.union.fields) |field| {
                 if (tag == field.name) {
-                    if comptime (has_marker(field, Skip)) return .of(.eq);
+                    if comptime (has_marker(field, Skip)) return .some(.eq);
                     require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
                     return field_partial_order(@field(self, field.name), @field(other, field.name));
                 }
             }
             unreachable;
         } else if comptime (info == .enum) {
-            return .of(field_order(self, other));
+            return .some(field_order(self, other));
         } else @compileError(@typeName(T) ++ " can't take the default `partial_cmp`; write it");
     };
 };
@@ -847,11 +852,11 @@ const field_order = fn(a: &auto, b: &auto): Order {
 
 /// How two values order by their operators, none when they're neither ordered nor equal
 const field_partial_order = fn(a: &auto, b: &auto): Option(Order) {
-    if comptime (@TypeOf(*a) == void) return .of(.eq);
-    if (*a < *b) return .of(.lt);
-    if (*b < *a) return .of(.gt);
-    if (*a == *b) return .of(.eq);
-    return .empty;
+    if comptime (@TypeOf(*a) == void) return .some(.eq);
+    if (*a < *b) return .some(.lt);
+    if (*b < *a) return .some(.gt);
+    if (*a == *b) return .some(.eq);
+    return .none;
 };
 
 // The operators the compiler lowers to `__ghoti_compare` for a type that isn't a primitive
@@ -893,13 +898,13 @@ const elements_equal = fn(xs: auto, ys: auto): bool {
 const elements_order = fn(xs: auto, ys: auto): Option(Order) {
     let n = if (xs.len < ys.len) xs.len else ys.len;
     for (0..n) |i| {
-        if (xs[i] < ys[i]) return .of(.lt);
-        if (ys[i] < xs[i]) return .of(.gt);
-        if (xs[i] != ys[i]) return .empty;
+        if (xs[i] < ys[i]) return .some(.lt);
+        if (ys[i] < xs[i]) return .some(.gt);
+        if (xs[i] != ys[i]) return .none;
     }
-    if (xs.len < ys.len) return .of(.lt);
-    if (xs.len > ys.len) return .of(.gt);
-    return .of(.eq);
+    if (xs.len < ys.len) return .some(.lt);
+    if (xs.len > ys.len) return .some(.gt);
+    return .some(.eq);
 };
 
 /// Whether the ordering operator `op` holds for `order`. Nothing holds for an unordered pair.
@@ -1037,9 +1042,9 @@ const ErrorTable = fn(comptime E: type): type {
 
         const tag_name = fn(value: u64): Option([]u8) {
             unroll for (info.fields) |field| {
-                if (value == error_bits(field.value)) return .of(field.name);
+                if (value == error_bits(field.value)) return .some(field.name);
             }
-            return .empty;
+            return .none;
         };
 
         const merged = info.merged_from.len != 0;
@@ -1100,18 +1105,18 @@ const ErrorTable = fn(comptime E: type): type {
     pub const downcast = fn(self, comptime E: type): Option(E) {
         let target = ^ErrorTable(E).table;
         if (!ErrorInfo.contains(self.info, target) and !ErrorInfo.contains(target, self.info)) {
-            return .empty;
+            return .none;
         }
 
         let tag = self.info.name_of(self.value);
         if (tag.is_none()) {
-            if (self.info != target) return .empty;
-            return .of(@fromBackingInt(E, @truncate(self.value)));
+            if (self.info != target) return .none;
+            return .some(@fromBackingInt(E, @truncate(self.value)));
         }
         unroll for (@typeInfo(E).enum.fields) |field| {
-            if (tag.unwrap() == field.name) return .of(@fromBackingInt(E, field.value));
+            if (tag.unwrap() == field.name) return .some(@fromBackingInt(E, field.value));
         }
-        return .empty;
+        return .none;
     };
 
     /// Whether the error is one `downcast(E)` gives back
@@ -1243,7 +1248,7 @@ pub const PointerInfo = struct {
     pub is_mut: bool = false,
     pub is_volatile: bool = false,
     /// The pointer's `align(n)`, empty for references or when it keeps the pointee's natural alignment.
-    pub alignment: Option(usize) = .empty,
+    pub alignment: Option(usize) = .none,
 };
 
 /// `@Slice(child, sentinel, is_mut, is_volatile, alignment)`'s shape
@@ -1253,7 +1258,7 @@ pub const SliceInfo = struct {
     pub is_mut: bool = false,
     pub is_volatile: bool = false,
     /// The slice's `align(n)`, empty when it keeps the element's natural alignment.
-    pub alignment: Option(usize) = .empty,
+    pub alignment: Option(usize) = .none,
 };
 
 /// `@Array(len, child, sentinel, is_mut, is_volatile)`'s shape
@@ -1286,9 +1291,9 @@ pub const StructFieldInfo = struct {
     pub name: []u8,
     pub @"type": type,
     /// A pointer to the field's default value, cast through `^opaque`, empty when it has none.
-    pub default_value: Option(^opaque) = .empty,
+    pub default_value: Option(^opaque) = .none,
     /// The field's `@[align(n)]`, empty when it keeps its type's natural alignment.
-    pub alignment: Option(usize) = .empty,
+    pub alignment: Option(usize) = .none,
     /// Whether the field is `pub`, readable from other modules like a hand-written `pub` field.
     pub is_pub: bool = false,
     /// The field's `@[mark(M)]` types, in written order.
@@ -1301,7 +1306,7 @@ pub const StructInfo = struct {
     pub is_extern: bool = false,
     pub is_packed: bool = false,
     /// A packed struct's backing integer width in bits, empty when it isn't packed.
-    pub backing_bits: Option(u32) = .empty,
+    pub backing_bits: Option(u32) = .none,
 };
 
 pub const UnionFieldInfo = struct {
@@ -1316,7 +1321,7 @@ pub const UnionInfo = struct {
     pub fields: []UnionFieldInfo,
     pub tagged: bool,
     /// The enum a `union(MyEnum)` is tagged by. Empty for anonymous tags and untagged unions
-    pub tag_type: Option(type) = .empty,
+    pub tag_type: Option(type) = .none,
     pub is_extern: bool = false,
     pub is_packed: bool = false,
 };
@@ -1356,7 +1361,7 @@ pub const FnInfo = struct {
     /// Opened by `@branchHint(.cold)`.
     pub cold: bool = false,
     /// The function's `@[align(n)]`, empty for the target's default.
-    pub alignment: Option(usize) = .empty,
+    pub alignment: Option(usize) = .none,
     /// The function's `@[visibility(...)]`.
     pub visibility: Visibility = .default,
 };

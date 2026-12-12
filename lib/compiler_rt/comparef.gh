@@ -173,11 +173,11 @@ test __cmpsf2 {
             let expected_unord = i == 0 or j == 0;
             @expect(expected_unord == unord_f32(arg_i, arg_j));
 
-            let expected_order: std.Option(Order) = if (expected_unord) .empty
+            let expected_order: std.Option(Order) = if (expected_unord) .none
                 else match (std.math.order(i - @intFromBool(i >= 9), j - @intFromBool(j >= 9))) {
-                    .lt => .of(.lt),
-                    .eq => .of(.eq),
-                    .gt => .of(.gt),
+                    .lt => .some(.lt),
+                    .eq => .some(.eq),
+                    .gt => .some(.gt),
                 };
             @expect(expected_order == cmp_f32(arg_i, arg_j));
         }
@@ -232,11 +232,11 @@ test __cmpdf2 {
             let expected_unord = i == 0 or j == 0;
             @expect(expected_unord == unord_f64(arg_i, arg_j));
 
-            let expected_order: std.Option(Order) = if (expected_unord) .empty
+            let expected_order: std.Option(Order) = if (expected_unord) .none
                 else match (std.math.order(i - @intFromBool(i >= 9), j - @intFromBool(j >= 9))) {
-                    .lt => .of(.lt),
-                    .eq => .of(.eq),
-                    .gt => .of(.gt),
+                    .lt => .some(.lt),
+                    .eq => .some(.eq),
+                    .gt => .some(.gt),
                 };
             @expect(expected_order == cmp_f64(arg_i, arg_j));
         }
@@ -267,29 +267,29 @@ const __unordxf2 = fn(a: f80, b: f80) callconv(.c): Unordered {
     // If either a or b is NaN, they are unordered.
     if ((a_rep.exp & special_exp == special_exp and a_rep.fraction ^ int_bit != 0) or
         (b_rep.exp & special_exp == special_exp and b_rep.fraction ^ int_bit != 0)) {
-        return .empty;
+        return .none;
     }
 
     // If a and b are both zeros, they are equal.
     if ((a_rep.fraction | b_rep.fraction) | ((a_rep.exp | b_rep.exp) & special_exp) == 0) {
-        return .of(.eq);
+        return .some(.eq);
     }
 
     if (a_rep.exp == b_rep.exp and a_rep.fraction == b_rep.fraction) {
-        return .of(.eq);
+        return .some(.eq);
     } else if (a_rep.exp & sign_bit != b_rep.exp & sign_bit) {
         // signs are different
         if (@bitCast(i16, a_rep.exp) < @bitCast(i16, b_rep.exp)) {
-            return .of(.lt);
+            return .some(.lt);
         }
-        return .of(.gt);
+        return .some(.gt);
     } else {
         let a_fraction = a_rep.fraction | (@as(u80, a_rep.exp) << significand_bits);
         let b_fraction = b_rep.fraction | (@as(u80, b_rep.exp) << significand_bits);
         if ((a_fraction < b_fraction) == (a_rep.exp & sign_bit == 0)) {
-            return .of(.lt);
+            return .some(.lt);
         }
-        return .of(.gt);
+        return .some(.gt);
     }
 };
 
@@ -334,24 +334,24 @@ const __unordtf2 = fn(a: f128, b: f128) callconv(.c): Unordered {
     let b_abs = @bitCast(Rep, b_int) & abs_mask;
 
     // If either a or b is NaN, they are unordered
-    if (a_abs > inf_rep or b_abs > inf_rep) return .empty;
+    if (a_abs > inf_rep or b_abs > inf_rep) return .none;
 
     // If a and be are both zeroes, they are equal
-    if ((a_abs | b_abs) == 0) return .of(.eq);
+    if ((a_abs | b_abs) == 0) return .some(.eq);
 
     // If at least one of a and b is positive, we get the same result comparing
     // a and b as signed integers as we would with a floating-point compare
     if ((a_int & b_int) >= 0) {
-        if (a_int < b_int) return .of(.lt);
-        if (a_int == b_int) return .of(.eq);
-        return .of(.gt);
+        if (a_int < b_int) return .some(.lt);
+        if (a_int == b_int) return .some(.eq);
+        return .some(.gt);
     }
 
     // Otherwise, both are negative, so we need to flip the sense of the
     // comparison to get the correct result.
-    if (a_int > b_int) return .of(.lt);
-    if (a_int == b_int) return .of(.eq);
-    return .of(.gt);
+    if (a_int > b_int) return .some(.lt);
+    if (a_int == b_int) return .some(.eq);
+    return .some(.gt);
 };
 
 @[inline(.always)] const unord = fn(comptime T: type, a: T, b: T): bool {

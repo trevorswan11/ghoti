@@ -14,7 +14,7 @@ pub const BufferedWriter = fn(comptime Inner: type): type {
 
         /// Writes whatever is buffered to the inner writer
         pub const flush = fn(&mut self): Result(void, Error) {
-            if (self.len == 0) return .done;
+            if (self.len == 0) return .ok;
             let pending = self.len;
             self.len = 0;
             return self.inner.write_all(self.buf[0..pending]);
@@ -28,14 +28,14 @@ impl(Inner: type) std.io.Writer for BufferedWriter(Inner) {
         if (bytes.len > self.buf.len) {
             self.flush()?;
             self.inner.write_all(bytes)?;
-            return .of(bytes.len);
+            return .ok(bytes.len);
         }
         if (self.len + bytes.len > self.buf.len) {
             self.flush()?;
         }
         @memcpy(self.buf[self.len..self.len + bytes.len], bytes);
         self.len += bytes.len;
-        return .of(bytes.len);
+        return .ok(bytes.len);
     };
 }
 

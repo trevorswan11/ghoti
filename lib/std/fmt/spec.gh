@@ -76,15 +76,15 @@ test Kind.is_valid "at compile time" {
 }
 
 pub const Spec = struct {
-    pub arg_idx: std.Option(usize) = .empty,
+    pub arg_idx: std.Option(usize) = .none,
     pub fill: u8 = ' ',
-    pub align: std.Option(Align) = .empty,
+    pub align: std.Option(Align) = .none,
     pub plus: bool = false,
     pub alt: bool = false, /// '#'
     pub zero: bool = false, /// literal '0'
-    pub width: std.Option(usize) = .empty,
-    pub precision: std.Option(usize) = .empty,
-    pub kind: std.Option(Kind) = .empty, // none means default '{}'
+    pub width: std.Option(usize) = .none,
+    pub precision: std.Option(usize) = .none,
+    pub kind: std.Option(Kind) = .none, // none means default '{}'
     /// `?`: formats through `std.fmt.Debug` rather than `std.fmt.Display`. With `#`, the
     /// builders print one field or element per line
     pub debug: bool = false,
@@ -101,10 +101,10 @@ pub const Spec = struct {
         // Fill and align lookahead
         if comptime (i + 1 < fmt.len and Align.is_valid(fmt[i + 1])) {
             self.fill = fmt[i];
-            self.align = .of(.from(fmt[i + 1]));
+            self.align = .some(.from(fmt[i + 1]));
             i += 2;
         } else if comptime (i < fmt.len and Align.is_valid(fmt[i])) {
-            self.align = .of(.from(fmt[i]));
+            self.align = .some(.from(fmt[i]));
             i += 1;
         }
 
@@ -130,7 +130,7 @@ pub const Spec = struct {
         const width_start = i;
         unroll while (i < fmt.len and is_digit(fmt[i])) : (i += 1) {}
         if comptime (i > width_start) {
-            self.width = .of(parse_usize(fmt[width_start..i]));
+            self.width = .some(parse_usize(fmt[width_start..i]));
         }
 
         // precision
@@ -141,7 +141,7 @@ pub const Spec = struct {
             if comptime (i == prec_start) {
                 @compileError("bad spec: '.' with no precision digits");
             }
-            self.precision = .of(parse_usize(fmt[prec_start..i]));
+            self.precision = .some(parse_usize(fmt[prec_start..i]));
         }
 
         // kind
@@ -149,7 +149,7 @@ pub const Spec = struct {
             if comptime (!Kind.is_valid(fmt[i])) {
                 @compileError("bad spec: unrecognized type char");
             }
-            self.kind = .of(@fromBackingInt(fmt[i]));
+            self.kind = .some(@fromBackingInt(fmt[i]));
             i += 1;
         }
 
@@ -168,13 +168,13 @@ test Spec.parse_body "parses all spec inputs at compile time" {
     const end = s.parse_body("*^+08.3f}", 0);
     @expect(end == 8);
     @expect(s.fill == '*');
-    @expect(s.align == .of(Align.center));
+    @expect(s.align == .some(Align.center));
     @expect(s.plus == true);
     @expect(s.alt == false);
     @expect(s.zero == true);
-    @expect(s.width == .of(8uz));
-    @expect(s.precision == .of(3uz));
-    @expect(s.kind == .of(Kind.f));
+    @expect(s.width == .some(8uz));
+    @expect(s.precision == .some(3uz));
+    @expect(s.kind == .some(Kind.f));
 }
 
 pub const Placeholder = struct {
@@ -188,7 +188,7 @@ pub const Placeholder = struct {
         const digit_start = i;
         unroll while (i < fmt.len and is_digit(fmt[i])) : (i += 1) {}
         if comptime (i > digit_start) {
-            s.arg_idx = .of(parse_usize(fmt[digit_start..i]));
+            s.arg_idx = .some(parse_usize(fmt[digit_start..i]));
         }
 
         // Without a colon the spec is extremely simple
@@ -215,23 +215,23 @@ test Placeholder.parse "at compile time" {
 
     const p_idx: Placeholder = .parse("{3}", 0);
     @expect(p_idx.next == 3);
-    @expect(p_idx.spec.arg_idx == .of(3uz));
+    @expect(p_idx.spec.arg_idx == .some(3uz));
 
     const p_spec: Placeholder = .parse("{2:#08x}", 0);
     @expect(p_spec.next == 8);
-    @expect(p_spec.spec.arg_idx == .of(2uz));
+    @expect(p_spec.spec.arg_idx == .some(2uz));
     @expect(p_spec.spec.alt == true);
     @expect(p_spec.spec.zero == true);
-    @expect(p_spec.spec.width == .of(8uz));
-    @expect(p_spec.spec.kind == .of(Kind.x));
+    @expect(p_spec.spec.width == .some(8uz));
+    @expect(p_spec.spec.kind == .some(Kind.x));
 
     // `?` follows any kind and picks `Debug`
     const p_debug: Placeholder = .parse("{:>6?}", 0);
     @expect(p_debug.next == 6);
     @expect(p_debug.spec.debug and p_debug.spec.kind == .none);
-    @expect(p_debug.spec.width == .of(6uz));
+    @expect(p_debug.spec.width == .some(6uz));
     const p_hex: Placeholder = .parse("{:#x?}", 0);
-    @expect(p_hex.spec.debug and p_hex.spec.kind == .of(Kind.x) and p_hex.spec.pretty());
+    @expect(p_hex.spec.debug and p_hex.spec.kind == .some(Kind.x) and p_hex.spec.pretty());
 }
 
 pub const is_digit = fn(comptime c: u8): bool {
@@ -374,7 +374,7 @@ pub const pad = fn(
     let width = spec.width.unwrap_or(0);
     if (width <= body.len) {
         w.write_all(body)?;
-        return .done;
+        return .ok;
     }
 
     let padding = width - body.len;
@@ -393,18 +393,18 @@ pub const pad = fn(
     for (0..right_pad) |_| {
         w.write_byte(spec.fill)?;
     }
-    return .done;
+    return .ok;
 };
 
 test pad "applies default and explicit alignment" {
     let mut backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
-    @expect(pad(^mut stream, .{ .width = .of(6) }, "hi", .left) == .ok);
+    @expect(pad(^mut stream, .{ .width = .some(6) }, "hi", .left) == .ok);
     @expect("hi    " == backing[..stream.pos]);
 
     stream.pos = 0;
-    @expect(pad(^mut stream, .{ .width = .of(6), .align = .of(.right) }, "hi", .left) == .ok);
+    @expect(pad(^mut stream, .{ .width = .some(6), .align = .some(.right) }, "hi", .left) == .ok);
     @expect("    hi" == backing[..stream.pos]);
 }
 
@@ -417,7 +417,7 @@ pub const write_fill_n = fn(
     for (0..n) |_| {
         w.write_byte(byte)?;
     }
-    return .done;
+    return .ok;
 };
 
 /// Writes `body` padded per `spec`, where `body[..prefix_len]` is a sign/radix prefix.
@@ -431,14 +431,14 @@ pub const pad_number = fn(
     let width = spec.width.unwrap_or(0);
     if (width <= body.len) {
         w.write_all(body)?;
-        return .done;
+        return .ok;
     }
 
     if (spec.zero) {
         w.write_all(body[..prefix_len])?;
         write_fill_n(w, '0', width - body.len)?;
         w.write_all(body[prefix_len..])?;
-        return .done;
+        return .ok;
     }
     return pad(w, spec, body, .right);
 };
@@ -451,31 +451,31 @@ test pad_number "places zeros after the prefix and defers to pad otherwise" {
     @expect("-0x1f" == backing[..stream.pos]);
 
     stream.pos = 0;
-    @expect(pad_number(&mut stream, .{ .width = .of(3), .zero = true }, "-0x1f", 3) == .ok);
+    @expect(pad_number(&mut stream, .{ .width = .some(3), .zero = true }, "-0x1f", 3) == .ok);
     @expect("-0x1f" == backing[..stream.pos]);
 
     stream.pos = 0;
-    @expect(pad_number(&mut stream, .{ .width = .of(8), .zero = true }, "-0x1f", 3) == .ok);
+    @expect(pad_number(&mut stream, .{ .width = .some(8), .zero = true }, "-0x1f", 3) == .ok);
     @expect("-0x0001f" == backing[..stream.pos]);
 
     stream.pos = 0;
     let zero_with_align: Spec = .{
-        .width = .of(6),
+        .width = .some(6),
         .zero = true,
         .fill = '*',
-        .align = .of(.left),
+        .align = .some(.left),
     };
     @expect(pad_number(&mut stream, zero_with_align, "-42", 1) == .ok);
     @expect("-00042" == backing[..stream.pos]);
 
     stream.pos = 0;
-    @expect(pad_number(&mut stream, .{ .width = .of(6) }, "-42", 1) == .ok);
+    @expect(pad_number(&mut stream, .{ .width = .some(6) }, "-42", 1) == .ok);
     @expect("   -42" == backing[..stream.pos]);
 
     stream.pos = 0;
     @expect(pad_number(
         &mut stream,
-        .{ .width = .of(6), .fill = '*', .align = .of(.center) },
+        .{ .width = .some(6), .fill = '*', .align = .some(.center) },
         "42",
         0,
     ) == .ok);
@@ -505,7 +505,7 @@ pub const write_literal = fn(
     if (raw.len > start) {
         w.write_all(raw[start..])?;
     }
-    return .done;
+    return .ok;
 };
 
 test write_literal "unescapes braces and coalesces runs" {

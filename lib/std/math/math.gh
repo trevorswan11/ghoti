@@ -188,18 +188,18 @@ pub const int_cast = fn(comptime T: type, x: auto): std.Option(T) {
 
     if comptime (@TypeOf(x) == comptime_int) {
         if (x > max_int(T)) {
-            return .empty;
+            return .none;
         } else if (x < min_int(T)) {
-            return .empty;
+            return .none;
         }
     } else {
         if (max_int(@TypeOf(x)) > max_int(T) and x > max_int(T)) {
-            return .empty;
+            return .none;
         } else if (min_int(@TypeOf(x)) < min_int(T) and x < min_int(T)) {
-            return .empty;
+            return .none;
         }
     }
-    return .of(@intCast(T, x));
+    return .some(@intCast(T, x));
 };
 
 test int_cast {
@@ -224,13 +224,13 @@ pub const add = fn(
     b: auto,
 ): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
     let mut sum: @TypeOf(a, b) = undefined;
-    if (@addWithOverflow(a, b, &mut sum)) return .empty;
-    return .of(sum);
+    if (@addWithOverflow(a, b, &mut sum)) return .none;
+    return .some(sum);
 };
 
 test add {
     @expect(add(4u8, 254u8) == .none);
-    @expect(add(4i32, 254) == .of(258));
+    @expect(add(4i32, 254) == .some(258));
 }
 
 const limits_ = core.math.limits;
@@ -557,19 +557,19 @@ pub const ceil_power_of_two = fn(comptime T: type, value: T): std.Option(T) {
     const PromotedType = @Int(.unsigned, info.int.bits + 1);
     const overflow_bit = @as(PromotedType, 1) << info.int.bits;
     let x = ceil_power_of_two_promote(T, value);
-    if (overflow_bit & x != 0) return .empty;
-    return .of(@intCast(x));
+    if (overflow_bit & x != 0) return .none;
+    return .some(@intCast(x));
 };
 
 @[testing] const test_ceil_power_of_two = fn(): void {
-    @expect(ceil_power_of_two(u32, 1) == .of(1u32));
-    @expect(ceil_power_of_two(u32, 2) == .of(2u32));
-    @expect(ceil_power_of_two(u32, 63) == .of(64u32));
-    @expect(ceil_power_of_two(u32, 64) == .of(64u32));
-    @expect(ceil_power_of_two(u32, 65) == .of(128u32));
-    @expect(ceil_power_of_two(u5, 7) == .of(8u5));
-    @expect(ceil_power_of_two(u5, 8) == .of(8u5));
-    @expect(ceil_power_of_two(u5, 9) == .of(16u5));
+    @expect(ceil_power_of_two(u32, 1) == .some(1u32));
+    @expect(ceil_power_of_two(u32, 2) == .some(2u32));
+    @expect(ceil_power_of_two(u32, 63) == .some(64u32));
+    @expect(ceil_power_of_two(u32, 64) == .some(64u32));
+    @expect(ceil_power_of_two(u32, 65) == .some(128u32));
+    @expect(ceil_power_of_two(u5, 7) == .some(8u5));
+    @expect(ceil_power_of_two(u5, 8) == .some(8u5));
+    @expect(ceil_power_of_two(u5, 9) == .some(16u5));
     @expect(ceil_power_of_two(u4, 9) == .none);
 };
 

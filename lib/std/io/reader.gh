@@ -19,6 +19,6 @@ pub const Reader = interface {
             }
             i += n;
         }
-        return .of(i);
+        return .ok(i);
     };
 };

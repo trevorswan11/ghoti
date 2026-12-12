@@ -17,8 +17,8 @@ const max_len = std.math.max_int(isize);
 
 const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
     // TODO(tcs): Inline if once if forwards type context
-    if (p == nullptr) return .empty;
-    return .of(p);
+    if (p == nullptr) return .none;
+    return .some(p);
 };
 
 @cfg (os == .macos) {
@@ -117,7 +117,7 @@ impl std.mem.AllocatorVTable for CAllocator {
         _: usize,
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
-        if (len > max_len) return .empty;
+        if (len > max_len) return .none;
         if (alignment <= malloc_alignment) return to_option(c_malloc(len));
         return over_aligned_alloc(len, alignment);
     };
@@ -143,8 +143,8 @@ impl std.mem.AllocatorVTable for CAllocator {
         ret_addr: usize,
     ): std.Option(^mut u8) {
         // `realloc` may copy even when the block could stay, so try in place first
-        if (self.resize(memory, alignment, new_len, ret_addr)) return .of(memory.ptr);
-        if (new_len > max_len) return .empty;
+        if (self.resize(memory, alignment, new_len, ret_addr)) return .some(memory.ptr);
+        if (new_len > max_len) return .none;
         if (alignment <= malloc_alignment) return to_option(c_realloc(memory.ptr, new_len));
         return over_aligned_realloc(memory.ptr, new_len, alignment);
     };

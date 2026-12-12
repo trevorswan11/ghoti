@@ -297,21 +297,21 @@
         },
         {
           "name": "@Pointer",
-          "signature": "@Pointer(child: type, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .empty): type",
+          "signature": "@Pointer(child: type, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .none): type",
           "doc": [
             "A pointer type to `child`, from the fields of `builtin.PointerInfo`: `@Pointer(u8, true)` is `^mut u8`."
           ]
         },
         {
           "name": "@Reference",
-          "signature": "@Reference(child: type, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .empty): type",
+          "signature": "@Reference(child: type, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .none): type",
           "doc": [
             "A reference type to `child`, from the fields of `builtin.PointerInfo`: `@Reference(u8, true)` is `&mut u8`. A reference keeps its pointee's natural alignment."
           ]
         },
         {
           "name": "@Slice",
-          "signature": "@Slice(child: type, sentinel: bool = false, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .empty): type",
+          "signature": "@Slice(child: type, sentinel: bool = false, is_mut: bool = false, is_volatile: bool = false, alignment: Option(usize) = .none): type",
           "doc": [
             "A slice type of `child` elements, from the fields of `builtin.SliceInfo`: `@Slice(u8, true)` is `[:0]u8`."
           ]
@@ -339,14 +339,14 @@
         },
         {
           "name": "@Struct",
-          "signature": "@Struct(fields: []StructFieldInfo, is_extern: bool = false, is_packed: bool = false, backing_bits: Option(u32) = .empty): type",
+          "signature": "@Struct(fields: []StructFieldInfo, is_extern: bool = false, is_packed: bool = false, backing_bits: Option(u32) = .none): type",
           "doc": [
             "A new struct type with the given fields, from the fields of `builtin.StructInfo`."
           ]
         },
         {
           "name": "@Union",
-          "signature": "@Union(fields: []UnionFieldInfo, tagged: bool, tag_type: Option(type) = .empty, is_extern: bool = false, is_packed: bool = false): type",
+          "signature": "@Union(fields: []UnionFieldInfo, tagged: bool, tag_type: Option(type) = .none, is_extern: bool = false, is_packed: bool = false): type",
           "doc": [
             "A new union type with the given fields, from the fields of `builtin.UnionInfo`."
           ]

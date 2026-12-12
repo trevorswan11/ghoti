@@ -12,18 +12,18 @@ const Signed = enum : i8 { low = -3, high = 4 };
 const ConfigError = ParseError || enum { missing };
 
 const read = fn(n: i32): std.Result(i32, IoError) {
-    if (n == 0) return .fail(.denied);
-    return .of(n);
+    if (n == 0) return .err(.denied);
+    return .ok(n);
 };
 
 const parse = fn(n: i32): std.Result(i32, ParseError) {
-    if (n == 1) return .fail(.bad_digit);
-    return .of(n * 2);
+    if (n == 1) return .err(.bad_digit);
+    return .ok(n * 2);
 };
 
 const load = fn(n: i32): std.Result(i32, AnyError) {
     let raw = read(n)?;
-    return .of(parse(raw)?);
+    return .ok(parse(raw)?);
 };
 
 test AnyError "? passes errors of different enums up" {

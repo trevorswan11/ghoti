@@ -289,10 +289,10 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// The small class for a request, or `none` for the large path.
         pub const size_class = fn(len: usize, alignment: Alignment): std.Option(usize) {
             let size = math.max(len, alignment.to_byte_units(), 8uz);
-            if (size > config.slab_len / 2uz) return .empty;
+            if (size > config.slab_len / 2uz) return .none;
             // ceil(log2(size)), size >= 8
             let log2 = @as(usize, word_bits) - @as(usize, @clz(size - 1uz));
-            return .of(log2 - min_class_log2);
+            return .some(log2 - min_class_log2);
         };
 
         const class_size = fn(class: usize): usize {
@@ -521,7 +521,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                     }
                 }
                 config.on_safety_error(report);
-                return .empty;
+                return .none;
             }
             let h = debug_slab(slab);
             let size = class_size(class);
@@ -529,7 +529,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             if (offset < h.first_slot or (offset - h.first_slot) % size != 0uz or
                 (offset - h.first_slot) / size >= h.cursor) {
                 config.on_safety_error(report);
-                return .empty;
+                return .none;
             }
             let idx = (offset - h.first_slot) / size;
             let layout = debug_layout(class, h.slot_count);
@@ -546,16 +546,16 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                     report.free_ret_addr = *word_at(slab + layout.free_rets + idx * @sizeOf(usize));
                 }
                 config.on_safety_error(report);
-                return .empty;
+                return .none;
             }
             let expected_align = *@ptrFromInt(^mut u8, slab + layout.aligns + idx);
             if (memory.len != expected_len or
                 @as(u8, @intCast(u8, @backingInt(alignment))) != expected_align) {
                 report.kind = .wrong_size;
                 config.on_safety_error(report);
-                return .empty;
+                return .none;
             }
-            return .of(idx);
+            return .some(idx);
         };
 
         const debug_free = fn(
@@ -676,7 +676,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         ): std.Option(^mut LargeHeader) {
             let addr = @intFromPtr(memory.ptr);
             let node = addr - @sizeOf(LargeHeader);
-            if comptime (!config.safety) return .of(large_header(node));
+            if comptime (!config.safety) return .some(large_header(node));
             let mut report: SafetyReport = .{
                 .kind = .invalid_free,
                 .addr = addr,
@@ -689,7 +689,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
             }
             if (found == 0uz) {
                 config.on_safety_error(report);
-                return .empty;
+                return .none;
             }
             let h = large_header(node);
             if (h.len != memory.len or h.alignment != alignment) {
@@ -697,9 +697,9 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                 report.expected_len = h.len;
                 report.alloc_ret_addr = h.alloc_ret_addr;
                 config.on_safety_error(report);
-                return .empty;
+                return .none;
             }
-            return .of(h);
+            return .some(h);
         };
 
         const large_unlink = fn(&mut self, h: ^mut LargeHeader): void {
@@ -808,7 +808,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
                     .none => return false,
                 };
             }
-            if (size_class(new_len, alignment) != .of(class)) return false;
+            if (size_class(new_len, alignment) != .some(class)) return false;
             if (!self.limit_allows_resize(memory.len, new_len)) return false;
             if comptime (config.safety) {
                 debug_set_len(class, @intFromPtr(memory.ptr), idx, new_len);
@@ -827,16 +827,16 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
         ret_addr: usize,
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
-        if (!self.limit_allows(len)) return .empty;
+        if (!self.limit_allows(len)) return .none;
         let addr = match (@This().size_class(len, alignment)) {
             .some => |class| if comptime (config.safety)
                 self.debug_alloc(class, len, alignment, ret_addr)
                 else self.fast_alloc(class, ret_addr),
             .none => self.large_alloc(len, alignment, ret_addr),
         };
-        if (addr == 0uz) return .empty;
+        if (addr == 0uz) return .none;
         self.track_alloc(len);
-        return .of(@ptrFromInt(^mut u8, addr));
+        return .some(@ptrFromInt(^mut u8, addr));
     };
 
     pub const resize = fn(
@@ -867,8 +867,8 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
                 else 0uz,
             .none => self.large_resize(memory, alignment, new_len, ret_addr, true),
         };
-        if (addr == 0uz) return .empty;
-        return .of(@ptrFromInt(^mut u8, addr));
+        if (addr == 0uz) return .none;
+        return .some(@ptrFromInt(^mut u8, addr));
     };
 
     pub const free = fn(
@@ -949,11 +949,11 @@ const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
 test GeneralPurposeAllocator "size classes" {
     const G = GeneralPurposeAllocator(.{});
     @expect(G.class_count == 13uz);
-    @expect(G.size_class(1uz, .@"1") == .of(0uz));
-    @expect(G.size_class(8uz, .@"1") == .of(0uz));
-    @expect(G.size_class(9uz, .@"1") == .of(1uz));
-    @expect(G.size_class(1uz, .@"16") == .of(1uz));
-    @expect(G.size_class(32768uz, .@"1") == .of(12uz));
+    @expect(G.size_class(1uz, .@"1") == .some(0uz));
+    @expect(G.size_class(8uz, .@"1") == .some(0uz));
+    @expect(G.size_class(9uz, .@"1") == .some(1uz));
+    @expect(G.size_class(1uz, .@"16") == .some(1uz));
+    @expect(G.size_class(32768uz, .@"1") == .some(12uz));
     @expect(G.size_class(32769uz, .@"1") == .none);
     @expect(G.size_class(1uz, Alignment.from_byte_units(65536uz)) == .none);
     @expect(G.size_class(math.max_int(usize), .@"1") == .none);
@@ -1268,13 +1268,13 @@ impl mem.AllocatorVTable for MovingAllocator {
     ): std.Option(^mut u8) {
         let p = match (std.heap.page_allocator.raw_alloc(new_len, alignment, ret_addr)) {
             .some => |p| p,
-            .none => return .empty,
+            .none => return .none,
         };
         let n = @min(memory.len, new_len);
         @memcpy(@sliceFromPtr(p, n), memory[0uz..n]);
         std.heap.page_allocator.raw_free(memory, alignment, ret_addr);
         self.moves += 1uz;
-        return .of(p);
+        return .some(p);
     };
 
     pub const free = fn(&mut self, memory: []mut u8, alignment: Alignment, ret_addr: usize): void {
@@ -1421,7 +1421,7 @@ impl mem.AllocatorVTable for LimitedAllocator {
         alignment: Alignment,
         ret_addr: usize,
     ): std.Option(^mut u8) {
-        if (self.remaining == 0uz) return .empty;
+        if (self.remaining == 0uz) return .none;
         self.remaining -= 1uz;
         return self.inner.raw_alloc(len, alignment, ret_addr);
     };

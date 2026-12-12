@@ -19,5 +19,5 @@ pub const main = fn(): std.Result(void, std.mem.AllocError || std.fmt.Error) {
         acc += v;
     };
     std.io.println("Sum of buf: {}", acc)?;
-    return .done;
+    return .ok;
 };

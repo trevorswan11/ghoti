@@ -24,7 +24,7 @@ pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: Delimite
         pub const next = fn(&mut self): std.Option([]T) {
             let result = self.peek()?;
             self.index += result.len;
-            return .of(result);
+            return .some(result);
         };
 
         /// Returns a slice of the current token if tokenization is not yet complete.
@@ -37,12 +37,12 @@ pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: Delimite
                 .any, .scalar => 1,
             }) {}
             let start = self.index;
-            if (start == self.buffer.len) return .empty;
+            if (start == self.buffer.len) return .none;
 
             // move to end of token
             let mut end = start;
             while (end < self.buffer.len and !self.is_delimiter(end)) : (end += 1) {}
-            return .of(self.buffer[start..end]);
+            return .some(self.buffer[start..end]);
         };
 
         /// Returns a slice of the remaining bytes. Does not affect iterator state.
