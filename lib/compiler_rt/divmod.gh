@@ -767,8 +767,7 @@ const udivmod = fn(comptime T: type, dividend: T, divisor: T, maybe_rem: ^mut T)
     let prod_lo_parts: [2]HalfT = @bitCast(prod_lo);
     let prod_hi_parts: [2]HalfT = @bitCast(prod_hi);
 
-    let .{ |mid_sum|, |carry| } = @addWithOverflow(prod_hi_parts[0], prod_lo_parts[1]);
-    let mut p_mid: HalfT = mid_sum;
+    let .{ |mut p_mid|, |carry| } = @addWithOverflow(prod_hi_parts[0], prod_lo_parts[1]);
     let p_top: HalfT = prod_hi_parts[1] +% @intFromBool(carry);
     let mut p_lo: HalfT = prod_lo_parts[0];
 
