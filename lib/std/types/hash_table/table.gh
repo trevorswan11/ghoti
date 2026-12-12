@@ -265,8 +265,9 @@ pub const HashTable = fn(comptime T: type): type {
             return self.raw.full_buckets_indices();
         };
 
-        /// Keeps only the elements `f` accepts, removing the rest in place. `f` may change the
-        /// elements it keeps.
+        /// Retains only the elements specified by the predicate.
+        ///
+        /// In other words, remove all elements `e` such that `f(&e)` returns `false`.
         ///
         /// The caller frees anything the removed elements own from within `f`.
         pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
@@ -284,8 +285,15 @@ pub const HashTable = fn(comptime T: type): type {
             return .{ .inner = self.raw.extract_if() };
         };
 
-        /// Returns an iterator that removes and returns the elements the predicate passed to
-        /// its `next` selects. Stopping early leaves the rest in the table.
+        /// Drains elements which are true under the given predicate,
+        /// and returns an iterator over the removed items.
+        ///
+        /// In other words, move all elements `e` such that `f(&e)` returns `true` out
+        /// into another iterator.
+        ///
+        /// If the returned `ExtractIf` is not exhausted, e.g. because it is dropped without iterating
+        /// or the iteration short-circuits, then the remaining elements will be retained.
+        /// Use `retain()` with a negated predicate if you do not need the returned iterator.
         ///
         /// The table must not change while the iterator is in use, except through it.
         pub const extract_if = fn(&mut self): ExtractIf(T) {
