@@ -88,7 +88,8 @@ namespace {
         "    let c = Color.green;\n"
         "    let tup = .{ 1, true, b };\n"
         "    let rtup = &tup;\n"
-        "    let nest: struct { struct { u8, f64 }, Color } = .{ .{ 1, 2.5 }, .red };\n"};
+        "    let nest: struct { struct { u8, f64 }, Color } = .{ .{ 1, 2.5 }, .red };\n"
+        "    let anon = .{ .count = 1, .on = true, .box = b };\n"};
     constexpr std::string_view tail{"\n    return 0;\n};\n"};
 
     mod::overlay_loader         loader;
@@ -204,6 +205,20 @@ TEST_CASE("a tuple offers its element indices and its length") {
     const auto typed = typed_in_main("tup.1");
     INFO(typed.dump());
     CHECK(lsp::has_field(typed, "label", "1"));
+}
+
+TEST_CASE("an anonymous struct offers the fields its literal named") {
+    const auto items = typed_in_main("anon.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "count"));
+    CHECK(lsp::has_field(items, "label", "on"));
+    CHECK(lsp::has_field(items, "label", "box"));
+    CHECK(lsp::has_field(items, "detail", "i32"));
+    CHECK(lsp::has_field(items, "detail", "bool"));
+    CHECK(lsp::has_field(items, "detail", "Box"));
+    CHECK(items.size() == 3);
+    CHECK(lsp::has_field(typed_in_main("anon.box."), "label", "scaled"));
 }
 
 TEST_CASE("a module's name offers its public declarations") {

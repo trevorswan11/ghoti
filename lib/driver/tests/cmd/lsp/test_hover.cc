@@ -212,6 +212,16 @@ TEST_CASE("hover shows a tuple by its element types") {
     CHECK(hover_code(source, {7, 13}) == "0: i32");
 }
 
+TEST_CASE("hover shows an anonymous struct by its fields") {
+    constexpr std::string_view source{"pub const main = fn(): i32 {\n"
+                                      "    let s = .{ .a = 1, .b = true };\n"
+                                      "    return s.a;\n"
+                                      "};\n"};
+    CHECK(hover_code(source, {1, 8}) == "let s: .{ .a: i32, .b: bool }");
+    CHECK(hover_code(source, {1, 13}) == ".{ .a: i32, .b: bool }");
+    CHECK(hover_code(source, {2, 13}) == "a: i32");
+}
+
 TEST_CASE("hover on a capture says what binds it") {
     constexpr std::string_view source{
         "const Color = enum { red, green };\n"
