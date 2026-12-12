@@ -58,6 +58,11 @@ using gs::signature_of;
     }
 }
 
+[[nodiscard]] auto is_union_op(instruction_kind kind) -> bool {
+    return kind == instruction_kind::UNION_TAG || kind == instruction_kind::SET_UNION_TAG ||
+           kind == instruction_kind::UNION_PAYLOAD_PTR;
+}
+
 [[nodiscard]] auto is_unary_or_cast(instruction_kind kind) -> bool {
     switch (kind) {
     case instruction_kind::NEG:
@@ -329,6 +334,9 @@ class function_verifier {
                 expect(n == (inst.result ? 1 : 2), "a value and a destination");
                 break;
             case instruction_kind::GET_ELEMENT_PTR: expect(n >= 2, "a base and an index"); break;
+            case instruction_kind::UNION_TAG:
+            case instruction_kind::SET_UNION_TAG:
+            case instruction_kind::UNION_PAYLOAD_PTR: expect(n == 1, "a union's address"); break;
             case instruction_kind::COND_GOTO:       expect(n == 1, "1"); break;
             case instruction_kind::RET:             expect(n <= 1, "at most 1"); break;
             default:                                break;
@@ -361,12 +369,48 @@ class function_verifier {
                              gs::type_kind_display_name(*inst.type)));
         }
 
+        if (is_union_op(inst.kind)) { check_union_op(s, i, inst); }
         if (inst.kind == instruction_kind::RET) { check_return(s, i, inst); }
         if (inst.kind == instruction_kind::CALL) { check_call(s, i, inst); }
         if ((inst.kind == instruction_kind::CALL || inst.kind == instruction_kind::GLOBAL_ADDR ||
              inst.kind == instruction_kind::MAKE_CALLABLE) &&
             inst.callee_name && !symbols_.contains(*inst.callee_name)) {
             fail(s, i, inst, fmt::format("names '{}', which the module lacks", *inst.callee_name));
+        }
+    }
+
+    auto check_union_op(usize s, usize i, const instruction& inst) -> void {
+        if (inst.operands.empty()) { return; }
+        const auto& at{inst.operands.front().type};
+        const auto  un{at ? at->get_data().as_opt<gs::types::union_t>() : stdx::none};
+        if (!un || un->is_untagged || un->is_bit_packed()) {
+            fail(s,
+                 i,
+                 inst,
+                 fmt::format("reads '{}' as a tagged union",
+                             at ? gs::type_kind_display_name(*at) : "an untyped address"));
+            return;
+        }
+
+        if (inst.kind == instruction_kind::UNION_TAG) {
+            if (inst.type && !gs::is_integer(inst.type->get_kind())) {
+                fail(s,
+                     i,
+                     inst,
+                     fmt::format("reads a tag as a '{}', not an integer",
+                                 gs::type_kind_display_name(*inst.type)));
+            }
+            return;
+        }
+
+        if (!inst.variant) {
+            fail(s, i, inst, "names no variant");
+        } else if (*inst.variant >= un->fields.size()) {
+            fail(s,
+                 i,
+                 inst,
+                 fmt::format(
+                     "names variant {} of a union with {}", *inst.variant, un->fields.size()));
         }
     }
 

@@ -2307,10 +2307,7 @@ auto analyzer::occurrence_address(const match_lowering& m, usize occ) -> gir::va
     const auto parent{occurrence_address(m, *at.parent)};
     auto&      field_type{*at.value_type};
     switch (at.step) {
-    case pattern::step_kind::PAYLOAD:
-        return gir::value{builder_.emit_get_element_ptr(
-                              parent, {usize_constant(UNION_PAYLOAD_FIELD)}, field_type),
-                          field_type};
+    case pattern::step_kind::PAYLOAD: return union_payload(parent, at.index, field_type);
     case pattern::step_kind::FIELD:
         // A bit-packed field has no address of its own, so a test reads a copy
         if (at.bit_packed) {
@@ -2422,9 +2419,7 @@ auto analyzer::emit_decision(const match_lowering& m, usize node) -> result<void
                 subject_type};
         }
 
-        const auto tag_at{
-            builder_.emit_get_element_ptr(address, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-        return gir::value{builder_.emit_load(gir::value{tag_at, i32_type}, i32_type), i32_type};
+        return active_variant(gir::value{address.data, subject_type});
     }()};
 
     for (usize i{0}; i < d.cases.size(); ++i) {

@@ -790,9 +790,7 @@ auto analyzer::runtime_tag_name(const operand& value,
         const auto& ut{type.get_data().as<sema::types::union_t>()};
         const auto  base{TRY(operand_address(value, src)).address};
         auto&       i32_type{comp_.ctx().get_int(32, true)};
-        const auto  tag_at{
-            builder_.emit_get_element_ptr(base, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-        const gir::value tag{builder_.emit_load(gir::value{tag_at, i32_type}, i32_type), i32_type};
+        const auto  tag{active_variant(base)};
         for (usize i{0}; i < ut.field_names.size(); ++i) {
             name_case(equal(tag, pool.intern(static_cast<i64>(i), i32_type), i32_type),
                       ut.field_names[i]);

@@ -653,7 +653,14 @@ auto analyzer::check_bit_cast(const sema::type& from, const sema::type& target, 
     }
 
     // A `bool` is one bit stored in a byte, which only the bool casts convert
-    if (from.get_kind() == sema::type_kind::BOOL || target.get_kind() == sema::type_kind::BOOL) {
+    const auto holds_bool{[](const sema::type& t) {
+        gsl::not_null<const sema::type*> element{&t};
+        while (const auto arr{element->get_data().as_opt<sema::types::array>()}) {
+            element = &arr->underlying;
+        }
+        return element->get_kind() == sema::type_kind::BOOL;
+    }};
+    if (from.get_kind() == sema::type_kind::BOOL || holds_bool(target)) {
         return comp_.report(
             u_,
             src,
@@ -1297,10 +1304,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         // A tagged union's backing integer is its tag, read where the union lies
         if (from.get_kind() == sema::type_kind::UNION && !is_bit_packed(from)) {
             const auto base{TRY(address_of(operand_ref, src))};
-            const auto tag_ptr{builder_.emit_get_element_ptr(
-                base.address, {usize_constant(UNION_TAG_FIELD)}, *backing)};
-            return gir::value{builder_.emit_load(gir::value{tag_ptr, *backing}, *backing),
-                              *backing};
+            return gir::value{builder_.emit_union_tag(base.address, *backing), *backing};
         }
 
         return cast_value(instruction_kind::BIT_CAST, TRY(as_runtime(value, src)), *backing);
@@ -1364,6 +1368,8 @@ auto analyzer::slice_from_ptr(inst_id inst, ref ptr_ref, ref len_ref) -> result<
     const auto len{TRY(resolve_value(len_ref, src))};
     TRY(require_runtime(src));
     const auto ptr_value{TRY(as_runtime(ptr, src))};
+    // A slice's data pointer is never null, even when it holds nothing
+    TRY(check_not_null(gir::value{ptr_value.data, ptr_type}, src));
     const auto len_usize{TRY(coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
     const auto len_value{TRY(as_runtime(len_usize, src))};
     return assemble_slice(gir::value{ptr_value.data, ptr_type}, len_value, slice_type);

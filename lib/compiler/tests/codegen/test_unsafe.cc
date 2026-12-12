@@ -1,6 +1,7 @@
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/raw_ostream.h>
@@ -63,6 +64,28 @@ TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("dereference of null pointer"));
     CHECK(ir.contains("panic_handler"));
+}
+
+TEST_CASE("runtime safety on: a pointer that becomes a reference or a slice is checked for null") {
+    codegen::llvm_scope scope;
+    llvm::LLVMContext   context;
+
+    const auto source{GENERATE(R"(
+        const S = struct {
+            x: i32,
+            pub const get = fn(&self): i32 { return self.x; };
+        };
+        pub const f = fn(p: ^S): i32 { return p.get(); };
+    )",
+                               R"(
+        pub const f = fn(p: ^u8, n: usize): usize { return @sliceFromPtr(p, n).len; };
+    )")};
+    auto       ctx{helpers::checked_program(source)};
+    CHECK(ctx->sema_ctx.runtime_safety);
+
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
+    const auto ir{helpers::ir_text(*llvm_mod)};
+    CHECK(ir.contains("dereference of null pointer"));
 }
 
 TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard") {

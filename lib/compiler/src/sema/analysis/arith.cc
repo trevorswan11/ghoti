@@ -810,16 +810,7 @@ auto analyzer::compare_tag(const binary_info& info,
         base = gir::value{TRY(as_runtime(tagged, src)).data, union_type};
     }
 
-    auto&      i32_type{comp_.ctx().get_int(32, true)};
-    const auto tag_at{
-        builder_.emit_get_element_ptr(base, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-    const auto       tag{builder_.emit_load(gir::value{tag_at, i32_type}, i32_type)};
-    const gir::value equal{
-        builder_.emit_binary(instruction_kind::EQ,
-                             gir::value{tag, i32_type},
-                             constant(pool.intern(static_cast<i64>(index), i32_type), i32_type),
-                             bool_type),
-        bool_type};
+    const auto equal{is_active_variant(base, index)};
     if (info.kind == instruction_kind::EQ) { return operand{equal}; }
     return operand{
         gir::value{builder_.emit_unary(instruction_kind::NOT, equal, bool_type), bool_type}};
