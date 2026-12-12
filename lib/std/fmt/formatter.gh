@@ -126,6 +126,11 @@ pub const Formatter = struct {
         return .{ .f = self };
     };
 
+    /// A builder that writes `.{ a, b, c }`, or one element per line under `{:#?}`
+    pub const debug_tuple = fn(&mut self): DebugTuple {
+        return .{ .f = self };
+    };
+
     /// Ends a `{:#?}` builder's line and indents the next to the current depth
     const new_line = fn(&mut self): Result(void, Error) {
         self.w.write_byte('\n')?;
@@ -242,6 +247,57 @@ pub const DebugList = struct {
             f.write_all(", ")?;
         }
         if (f.spec.pretty()) f.new_line()?;
+        f.debug(v)?;
+        if (f.spec.pretty()) f.write_byte(',')?;
+        return .ok;
+    };
+};
+
+/// Writes a tuple's elements, each formatted with the spec of the formatter it came from.
+/// A failed write is kept and returned by `finish`, so calls chain
+pub const DebugTuple = struct {
+    f: &mut Formatter,
+    entries: usize = 0,
+    failed: std.Option(Error) = .none,
+
+    /// Writes one element
+    @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugTuple {
+        if (self.failed == .none) {
+            match (self.write_entry(v)) {
+                .ok => {},
+                .err => |e| self.failed = .some(e),
+            }
+        }
+        self.entries += 1;
+        return self;
+    };
+
+    /// Closes the tuple, returning the first write that failed
+    pub const finish = fn(&mut self): Result(void, Error) {
+        match (self.failed) {
+            .some => |e| return .err(e),
+            .none => {},
+        }
+        if (self.entries == 0) return self.f.write_all(".{}");
+        if (self.f.spec.pretty()) {
+            self.f.depth -= 1;
+            self.f.new_line()?;
+            return self.f.write_byte('}');
+        }
+        return self.f.write_all(" }");
+    };
+
+    const write_entry = fn(&mut self, v: auto): Result(void, Error) {
+        let f = self.f;
+        if (f.spec.pretty()) {
+            if (self.entries == 0) {
+                f.write_all(".{")?;
+                f.depth += 1;
+            }
+            f.new_line()?;
+        } else {
+            f.write_all(if (self.entries == 0) ".{ " else ", ")?;
+        }
         f.debug(v)?;
         if (f.spec.pretty()) f.write_byte(',')?;
         return .ok;
