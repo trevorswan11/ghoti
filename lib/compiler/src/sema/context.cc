@@ -160,13 +160,52 @@ auto context::get_slice(types::mut::mutability_modifiers mutability,
 namespace {
 
 constexpr u64 TUPLE_MARKER{0x5455504c45}; // tells a tuple's key from a declared struct's
+constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from both
 
-// The name of a tuple's element as a field: `0`, `1`, ...
-[[nodiscard]] auto tuple_field_name(ghoti::arena& arena, usize index) -> std::string_view {
-    const auto text{fmt::to_string(index)};
-    auto       chars{make_uninit_span<char>(arena, text.size())};
+// A copy of `text` that lives as long as the context
+[[nodiscard]] auto lasting(ghoti::arena& arena, std::string_view text) -> std::string_view {
+    auto chars{make_uninit_span<char>(arena, text.size())};
     std::ranges::copy(text, chars.begin());
     return {chars.data(), chars.size()};
+}
+
+// The structural struct of `elements`, a tuple when `names` is absent, resolved on first use
+[[nodiscard]] auto structural_struct(context&                                        ctx,
+                                     types::key_t                                    key,
+                                     gsl::span<const gsl::not_null<type*>>           elements,
+                                     stdx::option<gsl::span<const std::string_view>> names,
+                                     bool is_extern) -> type& {
+    auto& made{*ctx.pool[key]};
+    if (made.is_resolved()) { return made; }
+
+    const auto count{elements.size()};
+    auto       fields{ctx.pool.get_many_pending(count)};
+    auto       field_names{make_uninit_span<std::string_view>(ctx.arena, count)};
+    auto       publics{make_uninit_span<bool>(ctx.arena, count)};
+    for (usize i{0}; i < count; ++i) {
+        fields[i] = *elements[i];
+        // A tuple's element is the field `0`, `1`, ...
+        field_names[i] = lasting(ctx.arena, names ? std::string{(*names)[i]} : fmt::to_string(i));
+        publics[i]     = true;
+    }
+
+    made.resolve<types::struct_t>(
+        fields,
+        gsl::span<const ast::struct_expr::field>{},
+        ctx.pool.get_many_pending(0),
+        ctx.modules.builtin_module(),
+        is_extern,
+        false,
+        ctx.arena.make_span<stdx::option<alignment>>(count),
+        gsl::span<const std::string_view>{field_names},
+        gsl::span<const bool>{publics},
+        gsl::span<const gsl::span<const gsl::not_null<type*>>>{
+            ctx.arena.make_span<gsl::span<const gsl::not_null<type*>>>(count)},
+        stdx::option<type&>{},
+        stdx::option<ast::node_id>{},
+        !names.has_value(),
+        true);
+    return made;
 }
 
 } // namespace
@@ -174,35 +213,17 @@ constexpr u64 TUPLE_MARKER{0x5455504c45}; // tells a tuple's key from a declared
 auto context::get_tuple(gsl::span<const gsl::not_null<type*>> elements, bool is_extern) -> type& {
     types::key_t key{type_kind::STRUCT, types::mut::CONSTANT, TUPLE_MARKER, is_extern};
     for (const auto element : elements) { key.imprint(*element); }
-    auto& tuple{*pool[key]};
-    if (tuple.is_resolved()) { return tuple; }
+    return structural_struct(*this, key, elements, stdx::none, is_extern);
+}
 
-    const auto count{elements.size()};
-    auto       fields{pool.get_many_pending(count)};
-    auto       names{make_uninit_span<std::string_view>(arena, count)};
-    auto       publics{make_uninit_span<bool>(arena, count)};
-    for (usize i{0}; i < count; ++i) {
-        fields[i]  = *elements[i];
-        names[i]   = tuple_field_name(arena, i);
-        publics[i] = true;
+auto context::get_anonymous_struct(gsl::span<const std::string_view>     names,
+                                   gsl::span<const gsl::not_null<type*>> fields) -> type& {
+    types::key_t key{type_kind::STRUCT, types::mut::CONSTANT, ANONYMOUS_MARKER};
+    for (usize i{0}; i < fields.size(); ++i) {
+        key.imprint(stdx::hasher{names[i]}.finalize());
+        key.imprint(*fields[i]);
     }
-
-    tuple.resolve<types::struct_t>(
-        fields,
-        gsl::span<const ast::struct_expr::field>{},
-        pool.get_many_pending(0),
-        modules.builtin_module(),
-        is_extern,
-        false,
-        arena.make_span<stdx::option<alignment>>(count),
-        gsl::span<const std::string_view>{names},
-        gsl::span<const bool>{publics},
-        gsl::span<const gsl::span<const gsl::not_null<type*>>>{
-            arena.make_span<gsl::span<const gsl::not_null<type*>>>(count)},
-        stdx::option<type&>{},
-        stdx::option<ast::node_id>{},
-        true);
-    return tuple;
+    return structural_struct(*this, key, fields, names, false);
 }
 
 auto context::get_module(mod::module_t& imported) -> type& {

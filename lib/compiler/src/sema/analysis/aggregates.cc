@@ -472,7 +472,7 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
     while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
         held = &arr->underlying;
     }
-    if (sema::is_tuple(*held)) {
+    if (sema::structural_of(*held)) {
         if (holds_resolving(*held)) {
             return comp_.report(
                 u_,

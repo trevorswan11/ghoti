@@ -43,6 +43,7 @@ constexpr std::array PROBES{
     probe{"require_tagged", R"((std.Option(i32), "x"))"},
     probe{"tag_index", R"((std.Option(i32), "none"))"},
     probe{"callable", "(fn(): i32)"},
+    probe{"anonymous_with", "(i32, std.cmp.Equatable)"},
     probe{"return_type", "(fn(): i32)"},
 };
 

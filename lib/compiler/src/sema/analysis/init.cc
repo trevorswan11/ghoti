@@ -324,7 +324,7 @@ auto analyzer::init_tuple(inst_id inst, sema::type& type, const source& src) -> 
                                         values.size()));
     }
 
-    return build_tuple(type, values, src);
+    return build_fields(type, values, src);
 }
 
 auto analyzer::positional_operands(inst_id inst, const source& src)
@@ -373,10 +373,10 @@ auto analyzer::pack_tuple_type(pack_ref pack, const source& src)
 
 auto analyzer::pack_tuple(pack_ref pack, const source& src) -> result<operand> {
     auto& type{*TRY(pack_tuple_type(pack, src))};
-    return build_tuple(type, packs_[pack.index], src);
+    return build_fields(type, packs_[pack.index], src);
 }
 
-auto analyzer::build_tuple(sema::type& type, gsl::span<const operand> values, const source& src)
+auto analyzer::build_fields(sema::type& type, gsl::span<const operand> values, const source& src)
     -> result<operand> {
     const auto& st{type.get_data().as<sema::types::struct_t>()};
     const auto  element{[&](usize i) -> result<operand> {
@@ -404,33 +404,57 @@ auto analyzer::build_tuple(sema::type& type, gsl::span<const operand> values, co
     return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
 }
 
-auto analyzer::tuple_literal_values(inst_id inst, const source& src)
-    -> result<std::vector<operand>> {
-    ASSERT(positional_values(inst), "only a positional initializer makes a tuple");
-    auto values{TRY(positional_operands(inst, src))};
-    for (auto& value : values) {
+auto analyzer::literal_parts_of(inst_id inst, const source& src) -> result<literal_parts> {
+    literal_parts parts;
+    if (positional_values(inst)) {
+        parts.values = TRY(positional_operands(inst, src));
+    } else {
+        // Each field is named once, and a literal that names one names them all
+        auto rec{record(inst)};
+        rec.skip_ref();
+        for (const auto& entry : named_values(rec)) {
+            if (entry.name.empty()) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::TYPE_MISMATCH,
+                                    "An untyped `.{ ... }` lists its values by position or names "
+                                    "every one, not both");
+            }
+            if (std::ranges::contains(parts.names, entry.name)) {
+                return comp_.report(u_,
+                                    src,
+                                    sema::error::DUPLICATE_FIELD,
+                                    fmt::format("Field '{}' is named twice", entry.name));
+            }
+            parts.names.emplace_back(entry.name);
+            parts.values.emplace_back(TRY(resolve_value(entry.value, src)));
+        }
+    }
+
+    for (auto& value : parts.values) {
         if (is_untyped_literal(value) || value.is<merge_ref>() || value.is<pack_ref>()) {
             value = TRY(concrete(value, src));
         }
     }
-    return values;
+    return parts;
 }
 
-auto analyzer::tuple_literal_type(inst_id inst, const source& src)
+auto analyzer::literal_type(const literal_parts& parts, const source& src)
     -> result<gsl::not_null<sema::type*>> {
     std::vector<gsl::not_null<sema::type*>> types;
-    for (const auto& value : TRY(tuple_literal_values(inst, src))) {
-        types.emplace_back(&pack_element_type(value));
-    }
-    return tuple_type(types, false, src);
+    for (const auto& value : parts.values) { types.emplace_back(&pack_element_type(value)); }
+    if (parts.names.empty()) { return tuple_type(types, false, src); }
+    return anonymous_struct_type(parts.names, types, src);
 }
 
-auto analyzer::tuple_literal(inst_id inst, const source& src) -> result<operand> {
-    const auto                              values{TRY(tuple_literal_values(inst, src))};
-    std::vector<gsl::not_null<sema::type*>> types;
-    for (const auto& value : values) { types.emplace_back(&pack_element_type(value)); }
-    auto&   type{*TRY(tuple_type(types, false, src))};
-    operand built{TRY(build_tuple(type, values, src))};
+auto analyzer::literal_type(inst_id inst, const source& src) -> result<gsl::not_null<sema::type*>> {
+    return literal_type(TRY(literal_parts_of(inst, src)), src);
+}
+
+auto analyzer::aggregate_literal(inst_id inst, const source& src) -> result<operand> {
+    const auto parts{TRY(literal_parts_of(inst, src))};
+    auto&      type{*TRY(literal_type(parts, src))};
+    operand    built{TRY(build_fields(type, parts.values, src))};
     note_type(inst, built);
     return built;
 }
@@ -539,9 +563,9 @@ auto analyzer::analyze_with_init(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::field_defaults(sema::type& type) -> result<std::vector<default_source>> {
-    // A tuple's elements have no defaults
-    if (const auto tuple{sema::tuple_of(type)}) {
-        return std::vector<default_source>(tuple->fields.size());
+    // A tuple's elements and an anonymous struct's fields have no defaults
+    if (const auto fields{sema::structural_of(type)}) {
+        return std::vector<default_source>(fields->fields.size());
     }
     const auto n{comp_.nominal_of(type)};
     ASSERT(n, "Sema declares every nominal type it reaches");

@@ -233,6 +233,9 @@ impl(Ts: type...) Hashable for struct { Ts... } where Ts...: Hashable {}
 
 impl(Ts: type...) Hashable for extern struct { Ts... } where Ts...: Hashable {}
 
+// An anonymous struct hashes its fields in order
+impl(T: type) Hashable for T where (std.meta.anonymous_with(T, Hashable)) {}
+
 import "verify.gh" as verify;
 
 @[testing] const hash_of = fn(value: &auto): u64 where @TypeOf(*value): Hashable {
@@ -262,6 +265,16 @@ test Hashable "a tuple hashes its elements in order" {
     @expect(hash_of(&nested) == hash_of(&nested));
     comptime @expect(@implements(struct { u32, []u8 }, Hashable));
     comptime @expect(!@implements(struct { u32, f64 }, Hashable));
+}
+
+test Hashable "an anonymous struct hashes its fields in order" {
+    const key = .{ .x = @as(u32, 1), .y = @as(u32, 2) };
+    const same = .{ .x = @as(u32, 1), .y = @as(u32, 2) };
+    const other = .{ .x = @as(u32, 2), .y = @as(u32, 1) };
+    @expect(hash_of(&key) == hash_of(&same) and hash_of(&key) != hash_of(&other));
+    @expect(hash_of(&key) == hash_of(&@as(struct { u32, u32 }, .{ 1, 2 })));
+    comptime @expect(@implements(@TypeOf(key), Hashable));
+    comptime @expect(!@implements(@TypeOf(.{ .x = 1.5 }), Hashable));
 }
 
 test Hashable "a slice writes its length, then its items" {

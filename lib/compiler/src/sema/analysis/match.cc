@@ -1091,13 +1091,8 @@ auto analyzer::match_subject_of(ref operand_ref, bool comptime_match, const sour
         }
         return at_comptime_boundary(std::move(evaluated), src);
     }())};
-    if (scrutinee.is<anon_init>()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::TYPE_MISMATCH,
-                            "An untyped `.{ ... }` has no type to match; write its type, as in "
-                            "'T{ ... }'");
-    }
+    // An untyped `.{ ... }` is matched as the tuple or anonymous struct its values make
+    if (is_aggregate_literal(scrutinee)) { scrutinee = TRY(concrete(scrutinee, src)); }
     auto& scrutinee_type{type_of(scrutinee)};
     if (scrutinee_type.is_poison()) { return stdx::err{stop::POISON}; }
     if (scrutinee_type.get_kind() == sema::type_kind::POINTER) {

@@ -876,8 +876,6 @@ TEST_CASE("A statement calling a noreturn function ends its path") {
 }
 
 TEST_CASE("An untyped value can't decide an inferred return type") {
-    CHECK(helpers::raised("const f = fn(): auto { return .{ .a = 1 }; }; const x = f();",
-                          sema::error::ILLEGAL_AUTO_USAGE));
     CHECK(helpers::raised("const f = fn(): auto { return .a; }; const x = f();",
                           sema::error::ILLEGAL_AUTO_USAGE));
 }

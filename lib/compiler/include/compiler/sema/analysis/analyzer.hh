@@ -647,6 +647,15 @@ class analyzer {
     [[nodiscard]] auto tuple_type(gsl::span<const gsl::not_null<sema::type*>> elements,
                                   bool                                        is_extern,
                                   const source& src) -> result<gsl::not_null<sema::type*>>;
+    // The anonymous struct of `fields` named `names`, each checked as a field is
+    [[nodiscard]] auto anonymous_struct_type(gsl::span<const std::string_view>           names,
+                                             gsl::span<const gsl::not_null<sema::type*>> fields,
+                                             const source&                               src)
+        -> result<gsl::not_null<sema::type*>>;
+    // A tuple's or anonymous struct's field type as it is stored, `label` naming it in errors
+    [[nodiscard]] auto
+    structural_field(sema::type& type, std::string_view label, bool is_extern, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     // Whether `type` holds by value, through arrays and tuples, a type resolving its own fields
     [[nodiscard]] auto holds_resolving(const sema::type& type) -> bool;
     // Resolves the fields of what `type` holds by value, through arrays and tuples
@@ -1188,6 +1197,10 @@ class analyzer {
                                    bool                             is_extern,
                                    bool                             is_packed,
                                    const source&                    src) -> result<operand>;
+    // The anonymous struct a `@Struct` descriptor with `is_anonymous` names
+    [[nodiscard]] auto built_anonymous(gsl::span<const synthetic_field> fields,
+                                       bool                             has_layout,
+                                       const source&                    src) -> result<operand>;
     // `@Tuple(types)`, the tuple of the listed element types
     [[nodiscard]] auto builtin_tuple(gsl::span<const ref> args, const source& src)
         -> result<operand>;
@@ -1290,22 +1303,27 @@ class analyzer {
     // The type of the tuple a pack named as a value is
     [[nodiscard]] auto pack_tuple_type(pack_ref pack, const source& src)
         -> result<gsl::not_null<sema::type*>>;
-    // A tuple of `values`, each converted to its element's type
-    [[nodiscard]] auto build_tuple(sema::type&              type,
-                                   gsl::span<const operand> values,
-                                   const source&            src) -> result<operand>;
-    // An untyped positional `.{ a, b }` as the tuple its values make
-    [[nodiscard]] auto tuple_literal(inst_id inst, const source& src) -> result<operand>;
-    // The values of an untyped positional `.{ a, b }`, each typed as a pack argument is
-    [[nodiscard]] auto tuple_literal_values(inst_id inst, const source& src)
-        -> result<std::vector<operand>>;
-    // The tuple type an untyped positional `.{ a, b }` has
-    [[nodiscard]] auto tuple_literal_type(inst_id inst, const source& src)
+    // A tuple or anonymous struct of `values`, each converted to its field's type
+    [[nodiscard]] auto build_fields(sema::type&              type,
+                                    gsl::span<const operand> values,
+                                    const source&            src) -> result<operand>;
+    // The values an untyped `.{ ... }` lists, each typed as a pack argument is, and their names
+    struct literal_parts {
+        std::vector<std::string_view> names; // empty for a positional literal
+        std::vector<operand>          values;
+    };
+    [[nodiscard]] auto literal_parts_of(inst_id inst, const source& src) -> result<literal_parts>;
+    // The type an untyped `.{ ... }` has: a tuple, or an anonymous struct when it names its fields
+    [[nodiscard]] auto literal_type(inst_id inst, const source& src)
         -> result<gsl::not_null<sema::type*>>;
-    // Whether `op` is an untyped `.{ a, b }` that lists its values by position
-    [[nodiscard]] auto is_positional_literal(const operand& op) -> bool {
+    [[nodiscard]] auto literal_type(const literal_parts& parts, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
+    // An untyped `.{ ... }` as the value of that type
+    [[nodiscard]] auto aggregate_literal(inst_id inst, const source& src) -> result<operand>;
+    // Whether `op` is an untyped `.{ ... }`, which has a type of its own where nothing gives it one
+    [[nodiscard]] auto is_aggregate_literal(const operand& op) -> bool {
         const auto init{op.as_opt<anon_init>()};
-        return init && positional_values(init->inst).has_value();
+        return init && mod().tag_of(init->inst) != tag::range;
     }
     [[nodiscard]] auto init_union(inst_id inst, sema::type& type, const source& src)
         -> result<operand>;

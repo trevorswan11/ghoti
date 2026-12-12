@@ -327,6 +327,7 @@ auto analyzer::struct_info(sema::type& type, const source& src) -> result<ip::in
         info_field{"is_packed", info_bool(st.is_packed)},
         info_field{"backing_bits", TRY(info_option("StructInfo", "backing_bits", backing, src))},
         info_field{"is_tuple", info_bool(st.is_tuple)},
+        info_field{"is_anonymous", info_bool(st.is_anonymous)},
     };
     return info_union("struct", TRY(info_struct("StructInfo", info, src)), src);
 }

@@ -699,6 +699,15 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
         [this, names](const types::struct_t& st) {
+            // An anonymous struct has no spelling, so it reads as its fields and their types
+            if (st.is_anonymous && !st.is_tuple) {
+                std::vector<std::string> fields;
+                for (usize i{0}; i < st.fields.size(); ++i) {
+                    fields.emplace_back(
+                        fmt::format(".{}: {}", st.field_names[i], st.fields[i]->to_string(names)));
+                }
+                return fmt::format("{}.{{ {} }}", leaf_qualifier(*this), fmt::join(fields, ", "));
+            }
             if (!st.is_tuple) {
                 return fmt::format(
                     "{}{}", leaf_qualifier(*this), type_kind_display_name(get_kind()));
@@ -856,6 +865,18 @@ auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&> {
 
 auto is_tuple(const type& t) noexcept -> bool { return tuple_of(t).has_value(); }
 
+auto structural_of(const type& t) noexcept -> stdx::option<const types::struct_t&> {
+    const auto st{t.get_data().as_opt<types::struct_t>()};
+    if (!st || !st->is_anonymous) { return stdx::none; }
+    return *st;
+}
+
+auto anonymous_struct_of(const type& t) noexcept -> stdx::option<const types::struct_t&> {
+    const auto st{structural_of(t)};
+    if (!st || st->is_tuple) { return stdx::none; }
+    return st;
+}
+
 auto vector_of(const type& t) noexcept -> stdx::option<const types::vector&> {
     return t.get_data().as_opt<types::vector>();
 }
@@ -945,13 +966,15 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
     case type_kind::UNION:
     case type_kind::ENUM:
     case type_kind::CLOSURE:   {
-        // A tuple is its element list, which its `mut` and `volatile` copies share
-        const auto tuple_a{tuple_of(a)};
-        const auto tuple_b{tuple_of(b)};
-        if (tuple_a || tuple_b) {
-            return tuple_a && tuple_b && tuple_a->is_c_abi == tuple_b->is_c_abi &&
-                   tuple_a->fields.size() == tuple_b->fields.size() &&
-                   tuple_a->fields.data() == tuple_b->fields.data();
+        // A structural type is its field list, which its `mut` and `volatile` copies share
+        const auto fields_a{structural_of(a)};
+        const auto fields_b{structural_of(b)};
+        if (fields_a || fields_b) {
+            return fields_a && fields_b && fields_a->is_tuple == fields_b->is_tuple &&
+                   fields_a->is_c_abi == fields_b->is_c_abi &&
+                   fields_a->fields.size() == fields_b->fields.size() &&
+                   fields_a->fields.data() == fields_b->fields.data() &&
+                   fields_a->field_names.data() == fields_b->field_names.data();
         }
         if (a.get_symbol_table_idx_opt() != b.get_symbol_table_idx_opt()) { return false; }
         // Every instance of one type constructor shares its body's scope; a ctor's own template

@@ -310,6 +310,9 @@ impl(Ts: type...) Debug for extern struct { Ts... } where Ts...: Debug {
     };
 }
 
+// An anonymous struct reads as the literal that makes it: `.{ .a = 1, .b = true }`
+impl(T: type) Debug for T where (std.meta.anonymous_with(T, Debug)) {}
+
 // A vector's lanes, written as a list: `[1, 2, 3, 4]`
 impl(n: u32, T: type) Display for @Vector(n, T) where T: Display {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
@@ -768,6 +771,18 @@ test Debug "a tuple lists its elements by position" {
     comptime @expect(
         !@implements(struct { i32 }, Display) and !@implements(struct { Span }, Debug),
     );
+}
+
+test Debug "an anonymous struct reads as the literal that makes it" {
+    check(".{ .a = 1, .b = true }", "{:?}", .{ .a = 1, .b = true });
+    check(".{ .p = .{ 1, 2 }, .s = .{ .num = a, .count = 2 } }", "{:x?}", .{
+        .p = .{ 1, 2 },
+        .s = Slot{ .num = 10, .count = 2 },
+    });
+    check(".{\n    .a = 1,\n}", "{:#?}", .{ .a = 1 });
+    comptime @expect(@implements(@TypeOf(.{ .a = 1 }), Debug));
+    comptime @expect(!@implements(@TypeOf(.{ .a = 1 }), Display));
+    comptime @expect(!@implements(@TypeOf(.{ .s = Span{ .lo = 0, .hi = 1 } }), Debug));
 }
 
 test Display "is what {} needs, and Debug what {:?} needs" {

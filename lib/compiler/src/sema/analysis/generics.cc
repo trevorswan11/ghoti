@@ -351,13 +351,24 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
     switch (t.get_kind()) {
     case sema::type_kind::STRUCT:
     case sema::type_kind::UNION:
-    case sema::type_kind::ENUM:   {
+    case sema::type_kind::ENUM:
+    case sema::type_kind::INTERFACE: {
         // A tuple is spelled by its elements, wherever it was written
         if (const auto tuple{sema::tuple_of(t)}) {
             std::string spelled{
                 fmt::format("tup{}{}", tuple->fields.size(), tuple->is_c_abi ? "x" : "")};
             for (const auto element : tuple->fields) {
                 spelled += fmt::format("_{}", mangle_type(*element));
+            }
+            return spelled;
+        }
+
+        // An anonymous struct is spelled by its fields and their types
+        if (const auto anon{sema::anonymous_struct_of(t)}) {
+            std::string spelled{fmt::format("anon{}", anon->fields.size())};
+            for (usize i{0}; i < anon->fields.size(); ++i) {
+                spelled +=
+                    fmt::format("_{}.{}", anon->field_names[i], mangle_type(anon->type_at(i)));
             }
             return spelled;
         }
@@ -435,6 +446,15 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
     }
     case sema::type_kind::STAND_IN:
         return fmt::format("standin{}", data.as<sema::types::stand_in>().id);
+    case sema::type_kind::DYN: {
+        // A `dyn I` is spelled by its interface and the associated types it binds
+        const auto& dyn{data.as<sema::types::dyn_t>()};
+        std::string spelled{fmt::format("dyn_{}", mangle_type(dyn.interface))};
+        for (const auto bound : dyn.assoc_bindings) {
+            spelled += fmt::format("_{}", mangle_type(*bound));
+        }
+        return spelled;
+    }
     default: return std::string{sema::type_kind_display_name(t)};
     }
 }
@@ -728,8 +748,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             for (usize j{i}; j < args.size(); ++j) {
                 // A `void` value is passed like any other
                 auto& type{declared ? *declared
-                           : is_positional_literal(args[j].value)
-                               ? *TRY(tuple_literal_type(args[j].value.as<anon_init>().inst, src))
+                           : is_aggregate_literal(args[j].value)
+                               ? *TRY(literal_type(args[j].value.as<anon_init>().inst, src))
                                : pack_element_type(args[j].value)};
 
                 // An `impl I...` bound holds for every argument, an untyped one in its default type
@@ -864,15 +884,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             generic_source_name(g)));
         }
 
-        // A list of values given to an `auto` parameter is a tuple of them
-        const bool tuple_arg{is_auto && is_positional_literal(arg)};
-        if (is_auto && arg.is<anon_init>() && !tuple_arg) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::TYPE_MISMATCH,
-                                "an untyped `.{ ... }` gives an `auto` parameter no type to take; "
-                                "write its type, as in `T{ ... }`");
-        }
+        // An untyped `.{ ... }` given to an `auto` parameter has the type its values make
+        const bool tuple_arg{is_auto && is_aggregate_literal(arg)};
 
         if (is_auto && arg.is<enum_literal>()) {
             return comp_.report(u_,
@@ -884,7 +897,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             written_arg(i)));
         }
 
-        auto& type{tuple_arg ? *TRY(tuple_literal_type(arg.as<anon_init>().inst, src))
+        auto& type{tuple_arg ? *TRY(literal_type(arg.as<anon_init>().inst, src))
                    : is_auto && arg.is<pack_ref>() ? *TRY(pack_tuple_type(arg.as<pack_ref>(), src))
                    : declared && placeholder_args_ ? *declared
                    : declared                      ? *TRY(matched_type(*declared, arg, src))

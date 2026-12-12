@@ -466,9 +466,6 @@ TEST_CASE("A match on several values reports misuse") {
               "A match on one value takes it alone");
         check("const f = fn(a: O, b: O): i32 { return match (.{ .x = a, b }) { _ => 2 }; };",
               "all by position or all by name");
-        check(
-            "const f = fn(a: O, b: O, c: O): i32 { return match (.{ a, .{ b, c } }) { _ => 1 }; };",
-            "An untyped `.{ ... }` has no type to match");
         check("const f = fn(comptime T: type, n: i32): i32 { return match (.{ T, n }) { _ => 1 }; "
               "};\npub const main = fn(): i32 { let n: i32 = 0; return f(i32, n) + match (.{ i32, "
               "n }) { _ => 1 }; };",

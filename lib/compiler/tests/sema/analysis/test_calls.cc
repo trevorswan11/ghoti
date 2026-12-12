@@ -500,13 +500,10 @@ TEST_CASE("A `&mut self` method on a known constant at compile time is rejected 
                           sema::error::ILLEGAL_RVALUE_CAPTURE));
 }
 
-TEST_CASE("An untyped named `.{ ... }` gives an `auto` parameter no type") {
-    helpers::expect_diagnostics(
-        "const g = fn(x: auto): i32 { return 1; }; const y = g(.{ .a = 1 });",
-        sema::diagnostic{"an untyped `.{ ... }` gives an `auto` parameter no type to take; write "
-                         "its type, as in `T{ ... }`",
-                         sema::error::TYPE_MISMATCH,
-                         std::pair{0UZ, 53UZ}});
+TEST_CASE("An untyped `.{ ... }` gives an `auto` parameter the type its values make") {
+    helpers::expect_accepted(
+        "const g = fn(x: auto): i32 { return x.a; }; const y = g(.{ .a = 1 });\n"
+        "const h = fn(x: auto): i32 { return x.0; }; const z = h(.{ 1, 2 });");
 }
 
 } // namespace ghoti::tests

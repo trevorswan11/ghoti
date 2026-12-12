@@ -381,29 +381,46 @@ auto analyzer::analyze_tuple_type(inst_id inst) -> result<operand> {
     return interned_type(*TRY(tuple_type(elements, (bits & flags::AGG_EXTERN) != 0, src)));
 }
 
+auto analyzer::structural_field(sema::type&      type,
+                                std::string_view label,
+                                bool             is_extern,
+                                const source&    src) -> result<gsl::not_null<sema::type*>> {
+    auto& field{*comp_.ctx().pool.value_type(type)};
+    if (field.is_poison()) { return stdx::err{stop::POISON}; }
+    if (field.get_kind() == sema::type_kind::AUTO) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_AUTO_USAGE,
+                            fmt::format("{} cannot have type 'auto'", label));
+    }
+    TRY(check_storable(field, src));
+    TRY(check_inhabited(field, src));
+    TRY(check_unpolymorphic(field, src));
+    if (is_extern) { TRY(check_extern_field(field, "struct", label, src)); }
+    TRY(require_held_fields(field, src));
+    return &field;
+}
+
 auto analyzer::tuple_type(gsl::span<const gsl::not_null<sema::type*>> elements,
                           bool                                        is_extern,
                           const source& src) -> result<gsl::not_null<sema::type*>> {
-    auto&                                   ctx{comp_.ctx()};
     std::vector<gsl::not_null<sema::type*>> held;
     for (usize i{0}; i < elements.size(); ++i) {
-        auto& element{*ctx.pool.value_type(*elements[i])};
-        if (element.is_poison()) { return stdx::err{stop::POISON}; }
-        if (element.get_kind() == sema::type_kind::AUTO) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::ILLEGAL_AUTO_USAGE,
-                                fmt::format("Tuple element {} cannot have type 'auto'", i));
-        }
-        TRY(check_storable(element, src));
-        TRY(check_inhabited(element, src));
-        TRY(check_unpolymorphic(element, src));
-        if (is_extern) { TRY(check_extern_field(element, "struct", fmt::to_string(i), src)); }
-        TRY(require_held_fields(element, src));
-        held.emplace_back(&element);
+        held.emplace_back(TRY(
+            structural_field(*elements[i], fmt::format("Tuple element {}", i), is_extern, src)));
     }
+    return &comp_.ctx().get_tuple(held, is_extern);
+}
 
-    return &ctx.get_tuple(held, is_extern);
+auto analyzer::anonymous_struct_type(gsl::span<const std::string_view>           names,
+                                     gsl::span<const gsl::not_null<sema::type*>> fields,
+                                     const source& src) -> result<gsl::not_null<sema::type*>> {
+    std::vector<gsl::not_null<sema::type*>> held;
+    for (usize i{0}; i < fields.size(); ++i) {
+        held.emplace_back(
+            TRY(structural_field(*fields[i], fmt::format("Field '{}'", names[i]), false, src)));
+    }
+    return &comp_.ctx().get_anonymous_struct(names, held);
 }
 
 auto analyzer::holds_resolving(const sema::type& type) -> bool {
@@ -411,9 +428,9 @@ auto analyzer::holds_resolving(const sema::type& type) -> bool {
     while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
         held = &arr->underlying;
     }
-    if (const auto tuple{sema::tuple_of(*held)}) {
+    if (const auto fields{sema::structural_of(*held)}) {
         return std::ranges::any_of(
-            tuple->fields, [&](stdx::option<sema::type&> e) { return holds_resolving(*e); });
+            fields->fields, [&](stdx::option<sema::type&> e) { return holds_resolving(*e); });
     }
     const auto n{comp_.nominal_of(*held)};
     return n && n->state == nominal_state::FIELDS_RESOLVING;
@@ -424,8 +441,8 @@ auto analyzer::require_held_fields(sema::type& type, const source& src) -> resul
     while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
         held = &arr->underlying;
     }
-    if (const auto tuple{sema::tuple_of(*held)}) {
-        for (const auto element : tuple->fields) { TRY(require_held_fields(*element, src)); }
+    if (const auto fields{sema::structural_of(*held)}) {
+        for (const auto element : fields->fields) { TRY(require_held_fields(*element, src)); }
         return {};
     }
 

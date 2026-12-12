@@ -1359,6 +1359,11 @@ auto compilation::apply_impl(const impl_entry&                           entry,
 
     // An instance the impl's `where` clause doesn't hold for isn't given the impl
     if (const auto wheres{impl_where(*entry.owner->uir, entry.inst)}; !wheres.empty()) {
+        // A `(condition)` can't be known for a stand-in, which the impl is then not counted on for
+        const bool conditional{std::ranges::any_of(
+            wheres, [](const where_check& item) { return item.subject.empty(); })};
+        if (conditional && checking_bounds() && stand_in_within(target)) { return {}; }
+
         analyzer a{*this, *entry.owner};
         enter_impl(applied, a);
         if (TRY(a.failed_where_item(wheres))) { return {}; }
@@ -1691,6 +1696,14 @@ auto compilation::structural_symbol(const sema::type& t) -> std::string {
         std::string spelled{fmt::format("T{}{}", tuple->fields.size(), tuple->is_c_abi ? "x" : "")};
         for (const auto element : tuple->fields) {
             spelled += fmt::format(".{}", structural_symbol(*element));
+        }
+        return spelled;
+    }
+    if (const auto anon{sema::anonymous_struct_of(t)}) {
+        std::string spelled{fmt::format("N{}", anon->fields.size())};
+        for (usize i{0}; i < anon->fields.size(); ++i) {
+            spelled +=
+                fmt::format(".{}.{}", anon->field_names[i], structural_symbol(anon->type_at(i)));
         }
         return spelled;
     }

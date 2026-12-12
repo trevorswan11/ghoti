@@ -423,6 +423,8 @@ struct struct_t {
     stdx::option<ast::node_id> node{};
     // A tuple, `struct { T0, T1 }`: structural, its fields named `0`, `1`, ...
     bool is_tuple{false};
+    // Structural, with no declaration: a tuple, or the type of an untyped `.{ .a = x }`
+    bool is_anonymous{false};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -986,6 +988,11 @@ class type_pool {
 // `t` as a tuple, `struct { T0, T1 }`, when it is one
 [[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;
 [[nodiscard]] auto is_tuple(const type& t) noexcept -> bool;
+// `t` as a structural struct when it is one: a tuple, or an anonymous struct
+[[nodiscard]] auto structural_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;
+// `t` as the anonymous struct an untyped `.{ .a = x }` has, when it is one
+[[nodiscard]] auto anonymous_struct_of(const type& t) noexcept
+    -> stdx::option<const types::struct_t&>;
 
 // The most lanes a `@Vector` may have: past this LLVM's code generation time grows quadratically,
 // and at 65536 lanes it fails outright
