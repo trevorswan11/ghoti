@@ -412,7 +412,7 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
     const bool  inclusive{(rec.u32_field() & flags::INCLUSIVE) != 0};
 
     // A pack's slice is the pack of the elements its compile-time bounds select
-    const auto object{TRY(resolve(object_ref, src))};
+    const auto object{TRY(resolve_object(object_ref, src))};
     if (const auto pack{object.as_opt<pack_ref>()}) {
         return pack_slice(*pack, lo_ref, hi_ref, inclusive, src);
     }

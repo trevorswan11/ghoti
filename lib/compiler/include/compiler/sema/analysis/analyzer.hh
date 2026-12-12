@@ -829,6 +829,8 @@ class analyzer {
         stdx::option<ref> hi;
         bool              inclusive;
     };
+    // The object of a member access or subscript, an untyped `.{ a, b }` as the tuple it makes
+    [[nodiscard]] auto resolve_object(ref object_ref, const source& src) -> result<operand>;
     // The tuple `object` is, directly or through a reference
     [[nodiscard]] auto indexed_tuple(const operand& object)
         -> stdx::option<const sema::types::struct_t&>;

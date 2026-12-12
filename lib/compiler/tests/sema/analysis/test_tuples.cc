@@ -334,6 +334,39 @@ pub const main = fn(): i32 {
           "A tuple can't have an inherent impl; declare a named struct that wraps it");
 }
 
+TEST_CASE("a tuple compares when every element does, and names the one that doesn't") {
+    CHECK(passes(R"(
+const Version = struct { i32, i32 };
+test "comparison" {
+    let a: Version = .{ 1, 4 };
+    let b: Version = .{ 2, 0 };
+    @expect(a < b and b >= a and a != b and a == .{ 1, 4 });
+    @expect(.{ 1, true } == .{ 1, true } and .{ 1, 2 } < .{ 1, 3 });
+    @expect(.{ 3, 1 }.cmp(.{ 2, 9 }) == .gt and a.max(b) == b);
+}
+)"));
+
+    const auto equality{first_error("const Opaque = struct { x: i32 };\n" +
+                                        in_main("    let t = .{ 1, Opaque{ .x = 1 } };\n"
+                                                "    _ = t == t;"),
+                                    sema::error::OPERATOR_TYPE_MISMATCH)};
+    REQUIRE(equality);
+    CHECK(equality->get_message() == "Operator '==' cannot be applied to types "
+                                     "'struct { i32, Opaque }' and 'struct { i32, Opaque }'");
+    REQUIRE(equality->get_notes().size() == 1);
+    CHECK(equality->get_notes()[0].text ==
+          "element 1 is a 'Opaque', which doesn't implement `std.cmp.PartialEquatable`");
+
+    const auto ordering{first_error("const Opaque = struct { x: i32 };\n" +
+                                        in_main("    let t = .{ Opaque{ .x = 1 }, 2 };\n"
+                                                "    _ = t < t;"),
+                                    sema::error::OPERATOR_TYPE_MISMATCH)};
+    REQUIRE(ordering);
+    REQUIRE(ordering->get_notes().size() == 1);
+    CHECK(ordering->get_notes()[0].text ==
+          "element 0 is a 'Opaque', which doesn't implement `std.cmp.PartialComparable`");
+}
+
 TEST_CASE("an extern tuple holds only what C can") {
     CHECK(first_error(in_main("    let t: extern struct { i32, &i32 } = undefined;\n    _ = t;"),
                       sema::error::ILLEGAL_REFERENCE_FIELD));
