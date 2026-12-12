@@ -257,7 +257,7 @@ pub const RawTable = fn(comptime T: type): type {
             value: T,
             hasher: impl Fn(item: &T): u64,
         ): Result(&mut T, AllocError) {
-            return .ok(self.insert(allocator, hash, value, hasher)?.as_mut());
+            return .ok(self.insert(allocator, hash, value, hasher)?.as_ref());
         };
 
         /// Inserts a new element into the table, without growing the table.
@@ -2312,7 +2312,7 @@ test RawIter "writes through yielded buckets" {
     fill(&mut table, 30)?;
     let mut iter = table.iter();
     while (iter.next()) |buck| {
-        buck.as_mut().value += 1;
+        buck.as_ref().value += 1;
     }
     for (0..30) |k| {
         @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
@@ -2353,7 +2353,7 @@ pub const RawExtractIf = fn(comptime T: type): type {
         /// has been checked. `pred` may safely change the elements it keeps.
         pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(T) {
             while (self.iter.next()) |buck| {
-                if (pred(buck.as_mut())) {
+                if (pred(buck.as_ref())) {
                     return .some(self.table.remove(&buck).0);
                 }
             }

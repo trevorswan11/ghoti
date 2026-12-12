@@ -1290,6 +1290,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a `mut?` method calling another on a field of `self`, as `fn(&mut? self): &mut? T { return self.inner.get(); }`, got an immutable result even on a mutable receiver, so `&mut?` accessors couldn't be layered (#1092)
 - Fixed: calling a `&mut self` or `&mut? self` method on a variable a closure had copied, then using the closure, wasn't reported as `STALE_CAPTURE`, so the closure silently read the old copy; a write in a `defer` body is no longer reported against uses of the closure before the scope exits (#1093)
 - Fixed: a variant call like `.some(x)` passed or bound where an `Option(auto)` is expected settles the pattern on `x`'s type, as the removed `.of(x)` did, instead of falling back to `Option(comptime_int)`
+- **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file

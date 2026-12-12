@@ -273,18 +273,10 @@ pub const Option = fn(comptime T: type): type {
             };
         };
 
-        /// An option referring to the value in place
-        pub const as_ref = fn(&self): Option(&T) {
+        /// An option referring to the value in place, mutable when the option is
+        pub const as_ref = fn(&mut? self): Option(&mut? T) {
             return match (self) {
-                .some => |&s| .{ .some = s },
-                .none => .none,
-            };
-        };
-
-        /// An option referring to the value in place, to change it
-        pub const as_mut = fn(&mut self): Option(&mut T) {
-            return match (self) {
-                .some => |&mut s| .{ .some = s },
+                .some => |&mut? s| .{ .some = s },
                 .none => .none,
             };
         };
@@ -538,19 +530,11 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             };
         };
 
-        /// A result referring to the success value or error in place
-        pub const as_ref = fn(&self): Result(&T, &E) {
+        /// A result referring to the success value or error in place, mutable when the result is
+        pub const as_ref = fn(&mut? self): Result(&mut? T, &mut? E) {
             return match (self) {
-                .ok => |&v| .{ .ok = v },
-                .err => |&e| .{ .err = e },
-            };
-        };
-
-        /// A result referring to the success value or error in place, to change it
-        pub const as_mut = fn(&mut self): Result(&mut T, &mut E) {
-            return match (self) {
-                .ok => |&mut v| .{ .ok = v },
-                .err => |&mut e| .{ .err = e },
+                .ok => |&mut? v| .{ .ok = v },
+                .err => |&mut? e| .{ .err = e },
             };
         };
 

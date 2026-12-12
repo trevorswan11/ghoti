@@ -10,7 +10,7 @@ TEST_CASE("builtin's Option and Result work without std") {
             let mut o: builtin.Option(i32) = .none;
             let slot = o.get_or_insert(40);
             *slot += 1;
-            if (o.as_mut()) |v| { *v += 1; }
+            if (o.as_ref()) |v| { *v += 1; }
 
             let r: builtin.Result(i32, bool) = .ok(o.unwrap());
             return r.expect("is ok");

@@ -201,15 +201,20 @@ test Option "ok_or and ok_or_else build a Result" {
     }).unwrap_err() == 7);
 }
 
-test Option "as_ref, as_mut, get_or_insert and flatten" {
+test Option "as_ref, get_or_insert and flatten" {
     let mut o: Option(i32) = .some(1);
     if (o.as_ref()) |v| {
-        @expect(*v == 1);
-    }
-    if (o.as_mut()) |v| {
         *v = 2;
     }
     @expect(o.unwrap() == 2);
+
+    // Through an immutable option or a `&` to one, `as_ref` gives a read-only reference
+    let frozen = o;
+    let read: Option(&i32) = frozen.as_ref();
+    @expect(*read.unwrap() == 2);
+    let by_ref: &Option(i32) = &o;
+    let through: Option(&i32) = by_ref.as_ref();
+    @expect(*through.unwrap() == 2);
 
     let mut empty: Option(i32) = .none;
     *empty.get_or_insert(10) += 1;
