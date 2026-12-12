@@ -411,7 +411,10 @@ auto type_body_of(const found_declaration& found) -> stdx::option<std::string> {
     const auto name_of{[&](ast::identifier_handle name) {
         return std::string{tree.get_as<ast::identifier_expr>(name).name};
     }};
-    if (const auto st{tree.get_as_opt<ast::struct_expr>(value)}) {
+    if (const auto st{tree.get_as_opt<ast::struct_expr>(value)}; st && st->is_tuple()) {
+        // A tuple is its element types, read on one line as it is written
+        return collapse_whitespace(owner.source_of(value));
+    } else if (st) {
         for (const auto& field : st->fields) {
             lines.emplace_back(fmt::format("{}{}: {},",
                                            field.is_public() ? "pub " : "",

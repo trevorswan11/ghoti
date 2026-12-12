@@ -30,6 +30,7 @@ templ SyntaxComparisonsPage() {
 				<li>Integers, <code>bool</code>, enums, pointers and <code>void</code>: all four</li>
 				<li>Floats: only the partial two, since NaN equals nothing. <code>std.math.total_cmp</code> orders every float, NaNs included, and <code>std.math.total_order(f64)</code> sorts by it</li>
 				<li>Slices and arrays: as their elements do, comparing element by element and ordering lexicographically, a prefix first. <code>"abc" == "abc"</code> holds at runtime too</li>
+				<li><a href="/doc/syntax/tuples">Tuples</a>: as their elements do, comparing element by element and ordering by the first elements that differ</li>
 				<li><code>type</code>: only equality</li>
 				<li><code>Option</code> and <code>Result</code>: as their payloads do; <code>.none</code> orders before any value</li>
 			</ul>

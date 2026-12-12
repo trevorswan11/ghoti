@@ -190,6 +190,28 @@ TEST_CASE("hover on an untyped initializer shows the type it initializes") {
     CHECK(hover_code(source, {3, 20}) == "Pair");
 }
 
+TEST_CASE("hover shows a tuple by its element types") {
+    constexpr std::string_view source{
+        "const Pair = struct { i32, bool };\n"
+        "const divmod = fn(a: u32, b: u32): struct { u32, u32 } { return .{ a / b, a % b }; };\n"
+        "pub const main = fn(): i32 {\n"
+        "    let t = .{ 1, true, \"ab\" };\n"
+        "    let p: Pair = .{ 2, false };\n"
+        "    let .{ |q|, |r| } = divmod(7, 2);\n"
+        "    _ = q + r;\n"
+        "    return t.0 + p.0;\n"
+        "};\n"};
+    CHECK(hover_code(source, {3, 8}) == "let t: struct { i32, bool, [2:0]u8 }");
+    CHECK(hover_code(source, {3, 13}) == "struct { i32, bool, [2:0]u8 }");
+    CHECK(hover_code(source, {4, 8}) == "let p: struct { i32, bool }");
+    CHECK(hover_code(source, {4, 19}) == "struct { i32, bool }");
+    CHECK(hover_code(source, {5, 12}) == "q: u32");
+    CHECK(hover_code(source, {0, 6}) == "const Pair = struct { i32, bool }");
+    CHECK(hover_code(source, {1, 6}) == "const divmod = fn(a: u32, b: u32): struct { u32, u32 }");
+    INFO(hover_text(source, {7, 13}));
+    CHECK(hover_code(source, {7, 13}) == "0: i32");
+}
+
 TEST_CASE("hover on a capture says what binds it") {
     constexpr std::string_view source{
         "const Color = enum { red, green };\n"

@@ -85,7 +85,10 @@ namespace {
         "    let xs = [3]i32{ 1, 2, 3 };\n"
         "    let sl: []i32 = &xs;\n"
         "    let rb = &b;\n"
-        "    let c = Color.green;\n"};
+        "    let c = Color.green;\n"
+        "    let tup = .{ 1, true, b };\n"
+        "    let rtup = &tup;\n"
+        "    let nest: struct { struct { u8, f64 }, Color } = .{ .{ 1, 2.5 }, .red };\n"};
     constexpr std::string_view tail{"\n    return 0;\n};\n"};
 
     mod::overlay_loader         loader;
@@ -172,6 +175,35 @@ TEST_CASE("a call's result, a generic instance, an enum and a slice offer their 
     CHECK(lsp::has_field(slice, "label", "ptr"));
     CHECK(lsp::has_field(slice, "detail", "^i32"));
     CHECK(lsp::has_field(typed_in_main("xs."), "label", "len"));
+}
+
+TEST_CASE("a tuple offers its element indices and its length") {
+    const auto items = typed_in_main("tup.");
+    INFO(items.dump());
+    REQUIRE(items.is_array());
+    CHECK(lsp::has_field(items, "label", "0"));
+    CHECK(lsp::has_field(items, "label", "1"));
+    CHECK(lsp::has_field(items, "label", "2"));
+    CHECK(lsp::has_field(items, "label", "len"));
+    CHECK(lsp::has_field(items, "detail", "i32"));
+    CHECK(lsp::has_field(items, "detail", "bool"));
+    CHECK(lsp::has_field(items, "detail", "Box"));
+    CHECK(lsp::has_field(items, "detail", "usize"));
+    CHECK(items.size() == 4);
+
+    // Through a reference, and into an element that is a tuple or a struct
+    CHECK(lsp::has_field(typed_in_main("rtup."), "label", "2"));
+    const auto inner = typed_in_main("nest.0.");
+    INFO(inner.dump());
+    CHECK(lsp::has_field(inner, "label", "1"));
+    CHECK(lsp::has_field(inner, "detail", "f64"));
+    CHECK(lsp::has_field(typed_in_main("tup.2."), "label", "scaled"));
+    CHECK(lsp::has_field(typed_in_main("nest.1."), "label", "is_red"));
+
+    // With an index partly typed the indices are still what's offered
+    const auto typed = typed_in_main("tup.1");
+    INFO(typed.dump());
+    CHECK(lsp::has_field(typed, "label", "1"));
 }
 
 TEST_CASE("a module's name offers its public declarations") {

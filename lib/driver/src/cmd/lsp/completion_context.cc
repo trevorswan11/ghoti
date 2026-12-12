@@ -284,7 +284,10 @@ auto completion_context_at(std::string_view source, source_location target) -> c
     for (auto token{lexer.advance()}; token.type != token_type_t::END; token = lexer.advance()) {
         const auto start{static_cast<usize>(token.slice.data() - source.data())};
         if (start >= cursor) { break; }
-        if (swallows(token, start, cursor)) {
+        // Digits after a `.` are a tuple element's index, a member like any other
+        const bool index{token.type == token_type_t::INT_10 && !before.empty() &&
+                         before.back().type == token_type_t::DOT};
+        if (!index && swallows(token, start, cursor)) {
             context.place = completion_place::NOWHERE;
             const bool quoted{token.slice.front() == '"'};
             if (quoted && !before.empty() && before.back().type == token_type_t::IMPORT) {
@@ -308,7 +311,11 @@ auto completion_context_at(std::string_view source, source_location target) -> c
 
     const auto& dot{before.back()};
     context.dot.emplace(dot.line, dot.column);
-    if (before.size() > 1 && ends_receiver(before[before.size() - 2])) {
+    // `t.0.` reads a member of the element `t.0`
+    const bool after_index{before.size() > 2 &&
+                           before[before.size() - 2].type == token_type_t::INT_10 &&
+                           before[before.size() - 3].type == token_type_t::DOT};
+    if (before.size() > 1 && (after_index || ends_receiver(before[before.size() - 2]))) {
         const auto span{span_info<syntax::token_t>::get(before[before.size() - 2])};
         context.place = completion_place::MEMBER;
         context.receiver_end.emplace(span.end.line, span.end.column - 1);

@@ -71,6 +71,25 @@ TEST_CASE("ghoti lsp hints local types, parameter names and capture types") {
                                     });
 }
 
+TEST_CASE("ghoti lsp hints a tuple's type and the names a destructuring binds") {
+    lsp_session session;
+    session.open(URI,
+                 "const divmod = fn(a: u32, b: u32): struct { u32, u32 } {\n"
+                 "    return .{ a / b, a % b };\n"
+                 "};\n"
+                 "pub const main = fn(): i32 {\n"
+                 "    let t = .{ 1, true };\n"
+                 "    let .{ |q|, |r| } = divmod(7, 2);\n"
+                 "    _ = q + r;\n"
+                 "    return t.0;\n"
+                 "};\n");
+    CHECK(hints_of(session, URI) == std::vector<std::string>{
+                                        "4:9 : struct { i32, bool }",
+                                        "5:13 : u32",
+                                        "5:18 : u32",
+                                    });
+}
+
 TEST_CASE("ghoti lsp reads which inlay hints to show from initializationOptions") {
     lsp_session session{{.initialization_options = {{"inlayHints",
                                                      {{"variableTypes", false},
