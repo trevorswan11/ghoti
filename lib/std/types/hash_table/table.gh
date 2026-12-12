@@ -69,8 +69,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// also call it for entries with a different hash. `eq` should only return
         /// true for the desired entry, at which point the search is stopped.
         pub const find = fn(&mut? self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut? T) {
-            let buck = self.raw.find(hash, eq)?;
-            return .some(&mut? *buck.as_ptr());
+            return self.raw.get(hash, eq);
         };
 
         /// Returns an `OccupiedEntry` for an entry in the table with the given hash
@@ -143,8 +142,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// Gets a reference to an entry in the table at the given bucket index,
         /// or `.none` if it is unoccupied or out of bounds.
         pub const get_bucket = fn(&mut? self, index: usize): Option(&mut? T) {
-            let buck = self.raw.checked_bucket(index)?;
-            return .some(&mut? *buck.as_ptr());
+            return self.raw.get_bucket(index);
         };
 
         /// Returns an `OccupiedEntry` for the element in bucket `index`, or `.none` if the
