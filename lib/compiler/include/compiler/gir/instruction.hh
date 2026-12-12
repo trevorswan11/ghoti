@@ -23,6 +23,7 @@
 #include "compiler/ip/pool.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/valid_range.hh"
 #include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
 #include "support/float_math.hh"
@@ -295,6 +296,8 @@ struct instruction {
     stdx::option<sema::alignment>    alignment{};         // an `@[align(n)]` stack slot
     stdx::option<u8>                 lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
     stdx::option<u32>                variant{stdx::none}; // a tagged union's variant, by index
+    // What a `LOAD` of an `@[excludes(...)]` field may read
+    stdx::option<sema::valid_range>  valid{stdx::none};
     stdx::option<ast::call_modifier> call_modifier{stdx::none}; // `@call(modifier, ...)`
 
     // A `@branchHint`ed `COND_GOTO`: relative weights of its true and false targets

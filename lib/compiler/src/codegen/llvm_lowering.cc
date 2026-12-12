@@ -2026,6 +2026,17 @@ auto llvm_lowering::emit_load(const gir::instruction& inst) -> llvm::Value* {
 
     auto* loaded{builder_.CreateLoad(elem_ty, ptr, inst.is_volatile(), "loadtmp")};
     if (inst.align) { loaded->setAlignment(llvm::Align{sema::to_bytes(*inst.align)}); }
+    // A reference is never null, and an enum or an excluding field holds only its own values
+    if (inst.type->get_kind() == sema::type_kind::REFERENCE && elem_ty->isPointerTy()) {
+        loaded->setMetadata(llvm::LLVMContext::MD_nonnull, llvm::MDNode::get(context_, {}));
+    }
+    if (const auto range{inst.valid ? constant_range(*inst.valid) : enum_range(*inst.type)};
+        range && elem_ty->isIntegerTy(range->getBitWidth())) {
+        loaded->setMetadata(
+            llvm::LLVMContext::MD_range,
+            llvm::MDBuilder{context_}.createRange(range->getLower(), range->getUpper()));
+        loaded->setMetadata(llvm::LLVMContext::MD_noundef, llvm::MDNode::get(context_, {}));
+    }
     if (inst.result) { set_local(*inst.result, loaded); }
     return loaded;
 }
@@ -2957,6 +2968,21 @@ auto llvm_lowering::with_integer_extensions(llvm::AttributeList          attrs,
     return attrs;
 }
 
+auto llvm_lowering::constant_range(const sema::valid_range& valid)
+    -> stdx::option<llvm::ConstantRange> {
+    if (valid.spare() == 0) { return stdx::none; }
+    const auto wide{[&](u128 value) {
+        const std::array<u64, 2> words{static_cast<u64>(value), static_cast<u64>(value >> 64)};
+        return llvm::APInt{valid.bits, words};
+    }};
+    return llvm::ConstantRange{wide(valid.start), wide(valid.spare_at(0))};
+}
+
+auto llvm_lowering::enum_range(const sema::type& type) -> stdx::option<llvm::ConstantRange> {
+    const auto en{type.get_data().as_opt<sema::types::enum_t>()};
+    return en && en->valid ? constant_range(*en->valid) : stdx::none;
+}
+
 auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs,
                                               const sema::types::function& fn,
                                               u32 first_param) -> llvm::AttributeList {
@@ -2964,6 +2990,15 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList          attrs
     const auto& layout{llvm_module_->getDataLayout()};
     // A reference is never null and its referent sits at its natural alignment
     const auto attributes{[&](const sema::type& type) -> stdx::option<llvm::AttrBuilder> {
+        // An enum that C never hands over holds only its declared values
+        if (const auto range{enum_range(type)};
+            range && fn.conv == ast::calling_convention::AUTO &&
+            types_.translate(type)->isIntegerTy(range->getBitWidth())) {
+            llvm::AttrBuilder builder{context};
+            builder.addRangeAttr(*range);
+            return builder;
+        }
+
         const auto reference{type.get_data().as_opt<sema::types::reference>()};
         // A `&dyn I` is a fat value, not a pointer
         if (!reference || !types_.translate(type)->isPointerTy()) { return stdx::none; }
