@@ -26,7 +26,7 @@ using helpers::mock_file;
 
 // `source`'s diagnostics from a test build that treats deprecated uses by `policy`
 [[nodiscard]] auto analyzed(std::string_view              source,
-                            sema::deprecation_policy      policy,
+                            sema::warning_level           policy,
                             const std::vector<mock_file>& imports = {})
     -> helpers::program_diagnostics {
     mod::memory_loader loader;
@@ -41,8 +41,8 @@ using helpers::mock_file;
 }
 
 // The warning messages analyzing `source` reported, after checking it raised no errors
-[[nodiscard]] auto warnings_of(std::string_view         source,
-                               sema::deprecation_policy policy = sema::deprecation_policy::WARN,
+[[nodiscard]] auto warnings_of(std::string_view              source,
+                               sema::warning_level           policy  = sema::warning_level::WARN,
                                const std::vector<mock_file>& imports = {})
     -> std::vector<std::string> {
     const auto found{analyzed(source, policy, imports)};
@@ -60,8 +60,8 @@ using helpers::mock_file;
 using sema::error;
 
 // The deprecation warnings a program reports in sorted order, after checking it has no errors
-[[nodiscard]] auto sorted_warnings(std::string_view         source,
-                                   sema::deprecation_policy policy = sema::deprecation_policy::WARN)
+[[nodiscard]] auto sorted_warnings(std::string_view    source,
+                                   sema::warning_level policy = sema::warning_level::WARN)
     -> std::vector<std::string> {
     const helpers::analysis_run run{source, {.deprecated_policy = policy}};
     REQUIRE(run.out().succeeded());
@@ -86,7 +86,7 @@ TEST_CASE("Using a @[deprecated] declaration warns once per use site") {
         warnings, "'older' is deprecated: use `newer`", "'older' is deprecated: use `newer`");
 }
 
-TEST_CASE("NOLINT(deprecated) leaves out a deprecated use, even under --deprecated=error") {
+TEST_CASE("NOLINT(deprecated) leaves out a deprecated use, even under -W deprecated=error") {
     constexpr std::string_view source{R"(
         @[deprecated("use `newer`")]
         const older = fn(x: i32): i32 { return x; };
@@ -99,7 +99,7 @@ TEST_CASE("NOLINT(deprecated) leaves out a deprecated use, even under --deprecat
     )"};
     helpers::check_errors_against<std::string>(warnings_of(source),
                                                "'older' is deprecated: use `newer`");
-    CHECK(analyzed(source, sema::deprecation_policy::DENY).errors.size() == 1);
+    CHECK(analyzed(source, sema::warning_level::DENY).errors.size() == 1);
 }
 
 TEST_CASE("A deprecated item may use deprecated names without warning") {
@@ -185,7 +185,7 @@ TEST_CASE("A deprecated declaration in another module warns at the importing sit
             import "lib.gh" as lib;
             pub const main = fn(): i32 { return lib.old(); };
         )",
-        sema::deprecation_policy::WARN,
+        sema::warning_level::WARN,
         helpers::make_vector<mock_file>(mock_file{
             .path   = "lib.gh",
             .source = R"(@[deprecated("gone soon")] pub const old = fn(): i32 { return 0; };)",
@@ -200,14 +200,14 @@ TEST_CASE("A deprecation message must be a string literal") {
                           sema::error::ILLEGAL_ATTRIBUTE) == false);
 }
 
-TEST_CASE("--deprecated=ignore and --deprecated=error change what a use reports") {
+TEST_CASE("-W deprecated=ignore and -W deprecated=error change what a use reports") {
     constexpr std::string_view source{R"(
         @[deprecated] const older = fn(): i32 { return 1; };
         pub const main = fn(): i32 { return older(); };
     )"};
-    CHECK(warnings_of(source, sema::deprecation_policy::ALLOW).empty());
+    CHECK(warnings_of(source, sema::warning_level::ALLOW).empty());
 
-    const auto denied{analyzed(source, sema::deprecation_policy::DENY)};
+    const auto denied{analyzed(source, sema::warning_level::DENY)};
     CHECK(std::ranges::any_of(
         denied.errors, [](const auto& d) { return d.get_error() == sema::error::DEPRECATED_USE; }));
     CHECK(denied.warnings.empty());
@@ -282,10 +282,9 @@ TEST_CASE("The deprecation policy silences a deprecated use or makes it an error
         @[deprecated] const older = fn(): i32 { return 1; };
         pub const main = fn(): i32 { return older(); };
     )"};
-    CHECK(sorted_warnings(SOURCE, sema::deprecation_policy::ALLOW).empty());
+    CHECK(sorted_warnings(SOURCE, sema::warning_level::ALLOW).empty());
 
-    const helpers::analysis_run denied{SOURCE,
-                                       {.deprecated_policy = sema::deprecation_policy::DENY}};
+    const helpers::analysis_run denied{SOURCE, {.deprecated_policy = sema::warning_level::DENY}};
     CHECK(denied.codes() == std::vector{error::DEPRECATED_USE});
     CHECK(denied.out().warnings.empty());
 }

@@ -47,8 +47,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     ctx_.testing           = true;
     ctx_.build_mode        = config.mode;
     ctx_.runtime_safety    = cmd::build::mode_has_runtime_safety(config.mode);
-    ctx_.deprecated_policy = config.deprecated;
-    ctx_.unused_policy     = config.unused;
+    ctx_.warnings          = config.warnings;
     ctx_.eval_step_limit   = config.comptime_step_limit;
     if (const auto checked{mod::check_overrides()}; !checked) {
         fmt::println(error_stream, "{}", checked.error());
@@ -126,14 +125,16 @@ auto analysis_session::analyze_all(gsl::span<const std::filesystem::path> entry_
 
 auto analysis_session::report_left_unused(const mod::module_t& library) -> void {
     const bool left{parent_ && parent_->ctx_.defers_library_unused};
-    if (!left || ctx_.unused_policy == sema::deprecation_policy::ALLOW ||
-        !sema::in_library(manager_, library.path) || !unused_reported_.insert(&library).second) {
+    if (!left || !sema::in_library(manager_, library.path) ||
+        !unused_reported_.insert(&library).second) {
         return;
     }
 
     auto& reports{parent_reports_[library.path]};
     for (auto& [d, named] : sema::unused_reports(library, {})) {
-        if (ctx_.unused_policy == sema::deprecation_policy::DENY) {
+        const auto level{ctx_.warnings.of(d.get_error())};
+        if (level == sema::warning_level::ALLOW) { continue; }
+        if (level == sema::warning_level::DENY) {
             reports.errors.push_back(d);
             continue;
         }

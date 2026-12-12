@@ -20,6 +20,7 @@ enum class error : u64 {
     UNEXPECTED_ERROR,
     FORMATTING_FAILED,
     IO_ERROR,
+    INVALID_WARNING,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)

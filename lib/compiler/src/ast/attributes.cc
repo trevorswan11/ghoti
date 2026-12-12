@@ -86,7 +86,7 @@ constexpr std::array ALL_ATTRIBUTES{
         .targets   = attribute_target::DECL | attribute_target::FN_DECL | attribute_target::FIELD,
         .signature = "deprecated([]u8 = none)",
         .doc =
-            "Uses warn, or fail with `--deprecated=error` with an optional message explaining why",
+            "Uses warn, or fail with `-W deprecated=error` with an optional message explaining why",
     },
     attribute_spec{
         .name      = "visibility",

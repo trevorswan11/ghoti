@@ -19,10 +19,10 @@ namespace ghoti::tests {
 
 namespace {
 
-using sema::deprecation_policy;
+using sema::warning_level;
 
 // `source`'s diagnostics with libraries `lib`, `extra` and a stand-in std to import
-[[nodiscard]] auto analyzed(std::string_view source, deprecation_policy policy)
+[[nodiscard]] auto analyzed(std::string_view source, warning_level policy)
     -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
@@ -37,7 +37,7 @@ using sema::deprecation_policy;
 
 // The sorted unused-name warnings of `source`, after checking it has no errors
 [[nodiscard]] auto unused_of(std::string_view source) -> std::vector<std::string> {
-    const auto found{analyzed(source, deprecation_policy::WARN)};
+    const auto found{analyzed(source, warning_level::WARN)};
     helpers::check_errors<sema::diagnostic>(found.errors);
 
     std::vector<std::string> messages;
@@ -160,7 +160,7 @@ pub const run = fn(a: i32): void {
     const x = 1;
 };
 )",
-                              deprecation_policy::WARN)};
+                              warning_level::WARN)};
     REQUIRE(found.warnings.size() == 2);
     for (const auto& warning : found.warnings) {
         const auto fixes{warning.get_fixes()};
@@ -179,7 +179,7 @@ TEST_CASE("An unused import offers to discard it with 'as _'") {
 import lib;
 import extra as named;
 )",
-                              deprecation_policy::WARN)};
+                              warning_level::WARN)};
     REQUIRE(found.warnings.size() == 2);
     std::vector<std::string> replacements;
     for (const auto& warning : found.warnings) {
@@ -202,18 +202,18 @@ const test_runner = fn(): i32 { return 0; };
               .empty());
 }
 
-TEST_CASE("--unused=error makes unused names errors and ignore drops them") {
+TEST_CASE("-W unused=error makes unused names errors and ignore drops them") {
     constexpr std::string_view source{R"(
 pub const run = fn(): void {
     const x = 1;
 };
 )"};
-    const auto                 denied{analyzed(source, deprecation_policy::DENY)};
+    const auto                 denied{analyzed(source, warning_level::DENY)};
     REQUIRE(denied.errors.size() == 1);
     CHECK(denied.errors[0].get_error() == sema::error::UNUSED_DECLARATION);
     CHECK(denied.warnings.empty());
 
-    const auto ignored{analyzed(source, deprecation_policy::ALLOW)};
+    const auto ignored{analyzed(source, warning_level::ALLOW)};
     CHECK(ignored.errors.empty());
     CHECK(ignored.warnings.empty());
 }

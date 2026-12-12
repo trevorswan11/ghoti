@@ -23,6 +23,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/astgen/astgen.hh"
 #include "compiler/sema/context.hh"
+#include "compiler/sema/warnings.hh"
 #include "driver/clap/error.hh"
 
 namespace CLI { class App; } // namespace CLI
@@ -52,8 +53,7 @@ struct raw_options {
     bool                     time_passes{false};
     bool                     dynamic{false};
     bool                     no_compiler_rt{false};
-    std::string              deprecated{"warn"};
-    std::string              unused{"warn"};
+    std::vector<std::string> warnings;
     usize                    error_limit{0};
 
     std::string emit_gir_path;
@@ -79,8 +79,7 @@ struct options {
     bool                               compiler_rt{true};
     sema::optimize_mode                mode{sema::optimize_mode::DEBUG};
     bool                               runtime_safety{true};
-    sema::deprecation_policy           deprecated_policy{sema::deprecation_policy::WARN};
-    sema::deprecation_policy           unused_policy{sema::deprecation_policy::WARN};
+    sema::warning_levels               warnings{};
     stdx::option<usize>                error_limit{};
     bool output_explicit{false}; // `ghoti test` only: true when `-o/--output` was given
 
@@ -159,14 +158,14 @@ class compilation {
 [[nodiscard]] auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_mode>;
 [[nodiscard]] auto mode_opt_level(sema::optimize_mode mode) -> codegen::opt_level;
 [[nodiscard]] auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool;
-// `error` denies, `ignore` allows, anything else warns
-[[nodiscard]] auto parse_deprecation_policy(std::string_view name) -> sema::deprecation_policy;
+// What each `-W family=level` sets, in order, or what is wrong with the first that is malformed
+[[nodiscard]] auto parse_warning_levels(gsl::span<const std::string> written)
+    -> stdx::result<sema::warning_levels, std::string>;
 // `name,path`, as `-m` writes a library module
 [[nodiscard]] auto parse_module_binding(std::string_view raw) -> stdx::option<module_binding>;
 
 // Helper to register standard build options into CLI subcommands
-// `--deprecated=warn|error|ignore` and `--unused=warn|error|ignore`, shared by every subcommand
-// that runs sema
+// `-W family=warn|error|ignore`, shared by every subcommand that runs sema
 auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void;
 // `--error-limit N`, shared by every subcommand that prints compile errors
 auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void;

@@ -426,8 +426,10 @@ TEST_CASE("lsp takes the analysis flags as defaults, refusing a bad mode or modu
                             "release_fast",
                             "-m",
                             "lib,lib.gh",
-                            "--unused",
-                            "error"};
+                            "-W",
+                            "all=error",
+                            "-W",
+                            "unused,unused-mut=ignore"};
     std::ostringstream error_ss;
     clap::parser       accepted{good.argc(), good.argv(), error_ss, false};
     CHECK(accepted.parse());
@@ -435,6 +437,12 @@ TEST_CASE("lsp takes the analysis flags as defaults, refusing a bad mode or modu
     mock_argv    bad_mode{"ghoti", "lsp", "-M", "fastest"};
     clap::parser refused_mode{bad_mode.argc(), bad_mode.argv(), error_ss, false};
     CHECK_FALSE(refused_mode.parse());
+    mock_argv    bad_warning{"ghoti", "lsp", "-W", "unusd=error"};
+    clap::parser refused_warning{bad_warning.argc(), bad_warning.argv(), error_ss, false};
+    CHECK(UNWRAP_ERR(refused_warning.parse()) == clap::error::INVALID_WARNING);
+    mock_argv    bad_level{"ghoti", "lsp", "-W", "unused=loud"};
+    clap::parser refused_level{bad_level.argc(), bad_level.argv(), error_ss, false};
+    CHECK(UNWRAP_ERR(refused_level.parse()) == clap::error::INVALID_WARNING);
     mock_argv    bad_module{"ghoti", "lsp", "-m", "nocomma"};
     clap::parser refused_module{bad_module.argc(), bad_module.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(refused_module.parse()) == clap::error::INVALID_MODULE_SPEC);

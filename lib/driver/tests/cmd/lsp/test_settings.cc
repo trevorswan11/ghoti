@@ -49,8 +49,7 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
         {"mode", "release_fast"},
         {"modules", {{"lib", "libs/lib.gh"}}},
         {"stdPath", "std/std.gh"},
-        {"deprecated", "error"},
-        {"unused", "ignore"},
+        {"warnings", {{"all", "error"}, {"unused", "ignore"}, {"no-such-warning", "error"}}},
         {"inlayHints", {{"parameterNames", false}}},
         {"workspace", {{"exclude", lsp::json::array({"build"})}, {"fileCap", 7}}},
         {"format", {{"maxWidth", 80}}}};
@@ -63,8 +62,9 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
     CHECK(config.modules[0].name == "lib");
     CHECK(config.modules[0].path == std::filesystem::path{"/work"} / "libs/lib.gh");
     CHECK(config.std_path == std::filesystem::path{"/work"} / "std/std.gh");
-    CHECK(config.deprecated == sema::deprecation_policy::DENY);
-    CHECK(config.unused == sema::deprecation_policy::ALLOW);
+    CHECK(config.warnings.of(sema::error::DEPRECATED_USE) == sema::warning_level::DENY);
+    CHECK(config.warnings.of(sema::error::UNUSED_MUT) == sema::warning_level::DENY);
+    CHECK(config.warnings.of(sema::error::UNUSED_DECLARATION) == sema::warning_level::ALLOW);
     CHECK_FALSE(read.inlay_hints.parameter_names);
     CHECK(read.inlay_hints.variable_types);
     CHECK(read.workspace_excludes == std::vector<std::string>{"build"});
@@ -81,7 +81,7 @@ TEST_CASE("Settings are read over the defaults, each key left out keeping its va
 }
 
 TEST_CASE("ghoti lsp reads its settings from initializationOptions") {
-    lsp_session session{{.initialization_options = {{"unused", "error"}}}};
+    lsp_session session{{.initialization_options = {{"warnings", {{"unused", "error"}}}}}};
     const auto  uri{lsp_session::document_uri("settings_init.gh")};
     session.open(uri, UNUSED_LOCAL);
     CHECK(severities(session, uri) == std::vector<i64>{ERROR});
@@ -89,13 +89,13 @@ TEST_CASE("ghoti lsp reads its settings from initializationOptions") {
 
 TEST_CASE("ghoti lsp asks for its settings, and again when told they changed") {
     lsp_session session{{.capabilities  = {{"workspace", {{"configuration", true}}}},
-                         .configuration = {{"unused", "ignore"}}}};
+                         .configuration = {{"warnings", {{"unused", "ignore"}}}}}};
     const auto  uri{lsp_session::document_uri("settings_pull.gh")};
     session.open(uri, UNUSED_LOCAL);
     CHECK(std::ranges::contains(session.server_requests(), "workspace/configuration"));
     CHECK(severities(session, uri).empty());
 
-    session.set_configuration({{"unused", "error"}});
+    session.set_configuration({{"warnings", {{"unused", "error"}}}});
     session.expect_diagnostics(uri);
     session.notify("workspace/didChangeConfiguration", {{"settings", nullptr}});
     session.await_diagnostics(uri);
@@ -104,7 +104,7 @@ TEST_CASE("ghoti lsp asks for its settings, and again when told they changed") {
     // Settings pushed with the notification are used as they are
     session.expect_diagnostics(uri);
     session.notify("workspace/didChangeConfiguration",
-                   {{"settings", {{"ghoti", {{"unused", "warn"}}}}}});
+                   {{"settings", {{"ghoti", {{"warnings", {{"unused", "warn"}}}}}}}});
     session.await_diagnostics(uri);
     CHECK(severities(session, uri) == std::vector<i64>{WARNING});
 }

@@ -8,11 +8,9 @@
 #include <stdx/types.hh>
 
 #include "compiler/sema/error.hh"
+#include "compiler/sema/warnings.hh"
 
 namespace ghoti::sema {
-
-// The family a warning's `NOLINT` names it by
-[[nodiscard]] auto warning_family(error code) noexcept -> stdx::option<std::string_view>;
 
 // The warnings a file's `NOLINT` comments leave out, line by line:
 // - `// NOLINT(unused)` on a line, `// NOLINTNEXTLINE(unused)` on the line above it
