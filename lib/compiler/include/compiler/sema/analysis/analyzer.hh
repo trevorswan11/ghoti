@@ -431,6 +431,12 @@ class analyzer {
         std::vector<u64> path;    // The fields and consts leading to `binding`
     };
 
+    // Comptime values captured from the enclosing body, and which ones hold a pack as an array
+    struct captured {
+        std::vector<ip::index> values;
+        std::vector<u32>       packs;
+    };
+
   private:
     // Names a local generic for the binding that holds it, which its instances are reported by
     auto name_local_generic(const operand& value, std::string_view name) -> void;
@@ -744,12 +750,6 @@ class analyzer {
                                    ref           object_ref,
                                    const source& object_at,
                                    const source& src) -> result<operand>;
-    // The comptime values a type declaration captures from the body around it, and which of them
-    // hold a pack as an array of its values
-    struct captured {
-        std::vector<ip::index> values;
-        std::vector<u32>       packs;
-    };
     [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind) -> result<captured>;
     // A compile-time pack's values as one array, which a type captures it as
     [[nodiscard]] auto pack_as_array(gsl::span<const operand> elements, const source& src)
