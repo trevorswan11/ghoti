@@ -1158,10 +1158,10 @@ auto parse_function_header(syntax::parser& parser)
             }
 
             stdx::option<expr_handle> default_value;
-            const auto                name{parser.current_token_is(syntax::token_type_t::UNDERSCORE)
-                                               ? parser.add_node<discardable_ident_handle, ast::discarded>(
+            const auto name{parser.current_token_is(syntax::token_type_t::UNDERSCORE)
+                                ? parser.add_node<discardable_ident_handle, ast::discarded>(
                                       parser.get_current_token())
-                                               : discardable_ident_handle{TRY(identifier_expr::parse(parser))}};
+                                : discardable_ident_handle{TRY(identifier_expr::parse(parser))}};
 
             // An untyped pack (`rest...`) has no `: Type` at all; check before requiring one.
             bool                           is_pack{false};
@@ -2876,7 +2876,7 @@ auto implicit_access_expr::parse(syntax::parser& parser)
     // A `.` with its name still to be written keeps its place, so analysis knows what it expects
     const auto& next{parser.get_peek_token()};
     const bool  named{next.type == syntax::token_type_t::IDENT ||
-                     (is_keyword_member(next) && next.line == prefix_token.line)};
+                      (is_keyword_member(next) && next.line == prefix_token.line)};
     if (parser.recovers() && !named) {
         parser.note_recovered(parser.peek_error(syntax::token_type_t::IDENT));
         parser.mark_cut_short();

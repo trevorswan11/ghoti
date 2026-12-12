@@ -148,12 +148,15 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
     bool all_untyped_literals{true};
     bool casts_and_numbers{true};
     bool any_cast{false};
+    // Every arm untyped, numbers and literals alike, as `6` beside `.none`
+    bool all_untyped{true};
     for (const auto& arrival : arrivals) {
         values.emplace_back(arrival.value);
 
         // An inner merge still waiting for its type waits with this one
         if (const auto inner{arrival.value.as_opt<merge_ref>()}) {
-            all_void = false;
+            all_void    = false;
+            all_untyped = false;
             if (merge_holds_literals(*inner)) {
                 all_untyped_constants = false;
             } else {
@@ -180,6 +183,7 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
                           sema::is_comptime_numeric(type.get_kind())};
         all_void              = all_void && type.get_kind() == sema::type_kind::VOID_;
         all_untyped_constants = all_untyped_constants && number;
+        all_untyped           = all_untyped && number;
         casts_and_numbers     = casts_and_numbers && number;
     }
 
@@ -194,7 +198,8 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
     }
 
     // The arms take a type where the merge is used
-    if (all_untyped_constants || all_untyped_literals || (any_cast && casts_and_numbers)) {
+    if (all_untyped_constants || all_untyped_literals || (any_cast && casts_and_numbers) ||
+        all_untyped) {
         merges_.emplace_back<pending_merge>(
             {.seg = merge, .arrivals = arrivals, .materialized = stdx::none});
         return merge_ref{static_cast<u32>(merges_.size() - 1)};

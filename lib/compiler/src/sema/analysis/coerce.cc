@@ -214,7 +214,7 @@ auto analyzer::variant_call(sema::type&          target,
 auto analyzer::coerce(const operand& op, sema::type& target, const source& src)
     -> result<stdx::option<operand>> {
     if (const auto m{op.as_opt<merge_ref>()}) {
-        if (!untyped_takes(op, target)) { return stdx::none; }
+        if (!untyped_takes(op, target) && !TRY(merge_wraps(*m, target, src))) { return stdx::none; }
         return operand{TRY(materialize_merge(*m, target, src))};
     }
 
@@ -1000,6 +1000,78 @@ auto analyzer::memory_array_slice(const operand&  op,
     return stdx::option<operand>{operand{memory_slice(*view, 0, view->len)}};
 }
 
+auto analyzer::wrap_hint(const sema::type& from, sema::type& target, const source& src)
+    -> result<std::string> {
+    if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return std::string{}; }
+    const auto applied{TRY(prelude_impl(target, "Wrappable", src))};
+    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+    if (!output) { return std::string{}; }
+    auto& ctx{comp_.ctx()};
+    return fmt::format("; '{}' wraps a success value of '{}', and '{}' isn't one",
+                       ctx.type_display_name(target),
+                       ctx.type_display_name(*output),
+                       ctx.type_display_name(from));
+}
+
+auto analyzer::merge_wraps(merge_ref m, sema::type& target, const source& src) -> result<bool> {
+    if (sema::is_generic_type(target) || !comp_.nominal_of(target)) { return false; }
+    const auto applied{TRY(prelude_impl(target, "Wrappable", src))};
+    const auto output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+    if (!output) { return false; }
+
+    // Each value meeting there either is a `target` already or is one its wrapping takes
+    return std::ranges::all_of(merges_[m.index].arrivals, [&](const incoming& a) {
+        auto& type{type_of(a.value)};
+        return untyped_takes(a.value, target) || sema::is_same_unqualified(type, target) ||
+               sema::is_same_unqualified(type, *output) ||
+               (sema::is_comptime_numeric(type.get_kind()) && untyped_takes(a.value, *output));
+    });
+}
+
+auto analyzer::wrap_success(const operand&  op,
+                            sema::type&     target,
+                            const source&   src,
+                            const use_site& site) -> result<stdx::option<operand>> {
+    // Only where the type is fixed, never between an operator's operands or into generic code
+    const auto kind{target.get_kind()};
+    if (kind != sema::type_kind::UNION && kind != sema::type_kind::STRUCT &&
+        kind != sema::type_kind::ENUM) {
+        return stdx::option<operand>{};
+    }
+    if (sema::is_generic_type(target) || !comp_.nominal_of(target)) {
+        return stdx::option<operand>{};
+    }
+    auto& from{type_of(op)};
+    if (from.is_poison() || sema::is_generic_type(from) ||
+        sema::is_same_unqualified(from, target)) {
+        return stdx::option<operand>{};
+    }
+    (void)site;
+
+    const auto applied{TRY(prelude_impl(target, "Wrappable", src))};
+    if (!applied) { return stdx::option<operand>{}; }
+    const auto output{TRY(associated_type(*applied, "Output", src))};
+    if (!output) { return stdx::option<operand>{}; }
+    if (kind != sema::type_kind::ENUM) { TRY(comp_.require_fields(u_, src, target)); }
+
+    // A value of another variant's type, as a `Result`'s error, is never wrapped as a success
+    if (const auto ut{target.get_data().as_opt<sema::types::union_t>()}) {
+        for (usize i{0}; i < ut->field_names.size(); ++i) {
+            const auto field{ut->type_at_opt(i)};
+            if (field && !sema::is_same_unqualified(*field, *output) &&
+                sema::is_same_unqualified(*field, from)) {
+                return stdx::option<operand>{};
+            }
+        }
+    }
+
+    // One level only: the value must be an `Output` as it is, without wrapping it again
+    const auto value{TRY(coerce(op, *output, src))};
+    if (!value) { return stdx::option<operand>{}; }
+    auto wrapped{TRY(call_impl_method(*applied, "from_output", {*value}, src))};
+    return stdx::option<operand>{TRY(coerce(wrapped, target, src)).value_or(wrapped)};
+}
+
 auto analyzer::coerce_to(const operand&  op,
                          sema::type&     target,
                          const source&   src,
@@ -1031,6 +1103,7 @@ auto analyzer::coerce_to(const operand&  op,
     }
 
     if (auto coerced{TRY(coerce(op, target, src))}) { return std::move(*coerced); }
+    if (const auto wrapped{TRY(wrap_success(op, target, src, site))}) { return *wrapped; }
     auto&       ctx{comp_.ctx()};
     const auto& from{type_of(op)};
 
@@ -1117,18 +1190,21 @@ auto analyzer::coerce_to(const operand&  op,
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
-                            messages::store_mismatch(ctx, from, target, comp_.ptr_bits()));
+                            messages::store_mismatch(ctx, from, target, comp_.ptr_bits()) +
+                                TRY(wrap_hint(from, target, src)));
     case use_site::kind::RETURN:
         return comp_.report(u_,
                             src,
                             sema::error::RETURN_TYPE_MISMATCH,
-                            messages::return_mismatch(ctx, from, target, comp_.ptr_bits()));
+                            messages::return_mismatch(ctx, from, target, comp_.ptr_bits()) +
+                                TRY(wrap_hint(from, target, src)));
     case use_site::kind::ARGUMENT:
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,
                             messages::argument_mismatch(
-                                ctx, site.arg_index, from, target, site.callee, comp_.ptr_bits()));
+                                ctx, site.arg_index, from, target, site.callee, comp_.ptr_bits()) +
+                                TRY(wrap_hint(from, target, src)));
     }
 
     UNREACHABLE("every use site has a message");

@@ -146,11 +146,11 @@ class lsp_session {
     ankerl::unordered_dense::map<std::string, usize> awaited_;
     bool                                             shut_down_{false};
     // Read as the server writes it, since a full stderr pipe would stop the server mid-session
-    mutable std::mutex                               stderr_mutex_;
-    std::string                                      stderr_tail_;
-    std::jthread                                     stderr_reader_;
-    lsp::json                                        configuration_;
-    std::vector<std::pair<std::string, lsp::json>>   notifications_;
+    mutable std::mutex                             stderr_mutex_;
+    std::string                                    stderr_tail_;
+    std::jthread                                   stderr_reader_;
+    lsp::json                                      configuration_;
+    std::vector<std::pair<std::string, lsp::json>> notifications_;
 };
 
 } // namespace ghoti::tests
