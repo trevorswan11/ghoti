@@ -2200,9 +2200,9 @@ auto llvm_lowering::union_address(const gir::instruction& inst) -> llvm::Value* 
 auto llvm_lowering::emit_union_tag(const gir::instruction& inst) -> llvm::Value* {
     PROFILE_FUNCTION();
     ASSERT(inst.type, "A union's tag is read as an integer type");
-    auto* union_ty{types_.translate(*inst.operands[0].type)};
+    auto* union_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.operands[0].type))};
     auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
-    auto* stored{builder_.CreateLoad(types_.get_int32_ty(), tag_at, "tag")};
+    auto* stored{builder_.CreateLoad(union_ty->getElementType(0), tag_at, "tag")};
     auto* tag{builder_.CreateIntCast(stored, types_.translate(*inst.type), false)};
     if (inst.result) { set_local(*inst.result, tag); }
     return tag;
@@ -2211,9 +2211,10 @@ auto llvm_lowering::emit_union_tag(const gir::instruction& inst) -> llvm::Value*
 auto llvm_lowering::emit_set_union_tag(const gir::instruction& inst) -> void {
     PROFILE_FUNCTION();
     ASSERT(inst.variant, "Setting a union's tag names the variant");
-    auto* union_ty{types_.translate(*inst.operands[0].type)};
+    auto* union_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.operands[0].type))};
     auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
-    builder_.CreateStore(builder_.getInt32(*inst.variant), tag_at);
+    builder_.CreateStore(llvm::ConstantInt::get(union_ty->getElementType(0), *inst.variant),
+                         tag_at);
 }
 
 auto llvm_lowering::emit_union_payload_ptr(const gir::instruction& inst) -> llvm::Value* {
