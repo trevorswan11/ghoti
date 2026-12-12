@@ -90,6 +90,30 @@ TEST_CASE("a tuple's last element may spread a pack") {
     DISCARD(helpers::parse("impl(Ts: type...) I for struct { bool, Ts... } {}", arena));
 }
 
+TEST_CASE("a positional literal spreads a pack or tuple") {
+    ghoti::arena arena;
+    const auto   ast{helpers::parse("const t = .{ 0, args..., 9 };", arena)};
+    const auto&  init{first_decl_value<ast::initializer_expr>(ast)};
+    REQUIRE(init.initializers.size() == 3);
+    CHECK_FALSE(init.initializers[0].spread);
+    CHECK(init.initializers[1].spread);
+    CHECK_FALSE(init.initializers[2].spread);
+    DISCARD(helpers::parse("const b = T{ t..., u... };", arena));
+
+    CHECK(format_source("const t = .{0,args ...,9};") == "const t = .{ 0, args..., 9 };\n");
+    CHECK(format_source("const s = @Tuple(&.{ Ts... });") == "const s = @Tuple(&.{ Ts... });\n");
+
+    helpers::test_parser_fail("const t = .{ .a = args... };",
+                              syntax::diagnostic{"A named field takes one value, not a spread pack",
+                                                 syntax::error::PACK_EXPANSION_MISPLACED,
+                                                 std::pair{0UZ, 22UZ}});
+    helpers::test_parser_fail(
+        "let .{ |a|... } = t;",
+        syntax::diagnostic{"A pattern lists a pattern for each value, so it can't spread a pack",
+                           syntax::error::PACK_EXPANSION_MISPLACED,
+                           std::pair{0UZ, 10UZ}});
+}
+
 TEST_CASE("a tuple type takes a pointer or reference modifier") {
     ghoti::arena arena;
     DISCARD(helpers::parse("let mut p: ^mut struct { i32, bool } = undefined;", arena));
