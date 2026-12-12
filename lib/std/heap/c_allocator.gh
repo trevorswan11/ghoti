@@ -41,13 +41,13 @@ const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
         // posix_memalign takes only multiples of the pointer size, which
         // anything stricter than `malloc_alignment` already is
         let mut p: ^mut u8 = nullptr;
-        if (c_posix_memalign(^mut p, alignment.to_byte_units(), len) != 0) return .empty;
-        return .of(p);
+        if (c_posix_memalign(^mut p, alignment.to_byte_units(), len) != 0) return .none;
+        return .some(p);
     };
 
     const over_aligned_realloc = fn(_: ^mut u8, _: usize, _: Alignment): std.Option(^mut u8) {
         // `realloc` would drop the alignment, so over-aligned blocks never move
-        return .empty;
+        return .none;
     };
 
     const over_aligned_free = fn(ptr: ^mut u8): void {

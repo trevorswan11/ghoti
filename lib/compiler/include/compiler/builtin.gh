@@ -131,14 +131,6 @@ pub const Option = fn(comptime T: type): type {
         some: T,
         none: void,
 
-        @[deprecated("use `.some(val)`")]
-        pub const of = fn(val: T): @This() {
-            return .{ .some = val };
-        };
-
-        @[deprecated("use `.none`")]
-        pub const empty: @This() = .{ .none = {} };
-
         /// Whether it holds a value
         pub const is_some = fn(&self): bool {
             return self == .some;
@@ -397,20 +389,6 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
     return union(enum) {
         ok: T,
         err: E,
-
-        @[deprecated("use `.ok(val)`")]
-        pub const of = fn(val: T): @This() {
-            return .{ .ok = val };
-        };
-
-        @[deprecated("use `.err(e)`")]
-        pub const fail = fn(e: E): @This() {
-            return .{ .err = e };
-        };
-
-        /// The successful result of a `Result(void, E)`
-        @[deprecated("use `.ok`")]
-        pub const done: @This() = .{ .ok = {} };
 
         /// Whether it holds a success value
         pub const is_ok = fn(&self): bool {

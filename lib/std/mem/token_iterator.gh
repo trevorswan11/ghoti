@@ -83,17 +83,17 @@ pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: Delimite
 ///
 /// - `.scalar`: `delimiter` is a single `T`.
 ///   `tokenize(u8, .scalar, "   abc def     ghi  ", ' ')` returns
-///   "abc", "def", "ghi", `.empty`, in that order.
+///   "abc", "def", "ghi", `.none`, in that order.
 /// - `.any`: `delimiter` is a `[]T`, and any one of its items separates tokens.
 ///   `tokenize(u8, .any, "   abc|def ||  ghi  ", " |")` returns
-///   "abc", "def", "ghi", `.empty`, in that order.
+///   "abc", "def", "ghi", `.none`, in that order.
 /// - `.sequence`: `delimiter` is a `[]T` that separates tokens only as a whole.
 ///   `tokenize(u8, .sequence, "<>abc><def<><>ghi", "<>")` returns
-///   "abc><def", "ghi", `.empty`, in that order. The delimiter length must not
+///   "abc><def", "ghi", `.none`, in that order. The delimiter length must not
 ///   be zero.
 ///
-/// If `buffer` is empty, the iterator returns `.empty`. If `delimiter` never
-/// occurs in `buffer`, the iterator returns `buffer`, then `.empty`.
+/// If `buffer` is empty, the iterator returns `.none`. If `delimiter` never
+/// occurs in `buffer`, the iterator returns `buffer`, then `.none`.
 pub const tokenize = fn(
     comptime T: type,
     comptime delimiter_type: DelimiterType,

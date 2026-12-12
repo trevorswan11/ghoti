@@ -43,7 +43,7 @@ pub const RawTable = fn(comptime T: type): type {
         /// Allocates a new hash table using the given allocator, with at least enough capacity for
         /// inserting the given number of elements without reallocating.
         pub const with_capacity = fn(allocator: Allocator, cap: usize): Result(Self, AllocError) {
-            return .of(.{ .table = .with_capacity(allocator, layout, cap)? });
+            return .ok(.{ .table = .with_capacity(allocator, layout, cap)? });
         };
 
         /// Deallocates the table.
@@ -141,7 +141,7 @@ pub const RawTable = fn(comptime T: type): type {
             eq: impl Fn(item: &T): bool,
         ): Option(T) {
             let found = self.find(hash, eq)?;
-            return .of(self.remove(&found).first);
+            return .some(self.remove(&found).first);
         };
 
         /// Marks all table buckets as empty.
@@ -165,14 +165,14 @@ pub const RawTable = fn(comptime T: type): type {
             let size = @max(self.table.items, min_size);
             if (size == 0) {
                 self.deinit(allocator);
-                return .done;
+                return .ok;
             }
 
             // Calculate the number of buckets that we need for this number of
             // elements. If the calculation overflows then the requested bucket
             // count must be larger than what we have right now and nothing needs
             // to be done.
-            let .some(|min_buckets|) = capacity_to_buckets(size, table_layout) else return .done;
+            let .some(|min_buckets|) = capacity_to_buckets(size, table_layout) else return .ok;
 
             // If we have more buckets than we need, shrink the table.
             if (min_buckets < self.num_buckets()) {
@@ -185,7 +185,7 @@ pub const RawTable = fn(comptime T: type): type {
                     self.resize(allocator, size, hasher)?;
                 }
             }
-            return .done;
+            return .ok;
         };
 
         /// Ensures that at least `additional` items can be inserted into the table
@@ -202,7 +202,7 @@ pub const RawTable = fn(comptime T: type): type {
                 @branchHint(.unlikely);
                 return self.reserve_rehash(allocator, additional, hasher);
             }
-            return .done;
+            return .ok;
         };
 
         /// Out-of-line slow path for `reserve`.
@@ -260,7 +260,7 @@ pub const RawTable = fn(comptime T: type): type {
                 self.reserve(allocator, 1, hasher)?;
                 index = self.table.find_insert_index(hash);
             }
-            return .of(self.insert_at_index(hash, index, value));
+            return .ok(self.insert_at_index(hash, index, value));
         };
 
         /// Inserts a new element into the table, and returns a mutable reference to it.
@@ -273,7 +273,7 @@ pub const RawTable = fn(comptime T: type): type {
             value: T,
             hasher: impl Fn(item: &T): u64,
         ): Result(&mut T, AllocError) {
-            return .of(self.insert(allocator, hash, value, hasher)?.as_mut());
+            return .ok(self.insert(allocator, hash, value, hasher)?.as_mut());
         };
 
         /// Inserts a new element into the table, without growing the table.
@@ -315,13 +315,13 @@ pub const RawTable = fn(comptime T: type): type {
                 self.table.set_ctrl(index, old_ctrl);
                 self.table.items += 1;
                 self.bucket(index).write(new_item);
-                return .empty;
+                return .none;
             }
-            return .of(old_ctrl);
+            return .some(old_ctrl);
         };
 
         /// Searches for an element in the table. If the element is not found,
-        /// returns `.fail(index)` with the index of a slot where an element
+        /// returns `.err(index)` with the index of a slot where an element
         /// with the same hash could be inserted.
         ///
         /// This function may resize the table if additional space is required for
@@ -340,9 +340,9 @@ pub const RawTable = fn(comptime T: type): type {
             };
 
             let found = self.table.find_or_find_insert_index_inner(hash, &eq_index);
-            if (found) |index| return .of(.of(self.bucket(index)));
+            if (found) |index| return .ok(.ok(self.bucket(index)));
             let .err(|index|) = found else unreachable;
-            return .of(.fail(index));
+            return .ok(.err(index));
         };
 
         /// Inserts a new element into the table at the given index with the given hash,
@@ -385,7 +385,7 @@ pub const RawTable = fn(comptime T: type): type {
             };
 
             let index = self.table.find_inner(hash, &eq_index)?;
-            return .of(self.bucket(index));
+            return .some(self.bucket(index));
         };
 
         /// Gets a reference to an element in the table.
@@ -393,12 +393,12 @@ pub const RawTable = fn(comptime T: type): type {
         /// TODO(tcs) #1066: fold `get_mut` into this as `fn(&mut? self, ...): Option(&mut? T)` once a
         /// `mut?` method can take an `impl` parameter
         pub const get = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
-            return .of(self.find(hash, eq)?.as_ref());
+            return .some(self.find(hash, eq)?.as_ref());
         };
 
         /// Gets a mutable reference to an element in the table.
         pub const get_mut = fn(&mut self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut T) {
-            return .of(self.find(hash, eq)?.as_mut());
+            return .some(self.find(hash, eq)?.as_mut());
         };
 
         /// Gets a reference to the element at the given bucket index, mutable when the table is.
@@ -406,15 +406,15 @@ pub const RawTable = fn(comptime T: type): type {
         /// TODO(tcs) #1065: Calling this through a plain `&` reference to the table doesn't compile yet
         pub const get_bucket = fn(&mut? self, index: usize): Option(&mut? T) {
             let buck = self.checked_bucket(index)?;
-            return .of(&mut? *buck.as_ptr());
+            return .some(&mut? *buck.as_ptr());
         };
 
         /// Returns a pointer to an element in the table, if the bucket at `index` is full.
         pub const checked_bucket = fn(&self, index: usize): Option(Bucket(T)) {
             if (index < self.num_buckets() and self.is_bucket_full(index)) {
-                return .of(self.bucket(index));
+                return .some(self.bucket(index));
             }
-            return .empty;
+            return .none;
         };
 
         /// Returns the number of elements the map can hold without reallocating.
@@ -458,7 +458,7 @@ pub const RawTable = fn(comptime T: type): type {
         ///
         /// Elements are copied bytewise, so anything they own is shared with the original.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
-            if (self.table.is_empty_singleton()) return .of(.empty);
+            if (self.table.is_empty_singleton()) return .ok(.empty);
 
             let mut result: Self = .{
                 .table = .new(allocator, layout, self.num_buckets())?,
@@ -474,7 +474,7 @@ pub const RawTable = fn(comptime T: type): type {
             }
             result.table.items = self.table.items;
             result.table.growth_left = self.table.growth_left;
-            return .of(result);
+            return .ok(result);
         };
     };
 };
@@ -504,7 +504,7 @@ const Entry = struct {
             Entry.hash,
         )?;
     }
-    return .done;
+    return .ok;
 };
 
 @[testing] const lookup = fn(table: &RawTable(Entry), key: u64): Option(&Entry) {
@@ -701,18 +701,18 @@ test RawTable "replace_bucket_with" {
 
     let buck = table.find(Entry.hash_of(6), eq).unwrap();
     let bump = fn(entry: Entry): Option(Entry) {
-        return .of(.{ .key = entry.key, .value = entry.value + 1 });
+        return .some(.{ .key = entry.key, .value = entry.value + 1 });
     };
 
-    @expect(table.replace_bucket_with(&buck, bump) == .empty);
+    @expect(table.replace_bucket_with(&buck, bump) == .none);
     @expect(lookup(&table, 6).unwrap().value == 61);
     @expect(table.len() == 10 and table.table.growth_left == growth);
 
     let drop_it = fn(_: Entry): Option(Entry) {
-        return .empty;
+        return .none;
     };
 
-    @expect(table.replace_bucket_with(&buck, drop_it) == .of(Tag.new(Entry.hash_of(6))));
+    @expect(table.replace_bucket_with(&buck, drop_it) == .some(Tag.new(Entry.hash_of(6))));
     @expect(lookup(&table, 6).is_none());
     @expect(table.len() == 9);
     verify_entries(&table);
@@ -854,7 +854,7 @@ test RawTable "zero-sized elements" {
 }
 
 test RawTable "failed growth leaves the table unchanged" {
-    let mut failing: testing.FailingAllocator(.{ .fail_index = .of(1uz) }) =
+    let mut failing: testing.FailingAllocator(.{ .fail_index = .some(1uz) }) =
         .new(testing.allocator);
     let allocator = failing.allocator();
     let mut table = RawTable(Entry).with_capacity(allocator, 3)?;
@@ -918,8 +918,8 @@ const RawTableInner = struct {
         @expect(table.allocation_size_or_zero(.new(u64)) == 0);
         // The shared control group reads as all empty so probing finds nothing
         let mut empties = Group.load_aligned(table.ctrl_group(0)).match_empty().iter();
-        @expect(empties.next() == .of(0));
-        @expect(find_key(&table, 1) == .empty);
+        @expect(empties.next() == .some(0));
+        @expect(find_key(&table, 1) == .none);
     }
 
     /// Allocates a new `RawTableInner` with the given number of buckets.
@@ -931,14 +931,14 @@ const RawTableInner = struct {
     ): Result(RawTableInner, AllocError) {
         @assert(math.is_power_of_two(buckets));
         let .some(.{ .first = |layout|, .second = |ctrl_offset| }) =
-            table_layout.calculate_layout_for(buckets) else return .fail(
+            table_layout.calculate_layout_for(buckets) else return .err(
             .out_of_memory,
         );
 
         let ptr = allocator.alloc_layout(layout)?;
         let ctrl = ptr.ptr + ctrl_offset;
         let bucket_mask = buckets - 1;
-        return .of(.{
+        return .ok(.{
             .ctrl = ctrl,
             .bucket_mask = bucket_mask,
             .items = 0,
@@ -958,7 +958,7 @@ const RawTableInner = struct {
 
     test new "fails cleanly when the allocator does" {
         let mut failing: testing.FailingAllocator(.{
-            .fail_index = .of(0uz),
+            .fail_index = .some(0uz),
         }) = .new(testing.allocator);
         @expect(new(failing.allocator(), .new(u64), 8).is_err_and(fn(err: &AllocError): bool {
             return *err == .out_of_memory;
@@ -974,11 +974,11 @@ const RawTableInner = struct {
         table_layout: TableLayout,
         capacity: usize,
     ): Result(RawTableInner, AllocError) {
-        if (capacity == 0) return .of(.empty);
+        if (capacity == 0) return .ok(.empty);
         let buckets = capacity_to_buckets(capacity, table_layout).ok_or(AllocError.out_of_memory)?;
         let mut result = new(allocator, table_layout, buckets)?;
         result.ctrl_slice().fill_empty();
-        return .of(result);
+        return .ok(result);
     };
 
     test with_capacity {
@@ -1062,7 +1062,7 @@ const RawTableInner = struct {
             @expect(tag == Tag.empty);
         }
         for (0..20) |key| {
-            @expect(find_key(&table, @as(u64, key)) == .empty);
+            @expect(find_key(&table, @as(u64, key)) == .none);
         }
 
         // The empty singleton has nothing to clear
@@ -1132,9 +1132,9 @@ const RawTableInner = struct {
         probe: &ProbeSeq,
     ): Option(usize) {
         if (group.match_empty_or_deleted().lowest_set_bit()) |bit| {
-            return .of((probe.pos + bit) & self.bucket_mask);
+            return .some((probe.pos + bit) & self.bucket_mask);
         }
-        return .empty;
+        return .none;
     };
 
     test find_insert_index_in_group {
@@ -1142,14 +1142,14 @@ const RawTableInner = struct {
         defer free_test_table(&mut table);
         let probe: ProbeSeq = .{ .pos = 5, .stride = 0 };
         let group = Group.load(table.ctrl_ptr(probe.pos));
-        @expect(table.find_insert_index_in_group(&group, &probe) == .of(5));
+        @expect(table.find_insert_index_in_group(&group, &probe) == .some(5));
 
         // Fill the whole group
         for (0..Group.width) |i| {
             table.set_ctrl(5 + i, .new(0));
         }
         let full = Group.load(table.ctrl_ptr(probe.pos));
-        @expect(table.find_insert_index_in_group(&full, &probe) == .empty);
+        @expect(table.find_insert_index_in_group(&full, &probe) == .none);
     }
 
     /// Searches for an element in the table, or a potential slot where that element could
@@ -1169,16 +1169,16 @@ const RawTableInner = struct {
     ///
     /// This function is guaranteed to provide the `eq`
     /// callback with only full buckets' indices and return the `index` of the found
-    /// element (as `.of(index)`). If the element is not found and there is at least 1
+    /// element (as `.ok(index)`). If the element is not found and there is at least 1
     /// empty or deleted bucket in the table, the function is guaranteed to return
     /// an index in the range `0..self.num_buckets()`, but in any case, if this function
-    /// returns `.fail(index)`, `index` is in the range `0..=self.num_buckets()`.
+    /// returns `.err(index)`, `index` is in the range `0..=self.num_buckets()`.
     @[inline(.always)] const find_or_find_insert_index_inner = fn(
         &self,
         hash: u64,
         eq: &dyn Fn(index: usize): bool,
     ): Result(usize, usize) {
-        let mut insert_index: Option(usize) = .empty;
+        let mut insert_index: Option(usize) = .none;
 
         let tag_hash: Tag = .new(hash);
         let mut probe = self.probe_seq(hash);
@@ -1191,7 +1191,7 @@ const RawTableInner = struct {
                 let index = (probe.pos + bit) & self.bucket_mask;
                 if (eq(index)) {
                     @branchHint(.likely);
-                    return .of(index);
+                    return .ok(index);
                 }
             }
 
@@ -1204,7 +1204,7 @@ const RawTableInner = struct {
 
             if (insert_index) |index| {
                 if (group.match_empty().any_bit_set()) {
-                    return .fail(self.fix_insert_index(index));
+                    return .err(self.fix_insert_index(index));
                 }
             }
             probe.move_next(self.bucket_mask);
@@ -1221,7 +1221,7 @@ const RawTableInner = struct {
             };
 
             let index = find_key(&table, key).unwrap();
-            @expect(table.find_or_find_insert_index_inner(mix(key), &eq) == .of(index));
+            @expect(table.find_or_find_insert_index_inner(mix(key), &eq) == .ok(index));
         }
 
         // A missing key yields a free slot instead
@@ -1318,7 +1318,7 @@ const RawTableInner = struct {
     ///
     /// This function is guaranteed to provide the `eq`
     /// callback with only full buckets' indices and return the `index` of the found
-    /// element as `.of(index)`, so the index will always be in the range
+    /// element as `.some(index)`, so the index will always be in the range
     /// `0..self.num_buckets()`.
     @[inline(.always)] const find_inner = fn(
         &self,
@@ -1336,13 +1336,13 @@ const RawTableInner = struct {
 
                 if (eq(index)) {
                     @branchHint(.likely);
-                    return .of(index);
+                    return .some(index);
                 }
             }
 
             if (group.match_empty().any_bit_set()) {
                 @branchHint(.likely);
-                return .empty;
+                return .none;
             }
             probe.move_next(self.bucket_mask);
         }
@@ -1355,8 +1355,8 @@ const RawTableInner = struct {
             let index = find_key(&table, @as(u64, key)).unwrap();
             @expect(table.bucket(u64, index).read() == @as(u64, key));
         }
-        @expect(find_key(&table, 100) == .empty);
-        @expect(find_key(&RawTableInner.empty, 0) == .empty);
+        @expect(find_key(&table, 100) == .none);
+        @expect(find_key(&RawTableInner.empty, 0) == .none);
     }
 
     /// Erases the [`Bucket`]'s control byte at the given index so that it does not
@@ -1430,7 +1430,7 @@ const RawTableInner = struct {
             let growth = table.growth_left;
             table.erase(index);
             @expect(!table.is_bucket_full(index));
-            @expect(find_key(&table, @as(u64, key)) == .empty);
+            @expect(find_key(&table, @as(u64, key)) == .none);
             let freed = *table.ctrl_ptr(index) == Tag.empty;
             @expect(table.growth_left == growth + @intFromBool(freed));
         }
@@ -1822,10 +1822,10 @@ const RawTableInner = struct {
                 seen += 1;
             }
             @expect(seen == n);
-            @expect(indices.next() == .empty);
+            @expect(indices.next() == .none);
         }
         let mut none = RawTableInner.empty.full_buckets_indices();
-        @expect(none.next() == .empty);
+        @expect(none.next() == .none);
     }
 
     /// Allocates a new, empty table with at least enough capacity for `capacity` elements,
@@ -1867,7 +1867,7 @@ const RawTableInner = struct {
         hasher: &dyn Fn(table: &RawTableInner, index: usize): u64,
         layout: TableLayout,
     ): Result(void, AllocError) {
-        let .some(|new_items|) = math.checked_add(self.items, additional) else return .fail(
+        let .some(|new_items|) = math.checked_add(self.items, additional) else return .err(
             .out_of_memory,
         );
         let full_capacity = bucket_mask_to_capacity(self.bucket_mask);
@@ -1875,7 +1875,7 @@ const RawTableInner = struct {
             // Rehash in place without re-allocating if we have plenty of spare
             // capacity that is locked up due to DELETED entries.
             self.rehash_in_place(hasher, layout.size);
-            return .done;
+            return .ok;
         }
 
         // Otherwise, conservatively resize to at least the next size up
@@ -1948,7 +1948,7 @@ const RawTableInner = struct {
             &hasher,
             .new(u64),
         );
-        @expect(result == .fail(.out_of_memory));
+        @expect(result == .err(.out_of_memory));
         verify(&table, 0, 7);
     }
 
@@ -1998,7 +1998,7 @@ const RawTableInner = struct {
             let mut old_table = old;
             old_table.free_buckets(allocator, layout);
         }
-        return .done;
+        return .ok;
     };
 
     test resize_inner {
@@ -2025,7 +2025,7 @@ const RawTableInner = struct {
             return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
         };
 
-        let mut failing: testing.FailingAllocator(.{ .fail_index = .of(1uz) }) =
+        let mut failing: testing.FailingAllocator(.{ .fail_index = .some(1uz) }) =
             .new(testing.allocator);
         let allocator = failing.allocator();
         let layout: TableLayout = .new(u64);
@@ -2035,7 +2035,7 @@ const RawTableInner = struct {
             _ = insert_key(&mut table, @as(u64, key));
         }
         let ctrl = table.ctrl;
-        @expect(table.resize_inner(allocator, 100, &hasher, layout) == .fail(.out_of_memory));
+        @expect(table.resize_inner(allocator, 100, &hasher, layout) == .err(.out_of_memory));
         @expect(table.ctrl == ctrl);
         verify(&table, 0, 7);
     }
@@ -2120,7 +2120,7 @@ const RawTableInner = struct {
             }
             for (0..capacity) |k| {
                 let found = find_key(&table, @intCast(u64, k));
-                @expect((found == .empty) == (k % 2 == 0));
+                @expect((found == .none) == (k % 2 == 0));
             }
             verify_mirror(&table);
         }
@@ -2146,11 +2146,11 @@ const FullBucketsIndices = struct {
 
     /// The index of the next full bucket.
     pub const next = fn(&mut self): Option(usize) {
-        if (self.items == 0) return .empty;
+        if (self.items == 0) return .none;
         self.items -= 1;
         loop {
             if (self.current_group.next()) |index| {
-                return .of(self.group_first_index + index);
+                return .some(self.group_first_index + index);
             }
 
             // We might read past self.end up to the next group boundary,
@@ -2205,11 +2205,11 @@ pub const RawIter = fn(comptime T: type): type {
 
         /// The next full bucket.
         pub const next = fn(&mut self): Option(Bucket(T)) {
-            if (self.items == 0) return .empty;
+            if (self.items == 0) return .none;
             self.items -= 1;
             loop {
                 if (self.current_group.next()) |index| {
-                    return .of(self.data.next_n(index));
+                    return .some(self.data.next_n(index));
                 }
 
                 // There is still a full bucket left, so the next group is within the table.
@@ -2366,7 +2366,7 @@ test RawIter "zero-sized elements" {
     for (seen) |&mut flag| {
         flag = false;
     }
-    return .of(seen);
+    return .ok(seen);
 };
 
 /// Helps spread the tags with a `key`
@@ -2434,7 +2434,7 @@ test RawIter "zero-sized elements" {
     }
     @expect(full == table.items);
     for (first..last) |key| {
-        @expect(find_key(table, @intCast(u64, key)) != .empty);
+        @expect(find_key(table, @intCast(u64, key)) != .none);
     }
     verify_mirror(table);
 };

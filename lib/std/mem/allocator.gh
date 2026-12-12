@@ -220,11 +220,11 @@ pub const Allocator = struct {
     ): std.Result([]mut u8, AllocError) {
         if (layout.size == 0uz) {
             let addr = layout.align.backward(std.math.max_int(usize));
-            return .of(@sliceFromPtr(@ptrFromInt(^mut u8, addr), 0uz));
+            return .ok(@sliceFromPtr(@ptrFromInt(^mut u8, addr), 0uz));
         }
         return match (self.raw_alloc(layout.size, layout.align, ret_addr)) {
-            .some => |raw| .of(@sliceFromPtr(raw, layout.size)),
-            .none => .fail(.out_of_memory),
+            .some => |raw| .ok(@sliceFromPtr(raw, layout.size)),
+            .none => .err(.out_of_memory),
         };
     };
 
@@ -334,7 +334,7 @@ pub const Allocator = struct {
             return .none;
         }
         if comptime (@sizeOf(T) == 0) {
-            return .of(@sliceFromPtr(mem.ptr, new_len));
+            return .some(@sliceFromPtr(mem.ptr, new_len));
         }
         let .{ |new_size|, |new_size_overflowed| } = @mulWithOverflow(@sizeOf(T), new_len);
         if (new_size_overflowed) {
@@ -379,7 +379,7 @@ pub const Allocator = struct {
             return .ok(@sliceFromPtr(mem.ptr, 0uz));
         }
         if comptime (@sizeOf(T) == 0) {
-            return .of(@sliceFromPtr(mem.ptr, new_len));
+            return .ok(@sliceFromPtr(mem.ptr, new_len));
         }
         match (self.remap_with_ret_addr(mem, new_len, ret_addr)) {
             .some => |remapped| return .ok(remapped),
@@ -604,7 +604,7 @@ pub const Allocator = struct {
     }
 
     test Allocator "alloc_layout of zero bytes never reaches the implementation" {
-        let mut state: FailingAllocator(.{ .fail_index = .of(0uz) }) =
+        let mut state: FailingAllocator(.{ .fail_index = .some(0uz) }) =
             .new(std.heap.page_allocator);
         let a = state.allocator();
 

@@ -81,7 +81,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
             "alignment must be a power of two",
         );
         let ps = page_size();
-        if (len > std.math.max_int(usize) - ps) return .fail(.ENOMEM);
+        if (len > std.math.max_int(usize) - ps) return .err(.ENOMEM);
         let page_len = std.mem.align_forward(usize, len, ps);
         if (alignment <= ps) return backend.alloc(page_len);
 
@@ -108,7 +108,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         if (tail > 0uz) {
             unmap_slack(@ptrFromInt(^mut u8, addr + page_len), tail);
         }
-        return .of(@ptrFromInt(^mut u8, addr));
+        return .ok(@ptrFromInt(^mut u8, addr));
     };
 
     /// Release the pages of `[ptr + new_len, ptr + old_len)` from a region made

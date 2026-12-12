@@ -32,17 +32,17 @@ impl(T: type) IntExt(T) for T where (@typeInfo(@TypeOf(T)) == .int) {
 test IntExt "checked_add" {
     @expect((4u8).checked_add(254u8) == .none);
     @expect((4u8).checked_add(math.max_int(u8)) == .none);
-    @expect((4i32).checked_add(254) == .of(258));
+    @expect((4i32).checked_add(254) == .some(258));
 }
 
 test IntExt "checked_sub" {
     @expect((4u8).checked_sub(254u8) == .none);
     @expect((-3i32).checked_sub(math.max_int(i32)) == .none);
-    @expect((-1i32).checked_sub(2) == .of(-3));
+    @expect((-1i32).checked_sub(2) == .some(-3));
 }
 
 test IntExt "checked_mul" {
     @expect((4u8).checked_mul(254u8) == .none);
     @expect((-3i32).checked_mul(math.max_int(i32)) == .none);
-    @expect((-1i32).checked_mul(2) == .of(-2));
+    @expect((-1i32).checked_mul(2) == .some(-2));
 }

@@ -99,7 +99,7 @@ pub const main = fn(): i32 {
     let v: Value = .{ .int = 4 };
     let arr = [_]i32{ 1, 2, 3 };
     let sl: []i32 = arr[0..];
-    let opt: std.Option(i32) = .of(5);
+    let opt: std.Option(i32) = .some(5);
 
     let mut acc: i32 = util.add(util.LIMIT, identity(i32, 1));
     for (sl) |e| {

@@ -69,7 +69,7 @@ pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Optio
         // which can hold 3 elements.
         let buckets = if (cap < 4) 4 else if (cap < 8) 8 else 16;
         ensure_bucket_bytes_at_least_ctrl_align(table_layout, buckets);
-        return .of(buckets);
+        return .some(buckets);
     }
 
     // Otherwise require 1/8 buckets to be empty (87.5% load)
@@ -83,7 +83,7 @@ pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Optio
     // next_power_of_two (which can't overflow because of the previous division).
     let buckets = math.ceil_power_of_two(usize, adjusted_cap)?;
     ensure_bucket_bytes_at_least_ctrl_align(table_layout, buckets);
-    return .of(buckets);
+    return .some(buckets);
 };
 
 test capacity_to_buckets {
@@ -208,8 +208,8 @@ pub const TableLayout = struct {
 
         // The allocation must not exceed the max of `isize` once padded to its alignment,
         // so that pointer offsets inside it stay in bounds.
-        if (len > math.max_int(isize) - (ctrl_align - 1)) return .empty;
-        return .of(.new(.from_size_align(len, ctrl_align), ctrl_offset));
+        if (len > math.max_int(isize) - (ctrl_align - 1)) return .none;
+        return .some(.new(.from_size_align(len, ctrl_align), ctrl_offset));
     };
 
     test new {

@@ -151,7 +151,7 @@ test return_type "of methods and aggregate results" {
     @expect(return_type(@TypeOf(Point.sum)) == i64);
 
     const parse = fn(s: []u8): std.Result(u32, bool) {
-        return .of(@intCast(s.len));
+        return .ok(@intCast(s.len));
     };
 
     @expect(return_type(@TypeOf(parse)) == std.Result(u32, bool));
