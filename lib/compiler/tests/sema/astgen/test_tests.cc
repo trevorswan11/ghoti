@@ -92,7 +92,7 @@ TEST_CASE("A `@[testing]` function may use the test builtins, but a closure insi
                           sema::error::TEST_BUILTIN_OUTSIDE_TEST));
 }
 
-TEST_CASE("A `@[testing]` function is only called directly from a test or another one") {
+TEST_CASE("A `@[testing]` function is used only from a test or another one") {
     constexpr auto HELPER{R"(
         @[testing]
         const helper = fn(): void { @expect(true); };
@@ -104,8 +104,9 @@ TEST_CASE("A `@[testing]` function is only called directly from a test or anothe
     CHECK_FALSE(raised(R"(test { helper(); })"));
     CHECK_FALSE(raised(R"(@[testing] const outer = fn(): void { helper(); };)"));
     CHECK(raised(R"(const plain = fn(): void { helper(); };)"));
-    CHECK(raised(R"(test { let f = helper; f(); })"));
-    CHECK(raised(R"(test { let c = fn(): void { helper(); }; c(); })"));
+    CHECK_FALSE(raised(R"(test { let f = helper; f(); })"));
+    CHECK_FALSE(raised(R"(test { let c = fn(): void { helper(); }; c(); })"));
+    CHECK(raised(R"(const plain = fn(): void { let c = fn(): void { helper(); }; c(); };)"));
 }
 
 } // namespace ghoti::tests

@@ -70,7 +70,7 @@ using sema::error;
 
 } // namespace
 
-TEST_CASE("A `@[testing]` function is called directly, by a test or another one") {
+TEST_CASE("A `@[testing]` function is used only by a test or another one (#1060)") {
     constexpr std::string_view HELPER{"@[testing] const helper = fn(): void { @expect(true); };\n"};
     const auto                 errors{
         [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
@@ -84,9 +84,24 @@ TEST_CASE("A `@[testing]` function is called directly, by a test or another one"
         const plain = fn(): void { helper(); };
         test { plain(); }
     )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
-    CHECK(errors(R"(test { let f = helper; f(); })") ==
+    // A test may pass it along or call it from a closure, nested ones included
+    CHECK(errors(R"(test { let f = helper; f(); })").empty());
+    CHECK(errors(R"(test { let c = fn(): void { helper(); }; c(); })").empty());
+    CHECK(errors(R"(
+        test {
+            let outer = fn(): void { let inner = fn(): void { helper(); }; inner(); };
+            outer();
+        }
+    )")
+              .empty());
+    CHECK(errors(R"(
+        @[testing] const via = fn(): void { let c = fn(): void { helper(); }; c(); };
+        test { via(); }
+    )")
+              .empty());
+    CHECK(errors(R"(pub const main = fn(): void { let f = helper; f(); };)") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
-    CHECK(errors(R"(test { let c = fn(): void { helper(); }; c(); })") ==
+    CHECK(errors(R"(pub const main = fn(): void { let c = fn(): void { helper(); }; c(); };)") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
 
@@ -141,9 +156,8 @@ TEST_CASE("A test may name a `@[testing]` function as its subject (#729)") {
         [&](std::string_view rest) { return testing_errors(fmt::format("{}{}", HELPER, rest)); }};
     CHECK(errors(R"(test helper { @expect(helper() == 1); })").empty());
     CHECK(errors(R"(test helper "named" { @expect(helper() == 1); })").empty());
-    // Only the name is exempt: its body still can't take the function as a value
-    CHECK(errors(R"(test helper { let f = helper; @expect(f() == 1); })") ==
-          std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    // Its body may take the function as a value, as any test may
+    CHECK(errors(R"(test helper { let f = helper; @expect(f() == 1); })").empty());
 }
 
 TEST_CASE("A `const` naming a `@[testing]` function aliases it, keeping its restriction") {
@@ -158,7 +172,7 @@ TEST_CASE("A `const` naming a `@[testing]` function aliases it, keeping its rest
         const plain = fn(): void { alias(); };
         test { plain(); }
     )") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
-    CHECK(errors(R"(test { let f = alias; f(); })") == std::vector{error::TESTING_FN_OUTSIDE_TEST});
+    CHECK(errors(R"(test { let f = alias; f(); })").empty());
     CHECK(errors(R"(const kept: [1]fn(): void = .{ helper }; test {})") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
 }
