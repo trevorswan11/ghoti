@@ -971,6 +971,27 @@ TEST_CASE("A bodyless method named as an impl target or bound reports its missin
     CHECK(std::ranges::contains(diags.codes, sema::error::FUNCTION_DECLARATION_MISSING_BODY));
 }
 
+TEST_CASE("A generic function taking an interface as a type makes one instance per interface") {
+    CHECK(helpers::compile_and_run(R"(
+        const A = interface { pub const a = fn(&self): i32; };
+        const B = interface { pub const b = fn(&self): i32; };
+        impl A for i32 { pub const a = fn(&self): i32 { return 1; }; }
+        const has = fn(comptime T: type, comptime I: type): bool { return @implements(T, I); };
+        const length = fn(comptime I: type): usize { return @typeName(I).len; };
+        const Longer = interface { pub const c = fn(&self): i32; };
+        const through = fn(x: &dyn A): i32 { return x.a(); };
+
+        pub const main = fn(): i32 {
+            comptime {
+                @assert(has(i32, A) and !has(i32, B), "per interface");
+                @assert(length(A) == 1 and length(Longer) == 6, "per name");
+            }
+            let n: i32 = 4;
+            return through(&n) - 1;
+        };
+    )") == 0);
+}
+
 TEST_CASE("Calls report a callee that isn't a function") {
     CHECK(helpers::raised(
         "const S = struct { const x: i32 = 3; }; const f = fn(): i32 { return S.x(); };",

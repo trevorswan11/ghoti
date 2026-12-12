@@ -79,7 +79,7 @@ auto analyzer::compare_through_interfaces(tag               t,
     }};
 
     // Two lists of values compare as tuples, the right one taking the left one's type
-    if (is_positional_literal(lhs) && is_positional_literal(rhs)) { lhs = TRY(concrete(lhs, src)); }
+    if (is_aggregate_literal(lhs) && is_aggregate_literal(rhs)) { lhs = TRY(concrete(lhs, src)); }
 
     // An untyped side, like `.of(3)` or `.{ ... }`, takes the type of the side it's compared with
     bool lhs_converted{false};
@@ -123,23 +123,26 @@ auto analyzer::compare_through_interfaces(tag               t,
         const auto& ctx{comp_.ctx()};
         const auto  iface_name{equality ? "PartialEquatable" : "PartialComparable"};
 
-        // A tuple compares when its elements do, so the first that doesn't is what to fix
-        if (const auto tuple{sema::tuple_of(lhs_type)}) {
-            for (usize i{0}; i < tuple->fields.size(); ++i) {
-                auto& element{tuple->type_at(i)};
-                if (TRY(comp_.implements(element, iface))) { continue; }
+        // A tuple or anonymous struct compares when its fields do, so the first that doesn't is
+        // what to fix
+        if (const auto fields{sema::structural_of(lhs_type)}) {
+            for (usize i{0}; i < fields->fields.size(); ++i) {
+                auto& field{fields->type_at(i)};
+                if (TRY(comp_.implements(field, iface))) { continue; }
+                const auto at_fault{fields->is_tuple
+                                        ? fmt::format("element {}", i)
+                                        : fmt::format("field '{}'", fields->field_names[i])};
                 return comp_.report(
                     u_,
                     src,
                     sema::error::OPERATOR_TYPE_MISMATCH,
                     messages::operator_mismatch(ctx, operator_spelling(t), lhs_type, rhs_type),
-                    diagnostic_note{.text =
-                                        fmt::format("element {} is a '{}', which doesn't implement "
-                                                    "`std.cmp.{}`",
-                                                    i,
-                                                    ctx.type_display_name(element),
-                                                    iface_name),
-                                    .at = stdx::none});
+                    diagnostic_note{
+                        .text = fmt::format("{} is a '{}', which doesn't implement `std.cmp.{}`",
+                                            at_fault,
+                                            ctx.type_display_name(field),
+                                            iface_name),
+                        .at   = stdx::none});
             }
         }
         return comp_.report(

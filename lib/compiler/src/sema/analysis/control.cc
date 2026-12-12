@@ -753,9 +753,11 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     TRY(reject_closure_escape(mod().data_of(inst).un.operand, value, src));
 
-    // A list of values returned with no type to take is a tuple of them, as is a pack
-    if ((fn_->return_type->get_kind() == sema::type_kind::AUTO && is_positional_literal(value)) ||
-        value.is<pack_ref>()) {
+    // An untyped `.{ ... }` returned with no type to take has the type its values make, as a pack
+    // does. A `Ctor(auto)` return type settles the literal on an instance of its own
+    const bool inferred{fn_->return_type->get_kind() == sema::type_kind::AUTO &&
+                        !fn_->return_type->get_data().is<sema::types::ctor_pattern>()};
+    if ((inferred && is_aggregate_literal(value)) || value.is<pack_ref>()) {
         value = TRY(concrete(value, src));
     }
 

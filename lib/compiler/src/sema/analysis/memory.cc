@@ -962,7 +962,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     // A range with no type takes its bounds' type, and a list of values is a tuple of them
     if (const auto literal{init.as_opt<anon_init>()};
         !type_ref && literal &&
-        (mod().tag_of(literal->inst) == tag::range || is_positional_literal(init))) {
+        (mod().tag_of(literal->inst) == tag::range || is_aggregate_literal(init))) {
         init = TRY(concrete(init, src));
         if (!is_comptime()) { TRY(reject_type_holding(type_of(init), src)); }
     }
@@ -984,13 +984,6 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
             "E = .name;`) or use 'const' instead");
     }
 
-    if (!type_ref && init.is<anon_init>()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::MUTABLE_TYPE_BINDING,
-                            "an untyped `.{ ... }` has no type of its own, so a 'let' or 'let mut' "
-                            "binding needs one written, as in `let x: T = .{ ... };`");
-    }
     if (!type_ref && init.is<slice_literal>()) { return stdx::err{concrete(init, src).error()}; }
 
     auto                      value{init};
@@ -1191,7 +1184,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     } else if (const auto range{yielded.as_opt<anon_init>()};
                yielded.is<cast_ref>() || yielded.is<slice_literal>() ||
                (range && mod().tag_of(range->inst) == tag::range) ||
-               is_positional_literal(yielded) || yielded.is<pack_ref>()) {
+               is_aggregate_literal(yielded) || yielded.is<pack_ref>()) {
         const auto scope{comptime_scope()};
         auto       typed{concrete(yielded, init_src)};
         if (!typed && typed.error() == stop::RUNTIME) {
@@ -1206,15 +1199,6 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
 
     // A `comptime let mut` is read for the value it holds now
     if (const auto memory{yielded.as_opt<comptime_place>()}) { yielded = load_comptime(*memory); }
-
-    // An untyped `.{ ... }` has no type to hold its value in, as for a `let` or a module `const`
-    if (!type_ref && yielded.is<anon_init>()) {
-        return comp_.report(u_,
-                            init_src,
-                            sema::error::TYPE_MISMATCH,
-                            "an untyped `.{ ... }` has no type of its own, so a `const` needs one "
-                            "written, as in `const x: T = .{ ... };`");
-    }
 
     // The declared type applies first, so `^f` becomes a known function pointer
     if (type_ref) {

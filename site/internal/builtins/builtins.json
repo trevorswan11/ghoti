@@ -339,9 +339,9 @@
         },
         {
           "name": "@Struct",
-          "signature": "@Struct(fields: []StructFieldInfo, is_extern: bool = false, is_packed: bool = false, backing_bits: Option(u32) = .none, is_tuple: bool = false): type",
+          "signature": "@Struct(fields: []StructFieldInfo, is_extern: bool = false, is_packed: bool = false, backing_bits: Option(u32) = .none, is_tuple: bool = false, is_anonymous: bool = false): type",
           "doc": [
-            "A new struct type with the given fields, from the fields of `builtin.StructInfo`. With `is_tuple` it is the tuple of the fields' types, which must be named `\"0\"`, `\"1\"`, ... in order."
+            "A new struct type with the given fields, from the fields of `builtin.StructInfo`. With `is_tuple` it is the tuple of the fields' types, which must be named `\"0\"`, `\"1\"`, ... in order, and with `is_anonymous` alone the anonymous struct an untyped `.{ .a = x }` has."
           ]
         },
         {

@@ -27,7 +27,7 @@ namespace ghoti::sema::analysis {
 auto analyzer::resolve_object(ref object_ref, const source& src) -> result<operand> {
     auto       object{TRY(resolve(object_ref, src))};
     const auto inst{as_inst(object_ref)};
-    if (!inst || !is_positional_literal(object)) { return object; }
+    if (!inst || !is_aggregate_literal(object)) { return object; }
 
     // The literal has its type from here on, whoever reads it next
     object = TRY(concrete(object, src));
@@ -127,7 +127,7 @@ auto analyzer::tuple_slice(const sema::types::struct_t& tuple,
     }
 
     auto& picked{*TRY(tuple_type(types, tuple.is_c_abi, src))};
-    return build_tuple(picked, values, src);
+    return build_fields(picked, values, src);
 }
 
 } // namespace ghoti::sema::analysis

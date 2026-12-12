@@ -523,6 +523,9 @@ auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const sou
     const auto is_tuple_index{TRY(known_field(desc, "is_tuple", src))};
     const auto is_tuple{is_tuple_index ? known_as<bool>(pool, *is_tuple_index) : stdx::none};
     if (is_tuple && *is_tuple) { return built_tuple(fields, *is_extern, *is_packed, src); }
+    const auto anonymous_index{TRY(known_field(desc, "is_anonymous", src))};
+    const auto anonymous{anonymous_index ? known_as<bool>(pool, *anonymous_index) : stdx::none};
+    if (anonymous && *anonymous) { return built_anonymous(fields, *is_extern || *is_packed, src); }
 
     auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::STRUCT, {desc})};
     comp_.synthesize_struct(n, fields, *is_extern, *is_packed);
@@ -556,6 +559,32 @@ auto analyzer::built_tuple(gsl::span<const synthetic_field> fields,
     }
 
     return interned_type(*TRY(tuple_type(elements, is_extern, src)));
+}
+
+auto analyzer::built_anonymous(gsl::span<const synthetic_field> fields,
+                               bool                             has_layout,
+                               const source&                    src) -> result<operand> {
+    const auto failed{[&](std::string what) -> result<operand> {
+        return comp_.report(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Struct': {}", what));
+    }};
+    if (has_layout) { return failed("an anonymous struct can't be extern or packed"); }
+
+    // An anonymous struct's fields are public whatever the descriptor says, with only a name and
+    // a type
+    std::vector<std::string_view>           names;
+    std::vector<gsl::not_null<sema::type*>> types;
+    for (const auto& field : fields) {
+        if (field.default_value || field.alignment || !field.markers.empty()) {
+            return failed(fmt::format("field '{}' of an anonymous struct can't have a default "
+                                      "value, an alignment or markers",
+                                      field.name));
+        }
+        names.emplace_back(field.name);
+        types.emplace_back(field.type);
+    }
+
+    return interned_type(*TRY(anonymous_struct_type(names, types, src)));
 }
 
 auto analyzer::builtin_tuple(gsl::span<const ref> args, const source& src) -> result<operand> {

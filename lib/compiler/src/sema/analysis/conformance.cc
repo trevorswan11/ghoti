@@ -177,6 +177,15 @@ auto compilation::check_impls(sema::type&                                    tar
         const auto& u{*impl->entry->owner};
         const bool  target_here{home(*impl->target) == &u};
         const auto& at{u.uir->src_of(impl->entry->inst)};
+        // An anonymous struct has no name of its own for an impl to be written against
+        if (sema::anonymous_struct_of(*impl->target) && impl->params.empty()) {
+            DISCARD(report(u,
+                           at,
+                           sema::error::ORPHAN_IMPL,
+                           "An anonymous struct can't be an impl's target; declare a named "
+                           "struct with these fields"));
+            continue;
+        }
         // Every module shares a tuple's type, so only its interface's module may implement it
         const bool tuple{sema::is_tuple(*impl->target)};
         if (impl->interface && !target_here && home(*impl->interface) != &u) {

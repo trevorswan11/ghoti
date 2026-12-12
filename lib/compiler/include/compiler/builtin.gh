@@ -840,6 +840,27 @@ impl(Ts: type...) PartialComparable for extern struct { Ts... } where Ts...: Par
 
 impl(Ts: type...) Comparable for extern struct { Ts... } where Ts...: Comparable {}
 
+// An anonymous struct, the type of an untyped `.{ .a = x }`, compares field by field in order
+impl(T: type) PartialEquatable for T where (anonymous_with(T, PartialEquatable)) {}
+
+impl(T: type) Equatable for T where (anonymous_with(T, Equatable)) {}
+
+impl(T: type) PartialComparable for T where (anonymous_with(T, PartialComparable)) {}
+
+impl(T: type) Comparable for T where (anonymous_with(T, Comparable)) {}
+
+/// Whether `T` is an anonymous struct, the type of an untyped `.{ .a = x }`, whose every field
+/// implements `I`
+pub const anonymous_with = fn(comptime T: type, comptime I: type): bool {
+    // Its name is the cheap test, as `@typeInfo` resolves the fields of every type it is asked for
+    const name = @typeName(T);
+    if comptime (name.len < 2 or name[0] != '.' or name[1] != '{') return false;
+    unroll for (@typeInfo(T).struct.fields) |field| {
+        if comptime (!@implements(field.type, I)) return false;
+    }
+    return true;
+};
+
 /// Marks a field for the derived comparisons to leave out
 pub const Skip = struct {};
 
@@ -1348,6 +1369,9 @@ pub const StructInfo = struct {
     pub backing_bits: Option(u32) = .none,
     /// Whether it's a tuple, `struct { T0, T1 }`, whose fields are named `"0"`, `"1"`, ...
     pub is_tuple: bool = false,
+    /// Whether it's structural, with no declaration: a tuple, or the type of an untyped
+    /// `.{ .a = x }`, whose fields are all public
+    pub is_anonymous: bool = false,
 };
 
 pub const UnionFieldInfo = struct {

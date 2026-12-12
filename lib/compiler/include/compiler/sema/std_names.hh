@@ -55,6 +55,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"ExportOptions", "std.meta.ExportOptions"},
     std_name{"Skip", "std.cmp.Skip"},
     std_name{"has_marker", "std.meta.has_marker"},
+    std_name{"anonymous_with", "std.meta.anonymous_with"},
     std_name{"callable", "std.meta.callable"},
     std_name{"return_type", "std.meta.return_type"},
     std_name{"require_tagged", "std.meta.require_tagged"},

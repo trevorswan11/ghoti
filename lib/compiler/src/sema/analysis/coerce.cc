@@ -1263,10 +1263,8 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     if (const auto init{op.as_opt<anon_init>()}; init && mod().tag_of(init->inst) == tag::range) {
         return range_value(init->inst, stdx::none, src);
     }
-    // A positional `.{ a, b }` with no type to take is a tuple
-    if (const auto init{op.as_opt<anon_init>()}; init && positional_values(init->inst)) {
-        return tuple_literal(init->inst, src);
-    }
+    // A `.{ ... }` with no type to take is a tuple, or an anonymous struct when it names its fields
+    if (is_aggregate_literal(op)) { return aggregate_literal(op.as<anon_init>().inst, src); }
     // A pack named as a value is the tuple of its values
     if (const auto pack{op.as_opt<pack_ref>()}) { return pack_tuple(*pack, src); }
 
