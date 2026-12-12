@@ -30,6 +30,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/instance_id.hh"
+#include "compiler/sema/valid_range.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
@@ -346,6 +347,8 @@ struct enum_t {
     gsl::span<const std::string_view> variant_names{};
     // The expression in `enclosing` that declares it, none for a type a builtin built
     stdx::option<ast::node_id> node{};
+    // The values an exhaustive enum's backing integer may hold, which cover its declared ones
+    stdx::option<valid_range> valid{};
 
     [[nodiscard]] auto variant_count() const noexcept -> usize { return variant_names.size(); }
 
