@@ -56,13 +56,12 @@ TEST_CASE("previously compile-time-only integer bit builtins now lower at runtim
     )") == 27 + 4 + 1 + 9);
 }
 
-TEST_CASE("@addWithOverflow / @mulWithOverflow report the flag and write the wrapped value") {
+TEST_CASE("@addWithOverflow / @mulWithOverflow return the wrapped value and the flag") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut a: i32 = 6;
             let mut b: i32 = 7;
-            let mut out: i32 = 0;
-            let of = @mulWithOverflow(a, b, &mut out);
+            let .{ |out|, |of| } = @mulWithOverflow(a, b);
             return if (of) 0; else out;
         };
     )") == 42);
@@ -70,9 +69,9 @@ TEST_CASE("@addWithOverflow / @mulWithOverflow report the flag and write the wra
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut big: i32 = 2000000000;
-            let mut out: i32 = 0;
-            let of = @addWithOverflow(big, big, &mut out);
-            return if (of) 42; else 0;
+            let sum = @addWithOverflow(big, big);
+            if (@TypeOf(sum) != struct { i32, bool }) return 1;
+            return if (sum.1 and sum.0 == big +% big) 42; else 0;
         };
     )") == 42);
 }

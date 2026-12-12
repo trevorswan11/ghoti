@@ -191,12 +191,11 @@ TEST_CASE("Well-formed integer / float builtins resolve") {
             return @divTrunc(a, b) + @divFloor(a, b) + @divExact(a, b) + @rem(a, b) + @mod(a, b);
         };
         const k = fn(a: u32, b: u32): bool {
-            let mut out: u32 = 0u32;
-            return @addWithOverflow(a, b, &mut out);
+            return @addWithOverflow(a, b).1;
         };
         const p = fn(a: u32, b: u32): bool {
-            let mut out: u32 = 0u32;
-            return @mulWithOverflow(a, b, ^mut out); // a `^mut T` pointer is also accepted
+            let .{ _, |overflowed| } = @mulWithOverflow(a, b);
+            return overflowed;
         };
     )");
 }
@@ -225,18 +224,17 @@ const foo = fn(a: f64, b: f64): f64 {
                          std::pair{2UZ, 21UZ}});
 }
 
-TEST_CASE("@addWithOverflow rejects a by-value result argument") {
+TEST_CASE("@addWithOverflow needs an operand with a type to wrap in") {
     helpers::expect_diagnostics(
         R"(
-const foo = fn(a: i32, b: i32): bool {
-    let mut out: i32 = 0;
-    return @addWithOverflow(a, b, out);
+const foo = fn(): bool {
+    return @addWithOverflow(250, 10).1;
 };
 )",
-        sema::diagnostic{"'@addWithOverflow' expects its third argument to be a '&mut i32' result "
-                         "reference; found 'i32'",
+        sema::diagnostic{"'@addWithOverflow' needs an operand with an integer type to wrap in; "
+                         "give one a type, as in `@as(u8, 250)`",
                          sema::error::TYPE_MISMATCH,
-                         std::pair{3UZ, 34UZ}});
+                         std::pair{2UZ, 29UZ}});
 }
 
 TEST_CASE("Compile-time division / modulo by zero is an error") {

@@ -70,15 +70,12 @@ TEST_CASE("An atomic's memory orders are checked") {
 TEST_CASE("Overflow builtins write the wrapped result and return whether it overflowed") {
     const auto outcome{built_source(R"(
         pub const f = fn(a: u8, b: u8, s: u3): bool {
-            let mut sum: u8 = 0;
-            let mut shifted: u8 = 0;
-            let over = @addWithOverflow(a, b, &mut sum);
-            let lost = @shlWithOverflow(a, s, &mut shifted);
+            let over = @addWithOverflow(a, b).1;
+            let lost = @shlWithOverflow(a, s).1;
             return over or lost;
         };
         pub const lanes = fn(v: @Vector(4, i32)): @Vector(4, bool) {
-            let mut out: @Vector(4, i32) = undefined;
-            return @mulWithOverflow(v, 3, &mut out);
+            return @mulWithOverflow(v, 3).1;
         };
     )")};
     CHECK(outcome.built);

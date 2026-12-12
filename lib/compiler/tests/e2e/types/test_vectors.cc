@@ -532,8 +532,7 @@ TEST_CASE("Math builtins work per lane and broadcast a scalar operand") {
             let pc = @popCount(@as(@Vector(4, u8), .{ 1, 3, 7, 255 }));
             let md = @mod(a, 4);
             let fm = @mulAdd(F, f, 2.0, 1.0);
-            let mut out: V = undefined;
-            let ov = @addWithOverflow(a, @as(V, @splat(2147483647)), &mut out);
+            let .{ _, |ov| } = @addWithOverflow(a, @as(V, @splat(2147483647)));
             let ok = r[1] == 3.0 and s[0] == 0.0 and fl[1] == -2.0 and ov[1] and !ov[0] and
                 fm[2] == 5.5;
             let total = @reduce(.add, mn) + @reduce(.add, mx) + @reduce(.add, ab) +

@@ -795,19 +795,28 @@ auto analyzer::builtin_overflow(syntax::builtin_t    which,
                                 gsl::span<const ref> args,
                                 const source&        src) -> result<operand> {
     const auto name{syntax::builtin_name(which)};
-    TRY(expect_arity(args, 3, src));
+    TRY(expect_arity(args, 2, src));
     auto&      ctx{comp_.ctx()};
     const auto display{[&](const sema::type& t) { return ctx.type_display_name(t); }};
     const auto lhs_given{TRY(resolve_value(args[0], src))};
     const auto rhs_given{TRY(resolve_value(args[1], src))};
     const auto lhs{TRY(read_through_reference(lhs_given, src))};
     const auto rhs{TRY(read_through_reference(rhs_given, src))};
-    const auto slot{TRY(resolve_value(args[2], src))};
     auto&      lhs_type{type_of(lhs)};
     auto&      rhs_type{type_of(rhs)};
-    auto&      slot_type{type_of(slot)};
-    const auto out{sema::pointee_of(slot_type)};
     const bool is_shift{which == syntax::builtin_t::SHL_WITH_OVERFLOW};
+
+    // The wrapped result lands in a slot, read back beside the flag as `struct { T, bool }`
+    const auto paired{
+        [&](gir::value a, gir::value b, sema::type& wrapped, sema::type& flag) -> result<operand> {
+            const auto              slot{builder_.emit_alloca(wrapped)};
+            std::vector<gir::value> call_args{a, b, gir::value{slot, wrapped}};
+            const auto overflowed{builder_.emit_builtin_call(name, std::move(call_args), flag)};
+            const gir::value value{builder_.emit_load(gir::value{slot, wrapped}, wrapped), wrapped};
+            const std::array<gsl::not_null<sema::type*>, 2> elements{&wrapped, &flag};
+            const std::array values{operand{value}, operand{gir::value{*overflowed, flag}}};
+            return build_fields(*TRY(tuple_type(elements, false, src)), values, src);
+        }};
 
     // A vector's lanes each overflow on their own, a scalar operand taking every lane
     const auto vec{sema::vector_of(lhs_type) ? sema::vector_of(lhs_type)
@@ -825,27 +834,13 @@ auto analyzer::builtin_overflow(syntax::builtin_t    which,
                             display(sema::vector_of(lhs_type) ? lhs_type : rhs_type)));
         }
 
-        if (!out || slot_type.is_constant() || !sema::is_same_unqualified(*out, shape)) {
-            return comp_.report(u_,
-                                arg_src(src, 2).value_or(src),
-                                sema::error::TYPE_MISMATCH,
-                                fmt::format("'{}': expects its third argument to be a '&mut {}' "
-                                            "result reference; found '{}'",
-                                            name,
-                                            display(shape),
-                                            display(slot_type)));
-        }
-
         TRY(require_runtime(src));
-        const auto              a{TRY(vector_operand(lhs, lane, vec->len, src))};
-        const auto              b{TRY(vector_operand(rhs, lane, vec->len, src))};
-        std::vector<gir::value> call_args;
-        call_args.emplace_back(TRY(runtime_lanes(lhs, a, src)));
-        call_args.emplace_back(TRY(runtime_lanes(rhs, b, src)));
-        call_args.emplace_back(TRY(as_runtime(slot, src)));
-        auto&      result_type{ctx.with_lane(shape, builtin(sema::type_kind::BOOL))};
-        const auto result{builder_.emit_builtin_call(name, std::move(call_args), result_type)};
-        return operand{gir::value{*result, result_type}};
+        const auto a{TRY(vector_operand(lhs, lane, vec->len, src))};
+        const auto b{TRY(vector_operand(rhs, lane, vec->len, src))};
+        const auto a_lanes{TRY(runtime_lanes(lhs, a, src))};
+        const auto b_lanes{TRY(runtime_lanes(rhs, b, src))};
+        return paired(
+            a_lanes, b_lanes, shape, ctx.with_lane(shape, builtin(sema::type_kind::BOOL)));
     }
 
     // A shift's count is not a peer of the value shifted, the other operands meet at their peer
@@ -862,34 +857,26 @@ auto analyzer::builtin_overflow(syntax::builtin_t    which,
 
     const std::array operands{lhs, rhs};
     auto&            peer{is_shift ? lhs_type : *TRY(peer_type(operands, src))};
-    const bool       untyped{peer.get_kind() == sema::type_kind::COMPTIME_INT};
-    const bool       slot_fits{out && (untyped ? sema::is_integer(out->get_kind())
-                                               : sema::is_same_unqualified(*out, peer))};
-    if (!slot_fits || slot_type.is_constant()) {
+    if (peer.get_kind() == sema::type_kind::COMPTIME_INT) {
         return comp_.report(u_,
-                            arg_src(src, 2).value_or(src),
+                            arg_src(src, 0).value_or(src),
                             sema::error::TYPE_MISMATCH,
-                            fmt::format("'{}' expects its third argument to be a '&mut {}' result "
-                                        "reference; found '{}'",
-                                        name,
-                                        display(ctx.default_concrete(peer)),
-                                        display(slot_type)));
+                            fmt::format("'{}' needs an operand with an integer type to wrap in; "
+                                        "give one a type, as in `@as(u8, 250)`",
+                                        name));
     }
 
     // Both operands become the result's type, except a typed shift count
     TRY(require_runtime(src));
-    const bool              untyped_count{rhs_type.get_kind() == sema::type_kind::COMPTIME_INT};
-    const auto              a{TRY(coerce_to(lhs, *out, src, {.what = use_site::kind::STORE}))};
-    const auto              b{!is_shift || untyped_count
-                                  ? TRY(coerce_to(rhs, *out, src, {.what = use_site::kind::STORE}))
-                                  : rhs};
-    std::vector<gir::value> call_args;
-    call_args.emplace_back(TRY(as_runtime(a, src)));
-    call_args.emplace_back(TRY(as_runtime(b, src)));
-    call_args.emplace_back(TRY(as_runtime(slot, src)));
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto result{builder_.emit_builtin_call(name, std::move(call_args), bool_type)};
-    return operand{gir::value{*result, bool_type}};
+    auto&      wrapped{*ctx.pool.value_type(peer)};
+    const bool untyped_count{rhs_type.get_kind() == sema::type_kind::COMPTIME_INT};
+    const auto a{TRY(coerce_to(lhs, wrapped, src, {.what = use_site::kind::STORE}))};
+    const auto b{!is_shift || untyped_count
+                     ? TRY(coerce_to(rhs, wrapped, src, {.what = use_site::kind::STORE}))
+                     : rhs};
+    const auto a_value{TRY(as_runtime(a, src))};
+    const auto b_value{TRY(as_runtime(b, src))};
+    return paired(a_value, b_value, wrapped, builtin(sema::type_kind::BOOL));
 }
 
 auto analyzer::byte_count(const gir::value& count, usize elem_bytes) -> gir::value {
