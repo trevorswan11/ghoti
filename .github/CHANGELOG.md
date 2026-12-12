@@ -1760,3 +1760,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `std.meta.Skip` is `std.cmp.Skip`, as the docs already named it. A derive honors a `Skip` declared in its interface's own module in place of it, which is how `std.fmt.Skip` leaves `std.cmp.Skip`'d fields in `Debug`
 - `std.fmt` implements `Display` and `Debug` for floats through one `@Float(n)` impl each, and for vectors, written as a list of their lanes
 - Fixed: `{:?}` on a string failed with `bad_spec` unless the spec named the `s` kind
+- `std.NonZero(T)` is an integer that is never zero, so `Option(NonZero(T))` is the size of `T`, with `.none` as 0 (#1008)
+    - `new` gives `none` for zero, `new_unchecked` takes a value known not to be zero, and `get` gives the integer back
+    - `checked_add`, `checked_sub` and `checked_mul` are `none` on overflow or a zero result. `saturating_mul` clamps, as `saturating_add` does for an unsigned one
+    - It compares, hashes and formats as its integer

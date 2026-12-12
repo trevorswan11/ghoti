@@ -1,0 +1,133 @@
+import std;
+
+/// An integer that is never zero. `Option(NonZero(T))` has the size of `T`, with `.none` as 0.
+@[derive(std.cmp.Comparable, std.hash.Hashable)]
+pub const NonZero = fn(comptime T: type): type where (@typeInfo(T) == .int) {
+    return struct {
+        @[excludes(0)] value: T,
+
+        const Self = @This();
+
+        /// `value` as a `NonZero`, or `none` when it is zero.
+        pub const new = fn(value: T): std.Option(Self) {
+            if (value == 0) return .none;
+            return .some(.{ .value = value });
+        };
+
+        /// `value` as a `NonZero`, which the caller knows isn't zero.
+        /// Zero is a compile error where it folds and a panic in safe builds.
+        pub const new_unchecked = fn(value: T): Self {
+            return .{ .value = value };
+        };
+
+        /// The integer itself.
+        pub const get = fn(self): T {
+            return self.value;
+        };
+
+        /// `self + rhs`, or `none` when the sum overflows or is zero.
+        pub const checked_add = fn(self, rhs: T): std.Option(Self) {
+            return new(std.math.checked_add(self.value, rhs)?);
+        };
+
+        /// `self - rhs`, or `none` when the difference overflows or is zero.
+        pub const checked_sub = fn(self, rhs: T): std.Option(Self) {
+            return new(std.math.checked_sub(self.value, rhs)?);
+        };
+
+        /// `self * rhs`, or `none` when the product overflows.
+        pub const checked_mul = fn(self, rhs: Self): std.Option(Self) {
+            return new(std.math.checked_mul(self.value, rhs.value)?);
+        };
+
+        /// `self + rhs`, held at the largest value on overflow. Only an unsigned sum can't be zero.
+        pub const saturating_add = fn(self, rhs: T): Self {
+            if comptime (@typeInfo(T).int.signedness == .signed) {
+                @compileError(
+                    "`saturating_add` needs an unsigned `NonZero`, since a signed sum may be zero",
+                );
+            }
+            return .{ .value = self.value +| rhs };
+        };
+
+        /// `self * rhs`, held at the smallest or largest value on overflow.
+        pub const saturating_mul = fn(self, rhs: Self): Self {
+            return .{ .value = self.value *| rhs.value };
+        };
+    };
+};
+
+impl(T: type) std.fmt.Display for NonZero(T) where T: std.fmt.Display {
+    pub const format = fn(&self, f: &mut std.fmt.Formatter): std.Result(void, std.fmt.Error) {
+        return f.display(self.value);
+    };
+}
+
+impl(T: type) std.fmt.Debug for NonZero(T) where T: std.fmt.Debug {
+    pub const format = fn(&self, f: &mut std.fmt.Formatter): std.Result(void, std.fmt.Error) {
+        return f.debug(self.value);
+    };
+}
+
+test NonZero "an Option of it is the size of its integer" {
+    unroll for ([_]type{ u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, usize, isize }) |T| {
+        @expect(@sizeOf(NonZero(T)) == @sizeOf(T));
+        @expect(@sizeOf(std.Option(NonZero(T))) == @sizeOf(T));
+        @expect(@alignOf(std.Option(NonZero(T))) == @alignOf(T));
+    }
+}
+
+test NonZero "new refuses zero" {
+    @expect(NonZero(u32).new(0).is_none());
+    @expect(NonZero(u32).new(7).unwrap().get() == 7);
+    @expect(NonZero(i8).new(-1).unwrap().get() == -1);
+    @expect(NonZero(u8).new_unchecked(255).get() == 255);
+}
+
+test NonZero "none is zero" {
+    let some: std.Option(NonZero(u32)) = NonZero(u32).new(9);
+    let none: std.Option(NonZero(u32)) = .none;
+    @expect(*@ptrCast(^u32, ^some) == 9);
+    @expect(*@ptrCast(^u32, ^none) == 0);
+}
+
+test NonZero "checked arithmetic is none on overflow and on zero" {
+    const five = NonZero(u8).new_unchecked(5);
+    @expect(five.checked_add(250).unwrap().get() == 255);
+    @expect(five.checked_add(251).is_none());
+    @expect(five.checked_sub(5).is_none());
+    @expect(five.checked_sub(6).is_none());
+    @expect(five.checked_sub(4).unwrap().get() == 1);
+    @expect(five.checked_mul(.new_unchecked(51)).unwrap().get() == 255);
+    @expect(five.checked_mul(.new_unchecked(52)).is_none());
+
+    const minus = NonZero(i8).new_unchecked(-5);
+    @expect(minus.checked_add(5).is_none());
+    @expect(minus.checked_add(4).unwrap().get() == -1);
+}
+
+test NonZero "saturating arithmetic stays in range" {
+    const big = NonZero(u8).new_unchecked(200);
+    @expect(big.saturating_add(100).get() == 255);
+    @expect(big.saturating_add(0).get() == 200);
+    @expect(big.saturating_mul(.new_unchecked(2)).get() == 255);
+    const low = NonZero(i8).new_unchecked(-100);
+    @expect(low.saturating_mul(.new_unchecked(2)).get() == -128);
+    @expect(low.saturating_mul(.new_unchecked(-2)).get() == 127);
+}
+
+test NonZero "compares, hashes and formats as its integer" {
+    const a = NonZero(u32).new_unchecked(3);
+    const b = NonZero(u32).new_unchecked(4);
+    @expect(a == a and a != b and a < b and b >= a);
+    @expect(std.cmp.Comparable.max(&a, &b).get() == 4);
+
+    let mut hasher_a = std.hash.Fnv1a_64.new(0);
+    let mut hasher_int = std.hash.Fnv1a_64.new(0);
+    a.hash(&mut hasher_a);
+    @as(u32, 3).hash(&mut hasher_int);
+    @expect(hasher_a.finish() == hasher_int.finish());
+
+    let mut buf: [16]mut u8 = undefined;
+    @expect(std.mem.eql(u8, std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4"));
+}

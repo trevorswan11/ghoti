@@ -356,4 +356,30 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 			</ul>
 		</li>
 	</ul>
+	<h2>Valid Values</h2>
+	<ul>
+		<li>
+			Some types never hold every bit pattern of their storage, and the compiler relies on it, both to lay out <a href="/doc/syntax/unions">tagged unions</a> and to optimize:
+			<ul>
+				<li>A reference <code>&T</code> or <code>&mut T</code>, a slice's pointer and a function are never null. A <code>^T</code> may be</li>
+				<li>A <code>bool</code> is 0 or 1</li>
+				<li>An exhaustive enum holds one of its declared values</li>
+				<li>A field with <code>{ "@[excludes(...)]" }</code> holds none of the values it names</li>
+				<li>A tagged union's tag names one of its variants</li>
+			</ul>
+		</li>
+		<li>
+			Safe code can't break these: a <code>^T</code> is checked for null where it's dereferenced, sliced or becomes a method's <code>self</code>, <code>{ "@fromBackingInt" }</code> checks an enum's value, <code>{ "@boolFromInt" }</code> gives 0 or 1, and <code>{ "@bitCast" }</code> refuses these types. The checks panic in safe builds and are left out of unsafe ones
+		</li>
+		<li>
+			Making such a value any other way is undefined behaviour, in every build mode:
+			<ul>
+				<li>Reading one through a <code>{ "@ptrCast" }</code> pointer to other data, or after <code>{ "@memcpy" }</code> or <code>{ "@memset" }</code> wrote bytes over it</li>
+				<li>Reading an untagged union through a field other than the one written, or <code>{ "@field" }</code> of a tagged union's inactive variant</li>
+				<li>Reading <code>undefined</code></li>
+				<li>Taking one from C: an <code>extern fn</code> that returns a null <code>&T</code>, a <code>bool</code> of 2 or an undeclared enum value. Declare the return as <code>Option(&T)</code>, <code>^T</code> or an integer and check it</li>
+				<li>Assigning a slice's <code>.ptr</code> a null pointer</li>
+			</ul>
+		</li>
+	</ul>
 }
