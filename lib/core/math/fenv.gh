@@ -5,7 +5,7 @@ import "../mem/optimize.gh" as optimize;
 pub const raise_invalid = fn(): void {
     if comptime return;
     @cfg (family != .wasm) {
-        let mut zero: f32 = 0.0;
+        let zero: f32 = 0.0;
         optimize.do_not_optimize_away(^zero);
         optimize.do_not_optimize_away(zero / zero);
     }
@@ -15,7 +15,7 @@ pub const raise_invalid = fn(): void {
 pub const raise_div_by_zero = fn(): void {
     if comptime return;
     @cfg (family != .wasm) {
-        let mut zero: f32 = 0.0;
+        let zero: f32 = 0.0;
         optimize.do_not_optimize_away(^zero);
         optimize.do_not_optimize_away(1.0 / zero);
     }
@@ -25,7 +25,7 @@ pub const raise_div_by_zero = fn(): void {
 pub const raise_underflow = fn(): void {
     if comptime return;
     @cfg (family != .wasm) {
-        let mut tiny = float.float_true_min(f32);
+        let tiny = float.float_true_min(f32);
         optimize.do_not_optimize_away(^tiny);
         optimize.do_not_optimize_away(tiny * tiny);
     }
@@ -35,7 +35,7 @@ pub const raise_underflow = fn(): void {
 pub const raise_overflow = fn(): void {
     if comptime return;
     @cfg (family != .wasm) {
-        let mut huge = float.float_max(f32);
+        let huge = float.float_max(f32);
         optimize.do_not_optimize_away(^huge);
         optimize.do_not_optimize_away(huge * huge);
     }
@@ -45,7 +45,7 @@ pub const raise_overflow = fn(): void {
 pub const raise_inexact = fn(): void {
     if comptime return;
     @cfg (family != .wasm) {
-        let mut three: f32 = 3.0;
+        let three: f32 = 3.0;
         optimize.do_not_optimize_away(^three);
         optimize.do_not_optimize_away(2.0 / three);
     }

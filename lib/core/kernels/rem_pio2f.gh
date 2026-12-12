@@ -25,8 +25,8 @@ const pio2_1t = 1.58932547735281966916e-08; // 0x3E5110b4, 0x611A6263
 /// use double precision for everything except passing x
 /// use rem_pio2_large() for large x
 pub const rem_pio2f = fn(x: f32, y: &mut f64): i32 {
-    let mut tx: [1]mut f64 = undefined;
-    let mut ty: [1]mut f64 = undefined;
+    let tx: [1]mut f64 = undefined;
+    let ty: [1]mut f64 = undefined;
     let mut fn_val: f64 = undefined;
     let mut ix: u32 = undefined;
     let mut n: i32 = undefined;

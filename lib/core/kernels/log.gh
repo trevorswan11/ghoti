@@ -387,7 +387,7 @@ pub const log_f64 = fn(x: f64): f64 {
         return y + lo + hi;
     }
 
-    let mut top = @bitCast(u64, ix) >> 48;
+    let top = @bitCast(u64, ix) >> 48;
     if (top < 0x0010 or 0x7ff0 <= top) {
         @branchHint(.unlikely);
 

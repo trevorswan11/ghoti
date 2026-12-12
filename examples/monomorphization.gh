@@ -3,7 +3,7 @@ pub const Array = fn(comptime T: type, comptime n: usize): type {
 };
 
 pub const main = fn(): i32 {
-    let mut arr: Array(i32, 4) = .{ 1, 2, 3, 4 };
+    let arr: Array(i32, 4) = .{ 1, 2, 3, 4 };
     let sum = blk: {
         let mut acc: i32 = 0;
         for (arr) |a| {

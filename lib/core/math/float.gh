@@ -324,7 +324,7 @@ test "is_unnormal" {
     @expect(!is_unnormal(0.0));
     @expect(!is_unnormal(inf(f80)));
     // At runtime, since a compile-time `f80` is held in a form with no unnormals
-    let mut bits: u80 = 0x3fff_4000000000000000;
+    let mut bits: u80 = 0x3fff_4000000000000000; // NOLINT
     @expect(is_unnormal(@bitCast(f80, bits)));
 }
 

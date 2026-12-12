@@ -113,8 +113,8 @@ pub const rem_pio2l_f80 = fn(x: f80, y: &mut [2]mut f80): i32 {
     }
 
     let mut z: f80 = math.scalbn(@abs(x), -math.ilogb(x) + 23);
-    let mut tx: [3]mut f64 = undefined;
-    let mut ty: [2]mut f64 = undefined;
+    let tx: [3]mut f64 = undefined;
+    let ty: [2]mut f64 = undefined;
     let mut i: usize = 0;
 
     while (i < nx - 1) {
@@ -221,8 +221,8 @@ pub const rem_pio2l_f128 = fn(x: f128, y: &mut [2]mut f128): i32 {
     }
 
     let mut z: f128 = math.scalbn(@abs(x), -math.ilogb(x) + 23);
-    let mut tx: [5]mut f64 = undefined;
-    let mut ty: [3]mut f64 = undefined;
+    let tx: [5]mut f64 = undefined;
+    let ty: [3]mut f64 = undefined;
     let mut i: usize = 0;
 
     while (i < nx - 1) {

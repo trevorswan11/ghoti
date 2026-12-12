@@ -13,7 +13,7 @@ pub const main = fn(args: [][:0]u8): std.Result(i32, std.fmt.Error) {
     let mut file: std.io.File = .open(args[1], .{})?;
     defer file.close();
 
-    let mut buf: [4096]mut u8 = undefined;
+    let buf: [4096]mut u8 = undefined;
     loop {
         // Match patterms can branch based on captures
         match (file.read(buf)) {
