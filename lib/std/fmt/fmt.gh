@@ -122,7 +122,7 @@ pub const Case = enum : u1 { lower, upper };
 pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(void, Error) {
     comptime validate(fmt, args.len);
 
-    let mut dyn_w: &mut dyn Writer = w;
+    let dyn_w: &mut dyn Writer = w;
     comptime let mut cursor: usize = 0;
     comptime let mut next_implicit: usize = 0;
 
@@ -186,7 +186,7 @@ test count "measures the formatted output" {
 
 /// Formats `fmt` at compile time into an array exactly as long as the output
 pub const comptime_print = fn(comptime fmt: []u8, comptime args...): [count(fmt, args...)]u8 {
-    let mut buf: [count(fmt, args...)]mut u8 = undefined;
+    let buf: [count(fmt, args...)]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = buf[..] };
     format(&mut stream, fmt, args...)!;
     return buf;
@@ -380,7 +380,7 @@ const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Err
 
 /// Formats with `format` into a scratch buffer and expects `expected`
 @[testing] const check = fn(expected: []u8, comptime fmt: []u8, args...): void {
-    let mut backing: [256]mut u8 = undefined;
+    let backing: [256]mut u8 = undefined;
     match (buf_print(backing[..], fmt, args...)) {
         .ok => |written| {
             if (expected != written) {
@@ -399,7 +399,7 @@ const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Err
 
 /// Formats with `format` and expects it to fail with `expected`
 @[testing] const check_err = fn(expected: Error, comptime fmt: []u8, args...): void {
-    let mut backing: [256]mut u8 = undefined;
+    let backing: [256]mut u8 = undefined;
     match (buf_print(backing[..], fmt, args...)) {
         .ok => {
             @expect(false, "format succeeded");
@@ -444,7 +444,7 @@ test format "keeps a comptime_int argument's full range" {
 }
 
 test Formatter "keeps a comptime_int's full range" {
-    let mut backing: [64]mut u8 = undefined;
+    let backing: [64]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     let mut f: Formatter = .new(&mut stream, .{});
     @expect(f.value(340282366920938463463374607431768211455) == .ok);
@@ -526,7 +526,7 @@ test comptime_print "formats at compile time into an exact array" {
 test format "a reference's address with {:p}" {
     let n: u32 = 9;
     let r: &u32 = &n;
-    let mut backing: [32]mut u8 = undefined;
+    let backing: [32]mut u8 = undefined;
     match (buf_print(backing[..], "{:p} {}", r, r)) {
         .ok => |written| {
             @expect("0x" == written[..2]);
@@ -555,7 +555,7 @@ test format "arrays, slices, and references" {
     let n: u32 = 9;
     check("9", "{}", &n);
 
-    let mut backing: [32]mut u8 = undefined;
+    let backing: [32]mut u8 = undefined;
     let p = ^n;
     match (buf_print(backing[..], "{:p}", p)) {
         .ok => |written| {
@@ -578,7 +578,7 @@ test format "reports runtime spec errors" {
     check_err(.bad_spec, "{:x}", true);
     check_err(.bad_spec, "{:d}", "text");
     check_err(.bad_arg, "{:c}", 300u16);
-    let mut tiny: [2]mut u8 = undefined;
+    let tiny: [2]mut u8 = undefined;
     @expect(buf_print(tiny[..], "{}", 12345) == .err);
 }
 
@@ -793,7 +793,7 @@ test Display "is what {} needs, and Debug what {:?} needs" {
 }
 
 test Formatter "value takes the interface a type has" {
-    let mut backing: [64]mut u8 = undefined;
+    let backing: [64]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     let mut f: Formatter = .new(&mut stream, .{});
     let c: Celsius = .{ .degrees = 1 };

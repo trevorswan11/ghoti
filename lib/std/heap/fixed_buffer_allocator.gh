@@ -133,19 +133,19 @@ impl mem.AllocatorVTable for FixedBufferAllocator {
 }
 
 test FixedBufferAllocator "allocator test framework happy paths" {
-    let mut buf: [65536uz]mut u8 = undefined;
+    let buf: [65536uz]mut u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf);
     std.heap.test_allocator(fba.allocator());
 }
 
 test FixedBufferAllocator "allocator test framework sad paths" {
-    let mut buf: [65536uz]mut u8 = undefined;
+    let buf: [65536uz]mut u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf);
     std.heap.test_allocator_errors(fba.allocator());
 }
 
 test FixedBufferAllocator "every alignment fits inside the buffer" {
-    let mut buf: [65536uz]mut u8 = undefined;
+    let buf: [65536uz]mut u8 = undefined;
     let mut fba: FixedBufferAllocator = .new(buf);
     for (0uz..13uz) |log2| {
         let alignment = Alignment.from_byte_units(1uz << log2);
@@ -236,7 +236,7 @@ test FixedBufferAllocator "realloc moves an earlier allocation" {
 }
 
 test FixedBufferAllocator "only the last allocation is reclaimed" {
-    let mut storage = [16uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let storage = [16uz]mut u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut fba = FixedBufferAllocator.new(storage[0uz..]);
     let a = fba.allocator();
 

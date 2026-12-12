@@ -183,7 +183,7 @@ test bitmask "packs bool lanes into bits" {
 }
 
 test load "and store move a vector through a slice" {
-    let mut buf: [7]mut i32 = .{ 1, 2, 3, 4, 5, 6, 7 };
+    let buf: [7]mut i32 = .{ 1, 2, 3, 4, 5, 6, 7 };
     let v = load(i32x4, buf[1..]);
     @expect(@reduce(.add, v) == 2 + 3 + 4 + 5);
     store(buf[3..], v * 10);

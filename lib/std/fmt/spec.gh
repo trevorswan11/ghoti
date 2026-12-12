@@ -397,7 +397,7 @@ pub const pad = fn(
 };
 
 test pad "applies default and explicit alignment" {
-    let mut backing: [16]mut u8 = undefined;
+    let backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
     @expect(pad(^mut stream, .{ .width = .some(6) }, "hi", .left) == .ok);
@@ -444,7 +444,7 @@ pub const pad_number = fn(
 };
 
 test pad_number "places zeros after the prefix and defers to pad otherwise" {
-    let mut backing: [16]mut u8 = undefined;
+    let backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
 
     @expect(pad_number(&mut stream, .{}, "-0x1f", 3) == .ok);
@@ -509,7 +509,7 @@ pub const write_literal = fn(
 };
 
 test write_literal "unescapes braces and coalesces runs" {
-    let mut backing: [16]mut u8 = undefined;
+    let backing: [16]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     @expect(write_literal(&mut stream, "a{{b}}c") == .ok);
     @expect("a{b}c" == backing[..stream.pos]);

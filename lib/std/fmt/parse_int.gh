@@ -244,7 +244,7 @@ test parse_int "around the unchecked length" {
 }
 
 test parse_int "round trips every u8 and i8 through formatting" {
-    let mut buf: [8]mut u8 = undefined;
+    let buf: [8]mut u8 = undefined;
     let mut i: u16 = 0;
     while (i <= 255) : (i += 1) {
         let n = @intCast(u8, i);

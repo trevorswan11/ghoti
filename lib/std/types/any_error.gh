@@ -76,7 +76,7 @@ test AnyError "a constant converts at compile time" {
 }
 
 test AnyError "formats as its enum and variant" {
-    let mut buf: [32]mut u8 = undefined;
+    let buf: [32]mut u8 = undefined;
     let e: AnyError = IoError.denied;
     @expect(std.fmt.buf_print(buf[..], "{}", e).unwrap() == "IoError.denied");
 }

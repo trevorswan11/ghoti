@@ -312,7 +312,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
 test ArrayList "empty initialization" {
     let a1: ArrayList(u8) = .empty;
     @expect(a1.capacity == 0);
-    let mut a2: ArrayList(ArrayList(u8)) = .empty;
+    let a2: ArrayList(ArrayList(u8)) = .empty;
     @expect(a2.capacity == 0);
 }
 

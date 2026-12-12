@@ -379,7 +379,7 @@ pub const format_decimal = fn(
 
 /// Renders `value` at full precision in scientific mode and expects `expected`
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): void {
-    let mut buf: [6000]mut u8 = undefined;
+    let buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, .{})) {
         .ok => |s| @expect(expected == s),
         .err => @expect(false, "render failed"),
@@ -388,7 +388,7 @@ pub const format_decimal = fn(
 
 /// Renders `value` with `options` and expects `expected`
 @[testing] const check_render = fn(value: auto, options: Options, expected: []u8): void {
-    let mut buf: [6000]mut u8 = undefined;
+    let buf: [6000]mut u8 = undefined;
     match (render(buf[..], value, options)) {
         .ok => |s| @expect(expected == s),
         .err => @expect(false, "render failed"),
@@ -397,7 +397,7 @@ pub const format_decimal = fn(
 
 /// Formats `value` with `format` and expects `expected`
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
-    let mut backing: [128]mut u8 = undefined;
+    let backing: [128]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
         .ok => @expect(expected == backing[..stream.pos]),
@@ -407,7 +407,7 @@ pub const format_decimal = fn(
 
 /// Formats `value` with `format` and expects it to fail with `expected`
 @[testing] const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): void {
-    let mut backing: [128]mut u8 = undefined;
+    let backing: [128]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
         .ok => @expect(false, "format succeeded"),
@@ -599,7 +599,7 @@ test render "comptime_float" {
 }
 
 test render "fails on a small decimal buffer" {
-    let mut buf: [MIN_BUFFER_SIZE]mut u8 = undefined;
+    let buf: [MIN_BUFFER_SIZE]mut u8 = undefined;
     @expect(render(buf[..], 1e300f64, .{ .mode = .decimal }) == .err);
     @expect(render(buf[..], 1e300f64, .{}) == .ok);
 }
