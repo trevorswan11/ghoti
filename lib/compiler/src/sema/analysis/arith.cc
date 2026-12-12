@@ -1501,8 +1501,7 @@ auto analyzer::stepped_pointer(sema::type& ptr_type, const operand& count, const
     const auto pointer{ptr_type.get_data().as_opt<sema::types::pointer>()};
     if (!pointer || !pointer->alignment) { return &ptr_type; }
 
-    // A step of `n` pointees keeps the alignment both the address and `n * @sizeOf(T)` have,
-    // which for an unknown `n` is the one a single pointee's size has
+    // Stepping `n` pointees keeps address & `n * @sizeOf(T)`'s alignment (or `@sizeOf(T)`)
     auto& pointee{pointer->underlying};
     TRY(layout_ready(pointee, src));
     const auto layout{codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str)};
