@@ -467,6 +467,12 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
                                                 builtin(sema::type_kind::USIZE))};
     }
 
+    // A tuple's `len` is how many elements its type lists
+    if (const auto tuple{indexed_tuple(object)}; tuple && name == "len") {
+        return operand{
+            comp_.constants().intern(u64{tuple->fields.size()}, builtin(sema::type_kind::USIZE))};
+    }
+
     // A field through a compile-time address reads the memory it names
     if (const auto field{memory_field(object, name)}) { return *field; }
     if (const auto memory{memory_target(object)}) {
@@ -592,8 +598,21 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
     const auto  object_ref{*rec.ref_field()};
     const auto  name{rec.str_field()};
     const bool  assigned{(rec.u32_field() & flags::ASSIGNED) != 0};
-    const auto  object{TRY(resolve(object_ref, src))};
-    const auto  origin{break_origin_scope(object_ref, src)};
+    return field_ptr(inst, object_ref, name, assigned, src);
+}
+
+auto analyzer::field_ptr(inst_id          inst,
+                         ref              object_ref,
+                         std::string_view name,
+                         bool             assigned,
+                         const source&    src) -> result<operand> {
+    const auto object{TRY(resolve(object_ref, src))};
+    const auto origin{break_origin_scope(object_ref, src)};
+    // A tuple's `len` is its type's, so it names no storage
+    if (const auto tuple{indexed_tuple(object)}; tuple && name == "len" && !assigned) {
+        return operand{
+            comp_.constants().intern(u64{tuple->fields.size()}, builtin(sema::type_kind::USIZE))};
+    }
     // `T.member` and `module.member` name the member's own storage
     const auto index{comptime_value(object)};
     const auto m{object.as_opt<module_ref>()};
@@ -880,6 +899,10 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     const auto  object{TRY(resolve(d.bin.lhs, src))};
     const auto  origin{break_origin_scope(d.bin.lhs, src)};
     if (const auto pack{object.as_opt<pack_ref>()}) { return pack_elem(*pack, d.bin.rhs, src); }
+    if (const auto tuple{indexed_tuple(object)}) {
+        const auto at{TRY(tuple_index(*tuple, d.bin.rhs, src))};
+        return field_value(d.bin.lhs, tuple->field_names[at], src);
+    }
     if (const auto element{TRY(memory_element(object, d.bin.rhs, src))}) {
         return load_comptime(*element);
     }
@@ -956,6 +979,12 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         }
 
         return element;
+    }
+
+    // A tuple's element is the field its compile-time index names
+    if (const auto tuple{indexed_tuple(object)}) {
+        const auto at{TRY(tuple_index(*tuple, index_ref, src))};
+        return field_ptr(inst, object_ref, tuple->field_names[at], false, src);
     }
 
     // An element through a compile-time slice or address is an element of the memory it names

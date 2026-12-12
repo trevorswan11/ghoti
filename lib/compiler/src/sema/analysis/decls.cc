@@ -1131,7 +1131,7 @@ auto analyzer::analyze_global(decl_id                          decl,
             // An inferred cast or a range has a type of its own
             const auto init{value.as_opt<anon_init>()};
             const bool is_range{init && mod().tag_of(init->inst) == tag::range};
-            if (!declared && (value.is<cast_ref>() || is_range)) {
+            if (!declared && (value.is<cast_ref>() || is_range || is_positional_literal(value))) {
                 return analyze_global(decl, TRY(concrete(value, src)), declared, attrs, src);
             }
 

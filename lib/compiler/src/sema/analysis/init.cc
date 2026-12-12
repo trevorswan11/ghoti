@@ -116,6 +116,7 @@ auto analyzer::init_as(inst_id inst, sema::type& type, const source& src) -> res
     TRY(comp_.require_fields(u_, src, type));
     switch (type.get_kind()) {
     case sema::type_kind::STRUCT:
+        if (sema::is_tuple(type)) { return init_tuple(inst, type, src); }
         if (mod().tag_of(inst) != tag::init_struct) { break; }
         return init_struct(inst, type, src);
     case sema::type_kind::UNION:
@@ -288,6 +289,107 @@ auto analyzer::init_struct(inst_id inst, sema::type& type, const source& src) ->
     return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
 }
 
+auto analyzer::positional_values(inst_id inst) -> stdx::option<gsl::span<const ref>> {
+    auto rec{record(inst)};
+    switch (mod().tag_of(inst)) {
+    case tag::init_array: rec.skip_ref(); return rec.refs_field();
+    // `.{}` names no fields, so it lists no values either
+    case tag::init_struct:
+        rec.skip_ref();
+        if (named_values(rec).empty()) { return gsl::span<const ref>{}; }
+        return stdx::none;
+    default: return stdx::none;
+    }
+}
+
+auto analyzer::init_tuple(inst_id inst, sema::type& type, const source& src) -> result<operand> {
+    const auto refs{positional_values(inst)};
+    if (!refs) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::TYPE_MISMATCH,
+                            "A tuple is initialized by position, as in `.{ a, b }`, not by field "
+                            "names");
+    }
+
+    const auto count{type.get_data().as<sema::types::struct_t>().fields.size()};
+    if (refs->size() != count) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            fmt::format("Expected {} tuple element{}, found {}",
+                                        count,
+                                        string_utils::plural_suffix(count),
+                                        refs->size()));
+    }
+
+    std::vector<operand> values;
+    for (const auto value_ref : *refs) { values.emplace_back(TRY(resolve_value(value_ref, src))); }
+    return build_tuple(type, values, src);
+}
+
+auto analyzer::build_tuple(sema::type& type, gsl::span<const operand> values, const source& src)
+    -> result<operand> {
+    const auto& st{type.get_data().as<sema::types::struct_t>()};
+    const auto  element{[&](usize i) -> result<operand> {
+        return coerce_to(values[i], st.type_at(i), src, {.what = use_site::kind::STORE});
+    }};
+
+    // A tuple holding a type has no runtime form
+    if (is_comptime() || sema::only_at_comptime(type)) {
+        std::vector<stdx::option<ip::index>> elements;
+        for (usize i{0}; i < values.size(); ++i) {
+            elements.emplace_back(TRY(require_comptime(TRY(element(i)), src)));
+        }
+        return comp_.constants().intern(ip::aggregate_value{std::move(elements)}, type);
+    }
+
+    const auto slot{builder_.emit_alloca(type)};
+    for (usize i{0}; i < values.size(); ++i) {
+        auto&      field_type{st.type_at(i)};
+        const auto at{
+            builder_.emit_get_element_ptr(gir::value{slot, type}, {usize_constant(i)}, field_type)};
+        const auto value{TRY(as_runtime(TRY(element(i)), src))};
+        builder_.emit_store(gir::value{at, field_type}, value).is_initializer = true;
+    }
+
+    return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
+}
+
+auto analyzer::tuple_literal_values(inst_id inst, const source& src)
+    -> result<std::vector<operand>> {
+    const auto refs{positional_values(inst)};
+    ASSERT(refs, "only a positional initializer makes a tuple");
+    std::vector<operand> values;
+    for (const auto value_ref : *refs) {
+        auto value{TRY(resolve_value(value_ref, src))};
+        if (is_untyped_literal(value) || value.is<merge_ref>()) {
+            value = TRY(concrete(value, src));
+        }
+        values.emplace_back(std::move(value));
+    }
+    return values;
+}
+
+auto analyzer::tuple_literal_type(inst_id inst, const source& src)
+    -> result<gsl::not_null<sema::type*>> {
+    std::vector<gsl::not_null<sema::type*>> types;
+    for (const auto& value : TRY(tuple_literal_values(inst, src))) {
+        types.emplace_back(&pack_element_type(value));
+    }
+    return tuple_type(types, false, src);
+}
+
+auto analyzer::tuple_literal(inst_id inst, const source& src) -> result<operand> {
+    const auto                              values{TRY(tuple_literal_values(inst, src))};
+    std::vector<gsl::not_null<sema::type*>> types;
+    for (const auto& value : values) { types.emplace_back(&pack_element_type(value)); }
+    auto&   type{*TRY(tuple_type(types, false, src))};
+    operand built{TRY(build_tuple(type, values, src))};
+    note_type(inst, built);
+    return built;
+}
+
 auto analyzer::analyze_with_init(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
@@ -392,6 +494,10 @@ auto analyzer::analyze_with_init(inst_id inst) -> result<operand> {
 }
 
 auto analyzer::field_defaults(sema::type& type) -> result<std::vector<default_source>> {
+    // A tuple's elements have no defaults
+    if (const auto tuple{sema::tuple_of(type)}) {
+        return std::vector<default_source>(tuple->fields.size());
+    }
     const auto n{comp_.nominal_of(type)};
     ASSERT(n, "Sema declares every nominal type it reaches");
 
@@ -555,20 +661,12 @@ auto analyzer::union_of(sema::type& type, usize index, const operand& given, con
 }
 
 auto analyzer::init_array(inst_id inst, sema::type& type, const source& src) -> result<operand> {
-    auto rec{record(inst)};
-
     // `T{ a, b }` and `.{ a, b }` list their values, `[N]T{ a, b }` its items
     const auto values{[&] -> stdx::option<gsl::span<const ref>> {
-        switch (mod().tag_of(inst)) {
-        case tag::init_array: rec.skip_ref(); return rec.refs_field();
-        case tag::array_lit:  rec.skip_ref().skip_ref().skip_u32(); return rec.refs_field();
-        // `.{}` names no fields, so it lists no values either
-        case tag::init_struct:
-            rec.skip_ref();
-            if (named_values(rec).empty()) { return gsl::span<const ref>{}; }
-            return stdx::none;
-        default: return stdx::none;
-        }
+        if (mod().tag_of(inst) != tag::array_lit) { return positional_values(inst); }
+        auto rec{record(inst)};
+        rec.skip_ref().skip_ref().skip_u32();
+        return rec.refs_field();
     }()};
     if (!values) {
         return comp_.report(u_,

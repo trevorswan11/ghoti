@@ -209,6 +209,10 @@ struct context {
                                  type&                            underlying,
                                  stdx::option<alignment>          align = stdx::none) -> type&;
 
+    // The tuple `struct { T0, T1 }` of `elements`, one type for each list wherever it is written
+    [[nodiscard]] auto get_tuple(gsl::span<const gsl::not_null<type*>> elements, bool is_extern)
+        -> type&;
+
     // The unsized `dyn I` view with `assoc_bindings` in interface order; calls resolve_if
     [[nodiscard]] auto get_dyn(type& interface, type_span assoc_bindings) -> type&;
     // The type an import's name has, which names the module it imports

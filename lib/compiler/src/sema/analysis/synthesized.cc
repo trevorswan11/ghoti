@@ -520,9 +520,79 @@ auto analyzer::builtin_struct(inst_id inst, gsl::span<const ref> args, const sou
     }
 
     const auto fields{TRY(descriptor_fields(desc, "@Struct", true, src))};
-    auto&      n{comp_.declare_nominal(u_, inst, sema::type_kind::STRUCT, {desc})};
+    const auto is_tuple_index{TRY(known_field(desc, "is_tuple", src))};
+    const auto is_tuple{is_tuple_index ? known_as<bool>(pool, *is_tuple_index) : stdx::none};
+    if (is_tuple && *is_tuple) { return built_tuple(fields, *is_extern, *is_packed, src); }
+
+    auto& n{comp_.declare_nominal(u_, inst, sema::type_kind::STRUCT, {desc})};
     comp_.synthesize_struct(n, fields, *is_extern, *is_packed);
     return interned_type(*n.type);
+}
+
+auto analyzer::built_tuple(gsl::span<const synthetic_field> fields,
+                           bool                             is_extern,
+                           bool                             is_packed,
+                           const source&                    src) -> result<operand> {
+    const auto failed{[&](std::string what) -> result<operand> {
+        return comp_.report(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Struct': {}", what));
+    }};
+    if (is_packed) { return failed("a tuple can't be packed"); }
+
+    // A tuple's fields are its elements in order, with nothing of their own
+    std::vector<gsl::not_null<sema::type*>> elements;
+    for (usize i{0}; i < fields.size(); ++i) {
+        const auto& field{fields[i]};
+        if (field.name != fmt::to_string(i)) {
+            return failed(
+                fmt::format("field {} of a tuple is named '{}', not '{}'", i, i, field.name));
+        }
+        if (field.default_value || field.alignment || !field.markers.empty()) {
+            return failed(fmt::format("field '{}' of a tuple can't have a default value, an "
+                                      "alignment or markers",
+                                      field.name));
+        }
+        elements.emplace_back(field.type);
+    }
+
+    return interned_type(*TRY(tuple_type(elements, is_extern, src)));
+}
+
+auto analyzer::builtin_tuple(gsl::span<const ref> args, const source& src) -> result<operand> {
+    const auto failed{[&](std::string_view what) -> result<operand> {
+        return comp_.report(
+            u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Tuple': {}", what));
+    }};
+    if (args.size() != 1) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            fmt::format("'@Tuple' expects 1 argument, found {}", args.size()));
+    }
+
+    // The element types are a slice known at compile time, even in a runtime body
+    auto&      ctx{comp_.ctx()};
+    auto&      type_type{builtin(sema::type_kind::TYPE)};
+    auto&      types_type{ctx.get_slice(sema::types::mut::CONSTANT, false, type_type)};
+    const auto listed{[&]() -> result<operand> {
+        const auto scope{comptime_scope()};
+        const auto given{TRY(resolve_value(args.front(), src))};
+        return coerce_to(given, types_type, src, {.what = use_site::kind::STORE});
+    }()};
+    if (!listed && listed.error() != stop::RUNTIME) { return stdx::err{listed.error()}; }
+    const auto known{listed ? comptime_value(*listed) : stdx::none};
+    auto&      pool{comp_.constants()};
+    const auto listing{known ? known_as<ip::aggregate_value>(pool, *known) : stdx::none};
+    if (!listing) { return failed("its element types must be a slice known at compile time"); }
+
+    const std::vector<stdx::option<ip::index>> values{listing->elements};
+    std::vector<gsl::not_null<sema::type*>>    elements;
+    for (const auto value : values) {
+        if (!value || !pool.is_type(*value)) { return failed("every element must be a type"); }
+        elements.emplace_back(&pool.type_at(*value));
+    }
+
+    return interned_type(*TRY(tuple_type(elements, false, src)));
 }
 
 auto analyzer::builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)

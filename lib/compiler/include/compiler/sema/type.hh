@@ -421,6 +421,8 @@ struct struct_t {
     stdx::option<type&> backing{};
     // The expression in `enclosing` that declares it, none for a type a builtin built
     stdx::option<ast::node_id> node{};
+    // A tuple, `struct { T0, T1 }`: structural, its fields named `0`, `1`, ...
+    bool is_tuple{false};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -980,6 +982,10 @@ class type_pool {
 
 // What `t` points at when it is a pointer or a reference
 [[nodiscard]] auto pointee_of(const type& t) noexcept -> stdx::option<type&>;
+
+// `t` as a tuple, `struct { T0, T1 }`, when it is one
+[[nodiscard]] auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&>;
+[[nodiscard]] auto is_tuple(const type& t) noexcept -> bool;
 
 // The most lanes a `@Vector` may have: past this LLVM's code generation time grows quadratically,
 // and at 65536 lanes it fails outright

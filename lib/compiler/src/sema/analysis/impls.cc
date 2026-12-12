@@ -87,7 +87,8 @@ constexpr std::string_view REFERENCE_TARGET{
     case tag::ref_type:
     case tag::slice_type:
     case tag::slice_type_aligned:
-    case tag::array_type:         return true;
+    case tag::array_type:
+    case tag::tuple_type:         return true;
     case tag::builtin:            {
         using syntax::builtin_t;
         switch (builtin_called(m, inst)) {
@@ -708,6 +709,33 @@ auto compilation::unify_impl_shape(const impl_entry&        entry,
             unified.fixed = true;
         }
         return element(elem_ref, arr.underlying);
+    }
+    case tag::tuple_type: {
+        const auto elems{rec.refs_field()};
+        const auto bits{rec.u32_field()};
+        const auto tuple{sema::tuple_of(target)};
+        if (!tuple || tuple->is_c_abi != ((bits & flags::AGG_EXTERN) != 0)) { return false; }
+
+        // A trailing `Ts...` takes every element past the ones written before it
+        const bool spreads{(bits & flags::TUPLE_SPREAD) != 0};
+        const auto fixed{spreads ? elems.size() - 1 : elems.size()};
+        const auto count{tuple->fields.size()};
+        if (spreads ? count < fixed : count != fixed) { return false; }
+        for (usize i{0}; i < fixed; ++i) {
+            if (!TRY(element(elems[i], tuple->type_at(i)))) { return false; }
+        }
+        if (!spreads) { return true; }
+
+        const auto pack{param_at(elems.back())};
+        if (!pack) {
+            unified.fixed = true;
+            return true;
+        }
+        std::vector<ip::index> rest;
+        for (usize i{fixed}; i < count; ++i) {
+            rest.emplace_back(ctx_.pool.value_type(tuple->type_at(i))->get_ip_index());
+        }
+        return bind(*pack, pack_array(rest));
     }
     case tag::builtin: {
         // A type builtin matches every type it can build, binding the params written in its args
@@ -1658,6 +1686,13 @@ auto compilation::structural_symbol(const sema::type& t) -> std::string {
     }
     if (const auto r{data.as_opt<sema::types::reference>()}) {
         return fmt::format("R{}.{}", mut, structural_symbol(r->underlying));
+    }
+    if (const auto tuple{sema::tuple_of(t)}) {
+        std::string spelled{fmt::format("T{}{}", tuple->fields.size(), tuple->is_c_abi ? "x" : "")};
+        for (const auto element : tuple->fields) {
+            spelled += fmt::format(".{}", structural_symbol(*element));
+        }
+        return spelled;
     }
     return ctx_.type_display_name(t);
 }

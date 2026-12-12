@@ -698,6 +698,23 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             if (bound.empty()) { return fmt::format("dyn {}", iface_name); }
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
+        [this, names](const types::struct_t& st) {
+            if (!st.is_tuple) {
+                return fmt::format(
+                    "{}{}", leaf_qualifier(*this), type_kind_display_name(get_kind()));
+            }
+            // The empty tuple has no `struct { ... }` spelling
+            if (st.fields.empty()) {
+                return fmt::format("{}@Tuple(&.{{}})", leaf_qualifier(*this));
+            }
+            const auto elements{st.fields | std::views::transform([names](stdx::option<type&> e) {
+                                    return e->to_string(names);
+                                })};
+            return fmt::format("{}{}struct {{ {} }}",
+                               leaf_qualifier(*this),
+                               st.is_c_abi ? "extern " : "",
+                               fmt::join(elements, ", "));
+        },
         [](types::stand_in s) { return std::string{s.name}; },
         [](types::ctor_pattern p) { return std::string{p.display}; },
         [this](const auto&) {
@@ -831,6 +848,14 @@ auto pointee_of(const type& t) noexcept -> stdx::option<type&> {
     return stdx::none;
 }
 
+auto tuple_of(const type& t) noexcept -> stdx::option<const types::struct_t&> {
+    const auto st{t.get_data().as_opt<types::struct_t>()};
+    if (!st || !st->is_tuple) { return stdx::none; }
+    return *st;
+}
+
+auto is_tuple(const type& t) noexcept -> bool { return tuple_of(t).has_value(); }
+
 auto vector_of(const type& t) noexcept -> stdx::option<const types::vector&> {
     return t.get_data().as_opt<types::vector>();
 }
@@ -920,6 +945,14 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
     case type_kind::UNION:
     case type_kind::ENUM:
     case type_kind::CLOSURE:   {
+        // A tuple is its element list, which its `mut` and `volatile` copies share
+        const auto tuple_a{tuple_of(a)};
+        const auto tuple_b{tuple_of(b)};
+        if (tuple_a || tuple_b) {
+            return tuple_a && tuple_b && tuple_a->is_c_abi == tuple_b->is_c_abi &&
+                   tuple_a->fields.size() == tuple_b->fields.size() &&
+                   tuple_a->fields.data() == tuple_b->fields.data();
+        }
         if (a.get_symbol_table_idx_opt() != b.get_symbol_table_idx_opt()) { return false; }
         // Every instance of one type constructor shares its body's scope; a ctor's own template
         // (no instance id) still matches any of them

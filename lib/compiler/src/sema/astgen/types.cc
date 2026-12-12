@@ -221,10 +221,12 @@ auto generator::finish_aggregate(source src)
 
 auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     if (node.is_tuple()) {
-        report(src.visit([&](auto id) { return ast_.location_of(id); }),
-               sema::error::FEATURE_NOT_SUPPORTED,
-               "Tuple types are not supported yet");
-        return add(tag::poison, {}, src);
+        std::vector<ref> elements;
+        for (const auto element : node.elements) { elements.emplace_back(type(element)); }
+        u32 bits{0};
+        if (node.is_extern) { bits |= flags::AGG_EXTERN; }
+        if (node.spreads_pack) { bits |= flags::TUPLE_SPREAD; }
+        return add_pl(tag::tuple_type, writer().refs_field(elements).u32_field(bits), src);
     }
     // Like a union's tag, the backing integer lowers in the enclosing scope before the members
     const auto           inst{begin_aggregate(src)};

@@ -750,8 +750,13 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
     TRY(reject_unlabeled_loop(mod().data_of(inst).un.operand, src));
-    const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     TRY(reject_closure_escape(mod().data_of(inst).un.operand, value, src));
+
+    // A list of values returned with no type to take is a tuple of them
+    if (fn_->return_type->get_kind() == sema::type_kind::AUTO && is_positional_literal(value)) {
+        value = TRY(concrete(value, src));
+    }
 
     // Collecting the types an inferred return meets records each and leaves
     if (collected_returns_ && fn_->return_type->get_kind() == sema::type_kind::AUTO) {
