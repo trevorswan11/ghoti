@@ -80,6 +80,8 @@ auto analyzer::settle(const place& p) -> place {
         .address    = gir::value{at, *p.pointee},
         .pointee    = p.pointee,
         .is_mutable = p.is_mutable,
+        .poly       = p.poly,
+        .indirect   = p.indirect,
     };
 }
 
@@ -255,7 +257,9 @@ auto analyzer::through_pointer(const place& base, const source& src, bool checke
         const auto loaded{load(base)};
         return place{.address    = gir::value{loaded.data, r->underlying},
                      .pointee    = &r->underlying,
-                     .is_mutable = writable_through(type)};
+                     .is_mutable = writable_through(type),
+                     .poly       = type.is_poly(),
+                     .indirect   = true};
     }
 
     if (const auto p{type.get_data().as_opt<sema::types::pointer>()}) {
@@ -264,7 +268,9 @@ auto analyzer::through_pointer(const place& base, const source& src, bool checke
         return place{.address    = gir::value{loaded.data, p->underlying},
                      .pointee    = &p->underlying,
                      .is_mutable = writable_through(type),
-                     .alignment  = p->alignment};
+                     .alignment  = p->alignment,
+                     .poly       = type.is_poly(),
+                     .indirect   = true};
     }
 
     return base;
@@ -389,7 +395,9 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
         if (ut->is_untagged) {
             return place{.address    = gir::value{base.address.data, field_type},
                          .pointee    = &field_type,
-                         .is_mutable = base.is_mutable};
+                         .is_mutable = base.is_mutable,
+                         .poly       = base.poly,
+                         .indirect   = base.indirect};
         }
 
         // The payload's address waits, since a read checks the tag first
@@ -400,6 +408,8 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
             .pending    = union_field{.union_address = base.address,
                                       .index         = index,
                                       .name          = ut->field_names[index]},
+            .poly       = base.poly,
+            .indirect   = base.indirect,
         };
     }
 
@@ -417,6 +427,8 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
         .pointee    = &field_type,
         .is_mutable = base.is_mutable,
         .alignment  = base.alignment,
+        .poly       = base.poly,
+        .indirect   = base.indirect,
     };
 }
 
@@ -840,7 +852,9 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
         return place{.address    = base.address,
                      .pointee    = &vec->underlying,
                      .is_mutable = base.is_mutable,
-                     .lane       = vector_lane_at{.index = index, .vector = *loaded}};
+                     .lane       = vector_lane_at{.index = index, .vector = *loaded},
+                     .poly       = base.poly,
+                     .indirect   = base.indirect};
     }
 
     if (const auto arr{type.get_data().as_opt<sema::types::array>()}) {
@@ -858,13 +872,15 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
             .is_mutable =
                 !type.is_constant() && (base.is_mutable || !is_constant_global(base.address)),
             .alignment = base.alignment,
+            .poly      = base.poly,
+            .indirect  = base.indirect,
         };
     }
 
     if (const auto s{type.get_data().as_opt<sema::types::slice>()}) {
         auto&      ptr_type{ctx.get_pointer(type.is_constant() ? sema::types::mut::CONSTANT
-                                                               : sema::types::mut::MUTABLE,
-                                            s->underlying)};
+                                                          : sema::types::mut::MUTABLE,
+                                       s->underlying)};
         const auto ptr_slot{builder_.emit_get_element_ptr(
             base.address, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
         const auto ptr{builder_.emit_load(gir::value{ptr_slot, ptr_type}, ptr_type)};
@@ -883,7 +899,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
         return place{.address    = gir::value{at, elem},
                      .pointee    = &elem,
                      .is_mutable = writable_through(type),
-                     .alignment  = s->alignment};
+                     .alignment  = s->alignment,
+                     .indirect   = true};
     }
 
     return comp_.report(u_,

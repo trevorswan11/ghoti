@@ -464,6 +464,17 @@ auto module_t::set_field_arms(inst_id owner, std::vector<stdx::option<u32>> arms
     field_arms_.insert_or_assign(owner, std::move(arms));
 }
 
+auto module_t::receiver_writes_of(inst_id call) const -> gsl::span<const sema::diagnostic> {
+    if (const auto it{receiver_writes_.find(call)}; it != receiver_writes_.end()) {
+        return it->second;
+    }
+    return {};
+}
+
+auto module_t::add_receiver_write(inst_id call, sema::diagnostic d) -> void {
+    receiver_writes_[call].emplace_back(std::move(d));
+}
+
 auto record_reader::str_field() noexcept -> std::string_view {
     const string_ref s{word(), word()};
     return mod_.string(s);

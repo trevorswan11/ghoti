@@ -285,6 +285,8 @@ class generator {
         source_location  at;
         usize            function_depth{0};
         std::vector<u32> loops;
+        // A method call on the variable, a write only if Sema finds it takes `self` mutably
+        stdx::option<inst_id> receiver_call{};
     };
 
     // Uses of a closure holding copies, which a later write in a loop around them reaches
@@ -370,7 +372,11 @@ class generator {
                      bool                                moves,
                      stdx::option<const ast::decl_stmt&> decl) -> void;
     // A write to `written`, and a use of `used`, checked against the copies closures made
-    auto note_write(const binding& written, source_location at) -> void;
+    // `receiver_call` is a method call on `written`, a write only if the method takes `self`
+    // mutably, which Sema decides
+    auto note_write(const binding&        written,
+                    source_location       at,
+                    stdx::option<inst_id> receiver_call = stdx::none) -> void;
     auto note_closure_use(const binding& used, source_location at) -> void;
     // Whether a name used now only has its type taken where it crosses `boundary`
     [[nodiscard]] auto only_typed(const scope& boundary) const -> bool;
@@ -575,7 +581,9 @@ class generator {
     auto stmt_inner(ast::stmt_handle h) -> bool;
 
     // Reports one stale write against the copy it misses
-    auto report_stale(const copied_capture& copy, source_location write) -> void;
+    auto report_stale(const copied_capture& copy,
+                      source_location       write,
+                      stdx::option<inst_id> receiver_call = stdx::none) -> void;
 
   private:
     const mod::module_t& mod_;

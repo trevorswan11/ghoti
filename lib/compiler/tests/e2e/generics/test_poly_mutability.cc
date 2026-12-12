@@ -171,7 +171,7 @@ TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mut
             items: [3]mut i32,
             pub const at = fn(&mut? self, i: usize): Box(&mut? i32) { return .{ .r = &mut? self.items[i] }; };
             pub const nested = fn(&mut? self): Box(Box(&mut? i32)) { return .{ .r = self.at(0) }; };
-            pub const opt = fn(&mut? self): builtin.Option(&mut? i32) { return .of(&mut? self.items[2]); };
+            pub const opt = fn(&mut? self): builtin.Option(&mut? i32) { return .some(&mut? self.items[2]); };
         };
         const head = fn(s: []mut? i32): Box([]mut? i32) { return .{ .r = s[0..1] }; };
     )"};
@@ -285,6 +285,57 @@ TEST_CASE("A generic `mut?` method's result takes the receiver's mutability (#10
             pub const get = fn(&mut? self, comptime k: i32): &mut? i32 { return &mut? self.v; };
         };
         pub const main = fn(): void { let b: Box = .{ .v = 1 }; *b.get(0) = 2; };
+    )",
+                          sema::error::ASSIGNMENT_TO_CONST));
+}
+
+TEST_CASE("A `mut?` method forwards its mutability to a `mut?` method of a field (#1092)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Inner = struct {
+            pub x: i32,
+            pub const get = fn(&mut? self): &mut? i32 { return &mut? self.x; };
+            pub const maybe = fn(&mut? self): builtin.Option(&mut? i32) {
+                return .some(&mut? self.x);
+            };
+        };
+        const Outer = struct {
+            pub inner: Inner,
+            pub pair: [2]Inner,
+            pub const get = fn(&mut? self): &mut? i32 { return self.inner.get(); };
+            pub const maybe = fn(&mut? self): builtin.Option(&mut? i32) {
+                return self.inner.maybe();
+            };
+            pub const second = fn(&mut? self): &mut? i32 { return self.pair[1].get(); };
+        };
+        const Wrap = fn(comptime T: type): type {
+            return struct {
+                pub outer: T,
+                pub const get = fn(&mut? self): &mut? i32 { return self.outer.get(); };
+            };
+        };
+        const read = fn(o: &Outer): i32 { return *o.get() + *o.maybe().unwrap(); };
+        pub const main = fn(): i32 {
+            let mut o: Outer = .{ .inner = .{ .x = 1 }, .pair = .{ .{ .x = 0 }, .{ .x = 0 } } };
+            *o.get() = 2;
+            *o.maybe().unwrap() += 1;
+            *o.second() = 4;
+            let mut w: Wrap(Outer) = .{ .outer = o };
+            *w.get() = 10;
+            let frozen: Outer = o;
+            let r: &i32 = frozen.get();
+            return read(&o) + o.pair[1].x + w.outer.inner.x + *r;
+        };
+    )") == 23);
+    CHECK(helpers::raised(R"(
+        const Inner = struct {
+            pub x: i32,
+            pub const get = fn(&mut? self): &mut? i32 { return &mut? self.x; };
+        };
+        const Outer = struct {
+            pub inner: Inner,
+            pub const get = fn(&mut? self): &mut? i32 { return self.inner.get(); };
+        };
+        pub const main = fn(): void { let o: Outer = .{ .inner = .{ .x = 1 } }; *o.get() = 2; };
     )",
                           sema::error::ASSIGNMENT_TO_CONST));
 }

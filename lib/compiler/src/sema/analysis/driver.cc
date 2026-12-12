@@ -322,7 +322,7 @@ auto compilation::shown_value(ip::index value) -> stdx::option<std::string> {
 
     const auto& data{constants().value_at(value).data};
     const bool  scalar{data.is<i64>() || data.is<u64>() || data.is<i128>() || data.is<u128>() ||
-                       data.is<big_int>() || data.is<f128>() || data.is<bool>()};
+                      data.is<big_int>() || data.is<f128>() || data.is<bool>()};
     if (!scalar) { return stdx::none; }
     return gir::const_value::from_interned(constants(), value).mangle();
 }
@@ -831,7 +831,7 @@ namespace {
 
 auto compilation::infer_peer_return(instance& fn) -> result<void> {
     // A first pass into a function no one emits sees every `return`, dropping what it reports
-    gir::function scratch{ctx_.arena,
+    gir::function                           scratch{ctx_.arena,
                           constants(),
                           std::string{},
                           ctx_.get_builtin_resolved_type(sema::type_kind::VOID_)};
@@ -959,6 +959,19 @@ auto compilation::report(const unit&                          u,
     add_call_notes(d);
     diagnostics_.emplace_back(std::move(d));
     return stdx::err{stop::POISON};
+}
+
+auto compilation::report_lowered(const unit& u, sema::diagnostic d) -> void {
+    const auto* origin{u.source.get()};
+    const bool  repeated{std::ranges::any_of(diagnostics_, [&](const sema::diagnostic& seen) {
+        return seen.get_error() == d.get_error() && seen.get_message() == d.get_message() &&
+               seen.get_span() == d.get_span() && seen.origin().get() == origin;
+    })};
+    if (repeated) { return; }
+
+    ++reports_;
+    d.set_origin(*origin);
+    diagnostics_.emplace_back(std::move(d));
 }
 
 auto compilation::is_root(const unit& u) const noexcept -> bool {

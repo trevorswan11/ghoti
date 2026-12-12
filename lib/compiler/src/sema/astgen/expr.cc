@@ -447,7 +447,7 @@ auto generator::expr(ast::expr_handle h) -> ref {
     case node_kind::ENUM_EXPRESSION:   return enum_decl(id, ast_.get_as<ast::enum_expr>(id));
     case node_kind::INTERFACE_EXPRESSION:
         return interface_decl(id, ast_.get_as<ast::interface_expr>(id));
-    case node_kind::TYPE_EXPRESSION:            return type(ast_.get_as<ast::type_expr>(id).type);
+    case node_kind::TYPE_EXPRESSION: return type(ast_.get_as<ast::type_expr>(id).type);
     // A capture only belongs in a pattern, which a destructuring this lowering missed may hold
     case node_kind::CAPTURE_PATTERN_EXPRESSION:
     case node_kind::BOUND_PATTERN_EXPRESSION:
@@ -470,7 +470,7 @@ auto generator::expr(ast::expr_handle h) -> ref {
 auto generator::int_literal(ast::node_id id) -> ref {
     const auto& lit{ast_.get_as<ast::int_literal_expr>(id)};
     const bool  plain{!lit.is_big && !lit.width && !lit.is_signed && !lit.is_size && !lit.is_char &&
-                      lit.value <= u128{~u64{0}}};
+                     lit.value <= u128{~u64{0}}};
     if (plain) {
         data d{};
         d.int_value = static_cast<u64>(lit.value);
@@ -644,16 +644,38 @@ auto generator::call(source src, source_location, const ast::call_expr& node) ->
         const auto args_start{out_.instruction_count() > before
                                   ? stdx::option<inst_id>{inst_id{before}}
                                   : stdx::none};
-        return add_pl(tag::field_call,
-                      writer()
-                          .ref_field(object.value)
-                          .str_field(name_of(dot->member))
-                          .u32_field(object.is_place ? flags::PLACE : 0U)
-                          .ref_field(modifier)
-                          .refs_field(args)
-                          .words_field(mask)
-                          .inst_field(args_start),
-                      src);
+        const auto called{add_pl(tag::field_call,
+                                 writer()
+                                     .ref_field(object.value)
+                                     .str_field(name_of(dot->member))
+                                     .u32_field(object.is_place ? flags::PLACE : 0U)
+                                     .ref_field(modifier)
+                                     .refs_field(args)
+                                     .words_field(mask)
+                                     .inst_field(args_start),
+                                 src)};
+
+        // A method taking `&mut self` writes the variable it's called on, after the arguments
+        if (!object.is_place) { return called; }
+        auto root{dot->object};
+        while (true) {
+            if (const auto part{ast_.get_as_opt<ast::dot_expr>(root)}) {
+                root = part->object;
+            } else if (const auto element{ast_.get_as_opt<ast::index_expr>(root)}) {
+                root = element->array;
+            } else {
+                break;
+            }
+        }
+        if (const auto ident{ast_.get_as_opt<ast::identifier_expr>(root)}) {
+            const auto found{lookup(ident->name)};
+            const auto hit{found.as_opt<lookup_hit>()};
+            if (hit && (hit->found.kind == binding_kind::PLACE ||
+                        hit->found.kind == binding_kind::VALUE)) {
+                note_write(hit->found, location_of(callee), as_inst(called));
+            }
+        }
+        return called;
     }
     // A call leaving a local function's defaults off goes to the wrapper declared beside it
     const auto wrapper{local_default_wrapper(node)};
@@ -1124,9 +1146,9 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
         const ast::node_id inner{ref_pattern ? ref_pattern->rhs : ptr_pattern->rhs};
         const auto         variant{ast_.get_as_opt<ast::call_expr>(inner)};
         const bool         literal{inner.get_kind() == ast::node_kind::IMPLICIT_ACCESS_EXPRESSION ||
-                                   inner.get_kind() == ast::node_kind::INT_LITERAL_EXPRESSION ||
-                                   inner.get_kind() == ast::node_kind::FLOAT_LITERAL_EXPRESSION ||
-                                   inner.get_kind() == ast::node_kind::BOOL_EXPRESSION};
+                           inner.get_kind() == ast::node_kind::INT_LITERAL_EXPRESSION ||
+                           inner.get_kind() == ast::node_kind::FLOAT_LITERAL_EXPRESSION ||
+                           inner.get_kind() == ast::node_kind::BOOL_EXPRESSION};
         if (is_structural_pattern(inner) || literal || inner.is<ast::reference_expr>() ||
             inner.is<ast::address_of_expr>() ||
             (variant && variant->function.any<ast::implicit_access_expr, ast::dot_expr>())) {
@@ -1233,7 +1255,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
     for (const auto& arm : node.arms) {
         const auto        empty_body{ast_.get_as_opt<ast::block_stmt>(arm.dispatch)};
         const bool        checks_destructuring{node.is_binding && empty_body &&
-                                               empty_body->statements.empty()};
+                                        empty_body->statements.empty()};
         const scope_guard scoped{*this, scope_kind::BLOCK};
         arm_record        record;
         pattern_slots     slots;

@@ -234,6 +234,37 @@ TEST_CASE("A copy whose original changes before the closure runs is an error") {
               "won't see this write");
     }
 
+    SECTION("a method that takes `&mut self` (#1093)") {
+        constexpr std::string_view COUNTER{
+            "const C = struct { pub n: i32, "
+            "pub const bump = fn(&mut self): void { self.n += 1; }; "
+            "pub const peek = fn(&self): i32 { return self.n; }; "
+            "pub const touch = fn(&mut? self): &mut? i32 { return &mut? self.n; }; };\n"};
+        const auto with_counter{[&](std::string_view capture, std::string_view body) {
+            return fmt::format("{}pub const f = fn(c0: C): i32 {{ let mut c: C = c0; let get = "
+                               "fn(): i32 {} {{ return c.n; }}; {} return get(); }};",
+                               COUNTER,
+                               capture,
+                               body);
+        }};
+        check(with_counter("", "c.bump();"),
+              "'c' was copied into 'get' when 'get' was made, so 'get' won't see this write");
+        check(with_counter("", "_ = c.touch();"), "won't see this write");
+
+        // A method that only reads, or a capture listed as shared, is fine
+        accepts(with_counter("", "_ = c.peek();"));
+        accepts(with_counter("|&c|", "c.bump();"));
+    }
+
+    SECTION("a deferred write runs as the scope exits, past every use of the closure") {
+        accepts("pub const f = fn(): i32 { let mut n: i32 = 1; defer n = 0; let get = fn(): i32 "
+                "{ return n; }; if (get() > 3) { return 0; } return get(); };");
+        check("pub const f = fn(): i32 { let mut n: i32 = 1; let get = fn(): i32 { return n; }; "
+              "let mut s: i32 = 0; while (s < 3) : (s += 1) { defer n = 5; s += get(); } "
+              "return s; };",
+              "won't see this write");
+    }
+
     SECTION("listing the capture, a closure no longer used, or one made in the loop is fine") {
         accepts("pub const f = fn(): i32 { let mut n: i32 = 1; let get = fn(): i32 |n| { return "
                 "n; }; n = 5; return get(); };");

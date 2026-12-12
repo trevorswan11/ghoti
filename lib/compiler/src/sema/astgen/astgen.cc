@@ -351,12 +351,12 @@ auto generator::add_import_decl(ast::node_id            node,
                                 stdx::option<inst_id>   owner) -> decl_id {
     const auto named{import.get_name(ast_)};
     decl_info  d{
-        .kind   = decl_kind::IMPORT,
-        .name   = out_.intern(named ? named->second : std::string_view{}),
-        .node   = node,
-        .flags  = ast::import_stmt::is_public(node) ? decl_flags::PUBLIC : decl_flags::NONE,
-        .import = add_import(node, import),
-        .owner  = owner,
+         .kind   = decl_kind::IMPORT,
+         .name   = out_.intern(named ? named->second : std::string_view{}),
+         .node   = node,
+         .flags  = ast::import_stmt::is_public(node) ? decl_flags::PUBLIC : decl_flags::NONE,
+         .import = add_import(node, import),
+         .owner  = owner,
     };
     return out_.add_decl(d);
 }
@@ -403,7 +403,7 @@ auto generator::test_name(const ast::test_stmt& test) -> stdx::option<std::strin
     const auto               found{path.empty() ? lookup_result{} : lookup(path.front())};
     const auto               hit{found.as_opt<lookup_hit>()};
     const bool               imported{hit && hit->found.decl &&
-                                      out_.decl_at(*hit->found.decl).kind == decl_kind::IMPORT};
+                        out_.decl_at(*hit->found.decl).kind == decl_kind::IMPORT};
     std::vector<std::string> parts;
     if (!imported) {
         parts.emplace_back(mod_.path.stem().string());
@@ -900,7 +900,9 @@ auto generator::note_copies(ast::node_id                        literal,
     }
 }
 
-auto generator::report_stale(const copied_capture& copy, source_location write) -> void {
+auto generator::report_stale(const copied_capture& copy,
+                             source_location       write,
+                             stdx::option<inst_id> receiver_call) -> void {
     sema::diagnostic d{fmt::format("'{0}' was copied into '{1}' when '{1}' was made, so '{1}' "
                                    "won't see this write; list '&{0}' in its capture clause to "
                                    "share '{0}', or '{0}' to keep the copy",
@@ -916,10 +918,18 @@ auto generator::report_stale(const copied_capture& copy, source_location write) 
         d.with_fix(fmt::format("Keep the copy of '{0}' with '{0}'", copy.name),
                    {add_capture_edit(ast_, *fn, copy.name)});
     }
+
+    // Whether a method call writes is Sema's to say, once it knows the method
+    if (receiver_call) {
+        out_.add_receiver_write(*receiver_call, std::move(d));
+        return;
+    }
     diags_.emplace_back(std::move(d));
 }
 
-auto generator::note_write(const binding& written, source_location at) -> void {
+auto generator::note_write(const binding&        written,
+                           source_location       at,
+                           stdx::option<inst_id> receiver_call) -> void {
     const auto copies{copies_.find(std::to_underlying(written.value))};
     if (copies == copies_.end() || functions_.empty()) { return; }
     const auto loops{active_loops(functions_.back().targets)};
@@ -936,14 +946,18 @@ auto generator::note_write(const binding& written, source_location at) -> void {
                                      });
                           })};
         if (looped) {
-            report_stale(copy, at);
+            report_stale(copy, at, receiver_call);
             continue;
         }
+
+        // A deferred write runs as its scope exits, so only a loop around it sees it again
+        if (functions_.back().in_defer) { continue; }
         stale_[copy.closure].emplace_back(stale_write{
             .copy           = copy,
             .at             = at,
             .function_depth = functions_.size(),
             .loops          = loops,
+            .receiver_call  = receiver_call,
         });
     }
 }
@@ -975,7 +989,7 @@ auto generator::note_closure_use(const binding& used, source_location at) -> voi
             continue;
         }
 
-        report_stale(it->copy, it->at);
+        report_stale(it->copy, it->at, it->receiver_call);
         it = pending.erase(it);
     }
 }
