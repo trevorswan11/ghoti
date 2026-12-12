@@ -123,6 +123,13 @@ class analyzer {
     // The first item of `items` this analysis, with its parameters bound, doesn't satisfy
     [[nodiscard]] auto failed_where_item(gsl::span<const where_check> items)
         -> result<stdx::option<where_failure>>;
+    // The types a `where` item's subject names: one, or each of a pack's as `Ts...` does
+    [[nodiscard]] auto where_subjects(gsl::span<const inst_id> subject, const source& at)
+        -> result<std::vector<gsl::not_null<sema::type*>>>;
+    // The failure of `subject: iface`, as the `index` item of a `where` clause
+    [[nodiscard]] auto
+    unmet_bound(usize index, sema::type& subject, sema::type& iface, const source& at)
+        -> result<stdx::option<where_failure>>;
     // A `test` block's body, which passes when it reaches its end
     [[nodiscard]] auto analyze_test(gsl::span<const inst_id> body) -> result<void>;
     // Runs the function's body at compile time on arguments of its parameter types

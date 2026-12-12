@@ -945,6 +945,8 @@ TEST_CASE("formatter prints where clauses on functions and impls") {
           "};\n");
     round_trips("const g = fn(x: auto): i32 where @TypeOf(x): Eq |y| { return y; };");
     round_trips("impl(T: type) Eq for Box(T) where T: Eq {}");
+    round_trips("impl(Ts: type...) Eq for Many(Ts...) where Ts...: Eq {}");
+    round_trips("impl(Ts: type...) Eq for Many(u8, Ts...) where Ts...: Eq + Hash, (Ts.len < 4) {}");
     CHECK(format_source("const long_function_name = fn(comptime T: type, comptime U: type): T "
                         "where T: SomeLongInterface + AnotherInterface, U: YetAnotherInterface { "
                         "return 0; };") ==

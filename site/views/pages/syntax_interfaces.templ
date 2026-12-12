@@ -128,6 +128,16 @@ impl Greeter for Dog {}` }
 			</ul>
 		</li>
 		<li>
+			<strong>Variadic impl</strong>: <code>{ "impl(Ts: type...) I for Many(Ts...)" }</code>
+			<ul>
+				<li>The last parameter may be a pack, spread once and last in the target, so one impl covers a type constructor over a pack of types (<code>{ "fn(comptime Ts: type...): type" }</code>) at every arity</li>
+				<li>Arguments before the spread are matched as written: <code>{ "Many(u8, Ts...)" }</code> covers instances whose first type is <code>u8</code>, with one type or more</li>
+				<li>In the body <code>Ts</code> is a compile-time pack: <code>{ "Ts.len" }</code>, <code>{ "Ts[k]" }</code> and <code>{ "unroll for (Ts) |T|" }</code></li>
+				<li><code>{ "where Ts...: I" }</code> holds when every element implements <code>I</code>, and the body is checked against it as for any bound. Other items may read <code>{ "Ts.len" }</code>, as <code>{ "where (Ts.len <= 16)" }</code></li>
+				<li>It overlaps a fixed-arity impl of the same interface the way any two impls do, with no specialization</li>
+			</ul>
+		</li>
+		<li>
 			<strong>Parameters the interface fixes</strong>: <code>{ "impl(T: type, U: type) Into(U) for T where U: From(T)" }</code>
 			<ul>
 				<li>A parameter the target leaves open is taken from the interface asked for, so the impl is a family with one member per <code>Into(U)</code></li>

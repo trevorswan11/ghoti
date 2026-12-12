@@ -46,8 +46,7 @@ auto analyzer::failed_where_item(gsl::span<const where_check> items)
             continue;
         }
 
-        // `Type: Interface`
-        auto& subject{*TRY(eval_type(item.subject, at))};
+        // `Type: Interface`, and `Ts...: Interface` for every element of a pack
         auto& iface{*TRY(eval_type(item.bound, at))};
         if (iface.get_kind() != sema::type_kind::INTERFACE) {
             return comp_.report(u_,
@@ -57,44 +56,68 @@ auto analyzer::failed_where_item(gsl::span<const where_check> items)
                                             "require interfaces",
                                             ctx.type_display_name(iface)));
         }
-        if (TRY(comp_.implements(subject, iface))) { continue; }
-
-        // Of everything the bound requires, what the subject has and what it lacks
-        std::vector<gsl::not_null<sema::type*>> required{&iface};
-        for (usize next{0}; next < required.size(); ++next) {
-            const auto n{comp_.nominal_of(*required[next])};
-            if (!n) { continue; }
-            for (const auto& more : comp_.interface_requirements(*n)) {
-                if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
-                    required.emplace_back(more.type);
-                }
-            }
+        for (const auto each : TRY(where_subjects(item.subject, at))) {
+            if (const auto failure{TRY(unmet_bound(i, *each, iface, at))}) { return failure; }
         }
-        stdx::option<sema::type&> has;
-        stdx::option<sema::type&> lacks;
-        for (const auto candidate : required) {
-            const bool implemented{TRY(comp_.implements(subject, *candidate))};
-            if (implemented && !has) { has = *candidate; }
-            if (!implemented && candidate.get() != &iface && !lacks) { lacks = *candidate; }
-        }
-
-        where_failure failure{
-            .index = i,
-            .item  = fmt::format(
-                "'{}: {}'", ctx.type_display_name(subject), ctx.type_display_name(iface)),
-            .at      = at,
-            .close   = stdx::none,
-            .subject = subject,
-        };
-        if (has && lacks) {
-            failure.close = fmt::format("'{}' implements '{}', but not '{}'",
-                                        ctx.type_display_name(subject),
-                                        ctx.type_display_name(*has),
-                                        ctx.type_display_name(*lacks));
-        }
-        return stdx::option<where_failure>{std::move(failure)};
+        continue;
     }
     return stdx::option<where_failure>{};
+}
+
+auto analyzer::where_subjects(gsl::span<const inst_id> subject, const source& at)
+    -> result<std::vector<gsl::not_null<sema::type*>>> {
+    const auto                              value{TRY(eval_comptime(subject))};
+    std::vector<gsl::not_null<sema::type*>> out;
+    if (const auto pack{value.as_opt<pack_ref>()}) {
+        for (const auto& element : packs_[pack->index]) {
+            out.emplace_back(TRY(denoted_type(element, at)));
+        }
+        return out;
+    }
+    out.emplace_back(TRY(denoted_type(value, at)));
+    return out;
+}
+
+auto analyzer::unmet_bound(usize index, sema::type& subject, sema::type& iface, const source& at)
+    -> result<stdx::option<where_failure>> {
+    auto&      ctx{comp_.ctx()};
+    const auto i{index};
+    if (TRY(comp_.implements(subject, iface))) { return stdx::option<where_failure>{}; }
+
+    // Of everything the bound requires, what the subject has and what it lacks
+    std::vector<gsl::not_null<sema::type*>> required{&iface};
+    for (usize next{0}; next < required.size(); ++next) {
+        const auto n{comp_.nominal_of(*required[next])};
+        if (!n) { continue; }
+        for (const auto& more : comp_.interface_requirements(*n)) {
+            if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
+                required.emplace_back(more.type);
+            }
+        }
+    }
+    stdx::option<sema::type&> has;
+    stdx::option<sema::type&> lacks;
+    for (const auto candidate : required) {
+        const bool implemented{TRY(comp_.implements(subject, *candidate))};
+        if (implemented && !has) { has = *candidate; }
+        if (!implemented && candidate.get() != &iface && !lacks) { lacks = *candidate; }
+    }
+
+    where_failure failure{
+        .index = i,
+        .item =
+            fmt::format("'{}: {}'", ctx.type_display_name(subject), ctx.type_display_name(iface)),
+        .at      = at,
+        .close   = stdx::none,
+        .subject = subject,
+    };
+    if (has && lacks) {
+        failure.close = fmt::format("'{}' implements '{}', but not '{}'",
+                                    ctx.type_display_name(subject),
+                                    ctx.type_display_name(*has),
+                                    ctx.type_display_name(*lacks));
+    }
+    return stdx::option<where_failure>{std::move(failure)};
 }
 
 } // namespace ghoti::sema::analysis

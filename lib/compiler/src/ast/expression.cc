@@ -1461,6 +1461,11 @@ auto parse_where_clause(syntax::parser& parser)
                             const syntax::parser::colon_ends_scope colon_ends{parser};
                             return explicit_type::parse(parser);
                         }())};
+        // `Ts...: I` bounds every element of the pack `Ts`
+        if (parser.peek_token_is(tt::ELLIPSIS)) {
+            parser.advance();
+            item.each = true;
+        }
         TRY(parser.expect_peek(tt::COLON));
         do {
             if (!item.interfaces.empty()) { parser.advance(); } // current == +
