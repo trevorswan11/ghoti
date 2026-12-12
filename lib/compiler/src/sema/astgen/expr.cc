@@ -1050,6 +1050,17 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
     }};
 
     if (id.get_kind() == ast::node_kind::DISCARDED) { return add(tag::pat_wildcard, {}, id); }
+    // A value to compare against, which an operator's expression never is, as an arm's own isn't
+    const auto value_pattern{[&](ast::node_id at) -> ref {
+        if (at.is<ast::binary_expr>() || at.is<ast::assignment_expr>()) {
+            report(location_of(at),
+                   sema::error::ILLEGAL_MATCH_PATTERN,
+                   "Unmatchable expression '{}' used as a pattern",
+                   at.display_name());
+            return to_ref(well_known::undefined);
+        }
+        return add_pl(tag::pat_value, writer().body_field(value_body(ast::expr_handle{at})), at);
+    }};
     if (const auto capture{ast_.get_as_opt<ast::capture_pattern_expr>(id)}) {
         if (capture->is_bare_discard) { return add(tag::pat_wildcard, {}, id); }
         if (const auto bound{capture_of(capture->capture, id)}) { return *bound; }
@@ -1113,13 +1124,12 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
             if (is_structural_pattern(arg_id) || arg_id.is<ast::call_expr>()) {
                 args.emplace_back(pattern(arg_id, slots));
             } else {
-                args.emplace_back(
-                    add_pl(tag::pat_value, writer().body_field(value_body(*value)), arg_id));
+                args.emplace_back(value_pattern(arg_id));
             }
         }
         return add_pl(tag::pat_call, writer().body_field(callee).refs_field(args), id);
     }
-    return add_pl(tag::pat_value, writer().body_field(value_body(ast::expr_handle{id})), id);
+    return value_pattern(id);
 }
 
 auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref {

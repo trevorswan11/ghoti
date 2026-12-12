@@ -218,4 +218,72 @@ TEST_CASE("a match on a tuple covers every value, with a witness for what's miss
                       sema::error::ILLEGAL_MATCH_PATTERN));
 }
 
+TEST_CASE("a range matches a tuple's element, in a bound tuple, a written list and a nested one") {
+    CHECK(helpers::compile_and_run(R"(
+const bound = fn(a: i32, b: i32): i32 {
+    let t = .{ a, b };
+    return match (t) {
+        .{ 0..=9, 0..=9 } => 1,
+        .{ 10..100, |y| } => y,
+        _ => 3,
+    };
+};
+const nested = fn(p: struct { i32, bool }, c: u8): i32 {
+    return match (.{ p, c }) {
+        .{ .{ 0..=9, true }, 'a'..='z' } => 1,
+        .{ .{ 0..100, _ }, _ } => 2,
+        .{ _, _ } => 3,
+    };
+};
+const written = fn(b: i32): i32 {
+    let mut a: i32 = 1;
+    match (.{ a, b }) {
+        .{ |&mut v|, 0..=9 } => { v = 7; },
+        .{ _, _ } => {},
+    }
+    return a;
+};
+
+pub const main = fn(): i32 {
+    if (bound(3, 4) != 1 or bound(50, 42) != 42 or bound(100, 4) != 3) return 1;
+    if (nested(.{ 5, true }, 'q') != 1 or nested(.{ 5, true }, 'Q') != 2) return 2;
+    if (nested(.{ 99, false }, 'q') != 2 or nested(.{ 100, true }, 'q') != 3) return 3;
+    if (written(3) != 7 or written(30) != 1) return 4;
+    return 0;
+};
+)") == 0);
+}
+
+TEST_CASE("ranges over a tuple's elements are covered element by element") {
+    const auto missing{first_error(R"(
+const pick = fn(t: struct { u8, bool }): i32 {
+    return match (t) {
+        .{ 0..=99, _ } => 1,
+        .{ 100..=255, true } => 2,
+    };
+};
+pub const main = fn(): i32 { return pick(.{ 1, true }); };
+)",
+                                   sema::error::MISSING_FIELD)};
+    REQUIRE(missing);
+    CHECK(missing->get_message() ==
+          "Match expression is non-exhaustive; missing: .{ 100..=255, false }");
+}
+
+TEST_CASE("an expression that is no pattern is rejected inside a tuple or variant pattern") {
+    const auto in_tuple{first_error(in_main("    match (t) {\n"
+                                            "        .{ 0..<100, _ } => {},\n"
+                                            "        _ => {},\n"
+                                            "    }"),
+                                    sema::error::ILLEGAL_MATCH_PATTERN)};
+    REQUIRE(in_tuple);
+    CHECK(in_tuple->get_message() == "Unmatchable expression 'binary' used as a pattern");
+
+    CHECK(first_error(in_main("    match (o) {\n"
+                              "        .{ .some(1 + 2), _ } => {},\n"
+                              "        _ => {},\n"
+                              "    }"),
+                      sema::error::ILLEGAL_MATCH_PATTERN));
+}
+
 } // namespace ghoti::tests
