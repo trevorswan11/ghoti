@@ -159,7 +159,7 @@ auto context::get_slice(types::mut::mutability_modifiers mutability,
 
 namespace {
 
-constexpr u64 TUPLE_MARKER{0x5455504c45}; // tells a tuple's key from a declared struct's
+constexpr u64 TUPLE_MARKER{0x5455504c45};     // tells a tuple's key from a declared struct's
 constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from both
 
 // A copy of `text` that lives as long as the context

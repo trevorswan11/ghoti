@@ -30,8 +30,8 @@ struct analysis_settings {
     bool                    testing{false};
     sema::optimize_mode     build_mode{sema::optimize_mode::DEBUG};
     // The program's entry code is attached, for an executable or, with `testing`, its tests
-    bool                     entry{false};
-    sema::warning_level      deprecated_policy{sema::warning_level::WARN};
+    bool                entry{false};
+    sema::warning_level deprecated_policy{sema::warning_level::WARN};
     // Snippets leave names unused freely, so only the tests about them report them
     sema::warning_level unused_policy{sema::warning_level::ALLOW};
     sema::warning_level unused_mut_policy{sema::warning_level::ALLOW};

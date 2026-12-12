@@ -44,11 +44,11 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
-    ctx_.testing           = true;
-    ctx_.build_mode        = config.mode;
-    ctx_.runtime_safety    = cmd::build::mode_has_runtime_safety(config.mode);
-    ctx_.warnings          = config.warnings;
-    ctx_.eval_step_limit   = config.comptime_step_limit;
+    ctx_.testing         = true;
+    ctx_.build_mode      = config.mode;
+    ctx_.runtime_safety  = cmd::build::mode_has_runtime_safety(config.mode);
+    ctx_.warnings        = config.warnings;
+    ctx_.eval_step_limit = config.comptime_step_limit;
     if (const auto checked{mod::check_overrides()}; !checked) {
         fmt::println(error_stream, "{}", checked.error());
         return;

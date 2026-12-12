@@ -274,10 +274,10 @@ auto options::make_output_path_absolute() -> void {
 compilation::compilation(options& opts, std::ostream& error_stream)
     : opts_{opts}, error_stream_{error_stream}, manager_{loader_},
       ctx_{manager_, error_stream_, true, opts_.target_opts} {
-    ctx_.runtime_safety    = opts_.runtime_safety;
-    ctx_.warnings          = opts_.warnings;
-    ctx_.test_filters      = opts_.test_filters;
-    ctx_.build_mode        = opts_.mode;
+    ctx_.runtime_safety = opts_.runtime_safety;
+    ctx_.warnings       = opts_.warnings;
+    ctx_.test_filters   = opts_.test_filters;
+    ctx_.build_mode     = opts_.mode;
     manager_.set_error_limit(opts_.error_limit);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first
     opts_.make_output_path_absolute();
