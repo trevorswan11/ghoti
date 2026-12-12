@@ -441,6 +441,37 @@ pub const RawTable = fn(comptime T: type): type {
             return self.table.iter(T);
         };
 
+        /// Returns an iterator that removes and returns the elements a predicate selects.
+        ///
+        /// The table must not change while it's in use, except through the iterator.
+        pub const extract_if = fn(&mut self): RawExtractIf(T) {
+            return .{ .iter = self.iter(), .table = ^mut *self };
+        };
+
+        /// Test-only check of the whole table, verifying:
+        /// - The counters fit
+        /// - That each full bucket's tag is the one `hasher` gives its element
+        /// - That the full count matches `len`
+        /// - Mirrored control bytes match
+        @[testing] pub const verify = fn(&self, hasher: impl Fn(item: &T): u64): void {
+            @expect(self.len() <= self.capacity());
+            @expect(self.capacity() <= bucket_mask_to_capacity(self.table.bucket_mask));
+            if (self.table.is_empty_singleton()) {
+                @expect(self.len() == 0);
+                return;
+            }
+
+            let mut full: usize = 0;
+            for (0..self.num_buckets()) |i| {
+                if (self.is_bucket_full(i)) {
+                    full += 1;
+                    @expect(*self.table.ctrl_ptr(i) == Tag.new(hasher(self.bucket(i).as_ref())));
+                }
+            }
+            @expect(full == self.len());
+            verify_mirror(&self.table);
+        };
+
         /// Returns a copy of the table in a new allocation.
         ///
         /// Elements are copied bytewise, so anything they own is shared with the original.
@@ -502,21 +533,6 @@ const Entry = struct {
     return table.get(Entry.hash_of(key), eq);
 };
 
-/// Checks the counters, that each full bucket's tag matches its entry's hash, and that
-/// the mirrored control bytes match.
-@[testing] const verify_entries = fn(table: &RawTable(Entry)): void {
-    @expect(table.len() <= table.capacity());
-    let mut full: usize = 0;
-    for (0..table.num_buckets()) |i| {
-        if (table.is_bucket_full(i)) {
-            full += 1;
-            @expect(*table.table.ctrl_ptr(i) == Tag.new(Entry.hash(table.bucket(i).as_ref())));
-        }
-    }
-    @expect(full == table.len());
-    verify_mirror(&table.table);
-};
-
 test RawTable "starts empty without allocating" {
     let mut table: RawTable(Entry) = .empty;
     defer table.deinit(testing.allocator);
@@ -566,7 +582,7 @@ test RawTable "insert, find and get" {
     let buck = table.find(Entry.hash_of(7), eq).unwrap();
     @expect(by_ref.get_bucket(table.bucket_index(&buck)).unwrap().value == 1);
     @expect(table.bucket(table.bucket_index(&buck)).as_ref().key == 7);
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawTable "grows to 100k" {
@@ -575,7 +591,7 @@ test RawTable "grows to 100k" {
     fill(&mut table, 100_000)?;
     @expect(table.len() == 100_000);
     @expect(lookup(&table, 0).is_some() and lookup(&table, 99_999).is_some());
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawTable "insert_entry" {
@@ -602,7 +618,7 @@ test RawTable "insert_assume_capacity after reserve" {
         _ = table.insert_assume_capacity(Entry.hash_of(key), .{ .key = key, .value = 0 });
     }
     @expect(table.len() == 50 and table.capacity() == cap);
-    verify_entries(&table);
+    table.verify(Entry.hash);
 
     // Reserving what's already there doesn't reallocate
     let ctrl = table.table.ctrl;
@@ -652,7 +668,7 @@ test RawTable "erase, remove, remove_tagged and remove_entry" {
     for (4..20) |k| {
         @expect(lookup(&table, @intCast(u64, k)).is_some());
     }
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawTable "find_or_find_insert_index and insert_at_index" {
@@ -683,7 +699,7 @@ test RawTable "find_or_find_insert_index and insert_at_index" {
     _ = table.insert_at_index(Entry.hash_of(50), index, .{ .key = 50, .value = 500 });
     @expect(lookup(&table, 50).unwrap().value == 500);
     @expect(table.len() == 11);
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawTable "replace_bucket_with" {
@@ -712,7 +728,7 @@ test RawTable "replace_bucket_with" {
     @expect(table.replace_bucket_with(&buck, drop_it) == .some(Tag.new(Entry.hash_of(6))));
     @expect(lookup(&table, 6).is_none());
     @expect(table.len() == 9);
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawTable "get_bucket and checked_bucket" {
@@ -752,7 +768,7 @@ test RawTable "clear keeps the allocation" {
     @expect(table.is_empty() and table.capacity() == cap);
     @expect(lookup(&table, 1).is_none());
     fill(&mut table, 50)?;
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawTable "shrink_to" {
@@ -774,7 +790,7 @@ test RawTable "shrink_to" {
     for (0..100) |k| {
         @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10));
     }
-    verify_entries(&table);
+    table.verify(Entry.hash);
 
     // Asking for less than `len` keeps everything.
     table.shrink_to(testing.allocator, 1, Entry.hash)?;
@@ -814,7 +830,7 @@ test RawTable "clone is independent" {
 
     @expect(lookup(&copy, 1).is_some());
     @expect(lookup(&copy, 2).unwrap().value == 20);
-    verify_entries(&copy);
+    copy.verify(Entry.hash);
 }
 
 test RawTable "zero-sized elements" {
@@ -867,7 +883,7 @@ test RawTable "failed growth leaves the table unchanged" {
     }));
     @expect(table.table.ctrl == ctrl and table.len() == 3);
     @expect(lookup(&table, 3).is_none());
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 /// Non-generic part of `RawTable` which allows functions to be instantiated only once regardless
@@ -1974,6 +1990,7 @@ const RawTableInner = struct {
             let mut old_table = old;
             old_table.free_buckets(allocator, layout);
         }
+        self.check_invariants();
         return .ok;
     };
 
@@ -2061,7 +2078,32 @@ const RawTableInner = struct {
         }
 
         self.growth_left = bucket_mask_to_capacity(self.bucket_mask) - self.items;
+        self.check_invariants();
     };
+
+    /// With runtime safety on, asserts that the counters fit the table, that `items` full
+    /// buckets exist, and that the mirrored control bytes match.
+    const check_invariants = fn(&self): void {
+        if comptime (!@runtimeSafety()) return;
+        @assert(self.items + self.growth_left <= bucket_mask_to_capacity(self.bucket_mask));
+        if (self.is_empty_singleton()) return;
+
+        let mut full: usize = 0;
+        for (0..self.num_buckets()) |i| {
+            let tag = *self.ctrl_ptr(i);
+            full += @intFromBool(tag.is_full());
+            let mirror = ((i -% Group.width) & self.bucket_mask) + Group.width;
+            @assert(tag == *self.ctrl_ptr(mirror), "mirrored control byte differs");
+        }
+        @assert(full == self.items, "full buckets don't match `items`");
+    };
+
+    test check_invariants {
+        let mut table = with_keys(28, 20);
+        defer free_test_table(&mut table);
+        table.check_invariants();
+        RawTableInner.empty.check_invariants();
+    }
 
     test rehash_in_place {
         for ([_]usize{ 3, 28, 112 }) |capacity| {
@@ -2277,7 +2319,7 @@ test RawIter "writes through yielded buckets" {
     for (0..30) |k| {
         @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
     }
-    verify_entries(&table);
+    table.verify(Entry.hash);
 }
 
 test RawIter "copies iterate independently" {
@@ -2298,6 +2340,104 @@ test RawIter "copies iterate independently" {
         from_b += 1;
     }
     @expect(from_b == 9);
+}
+
+/// Iterator that removes and returns the elements of a table that a predicate selects.
+///
+/// Erasing the bucket just yielded is safe, but modification of the table outside of this
+/// iterator is unsafe.
+pub const RawExtractIf = fn(comptime T: type): type {
+    return struct {
+        iter: RawIter(T),
+        table: ^mut RawTable(T),
+
+        /// Removes and returns the next element `pred` selects, or `.none` once every element
+        /// has been checked. `pred` may safely change the elements it keeps.
+        pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(T) {
+            while (self.iter.next()) |buck| {
+                if (pred(buck.as_mut())) {
+                    return .some(self.table.remove(&buck).first);
+                }
+            }
+            return .none;
+        };
+    };
+};
+
+test RawExtractIf "removes and returns what the predicate selects" {
+    let mut table: RawTable(Entry) = .empty;
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 100)?;
+
+    let even = fn(entry: &mut Entry): bool {
+        return entry.key % 2 == 0;
+    };
+
+    let mut seen: [100]mut bool = @splat(false);
+    let mut extracted: usize = 0;
+    let mut iter = table.extract_if();
+    while (iter.next(even)) |entry| {
+        @expect(entry.key % 2 == 0 and !seen[entry.key]);
+        @expect(entry.value == @intCast(u32, entry.key * 10));
+        seen[entry.key] = true;
+        extracted += 1;
+    }
+    @expect(extracted == 50 and table.len() == 50);
+    for (0..100) |k| {
+        @expect(lookup(&table, @intCast(u64, k)).is_some() == (k % 2 == 1));
+    }
+    table.verify(Entry.hash);
+}
+
+test RawExtractIf "lets the predicate change what it keeps" {
+    let mut table: RawTable(Entry) = .empty;
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 20)?;
+    let bump_small = fn(entry: &mut Entry): bool {
+        if (entry.key >= 10) return true;
+        entry.value += 1;
+        return false;
+    };
+
+    let mut iter = table.extract_if();
+    while (iter.next(bump_small)) |_| {}
+    @expect(table.len() == 10);
+    for (0..10) |k| {
+        @expect(lookup(&table, @intCast(u64, k)).unwrap().value == @intCast(u32, k * 10 + 1));
+    }
+    table.verify(Entry.hash);
+}
+
+test RawExtractIf "stopping early keeps the rest" {
+    let mut table: RawTable(Entry) = .empty;
+    defer table.deinit(testing.allocator);
+    fill(&mut table, 30)?;
+    let all = fn(_: &mut Entry): bool {
+        return true;
+    };
+
+    let mut iter = table.extract_if();
+    for (0..5) |_| {
+        @expect(iter.next(all).is_some());
+    }
+    @expect(table.len() == 25);
+    table.verify(Entry.hash);
+
+    // Picking up again from a new iterator removes the rest.
+    let mut rest = table.extract_if();
+    while (rest.next(all)) |_| {}
+    @expect(table.is_empty());
+    table.verify(Entry.hash);
+}
+
+test RawExtractIf "over an empty table" {
+    let mut table: RawTable(Entry) = .empty;
+    let all = fn(_: &mut Entry): bool {
+        return true;
+    };
+
+    let mut iter = table.extract_if();
+    @expect(iter.next(all).is_none());
 }
 
 test RawIter "zero-sized elements" {
