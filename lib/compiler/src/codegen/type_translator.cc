@@ -338,10 +338,12 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
         }
     }
 
+    const auto               tag_bits{gir::union_layout_of(u, type_layout::resolve(dl)).tag_bits};
+    auto*                    tag_ty{llvm::IntegerType::get(context_, tag_bits)};
     std::vector<llvm::Type*> elements;
-    elements.emplace_back(get_int32_ty());
+    elements.emplace_back(tag_ty);
     if (max_size > 0) {
-        elements.emplace_back(tagged_payload_type(max_size, max_align, most_aligned));
+        elements.emplace_back(tagged_payload_type(max_size, max_align, most_aligned, tag_ty));
     }
     union_ty->setBody(elements);
     return union_ty;
@@ -349,10 +351,12 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
 
 // Byte storage while the tag's alignment suffices, otherwise words of the payload's alignment so
 // the payload slot lands on an aligned offset
-auto type_translator::tagged_payload_type(u64 size, u64 align, llvm::Type* most_aligned)
-    -> llvm::Type* {
+auto type_translator::tagged_payload_type(u64                size,
+                                          u64                align,
+                                          llvm::Type*        most_aligned,
+                                          llvm::IntegerType* tag_ty) -> llvm::Type* {
     const auto& dl{module_.getDataLayout()};
-    if (!most_aligned || align <= dl.getABITypeAlign(get_int32_ty()).value()) {
+    if (!most_aligned || align <= dl.getABITypeAlign(tag_ty).value()) {
         return llvm::ArrayType::get(get_int8_ty(), size);
     }
     auto* word{llvm::IntegerType::get(context_, static_cast<u32>(align * 8))};
