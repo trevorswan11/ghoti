@@ -1277,6 +1277,17 @@ class analyzer {
         -> result<operand>;
     // The values a positional initializer lists, none for one that names fields
     [[nodiscard]] auto positional_values(inst_id inst) -> stdx::option<gsl::span<const ref>>;
+    // The values a positional initializer lists, each `x...` entry as the values it spreads
+    [[nodiscard]] auto positional_operands(inst_id inst, const source& src)
+        -> result<std::vector<operand>>;
+    // The values `x...` spreads: a pack's, or a tuple's elements
+    [[nodiscard]] auto spread_values(ref spread_ref, const source& src)
+        -> result<std::vector<operand>>;
+    // A pack named as a value, the tuple of its values
+    [[nodiscard]] auto pack_tuple(pack_ref pack, const source& src) -> result<operand>;
+    // The type of the tuple a pack named as a value is
+    [[nodiscard]] auto pack_tuple_type(pack_ref pack, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
     // A tuple of `values`, each converted to its element's type
     [[nodiscard]] auto build_tuple(sema::type&              type,
                                    gsl::span<const operand> values,
@@ -1718,12 +1729,25 @@ class analyzer {
     [[nodiscard]] auto call_through_field(ref                  object_ref,
                                           std::string_view     name,
                                           gsl::span<const ref> args,
+                                          gsl::span<const u32> pack_mask,
                                           const source&        src) -> result<operand>;
     // A call through a function value of type `fn`
     [[nodiscard]] auto call_value(const gir::value&            callee,
                                   const sema::types::function& fn,
                                   gsl::span<const ref>         args,
                                   const source&                src) -> result<operand>;
+    // The same with its arguments already resolved, as a spread pack's or tuple's are
+    [[nodiscard]] auto call_value(const gir::value&            callee,
+                                  const sema::types::function& fn,
+                                  gsl::span<const call_arg>    args,
+                                  const source&                src) -> result<operand>;
+    [[nodiscard]] auto check_value_arity(const sema::types::function& fn,
+                                         usize                        given,
+                                         const source&                src) -> result<void>;
+    // The call of a function value with its arguments converted
+    [[nodiscard]] auto indirect_call(const gir::value&            callee,
+                                     const sema::types::function& fn,
+                                     std::vector<gir::value>      values) -> operand;
     // A call of `target`. `through_member` calls a type's function by its name: `T.f(x)`
     [[nodiscard]] auto call_function(instance&            target,
                                      gsl::span<const ref> args,

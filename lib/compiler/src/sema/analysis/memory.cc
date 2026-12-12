@@ -876,22 +876,10 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     auto init{TRY(resolve_value(init_ref, src))};
     name_local_generic(init, name);
 
-    // A pack is only ever expanded or indexed, so no binding holds one
-    if (init.is<pack_ref>()) {
-        const auto init_inst{as_inst(init_ref)};
-        if (init_inst && mod().tag_of(*init_inst) == tag::slice) {
-            return comp_.report(u_,
-                                src,
-                                sema::error::MALFORMED_PACK_USE,
-                                "A pack slice has no value of its own; expand it as "
-                                "'rest[lo..hi]...'");
-        }
-
-        return comp_.report(u_,
-                            src,
-                            sema::error::PACK_USE_OUT_OF_POSITION,
-                            "A parameter pack is not a value; use 'rest.len', 'rest[k]', "
-                            "'rest...', or an `unroll for` iterable");
+    // A pack bound to a name is the tuple of its values
+    if (const auto pack{init.as_opt<pack_ref>()}; pack && !type_ref) {
+        init = TRY(pack_tuple(*pack, src));
+        if (!is_comptime()) { TRY(reject_type_holding(type_of(init), src)); }
     }
 
     // A method its result type picks has nothing to pick it with in an untyped binding
@@ -1203,7 +1191,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     } else if (const auto range{yielded.as_opt<anon_init>()};
                yielded.is<cast_ref>() || yielded.is<slice_literal>() ||
                (range && mod().tag_of(range->inst) == tag::range) ||
-               is_positional_literal(yielded)) {
+               is_positional_literal(yielded) || yielded.is<pack_ref>()) {
         const auto scope{comptime_scope()};
         auto       typed{concrete(yielded, init_src)};
         if (!typed && typed.error() == stop::RUNTIME) {
