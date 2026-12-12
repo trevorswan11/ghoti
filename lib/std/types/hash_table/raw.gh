@@ -388,6 +388,9 @@ pub const RawTable = fn(comptime T: type): type {
         };
 
         /// Gets a reference to an element in the table.
+        ///
+        /// TODO(tcs) #1066: fold `get_mut` into this as `fn(&mut? self, ...): Option(&mut? T)` once a
+        /// `mut?` method can take an `impl` parameter
         pub const get = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
             return .of(self.find(hash, eq)?.as_ref());
         };
@@ -397,14 +400,12 @@ pub const RawTable = fn(comptime T: type): type {
             return .of(self.find(hash, eq)?.as_mut());
         };
 
-        /// Gets a reference to an element in the table at the given bucket index.
-        pub const get_bucket = fn(&self, index: usize): Option(&T) {
-            return .of(self.checked_bucket(index)?.as_ref());
-        };
-
-        /// Gets a mutable reference to an element in the table at the given bucket index.
-        pub const get_bucket_mut = fn(&mut self, index: usize): Option(&mut T) {
-            return .of(self.checked_bucket(index)?.as_mut());
+        /// Gets a reference to the element at the given bucket index, mutable when the table is.
+        ///
+        /// TODO(tcs) #1065: Calling this through a plain `&` reference to the table doesn't compile yet
+        pub const get_bucket = fn(&mut? self, index: usize): Option(&mut? T) {
+            let buck = self.checked_bucket(index)?;
+            return .of(&mut? *buck.as_ptr());
         };
 
         /// Returns a pointer to an element in the table, if the bucket at `index` is full.
@@ -555,6 +556,7 @@ test RawTable "insert, find, get and get_mut" {
 
     table.get_mut(Entry.hash_of(7), eq).unwrap().value = 1;
     @expect(lookup(&table, 7).unwrap().value == 1);
+    @expect(table.get(Entry.hash_of(7), eq).unwrap().value == 1);
 
     let buck = table.find(Entry.hash_of(7), eq).unwrap();
     @expect(table.bucket(table.bucket_index(&buck)).as_ref().key == 7);
@@ -716,13 +718,22 @@ test RawTable "get_bucket and checked_bucket" {
         if (table.get_bucket(i)) |entry| {
             full += 1;
             @expect(table.checked_bucket(i).unwrap().as_ref().key == entry.key);
-            table.get_bucket_mut(i).unwrap().value = 7;
+            table.get_bucket(i).unwrap().value = 7;
         } else {
             @expect(table.checked_bucket(i).is_none());
         }
     }
     @expect(full == 3);
     @expect(table.get_bucket(table.num_buckets()).is_none());
+
+    // Through an immutable table, `get_bucket` gives read-only references.
+    let view = table;
+    for (0..view.num_buckets()) |i| {
+        if (view.get_bucket(i)) |entry| {
+            let read_only: &Entry = entry;
+            @expect(read_only.value == 7);
+        }
+    }
     @expect(lookup(&table, 1).unwrap().value == 7);
 }
 
