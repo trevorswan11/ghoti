@@ -850,6 +850,30 @@ TEST_CASE("A comptime block can't read a runtime value") {
     CHECK(run.out().diagnostics[0].get_message() == "unable to evaluate at compile time");
 }
 
+TEST_CASE("A runtime argument to a comptime parameter is reported at the argument, once (#1045)") {
+    const auto run{rejected(R"(
+const Layout = struct { size: usize };
+const buckets_for = fn(n: usize, comptime layout: Layout): usize { return n * layout.size; };
+const Table = struct {
+    len: usize,
+    const double = fn(&mut self): usize { return self.len * 2; };
+    pub const with_capacity = fn(n: usize, layout: Layout): usize {
+        let mut result = Table{ .len = buckets_for(n, layout) };
+        _ = result.double();
+        return result.len;
+    };
+};
+)")};
+    // A `let mut` its failed first store never typed reads as nothing, with no error of its own
+    REQUIRE(run.codes() == std::vector{error::COMPTIME_EVALUATION_FAILED});
+    const auto& d{run.out().diagnostics[0]};
+    CHECK(d.get_message() == "argument to a comptime parameter must be a compile-time constant, "
+                             "but the one for `comptime layout` is only known at runtime");
+    REQUIRE(d.get_span());
+    CHECK(d.get_span()->start.line + 1 == 8);
+    CHECK(d.get_span()->start.column + 1 == 55);
+}
+
 TEST_CASE("A labeled comptime block yields its break value") {
     const auto run{accepted(
         "const f = fn(): i32 { const v = comptime blk: { let a = 40; break :blk a + 2; }; return "

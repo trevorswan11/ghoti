@@ -162,7 +162,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::BIT_SIZE_OF:              return builtin_bit_size(args, src);
     case builtin_t::TYPE_NAME:                return builtin_type_name(args, src);
     case builtin_t::EMBED:                    return builtin_embed(args, src);
-    case builtin_t::DYN_CAST:                 return builtin_dyn_cast(args, src);
+    case builtin_t::DYN_CAST:                 return builtin_dyn_cast(inst, args, src);
     case builtin_t::TAG_NAME:                 return builtin_tag_name(args, src);
     case builtin_t::FIELD:                    return builtin_field(args, src);
     case builtin_t::HAS_FIELD:

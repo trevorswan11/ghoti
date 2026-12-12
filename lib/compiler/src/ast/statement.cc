@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <stdx/fixed/enum_map.hh>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
 #include "compiler/ast/ast.hh"
@@ -26,7 +27,6 @@
 #include "compiler/syntax/precedence.hh"
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
-#include "support/profile.hh"
 
 namespace ghoti::ast {
 

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -16,7 +17,6 @@
 #include "compiler/syntax/token.hh"
 #include "compiler/syntax/token_type.hh"
 #include "compiler/syntax/trvia.hh"
-#include "support/profile.hh"
 #include "support/string_utils.hh"
 
 namespace ghoti::syntax {

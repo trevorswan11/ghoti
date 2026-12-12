@@ -10,6 +10,7 @@
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
+#include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
@@ -32,7 +33,6 @@
 #include "support/counter.hh"
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
-#include "support/profile.hh"
 
 namespace ghoti::ast {
 

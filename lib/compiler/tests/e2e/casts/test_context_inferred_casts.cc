@@ -144,4 +144,50 @@ TEST_CASE("`@ptrFromInt` takes its pointer type from context when it isn't writt
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("Casts and atomics leave out the type when context or their operands give it (#1050)") {
+    CHECK(helpers::compile_and_run(R"(
+        const N = interface { pub const v = fn(&self): i32; };
+        const T = struct { a: i32, b: i32 };
+        impl N for T { pub const v = fn(&self): i32 { return self.a; }; }
+        const back = fn(w: &dyn N): i32 {
+            let t: ^T = @dynCast(w);
+            return t.a + t.b;
+        };
+
+        pub const main = fn(): i32 {
+            let mut x: u32 = 7;
+            let loose: ^align(1) u32 = ^x;
+            let tight: ^u32 = @alignCast(loose);
+            let bytes: ^u8 = @ptrCast(tight);
+            if (*bytes != 7) return 1;
+
+            let mut counter: i32 = 10;
+            let before = @atomicRmw(^mut counter, .add, 5, .seq_cst);
+            let now = @atomicLoad(^counter, .acquire);
+            let mut seen: i32 = 0;
+            let swapped = @cmpxchgStrong(^mut counter, 15, 20, .seq_cst, .relaxed, ^mut seen);
+            if (!swapped or before != 10 or now != 15) return 2;
+
+            let a: f32 = 2.0;
+            let fused = @mulAdd(a, 3.0, 1.0);
+            if (fused != 7.0) return 3;
+
+            let mut obj = T{ .a = 20, .b = 2 };
+            return back(&obj) + counter;
+        };
+    )") == 42);
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let x: u32 = 7;
+            let p = @ptrCast(^x);
+            _ = p;
+            return 0;
+        };
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised("pub const main = fn(): i32 { let v = @mulAdd(2.0, 3.0, 1.0); "
+                          "_ = v; return 0; };",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests
