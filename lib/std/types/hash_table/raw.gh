@@ -68,7 +68,7 @@ const RawTableInner = struct {
         @expect(table.items == 0 and table.growth_left == 0);
         @expect(table.allocation_size_or_zero(.new(u64)) == 0);
         // The shared control group reads as all empty so probing finds nothing
-        let mut empties = Group.load_aligned(table.ctrl_ptr(0)).match_empty().iter();
+        let mut empties = Group.load_aligned(table.ctrl_group(0)).match_empty().iter();
         @expect(empties.next() == .of(0));
         @expect(find_key(&table, 1) == .empty);
     }
@@ -253,7 +253,8 @@ const RawTableInner = struct {
         if (self.is_bucket_full(index)) {
             @branchHint(.cold);
             @assert(self.bucket_mask < Group.width);
-            index = Group.load_aligned(self.ctrl_ptr(0)).match_empty_or_deleted().lowest_set_bit()!;
+            index =
+                Group.load_aligned(self.ctrl_group(0)).match_empty_or_deleted().lowest_set_bit()!;
         }
         return index;
     };
@@ -618,6 +619,24 @@ const RawTableInner = struct {
         return @ptrCast(^mut Tag, self.ctrl + index);
     };
 
+    /// Returns a pointer to the control byte at `index`, which starts a group.
+    @[inline(.always)] const ctrl_group = fn(&self, index: usize): ^align(Group.width) mut Tag {
+        @assert(index % Group.width == 0);
+        return @alignCast(^align(Group.width) mut Tag, self.ctrl_ptr(index));
+    };
+
+    test ctrl_group {
+        let mut table = with_keys(100, 0);
+        defer free_test_table(&mut table);
+        let mut i: usize = 0;
+        while (i < table.num_buckets()) : (i += Group.width) {
+            let group = table.ctrl_group(i);
+            @expect(@intFromPtr(group) % Group.width == 0);
+            @expect(@intFromPtr(group) == @intFromPtr(table.ctrl_ptr(i)));
+        }
+        @expect(@intFromPtr(empty().ctrl_group(0)) % Group.width == 0);
+    }
+
     /// Gets the slice of all control bytes, as possibly uninitialized tags.
     @[inline(.always)] const ctrl_slice = fn(&mut self): []mut Tag {
         return @sliceFromPtr(@ptrCast(^mut Tag, self.ctrl), self.num_ctrl_bytes());
@@ -887,8 +906,8 @@ const RawTableInner = struct {
         // This effectively frees up all buckets containing a DELETED entry.
         let mut i: usize = 0;
         while (i < self.num_buckets()) : (i += Group.width) {
-            let group = Group.load_aligned(self.ctrl_ptr(i));
-            group.convert_special_to_empty_and_full_to_deleted().store_aligned(self.ctrl_ptr(i));
+            let group = Group.load_aligned(self.ctrl_group(i));
+            group.convert_special_to_empty_and_full_to_deleted().store_aligned(self.ctrl_group(i));
         }
 
         // Fix up the trailing control bytes. See the comments in set_ctrl
@@ -927,9 +946,9 @@ const RawTableInner = struct {
     /// The iterator must not outlive the table, and the table must not change while it is in use.
     @[inline(.always)] const full_buckets_indices = fn(&self): FullBucketsIndices {
         return .{
-            .current_group = Group.load_aligned(self.ctrl_ptr(0)).match_full().iter(),
+            .current_group = Group.load_aligned(self.ctrl_group(0)).match_full().iter(),
             .group_first_index = 0,
-            .ctrl = self.ctrl_ptr(0),
+            .ctrl = self.ctrl_group(0),
             .items = self.items,
         };
     };
@@ -1213,7 +1232,7 @@ const RawTableInner = struct {
                 // If the target slot is occupied, swap the two elements and then continue
                 // processing the element that we just swapped into the old slot.
                 @assert(prev_ctrl == Tag.deleted);
-                swap_nonoverlapping(i_p, new_i_p, size_of);
+                mem.swap_nonoverlapping(u8, i_p, new_i_p, size_of);
             }
         }
 
@@ -1250,15 +1269,6 @@ const RawTableInner = struct {
     }
 };
 
-/// Swaps `len` bytes between two non-overlapping regions.
-@[inline(.always)] const swap_nonoverlapping = fn(a: ^mut u8, b: ^mut u8, len: usize): void {
-    for (0..len) |i| {
-        let tmp = a[i];
-        a[i] = b[i];
-        b[i] = tmp;
-    }
-};
-
 /// Iterator over the indices of the full buckets in a table.
 ///
 /// Must not outlive the table it was made from, and the table must not change while it's in use.
@@ -1270,8 +1280,8 @@ const FullBucketsIndices = struct {
     /// Index of the first bucket of the current group, relative to the start of the control bytes.
     group_first_index: usize,
 
-    /// Pointer to the current group of control bytes, aligned to `Group.width`.
-    ctrl: ^mut Tag,
+    /// Pointer to the current group of control bytes.
+    ctrl: ^align(Group.width) mut Tag,
 
     /// Number of full buckets left to yield.
     items: usize,

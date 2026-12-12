@@ -264,16 +264,14 @@ pub const Sse2Group = struct {
         };
     };
 
-    /// Loads a group from `ptr`, which must be aligned to `width`.
-    @[inline(.always)] pub const load_aligned = fn(ptr: ^Tag): Self {
-        @assert(@intFromPtr(ptr) % width == 0);
-        return load(ptr);
+    /// Loads a group from `ptr`, which is aligned to `width`.
+    @[inline(.always)] pub const load_aligned = fn(ptr: ^align(width) Tag): Self {
+        return .{ .bytes = *@ptrCast(^align(width) @Vector(width, u8), ptr) };
     };
 
-    /// Stores the group to `ptr`, which must be aligned to `width`.
-    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^mut Tag): void {
-        @assert(@intFromPtr(ptr) % width == 0);
-        @maskedStore(@ptrCast(^mut u8, ptr), self.bytes, @splat(@Vector(width, bool), true));
+    /// Stores the group to `ptr`, which is aligned to `width`.
+    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^align(width) mut Tag): void {
+        *@ptrCast(^align(width) mut @Vector(width, u8), ptr) = self.bytes;
     };
 
     /// The tags equal to `tag`.
@@ -337,16 +335,14 @@ pub const NeonGroup = struct {
         };
     };
 
-    /// Loads a group from `ptr`, which must be aligned to `width`.
-    @[inline(.always)] pub const load_aligned = fn(ptr: ^Tag): Self {
-        @assert(@intFromPtr(ptr) % width == 0);
-        return load(ptr);
+    /// Loads a group from `ptr`, which is aligned to `width`.
+    @[inline(.always)] pub const load_aligned = fn(ptr: ^align(width) Tag): Self {
+        return .{ .bytes = *@ptrCast(^align(width) @Vector(width, u8), ptr) };
     };
 
-    /// Stores the group to `ptr`, which must be aligned to `width`.
-    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^mut Tag): void {
-        @assert(@intFromPtr(ptr) % width == 0);
-        @maskedStore(@ptrCast(^mut u8, ptr), self.bytes, @splat(@Vector(width, bool), true));
+    /// Stores the group to `ptr`, which is aligned to `width`.
+    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^align(width) mut Tag): void {
+        *@ptrCast(^align(width) mut @Vector(width, u8), ptr) = self.bytes;
     };
 
     /// The tags equal to `tag`.
@@ -406,17 +402,14 @@ pub const GenericGroup = struct {
         return .{ .word = @bitCast(usize, bytes) };
     };
 
-    /// Loads a group from `ptr`, which must be aligned to `width`.
-    @[inline(.always)] pub const load_aligned = fn(ptr: ^Tag): Self {
-        @assert(@intFromPtr(ptr) % width == 0);
-        return load(ptr);
+    /// Loads a group from `ptr`, which is aligned to `width`.
+    @[inline(.always)] pub const load_aligned = fn(ptr: ^align(width) Tag): Self {
+        return .{ .word = *@ptrCast(^align(width) usize, ptr) };
     };
 
-    /// Stores the group to `ptr`, which must be aligned to `width`.
-    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^mut Tag): void {
-        @assert(@intFromPtr(ptr) % width == 0);
-        let bytes: @Vector(width, u8) = @bitCast(self.word);
-        @maskedStore(@ptrCast(^mut u8, ptr), bytes, @splat(@Vector(width, bool), true));
+    /// Stores the group to `ptr`, which is aligned to `width`.
+    @[inline(.always)] pub const store_aligned = fn(self, ptr: ^align(width) mut Tag): void {
+        *@ptrCast(^align(width) mut usize, ptr) = self.word;
     };
 
     /// The tags that *may* equal `tag`.
@@ -490,13 +483,13 @@ pub const GenericGroup = struct {
 
     let converted = g.convert_special_to_empty_and_full_to_deleted();
     @[align(16)] let mut out: [16]mut u8 = @splat(0);
-    converted.store_aligned(@ptrCast(^mut Tag, ^mut out));
+    converted.store_aligned(@alignCast(^align(G.width) mut Tag, @ptrCast(^mut Tag, ^mut out)));
     for (0..G.width) |i| {
         @expect(out[i] == if (bytes[i] & 0x80 != 0) 0xff else 0x80);
     }
 
     // Round trip: the old special tags are now the empty ones and nothing is full
-    let back = G.load_aligned(@ptrCast(^Tag, ^out));
+    let back = G.load_aligned(@alignCast(^align(G.width) Tag, @ptrCast(^Tag, ^out)));
     @expect(collect(G, back.match_empty()) == want_special);
     @expect(!back.match_full().any_bit_set());
 };
