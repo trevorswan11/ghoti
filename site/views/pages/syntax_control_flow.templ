@@ -121,10 +121,10 @@ pub const main = fn(args: [][:0]u8): std.Result(void, std.io.Error) {
 			</ul>
 		</li>
 		<li>
-			The payload capture takes the same forms as a <code>match</code> arm: <code>{ "|v|" }</code>, <code>{ "|&v|" }</code>, <code>{ "|&mut v|" }</code>, <code>{ "|^v|" }</code>, <code>{ "|^mut v|" }</code>, <code>{ "|&mut? v|" }</code>, and <code>{ "|_|" }</code>
+			The payload capture takes the same forms as a <code>match</code> arm: <code>{ "|v|" }</code>, <code>{ "|mut v|" }</code>, <code>{ "|&v|" }</code>, <code>{ "|&mut v|" }</code>, <code>{ "|^v|" }</code>, <code>{ "|^mut v|" }</code>, <code>{ "|&mut? v|" }</code>, and <code>{ "|_|" }</code>
 			<ul>
 				<li><code>{ "|&mut v|" }</code> writes into the condition's own payload, so the condition must be a mutable place</li>
-				<li>A capture is an immutable binding</li>
+				<li>A capture is an immutable binding, unless it is written <code>{ "|mut v|" }</code>: a copy of the payload that the body may write to, leaving the condition as it was</li>
 			</ul>
 		</li>
 		<li>An <code>Unwrappable</code> condition always needs a capture (write <code>{ "|_|" }</code> to ignore the payload), and a capture on any other condition is an error</li>

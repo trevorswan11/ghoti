@@ -1513,7 +1513,7 @@ auto formatter::format_capture(const capture_t& capture, bool trailing_space) ->
         });
     }
     return doc_manager_.concat({
-        doc_manager_.text("|"),
+        doc_manager_.text(capture.is_mut ? "|mut " : "|"),
         doc_manager_.text(modifier_prefix(capture.modifier)),
         format(capture.payload),
         doc_manager_.text(trailing_space ? "| " : "|"),
@@ -1540,7 +1540,8 @@ auto formatter::visit(node_id id, const for_loop_expr& node) -> syntax::doc_id {
         captures.emplace_back(
             capture.pattern
                 ? format(*capture.pattern)
-                : doc_manager_.concat({doc_manager_.text(modifier_prefix(capture.modifier)),
+                : doc_manager_.concat({doc_manager_.text(capture.is_mut ? "mut " : ""),
+                                       doc_manager_.text(modifier_prefix(capture.modifier)),
                                        format(capture.payload)}));
     }
 
@@ -2056,7 +2057,7 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
         const auto guard{arm.guard ? stdx::option<syntax::doc_id>{format(*arm.guard)} : stdx::none};
         parts.emplace_back(alternatives_head(std::move(pattern_docs), arm.force_break, guard));
         if (arm.capture) {
-            parts.emplace_back(doc_manager_.text("|"));
+            parts.emplace_back(doc_manager_.text(arm.capture->is_mut ? "|mut " : "|"));
             parts.emplace_back(doc_manager_.text(modifier_prefix(arm.capture->modifier)));
             parts.emplace_back(format(*arm.capture->payload));
             parts.emplace_back(doc_manager_.text("| "));

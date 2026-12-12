@@ -68,6 +68,7 @@ templ SyntaxMatchPage() {
 			</ul>
 		</li>
 		<li><code>|name|</code> binds what's there, in any capture form (<code>|&amp;mut v|</code>), and <code>_</code> ignores it</li>
+		<li><code>{ "|mut name|" }</code> binds a copy the arm's body may write to. The value matched is untouched, a guard reads the value and not the copy, and a name bound by several alternatives is <code>mut</code> in all of them or in none</li>
 		<li><code>{ "pattern |name|" }</code> tests a value and binds the whole of it. On a variant with a payload, write <code>{ ".ok(_) |whole|" }</code>, since <code>{ ".ok(|v|)" }</code> binds the payload</li>
 		<li>
 			Patterns look through a <code>&amp;T</code> on their own, but a <code>^T</code> only through a written <code>^</code>, the operator that takes a pointer
