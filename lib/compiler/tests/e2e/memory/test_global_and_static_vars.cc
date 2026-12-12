@@ -346,6 +346,30 @@ TEST_CASE("a compile-time address of a static member names its global") {
     )") == 0);
 }
 
+TEST_CASE("A sibling static member's compile-time address names its global (#1062)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Inner = struct {
+            pub ctrl: ^mut u8,
+            @[align(16)] pub let empty_ctrl: [16]u8 = @splat(0xff);
+            pub const empty: Inner = .{ .ctrl = @constCast(@ptrCast(^u8, ^empty_ctrl)) };
+        };
+        const Box = fn(comptime T: type): type {
+            return struct {
+                pub p: ^T,
+                pub let g: [4]T = @splat(7);
+                pub const e: @This() = .{ .p = @ptrCast(^T, ^g) };
+            };
+        };
+        pub const main = fn(): i32 {
+            if (Inner.empty.ctrl != @constCast(@ptrCast(^u8, ^Inner.empty_ctrl))) { return 1; }
+            if (Inner.empty.ctrl[0] != 0xff) { return 2; }
+            if (Box(u32).e.p != @ptrCast(^u32, ^Box(u32).g)) { return 3; }
+            if (Box(u32).e.p[3] != 7) { return 4; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("a compile-time `^*r` of a reference to a global is the global's address") {
     CHECK(helpers::compile_and_run(R"(
         const T = struct { pub v: i32 };

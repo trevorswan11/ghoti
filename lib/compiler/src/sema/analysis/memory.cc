@@ -1701,6 +1701,10 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
                          : in_scope ? comp_.analyze_member(*in_scope, at, src)
                                     : comp_.analyze_decl(*home, at, src))};
     warn_deprecated_decl(*home, at, src);
+    // A sibling member's address names its global, as `T.member`'s does
+    if (const auto g{value.as_opt<global_const>()}; g && (in_impl || in_scope)) {
+        addressed_globals_.insert_or_assign(inst, g->symbol);
+    }
     if (value.is<function_ref>() || value.is<generic_ref>()) {
         if (auto name{testing_use_name(*home, at, value)}) {
             testing_refs_.insert_or_assign(inst, std::move(*name));
