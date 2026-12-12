@@ -33,8 +33,6 @@ pub const RawTable = fn(comptime T: type): type {
 
         const Self = @This();
 
-        /// TODO(tcs) #1063: Functions with an `impl` parameter can't read `layout` yet,
-        /// so they call `TableLayout.new(T)` themselves
         const layout: TableLayout = .new(T);
 
         /// An empty table, which allocates nothing.
@@ -158,8 +156,6 @@ pub const RawTable = fn(comptime T: type): type {
             min_size: usize,
             hasher: impl Fn(item: &T): u64,
         ): Result(void, AllocError) {
-            const table_layout: TableLayout = .new(T);
-
             // Calculate the minimal number of elements that we need to reserve
             // space for.
             let size = @max(self.table.items, min_size);
@@ -172,13 +168,13 @@ pub const RawTable = fn(comptime T: type): type {
             // elements. If the calculation overflows then the requested bucket
             // count must be larger than what we have right now and nothing needs
             // to be done.
-            let .some(|min_buckets|) = capacity_to_buckets(size, table_layout) else return .ok;
+            let .some(|min_buckets|) = capacity_to_buckets(size, layout) else return .ok;
 
             // If we have more buckets than we need, shrink the table.
             if (min_buckets < self.num_buckets()) {
                 // Fast path if the table is empty
                 if (self.table.items == 0) {
-                    let new_inner = RawTableInner.with_capacity(allocator, table_layout, size)?;
+                    let new_inner = RawTableInner.with_capacity(allocator, layout, size)?;
                     self.deinit(allocator);
                     self.table = new_inner;
                 } else {
@@ -219,7 +215,7 @@ pub const RawTable = fn(comptime T: type): type {
                 return hasher(table.bucket(T, index).as_ref());
             };
 
-            return self.table.reserve_rehash_inner(allocator, additional, &rehash, .new(T));
+            return self.table.reserve_rehash_inner(allocator, additional, &rehash, layout);
         };
 
         /// Allocates a new table of a different size and moves the contents of the
@@ -236,7 +232,7 @@ pub const RawTable = fn(comptime T: type): type {
                 return hasher(table.bucket(T, index).as_ref());
             };
 
-            return self.table.resize_inner(allocator, cap, &rehash, .new(T));
+            return self.table.resize_inner(allocator, cap, &rehash, layout);
         };
 
         /// Inserts a new element into the table, and returns its raw bucket.
@@ -388,22 +384,13 @@ pub const RawTable = fn(comptime T: type): type {
             return .some(self.bucket(index));
         };
 
-        /// Gets a reference to an element in the table.
-        ///
-        /// TODO(tcs) #1066: fold `get_mut` into this as `fn(&mut? self, ...): Option(&mut? T)` once a
-        /// `mut?` method can take an `impl` parameter
-        pub const get = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
-            return .some(self.find(hash, eq)?.as_ref());
-        };
-
-        /// Gets a mutable reference to an element in the table.
-        pub const get_mut = fn(&mut self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut T) {
-            return .some(self.find(hash, eq)?.as_mut());
+        /// Gets a reference to an element in the table, mutable when the table is.
+        pub const get = fn(&mut? self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut? T) {
+            let buck = self.find(hash, eq)?;
+            return .some(&mut? *buck.as_ptr());
         };
 
         /// Gets a reference to the element at the given bucket index, mutable when the table is.
-        ///
-        /// TODO(tcs) #1065: Calling this through a plain `&` reference to the table doesn't compile yet
         pub const get_bucket = fn(&mut? self, index: usize): Option(&mut? T) {
             let buck = self.checked_bucket(index)?;
             return .some(&mut? *buck.as_ptr());
@@ -548,7 +535,7 @@ test RawTable "with_capacity and deinit" {
     }
 }
 
-test RawTable "insert, find, get and get_mut" {
+test RawTable "insert, find and get" {
     let mut table: RawTable(Entry) = .empty;
     defer table.deinit(testing.allocator);
     fill(&mut table, 1000)?;
@@ -563,11 +550,21 @@ test RawTable "insert, find, get and get_mut" {
         return entry.key == 7;
     };
 
-    table.get_mut(Entry.hash_of(7), eq).unwrap().value = 1;
+    // Through a mutable table, `get` gives a mutable reference.
+    table.get(Entry.hash_of(7), eq).unwrap().value = 1;
     @expect(lookup(&table, 7).unwrap().value == 1);
     @expect(table.get(Entry.hash_of(7), eq).unwrap().value == 1);
 
+    // Through an immutable table or a `&` to one, a read-only reference.
+    let view = table;
+    let from_view: &Entry = view.get(Entry.hash_of(7), eq).unwrap();
+    @expect(from_view.value == 1);
+    let by_ref: &RawTable(Entry) = &table;
+    let from_ref: &Entry = by_ref.get(Entry.hash_of(7), eq).unwrap();
+    @expect(from_ref.value == 1);
+
     let buck = table.find(Entry.hash_of(7), eq).unwrap();
+    @expect(by_ref.get_bucket(table.bucket_index(&buck)).unwrap().value == 1);
     @expect(table.bucket(table.bucket_index(&buck)).as_ref().key == 7);
     verify_entries(&table);
 }
@@ -813,7 +810,7 @@ test RawTable "clone is independent" {
         return entry.key == 2;
     };
 
-    table.get_mut(Entry.hash_of(2), eq2).unwrap().value = 0;
+    table.get(Entry.hash_of(2), eq2).unwrap().value = 0;
 
     @expect(lookup(&copy, 1).is_some());
     @expect(lookup(&copy, 2).unwrap().value == 20);
@@ -891,10 +888,9 @@ const RawTableInner = struct {
     items: usize,
 
     /// The control bytes every empty table shares. Never written: the empty table has no room
-    /// to insert into, and `clear`/`erase`/rehashing check for it.
-    ///
-    /// TODO(tcs) #1062: make this an immutable `let` (behind `@constCast`) so a stray write faults
-    @[align(Group.width)] let mut empty_ctrl: [Group.width]mut u8 = @splat(@backingInt(Tag.empty));
+    /// to insert into, and `clear`/`erase`/rehashing check for it. It's immutable, so a stray
+    /// write faults instead of corrupting every empty table.
+    @[align(Group.width)] let empty_ctrl: [Group.width]u8 = @splat(@backingInt(Tag.empty));
 
     /// A new empty hash table without allocating any memory.
     ///
@@ -902,7 +898,7 @@ const RawTableInner = struct {
     /// leave the data pointer dangling since that bucket is never accessed
     /// due to our load factor forcing us to always have at least 1 free bucket.
     const empty: RawTableInner = .{
-        .ctrl = @ptrCast(^mut u8, ^mut empty_ctrl),
+        .ctrl = @constCast(@ptrCast(^u8, ^empty_ctrl)),
         .bucket_mask = 0,
         .items = 0,
         .growth_left = 0,
@@ -1884,18 +1880,13 @@ const RawTableInner = struct {
     };
 
     test reserve_rehash_inner "rehashes in place when deletes hold the space" {
-        // Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         let mut table = with_keys(28, 28);
         defer free_test_table(&mut table);
         for (0..20) |key| {
             table.erase(find_key(&table, @as(u64, key)).unwrap());
         }
         let ctrl = table.ctrl;
-        table.reserve_rehash_inner(testing.allocator, 1, &hasher, .new(u64))?;
+        table.reserve_rehash_inner(testing.allocator, 1, &hash_key, .new(u64))?;
         @expect(table.ctrl == ctrl);
         @expect(table.items == 8);
         @expect(table.growth_left == 28 - 8);
@@ -1903,30 +1894,20 @@ const RawTableInner = struct {
     }
 
     test reserve_rehash_inner "grows when the table is busy" {
-        // Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         let mut table = with_keys(7, 7);
         defer free_test_table(&mut table);
-        table.reserve_rehash_inner(testing.allocator, 1, &hasher, .new(u64))?;
+        table.reserve_rehash_inner(testing.allocator, 1, &hash_key, .new(u64))?;
         @expect(table.num_buckets() == 16);
         @expect(table.items == 7 and table.growth_left == 14 - 7);
         verify(&table, 0, 7);
     }
 
     test reserve_rehash_inner "grows from empty through many inserts" {
-        // Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         let mut table: RawTableInner = .empty;
         defer free_test_table(&mut table);
         for (0..2000) |key| {
             if (table.growth_left == 0) {
-                table.reserve_rehash_inner(testing.allocator, 1, &hasher, .new(u64))?;
+                table.reserve_rehash_inner(testing.allocator, 1, &hash_key, .new(u64))?;
             }
             _ = insert_key(&mut table, @as(u64, key));
         }
@@ -1935,17 +1916,12 @@ const RawTableInner = struct {
     }
 
     test reserve_rehash_inner "reports overflow and leaves the table alone" {
-        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         let mut table = with_keys(7, 7);
         defer free_test_table(&mut table);
         let result = table.reserve_rehash_inner(
             testing.allocator,
             math.max_int(usize),
-            &hasher,
+            &hash_key,
             .new(u64),
         );
         @expect(result == .err(.out_of_memory));
@@ -2002,29 +1978,19 @@ const RawTableInner = struct {
     };
 
     test resize_inner {
-        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         let mut table = with_keys(7, 7);
         defer free_test_table(&mut table);
-        table.resize_inner(testing.allocator, 100, &hasher, .new(u64))?;
+        table.resize_inner(testing.allocator, 100, &hash_key, .new(u64))?;
         @expect(table.num_buckets() == 128);
         @expect(table.items == 7 and table.growth_left == 112 - 7);
         verify(&table, 0, 7);
 
-        table.resize_inner(testing.allocator, 7, &hasher, .new(u64))?;
+        table.resize_inner(testing.allocator, 7, &hash_key, .new(u64))?;
         @expect(table.num_buckets() == 8);
         verify(&table, 0, 7);
     }
 
     test resize_inner "leaves the table unchanged when allocation fails" {
-        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(1uz) }) =
             .new(testing.allocator);
         let allocator = failing.allocator();
@@ -2035,7 +2001,7 @@ const RawTableInner = struct {
             _ = insert_key(&mut table, @as(u64, key));
         }
         let ctrl = table.ctrl;
-        @expect(table.resize_inner(allocator, 100, &hasher, layout) == .err(.out_of_memory));
+        @expect(table.resize_inner(allocator, 100, &hash_key, layout) == .err(.out_of_memory));
         @expect(table.ctrl == ctrl);
         verify(&table, 0, 7);
     }
@@ -2098,11 +2064,6 @@ const RawTableInner = struct {
     };
 
     test rehash_in_place {
-        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
-        let hasher = fn(table: &RawTableInner, index: usize): u64 {
-            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
-        };
-
         for ([_]usize{ 3, 28, 112 }) |capacity| {
             let mut table = with_keys(capacity, capacity);
             defer free_test_table(&mut table);
@@ -2112,7 +2073,7 @@ const RawTableInner = struct {
                 table.erase(find_key(&table, @intCast(u64, key)).unwrap());
             }
             let items = table.items;
-            table.rehash_in_place(&hasher, @sizeOf(u64));
+            table.rehash_in_place(&hash_key, @sizeOf(u64));
             @expect(table.items == items);
             @expect(table.growth_left == bucket_mask_to_capacity(table.bucket_mask) - items);
             for (table.ctrl_slice()[0..table.num_buckets()]) |tag| {
@@ -2363,9 +2324,7 @@ test RawIter "zero-sized elements" {
 /// A zeroed `seen` flag per key.
 @[testing] const try_alloc_seen = fn(n: usize): Result([]mut bool, AllocError) {
     let seen = testing.allocator.alloc(bool, n)?;
-    for (seen) |&mut flag| {
-        flag = false;
-    }
+    @memset(seen, false);
     return .ok(seen);
 };
 

@@ -97,7 +97,7 @@ pub const TagSliceExt = interface {
 
 impl TagSliceExt for []mut Tag {
     pub const fill_tag = fn(self, tag: Tag): void {
-        @memset(self, @backingInt(tag));
+        @memset(self, tag);
     };
 }
 
