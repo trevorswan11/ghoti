@@ -859,4 +859,510 @@ const RawTableInner = struct {
     @[inline(.always)] const set_ctrl_hash = fn(&mut self, index: usize, hash: u64): void {
         self.set_ctrl(index, .new(hash));
     };
+
+    test set_ctrl_hash {
+        let mut table = with_keys(8, 0);
+        defer free_test_table(&mut table);
+        table.set_ctrl_hash(4, 0xfedc_ba98_7654_3210);
+        @expect(*table.ctrl_ptr(4) == Tag.new(0xfedc_ba98_7654_3210));
+    }
+
+    /// Prepares for rehashing data in place (that is, without allocating new memory).
+    /// Converts all full control bytes to `Tag.deleted` and all `Tag.deleted` control
+    /// bytes to `Tag.empty`, i.e. performs the following conversion:
+    ///
+    /// - `Tag.empty` control bytes   -> `Tag.empty`;
+    /// - `Tag.deleted` control bytes -> `Tag.empty`;
+    /// - full control bytes          -> `Tag.deleted`.
+    ///
+    /// The caller must turn the `Tag.deleted` bytes back into full ones as it re-inserts
+    /// each element at its ideal position, or the elements are lost.
+    ///
+    /// This function does not make any changes to the `data` parts of the table,
+    /// or any changes to the `items` or `growth_left` field of the table.
+    const prepare_rehash_in_place = fn(&mut self): void {
+        @assert(!self.is_empty_singleton());
+
+        // Bulk convert all full control bytes to DELETED, and all DELETED control bytes to EMPTY.
+        // This effectively frees up all buckets containing a DELETED entry.
+        let mut i: usize = 0;
+        while (i < self.num_buckets()) : (i += Group.width) {
+            let group = Group.load_aligned(self.ctrl_ptr(i));
+            group.convert_special_to_empty_and_full_to_deleted().store_aligned(self.ctrl_ptr(i));
+        }
+
+        // Fix up the trailing control bytes. See the comments in set_ctrl
+        // for the handling of tables smaller than the group width.
+        let ctrl = self.ctrl_slice();
+        if (self.num_buckets() < Group.width) {
+            @branchHint(.unlikely);
+            @memcpy(
+                ctrl[Group.width..Group.width + self.num_buckets()],
+                ctrl[0..self.num_buckets()],
+            );
+        } else {
+            @memcpy(
+                ctrl[self.num_buckets()..self.num_buckets() + Group.width],
+                ctrl[0..Group.width],
+            );
+        }
+    };
+
+    test prepare_rehash_in_place {
+        for ([_]usize{ 3, 28 }) |capacity| {
+            let mut table = with_keys(capacity, 0);
+            defer free_test_table(&mut table);
+            table.set_ctrl(0, .new(1));
+            table.set_ctrl(1, Tag.deleted);
+            table.prepare_rehash_in_place();
+            @expect(*table.ctrl_ptr(0) == Tag.deleted);
+            @expect(*table.ctrl_ptr(1) == Tag.empty);
+            @expect(*table.ctrl_ptr(2) == Tag.empty);
+            verify_mirror(&table);
+        }
+    }
+
+    /// Returns an iterator over the indices of the full buckets in the table.
+    ///
+    /// The iterator must not outlive the table, and the table must not change while it is in use.
+    @[inline(.always)] const full_buckets_indices = fn(&self): FullBucketsIndices {
+        return .{
+            .current_group = Group.load_aligned(self.ctrl_ptr(0)).match_full().iter(),
+            .group_first_index = 0,
+            .ctrl = self.ctrl_ptr(0),
+            .items = self.items,
+        };
+    };
+
+    test full_buckets_indices {
+        for ([_]usize{ 0, 3, 7, 100 }) |n| {
+            let mut table = with_keys(@max(n, 1), n);
+            defer free_test_table(&mut table);
+            let mut seen: usize = 0;
+            let mut iter = table.full_buckets_indices();
+            while (iter.next()) |index| {
+                @expect(table.is_bucket_full(index));
+                seen += 1;
+            }
+            @expect(seen == n);
+            @expect(iter.next() == .empty);
+        }
+        let mut none = empty().full_buckets_indices();
+        @expect(none.next() == .empty);
+    }
+
+    /// Allocates a new, empty table with at least enough capacity for `capacity` elements,
+    /// to move this table's elements into.
+    @[inline(.always)] const prepare_resize = fn(
+        &self,
+        allocator: Allocator,
+        table_layout: TableLayout,
+        capacity: usize,
+    ): Result(RawTableInner, AllocError) {
+        @assert(self.items <= capacity);
+        return with_capacity(allocator, table_layout, capacity);
+    };
+
+    test prepare_resize {
+        let mut table = with_keys(8, 5);
+        defer free_test_table(&mut table);
+        let mut bigger = table.prepare_resize(std.testing.allocator, .new(u64), 50)?;
+        defer bigger.free_buckets(std.testing.allocator, .new(u64));
+        @expect(bigger.num_buckets() == 64 and bigger.items == 0);
+        @expect(table.items == 5);
+    }
+
+    /// Reserves or rehashes to make room for `additional` more elements.
+    ///
+    /// This uses dynamic dispatch to reduce the amount of
+    /// code generated, but it is eliminated by LLVM optimizations when inlined.
+    ///
+    /// Rehashes in place when at most half the capacity is used (reclaiming the slots held by
+    /// `Tag.deleted` entries), otherwise grows to the next size up. On failure the table is left
+    /// unchanged.
+    ///
+    /// `hasher` returns the hash of the element in the given full bucket. `allocator` and `layout`
+    /// must be the ones that were used to allocate this table.
+    @[inline(.always)] const reserve_rehash_inner = fn(
+        &mut self,
+        allocator: Allocator,
+        additional: usize,
+        hasher: &dyn Fn(table: &RawTableInner, index: usize): u64,
+        layout: TableLayout,
+    ): Result(void, AllocError) {
+        let .some(|new_items|) = math.checked_add(self.items, additional) else return .fail(
+            .out_of_memory,
+        );
+        let full_capacity = bucket_mask_to_capacity(self.bucket_mask);
+        if (new_items <= full_capacity / 2) {
+            // Rehash in place without re-allocating if we have plenty of spare
+            // capacity that is locked up due to DELETED entries.
+            self.rehash_in_place(hasher, layout.size);
+            return .done;
+        }
+
+        // Otherwise, conservatively resize to at least the next size up
+        // to avoid churning deletes into frequent rehashes.
+        return self.resize_inner(allocator, @max(new_items, full_capacity + 1), hasher, layout);
+    };
+
+    test reserve_rehash_inner "rehashes in place when deletes hold the space" {
+        // Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        let mut table = with_keys(28, 28);
+        defer free_test_table(&mut table);
+        for (0..20) |key| {
+            table.erase(find_key(&table, @as(u64, key)).unwrap());
+        }
+        let ctrl = table.ctrl;
+        table.reserve_rehash_inner(std.testing.allocator, 1, &hasher, .new(u64))?;
+        @expect(table.ctrl == ctrl);
+        @expect(table.items == 8);
+        @expect(table.growth_left == 28 - 8);
+        verify(&table, 20, 28);
+    }
+
+    test reserve_rehash_inner "grows when the table is busy" {
+        // Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        let mut table = with_keys(7, 7);
+        defer free_test_table(&mut table);
+        table.reserve_rehash_inner(std.testing.allocator, 1, &hasher, .new(u64))?;
+        @expect(table.num_buckets() == 16);
+        @expect(table.items == 7 and table.growth_left == 14 - 7);
+        verify(&table, 0, 7);
+    }
+
+    test reserve_rehash_inner "grows from empty through many inserts" {
+        // Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        let mut table = empty();
+        defer free_test_table(&mut table);
+        for (0..2000) |key| {
+            if (table.growth_left == 0) {
+                table.reserve_rehash_inner(std.testing.allocator, 1, &hasher, .new(u64))?;
+            }
+            _ = insert_key(&mut table, @as(u64, key));
+        }
+        @expect(table.items == 2000);
+        verify(&table, 0, 2000);
+    }
+
+    test reserve_rehash_inner "reports overflow and leaves the table alone" {
+        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        let mut table = with_keys(7, 7);
+        defer free_test_table(&mut table);
+        let result = table.reserve_rehash_inner(
+            std.testing.allocator,
+            math.max_int(usize),
+            &hasher,
+            .new(u64),
+        );
+        @expect(result == .fail(.out_of_memory));
+        verify(&table, 0, 7);
+    }
+
+    /// Allocates a new table of a different size and moves the contents of the
+    /// current table into it.
+    ///
+    /// This uses dynamic dispatch to reduce the amount of
+    /// code generated, but it is eliminated by LLVM optimizations when inlined.
+    ///
+    /// `capacity` must be at least `self.items`, otherwise this function may never return
+    /// (see `find_insert_index`). On failure the table is left unchanged.
+    ///
+    /// `allocator` and `layout` must be the ones that were used to allocate this table.
+    @[inline(.always)] const resize_inner = fn(
+        &mut self,
+        allocator: Allocator,
+        capacity: usize,
+        hasher: &dyn Fn(table: &RawTableInner, index: usize): u64,
+        layout: TableLayout,
+    ): Result(void, AllocError) {
+        @assert(capacity >= self.items);
+        let mut new_table = self.prepare_resize(allocator, layout, capacity)?;
+
+        let mut iter = self.full_buckets_indices();
+        while (iter.next()) |full_byte_index| {
+            let hash = hasher(self, full_byte_index);
+
+            // We can use a simpler version of insert() here since:
+            // 1. There are no DELETED entries.
+            // 2. We know there is enough space in the table.
+            // 3. All elements are unique.
+            // 4. We set `growth_left` and `items` of the new table after the loop.
+            let new_index = new_table.prepare_insert_index(hash).first;
+            @memcpy(
+                @sliceFromPtr(new_table.bucket_ptr(new_index, layout.size), layout.size),
+                @sliceFromPtr(self.bucket_ptr(full_byte_index, layout.size), layout.size),
+            );
+        }
+
+        new_table.growth_left -= self.items;
+        new_table.items = self.items;
+
+        // Every element has been moved so the old allocation can go
+        let old = *self;
+        *self = new_table;
+        if (!old.is_empty_singleton()) {
+            let mut old_table = old;
+            old_table.free_buckets(allocator, layout);
+        }
+        return .done;
+    };
+
+    test resize_inner {
+        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        let mut table = with_keys(7, 7);
+        defer free_test_table(&mut table);
+        table.resize_inner(std.testing.allocator, 100, &hasher, .new(u64))?;
+        @expect(table.num_buckets() == 128);
+        @expect(table.items == 7 and table.growth_left == 112 - 7);
+        verify(&table, 0, 7);
+
+        table.resize_inner(std.testing.allocator, 7, &hasher, .new(u64))?;
+        @expect(table.num_buckets() == 8);
+        verify(&table, 0, 7);
+    }
+
+    test resize_inner "leaves the table unchanged when allocation fails" {
+        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        let mut failing: std.testing.FailingAllocator(.{ .fail_index = .of(1uz) }) =
+            .new(std.testing.allocator);
+        let allocator = failing.allocator();
+        let layout: TableLayout = .new(u64);
+        let mut table = with_capacity(allocator, layout, 7)?;
+        defer table.free_buckets(allocator, layout);
+        for (0..7) |key| {
+            _ = insert_key(&mut table, @as(u64, key));
+        }
+        let ctrl = table.ctrl;
+        @expect(table.resize_inner(allocator, 100, &hasher, layout) == .fail(.out_of_memory));
+        @expect(table.ctrl == ctrl);
+        verify(&table, 0, 7);
+    }
+
+    /// Rehashes the contents of the table in place (i.e. without changing the allocation).
+    ///
+    /// This uses dynamic dispatch to reduce the amount of
+    /// code generated, but it is eliminated by LLVM optimizations when inlined.
+    ///
+    /// `size_of` must be the size of the elements stored in the table, and the table must
+    /// already be allocated.
+    const rehash_in_place = fn(
+        &mut self,
+        hasher: &dyn Fn(table: &RawTableInner, index: usize): u64,
+        size_of: usize,
+    ): void {
+        self.prepare_rehash_in_place();
+
+        // At this point, DELETED elements are elements that we haven't
+        // rehashed yet. Find them and re-insert them at their ideal position.
+        outer: for (0..self.num_buckets()) |i| {
+            if (*self.ctrl_ptr(i) != Tag.deleted) continue;
+
+            let i_p = self.bucket_ptr(i, size_of);
+            loop {
+                let hash = hasher(self, i); // Hash the current item
+                let new_i = self.find_insert_index(hash); // Search for a suitable place to put it
+
+                // Probing works by scanning through all of the control bytes in groups,
+                // which may not be aligned to the group size. If both the new and old
+                // position fall within the same unaligned group, then there is no benefit
+                // in moving it and we can just continue to the next item.
+                if (self.is_in_same_group(i, new_i, hash)) {
+                    @branchHint(.likely);
+                    self.set_ctrl_hash(i, hash);
+                    continue :outer;
+                }
+
+                let new_i_p = self.bucket_ptr(new_i, size_of);
+
+                // We are moving the current item to a new position. Write
+                // our H2 to the control byte of the new position.
+                let prev_ctrl = self.replace_ctrl_hash(new_i, hash);
+                if (prev_ctrl == Tag.empty) {
+                    // If the target slot is empty, simply move the current element
+                    // into the new slot and clear the old control byte.
+                    self.set_ctrl(i, Tag.empty);
+                    @memcpy(@sliceFromPtr(new_i_p, size_of), @sliceFromPtr(i_p, size_of));
+                    continue :outer;
+                }
+
+                // If the target slot is occupied, swap the two elements and then continue
+                // processing the element that we just swapped into the old slot.
+                @assert(prev_ctrl == Tag.deleted);
+                swap_nonoverlapping(i_p, new_i_p, size_of);
+            }
+        }
+
+        self.growth_left = bucket_mask_to_capacity(self.bucket_mask) - self.items;
+    };
+
+    test rehash_in_place {
+        // TODO(tcs) #1060: Same as `hash_key`, which a closure can't call since it's `@[testing]`.
+        let hasher = fn(table: &RawTableInner, index: usize): u64 {
+            return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
+        };
+
+        for ([_]usize{ 3, 28, 112 }) |capacity| {
+            let mut table = with_keys(capacity, capacity);
+            defer free_test_table(&mut table);
+            // Erase every other key so tombstones and moved elements mix
+            let mut key: usize = 0;
+            while (key < capacity) : (key += 2) {
+                table.erase(find_key(&table, @intCast(u64, key)).unwrap());
+            }
+            let items = table.items;
+            table.rehash_in_place(&hasher, @sizeOf(u64));
+            @expect(table.items == items);
+            @expect(table.growth_left == bucket_mask_to_capacity(table.bucket_mask) - items);
+            for (table.ctrl_slice()[0..table.num_buckets()]) |tag| {
+                @expect(tag != Tag.deleted);
+            }
+            for (0..capacity) |k| {
+                let found = find_key(&table, @intCast(u64, k));
+                @expect((found == .empty) == (k % 2 == 0));
+            }
+            verify_mirror(&table);
+        }
+    }
+};
+
+/// Swaps `len` bytes between two non-overlapping regions.
+@[inline(.always)] const swap_nonoverlapping = fn(a: ^mut u8, b: ^mut u8, len: usize): void {
+    for (0..len) |i| {
+        let tmp = a[i];
+        a[i] = b[i];
+        b[i] = tmp;
+    }
+};
+
+/// Iterator over the indices of the full buckets in a table.
+///
+/// Must not outlive the table it was made from, and the table must not change while it's in use.
+const FullBucketsIndices = struct {
+    /// Mask of full buckets in the current group. Bits are cleared from this
+    /// mask as each element is processed.
+    current_group: control.BitMaskIter(Group.Mask),
+
+    /// Index of the first bucket of the current group, relative to the start of the control bytes.
+    group_first_index: usize,
+
+    /// Pointer to the current group of control bytes, aligned to `Group.width`.
+    ctrl: ^mut Tag,
+
+    /// Number of full buckets left to yield.
+    items: usize,
+
+    /// The index of the next full bucket.
+    pub const next = fn(&mut self): Option(usize) {
+        if (self.items == 0) return .empty;
+        self.items -= 1;
+        loop {
+            if (self.current_group.next()) |index| {
+                return .of(self.group_first_index + index);
+            }
+
+            // We might read past self.end up to the next group boundary,
+            // but this is fine because it only occurs on tables smaller
+            // than the group size where the trailing control bytes are all
+            // EMPTY. On larger tables self.end is guaranteed to be aligned
+            // to the group size (since tables are power-of-two sized).
+            self.ctrl += Group.width;
+            self.current_group = Group.load_aligned(self.ctrl).match_full().iter();
+            self.group_first_index += Group.width;
+        }
+    };
+};
+
+/// Helps spread the tags with a `key`
+@[testing] const mix = fn(key: u64): u64 {
+    return key *% 0x9e37_79b9_7f4a_7c15;
+};
+
+/// The hasher for test tables, whose buckets each hold their key as a `u64`.
+@[testing] const hash_key = fn(table: &RawTableInner, index: usize): u64 {
+    return mix(table.bucket(u64, index).read());
+};
+
+@[testing] const insert_key = fn(table: &mut RawTableInner, key: u64): usize {
+    let hash = mix(key);
+    let .{ .first = |index|, .second = |old_ctrl| } = table.prepare_insert_index(hash);
+    table.record_item_insert_at(index, old_ctrl, .new(hash));
+    table.bucket(u64, index).write(key);
+    return index;
+};
+
+@[testing] const find_key = fn(table: &RawTableInner, key: u64): Option(usize) {
+    let eq = fn(index: usize): bool {
+        return table.bucket(u64, index).read() == key;
+    };
+
+    return table.find_inner(mix(key), &eq);
+};
+
+/// A table of `u64` keys with room for `capacity`, holding the keys `0..n`.
+@[testing] const with_keys = fn(capacity: usize, n: usize): RawTableInner {
+    let mut table = RawTableInner.with_capacity(
+        std.testing.allocator,
+        .new(u64),
+        capacity,
+    ).unwrap();
+    for (0..n) |key| {
+        _ = insert_key(&mut table, @intCast(key));
+    }
+    return table;
+};
+
+@[testing] const free_test_table = fn(table: &mut RawTableInner): void {
+    if (!table.is_empty_singleton()) table.free_buckets(std.testing.allocator, .new(u64));
+};
+
+/// Checks that each bucket's mirrored control byte matches it.
+@[testing] const verify_mirror = fn(table: &RawTableInner): void {
+    for (0..table.num_buckets()) |i| {
+        let mirror = ((i -% Group.width) & table.bucket_mask) + Group.width;
+        @expect(*table.ctrl_ptr(i) == *table.ctrl_ptr(mirror));
+    }
+};
+
+/// Checks the table holds exactly the keys `first..last`, each under its own tag,
+/// with consistent counters and mirrored control bytes.
+@[testing] const verify = fn(table: &RawTableInner, first: usize, last: usize): void {
+    @expect(table.items == last - first);
+    @expect(table.items + table.growth_left <= bucket_mask_to_capacity(table.bucket_mask));
+    let mut full: usize = 0;
+    for (0..table.num_buckets()) |i| {
+        if (table.is_bucket_full(i)) {
+            full += 1;
+            @expect(*table.ctrl_ptr(i) == Tag.new(hash_key(table, i)));
+        }
+    }
+    @expect(full == table.items);
+    for (first..last) |key| {
+        @expect(find_key(table, @intCast(u64, key)) != .empty);
+    }
+    verify_mirror(table);
 };
