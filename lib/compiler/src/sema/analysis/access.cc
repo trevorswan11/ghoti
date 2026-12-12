@@ -402,8 +402,8 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
     }
 
     // A volatile struct's fields are volatile too
-    auto& declared{*comp_.ctx().pool.with_volatile(
-        type.get_data().as<sema::types::struct_t>().type_at(index), type.is_volatile())};
+    const auto& st{type.get_data().as<sema::types::struct_t>()};
+    auto&       declared{*comp_.ctx().pool.with_volatile(st.type_at(index), type.is_volatile())};
 
     // Through a `mut?` pointer an array field's elements read as immutable
     auto&      field_type{object.pointee->is_poly()
@@ -415,6 +415,9 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
         .pointee    = &field_type,
         .is_mutable = base.is_mutable,
         .alignment  = base.alignment,
+        .ranged     = st.valid_of(index).transform([&](const sema::valid_range& valid) {
+            return ranged_field{.valid = valid, .name = st.field_names[index]};
+        }),
     };
 }
 
@@ -1384,6 +1387,16 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
                             sema::error::ILLEGAL_VECTOR_LANE_ADDRESS,
                             fmt::format("cannot take {} a vector lane; read it into a local first",
                                         is_pointer ? "the address of" : "a reference to"));
+    }
+
+    if (is_mut && slot.ranged) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::EXCLUDED_FIELD_ADDRESS,
+                            fmt::format("cannot take a mutable {} field '{}', which excludes some "
+                                        "values; assign the field instead",
+                                        is_pointer ? "address of" : "reference to",
+                                        slot.ranged->name));
     }
 
     if (slot.packed) {

@@ -1652,6 +1652,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A union with more empty variants than the pointer has spare values keeps a separate tag, as `Option(Option(&T))` does
 - A tagged union also keeps its tag in the values a `bool`, an exhaustive enum or another union's tag never takes, and a union that used some of a payload's spare values hands on the rest. `Option(bool)` is 1 byte, as are `Option(Option(bool))` and `Option(E)` for an `E` backed by a `u8`, and `Option(Option(u8))` is 2 (#1006)
     - Only the layout of an `Option` of a reference or a thin function is promised. Every other tagged union's layout is unspecified and may change
+- `@[excludes(n)]` and `@[excludes(lo..=hi)]` on an integer field of a struct name values the field never holds, which a tagged union around the struct keeps its tag in: `Option` of a struct with an `@[excludes(0)]` `u32` is 4 bytes (#1007)
+    - Every write is checked. A struct literal, a default, `with`, an assignment or a compound assignment of an excluded value is an error when the value is known at compile time, and a panic in safe builds otherwise
+    - The field can't be borrowed where it could be written: `&mut s.field`, `^mut s.field`, a `|&mut v|` capture of it and a `&mut self` method called on it are errors
+    - `@typeInfo` shows it as the field's `excludes`, an `Option(std.meta.ExcludedRange)`, and `@Struct` keeps it
+    - It isn't allowed in an `extern` or `packed` struct, on a union's variant, or on a field that isn't an integer of 1 to 128 bits
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)

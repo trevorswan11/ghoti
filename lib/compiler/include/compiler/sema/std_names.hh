@@ -40,6 +40,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"VectorInfo", "std.meta.VectorInfo"},
     std_name{"StructInfo", "std.meta.StructInfo"},
     std_name{"StructFieldInfo", "std.meta.StructFieldInfo"},
+    std_name{"ExcludedRange", "std.meta.ExcludedRange"},
     std_name{"UnionInfo", "std.meta.UnionInfo"},
     std_name{"UnionFieldInfo", "std.meta.UnionFieldInfo"},
     std_name{"EnumInfo", "std.meta.EnumInfo"},

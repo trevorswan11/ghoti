@@ -91,6 +91,12 @@ struct vector_lane_at {
 };
 
 // An addressable slot that loads read and stores write
+// A field with `@[excludes(...)]`, which every write is checked against
+struct ranged_field {
+    sema::valid_range valid;
+    std::string_view  name;
+};
+
 struct place {
     gir::value                 address;
     gsl::not_null<sema::type*> pointee;
@@ -104,6 +110,8 @@ struct place {
     stdx::option<vector_lane_at> lane{};
     // Reached through a `^align(n)` pointer or `[]align(n)` slice, read and written as `n`-aligned
     stdx::option<sema::alignment> alignment{};
+    // A field that may not hold every value of its type, so it's never borrowed mutably
+    stdx::option<ranged_field> ranged{};
 };
 
 // The index of the field `name` among `names`, none when there is no such field

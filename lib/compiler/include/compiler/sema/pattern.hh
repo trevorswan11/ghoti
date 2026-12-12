@@ -64,6 +64,8 @@ struct capture_site {
     bool           place_is_bit_packed{false};
     // Reached through a reference or pointer, whose memory is its own, whatever holds it
     bool behind_deref{false};
+    // The `@[excludes(...)]` field it binds, which is never borrowed mutably
+    stdx::option<std::string_view> excluding_field{};
 };
 
 struct node {

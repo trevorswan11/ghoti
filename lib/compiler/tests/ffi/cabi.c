@@ -10,6 +10,7 @@
 
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define FIELDS_EQ1(a, b, f0) ((a).f0 == (b).f0)

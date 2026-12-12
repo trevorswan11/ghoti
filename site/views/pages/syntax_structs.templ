@@ -202,4 +202,26 @@ const loggable_fields = fn(comptime T: type): usize {
 };` }
 		</code>
 	</pre>
+	<h2>Excluded values</h2>
+	<ul>
+		<li><code>{ "@[excludes(n)]" }</code> on an integer field names a value the field never holds, and <code>{ "@[excludes(lo..=hi)]" }</code> a run of them. The argument folds at compile time, per instance of a type constructor</li>
+		<li>Every write is checked: a struct literal, a default, <code>with</code>, an assignment and a compound assignment like <code>{ "+=" }</code>. A value known at compile time is an error, and any other panics in safe builds</li>
+		<li>The field can't be borrowed where it could be written: <code>{ "&mut s.field" }</code>, <code>{ "^mut s.field" }</code>, a <code>{ "|&mut v|" }</code> capture and a <code>{ "&mut self" }</code> method call are errors. Reading it and <code>{ "&s.field" }</code> work as usual</li>
+		<li>A <a href="/doc/syntax/unions">tagged union</a> around the struct keeps its tag in the excluded values, so <code>Option</code> of it is no bigger than the struct</li>
+		<li><code>{ "@typeInfo" }</code> shows it as the field's <code>excludes</code>, an <code>Option(builtin.ExcludedRange)</code>, and <code>{ "@Struct" }</code> keeps it</li>
+		<li>It isn't allowed in an <code>extern</code> or <code>packed</code> struct, or on a union's variant</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Percent = struct {
+    @[excludes(101..=255)]
+    value: u8,
+};
+
+const half: Percent = .{ .value = 50 };
+// const over: Percent = .{ .value = 150 }; // error: Field 'value' excludes the value 150
+
+// @sizeOf(Option(Percent)) == 1` }
+		</code>
+	</pre>
 }

@@ -65,6 +65,15 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto written_type(const module_t& m, gsl::span<const inst_id> body)
     -> stdx::option<well_known>;
 
+// A range's bounds as its record lists them
+struct range_bounds {
+    stdx::option<ref> lo;
+    stdx::option<ref> hi;
+    bool              inclusive;
+};
+
+[[nodiscard]] auto range_bounds_of(const module_t& m, inst_id range) -> range_bounds;
+
 // A function's `impl I` parameter bounds, read where its record lists them
 [[nodiscard]] auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound>;
 
