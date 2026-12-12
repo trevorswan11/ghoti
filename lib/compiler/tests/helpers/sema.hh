@@ -72,13 +72,18 @@ struct sema_test_context {
     template <sema::types::mutability_modifiers Mutability = sema::types::mut::CONSTANT,
               typename... Markers>
     [[nodiscard]] auto get_type(sema::type_kind kind, Markers&&... markers) -> auto& {
-        return *sema_ctx.pool[{kind, Mutability, std::forward<Markers>(markers)...}];
+        // A builtin kind is resolved, as one Sema hasn't made yet has no data to read
+        auto& type{*sema_ctx.pool[{kind, Mutability, std::forward<Markers>(markers)...}]};
+        if constexpr (sizeof...(Markers) == 0) {
+            if (!type.is_resolved()) { type.template resolve<sema::types::builtin_type>(); }
+        }
+        return type;
     }
 
-    // The pooled `iN` / `uN` integer type
+    // The pooled `iN` / `uN` integer type, resolved, since one Sema hasn't made yet has no width
     template <sema::types::mutability_modifiers Mutability = sema::types::mut::CONSTANT>
     [[nodiscard]] auto get_int_type(u16 bits, bool is_signed) -> auto& {
-        return *sema_ctx.pool[{sema::type_kind::INT, Mutability, bits, is_signed}];
+        return sema_ctx.get_int(bits, is_signed, Mutability);
     }
 };
 
