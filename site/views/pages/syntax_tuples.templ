@@ -59,7 +59,7 @@ let t = .{ 1, "one", true };` }
 	<h2>Patterns</h2>
 	<ul>
 		<li>A <a href="/doc/syntax/match">match</a> on a tuple lists one pattern per element, <code>{ ".{ p0, p1 }" }</code>, and each may be any pattern</li>
-		<li><code>{ "let .{ |x|, |y| } = t;" }</code> destructures one. <code>{ "|&x|" }</code> and <code>{ "|&mut x|" }</code> bind into the tuple's elements when it is a place</li>
+		<li><code>{ "let .{ |x|, |y| } = t;" }</code> destructures one. <code>{ "|mut x|" }</code> makes that name a mutable copy, and <code>{ "|&x|" }</code> and <code>{ "|&mut x|" }</code> bind into the tuple's elements when it is a place</li>
 		<li>A written <code>{ "match (.{ a, b })" }</code> is still a list of values, each matched where it lives. A tuple bound to a name first is one value</li>
 	</ul>
 	<pre>
