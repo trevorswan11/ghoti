@@ -2195,6 +2195,10 @@ class analyzer {
     [[nodiscard]] auto builtin_this(const source& src) -> result<operand>;
     // Resolves what `@sizeOf(type)` needs, reporting a layout that depends on itself
     [[nodiscard]] auto layout_ready(sema::type& type, const source& src) -> result<void>;
+    // `p + n`'s type, keeping only the alignment the step leaves `p`'s address
+    [[nodiscard]] auto stepped_pointer(sema::type&    ptr_type,
+                                       const operand& count,
+                                       const source&  src) -> result<gsl::not_null<sema::type*>>;
     // `op` as `target`, a pointer or slice like it at a smaller alignment, none otherwise
     [[nodiscard]] auto
     lowered_alignment(const operand& op, sema::type& from, sema::type& target, const source& src)

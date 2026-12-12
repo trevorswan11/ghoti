@@ -149,4 +149,33 @@ TEST_CASE("An auto pattern under an aligned pointer or slice keeps the alignment
     )") == 0);
 }
 
+TEST_CASE("A pointer stepped by `n` keeps only the alignment the step leaves it (#1055)") {
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        pub const one = fn(p: ^align(16) u32): u32 { return *(p + 1); };
+        pub const four = fn(p: ^align(16) u32): u32 { return *(p + 4); };
+        pub const back = fn(p: ^align(16) u32): u32 { return *(p - 2); };
+        pub const any = fn(p: ^align(16) u16, n: usize): u16 { return *(p + n); };
+    )")};
+    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = codegen::opt_level::O0}))};
+    const auto ir{helpers::ir_text(*llvm_mod)};
+    INFO(ir);
+    CHECK(ir.contains("load i32, ptr %ptr.step, align 4"));
+    CHECK(ir.contains("load i32, ptr %ptr.step, align 16"));
+    CHECK(ir.contains("load i32, ptr %ptr.step, align 8"));
+    CHECK(ir.contains("load i16, ptr %ptr.step, align 2"));
+
+    // `p + 1` no longer promises what an `^align(16)` parameter asks for, and `p + 16` does
+    CHECK(helpers::raised(R"(
+        const take = fn(p: ^align(16) u8): u8 { return *p; };
+        pub const f = fn(p: ^align(16) u8): u8 { return take(p + 1); };
+    )",
+                          sema::error::TYPE_MISMATCH));
+    CHECK_FALSE(helpers::raised(R"(
+        const take = fn(p: ^align(16) u8): u8 { return *p; };
+        pub const f = fn(p: ^align(16) u8): u8 { return take(p + 16); };
+    )",
+                                sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests
