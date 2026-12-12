@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -6,7 +5,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/module/memory_loader.hh"
-#include "compiler/sema/context.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/warnings.hh"
 #include "helpers/analysis.hh"
@@ -29,8 +27,7 @@ const Counter = struct {
 const write = fn(p: &mut i32): void { p = 1; };
 )"};
 
-// The diagnostics of `body` as the statements of a function, with the `unused-mut` warning at
-// `policy`
+// The diagnostics of `body` as the statements of a function
 [[nodiscard]] auto analyzed(std::string_view body, warning_level policy = warning_level::WARN)
     -> helpers::program_diagnostics {
     mod::memory_loader loader;

@@ -114,9 +114,7 @@ class writes {
         return source_span{{mut.line, mut.column}, named};
     }
 
-    // Whether anything in `[from, to)` may write to `name`: an assignment, a `&mut` or `^mut` of
-    // it, a method call on it, a builtin that
-    // writes its operand, or a match or loop over it that captures by `&mut`
+    // Whether anything in `[from, to)` may write to `name`
     [[nodiscard]] auto to(std::string_view name, source_location from, source_location to) const
         -> bool {
         using enum syntax::token_type_t;
