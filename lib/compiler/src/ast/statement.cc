@@ -740,10 +740,21 @@ namespace {
                                    parser.get_current_token());
         }
 
-        params.emplace_back(name, *param_type, is_comptime, false, is_comptime);
+        // `impl(Ts: type...)`: the last parameter may be a pack, bound by the target's spread
+        bool is_pack{false};
+        if (parser.peek_token_is(tt::ELLIPSIS)) {
+            parser.advance();
+            is_pack = true;
+        }
+        params.emplace_back(name, *param_type, is_comptime, is_pack, is_comptime);
         if (!parser.peek_token_is(tt::RPAREN)) {
             TRY(parser.expect_peek(tt::COMMA));
             force_break = parser.peek_token_is(tt::RPAREN); // trailing comma before `)`
+            if (is_pack && !force_break) {
+                return make_syntax_err("A parameter pack must be the last parameter",
+                                       syntax::error::PACK_PARAM_NOT_LAST,
+                                       parser.get_current_token());
+            }
         }
     }
     TRY(parser.expect_peek(tt::RPAREN));

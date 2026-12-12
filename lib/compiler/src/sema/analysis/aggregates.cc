@@ -106,12 +106,9 @@ auto nominal_key_hash::operator()(const nominal_key& key) const noexcept -> u64 
 auto compilation::instance_display_name(const instance& call) -> std::string {
     std::vector<std::string> args;
     for (const auto& binding : call.bindings) {
+        // A `comptime` pack's values are arguments of their own, as they were written
+        for (const auto value : binding.pack_values) { args.emplace_back(display_value(value)); }
         if (!binding.value) { continue; }
-        if (constants().is_type(*binding.value)) {
-            args.emplace_back(ctx_.type_display_name(constants().type_at(*binding.value)));
-            continue;
-        }
-
         args.emplace_back(display_value(*binding.value));
     }
 

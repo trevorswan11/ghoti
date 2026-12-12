@@ -1706,7 +1706,7 @@ auto formatter::where_doc(const std::vector<where_item>& items) -> syntax::doc_i
         for (const auto iface : item.interfaces) { interfaces.emplace_back(format(iface)); }
         docs.emplace_back(doc_manager_.concat(
             {format(*item.subject),
-             doc_manager_.text(": "),
+             doc_manager_.text(item.each ? "...: " : ": "),
              doc_manager_.join(std::move(interfaces), doc_manager_.text(" + "))}));
     }
 
@@ -2599,7 +2599,8 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
                 {doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
                  format(param.name),
                  doc_manager_.text(": "),
-                 format(*param.explicit_type)}));
+                 format(*param.explicit_type),
+                 doc_manager_.text(param.is_pack ? "..." : "")}));
         }
         head.emplace_back(doc_manager_.delimited(
             "(", ")", std::move(params), false, false, node.impl_params_force_break));
@@ -2656,7 +2657,12 @@ auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc
         ast_.end_location_of(id).line,
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
-        [&](usize i) { return node.arguments[i].visit([&](auto h) { return format(h); }); })};
+        [&](usize i) {
+            // `Many(Ts...)` spreads a pack into the type's arguments
+            const auto rendered{node.arguments[i].visit([&](auto h) { return format(h); })};
+            const bool spread{i < node.pack_expansions.size() && node.pack_expansions[i]};
+            return spread ? doc_manager_.concat({rendered, doc_manager_.text("...")}) : rendered;
+        })};
     const auto lone{node.arguments.size() == 1 && !node.args_force_break
                         ? node.arguments.front().as_opt<expr_handle>()
                         : stdx::none};

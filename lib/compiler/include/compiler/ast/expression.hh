@@ -226,6 +226,7 @@ struct where_item {
     stdx::option<explicit_type_id> subject{};
     std::vector<explicit_type_id>  interfaces{}; // the interfaces a type must implement
     stdx::option<expr_handle>      condition{};  // a compile-time `bool` `(condition)`
+    bool                           each{false};  // `Ts...: I`, every element of a pack
 };
 
 struct function_expr {

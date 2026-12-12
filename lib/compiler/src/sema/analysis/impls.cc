@@ -232,7 +232,20 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
         record_reader p{m, m.data_of(param).pl.extra};
         const auto    name{p.str_field()};
         const auto    type_body{p.body_field()};
-        const auto    written{written_type(m, type_body)};
+        p.skip_body();
+        const bool pack{(p.u32_field() & flags::PARAM_PACK) != 0};
+        const auto written{written_type(m, type_body)};
+
+        // A pack of types is checked as one element, a stand-in its `Ts...: I` bounds, named
+        // `Ts...` so the impl reads as `Many(Ts...)`
+        if (pack && written == well_known::type_type) {
+            auto& stand_in{make_stand_in(u, lasting_name(fmt::format("{}...", name)), "impl")};
+            const std::array elements{stand_in.get_ip_index()};
+            stand_ins.emplace_back(&stand_in);
+            a.bind_comptime_pack(param, elements);
+            continue;
+        }
+        if (pack) { return {}; }
         if (written == well_known::type_type) {
             auto& stand_in{make_stand_in(u, name, "impl")};
             a.bind(param, operand{stand_in.get_ip_index()});
@@ -249,16 +262,18 @@ auto compilation::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     for (const auto& item : impl_where(m, entry.inst)) {
         if (item.subject.empty()) { continue; }
         const auto& at{m.src_of(item.bound.back())};
-        auto&       subject{*TRY(a.eval_type(item.subject, at))};
         auto&       iface{*TRY(a.eval_type(item.bound, at))};
         if (iface.get_kind() != sema::type_kind::INTERFACE) { return {}; }
-        if (const auto info{stand_in_of(subject)}) {
-            bound_stand_in(*info, iface);
-            info->written.emplace_back(&iface);
-            if (!info->bound_at) { info->bound_at.emplace(at); }
-            continue;
+        for (const auto subject_type : TRY(a.where_subjects(item.subject, at))) {
+            auto& subject{*subject_type};
+            if (const auto info{stand_in_of(subject)}) {
+                bound_stand_in(*info, iface);
+                info->written.emplace_back(&iface);
+                if (!info->bound_at) { info->bound_at.emplace(at); }
+                continue;
+            }
+            if (stand_in_within(subject)) { add_stand_in_fact(subject, iface); }
         }
-        if (stand_in_within(subject)) { add_stand_in_fact(subject, iface); }
     }
     bool any_bounded{false};
     for (const auto stand_in : stand_ins) {
@@ -440,7 +455,9 @@ auto compilation::impl_params_for(const impl_entry&                     entry,
     // Fixed arguments match when the target, built from the bound parameters, covers this type
     if (unified.fixed && !blanket) {
         analyzer a{*this, *entry.owner};
-        for (usize k{0}; k < shape.params.size(); ++k) { a.bind(shape.params[k], values[k]); }
+        for (usize k{0}; k < shape.params.size(); ++k) {
+            bind_impl_param(a, m, shape.params[k], values[k]);
+        }
         const auto built{TRY(a.eval_type(shape.target, src))};
         if (!covers(*built, target)) { return stdx::option<std::vector<ip::index>>{}; }
     }
@@ -493,8 +510,9 @@ auto compilation::called_ctor(const impl_entry& entry, inst_id call)
     }
 
     if (!ctor_decl) { return stdx::option<ctor_call>{}; }
-    return stdx::option<ctor_call>{
-        ctor_call{.decl = *ctor_decl, .owner = ctor_unit, .args = rec.refs_field()}};
+    const auto args{rec.refs_field()};
+    return stdx::option<ctor_call>{ctor_call{
+        .decl = *ctor_decl, .owner = ctor_unit, .args = args, .pack_mask = rec.words_field()}};
 }
 
 auto compilation::unify_impl_target(const impl_entry&        entry,
@@ -509,11 +527,42 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
     const auto& creator{*n->creator};
     if (creator.owner.get() != ctor->owner.get() || creator.decl != ctor->decl) { return false; }
 
+    // The instance's arguments in order, a pack's values each in its own place
+    std::vector<ip::index> values;
+    for (const auto& binding : creator.bindings) {
+        if (binding.value) {
+            values.emplace_back(*binding.value);
+        } else {
+            values.insert(values.end(), binding.pack_values.begin(), binding.pack_values.end());
+        }
+    }
+    const auto spread{[&](usize j) {
+        return j / 32 < ctor->pack_mask.size() && ((ctor->pack_mask[j / 32] >> (j % 32)) & 1U) != 0;
+    }};
+
     // An argument naming a parameter binds it, a ctor call unifies with the instance passed,
-    // and any other is fixed
-    for (usize j{0}; j < ctor->args.size() && j < creator.bindings.size(); ++j) {
-        ASSERT(creator.bindings[j].value, "a type constructor's arguments are known");
-        const auto value{*creator.bindings[j].value};
+    // and any other is fixed. A pack parameter spread last takes every argument left
+    if (ctor->args.size() >
+        values.size() + (!ctor->args.empty() && spread(ctor->args.size() - 1))) {
+        return false;
+    }
+    for (usize j{0}; j < ctor->args.size(); ++j) {
+        if (spread(j)) {
+            const auto arg{as_inst(ctor->args[j])};
+            const auto param{arg ? std::ranges::find(params, *arg) : params.end()};
+            if (j + 1 != ctor->args.size() || param == params.end()) {
+                unified.fixed = true;
+                return true;
+            }
+            const std::span rest{values.begin() + static_cast<isize>(j), values.end()};
+            auto&           slot{unified.bound[static_cast<usize>(param - params.begin())]};
+            const auto      packed{pack_array(rest)};
+            if (slot && *slot != packed) { return false; }
+            slot.emplace(packed);
+            return true;
+        }
+        if (j >= values.size()) { return false; }
+        const auto value{values[j]};
         const auto arg{as_inst(ctor->args[j])};
         const auto param{arg ? std::ranges::find(params, *arg) : params.end()};
         if (param != params.end()) {
@@ -535,6 +584,33 @@ auto compilation::unify_impl_target(const impl_entry&        entry,
         unified.fixed = true;
     }
     return true;
+}
+
+auto compilation::pack_array(gsl::span<const ip::index> values) -> ip::index {
+    std::vector<stdx::option<ip::index>> elements(values.begin(), values.end());
+    const bool                           types{
+        std::ranges::all_of(values, [&](ip::index v) { return constants().is_type(v); })};
+    auto& element{types || values.empty() ? ctx_.get_builtin_resolved_type(sema::type_kind::TYPE)
+                                          : *constants().value_at(values.front()).type};
+    auto& array{ctx_.get_array(sema::types::mut::CONSTANT, false, values.size(), element)};
+    return constants().intern(ip::aggregate_value{std::move(elements)}, array);
+}
+
+auto compilation::bind_impl_param(analyzer& a, const module_t& m, inst_id param, ip::index value)
+    -> void {
+    record_reader p{m, m.data_of(param).pl.extra};
+    p.skip_str();
+    p.skip_body();
+    p.skip_body();
+    if ((p.u32_field() & flags::PARAM_PACK) == 0) {
+        a.bind(param, operand{value});
+        return;
+    }
+    std::vector<ip::index> values;
+    for (const auto element : constants().value_at(value).data.as<ip::aggregate_value>().elements) {
+        values.emplace_back(*element);
+    }
+    a.bind_comptime_pack(param, values);
 }
 
 auto compilation::impl_param_type(const impl_entry& entry, inst_id param)
@@ -1493,7 +1569,7 @@ auto compilation::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     analyzer a{*this, *entry.owner};
     // An interface argument may name the impl's parameters, as in `impl(T: type) Eq(T) for Box(T)`
     for (usize k{0}; k < params.size() && k < shape.params.size(); ++k) {
-        a.bind(shape.params[k], params[k]);
+        bind_impl_param(a, m, shape.params[k], params[k]);
     }
     auto& interface{*TRY(a.eval_type(shape.interface, m.src_of(entry.inst)))};
     if (interface.is_poison()) { return stdx::err{stop::POISON}; }
@@ -1592,7 +1668,7 @@ auto compilation::enter_impl(impl_instance& applied, analyzer& a) -> void {
     const auto shape{shape_of(*applied.entry->owner->uir, applied.entry->inst)};
     a.enter(impl_context(applied));
     for (usize i{0}; i < shape.params.size(); ++i) {
-        a.bind(shape.params[i], operand{applied.params[i]});
+        bind_impl_param(a, *applied.entry->owner->uir, shape.params[i], applied.params[i]);
     }
 }
 
