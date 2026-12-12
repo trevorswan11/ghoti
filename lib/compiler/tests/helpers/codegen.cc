@@ -84,15 +84,16 @@ const isolated_cache ISOLATED_CACHE;
     auto        target_opts{ctx.target_opts};
     if (triple) { target_opts.triple_str = std::move(triple); }
 
-    test_ctx.program.emplace(analyze_files(*test_ctx.loader,
-                                           test_ctx.root_path,
-                                           {.target_opts       = target_opts,
-                                            .runtime_safety    = ctx.runtime_safety,
-                                            .testing           = for_tests,
-                                            .build_mode        = ctx.build_mode,
-                                            .entry             = entry,
-                                            .deprecated_policy = ctx.deprecated_policy},
-                                           test_ctx.libraries));
+    test_ctx.program.emplace(
+        analyze_files(*test_ctx.loader,
+                      test_ctx.root_path,
+                      {.target_opts       = target_opts,
+                       .runtime_safety    = ctx.runtime_safety,
+                       .testing           = for_tests,
+                       .build_mode        = ctx.build_mode,
+                       .entry             = entry,
+                       .deprecated_policy = ctx.warnings.of(sema::error::DEPRECATED_USE)},
+                      test_ctx.libraries));
     auto& run{**test_ctx.program};
     if (!run.out->succeeded()) {
         return codegen::make_codegen_err(fmt::format("{}", run.out->diagnostics),

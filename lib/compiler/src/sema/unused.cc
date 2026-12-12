@@ -72,6 +72,139 @@ class spellings {
     std::deque<std::string>                                                      owned_;
 };
 
+// The builtins that write to an operand they take as it is, with no `&mut` at the call
+constexpr std::array<std::string_view, 17> WRITING_BUILTINS{
+    "@field",
+    "@memcpy",
+    "@memset",
+    "@memmove",
+    "@maskedStore",
+    "@scatter",
+    "@atomicStore",
+    "@atomicRmw",
+    "@cmpxchgWeak",
+    "@cmpxchgStrong",
+    "@cVaStart",
+    "@cVaArg",
+    "@cVaCopy",
+    "@cVaEnd",
+    "@export",
+    "@llvmIntrinsic",
+    "@call",
+};
+
+// The tokens of a file in order, for telling what may write to a name from what only reads it
+class writes {
+  public:
+    explicit writes(std::string_view source) {
+        syntax::lexer lexer{source};
+        for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
+             token = lexer.advance()) {
+            if (token.type != syntax::token_type_t::COMMENT) { tokens_.emplace_back(token); }
+        }
+    }
+
+    // The `mut` right before the name at `named`, which removing makes the name immutable
+    [[nodiscard]] auto mut_before(source_location named) const -> stdx::option<source_span> {
+        const auto at{first_at(named)};
+        if (at == 0 || at >= tokens_.size() || tokens_[at - 1].type != syntax::token_type_t::MUT) {
+            return stdx::none;
+        }
+        const auto& mut{tokens_[at - 1]};
+        return source_span{{mut.line, mut.column}, named};
+    }
+
+    // Whether anything in `[from, to)` may write to `name`
+    [[nodiscard]] auto to(std::string_view name, source_location from, source_location to) const
+        -> bool {
+        using enum syntax::token_type_t;
+        const auto first{first_at(from)};
+        const auto inside{[&](usize i) {
+            return i < tokens_.size() && source_location{tokens_[i].line, tokens_[i].column} < to;
+        }};
+
+        // A capture by `&mut` anywhere in the scope may alias whatever its construct takes apart
+        bool aliasing{false};
+        for (usize i{first}; inside(i) && !aliasing; ++i) {
+            if (tokens_[i].type == ASM) { return true; }
+            aliasing = tokens_[i].type == BW_OR && inside(i + 1) && takes_mutably(tokens_[i + 1]);
+        }
+
+        // Each open `(`, and whether it holds what a `match`, `if` or loop takes apart
+        std::vector<bool> operands;
+        usize             open_operands{0};
+        for (usize i{first}; inside(i); ++i) {
+            const auto& token{tokens_[i]};
+            const auto  previous{i == 0 ? END : tokens_[i - 1].type};
+            if (token.type == LPAREN) {
+                const bool writes_field{
+                    i > 0 && std::ranges::contains(WRITING_BUILTINS, tokens_[i - 1].slice)};
+                const bool taken{previous == MATCH || previous == IF || previous == WHILE ||
+                                 previous == FOR ||
+                                 (previous == COMPTIME && i > 1 && tokens_[i - 2].type == MATCH)};
+                operands.push_back(writes_field || (taken && aliasing));
+                open_operands += operands.back() ? 1 : 0;
+                continue;
+            }
+            if (token.type == RPAREN && !operands.empty()) {
+                open_operands -= operands.back() ? 1 : 0;
+                operands.pop_back();
+                continue;
+            }
+            if (token.type != IDENT || token.slice != name || previous == DOT) { continue; }
+            if (open_operands != 0 || (aliasing && previous == ASSIGN)) { return true; }
+            if (i > 0 && takes_mutably(tokens_[i - 1])) { return true; }
+            if (written_through(i + 1)) { return true; }
+        }
+        return false;
+    }
+
+  private:
+    [[nodiscard]] static auto takes_mutably(const syntax::token_t& token) -> bool {
+        using enum syntax::token_type_t;
+        return token.type == AND_MUT || token.type == CARET_MUT || token.type == AND_MUT_POLY ||
+               token.type == CARET_MUT_POLY;
+    }
+
+    // Whether the fields, elements and calls after a name end in a write to it
+    [[nodiscard]] auto written_through(usize at) const -> bool {
+        using enum syntax::token_type_t;
+        const auto type{[&](usize i) { return i < tokens_.size() ? tokens_[i].type : END; }};
+        while (true) {
+            if (type(at) == DOT) {
+                // A method may take its receiver by `&mut`
+                if (type(at + 1) == IDENT && type(at + 2) == LPAREN) { return true; }
+                at += 2;
+                continue;
+            }
+            if (type(at) == LBRACKET) {
+                usize depth{0};
+                for (; at < tokens_.size(); ++at) {
+                    depth += type(at) == LBRACKET ? 1 : 0;
+                    depth -= type(at) == RBRACKET ? 1 : 0;
+                    if (depth == 0) { break; }
+                }
+                ++at;
+                continue;
+            }
+            break;
+        }
+        return type(at) == ASSIGN || syntax::token_type::get_compound_base_op(type(at)).has_value();
+    }
+
+    // The first token at or after `at`
+    [[nodiscard]] auto first_at(source_location at) const -> usize {
+        const auto found{
+            std::ranges::lower_bound(tokens_, at, {}, [](const syntax::token_t& token) {
+                return source_location{token.line, token.column};
+            })};
+        return static_cast<usize>(found - tokens_.begin());
+    }
+
+  private:
+    std::vector<syntax::token_t> tokens_;
+};
+
 [[nodiscard]] auto exempt(std::string_view name) -> bool {
     return name.empty() || name.starts_with('_');
 }
@@ -79,7 +212,8 @@ class spellings {
 // Builds the list for one module
 class finder {
   public:
-    explicit finder(const mod::module_t& m) : tree_{m.ast}, spelled_{std::string_view{m.source}} {
+    explicit finder(const mod::module_t& m)
+        : tree_{m.ast}, spelled_{std::string_view{m.source}}, written_{std::string_view{m.source}} {
         collect_members();
     }
 
@@ -214,7 +348,72 @@ class finder {
             const auto at{span_of(ast::node_id{decl.name})};
             if (!spelled_.used(name->name, at.start, at.start, around->end)) {
                 report(name->name, unused_kind::LOCAL, at, statement);
+                continue;
             }
+            if (decl.has_modifier(ast::decl_modifiers::MUT)) { unwritten(name->name, at, *around); }
+        }
+        captures(std::move(bodies));
+    }
+
+    // A `mut` name nothing in its scope may write to
+    auto unwritten(std::string_view name, source_span at, source_span around) -> void {
+        constexpr u64 LINE_SHIFT{32};
+        const auto    key{(static_cast<u64>(at.start.line) << LINE_SHIFT) | at.start.column};
+        if (exempt(name) || !checked_.insert(key).second) { return; }
+        if (written_.to(name, at.end, around.end)) { return; }
+        report(name, unused_kind::UNWRITTEN, at, {});
+        out_.back().mut_keyword = written_.mut_before(at.start);
+    }
+
+    // Each `|mut x|` capture of a match arm, an `if`, a `while` or a `for`
+    auto captures(std::vector<source_span> bodies) -> void {
+        struct captured {
+            ast::node_id              name;
+            source_span               statement;
+            stdx::option<source_span> around{};
+        };
+        std::vector<captured> found;
+        const auto            add{[&](const ast::capture_t& capture) {
+            const ast::node_id name{capture.payload};
+            if (!capture.is_mut || !name.is<ast::identifier_expr>()) { return; }
+            found.emplace_back<captured>({.name = name, .statement = span_of(name)});
+        }};
+        const auto            add_opt{[&](const stdx::option<ast::capture_t>& capture) {
+            if (capture) { add(*capture); }
+        }};
+        for (const auto id : tree_.nodes_of<ast::capture_pattern_expr>()) {
+            add(tree_.get_as<ast::capture_pattern_expr>(id).capture);
+        }
+        for (const auto id : tree_.nodes_of<ast::bound_pattern_expr>()) {
+            add(tree_.get_as<ast::bound_pattern_expr>(id).capture);
+        }
+        for (const auto id : tree_.nodes_of<ast::match_expr>()) {
+            for (const auto& arm : tree_.get_as<ast::match_expr>(id).arms) { add_opt(arm.capture); }
+        }
+        for (const auto id : tree_.nodes_of<ast::if_expr>()) {
+            const auto& node{tree_.get_as<ast::if_expr>(id)};
+            add_opt(node.payload_capture);
+            add_opt(node.else_capture);
+        }
+        for (const auto id : tree_.nodes_of<ast::while_loop_expr>()) {
+            const auto& node{tree_.get_as<ast::while_loop_expr>(id)};
+            add_opt(node.payload_capture);
+            add_opt(node.else_capture);
+        }
+        for (const auto id : tree_.nodes_of<ast::for_loop_expr>()) {
+            for (const auto& capture : tree_.get_as<ast::for_loop_expr>(id).captures) {
+                add(capture);
+            }
+        }
+        innermost_bodies(std::move(bodies), found);
+
+        // In source order, so the reports read top to bottom
+        std::ranges::sort(found, [](const captured& a, const captured& b) {
+            return a.statement.start < b.statement.start;
+        });
+        for (const auto& [name, at, around] : found) {
+            if (!around) { continue; }
+            unwritten(tree_.get_as<ast::identifier_expr>(name).name, at, *around);
         }
     }
 
@@ -251,6 +450,9 @@ class finder {
   private:
     const ast::AST& tree_;
     spellings       spelled_;
+    writes          written_;
+    // The `mut` names looked at, as a destructuring's capture is also the declaration it makes
+    ankerl::unordered_dense::set<u64> checked_;
     // Past every position in the file
     source_location                     file_end_{std::numeric_limits<usize>::max(), 0};
     ankerl::unordered_dense::set<usize> members_;
@@ -276,6 +478,21 @@ auto unused_reports(const mod::module_t& m, gsl::span<const std::string_view> ke
             std::ranges::find(kept, found.name) != kept.end()) {
             continue;
         }
+        if (found.kind == unused_kind::UNWRITTEN) {
+            if (nolint.suppresses(found.named.start.line, error::UNUSED_MUT)) { continue; }
+            diagnostic d{fmt::format("'{}' is declared `mut` but nothing writes to it", found.name),
+                         error::UNUSED_MUT,
+                         found.named};
+            d.set_origin(m);
+            if (found.mut_keyword) {
+                d.with_fix("Remove `mut`", {{.span = *found.mut_keyword, .replacement = ""}});
+            } else {
+                d.with_note("`let mut` makes every name of its pattern mutable; write `|mut name|` "
+                            "on the ones that change and drop the `mut` after `let`");
+            }
+            reports.emplace_back<unused_report>({std::move(d), found.named});
+            continue;
+        }
         if (nolint.suppresses(found.named.start.line, error::UNUSED_DECLARATION)) { continue; }
         const auto what{[&] {
             switch (found.kind) {
@@ -283,6 +500,7 @@ auto unused_reports(const mod::module_t& m, gsl::span<const std::string_view> ke
             case unused_kind::PARAMETER:   return "Parameter";
             case unused_kind::DECLARATION: return "Declaration";
             case unused_kind::IMPORT:      return "Import";
+            case unused_kind::UNWRITTEN:   break;
             }
             return "Name";
         }()};

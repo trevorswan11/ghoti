@@ -326,9 +326,9 @@ pub const sqrt_f80 = fn(x: f80): f80 {
     if (even) i += 64;
     let mut r32: u32 = @as(u32, rsqrt_tab[i]) << 16;
     // |r sqrt(m) - 1| < 0x1p-8
-    let mut s32: u32 = mul32(@truncate(u32, m >> 48), r32);
-    let mut d32: u32 = mul32(s32, r32);
-    let mut u32_val: u32 = three32 - d32;
+    let s32: u32 = mul32(@truncate(u32, m >> 48), r32);
+    let d32: u32 = mul32(s32, r32);
+    let u32_val: u32 = three32 - d32;
     r32 = mul32(u32_val, r32) << 1;
     // |r sqrt(m) - 1| < 0x1.7bp-16, switch to 64bit
     let mut r64: u64 = @as(u64, r32) << 32;
@@ -428,9 +428,9 @@ pub const sqrt_f128 = fn(x: f128): f128 {
     let i: usize = @intCast((ix >> 106) & 0x7F);
     let mut r32: u32 = @as(u32, rsqrt_tab[i]) << 16;
     // |r sqrt(m) - 1| < 0x1p-8
-    let mut s32: u32 = mul32(@truncate(u32, m >> 96), r32);
-    let mut d32: u32 = mul32(s32, r32);
-    let mut u32_val: u32 = three32 - d32;
+    let s32: u32 = mul32(@truncate(u32, m >> 96), r32);
+    let d32: u32 = mul32(s32, r32);
+    let u32_val: u32 = three32 - d32;
     r32 = mul32(u32_val, r32) << 1;
     // |r sqrt(m) - 1| < 0x1.7bp-16, switch to 64bit
     let mut r64: u64 = @as(u64, r32) << 32;

@@ -172,7 +172,7 @@ pub const format = fn(
 
 /// Formats `value` in `base` with `format_radix` and expects `expected`
 @[testing] const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): void {
-    let mut backing: [32]mut u8 = undefined;
+    let backing: [32]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     _ = format_radix(&mut stream, value, base, case, .{});
     @expect(expected == backing[..stream.pos]);
@@ -180,7 +180,7 @@ pub const format = fn(
 
 /// Formats `value` with `format` and expects `expected`
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): void {
-    let mut backing: [64]mut u8 = undefined;
+    let backing: [64]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
         .ok => {
@@ -195,7 +195,7 @@ pub const format = fn(
 /// Formats `value` with `format` and expects it to fail with `expected`
 @[testing]
 const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): void {
-    let mut backing: [64]mut u8 = undefined;
+    let backing: [64]mut u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing };
     match (format(&mut stream, value, spec)) {
         .ok => {

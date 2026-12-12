@@ -431,7 +431,7 @@ test open "then read / lseek / close a known file" {
     let h = match (r) { .ok => |x| x, .err => nullptr };
 
     // Check the DOS/PE magic
-    let mut buf: [8]mut u8 = undefined;
+    let buf: [8]mut u8 = undefined;
     @expect(read(h, buf[0..2]) == .ok(2uz));
     @expect(buf[0] == 0x4Du8); // 'M'
     @expect(buf[1] == 0x5Au8); // 'Z'

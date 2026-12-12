@@ -30,10 +30,11 @@ struct analysis_settings {
     bool                    testing{false};
     sema::optimize_mode     build_mode{sema::optimize_mode::DEBUG};
     // The program's entry code is attached, for an executable or, with `testing`, its tests
-    bool                     entry{false};
-    sema::deprecation_policy deprecated_policy{sema::deprecation_policy::WARN};
+    bool                entry{false};
+    sema::warning_level deprecated_policy{sema::warning_level::WARN};
     // Snippets leave names unused freely, so only the tests about them report them
-    sema::deprecation_policy unused_policy{sema::deprecation_policy::ALLOW};
+    sema::warning_level unused_policy{sema::warning_level::ALLOW};
+    sema::warning_level unused_mut_policy{sema::warning_level::ALLOW};
     // How many compile-time instructions the analysis may run, unbounded when none
     stdx::option<u64> eval_step_limit{};
     // Records names and types into the modules' LSP tables, as the language server asks

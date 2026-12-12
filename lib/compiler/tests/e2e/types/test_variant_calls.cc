@@ -87,8 +87,7 @@ TEST_CASE("Option and Result's `.of`, `.empty`, `.fail` and `.done` are deprecat
             "pub const main = fn(): i32 { let a: builtin.Result(void, bool) = .done; _ = a; return "
             "0; };",
         }) {
-        const helpers::analysis_run run{source,
-                                        {.deprecated_policy = sema::deprecation_policy::DENY}};
+        const helpers::analysis_run run{source, {.deprecated_policy = sema::warning_level::DENY}};
         CHECK(run.codes() == std::vector{sema::error::DEPRECATED_USE});
     }
 }

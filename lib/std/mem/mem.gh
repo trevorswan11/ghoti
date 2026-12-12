@@ -474,7 +474,7 @@ pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian
     @assert(bytes.len >= byte_count);
 
     const Load = @Int(.unsigned, byte_count * 8);
-    let mut buf: [byte_count]mut u8 = undefined;
+    let buf: [byte_count]mut u8 = undefined;
     @memcpy(buf[0..], bytes[0..byte_count]);
     let raw = @bitCast(Load, buf);
     let native = if (endian == native_endian) raw else @byteSwap(raw);

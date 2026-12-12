@@ -9,7 +9,9 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
+#include "compiler/sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -23,6 +25,23 @@ namespace {
     -> std::filesystem::path {
     std::filesystem::path written{path};
     return written.has_root_path() || root.empty() ? written : root / written;
+}
+
+// `{ "all": "error", "unused": "ignore" }`: `all` first, then each warning it names
+[[nodiscard]] auto warning_levels_of(json_view value) -> sema::warning_levels {
+    sema::warning_levels levels;
+    const auto           level_of{[](json_view written) {
+        const auto text{written.get_as_opt<std::string>()};
+        return text ? sema::parse_warning_level(*text) : stdx::none;
+    }};
+    if (const auto level{level_of(value.member(sema::ALL_WARNINGS))}) {
+        DISCARD(levels.set(sema::ALL_WARNINGS, *level));
+    }
+    for (const auto& [name, written] : value.items()) {
+        if (name == sema::ALL_WARNINGS) { continue; }
+        if (const auto level{level_of(written)}) { DISCARD(levels.set(name, *level)); }
+    }
+    return levels;
 }
 
 // `{ "name": "path" }`, or `["name,path"]` as `-m` writes them
@@ -72,11 +91,8 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
                               ? stdx::none
                               : stdx::option<std::filesystem::path>{resolved(*std_path, root)};
     }
-    if (const auto policy{options.member("deprecated").get_as_opt<std::string>()}) {
-        config.deprecated = cmd::build::parse_deprecation_policy(*policy);
-    }
-    if (const auto policy{options.member("unused").get_as_opt<std::string>()}) {
-        config.unused = cmd::build::parse_deprecation_policy(*policy);
+    if (const auto warnings{options.member("warnings")}; warnings.is_object()) {
+        config.warnings = warning_levels_of(warnings);
     }
     if (const auto steps{options.member("comptimeStepLimit").get_as_opt<u64>()}) {
         config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{*steps};

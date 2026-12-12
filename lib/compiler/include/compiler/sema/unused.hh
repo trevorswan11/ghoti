@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <gsl/span>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "compiler/module/module.hh"
@@ -19,6 +20,7 @@ enum class unused_kind : u8 {
     PARAMETER,
     DECLARATION,
     IMPORT,
+    UNWRITTEN, // a `mut` name nothing writes to
 };
 
 // A name nothing in its scope spells again
@@ -28,6 +30,8 @@ struct unused_name {
     source_span      named;     // the name itself
     source_span      statement; // what removing it deletes, empty for a parameter
     bool             aliased{}; // an import spelled `as name`
+    // The `mut` an unwritten name's own declaration spells, up to the name
+    stdx::option<source_span> mut_keyword{};
 };
 
 // The unused locals, parameters, private top-level declarations and imports of `m`

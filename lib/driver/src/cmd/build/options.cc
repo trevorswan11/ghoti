@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <ostream>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -14,6 +15,7 @@
 #include <CLI/CLI.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
+#include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/option.hh>
@@ -35,6 +37,7 @@
 #include "compiler/sema/error.hh"
 #include "compiler/sema/sema.hh"
 #include "compiler/sema/uir/dumper.hh"
+#include "compiler/sema/warnings.hh"
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
 #include "support/path_utils.hh"
@@ -44,6 +47,12 @@
 namespace ghoti::cmd::build {
 
 namespace {
+
+// `unused, unused-mut, deprecated`, every warning's family
+[[nodiscard]] auto warning_names() -> std::string {
+    return fmt::format(
+        "{}", fmt::join(sema::WARNINGS | std::views::transform(&sema::warning_info::family), ", "));
+}
 
 // `--error-limit 0` is the default and means no limit
 [[nodiscard]] auto error_limit_of(usize raw) -> stdx::option<usize> {
@@ -77,10 +86,32 @@ auto mode_has_runtime_safety(sema::optimize_mode mode) -> bool {
     return mode == sema::optimize_mode::DEBUG || mode == sema::optimize_mode::RELEASE_SAFE;
 }
 
-auto parse_deprecation_policy(std::string_view name) -> sema::deprecation_policy {
-    if (name == "error") { return sema::deprecation_policy::DENY; }
-    if (name == "ignore") { return sema::deprecation_policy::ALLOW; }
-    return sema::deprecation_policy::WARN;
+auto parse_warning_levels(gsl::span<const std::string> written)
+    -> stdx::result<sema::warning_levels, std::string> {
+    sema::warning_levels levels;
+    for (const std::string_view setting : written) {
+        const auto equals{setting.find('=')};
+        const auto level{equals == std::string_view::npos
+                             ? stdx::none
+                             : sema::parse_warning_level(setting.substr(equals + 1))};
+        if (!level) {
+            return stdx::err{fmt::format("invalid warning setting '{}'; expected "
+                                         "'<warning>=warn', '<warning>=error' or "
+                                         "'<warning>=ignore'",
+                                         setting)};
+        }
+        // `unused,unused-mut=ignore` sets several at once
+        for (const auto part : setting.substr(0, equals) | std::views::split(',')) {
+            const std::string_view family{part};
+            if (!levels.set(family, *level)) {
+                return stdx::err{fmt::format("unknown warning '{}'; the warnings are {}, and 'all' "
+                                             "for every one",
+                                             family,
+                                             warning_names())};
+            }
+        }
+    }
+    return levels;
 }
 
 auto parse_module_binding(std::string_view raw) -> stdx::option<module_binding> {
@@ -109,19 +140,12 @@ auto add_mode_option(CLI::App* subcmd, raw_options& opts) -> void {
 }
 
 auto add_policy_options(CLI::App* subcmd, raw_options& opts) -> void {
-    subcmd
-        ->add_option("--deprecated",
-                     opts.deprecated,
-                     "How a use of a @[deprecated] declaration is reported (warn, error, ignore)")
-        ->check(CLI::IsMember({"warn", "error", "ignore"}))
-        ->default_val(opts.deprecated);
-    subcmd
-        ->add_option("--unused",
-                     opts.unused,
-                     "How an unused local, parameter, private declaration or import is reported "
-                     "(warn, error, ignore)")
-        ->check(CLI::IsMember({"warn", "error", "ignore"}))
-        ->default_val(opts.unused);
+    subcmd->add_option("-W,--warning",
+                       opts.warnings,
+                       fmt::format("How a warning is reported, as '<warning>=warn|error|ignore'. "
+                                   "Later ones win, and several warnings share a level as "
+                                   "'a,b=ignore'. The warnings are {}, and 'all' for every one",
+                                   warning_names()));
 }
 
 auto add_error_limit_option(CLI::App* subcmd, raw_options& opts) -> void {
@@ -150,6 +174,11 @@ auto options::process_raw(const raw_options&   raw,
                                  clap::error::INVALID_OPTIMIZATION);
     }
     opt_opts.level = mode_opt_level(*mode);
+
+    auto warnings{parse_warning_levels(raw.warnings)};
+    if (!warnings) {
+        return clap::fatal_error(error_stream, warnings.error(), clap::error::INVALID_WARNING);
+    }
 
     std::filesystem::path input_path{raw.input};
     std::filesystem::path output_path;
@@ -217,8 +246,7 @@ auto options::process_raw(const raw_options&   raw,
         .compiler_rt       = !raw.no_compiler_rt,
         .mode              = *mode,
         .runtime_safety    = mode_has_runtime_safety(*mode),
-        .deprecated_policy = parse_deprecation_policy(raw.deprecated),
-        .unused_policy     = parse_deprecation_policy(raw.unused),
+        .warnings          = std::move(*warnings),
         .error_limit       = error_limit_of(raw.error_limit),
         .output_explicit   = !raw.output.empty(),
         .emit_gir_path     = std::move(emit_gir_path),
@@ -246,11 +274,10 @@ auto options::make_output_path_absolute() -> void {
 compilation::compilation(options& opts, std::ostream& error_stream)
     : opts_{opts}, error_stream_{error_stream}, manager_{loader_},
       ctx_{manager_, error_stream_, true, opts_.target_opts} {
-    ctx_.runtime_safety    = opts_.runtime_safety;
-    ctx_.deprecated_policy = opts_.deprecated_policy;
-    ctx_.unused_policy     = opts_.unused_policy;
-    ctx_.test_filters      = opts_.test_filters;
-    ctx_.build_mode        = opts_.mode;
+    ctx_.runtime_safety = opts_.runtime_safety;
+    ctx_.warnings       = opts_.warnings;
+    ctx_.test_filters   = opts_.test_filters;
+    ctx_.build_mode     = opts_.mode;
     manager_.set_error_limit(opts_.error_limit);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first
     opts_.make_output_path_absolute();

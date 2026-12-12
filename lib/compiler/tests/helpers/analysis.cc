@@ -30,14 +30,15 @@ namespace ghoti::tests::helpers {
 namespace {
 
 auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
-    ctx.testing           = settings.testing;
-    ctx.build_mode        = settings.build_mode;
-    ctx.entry_point       = settings.entry && !settings.testing;
-    ctx.deprecated_policy = settings.deprecated_policy;
-    ctx.unused_policy     = settings.unused_policy;
-    ctx.eval_step_limit   = settings.eval_step_limit;
-    ctx.target_opts       = settings.target_opts;
-    ctx.runtime_safety    = settings.runtime_safety;
+    ctx.testing     = settings.testing;
+    ctx.build_mode  = settings.build_mode;
+    ctx.entry_point = settings.entry && !settings.testing;
+    DISCARD(ctx.warnings.set("deprecated", settings.deprecated_policy));
+    DISCARD(ctx.warnings.set("unused", settings.unused_policy));
+    DISCARD(ctx.warnings.set("unused-mut", settings.unused_mut_policy));
+    ctx.eval_step_limit = settings.eval_step_limit;
+    ctx.target_opts     = settings.target_opts;
+    ctx.runtime_safety  = settings.runtime_safety;
 }
 
 [[nodiscard]] auto make_manager(mod::source_loader& loader, library_list libraries)

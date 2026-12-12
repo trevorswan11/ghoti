@@ -191,7 +191,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     }
     @expect(trues > 400uz and trues < 600uz);
 
-    let mut bytes: [13uz]mut u8 = @splat(0u8);
+    let bytes: [13uz]mut u8 = @splat(0u8);
     rng.fill(bytes);
     let mut nonzero = 0uz;
     for (bytes) |b| {
@@ -218,7 +218,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     /// A fresh seed from the OS's secure random source.
     /// Panics if the OS fails, which the supported backends never do once booted.
     pub const os_seed = fn(): u64 {
-        let mut bytes: [8]mut u8 = undefined;
+        let bytes: [8]mut u8 = undefined;
         if (std.os.random_bytes(bytes[0..]) == .err) {
             @panic("std.random.os_seed: the OS gave no random bytes");
         }

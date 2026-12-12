@@ -199,7 +199,7 @@ const algorithms = [_]Algorithm{ .insertion, .heap, .pdq, .stable };
 /// Sorts a copy of `input` with every algorithm, ascending and descending, against `expected`
 @[testing] const check = fn(input: []i32, expected: []i32): void {
     for (algorithms) |algorithm| {
-        let mut buf: [16]mut i32 = undefined;
+        let buf: [16]mut i32 = undefined;
         let items = buf[0..input.len];
 
         @memcpy(items, input);
@@ -317,7 +317,7 @@ test "sort a struct by a field" {
     };
 
     for (algorithms) |algorithm| {
-        let mut items: [5]mut Person = people;
+        let items: [5]mut Person = people;
 
         run(Person, algorithm, items, by_age);
         @expect(is_sorted(Person, items, by_age));
@@ -335,7 +335,7 @@ test "sort a struct by a field" {
 
 test "sorts default to ascending order" {
     for (algorithms) |algorithm| {
-        let mut items = [_]mut i32{ 5, -3, 2, -8, 0 };
+        let items = [_]mut i32{ 5, -3, 2, -8, 0 };
         match (algorithm) {
             .insertion => insertion(i32, items),
             .heap => heap(i32, items),
@@ -350,7 +350,7 @@ test "sorts default to ascending order" {
 @[derive(std.cmp.Comparable)] const Version = struct { major: u32, minor: u32 };
 
 test "a comparable type sorts with no comparator" {
-    let mut versions = [_]mut Version{
+    let versions = [_]mut Version{
         .{ .major = 2, .minor = 0 },
         .{ .major = 1, .minor = 9 },
         .{ .major = 1, .minor = 2 },
@@ -361,7 +361,7 @@ test "a comparable type sorts with no comparator" {
 }
 
 test "sort with a capturing closure" {
-    let mut items = [_]mut i32{ 5, -3, 2, -8, 0 };
+    let items = [_]mut i32{ 5, -3, 2, -8, 0 };
     let target: i32 = 0;
     let closer = fn(lhs: &i32, rhs: &i32): bool {
         return @abs(*lhs - target) < @abs(*rhs - target);
@@ -380,7 +380,7 @@ test "sorts stay in bounds with an inconsistent comparator" {
     };
 
     for (algorithms) |algorithm| {
-        let mut items: [1000]mut i32 = undefined;
+        let items: [1000]mut i32 = undefined;
         fill_random(items, 0x9e3779b9, 1000);
         run(i32, algorithm, items, always);
     }
@@ -398,7 +398,7 @@ test "sort optionals with empty ones last" {
     };
 
     for (algorithms) |algorithm| {
-        let mut items = [_]mut std.Option(u32){ .none, .some(3), .some(1), .none, .some(2) };
+        let items = [_]mut std.Option(u32){ .none, .some(3), .some(1), .none, .some(2) };
         run(std.Option(u32), algorithm, items, none_last);
         @expect(items[0]? == 1);
         @expect(items[1]? == 2);

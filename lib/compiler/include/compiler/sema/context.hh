@@ -23,6 +23,7 @@
 #include "compiler/sema/alignment.hh"
 #include "compiler/sema/error.hh"
 #include "compiler/sema/type.hh"
+#include "compiler/sema/warnings.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema {
@@ -44,13 +45,6 @@ enum class optimize_mode : u8 {
     }
     return "debug";
 }
-
-// What a use of a `@[deprecated]` name, or an unused name, reports
-enum class deprecation_policy : u8 {
-    WARN,
-    DENY,
-    ALLOW,
-};
 
 // What every analysis of a program shares: the modules, the type pool and the build settings
 //
@@ -93,9 +87,8 @@ struct context {
     // A test build keeps only the tests whose name contains one of these, when there are any
     std::vector<std::string> test_filters;
     optimize_mode            build_mode{optimize_mode::DEBUG};
-    deprecation_policy       deprecated_policy{deprecation_policy::WARN};
-    // What an unused local, parameter, private declaration or import reports
-    deprecation_policy unused_policy{deprecation_policy::WARN};
+    // How each warning is reported, as `-W family=level` sets it
+    warning_levels warnings{};
     // A library analyzed alone leaves its unused names to whoever analyzes a user's files over it
     bool defers_library_unused{false};
 

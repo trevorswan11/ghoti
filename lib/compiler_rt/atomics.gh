@@ -809,7 +809,7 @@ test wide_update "emulates narrow fetch ops with a CAS on the containing word" {
 }
 
 test wide_update "leaves the rest of the word untouched at every offset" {
-    let mut words: [2]mut u32 = undefined;
+    let words: [2]mut u32 = undefined;
     let bytes = @ptrCast(^mut u8, words.ptr);
     for (0..4) |off| {
         for (0..8) |k| {

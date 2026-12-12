@@ -41,6 +41,7 @@ let mut e: []u8 = undefined; // Allowed, e is uninitialized and future assignmen
 	<h2>Binding Forms</h2>
 	<ul>
 		<li>Every declaration uses exactly one of <code>const</code>, <code>let</code>, or <code>let mut</code></li>
+		<li>A local <code>let mut</code> nothing writes to warns as <code>unused-mut</code>, as an unused name warns as <code>unused</code>. <code>{ "// NOLINT(unused-mut)" }</code> on its line leaves one out, and <code>{ "-W unused-mut=ignore" }</code> or <code>{ "-W all=error" }</code> on the command line sets how a warning is reported</li>
 		<li>A declaration must be initialized with a value, unless it is <code>extern</code>; use <code>= undefined</code> to leave it uninitialized</li>
 	</ul>
 	<table>
@@ -154,7 +155,7 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 		<li><code>inline(.always | .never | .hint | .default)</code>: how calls to the function are inlined</li>
 		<li><code>naked</code>: no prologue or epilogue; the body must be inline assembly</li>
 		<li><code>align(n)</code>: minimum alignment of the storage or code, in bytes</li>
-		<li><code>deprecated</code> or <code>deprecated("why")</code>: uses warn, or fail under <code>--deprecated=error</code></li>
+		<li><code>deprecated</code> or <code>deprecated("why")</code>: uses warn, or fail under <code>-W deprecated=error</code></li>
 		<li>
 			<code>testing</code>: a test helper that may use
 			<code>

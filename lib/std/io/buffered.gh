@@ -40,9 +40,9 @@ impl(Inner: type) std.io.Writer for BufferedWriter(Inner) {
 }
 
 test BufferedWriter "holds writes until flushed or full" {
-    let mut backing: [32]mut u8 = undefined;
+    let backing: [32]mut u8 = undefined;
     let mut sink: std.io.FixedBufferStream = .{ .buf = backing };
-    let mut scratch: [8]mut u8 = undefined;
+    let scratch: [8]mut u8 = undefined;
     let mut buffered: BufferedWriter(std.io.FixedBufferStream) = .{
         .inner = &mut sink,
         .buf = scratch[..],

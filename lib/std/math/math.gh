@@ -339,7 +339,7 @@ test total_cmp "orders every float, NaNs included" {
 test total_order "sorts floats with NaNs" {
     let zero: f32 = 0.0;
     let not_a_number = zero / zero;
-    let mut items = [_]mut f32{ 3.0, not_a_number, -1.0, 0.0, -0.0 };
+    let items = [_]mut f32{ 3.0, not_a_number, -1.0, 0.0, -0.0 };
     std.sort.pdq(f32, items[..], total_order(f32));
     @expect(items[0] == -1.0 and items[3] == 3.0);
     @expect(total_cmp(items[1], -0.0) == .eq and total_cmp(items[2], 0.0) == .eq);

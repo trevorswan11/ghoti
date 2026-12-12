@@ -285,7 +285,7 @@ test Hashable "a slice writes its length, then its items" {
     @expect(hash_of(&Pair{ .first = ab, .second = c }) !=
         hash_of(&Pair{ .first = a, .second = bc }));
     @expect(hash_of(&[_]u16{ 1, 2 }) == hash_of(&[_]u16{ 1, 2 }));
-    let mut buf: [2]mut u8 = .{ 'a', 'b' };
+    let buf: [2]mut u8 = .{ 'a', 'b' };
     let view: []mut u8 = buf[0..];
     @expect(hash_of(&view) == hash_of(&ab));
 }

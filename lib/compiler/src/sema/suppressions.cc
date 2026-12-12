@@ -74,15 +74,6 @@ struct directive {
 
 } // namespace
 
-auto warning_family(error code) noexcept -> stdx::option<std::string_view> {
-    switch (code) {
-    case error::UNUSED_DECLARATION:      return std::string_view{"unused"};
-    case error::DEPRECATED_USE:          return std::string_view{"deprecated"};
-    case error::ALIASED_MUTABLE_CAPTURE: return std::string_view{"aliased-capture"};
-    default:                             return stdx::none;
-    }
-}
-
 auto suppressions::of(std::string_view source) -> suppressions {
     PROFILE_FUNCTION();
     suppressions out;

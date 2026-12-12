@@ -432,7 +432,7 @@ class generator {
     [[nodiscard]] auto arm_value(ast::stmt_handle arm, bool discarded = false)
         -> std::vector<inst_id>;
     // An expression statement, whose value must be void unless it is a statement form
-    auto               statement_expr(ast::expr_handle expression, ast::node_id at) -> void;
+    auto statement_expr(ast::expr_handle expression, ast::node_id at) -> void;
     // `copies` makes a `|mut x|` capture's local copy here, which only a body that runs can hold
     auto bind_capture(const ast::capture_t& capture, u32 slot, source src, bool copies = true)
         -> void;

@@ -159,7 +159,7 @@ auto context::get_slice(types::mut::mutability_modifiers mutability,
 
 namespace {
 
-constexpr u64 TUPLE_MARKER{0x5455504c45}; // tells a tuple's key from a declared struct's
+constexpr u64 TUPLE_MARKER{0x5455504c45};     // tells a tuple's key from a declared struct's
 constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from both
 
 // A copy of `text` that lives as long as the context
@@ -442,8 +442,7 @@ context::context(mod::module_manager& modules,
       diags{in_terminal}, error_stream{error_stream}, target_opts{parent.target_opts},
       user_main_name{parent.user_main_name}, runtime_safety{parent.runtime_safety},
       entry_point{parent.entry_point}, testing{parent.testing}, test_filters{parent.test_filters},
-      build_mode{parent.build_mode}, deprecated_policy{parent.deprecated_policy},
-      unused_policy{parent.unused_policy},
+      build_mode{parent.build_mode}, warnings{parent.warnings},
       user_type_names{*arena.make<type_name_map>(parent.user_type_names)},
       applied_impls{parent.applied_impls}, eval_unroll_limit{parent.eval_unroll_limit},
       eval_step_limit{parent.eval_step_limit}, c_types{parent.c_types},

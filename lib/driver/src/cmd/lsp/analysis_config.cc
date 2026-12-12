@@ -19,7 +19,7 @@ auto analysis_config::operator==(const analysis_config& other) const -> bool {
             return a.name == b.name && a.path == b.path;
         })};
     return target == other.target && cpu == other.cpu && mode == other.mode && same_modules &&
-           std_path == other.std_path && deprecated == other.deprecated && unused == other.unused &&
+           std_path == other.std_path && warnings == other.warnings &&
            comptime_step_limit == other.comptime_step_limit;
 }
 

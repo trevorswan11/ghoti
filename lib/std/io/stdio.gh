@@ -39,7 +39,7 @@ const write_formatted = fn(
     args...,
 ): Result(void, FmtError) {
     let mut f = stream?;
-    let mut scratch: [512]mut u8 = undefined;
+    let scratch: [512]mut u8 = undefined;
     let mut buffered: std.io.BufferedWriter(File) = .{ .inner = &mut f, .buf = scratch[..] };
     std.fmt.format(&mut buffered, fmt, args...)?;
     if comptime (newline) {

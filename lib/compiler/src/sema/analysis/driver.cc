@@ -1073,7 +1073,8 @@ auto compilation::suppressed(const unit& u, source_location at, sema::error code
 }
 
 auto compilation::report_deprecated(const unit& u, const source& src, std::string message) -> void {
-    if (ctx_.deprecated_policy == sema::deprecation_policy::ALLOW) { return; }
+    const auto level{ctx_.warnings.of(sema::error::DEPRECATED_USE)};
+    if (level == sema::warning_level::ALLOW) { return; }
     const auto at{location_of(u, src)};
     if (suppressed(u, at, sema::error::DEPRECATED_USE)) { return; }
     if (!ctx_.reported_deprecations
@@ -1082,7 +1083,7 @@ auto compilation::report_deprecated(const unit& u, const source& src, std::strin
         return;
     }
 
-    if (ctx_.deprecated_policy == sema::deprecation_policy::DENY) {
+    if (level == sema::warning_level::DENY) {
         DISCARD(report(u, src, sema::error::DEPRECATED_USE, std::move(message)));
         return;
     }
@@ -1095,7 +1096,11 @@ auto compilation::report_deprecated(const unit& u, const source& src, std::strin
 
 auto compilation::report_unused() -> void {
     PROFILE_FUNCTION();
-    if (ctx_.unused_policy == sema::deprecation_policy::ALLOW) { return; }
+    const auto unused{ctx_.warnings.of(sema::error::UNUSED_DECLARATION)};
+    const auto unused_mut{ctx_.warnings.of(sema::error::UNUSED_MUT)};
+    if (unused == sema::warning_level::ALLOW && unused_mut == sema::warning_level::ALLOW) {
+        return;
+    }
 
     for (usize i{inherited_units_}; i < units_.size(); ++i) {
         const auto& u{*units_[i]};
@@ -1113,12 +1118,17 @@ auto compilation::report_unused() -> void {
             read_by_start = {ctx_.user_main_name, "test_runner"};
         }
         for (auto& [d, named] : sema::unused_reports(m, read_by_start)) {
-            if (ctx_.unused_policy == sema::deprecation_policy::DENY) {
+            const auto level{ctx_.warnings.of(d.get_error())};
+            if (level == sema::warning_level::ALLOW) { continue; }
+            if (level == sema::warning_level::DENY) {
                 diagnostics_.emplace_back(std::move(d));
                 continue;
             }
-            const auto key{fmt::format(
-                "{}:{}:{}:unused", m.path.string(), named.start.line, named.start.column)};
+            const auto key{fmt::format("{}:{}:{}:{}",
+                                       m.path.string(),
+                                       named.start.line,
+                                       named.start.column,
+                                       static_cast<u32>(d.get_error()))};
             if (!ctx_.reported_warnings.insert(key).second) { continue; }
             d.set_level(diagnostic_level::WARNING);
             warnings_.emplace_back(std::move(d));
@@ -1130,8 +1140,14 @@ auto compilation::report_warning(const unit&   u,
                                  const source& src,
                                  sema::error   code,
                                  std::string   message) -> void {
+    const auto level{ctx_.warnings.of(code)};
+    if (level == sema::warning_level::ALLOW) { return; }
     const auto at{location_of(u, src)};
     if (suppressed(u, at, code)) { return; }
+    if (level == sema::warning_level::DENY) {
+        DISCARD(report(u, src, code, std::move(message)));
+        return;
+    }
     if (!ctx_.reported_warnings
              .insert(fmt::format("{}:{}:{}:{}",
                                  u.source->path.string(),

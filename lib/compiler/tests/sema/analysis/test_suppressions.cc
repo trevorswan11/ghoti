@@ -18,8 +18,8 @@ namespace ghoti::tests {
 namespace {
 
 // The names an unused-name warning is reported for in `source`
-[[nodiscard]] auto unused_in(std::string_view         source,
-                             sema::deprecation_policy policy = sema::deprecation_policy::WARN)
+[[nodiscard]] auto unused_in(std::string_view    source,
+                             sema::warning_level policy = sema::warning_level::WARN)
     -> std::vector<std::string> {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
@@ -65,7 +65,7 @@ const f = 6; // NOLINTED is not one
     CHECK(sema::suppressions::of("const x = 1;\n").empty());
 }
 
-TEST_CASE("NOLINT leaves out unused-name warnings, even under --unused=error") {
+TEST_CASE("NOLINT leaves out unused-name warnings, even under -W unused=error") {
     constexpr std::string_view source{R"(
 const kept = 1; // NOLINT(unused)
 // NOLINTNEXTLINE(unused)
@@ -78,7 +78,7 @@ const second = 6;
 // NOLINTEND(unused)
 )"};
     CHECK(unused_in(source) == std::vector<std::string>{"other", "reported"});
-    CHECK(unused_in(source, sema::deprecation_policy::DENY) ==
+    CHECK(unused_in(source, sema::warning_level::DENY) ==
           std::vector<std::string>{"other", "reported"});
 }
 

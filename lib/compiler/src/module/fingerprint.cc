@@ -286,7 +286,7 @@ auto relex_tokens(std::string_view old_text, const lexed_tokens& old, std::strin
     const auto   from{tokens.empty() ? 0UZ : tokens.back().end};
 
     // Between tokens the lexer keeps only whether the last one was a `.`
-    const auto    after_dot{[](const lexed_tokens& read, lexed_tokens::const_iterator next) {
+    const auto after_dot{[](const lexed_tokens& read, lexed_tokens::const_iterator next) {
         return next != read.begin() && std::prev(next)->type == token_type_t::DOT;
     }};
     auto rest{std::ranges::lower_bound(old, old_text.size() - suffix, {}, &lexed_token::start)};

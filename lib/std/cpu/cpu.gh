@@ -293,7 +293,7 @@ const bit = fn(word: u64, n: u6): bool {
             };
             defer _ = std.os.close(handle);
 
-            let mut buf: [4096]mut u8 = undefined;
+            let buf: [4096]mut u8 = undefined;
             let mut len: usize = 0;
             while (len < buf.len) {
                 let got = match (std.os.read(handle, buf[len..])) {

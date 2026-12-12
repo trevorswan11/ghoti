@@ -83,14 +83,17 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
                                fmt::format("unknown build mode '{}'", raw.mode),
                                error::INVALID_OPTIMIZATION);
         }
+        auto warnings{cmd::build::parse_warning_levels(raw.warnings)};
+        if (!warnings) {
+            return fatal_error(error_stream_, warnings.error(), error::INVALID_WARNING);
+        }
         lsp::analysis_config config{
-            .target     = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
-            .cpu        = raw.cpu.empty() ? "generic" : raw.cpu,
-            .mode       = *mode,
-            .modules    = {},
-            .std_path   = stdx::none,
-            .deprecated = cmd::build::parse_deprecation_policy(raw.deprecated),
-            .unused     = cmd::build::parse_deprecation_policy(raw.unused),
+            .target   = raw.target.empty() ? stdx::none : stdx::option<std::string>{raw.target},
+            .cpu      = raw.cpu.empty() ? "generic" : raw.cpu,
+            .mode     = *mode,
+            .modules  = {},
+            .std_path = stdx::none,
+            .warnings = *warnings,
         };
         for (const auto& written : raw.module_raw_args) {
             auto binding{cmd::build::parse_module_binding(written)};
