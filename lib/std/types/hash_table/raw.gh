@@ -1253,10 +1253,10 @@ const RawTableInner = struct {
     ///
     /// This function does not make any changes to the `data` parts of the table,
     /// or any changes to the `items` or `growth_left` field of the table.
-    @[inline(.always)] const prepare_insert_index = fn(&mut self, hash: u64): struct {
-        usize,
-        Tag,
-    } {
+    @[inline(.always)] const prepare_insert_index = fn(
+        &mut self,
+        hash: u64,
+    ): struct { usize, Tag } {
         let index = self.find_insert_index(hash);
         let old_ctrl = *self.ctrl_ptr(index);
         self.set_ctrl_hash(index, hash);
