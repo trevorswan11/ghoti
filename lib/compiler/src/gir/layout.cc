@@ -75,6 +75,26 @@ namespace {
     return sema::vector_bits(vec, static_cast<u32>(layout.ptr_bytes) * 8);
 }
 
+// Walks an aggregate's fields in order, keeping the niche with the most spare values
+struct field_niches {
+    explicit field_niches(const codegen::type_layout& target) : layout{target} {}
+
+    auto add(const sema::type& field, usize align) -> void {
+        offset = round_up(offset, align);
+        if (const auto found{niche_of(field, layout)};
+            found && (!best || found->valid.spare() > best->valid.spare())) {
+            best = niche{.offset     = offset + found->offset,
+                         .valid      = found->valid,
+                         .is_pointer = found->is_pointer};
+        }
+        offset += size_of(field, layout);
+    }
+
+    const codegen::type_layout& layout;
+    usize                       offset{0};
+    stdx::option<niche>         best{};
+};
+
 } // namespace
 
 auto struct_field_align(const sema::types::struct_t& st,
@@ -86,9 +106,87 @@ auto struct_field_align(const sema::types::struct_t& st,
                     static_cast<usize>(sema::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
+auto niche_of(const sema::type& type, const codegen::type_layout& layout) -> stdx::option<niche> {
+    PROFILE_FUNCTION();
+    const auto ptr_bits{static_cast<u16>(layout.ptr_bytes * 8)};
+    // A pointer that is never null spares the one value 0
+    const auto non_null{[&](usize offset) {
+        sema::valid_range valid{.start = 1, .end = 0, .bits = ptr_bits};
+        valid.end = valid.mask();
+        return niche{.offset = offset, .valid = valid, .is_pointer = true};
+    }};
+    switch (type.get_kind()) {
+    case sema::type_kind::REFERENCE:
+    case sema::type_kind::SLICE:     return non_null(0);
+    case sema::type_kind::FUNCTION:
+        // A generic function's value is its environment, and an erased one's code follows its
+        // context
+        if (type.is_generic_value()) { return stdx::none; }
+        return non_null(sema::is_erased_fn(type) ? layout.ptr_bytes : 0);
+    case sema::type_kind::ARRAY:
+        if (const auto arr{type.get_data().as_opt<sema::types::array>()}; arr && arr->len > 0) {
+            return niche_of(arr->underlying, layout);
+        }
+        return stdx::none;
+    case sema::type_kind::STRUCT: {
+        const auto st{type.get_data().as_opt<sema::types::struct_t>()};
+        if (!st || st->is_c_abi || st->is_packed) { return stdx::none; }
+        field_niches found{layout};
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!st->fields[i]) { return stdx::none; }
+            found.add(*st->fields[i], struct_field_align(*st, i, layout));
+        }
+        return found.best;
+    }
+    case sema::type_kind::CLOSURE: {
+        const auto cl{type.get_data().as_opt<sema::types::closure_t>()};
+        if (!cl) { return stdx::none; }
+        field_niches found{layout};
+        for (const auto& capture : cl->captures) {
+            found.add(*capture.storage_type, capture_field_align(capture, layout));
+        }
+        return found.best;
+    }
+    case sema::type_kind::UNION: {
+        const auto un{type.get_data().as_opt<sema::types::union_t>()};
+        if (!un || !is_tagged(*un) || un->is_c_abi) { return stdx::none; }
+        // A union that keeps its tag in a niche hands on the values it left over
+        const auto placed{union_layout_of(*un, layout)};
+        const auto filled{placed.tag.as_opt<niche_filled>()};
+        if (!filled) { return stdx::none; }
+        const auto left{filled->at.valid.grown(un->fields.size() - 1)};
+        if (left.spare() == 0) { return stdx::none; }
+        return niche{
+            .offset = filled->at.offset, .valid = left, .is_pointer = filled->at.is_pointer};
+    }
+    default: return stdx::none;
+    }
+}
+
 auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout& layout)
     -> union_layout {
+    PROFILE_FUNCTION();
     ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
+    // One variant with data whose niche has a value for each of the others needs no tag
+    stdx::opt_size data_variant;
+    usize          sized{0};
+    for (usize i{0}; i < un.fields.size(); ++i) {
+        if (!un.fields[i] || size_of(*un.fields[i], layout) == 0) { continue; }
+        data_variant = i;
+        ++sized;
+    }
+    if (sized == 1 && !un.is_c_abi) {
+        auto& payload{*un.fields[*data_variant]};
+        if (const auto at{niche_of(payload, layout)};
+            at && at->valid.spare() >= un.fields.size() - 1) {
+            return union_layout{
+                .tag   = niche_filled{.data_variant = *data_variant, .at = *at},
+                .size  = size_of(payload, layout),
+                .align = align_of(payload, layout),
+            };
+        }
+    }
+
     const auto tag_bits{tag_bits_of(un, layout)};
     const auto tag_bytes{int_abi_bytes(tag_bits)};
     const auto tag_align{int_abi_align(tag_bits, layout)};
@@ -97,16 +195,18 @@ auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout&
     // A union of empty variants is its tag alone
     if (max_size == 0) {
         return union_layout{
-            .tag_bits = tag_bits, .payload_offset = tag_bytes, .size = tag_bytes, .align = align};
+            .tag   = separate_tag{.bits = tag_bits, .payload_offset = tag_bytes},
+            .size  = tag_bytes,
+            .align = align,
+        };
     }
 
     // The payload follows the tag at its own alignment, matching the LLVM lowering
     const auto payload_offset{round_up(tag_bytes, max_align)};
     return union_layout{
-        .tag_bits       = tag_bits,
-        .payload_offset = payload_offset,
-        .size           = round_up(payload_offset + max_size, align),
-        .align          = align,
+        .tag   = separate_tag{.bits = tag_bits, .payload_offset = payload_offset},
+        .size  = round_up(payload_offset + max_size, align),
+        .align = align,
     };
 }
 

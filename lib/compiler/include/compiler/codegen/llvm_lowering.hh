@@ -29,6 +29,7 @@
 #include "compiler/gir/const_value.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/instruction.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/gir/module.hh"
 #include "compiler/ip/index.hh"
 #include "compiler/sema/type.hh"
@@ -136,6 +137,19 @@ class llvm_lowering {
     auto emit_get_element_ptr(const gir::instruction& inst) -> llvm::Value*;
     // The address a union instruction works through, spilling a union held by value
     auto union_address(const gir::instruction& inst) -> llvm::Value*;
+    // The LLVM type a niche's scalar is loaded and stored as
+    [[nodiscard]] auto niche_type(const gir::niche& at) -> llvm::Type*;
+    // `value` as a constant of a niche's scalar
+    [[nodiscard]] auto niche_constant(const gir::niche& at, u128 value) -> llvm::Constant*;
+    // Where a niche's scalar lies in the union at `address`
+    auto niche_address(llvm::Value* address, const gir::niche& at) -> llvm::Value*;
+    // The active variant's index of a union whose tag is in a niche, as a `tag_ty`
+    auto emit_niche_tag(const gir::instruction&  inst,
+                        const gir::niche_filled& filled,
+                        llvm::IntegerType*       tag_ty) -> llvm::Value*;
+    // `whole` with the scalar at byte `offset` replaced by `scalar`
+    [[nodiscard]] auto with_scalar_at(llvm::Constant* whole, u64 offset, llvm::Constant* scalar)
+        -> llvm::Constant*;
     auto emit_union_tag(const gir::instruction& inst) -> llvm::Value*;
     auto emit_set_union_tag(const gir::instruction& inst) -> void;
     auto emit_union_payload_ptr(const gir::instruction& inst) -> llvm::Value*;
