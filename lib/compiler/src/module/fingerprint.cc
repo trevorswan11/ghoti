@@ -280,10 +280,15 @@ auto relex_tokens(std::string_view old_text, const lexed_tokens& old, std::strin
     auto head{std::ranges::partition_point(
         old, [&](const lexed_token& token) { return token.start + LOOKAHEAD <= prefix; })};
     if (head != old.begin()) { --head; }
+    // The lexer reads digits after a `.` as an element index, so it starts no later than the `.`
+    while (head != old.begin() && std::prev(head)->type == token_type_t::DOT) { --head; }
     lexed_tokens tokens{old.begin(), head};
     const auto   from{tokens.empty() ? 0UZ : tokens.back().end};
 
-    // The lexer keeps nothing between tokens
+    // Between tokens the lexer keeps only whether the last one was a `.`
+    const auto    after_dot{[](const lexed_tokens& read, lexed_tokens::const_iterator next) {
+        return next != read.begin() && std::prev(next)->type == token_type_t::DOT;
+    }};
     auto rest{std::ranges::lower_bound(old, old_text.size() - suffix, {}, &lexed_token::start)};
     syntax::lexer lexer{stdx::string::substr(text, from)};
     for (auto token{lexer.advance()}; token.type != token_type_t::END; token = lexer.advance()) {
@@ -293,7 +298,8 @@ auto relex_tokens(std::string_view old_text, const lexed_tokens& old, std::strin
         if (start >= text.size() - suffix) {
             const auto old_start{old_text.size() - (text.size() - start)};
             while (rest != old.end() && rest->start < old_start) { ++rest; }
-            if (rest != old.end() && rest->start == old_start) {
+            if (rest != old.end() && rest->start == old_start &&
+                after_dot(old, rest) == after_dot(tokens, tokens.end())) {
                 for (; rest != old.end(); ++rest) {
                     const auto size{rest->end - rest->start};
                     const auto moved{text.size() - (old_text.size() - rest->start)};

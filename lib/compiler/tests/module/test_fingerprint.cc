@@ -143,6 +143,7 @@ const b = a >>= 3;
 /// documented
 const c = "s" ++ 'c';
 const @"raw" = @sizeOf(u8) + 0x1F + 1.5e3;
+const d = t.0.1 + 2.5;
 )"};
     const auto                 old{mod::lex_tokens(TEXT)};
     const auto                 written{GENERATE(as<std::string_view>{},
