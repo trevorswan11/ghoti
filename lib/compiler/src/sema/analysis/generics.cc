@@ -1069,8 +1069,7 @@ auto analyzer::comptime_argument(const call_arg&           arg,
         return *comptime_value(*known);
     }
 
-    // Reported at the argument, naming its parameter, and a parameter the body made compile-time
-    // says why its argument had to be known
+    // Reported at the arg, naming its param; body-inferred comptime params note why it's needed
     if (!known && known.error() == stop::RUNTIME) {
         // A name's ref is the binding it names, so the call's own argument says where it's written
         const auto written{arg.written.and_then(as_inst)};
