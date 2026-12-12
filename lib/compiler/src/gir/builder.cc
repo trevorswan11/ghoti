@@ -171,6 +171,44 @@ auto builder::emit_get_element_ptr(value base, std::vector<value> indices, sema:
     return dest;
 }
 
+auto builder::emit_union_tag(value address, sema::type& tag_type) -> local_id {
+    PROFILE_FINE_FUNCTION();
+    ASSERT(function_, "Cannot emit union_tag instruction without an active function");
+    const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
+    emit_instruction({
+        .kind     = instruction_kind::UNION_TAG,
+        .type     = tag_type,
+        .result   = dest,
+        .operands = {std::move(address)},
+    });
+    return dest;
+}
+
+auto builder::emit_set_union_tag(value address, u32 variant) -> instruction& {
+    PROFILE_FINE_FUNCTION();
+    ASSERT(function_, "Cannot emit set_union_tag instruction without an active function");
+    return emit_instruction({
+        .kind     = instruction_kind::SET_UNION_TAG,
+        .operands = {std::move(address)},
+        .variant  = variant,
+    });
+}
+
+auto builder::emit_union_payload_ptr(value address, u32 variant, sema::type& payload_type)
+    -> local_id {
+    PROFILE_FINE_FUNCTION();
+    ASSERT(function_, "Cannot emit union_payload_ptr instruction without an active function");
+    const auto dest{function_->next_local_id(local_kind::TEMPORARY)};
+    emit_instruction({
+        .kind     = instruction_kind::UNION_PAYLOAD_PTR,
+        .type     = payload_type,
+        .result   = dest,
+        .operands = {std::move(address)},
+        .variant  = variant,
+    });
+    return dest;
+}
+
 auto builder::emit_address_of(value target, sema::type& result_type) -> local_id {
     PROFILE_FINE_FUNCTION();
     ASSERT(function_, "Cannot emit address_of instruction without an active function");

@@ -1297,10 +1297,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         // A tagged union's backing integer is its tag, read where the union lies
         if (from.get_kind() == sema::type_kind::UNION && !is_bit_packed(from)) {
             const auto base{TRY(address_of(operand_ref, src))};
-            const auto tag_ptr{builder_.emit_get_element_ptr(
-                base.address, {usize_constant(UNION_TAG_FIELD)}, *backing)};
-            return gir::value{builder_.emit_load(gir::value{tag_ptr, *backing}, *backing),
-                              *backing};
+            return gir::value{builder_.emit_union_tag(base.address, *backing), *backing};
         }
 
         return cast_value(instruction_kind::BIT_CAST, TRY(as_runtime(value, src)), *backing);
