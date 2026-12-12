@@ -381,6 +381,8 @@ class member_list {
             if (foreign && !st->is_field_public(i)) { continue; }
             members.add_field(st->field_names[i], st->fields[i]);
         }
+        // A tuple's arity reads like a field too
+        if (st->is_tuple) { members.add("len", completion_kind::FIELD, "usize"); }
         declared(st->enclosing, st->node, [&](ast::node_id node) -> const ast::member_list& {
             return st->enclosing.ast.get_as<ast::struct_expr>(node).members;
         });
