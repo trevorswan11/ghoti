@@ -218,4 +218,28 @@ TEST_CASE("comparing large structs, arrays and options passes each side by refer
                1);
 }
 
+TEST_CASE("A method call reads through pointers to its receiver, by value too (#1052)") {
+    check_both(R"(
+        const I = interface { pub const twice = fn(self): i32; };
+        const C = struct {
+            n: i32,
+            pub const get = fn(&self): i32 { return self.n; };
+            pub const val = fn(self): i32 { return self.n; };
+            pub const bump = fn(&mut self): void { self.n += 1; };
+        };
+        impl I for C { pub const twice = fn(self): i32 { return self.n * 2; }; }
+        const t = fn(): i32 {
+            let mut c = C{ .n = 5 };
+            let mut p: ^mut C = ^mut c;
+            p.bump();
+            let pp: ^mut ^mut C = ^mut p;
+            pp.bump();
+            let q: ^C = ^c;
+            let qq: ^^C = ^q;
+            return p.val() + q.twice() + pp.get() + qq.val() + qq.twice();
+        };
+    )",
+               7 + 14 + 7 + 7 + 14);
+}
+
 } // namespace ghoti::tests

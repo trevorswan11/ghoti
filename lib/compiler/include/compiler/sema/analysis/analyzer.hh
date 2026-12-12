@@ -552,6 +552,9 @@ class analyzer {
                                 sema::type&                  self_type,
                                 ref                          object_ref,
                                 const source&                src) -> result<receiver_arg>;
+    // The pointer to `receiver` a pointer to a pointer reads down to, none for any other object
+    [[nodiscard]] auto inner_pointer(ref object_ref, sema::type& receiver, const source& src)
+        -> result<stdx::option<operand>>;
     // The compile-time memory an object lies in, or that its compile-time address names
     [[nodiscard]] auto memory_receiver(ref object_ref, const source& src)
         -> result<stdx::option<comptime_place>>;
@@ -838,6 +841,9 @@ class analyzer {
         -> result<place>;
     // The place a pointer or reference value points at
     [[nodiscard]] auto pointer_place(const operand& ptr, const source& src) -> result<place>;
+    // What a pointer points at, read at compile time where it can be, as `*p` reads it
+    [[nodiscard]] auto read_through_pointer(const operand& ptr, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto field_index(sema::type& type, std::string_view name, const source& src)
         -> result<usize>;
     // Whether a struct's field only exists at compile time, like a `comptime_int` or a `type`

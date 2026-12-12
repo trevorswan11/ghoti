@@ -212,18 +212,43 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
             return comp_.needs_runtime(u_, src);
         }
 
-        if (const auto p{object.as_opt<place>()}) {
-            return receiver_arg{.value = TRY(read(*p, src)), .mut = sema::types::mut::CONSTANT};
-        }
+        auto value{TRY([&] -> result<operand> {
+            if (const auto p{object.as_opt<place>()}) { return operand{TRY(read(*p, src))}; }
+            if (global) {
+                TRY(require_runtime(src));
+                const auto at{global_place(global->symbol, *global->type, true)};
+                return operand{TRY(read(at, src))};
+            }
+            return resolve_value(object_ref, src);
+        }())};
 
-        if (global) {
-            TRY(require_runtime(src));
-            const auto at{global_place(global->symbol, *global->type, true)};
-            return receiver_arg{.value = TRY(read(at, src)), .mut = sema::types::mut::CONSTANT};
+        // A pointer to the receiver is read through, as a field of it is
+        while (!sema::is_same_unqualified(type_of(value), self_type) &&
+               type_of(value).get_data().is<sema::types::pointer>()) {
+            value = TRY(read_through_pointer(value, src));
         }
+        return receiver_arg{.value = value, .mut = sema::types::mut::CONSTANT};
+    }
 
-        return receiver_arg{.value = TRY(resolve_value(object_ref, src)),
-                            .mut   = sema::types::mut::CONSTANT};
+    // A pointer to a pointer to the receiver is read through to the one that points at it
+    if (const auto inner{TRY(inner_pointer(object_ref, *sema::pointee_of(self_type), src))}) {
+        if (const auto memory{memory_target(*inner)}) {
+            return receiver_arg{.value = memory_address(*memory, self_type),
+                                .mut   = sema::types::mut::MUTABLE};
+        }
+        const auto known{comptime_value(*inner)};
+        const auto address{known
+                               ? comp_.constants().value_at(*known).data.as_opt<ip::address_value>()
+                               : stdx::none};
+        if (address) {
+            return receiver_arg{.value = comp_.constants().intern(*address, self_type),
+                                .mut   = type_of(*inner).get_key().get_mut()};
+        }
+        if (const auto v{inner->as_opt<gir::value>()}) {
+            return receiver_arg{.value = gir::value{v->data, self_type},
+                                .mut   = type_of(*inner).get_key().get_mut()};
+        }
+        return comp_.needs_runtime(u_, src);
     }
 
     // Compile-time memory is passed by its compile-time address, which the method writes through
@@ -311,6 +336,41 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
     };
 }
 
+auto analyzer::inner_pointer(ref object_ref, sema::type& receiver, const source& src)
+    -> result<stdx::option<operand>> {
+    // Only a pointer to a pointer is read, a named one from where it lives
+    const auto named{TRY(resolve(object_ref, src))};
+    const auto held{[&] -> stdx::option<sema::type&> {
+        if (const auto p{named.as_opt<place>()}) { return *p->pointee; }
+        if (const auto m{named.as_opt<comptime_place>()}) { return type_of(load_comptime(*m)); }
+        return type_of(named);
+    }()};
+    const auto pointer{held ? held->get_data().as_opt<sema::types::pointer>() : stdx::none};
+    if (!pointer || !sema::pointee_of(pointer->underlying) ||
+        sema::is_same_unqualified(pointer->underlying, receiver)) {
+        return stdx::option<operand>{};
+    }
+    auto object{TRY([&] -> result<operand> {
+        if (const auto p{named.as_opt<place>()}) {
+            if (is_comptime()) { return comp_.needs_runtime(u_, src); }
+            return operand{TRY(read(*p, src))};
+        }
+        if (const auto m{named.as_opt<comptime_place>()}) { return load_comptime(*m); }
+        return resolve_value(object_ref, src);
+    }())};
+    bool peeled{false};
+    while (true) {
+        const auto outer{type_of(object).get_data().as_opt<sema::types::pointer>()};
+        if (!outer || !sema::pointee_of(outer->underlying) ||
+            sema::is_same_unqualified(outer->underlying, receiver)) {
+            break;
+        }
+        object = TRY(read_through_pointer(object, src));
+        peeled = true;
+    }
+    return peeled ? stdx::option<operand>{object} : stdx::none;
+}
+
 auto analyzer::memory_receiver(ref object_ref, const source& src)
     -> result<stdx::option<comptime_place>> {
     const auto object{TRY(resolve(object_ref, src))};
@@ -347,6 +407,11 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<sema::type&>
     if (has_impls(type)) { return type; }
     if (const auto pointee{sema::pointee_of(type)}; pointee && has_impls(*pointee)) {
         return *pointee;
+    }
+
+    // Through a pointer to a pointer too, as a field access reads through them
+    for (auto deeper{sema::pointee_of(type)}; deeper; deeper = sema::pointee_of(*deeper)) {
+        if (comp_.nominal_of(*deeper) || has_impls(*deeper)) { return *deeper; }
     }
     return stdx::none;
 }
