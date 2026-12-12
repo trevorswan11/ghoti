@@ -823,6 +823,23 @@ pub const Comparable = interface : PartialComparable + Equatable {
     };
 };
 
+// A tuple compares element by element in order, and orders by its first elements that differ
+impl(Ts: type...) PartialEquatable for struct { Ts... } where Ts...: PartialEquatable {}
+
+impl(Ts: type...) Equatable for struct { Ts... } where Ts...: Equatable {}
+
+impl(Ts: type...) PartialComparable for struct { Ts... } where Ts...: PartialComparable {}
+
+impl(Ts: type...) Comparable for struct { Ts... } where Ts...: Comparable {}
+
+impl(Ts: type...) PartialEquatable for extern struct { Ts... } where Ts...: PartialEquatable {}
+
+impl(Ts: type...) Equatable for extern struct { Ts... } where Ts...: Equatable {}
+
+impl(Ts: type...) PartialComparable for extern struct { Ts... } where Ts...: PartialComparable {}
+
+impl(Ts: type...) Comparable for extern struct { Ts... } where Ts...: Comparable {}
+
 /// Marks a field for the derived comparisons to leave out
 pub const Skip = struct {};
 

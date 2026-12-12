@@ -24,6 +24,17 @@
 
 namespace ghoti::sema::analysis {
 
+auto analyzer::resolve_object(ref object_ref, const source& src) -> result<operand> {
+    auto       object{TRY(resolve(object_ref, src))};
+    const auto inst{as_inst(object_ref)};
+    if (!inst || !is_positional_literal(object)) { return object; }
+
+    // The literal has its type from here on, whoever reads it next
+    object = TRY(concrete(object, src));
+    values_.insert_or_assign(*inst, object);
+    return object;
+}
+
 auto analyzer::indexed_tuple(const operand& object) -> stdx::option<const sema::types::struct_t&> {
     if (object.is<module_ref>() || object.is<pack_ref>() || is_untyped_literal(object)) {
         return stdx::none;

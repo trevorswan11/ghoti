@@ -52,6 +52,28 @@ test Comparable "operators, max, min and clamp go through the impls" {
     @expect(@implements(i32, Comparable) and !@implements(f64, Comparable));
 }
 
+test Comparable "a tuple compares element by element, by its first elements that differ" {
+    let a = .{ 1, true, "ab" };
+    let b: struct { i32, bool, [2:0]u8 } = .{ 1, true, "ab" };
+
+    @expect(a == b and a == .{ 1, true, "ab" } and a != .{ 1, false, "ab" });
+    @expect(.{ 1, 9 } < .{ 2, 0 } and .{ 2, 0 } > .{ 1, 9 } and .{ 1, 1 } <= .{ 1, 1 });
+    @expect(.{ 1, 2 }.cmp(.{ 1, 3 }) == .lt and .{ 4, 0 }.max(.{ 3, 9 }) == .{ 4, 0 });
+    @expect(.{ .{ 1, 2 }, 3 } < .{ .{ 1, 3 }, 0 } and .{} == .{});
+
+    // A float element still orders, but only partially
+    @expect(.{ 1.5, 2 } < .{ 1.5, 3 } and .{ 1.5, 2 }.partial_cmp(.{ 1.5, 2 }) == .some(.eq));
+    const Pair = struct { i32, i32 };
+
+    const Mixed = struct { f64, i32 };
+
+    @expect(@implements(Pair, Comparable) and @implements(Pair, Equatable));
+    @expect(@implements(Mixed, PartialComparable) and !@implements(Mixed, Comparable));
+    @expect(!@implements(struct { i32, struct { x: i32 } }, PartialEquatable));
+    @expect(@implements(extern struct { i32, u8 }, Comparable) and
+        @implements(@Tuple(&.{}), Comparable));
+}
+
 @[derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
 
 test Skip "a skipped field is left out of derived comparisons" {

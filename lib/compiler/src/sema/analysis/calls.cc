@@ -299,7 +299,7 @@ auto analyzer::field_call_unmodified(inst_id              inst,
                                      gsl::span<const ref> args,
                                      gsl::span<const u32> pack_mask) -> result<operand> {
     const auto& src{src_of(inst)};
-    const auto  object{TRY(resolve(object_ref, src))};
+    const auto  object{TRY(resolve_object(object_ref, src))};
 
     // A module's function is called like one declared here
     if (const auto m{object.as_opt<module_ref>()}) {

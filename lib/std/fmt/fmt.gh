@@ -54,6 +54,7 @@ import "formatter.gh" as formatter_;
 pub const Formatter = formatter_.Formatter;
 pub const DebugStruct = formatter_.DebugStruct;
 pub const DebugList = formatter_.DebugList;
+pub const DebugTuple = formatter_.DebugTuple;
 
 test {
     import "formatter.gh";
@@ -285,6 +286,27 @@ impl(T: type, n: usize) Display for [n]T where T: Display {
 impl(T: type, n: usize) Debug for [n]T where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return f.debug(*self);
+    };
+}
+
+// A tuple's elements by position, as a literal lists them: `.{ 1, true }`
+impl(Ts: type...) Debug for struct { Ts... } where Ts...: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        let mut t = f.debug_tuple();
+        unroll for (0..Ts.len) |i| {
+            t.entry(self[i]);
+        }
+        return t.finish();
+    };
+}
+
+impl(Ts: type...) Debug for extern struct { Ts... } where Ts...: Debug {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        let mut t = f.debug_tuple();
+        unroll for (0..Ts.len) |i| {
+            t.entry(self[i]);
+        }
+        return t.finish();
     };
 }
 
@@ -730,6 +752,22 @@ test Debug "derived for a type constructor's instances whose fields allow it" {
     check(".{ .inner = 4 }", "{:?}", b);
     comptime @expect(@implements(Boxed(Slot), Debug));
     comptime @expect(!@implements(Boxed(Span), Debug));
+}
+
+test Debug "a tuple lists its elements by position" {
+    let t = .{ 1, true, "ab" };
+    check(".{ 1, true, \"ab\" }", "{:?}", t);
+    check(".{ .{ a, b }, .{ .num = c, .count = 2 } }", "{:x?}", .{
+        .{ 10, 11 },
+        Slot{ .num = 12, .count = 2 },
+    });
+    check(".{}", "{:?}", .{});
+    check(".{ 7 }", "{:?}", @as(extern struct { u8 }, .{ 7 }));
+    check(".{\n    1,\n    .{\n        2,\n    },\n}", "{:#?}", .{ 1, .{ 2 } });
+    comptime @expect(@implements(struct { i32, []u8 }, Debug));
+    comptime @expect(
+        !@implements(struct { i32 }, Display) and !@implements(struct { Span }, Debug),
+    );
 }
 
 test Display "is what {} needs, and Debug what {:?} needs" {

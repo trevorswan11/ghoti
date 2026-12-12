@@ -78,6 +78,9 @@ auto analyzer::compare_through_interfaces(tag               t,
         return op.is<implicit_call>() || op.is<anon_init>() || op.is<enum_literal>();
     }};
 
+    // Two lists of values compare as tuples, the right one taking the left one's type
+    if (is_positional_literal(lhs) && is_positional_literal(rhs)) { lhs = TRY(concrete(lhs, src)); }
+
     // An untyped side, like `.of(3)` or `.{ ... }`, takes the type of the side it's compared with
     bool lhs_converted{false};
     bool rhs_converted{false};
@@ -118,13 +121,34 @@ auto analyzer::compare_through_interfaces(tag               t,
     if (!TRY(comp_.implements(lhs_type, iface))) {
         auto&       named{lhs_elem ? *lhs_elem : lhs_type};
         const auto& ctx{comp_.ctx()};
+        const auto  iface_name{equality ? "PartialEquatable" : "PartialComparable"};
+
+        // A tuple compares when its elements do, so the first that doesn't is what to fix
+        if (const auto tuple{sema::tuple_of(lhs_type)}) {
+            for (usize i{0}; i < tuple->fields.size(); ++i) {
+                auto& element{tuple->type_at(i)};
+                if (TRY(comp_.implements(element, iface))) { continue; }
+                return comp_.report(
+                    u_,
+                    src,
+                    sema::error::OPERATOR_TYPE_MISMATCH,
+                    messages::operator_mismatch(ctx, operator_spelling(t), lhs_type, rhs_type),
+                    diagnostic_note{.text =
+                                        fmt::format("element {} is a '{}', which doesn't implement "
+                                                    "`std.cmp.{}`",
+                                                    i,
+                                                    ctx.type_display_name(element),
+                                                    iface_name),
+                                    .at = stdx::none});
+            }
+        }
         return comp_.report(
             u_,
             src,
             sema::error::OPERATOR_TYPE_MISMATCH,
             messages::operator_mismatch(ctx, operator_spelling(t), lhs_type, rhs_type),
             diagnostic_note{.text = fmt::format("add `impl std.cmp.{} for {}`, or derive it",
-                                                equality ? "PartialEquatable" : "PartialComparable",
+                                                iface_name,
                                                 ctx.type_display_name(named)),
                             .at   = stdx::none});
     }

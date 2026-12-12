@@ -443,7 +443,7 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
 
 auto analyzer::field_value(ref object_ref, std::string_view name, const source& src, bool checked)
     -> result<operand> {
-    const auto object{TRY(resolve(object_ref, src))};
+    const auto object{TRY(resolve_object(object_ref, src))};
     if (const auto m{object.as_opt<module_ref>()}) {
         return declaration_use(TRY(module_member(*m, name, src)), false, src);
     }
@@ -606,7 +606,7 @@ auto analyzer::field_ptr(inst_id          inst,
                          std::string_view name,
                          bool             assigned,
                          const source&    src) -> result<operand> {
-    const auto object{TRY(resolve(object_ref, src))};
+    const auto object{TRY(resolve_object(object_ref, src))};
     const auto origin{break_origin_scope(object_ref, src)};
     // A tuple's `len` is its type's, so it names no storage
     if (const auto tuple{indexed_tuple(object)}; tuple && name == "len" && !assigned) {
@@ -896,7 +896,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
-    const auto  object{TRY(resolve(d.bin.lhs, src))};
+    const auto  object{TRY(resolve_object(d.bin.lhs, src))};
     const auto  origin{break_origin_scope(d.bin.lhs, src)};
     if (const auto pack{object.as_opt<pack_ref>()}) { return pack_elem(*pack, d.bin.rhs, src); }
     if (const auto tuple{indexed_tuple(object)}) {
@@ -967,7 +967,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     const auto  object_ref{*rec.ref_field()};
     const auto  index_ref{*rec.ref_field()};
     const bool  mutated{(rec.u32_field() & flags::MUTATED) != 0};
-    const auto  object{TRY(resolve(object_ref, src))};
+    const auto  object{TRY(resolve_object(object_ref, src))};
     const auto  origin{break_origin_scope(object_ref, src)};
 
     // A pack's element is the value it holds, a slice reached in its slot

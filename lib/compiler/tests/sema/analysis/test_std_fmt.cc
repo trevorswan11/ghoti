@@ -71,6 +71,35 @@ pub const main = fn(): i32 {
         "P implements only `std.fmt.Debug`; format it with `{:?}`"));
 }
 
+TEST_CASE("A tuple formats with {:?} when its elements do, and never with {}") {
+    const auto display{errors_with_std(R"(
+import std;
+pub const main = fn(): i32 {
+    let t = .{ 1, true };
+    std.io.print("{}", t)!;
+    return 0;
+};
+)")};
+    REQUIRE(display.errors.size() == 1);
+    CHECK(display.errors[0].get_message().value_or("").ends_with(
+        "struct { i32, bool } implements only `std.fmt.Debug`; format it with `{:?}`"));
+
+    const auto element{errors_with_std(R"(
+import std;
+const Plain = struct { x: i32 };
+pub const main = fn(): i32 {
+    let t = .{ 1, Plain{ .x = 1 } };
+    std.io.print("{:?}", t)!;
+    return 0;
+};
+)")};
+    REQUIRE(element.errors.size() == 1);
+    CHECK(element.errors[0].get_error() == sema::error::UNSATISFIED_BOUND);
+    CHECK(element.errors[0].get_message().value_or("").starts_with(
+        "`struct { i32, Plain }` does not implement `Debug`"));
+    CHECK(element.errors[0].get_fixes().empty());
+}
+
 TEST_CASE("A derived Debug needs each field to have one, except those std.fmt.Skip marks") {
     const auto unmet{errors_with_std(R"(
 import std;
