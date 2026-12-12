@@ -1976,7 +1976,6 @@ namespace {
     return block_handle{parser.add_stmt<block_stmt>(tok, std::move(statements), false)};
 }
 
-// `|v|`, `|&mut v|`, or `|_|`, with the current token on the opening `|`
 // The `mut` of `|mut v|`, a copy the body may write to, which a view of the value can't also be
 auto parse_capture_mut(syntax::parser& parser) -> stdx::result<bool, syntax::diagnostic> {
     if (!parser.current_token_is(syntax::token_type_t::MUT)) { return false; }
@@ -1990,6 +1989,7 @@ auto parse_capture_mut(syntax::parser& parser) -> stdx::result<bool, syntax::dia
     return true;
 }
 
+// `|v|`, `|&mut v|`, or `|_|`, with the current token on the opening `|`
 auto parse_capture_body(syntax::parser& parser) -> stdx::result<capture_t, syntax::diagnostic> {
     if (starts_destructure_pattern(parser)) {
         parser.advance();
