@@ -108,10 +108,36 @@ let three = later.f(later.args...);` }
 			</ul>
 		</li>
 	</ul>
+	<h2>Anonymous structs</h2>
+	<ul>
+		<li>
+			A literal that names its fields, <code>{ ".{ .a = 1, .b = true }" }</code>, with no type to take has an anonymous struct type
+			<ul>
+				<li>It is structural like a tuple: the same field names and types in the same order give the same type, so <code>{ ".{ .a = 1, .b = 2 }" }</code> and <code>{ ".{ .b = 2, .a = 1 }" }</code> differ</li>
+				<li>Its fields are public, and take their types as a tuple's elements do</li>
+				<li>It has no spelling of its own. <code>{ "@TypeOf" }</code> names it, and it shows as <code>{ ".{ .a: i32, .b: bool }" }</code></li>
+			</ul>
+		</li>
+		<li>With a type to take, the same literal builds that struct or union as it always has. An anonymous struct <em>value</em> converts to no named struct, even one with the same fields</li>
+		<li>Fields are read and written by name, and patterns name them: <code>{ "let .{ .|a|, .b = |flag| } = s;" }</code></li>
+		<li>It compares, hashes and formats with <code>{ "{:?}" }</code> when every field does, in the order the literal lists them. An impl can't be written for one, since it has no name</li>
+		<li>A written <code>{ "match (.{ .left = a, .right = b })" }</code> is still a list of named values matched where they live</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const limits = fn(): auto {
+    return .{ .min = 0, .max = 255 };
+};
+
+let range = limits();
+let wide = range.max - range.min > 100;` }
+		</code>
+	</pre>
 	<h2>Reflection</h2>
 	<ul>
 		<li><code>{ "@typeInfo" }</code> of a tuple is a <code>struct</code> with <code>is_tuple</code> set and fields named <code>"0"</code>, <code>"1"</code>, ..., so <code>{ "@field(t, \"0\")" }</code> reads an element</li>
 		<li><code>{ "@Tuple(types)" }</code> builds a tuple from a slice of types: <code>{ "@Tuple(&.{ i32, bool })" }</code> is <code>{ "struct { i32, bool }" }</code>, and <code>{ "@Tuple(&.{ Ts... })" }</code> the tuple of a pack of types</li>
 		<li><code>{ "@Struct" }</code> with <code>is_tuple</code> gives the same types, an <code>extern</code> one included</li>
+		<li><code>is_anonymous</code> is set for tuples and anonymous structs alike, and <code>{ "@Struct" }</code> with it alone builds an anonymous struct</li>
 	</ul>
 }
