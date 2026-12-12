@@ -1648,6 +1648,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An impl target can be `@Float(n)`, covering every float width, or `@Vector(n, T)`, every vector, as `@Int(s, n)` covers every integer width. `@Array`, `@Slice` and `@Pointer` match as `[n]T`, `[]T` and `^T` do, and a parameter in a flag's place binds it: `impl(T: type, m: bool) I for @Pointer(T, m)`
 - **Breaking:** a tagged union's tag is the smallest unsigned integer that holds its variant count, a `u8` for up to 256 variants, where it was always an `i32`. `union(E)` keeps its tag in `E`'s backing integer. So `Option(u8)` is 2 bytes where it was 8 (#1004)
     - This changes the C ABI of a tagged union in an `extern fn` signature. A tagged union's layout is unspecified, so code that needs a fixed one uses an `extern struct` with an `extern union`
+- A tagged union with one payload and any number of empty variants keeps its tag in the payload, when the payload has a pointer that is never null: a reference, a slice or a function, on its own or in a struct, a tuple or an array. Each empty variant is a value the pointer never takes, so `Option(&T)` is the size of a pointer with `.none` as null, and `Option([]u8)` the size of a slice (#1005)
+    - A union with more empty variants than the pointer has spare values keeps a separate tag, as `Option(Option(&T))` does
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)

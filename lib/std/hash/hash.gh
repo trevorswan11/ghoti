@@ -331,6 +331,16 @@ test Hashable "Option, Result and Order hash their contents" {
     @expect(hash_of(&std.cmp.Order.lt) != hash_of(&std.cmp.Order.gt));
 }
 
+test Hashable "an Option that keeps its tag in its payload hashes by its variant" {
+    const text: std.Option([]u8) = .some("ab");
+    const empty: std.Option([]u8) = .some("");
+    const none: std.Option([]u8) = .none;
+    @expect(@sizeOf(std.Option([]u8)) == @sizeOf([]u8));
+    @expect(hash_of(&text) == hash_of(&@as(std.Option([]u8), .some("ab"))));
+    @expect(hash_of(&text) != hash_of(&none) and hash_of(&empty) != hash_of(&none));
+    @expect(text == .some("ab") and text != none and empty != none);
+}
+
 test Hashable "pointers hash their address and references hash as what they refer to" {
     let pair = [_]u32{ 1, 1 };
     let first = ^pair[0];
