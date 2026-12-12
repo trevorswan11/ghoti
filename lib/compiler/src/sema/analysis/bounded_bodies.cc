@@ -201,7 +201,7 @@ auto analyzer::check_bounded_body(generic_fn& g) -> result<void> {
 
     // Each `comptime T: type` and `auto` parameter gets a stand-in; packs and patterns wait
     analyzer sig{comp_, *g.owner};
-    sig.enter(member_context{.captures = g.captures});
+    sig.enter(member_context{.captures = g.captures, .pack_captures = g.pack_captures});
     std::vector<call_arg>                   args;
     std::vector<gsl::not_null<sema::type*>> stand_ins;
     std::vector<stdx::option<sema::type&>>  param_stand_ins(params.size());

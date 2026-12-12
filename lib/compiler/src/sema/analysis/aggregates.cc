@@ -317,7 +317,7 @@ auto compilation::resolve_pending_fields() -> void {
 
 auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> result<operand> {
     // A type is distinct per captured value set, even when declared via a generic's `const`
-    auto captures{TRY(captured_values(inst, kind))};
+    auto [captures, pack_captures]{TRY(captured_values(inst, kind))};
     auto identity{captures};
 
     // One declared by a ctor instance's member is one per instance, as it may read the instance's
@@ -335,7 +335,8 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
 
     auto& n{comp_.declare_nominal(u_, inst, kind, identity)};
     if (n.state == nominal_state::DECLARED && n.captures.empty()) {
-        n.captures = std::move(captures);
+        n.captures      = std::move(captures);
+        n.pack_captures = std::move(pack_captures);
         // One type per set of captured values, so its members and its name are kept apart
         if (!n.in_call && !identity.empty() && n.symbol_prefix.empty()) {
             n.symbol_prefix = fmt::format("cap{}", n.type->get_symbol_table_idx());
@@ -347,22 +348,29 @@ auto analyzer::analyze_nominal_decl(inst_id inst, sema::type_kind kind) -> resul
     return interned_type(*n.type);
 }
 
-auto analyzer::captured_values(inst_id inst, sema::type_kind kind)
-    -> result<std::vector<ip::index>> {
+auto analyzer::captured_values(inst_id inst, sema::type_kind kind) -> result<captured> {
     auto rec{record(inst)};
     rec.skip_u32();
     if (kind == sema::type_kind::STRUCT) { rec.skip_body(); }
     if (kind == sema::type_kind::UNION) { rec.skip_u32().skip_body().skip_body(); }
     if (kind == sema::type_kind::ENUM) { rec.skip_body(); }
 
-    const auto&            src{src_of(inst)};
-    const auto             count{rec.count()};
-    std::vector<ip::index> values;
+    const auto& src{src_of(inst)};
+    const auto  count{rec.count()};
+    captured    out;
+    auto&       values{out.values};
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
         const bool unread{(rec.u32_field() & flags::CAPTURE_UNREAD) != 0};
         rec.skip_str();
         const auto value{TRY(resolve_value(value_ref, src))};
+
+        // A pack is captured as an array of its values, so each set of them is a type of its own
+        if (const auto pack{value.as_opt<pack_ref>()}) {
+            values.emplace_back(TRY(pack_as_array(packs_[pack->index], src)));
+            out.packs.emplace_back(i);
+            continue;
+        }
         const auto index{comptime_value(value)};
 
         // A value the type only names in `@TypeOf` is captured as its type, which AstGen passes
@@ -381,7 +389,39 @@ auto analyzer::captured_values(inst_id inst, sema::type_kind kind)
         values.emplace_back(*index);
     }
 
-    return values;
+    return out;
+}
+
+auto analyzer::pack_as_array(gsl::span<const operand> elements, const source& src)
+    -> result<ip::index> {
+    std::vector<stdx::option<ip::index>> known;
+    stdx::option<sema::type&>            element_type;
+    for (const auto& element : elements) {
+        const auto index{comptime_value(element)};
+        if (!index) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
+                                "A type can only use a pack whose values are known at compile "
+                                "time, as a `comptime` pack's are");
+        }
+        auto& type{type_of(element)};
+        if (element_type && !sema::is_same_unqualified(*element_type, type)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_CAPTURES_RUNTIME_VALUE,
+                                "A type can't capture a pack of values of different types yet; "
+                                "give the pack a type, as in `comptime xs: T...`");
+        }
+        element_type.emplace(type);
+        known.emplace_back(*index);
+    }
+    auto& array{
+        comp_.ctx().get_array(sema::types::mut::CONSTANT,
+                              false,
+                              known.size(),
+                              element_type ? *element_type : builtin(sema::type_kind::TYPE))};
+    return comp_.constants().intern(ip::aggregate_value{std::move(known)}, array);
 }
 
 auto analyzer::resolve_fields(nominal& n) -> result<void> {

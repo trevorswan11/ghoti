@@ -1158,10 +1158,10 @@ auto parse_function_header(syntax::parser& parser)
             }
 
             stdx::option<expr_handle> default_value;
-            const auto name{parser.current_token_is(syntax::token_type_t::UNDERSCORE)
-                                ? parser.add_node<discardable_ident_handle, ast::discarded>(
+            const auto                name{parser.current_token_is(syntax::token_type_t::UNDERSCORE)
+                                               ? parser.add_node<discardable_ident_handle, ast::discarded>(
                                       parser.get_current_token())
-                                : discardable_ident_handle{TRY(identifier_expr::parse(parser))}};
+                                               : discardable_ident_handle{TRY(identifier_expr::parse(parser))}};
 
             // An untyped pack (`rest...`) has no `: Type` at all; check before requiring one.
             bool                           is_pack{false};
@@ -1204,12 +1204,12 @@ auto parse_function_header(syntax::parser& parser)
                         .param_index = static_cast<u32>(parameters.size()),
                         .interfaces  = std::move(*bound),
                     });
+                }
 
-                    // `rest: impl I...`: the pack marker follows the bound's type expression.
-                    if (parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
-                        parser.advance();
-                        is_pack = true;
-                    }
+                // `r: T...` and `rest: impl I...`: the pack marker follows the type
+                if (!initialized && parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
+                    parser.advance();
+                    is_pack = true;
                 }
             }
 
@@ -1219,10 +1219,10 @@ auto parse_function_header(syntax::parser& parser)
                                        parser.get_span_of(**default_value));
             }
             if (default_value && !first_default) { first_default.emplace(*default_value); }
-            // `comptime T: type` is spelled out for consistency, but a `type` binds through
-            // generic instantiation rather than by folding the argument to a value
             const bool type_param{
-                param_explicit_type && param_explicit_type->get_modifier().is_value() &&
+                // A pack of types binds its values like any `comptime` pack
+                !is_pack && param_explicit_type && param_explicit_type->get_modifier().is_value() &&
+                // `comptime T: type` is spelled out for consistency, but a `type` binds through
                 param_explicit_type->get_token_type() == syntax::token_type_t::TYPE_TYPE};
             // An untyped number only exists at compile time
             const bool untyped_param{
@@ -2871,7 +2871,7 @@ auto implicit_access_expr::parse(syntax::parser& parser)
     // A `.` with its name still to be written keeps its place, so analysis knows what it expects
     const auto& next{parser.get_peek_token()};
     const bool  named{next.type == syntax::token_type_t::IDENT ||
-                      (is_keyword_member(next) && next.line == prefix_token.line)};
+                     (is_keyword_member(next) && next.line == prefix_token.line)};
     if (parser.recovers() && !named) {
         parser.note_recovered(parser.peek_error(syntax::token_type_t::IDENT));
         parser.mark_cut_short();

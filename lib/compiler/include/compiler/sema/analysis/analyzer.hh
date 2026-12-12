@@ -431,6 +431,12 @@ class analyzer {
         std::vector<u64> path;    // The fields and consts leading to `binding`
     };
 
+    // Comptime values captured from the enclosing body, and which ones hold a pack as an array
+    struct captured {
+        std::vector<ip::index> values;
+        std::vector<u32>       packs;
+    };
+
   private:
     // Names a local generic for the binding that holds it, which its instances are reported by
     auto name_local_generic(const operand& value, std::string_view name) -> void;
@@ -744,9 +750,10 @@ class analyzer {
                                    ref           object_ref,
                                    const source& object_at,
                                    const source& src) -> result<operand>;
-    // The comptime values a type declaration captures from the body around it
-    [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind)
-        -> result<std::vector<ip::index>>;
+    [[nodiscard]] auto captured_values(inst_id inst, sema::type_kind kind) -> result<captured>;
+    // A compile-time pack's values as one array, which a type captures it as
+    [[nodiscard]] auto pack_as_array(gsl::span<const operand> elements, const source& src)
+        -> result<ip::index>;
     // Reports an array field whose elements are a type still resolving its fields
     // `made`, remembered as a reference a written `&` took when it is a runtime value
     [[nodiscard]] auto noting_written_ref(result<operand> made) -> result<operand>;
@@ -2356,6 +2363,7 @@ class analyzer {
     std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
     // The values `capture` instructions read, and the type whose namespace holds the body
     std::vector<ip::index> captures_;
+    std::vector<u32>       pack_captures_;
     // A closure body's captures read from its environment, by capture slot
     std::vector<stdx::option<operand>> env_values_;
     // The environment the next call of a local generic's instance takes first

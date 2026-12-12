@@ -46,6 +46,7 @@ using modifier = ast::type_modifier::modifier;
 auto compilation::member_context_of(nominal& n) -> member_context {
     return member_context{
         .captures      = n.captures,
+        .pack_captures = n.pack_captures,
         .self_type     = *n.type,
         .symbol_prefix = n.symbol_prefix,
         .scope         = n,
@@ -83,6 +84,7 @@ auto analyzer::enter(nominal& n) -> void { enter(comp_.member_context_of(n)); }
 
 auto analyzer::enter(const member_context& member) -> void {
     captures_      = member.captures;
+    pack_captures_ = member.pack_captures;
     scope_         = member.scope;
     self_type_     = member.self_type;
     impl_          = member.impl;
@@ -93,6 +95,7 @@ auto analyzer::enter(const member_context& member) -> void {
 auto analyzer::member_context_here() -> member_context {
     return member_context{
         .captures      = captures_,
+        .pack_captures = pack_captures_,
         .self_type     = self_type_,
         .symbol_prefix = symbol_prefix_,
         .scope         = scope_,
@@ -109,6 +112,16 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
         if (slot != index) { continue; }
         std::vector<operand> elements;
         for (const auto value : values) { elements.emplace_back(value); }
+        packs_.emplace_back(std::move(elements));
+        return operand{pack_ref{static_cast<u32>(packs_.size() - 1)}};
+    }
+    // A pack a type captured is read as the pack again
+    if (index < captures_.size() && std::ranges::contains(pack_captures_, index)) {
+        const auto&          held{comp_.constants().value_at(captures_[index]).data};
+        std::vector<operand> elements;
+        for (const auto element : held.as<ip::aggregate_value>().elements) {
+            elements.emplace_back(*element);
+        }
         packs_.emplace_back(std::move(elements));
         return operand{pack_ref{static_cast<u32>(packs_.size() - 1)}};
     }
@@ -136,11 +149,19 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const auto count{rec.count()};
     auto       member{member_context_here()};
     member.captures.clear();
+    member.pack_captures.clear();
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
         const auto by_ref{rec.u32_field() & flags::CAPTURE_BY_REF};
         rec.skip_str();
         const auto value{TRY(resolve_value(value_ref, src))};
+
+        // A pack is captured as an array of its values, as a type captures one
+        if (const auto pack{value.as_opt<pack_ref>()}; pack && by_ref == 0) {
+            member.captures.emplace_back(TRY(pack_as_array(packs_[pack->index], src)));
+            member.pack_captures.emplace_back(i);
+            continue;
+        }
         const auto index{comptime_value(value)};
         if (by_ref != 0 || !index) {
             return comp_.report(u_,

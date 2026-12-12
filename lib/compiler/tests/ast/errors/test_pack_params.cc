@@ -14,6 +14,13 @@ TEST_CASE("A parameter pack must be the last parameter") {
                                                  std::pair{0UZ, 20UZ}});
 }
 
+TEST_CASE("A typed parameter pack must be the last parameter") {
+    helpers::test_parser_fail("const f = fn(r: i64..., x: i32): void {};",
+                              syntax::diagnostic{"A parameter pack must be the last parameter",
+                                                 syntax::error::PACK_PARAM_NOT_LAST,
+                                                 std::pair{0UZ, 22UZ}});
+}
+
 TEST_CASE("`unroll for` cannot have an else/non-break clause") {
     helpers::test_parser_fail(
         "unroll for (a) |v| { b; } else return c;",
