@@ -228,6 +228,15 @@ auto format_instruction(const ip::pool& constants, const instruction& inst, bool
                            info ? info->constraints : std::string{},
                            fmt::join(inst.operands | std::views::transform(format_value), ", "));
     }
+    case instruction_kind::SET_UNION_TAG:
+    case instruction_kind::UNION_PAYLOAD_PTR:
+        return fmt::format(
+            "{}{}{} {}, variant {}",
+            prefix,
+            instruction_kind_name(inst.kind),
+            type_str.empty() ? "" : fmt::format(" {}", type_str),
+            !inst.operands.empty() ? format_value(inst.operands[0]) : "<missing_union>",
+            inst.variant.transform([](u32 v) { return fmt::to_string(v); }).value_or("<missing>"));
     default: break;
     }
 

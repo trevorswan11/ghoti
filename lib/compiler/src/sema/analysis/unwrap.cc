@@ -141,22 +141,9 @@ auto analyzer::emit_flow(ref                 operand_ref,
     auto&      flow_type{*flow.type};
     const auto slot{spill(flow, flow_type, false).address};
 
-    auto&      i32_type{ctx.get_int(32, true)};
-    const auto tag_at{
-        builder_.emit_get_element_ptr(slot, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-    const gir::value tag_value{builder_.emit_load(gir::value{tag_at, i32_type}, i32_type),
-                               i32_type};
-
-    const auto break_index{TRY(field_index(flow_type, "break", src))};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto is_break{builder_.emit_binary(
-        gir::instruction_kind::EQ,
-        tag_value,
-        constant(comp_.constants().intern(static_cast<i64>(break_index), i32_type), i32_type),
-        bool_type)};
     return flow_result{
         .slot     = slot,
-        .is_break = gir::value{is_break, bool_type},
+        .is_break = is_active_variant(slot, FLOW_BREAK),
         .is_const = is_const,
         .is_poly  = is_poly,
     };
@@ -164,9 +151,8 @@ auto analyzer::emit_flow(ref                 operand_ref,
 
 auto analyzer::flow_output(const flow_result& flow, const unwrap_shape& shape) -> gir::value {
     auto&      out_ref{comp_.ctx().get_reference(sema::types::mut::POLY, *shape.output)};
-    const auto payload_at{
-        builder_.emit_get_element_ptr(flow.slot, {usize_constant(UNION_PAYLOAD_FIELD)}, out_ref)};
-    const auto out_address{builder_.emit_load(gir::value{payload_at, out_ref}, out_ref)};
+    const auto out_address{
+        builder_.emit_load(union_payload(flow.slot, FLOW_CONTINUE, out_ref), out_ref)};
     return gir::value{builder_.emit_load(gir::value{out_address, out_ref}, *shape.output),
                       *shape.output};
 }
@@ -441,9 +427,8 @@ auto analyzer::payload_capture(const ast::capture_t& capture,
 
     // The `continue` payload is a reference to the output inside the operand
     auto&      out_ref{comp_.ctx().get_reference(sema::types::mut::POLY, output)};
-    const auto payload_at{
-        builder_.emit_get_element_ptr(flow.slot, {usize_constant(UNION_PAYLOAD_FIELD)}, out_ref)};
-    const auto       out_address{builder_.emit_load(gir::value{payload_at, out_ref}, out_ref)};
+    const auto out_address{
+        builder_.emit_load(union_payload(flow.slot, FLOW_CONTINUE, out_ref), out_ref)};
     const gir::value slot{builder_.emit_alloca(cap_type), cap_type};
     if (capture.modifier.is_value()) {
         const auto copied{builder_.emit_load(gir::value{out_address, out_ref}, output)};
@@ -480,9 +465,7 @@ auto analyzer::residual_capture(const flow_result& flow, const unwrap_shape& sha
     if (flow.known) { return flow.known->payload ? operand{*flow.known->payload} : void_value(); }
 
     auto&      residual{*shape.residual};
-    const auto residual_at{
-        builder_.emit_get_element_ptr(flow.slot, {usize_constant(UNION_PAYLOAD_FIELD)}, residual)};
-    const auto       loaded{builder_.emit_load(gir::value{residual_at, residual}, residual)};
+    const auto loaded{builder_.emit_load(union_payload(flow.slot, FLOW_BREAK, residual), residual)};
     const gir::value slot{builder_.emit_alloca(residual), residual};
     builder_.emit_store(slot, gir::value{loaded, residual}).is_initializer = true;
     return operand{slot_value{.address = slot, .type = &residual}};
@@ -597,10 +580,9 @@ auto analyzer::analyze_residual(inst_id inst) -> result<operand> {
     if (p.flow.known) {
         residual = residual_capture(p.flow, p.shape);
     } else if (residual_type.get_kind() != sema::type_kind::VOID_) {
-        const auto payload_at{builder_.emit_get_element_ptr(
-            p.flow.slot, {usize_constant(UNION_PAYLOAD_FIELD)}, residual_type)};
         residual =
-            gir::value{builder_.emit_load(gir::value{payload_at, residual_type}, residual_type),
+            gir::value{builder_.emit_load(union_payload(p.flow.slot, FLOW_BREAK, residual_type),
+                                          residual_type),
                        residual_type};
     }
 

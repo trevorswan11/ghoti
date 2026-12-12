@@ -25,6 +25,28 @@ auto analyzer::usize_constant(u64 value) -> gir::value {
     return constant(comp_.constants().intern(value, usize_type), usize_type);
 }
 
+auto analyzer::active_variant(const gir::value& address) -> gir::value {
+    auto& i32_type{comp_.ctx().get_int(32, true)};
+    return gir::value{builder_.emit_union_tag(address, i32_type), i32_type};
+}
+
+auto analyzer::is_active_variant(const gir::value& address, u64 variant) -> gir::value {
+    auto&      i32_type{comp_.ctx().get_int(32, true)};
+    auto&      bool_type{builtin(sema::type_kind::BOOL)};
+    const auto wanted{
+        constant(comp_.constants().intern(static_cast<i64>(variant), i32_type), i32_type)};
+    return gir::value{
+        builder_.emit_binary(gir::instruction_kind::EQ, active_variant(address), wanted, bool_type),
+        bool_type};
+}
+
+auto analyzer::union_payload(const gir::value& address, u64 variant, sema::type& payload_type)
+    -> gir::value {
+    return gir::value{
+        builder_.emit_union_payload_ptr(address, static_cast<u32>(variant), payload_type),
+        payload_type};
+}
+
 auto analyzer::string_slice(std::string_view text, sema::type& slice_type) -> gir::value {
     // The text may live in the constant pool, which interning it below can move
     const std::string owned{text};
@@ -144,17 +166,7 @@ auto analyzer::check_active_field(const gir::value& union_address,
                                   std::string_view  name,
                                   const source&     src) -> result<void> {
     if (!runtime_safety()) { return {}; }
-    auto&      i32_type{comp_.ctx().get_int(32, true)};
-    auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto tag_ptr{
-        builder_.emit_get_element_ptr(union_address, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-    const auto tag{builder_.emit_load(gir::value{tag_ptr, i32_type}, i32_type)};
-    const auto active{builder_.emit_binary(
-        gir::instruction_kind::EQ,
-        gir::value{tag, i32_type},
-        constant(comp_.constants().intern(static_cast<i64>(field), i32_type), i32_type),
-        bool_type)};
-    return guard(gir::value{active, bool_type},
+    return guard(is_active_variant(union_address, field),
                  fmt::format("accessed inactive union field '{}'", name),
                  src);
 }
