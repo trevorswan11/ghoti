@@ -429,6 +429,13 @@ pub const RawTable = fn(comptime T: type): type {
             return self.table.iter(T);
         };
 
+        /// Returns an iterator over the indices of every full bucket, in ascending order.
+        ///
+        /// The table must not change while it's in use.
+        @[inline(.always)] pub const full_buckets_indices = fn(&self): FullBucketsIndices {
+            return self.table.full_buckets_indices();
+        };
+
         /// Returns an iterator that removes and returns the elements a predicate selects.
         ///
         /// The table must not change while it's in use, except through the iterator.
@@ -2124,7 +2131,7 @@ const RawTableInner = struct {
 /// Iterator over the indices of the full buckets in a table.
 ///
 /// Must not outlive the table it was made from, and the table must not change while it's in use.
-const FullBucketsIndices = struct {
+pub const FullBucketsIndices = struct {
     /// Mask of full buckets in the current group. Bits are cleared from this
     /// mask as each element is processed.
     current_group: control.BitMaskIter(Group.Mask),
