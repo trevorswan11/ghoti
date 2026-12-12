@@ -74,6 +74,16 @@ test Comparable "a tuple compares element by element, by its first elements that
         @implements(@Tuple(&.{}), Comparable));
 }
 
+test Comparable "an anonymous struct compares field by field, in the order it lists them" {
+    let a = .{ .major = 1, .minor = 4 };
+    @expect(a == .{ .major = 1, .minor = 4 } and a != .{ .major = 1, .minor = 5 });
+    @expect(a < .{ .major = 2, .minor = 0 } and a.cmp(.{ .major = 1, .minor = 3 }) == .gt);
+    @expect(.{ .key = .{ 1, 2 }, .on = true } == .{ .key = .{ 1, 2 }, .on = true });
+    @expect(@implements(@TypeOf(a), Comparable));
+    @expect(!@implements(@TypeOf(.{ .x = 1.5 }), Equatable));
+    @expect(!@implements(@TypeOf(.{ .f = fn(): void {} }), PartialEquatable));
+}
+
 @[derive(Comparable)] const Entry = struct { key: u32, @[mark(Skip)] hits: u32 };
 
 test Skip "a skipped field is left out of derived comparisons" {

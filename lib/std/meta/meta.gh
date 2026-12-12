@@ -39,6 +39,10 @@ test has_marker "finds a field's markers" {
 }
 
 pub const require_tagged = builtin.require_tagged;
+
+/// Whether `T` is an anonymous struct, the type of an untyped `.{ .a = x }`, whose every field
+/// implements `I`
+pub const anonymous_with = builtin.anonymous_with;
 pub const tag_index = builtin.tag_index;
 
 /// The first of a field info's markers that the type constructor `Ctor` made
