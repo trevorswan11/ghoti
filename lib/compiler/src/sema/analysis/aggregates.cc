@@ -472,6 +472,18 @@ auto analyzer::field_type_of(gsl::span<const inst_id>               body,
     while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
         held = &arr->underlying;
     }
+    if (sema::is_tuple(*held)) {
+        if (holds_resolving(*held)) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::CYCLIC_DEPENDENCY,
+                fmt::format("Field '{}' has an incomplete type; creates an infinite size cycle",
+                            name));
+        }
+        TRY(require_held_fields(*held, src));
+        return &type;
+    }
     if (const auto kind{held->get_kind()}; kind == sema::type_kind::ENUM ||
                                            kind == sema::type_kind::STRUCT ||
                                            kind == sema::type_kind::UNION) {

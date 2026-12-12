@@ -352,6 +352,16 @@ auto compilation::mangle_type(const sema::type& t) -> std::string {
     case sema::type_kind::STRUCT:
     case sema::type_kind::UNION:
     case sema::type_kind::ENUM:   {
+        // A tuple is spelled by its elements, wherever it was written
+        if (const auto tuple{sema::tuple_of(t)}) {
+            std::string spelled{
+                fmt::format("tup{}{}", tuple->fields.size(), tuple->is_c_abi ? "x" : "")};
+            for (const auto element : tuple->fields) {
+                spelled += fmt::format("_{}", mangle_type(*element));
+            }
+            return spelled;
+        }
+
         const auto kind_name{sema::type_kind_display_name(t)};
         const auto n{nominal_of(t)};
         if (!n) { return std::string{kind_name}; }
@@ -717,7 +727,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             std::vector<gsl::not_null<sema::type*>> element_types;
             for (usize j{i}; j < args.size(); ++j) {
                 // A `void` value is passed like any other
-                auto& type{declared ? *declared : pack_element_type(args[j].value)};
+                auto& type{declared ? *declared
+                           : is_positional_literal(args[j].value)
+                               ? *TRY(tuple_literal_type(args[j].value.as<anon_init>().inst, src))
+                               : pack_element_type(args[j].value)};
 
                 // An `impl I...` bound holds for every argument, an untyped one in its default type
                 for (const auto& bound : bounds) {
@@ -851,7 +864,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             generic_source_name(g)));
         }
 
-        if (is_auto && arg.is<anon_init>()) {
+        // A list of values given to an `auto` parameter is a tuple of them
+        const bool tuple_arg{is_auto && is_positional_literal(arg)};
+        if (is_auto && arg.is<anon_init>() && !tuple_arg) {
             return comp_.report(u_,
                                 src,
                                 sema::error::TYPE_MISMATCH,
@@ -869,9 +884,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                             written_arg(i)));
         }
 
-        auto& type{declared && placeholder_args_ ? *declared
-                   : declared                    ? *TRY(matched_type(*declared, arg, src))
-                                                 : inferred_type(arg)};
+        auto& type{tuple_arg ? *TRY(tuple_literal_type(arg.as<anon_init>().inst, src))
+                   : declared && placeholder_args_ ? *declared
+                   : declared                      ? *TRY(matched_type(*declared, arg, src))
+                                                   : inferred_type(arg)};
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {

@@ -242,6 +242,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::ENUM:              return builtin_enum(inst, args, src);
     case builtin_t::STRUCT:            return builtin_struct(inst, args, src);
     case builtin_t::UNION:             return builtin_union(inst, args, src);
+    case builtin_t::TUPLE:             return builtin_tuple(args, src);
     case builtin_t::TARGET_OS:
     case builtin_t::TARGET_ARCH:
     case builtin_t::TARGET_ABI:
@@ -302,6 +303,15 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
     for (u32 i{0}; i < count; ++i) {
         const auto body{rec.body_field()};
         const auto value{TRY(unevaluated(body))};
+
+        // A list of values is a tuple of them
+        if (is_positional_literal(value)) {
+            const auto& at{body.empty() ? src : src_of(body.back())};
+            peers.emplace_back<sema::peer_operand>(
+                {.type = TRY(tuple_literal_type(value.as<anon_init>().inst, at))});
+            sources.emplace_back(at);
+            continue;
+        }
 
         // A type operand's type is the type itself
         const auto known{comptime_value(value)};

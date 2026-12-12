@@ -1329,6 +1329,8 @@ pub const StructInfo = struct {
     pub is_packed: bool = false,
     /// A packed struct's backing integer width in bits, empty when it isn't packed.
     pub backing_bits: Option(u32) = .none,
+    /// Whether it's a tuple, `struct { T0, T1 }`, whose fields are named `"0"`, `"1"`, ...
+    pub is_tuple: bool = false,
 };
 
 pub const UnionFieldInfo = struct {

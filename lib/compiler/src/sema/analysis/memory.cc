@@ -971,10 +971,12 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
     if (!type_ref) { TRY(reject_untyped_undefined(init, src)); }
 
-    // A range with no type takes its bounds' type
+    // A range with no type takes its bounds' type, and a list of values is a tuple of them
     if (const auto literal{init.as_opt<anon_init>()};
-        !type_ref && literal && mod().tag_of(literal->inst) == tag::range) {
+        !type_ref && literal &&
+        (mod().tag_of(literal->inst) == tag::range || is_positional_literal(init))) {
         init = TRY(concrete(init, src));
+        if (!is_comptime()) { TRY(reject_type_holding(type_of(init), src)); }
     }
 
     // A branch whose every arm is an enum literal is one too
@@ -995,24 +997,11 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
 
     if (!type_ref && init.is<anon_init>()) {
-        // A list of several values may have been meant for a match on them
-        const auto listed{init.as<anon_init>().inst};
-        const bool several{[&] {
-            if (mod().tag_of(listed) != tag::init_array) { return false; }
-            auto rec{record(listed)};
-            rec.skip_ref();
-            return rec.refs_field().size() >= 2;
-        }()};
         return comp_.report(u_,
                             src,
                             sema::error::MUTABLE_TYPE_BINDING,
                             "an untyped `.{ ... }` has no type of its own, so a 'let' or 'let mut' "
-                            "binding needs one written, as in `let x: T = .{ ... };`",
-                            several ? stdx::option<diagnostic_note>{diagnostic_note{
-                                          .text = "to match several values, list them in the "
-                                                  "match: 'match (.{ a, b })'",
-                                          .at   = stdx::none}}
-                                    : stdx::none);
+                            "binding needs one written, as in `let x: T = .{ ... };`");
     }
     if (!type_ref && init.is<slice_literal>()) { return stdx::err{concrete(init, src).error()}; }
 
@@ -1213,9 +1202,15 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         yielded = TRY(std::move(typed));
     } else if (const auto range{yielded.as_opt<anon_init>()};
                yielded.is<cast_ref>() || yielded.is<slice_literal>() ||
-               (range && mod().tag_of(range->inst) == tag::range)) {
+               (range && mod().tag_of(range->inst) == tag::range) ||
+               is_positional_literal(yielded)) {
         const auto scope{comptime_scope()};
-        yielded = TRY(concrete(yielded, init_src));
+        auto       typed{concrete(yielded, init_src)};
+        if (!typed && typed.error() == stop::RUNTIME) {
+            return comp_.report_runtime_need(
+                u_, init_src, sema::error::COMPTIME_MUT_NOT_FOLDABLE, std::string{CONST_CONSTANT});
+        }
+        yielded = TRY(std::move(typed));
     }
 
     // An untyped `.name` stays a literal, typed by where it is used

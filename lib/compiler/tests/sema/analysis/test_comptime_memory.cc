@@ -422,7 +422,7 @@ TEST_CASE("`@field(x, name) = v` stores into the field a compile-time name picks
 }
 
 TEST_CASE("Compile-time memory mistakes are errors") {
-    CHECK(helpers::raised("const f = fn(): void { let x = .{ 1, 2 }; };",
+    CHECK(helpers::raised("const f = fn(): void { let x = .{ .a = 1 }; };",
                           sema::error::MUTABLE_TYPE_BINDING));
     CHECK(helpers::raised("const f = fn(): void { @[align(8)] let mut x = undefined; x = 1; };",
                           sema::error::ILLEGAL_ATTRIBUTE));

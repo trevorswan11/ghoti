@@ -1259,6 +1259,10 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     if (const auto init{op.as_opt<anon_init>()}; init && mod().tag_of(init->inst) == tag::range) {
         return range_value(init->inst, stdx::none, src);
     }
+    // A positional `.{ a, b }` with no type to take is a tuple
+    if (const auto init{op.as_opt<anon_init>()}; init && positional_values(init->inst)) {
+        return tuple_literal(init->inst, src);
+    }
 
     if (const auto m{op.as_opt<merge_ref>()}) {
         // A lone untyped arrival, like a block breaking out a range, is that value

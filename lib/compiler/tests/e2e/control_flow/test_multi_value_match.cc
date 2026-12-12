@@ -475,13 +475,11 @@ TEST_CASE("A match on several values reports misuse") {
               "runs at compile time, but this value is only known at runtime");
     }
 
-    SECTION("a list of values bound to a name suggests listing them in the match") {
+    SECTION("a list of values bound to a name is a tuple of them") {
         const helpers::analysis_run run_{fmt::format(
-            "{}\nconst f = fn(a: O, b: O): i32 {{ let t = .{{ a, b }}; return 0; }};", SLOTS)};
-        REQUIRE(!run_.out().diagnostics.empty());
-        const auto& notes{run_.out().diagnostics[0].get_notes()};
-        REQUIRE(notes.size() == 1);
-        CHECK(notes.front().text.contains("match (.{ a, b })"));
+            "{}\nconst f = fn(a: O, b: O): i32 {{ let t = .{{ a, b }}; _ = t; return 0; }};",
+            SLOTS)};
+        CHECK(run_.out().diagnostics.empty());
     }
 }
 

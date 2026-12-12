@@ -2976,6 +2976,7 @@ parse_backing_type(syntax::parser& parser, std::string_view keyword, bool is_ext
 struct tuple_elements {
     std::vector<explicit_type_id> types;
     bool                          force_break{false};
+    bool                          spreads_pack{false};
 };
 
 // The element types of a tuple body, up to its `}`
@@ -2993,7 +2994,16 @@ struct tuple_elements {
                                    parser.get_peek_token());
         }
         if (!more) { break; }
+        if (elements.spreads_pack) {
+            return make_syntax_err("A pack spread must be a tuple's last element",
+                                   syntax::error::PACK_EXPANSION_MISPLACED,
+                                   parser.get_peek_token());
+        }
         elements.types.emplace_back(TRY(explicit_type::parse(parser)));
+        if (parser.peek_token_is(tt::ELLIPSIS)) {
+            parser.advance();
+            elements.spreads_pack = true;
+        }
         if (parser.peek_token_is(tt::ASSIGN)) {
             return make_syntax_err("A tuple element cannot have a default value",
                                    syntax::error::ILLEGAL_TUPLE_BODY,
@@ -3108,7 +3118,8 @@ auto struct_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)
                                         fields_force_break,
                                         std::move(tests),
                                         backing_type,
-                                        std::move(elements.types));
+                                        std::move(elements.types),
+                                        elements.spreads_pack);
 }
 
 auto union_expr::parse(syntax::parser& parser, bool is_extern, bool is_packed)

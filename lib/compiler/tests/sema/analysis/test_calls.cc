@@ -500,9 +500,9 @@ TEST_CASE("A `&mut self` method on a known constant at compile time is rejected 
                           sema::error::ILLEGAL_RVALUE_CAPTURE));
 }
 
-TEST_CASE("An untyped `.{ ... }` gives an `auto` parameter no type") {
+TEST_CASE("An untyped named `.{ ... }` gives an `auto` parameter no type") {
     helpers::expect_diagnostics(
-        "const g = fn(x: auto): i32 { return 1; }; const y = g(.{ 1, 2 });",
+        "const g = fn(x: auto): i32 { return 1; }; const y = g(.{ .a = 1 });",
         sema::diagnostic{"an untyped `.{ ... }` gives an `auto` parameter no type to take; write "
                          "its type, as in `T{ ... }`",
                          sema::error::TYPE_MISMATCH,

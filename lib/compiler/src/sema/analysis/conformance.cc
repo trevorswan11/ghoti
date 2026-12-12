@@ -177,17 +177,23 @@ auto compilation::check_impls(sema::type&                                    tar
         const auto& u{*impl->entry->owner};
         const bool  target_here{home(*impl->target) == &u};
         const auto& at{u.uir->src_of(impl->entry->inst)};
+        // Every module shares a tuple's type, so only its interface's module may implement it
+        const bool tuple{sema::is_tuple(*impl->target)};
         if (impl->interface && !target_here && home(*impl->interface) != &u) {
-            DISCARD(
-                report(u,
-                       at,
-                       sema::error::ORPHAN_IMPL,
-                       "`impl I for T` is only allowed in the module that declares `I` or `T`"));
+            DISCARD(report(
+                u,
+                at,
+                sema::error::ORPHAN_IMPL,
+                tuple ? "An impl for a tuple is only allowed in the module that declares its "
+                        "interface; wrap the tuple in a named struct to implement it here"
+                      : "`impl I for T` is only allowed in the module that declares `I` or `T`"));
         } else if (!impl->interface && !target_here) {
-            DISCARD(report(u,
-                           at,
-                           sema::error::ORPHAN_IMPL,
-                           "an inherent `impl T` requires `T` to be declared in this module"));
+            DISCARD(report(
+                u,
+                at,
+                sema::error::ORPHAN_IMPL,
+                tuple ? "A tuple can't have an inherent impl; declare a named struct that wraps it"
+                      : "an inherent `impl T` requires `T` to be declared in this module"));
         }
     }
 

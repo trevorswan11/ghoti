@@ -157,6 +157,54 @@ auto context::get_slice(types::mut::mutability_modifiers mutability,
     return type;
 }
 
+namespace {
+
+constexpr u64 TUPLE_MARKER{0x5455504c45}; // tells a tuple's key from a declared struct's
+
+// The name of a tuple's element as a field: `0`, `1`, ...
+[[nodiscard]] auto tuple_field_name(ghoti::arena& arena, usize index) -> std::string_view {
+    const auto text{fmt::to_string(index)};
+    auto       chars{make_uninit_span<char>(arena, text.size())};
+    std::ranges::copy(text, chars.begin());
+    return {chars.data(), chars.size()};
+}
+
+} // namespace
+
+auto context::get_tuple(gsl::span<const gsl::not_null<type*>> elements, bool is_extern) -> type& {
+    types::key_t key{type_kind::STRUCT, types::mut::CONSTANT, TUPLE_MARKER, is_extern};
+    for (const auto element : elements) { key.imprint(*element); }
+    auto& tuple{*pool[key]};
+    if (tuple.is_resolved()) { return tuple; }
+
+    const auto count{elements.size()};
+    auto       fields{pool.get_many_pending(count)};
+    auto       names{make_uninit_span<std::string_view>(arena, count)};
+    auto       publics{make_uninit_span<bool>(arena, count)};
+    for (usize i{0}; i < count; ++i) {
+        fields[i]  = *elements[i];
+        names[i]   = tuple_field_name(arena, i);
+        publics[i] = true;
+    }
+
+    tuple.resolve<types::struct_t>(
+        fields,
+        gsl::span<const ast::struct_expr::field>{},
+        pool.get_many_pending(0),
+        modules.builtin_module(),
+        is_extern,
+        false,
+        arena.make_span<stdx::option<alignment>>(count),
+        gsl::span<const std::string_view>{names},
+        gsl::span<const bool>{publics},
+        gsl::span<const gsl::span<const gsl::not_null<type*>>>{
+            arena.make_span<gsl::span<const gsl::not_null<type*>>>(count)},
+        stdx::option<type&>{},
+        stdx::option<ast::node_id>{},
+        true);
+    return tuple;
+}
+
 auto context::get_module(mod::module_t& imported) -> type& {
     auto& type{*pool[{
         type_kind::MODULE, types::mut::CONSTANT, std::filesystem::hash_value(imported.path)}]};

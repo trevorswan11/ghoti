@@ -33,8 +33,8 @@ TEST_CASE("A local `const` takes its declared type before it must be known") {
     )") == 4);
 }
 
-TEST_CASE("A local `const` of an untyped `.{ ... }` asks for a type") {
-    CHECK(helpers::raised("const f = fn(): i32 { const x = .{ 1, 2 }; return 0; };",
+TEST_CASE("A local `const` of an untyped named `.{ ... }` asks for a type") {
+    CHECK(helpers::raised("const f = fn(): i32 { const x = .{ .a = 1 }; return 0; };",
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {

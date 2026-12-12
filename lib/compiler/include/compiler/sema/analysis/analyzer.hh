@@ -641,6 +641,16 @@ class analyzer {
     // Resolves an anonymous element type written in a slice or array, which nothing else resolves
     auto resolve_anonymous_element(sema::type& elem, const source& src) -> result<void>;
     [[nodiscard]] auto analyze_fn_type(inst_id inst) -> result<operand>;
+    // `struct { T0, T1 }`, a pack spread as its last element giving one element per pack value
+    [[nodiscard]] auto analyze_tuple_type(inst_id inst) -> result<operand>;
+    // The tuple of `elements`, each checked as a field is
+    [[nodiscard]] auto tuple_type(gsl::span<const gsl::not_null<sema::type*>> elements,
+                                  bool                                        is_extern,
+                                  const source& src) -> result<gsl::not_null<sema::type*>>;
+    // Whether `type` holds by value, through arrays and tuples, a type resolving its own fields
+    [[nodiscard]] auto holds_resolving(const sema::type& type) -> bool;
+    // Resolves the fields of what `type` holds by value, through arrays and tuples
+    [[nodiscard]] auto require_held_fields(sema::type& type, const source& src) -> result<void>;
     // An `align(n)`'s `n`, a power of two known at compile time
     [[nodiscard]] auto alignment_of(ref value_ref, const source& src) -> result<sema::alignment>;
     [[nodiscard]] auto checked_alignment(stdx::option<big_int> value, const source& src)
@@ -807,6 +817,29 @@ class analyzer {
     field_value(ref object_ref, std::string_view name, const source& src, bool checked = true)
         -> result<operand>;
     [[nodiscard]] auto analyze_field_ptr(inst_id inst) -> result<operand>;
+    // The place of `object.name`, which `inst` names
+    [[nodiscard]] auto
+    field_ptr(inst_id inst, ref object_ref, std::string_view name, bool assigned, const source& src)
+        -> result<operand>;
+
+    // Tuples (tuples.cc)
+    // The bounds a subscript range writes
+    struct subscript_range {
+        stdx::option<ref> lo;
+        stdx::option<ref> hi;
+        bool              inclusive;
+    };
+    // The tuple `object` is, directly or through a reference
+    [[nodiscard]] auto indexed_tuple(const operand& object)
+        -> stdx::option<const sema::types::struct_t&>;
+    // A tuple's compile-time index, which names one of its elements
+    [[nodiscard]] auto
+    tuple_index(const sema::types::struct_t& tuple, ref at_ref, const source& src) -> result<usize>;
+    // `t[a..b]`, the tuple of the elements its compile-time bounds select
+    [[nodiscard]] auto tuple_slice(const sema::types::struct_t& tuple,
+                                   ref                          object_ref,
+                                   subscript_range              range,
+                                   const source&                src) -> result<operand>;
     [[nodiscard]] auto analyze_elem_val(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_elem_ptr(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand>;
@@ -1148,6 +1181,14 @@ class analyzer {
         -> result<operand>;
     [[nodiscard]] auto builtin_union(inst_id inst, gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    // The tuple a `@Struct` descriptor with `is_tuple` names
+    [[nodiscard]] auto built_tuple(gsl::span<const synthetic_field> fields,
+                                   bool                             is_extern,
+                                   bool                             is_packed,
+                                   const source&                    src) -> result<operand>;
+    // `@Tuple(types)`, the tuple of the listed element types
+    [[nodiscard]] auto builtin_tuple(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
     // The fields a `StructInfo` or `UnionInfo` lists
     [[nodiscard]] auto descriptor_fields(ip::index        desc,
                                          std::string_view builtin_name,
@@ -1231,6 +1272,28 @@ class analyzer {
         -> result<operand>;
     [[nodiscard]] auto init_struct(inst_id inst, sema::type& type, const source& src)
         -> result<operand>;
+    // A tuple from the values a positional `.{ a, b }` or `T{ a, b }` lists
+    [[nodiscard]] auto init_tuple(inst_id inst, sema::type& type, const source& src)
+        -> result<operand>;
+    // The values a positional initializer lists, none for one that names fields
+    [[nodiscard]] auto positional_values(inst_id inst) -> stdx::option<gsl::span<const ref>>;
+    // A tuple of `values`, each converted to its element's type
+    [[nodiscard]] auto build_tuple(sema::type&              type,
+                                   gsl::span<const operand> values,
+                                   const source&            src) -> result<operand>;
+    // An untyped positional `.{ a, b }` as the tuple its values make
+    [[nodiscard]] auto tuple_literal(inst_id inst, const source& src) -> result<operand>;
+    // The values of an untyped positional `.{ a, b }`, each typed as a pack argument is
+    [[nodiscard]] auto tuple_literal_values(inst_id inst, const source& src)
+        -> result<std::vector<operand>>;
+    // The tuple type an untyped positional `.{ a, b }` has
+    [[nodiscard]] auto tuple_literal_type(inst_id inst, const source& src)
+        -> result<gsl::not_null<sema::type*>>;
+    // Whether `op` is an untyped `.{ a, b }` that lists its values by position
+    [[nodiscard]] auto is_positional_literal(const operand& op) -> bool {
+        const auto init{op.as_opt<anon_init>()};
+        return init && positional_values(init->inst).has_value();
+    }
     [[nodiscard]] auto init_union(inst_id inst, sema::type& type, const source& src)
         -> result<operand>;
     // A union whose `index` field holds `given`

@@ -571,6 +571,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::slice_type_aligned: return analyze_elem_type(inst, tag::slice_type);
     case tag::array_type:         return analyze_array_type(inst);
     case tag::fn_type:            return analyze_fn_type(inst);
+    case tag::tuple_type:         return analyze_tuple_type(inst);
     case tag::struct_decl:        return analyze_nominal_decl(inst, sema::type_kind::STRUCT);
     case tag::union_decl:         return analyze_nominal_decl(inst, sema::type_kind::UNION);
     case tag::enum_decl:          return analyze_nominal_decl(inst, sema::type_kind::ENUM);

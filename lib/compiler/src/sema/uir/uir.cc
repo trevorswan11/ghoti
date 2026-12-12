@@ -63,6 +63,7 @@ constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
 constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
 constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived"})};
 constexpr auto AGG_FLAGS{std::to_array<std::string_view>({"extern", "packed"})};
+constexpr auto TUPLE_FLAGS{std::to_array<std::string_view>({"extern", "spread"})};
 constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive"})};
 constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
     {"comptime", "comptime_written", "pack", "self", "discarded", "written"})};
@@ -121,6 +122,7 @@ constexpr std::array FN_TYPE{field{REFS, "params"},
                              field{REF, "ret"},
                              field{U32, "conv", {}, {}, describe_conv},
                              field{U32, "flags", {}, FN_FLAGS}};
+constexpr std::array TUPLE_TYPE{field{REFS, "elements"}, field{U32, "flags", {}, TUPLE_FLAGS}};
 constexpr std::array DYN_TYPE{field{REF, "interface"}, field{LIST, "bindings", BINDING_ITEMS}};
 constexpr std::array STRUCT_DECL{field{U32, "flags", {}, AGG_FLAGS},
                                  field{BODY, "backing"},
@@ -318,6 +320,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::slice_type_aligned: return ALIGNED_ELEM_TYPE;
     case tag::array_type:         return ARRAY_TYPE;
     case tag::fn_type:            return FN_TYPE;
+    case tag::tuple_type:         return TUPLE_TYPE;
     case tag::dyn_type:           return DYN_TYPE;
     case tag::struct_decl:        return STRUCT_DECL;
     case tag::union_decl:         return UNION_DECL;

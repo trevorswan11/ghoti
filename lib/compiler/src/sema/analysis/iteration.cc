@@ -416,6 +416,9 @@ auto analyzer::analyze_slice(inst_id inst) -> result<operand> {
     if (const auto pack{object.as_opt<pack_ref>()}) {
         return pack_slice(*pack, lo_ref, hi_ref, inclusive, src);
     }
+    if (const auto tuple{indexed_tuple(object)}) {
+        return tuple_slice(*tuple, object_ref, {lo_ref, hi_ref, inclusive}, src);
+    }
 
     // Only a loop or a range value counts down, a subscript never does
     if (lo_ref && hi_ref) {

@@ -350,6 +350,91 @@ auto analyzer::analyze_fn_type(inst_id inst) -> result<operand> {
     return interned_type(fn_type);
 }
 
+auto analyzer::analyze_tuple_type(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto& src{src_of(inst)};
+    const auto  refs{rec.refs_field()};
+    const auto  bits{rec.u32_field()};
+    const bool  spreads{(bits & flags::TUPLE_SPREAD) != 0};
+
+    std::vector<gsl::not_null<sema::type*>> elements;
+    for (usize i{0}; i < refs.size(); ++i) {
+        const auto& at{as_inst(refs[i]) ? src_of(*as_inst(refs[i])) : src};
+        if (!spreads || i + 1 != refs.size()) {
+            elements.emplace_back(TRY(resolve_type(refs[i], at)));
+            continue;
+        }
+
+        const auto value{TRY(resolve(refs[i], at))};
+        const auto pack{value.as_opt<pack_ref>()};
+        if (!pack) {
+            return comp_.report(u_,
+                                at,
+                                sema::error::PACK_EXPANSION_MISPLACED,
+                                "'...' in a tuple type may only expand a pack of types");
+        }
+        for (const auto& element : packs_[pack->index]) {
+            elements.emplace_back(TRY(denoted_type(element, at)));
+        }
+    }
+
+    return interned_type(*TRY(tuple_type(elements, (bits & flags::AGG_EXTERN) != 0, src)));
+}
+
+auto analyzer::tuple_type(gsl::span<const gsl::not_null<sema::type*>> elements,
+                          bool                                        is_extern,
+                          const source& src) -> result<gsl::not_null<sema::type*>> {
+    auto&                                   ctx{comp_.ctx()};
+    std::vector<gsl::not_null<sema::type*>> held;
+    for (usize i{0}; i < elements.size(); ++i) {
+        auto& element{*ctx.pool.value_type(*elements[i])};
+        if (element.is_poison()) { return stdx::err{stop::POISON}; }
+        if (element.get_kind() == sema::type_kind::AUTO) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_AUTO_USAGE,
+                                fmt::format("Tuple element {} cannot have type 'auto'", i));
+        }
+        TRY(check_storable(element, src));
+        TRY(check_inhabited(element, src));
+        TRY(check_unpolymorphic(element, src));
+        if (is_extern) { TRY(check_extern_field(element, "struct", fmt::to_string(i), src)); }
+        TRY(require_held_fields(element, src));
+        held.emplace_back(&element);
+    }
+
+    return &ctx.get_tuple(held, is_extern);
+}
+
+auto analyzer::holds_resolving(const sema::type& type) -> bool {
+    const sema::type* held{&type};
+    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
+        held = &arr->underlying;
+    }
+    if (const auto tuple{sema::tuple_of(*held)}) {
+        return std::ranges::any_of(
+            tuple->fields, [&](stdx::option<sema::type&> e) { return holds_resolving(*e); });
+    }
+    const auto n{comp_.nominal_of(*held)};
+    return n && n->state == nominal_state::FIELDS_RESOLVING;
+}
+
+auto analyzer::require_held_fields(sema::type& type, const source& src) -> result<void> {
+    sema::type* held{&type};
+    while (const auto arr{held->get_data().as_opt<sema::types::array>()}) {
+        held = &arr->underlying;
+    }
+    if (const auto tuple{sema::tuple_of(*held)}) {
+        for (const auto element : tuple->fields) { TRY(require_held_fields(*element, src)); }
+        return {};
+    }
+
+    // A type still resolving its own fields is sized once it has them
+    const auto n{comp_.nominal_of(*held)};
+    if (!n || n->state == nominal_state::FIELDS_RESOLVING) { return {}; }
+    return comp_.require_fields(u_, src, *held);
+}
+
 auto analyzer::resolve_anonymous_element(sema::type& elem, const source& src) -> result<void> {
     // An element type written in the slice or array, as `[]struct { ... }`, has nothing else to
     // resolve it, though a field needs no layout of a slice's elements, which may still be

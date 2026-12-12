@@ -872,7 +872,12 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
             close_line,
             [&](usize i) { return ast_.location_of(node.elements[i]).line; },
             [&](usize i) { return ast_.end_location_of(node.elements[i]).line; },
-            [&](usize i) { return format(node.elements[i]); })};
+            [&](usize i) {
+                const bool spread{node.spreads_pack && i + 1 == node.elements.size()};
+                return spread ? doc_manager_.concat(
+                                    {format(node.elements[i]), doc_manager_.text("...")})
+                              : format(node.elements[i]);
+            })};
         return doc_manager_.concat(
             {doc_manager_.text(node.is_extern ? "extern struct " : "struct "),
              commented_delimited(

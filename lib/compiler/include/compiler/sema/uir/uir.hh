@@ -259,6 +259,9 @@ enum : u32 {
     AGG_EXTERN = 1U << 0,
     AGG_PACKED = 1U << 1,
 
+    // tuple_type, beside `AGG_EXTERN`: its last element spreads a pack, `struct { Ts... }`
+    TUPLE_SPREAD = 1U << 1,
+
     // enum_decl
     NON_EXHAUSTIVE = 1U << 0,
 
