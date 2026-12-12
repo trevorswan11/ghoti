@@ -74,6 +74,8 @@ struct synthetic_field {
     // The value a `@Struct` descriptor's `default_value` points at
     stdx::option<ip::index>                 default_value{};
     std::vector<gsl::not_null<sema::type*>> markers{};
+    // What a `@Struct` descriptor's `excludes` leaves the field to hold
+    stdx::option<sema::valid_range> valid{};
 };
 
 // How a `@Union` descriptor lays its union out

@@ -428,6 +428,8 @@ struct struct_t {
     bool is_tuple{false};
     // Structural, with no declaration: a tuple, or the type of an untyped `.{ .a = x }`
     bool is_anonymous{false};
+    // The values each `@[excludes(...)]` field may hold
+    gsl::span<const stdx::option<valid_range>> field_valid{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -436,6 +438,11 @@ struct struct_t {
     [[nodiscard]] constexpr auto is_field_public(usize idx) const noexcept -> bool {
         if (idx < ast_fields.size()) { return ast_fields[idx].is_public(); }
         return idx < field_public.size() && field_public[idx];
+    }
+
+    // The values field `idx` may hold, none for a field with no `@[excludes(...)]`
+    [[nodiscard]] constexpr auto valid_of(usize idx) const noexcept -> stdx::option<valid_range> {
+        return idx < field_valid.size() ? field_valid[idx] : stdx::none;
     }
 
     // The `@[align(n)]` requested for field `idx`

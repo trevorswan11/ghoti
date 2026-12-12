@@ -1353,6 +1353,28 @@ class analyzer {
 
     // Runtime safety (safety.cc)
     [[nodiscard]] auto usize_constant(u64 value) -> gir::value;
+    // Reads each field's `excludes` from a `@Struct` descriptor into `fields`
+    [[nodiscard]] auto descriptor_excludes(ip::index                     desc,
+                                           std::vector<synthetic_field>& fields,
+                                           bool                          plain_layout,
+                                           const source&                 src) -> result<void>;
+    // The values `valid` leaves out of a field of `type`
+    [[nodiscard]] auto excluded_of(const sema::valid_range& valid, const sema::type& type) const
+        -> sema::excluded_values;
+    // A field's `excludes` as `@typeInfo` shows it
+    [[nodiscard]] auto info_excludes(stdx::option<sema::valid_range> valid,
+                                     sema::type&                     type,
+                                     const source&                   src) -> result<ip::index>;
+    // Refuses a value the field's `@[excludes(...)]` names: an error when it folds, else a panic
+    // in safe builds
+    [[nodiscard]] auto check_excluded(const ranged_field& field,
+                                      const operand&      value,
+                                      sema::type&         type,
+                                      const source&       src) -> result<void>;
+    // `value`, about to be stored in field `index` of the struct `type`, checked as above
+    [[nodiscard]] auto
+    checked_field(sema::type& type, usize index, const operand& value, const source& src)
+        -> result<operand>;
     // The active variant's index of the tagged union at `address`, as an `i32`
     [[nodiscard]] auto active_variant(const gir::value& address) -> gir::value;
     // Whether `variant` is the active one of the tagged union at `address`
@@ -1856,6 +1878,13 @@ class analyzer {
     [[nodiscard]] auto attribute_visibility(const attribute_item& item)
         -> stdx::option<ast::symbol_visibility>;
     [[nodiscard]] auto attribute_features(const attribute_item& item) -> std::vector<std::string>;
+    [[nodiscard]] auto attribute_excludes(const attribute_item& item)
+        -> stdx::option<sema::excluded_values>;
+    // What an `@[excludes(...)]` leaves a field of `type` to hold, once it fits the field
+    [[nodiscard]] auto field_valid_range(const stdx::option<sema::excluded_values>& excludes,
+                                         sema::type&                                type,
+                                         bool                                       plain_layout,
+                                         const source& src) -> stdx::option<sema::valid_range>;
     auto               check_deprecation_message(const attribute_item& item) -> void;
     // Warns that `name`, declared with `attributes` in `owner`, is deprecated, unless nested
     auto warn_deprecated(const mod::module_t&                     owner,

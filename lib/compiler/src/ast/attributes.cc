@@ -149,6 +149,16 @@ constexpr std::array ALL_ATTRIBUTES{
                "for code that walks the fields, like `std.cmp.Skip` for the derived comparisons",
         .repeatable = true,
     },
+    attribute_spec{
+        .name      = "excludes",
+        .kind      = attribute_kind::EXCLUDES,
+        .min_args  = 1,
+        .max_args  = 1,
+        .targets   = attribute_target::FIELD,
+        .signature = "excludes(integer or lo..=hi)",
+        .doc       = "Values an integer field never holds, checked wherever the field is written, "
+                     "which a tagged union around the struct can keep its tag in",
+    },
 };
 
 [[nodiscard]] auto parse_attribute_args(syntax::parser& parser)

@@ -1325,6 +1325,12 @@ pub const VectorInfo = struct {
     pub child: type,
 };
 
+/// The values a field's `@[excludes(first..=last)]` names, which the field never holds
+pub const ExcludedRange = struct {
+    pub first: comptime_int,
+    pub last: comptime_int,
+};
+
 pub const StructFieldInfo = struct {
     pub name: []u8,
     pub @"type": type,
@@ -1336,6 +1342,8 @@ pub const StructFieldInfo = struct {
     pub is_pub: bool = false,
     /// The field's `@[mark(M)]` types, in written order.
     pub markers: []type = &.{},
+    /// The field's `@[excludes(...)]`, empty when it may hold every value of its type.
+    pub excludes: Option(ExcludedRange) = .none,
 };
 
 /// `@Struct(fields, is_extern, is_packed, backing_bits)`'s shape
