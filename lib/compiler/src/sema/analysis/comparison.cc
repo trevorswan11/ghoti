@@ -123,8 +123,7 @@ auto analyzer::compare_through_interfaces(tag               t,
         const auto& ctx{comp_.ctx()};
         const auto  iface_name{equality ? "PartialEquatable" : "PartialComparable"};
 
-        // A tuple or anonymous struct compares when its fields do, so the first that doesn't is
-        // what to fix
+        // A tuple or anonymous struct compares when its fields do, so report the first
         if (const auto fields{sema::structural_of(lhs_type)}) {
             for (usize i{0}; i < fields->fields.size(); ++i) {
                 auto& field{fields->type_at(i)};
