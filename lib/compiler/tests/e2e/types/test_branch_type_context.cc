@@ -14,8 +14,8 @@ TEST_CASE("an untyped argument to a `&T` parameter takes `T`, through branches t
         const is_a = fn(e: &E): bool { return *e == .a; };
 
         pub const main = fn(): i32 {
-            if (opt(.of(2)) != 2) return 1;
-            if (opt(if (yes()) .of(3) else .empty) != 3) return 2;
+            if (opt(.some(2)) != 2) return 1;
+            if (opt(if (yes()) .some(3) else .none) != 3) return 2;
             if (first(if (yes()) .{ .x = 4, .y = 0 } else .{ .x = 5, .y = 0 }) != 4) return 3;
             if (!is_a(if (yes()) .a else .b)) return 4;
             return 42;
@@ -41,7 +41,7 @@ TEST_CASE("a folded branch's `.name` takes a union type whose fields aren't reso
 
         pub const main = fn(): i32 {
             let u = true;
-            let o: builtin.Option(E) = if (u) .empty else .of(.a);
+            let o: builtin.Option(E) = if (u) .none else .some(.a);
             return if (o.is_none()) 42 else 1;
         };
     )") == 42);

@@ -613,7 +613,7 @@ TEST_CASE("A parameterized `impl` targeting a `@Struct`-built generic type const
             return @Struct(&.{
                 .{ .name = "x", .@"type" = T },
                 .{ .name = "y", .@"type" = T },
-                .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
+                .{ .name = "z", .@"type" = T, .default_value = .some(@ptrCast(^opaque, ^default_z)) },
             });
         };
 

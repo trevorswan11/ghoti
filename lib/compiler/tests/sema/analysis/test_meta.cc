@@ -435,7 +435,7 @@ TEST_CASE("Struct field alignment is reflected and honored by @Struct") {
         }
     )");
     CHECK(helpers::raised(R"(
-        const Bad = @Struct(&.{ .{ .name = "a", .@"type" = u8, .alignment = .of(3) } });
+        const Bad = @Struct(&.{ .{ .name = "a", .@"type" = u8, .alignment = .some(3) } });
     )",
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }

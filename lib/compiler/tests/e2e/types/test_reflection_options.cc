@@ -33,7 +33,7 @@ TEST_CASE("the type builtins take Options back") {
         const E = enum { a, b };
         const Named = union(E) { a: i32, b: void };
         const S = struct { @[align(16)] x: i32, y: i32 = 3 };
-        const P = @Pointer(u8, false, false, .of(4));
+        const P = @Pointer(u8, false, false, .some(4));
         const Rebuilt = @Struct(@typeInfo(S).@"struct");
         const Tagged = @Union(@typeInfo(Named).@"union");
         pub const main = fn(): i32 {

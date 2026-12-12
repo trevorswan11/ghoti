@@ -121,7 +121,7 @@ TEST_CASE("an array passed for a `&[]T` lends its slice") {
         };
         const t = fn(): i32 {
             const xs = [_]i32{ 1, 2, 3 };
-            const empty: builtin.Option([]u8) = .empty;
+            const empty: builtin.Option([]u8) = .none;
             const n = len("abcde") + empty.unwrap_or("what").len;
             return @as(i32, @intCast(n)) + sum(xs);
         };
@@ -209,9 +209,9 @@ TEST_CASE("comparing large structs, arrays and options passes each side by refer
             let b = v(2);
             let r: &V = &a;
             let xs = [_]V{ v(1), v(2) };
-            let o: builtin.Option(V) = .of(v(1));
+            let o: builtin.Option(V) = .some(v(1));
             let ok = a != b and a < b and r == a and xs[0] == a and xs[1] > xs[0] and
-                a == .{ .a = 1, .pad = @splat(0) } and o == .of(a) and a.max(b).a == 2;
+                a == .{ .a = 1, .pad = @splat(0) } and o == .some(a) and a.max(b).a == 2;
             return if (ok) 1 else 0;
         };
     )",

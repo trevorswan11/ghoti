@@ -84,7 +84,7 @@ TEST_CASE("`@Struct` and `@Union` build types from their descriptors") {
     const auto outcome{built_source(R"(
         const Pair = @Struct([2]builtin.StructFieldInfo{
             .{ .name = "a", .@"type" = i32, .is_pub = true },
-            .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = .of(8) },
+            .{ .name = "b", .@"type" = u8, .is_pub = true, .alignment = .some(8) },
         });
         const Either = @Union([2]builtin.UnionFieldInfo{
             .{ .name = "int", .@"type" = i64 },
@@ -226,12 +226,12 @@ TEST_CASE("`@Struct` and `@Union` build packed and enum-tagged types") {
         const Bits = @Struct([2]builtin.StructFieldInfo{
             .{ .name = "lo", .@"type" = u3, .is_pub = true },
             .{ .name = "hi", .@"type" = u5, .is_pub = true },
-        }, false, true, .of(8));
+        }, false, true, .some(8));
         const K = enum { a, b };
         const U = @Union([2]builtin.UnionFieldInfo{
             .{ .name = "b", .@"type" = u8 },
             .{ .name = "a", .@"type" = i32 },
-        }, true, .of(K));
+        }, true, .some(K));
         pub const hi = fn(b: Bits): u5 { return b.hi; };
         pub const tag = fn(u: U): K { let k: K = u; return k; };
     )")};
@@ -244,7 +244,7 @@ TEST_CASE("`@Union` checks the enum its tag comes from") {
                               ".{ .name = \"a\", .@\"type\" = u8 }")};
     const auto run{helpers::analyze_rejected(fmt::format(R"(
         const K = enum {{ a, b }};
-        const U = @Union([1]builtin.UnionFieldInfo{{ {} }}, true, .of(K));
+        const U = @Union([1]builtin.UnionFieldInfo{{ {} }}, true, .some(K));
         pub const f = fn(u: U): void {{ _ = u; }};
     )",
                                                          field))};

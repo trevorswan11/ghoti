@@ -69,7 +69,7 @@ TEST_CASE("a function returning an Option(type) runs at compile time") {
         const Box = fn(comptime T: type): type { return struct { pub const inner = T; }; };
         const boxed = fn(comptime T: type): builtin.Option(type) {
             if comptime (@instanceOf(T, Box)) return .{ .some = T.inner };
-            return .empty;
+            return .none;
         };
         pub const main = fn(): i32 {
             const hit = match comptime (boxed(Box(u16))) {

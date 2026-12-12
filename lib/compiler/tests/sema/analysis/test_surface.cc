@@ -92,8 +92,8 @@ TEST_CASE("A union compares to a variant name before its fields are needed") {
             };
         };
         const f = fn(comptime T: type, v: T): Opt(T) {
-            if (v > 3) return .empty;
-            return .of(v);
+            if (v > 3) return .none;
+            return .some(v);
         };
         pub const g = fn(v: u4): bool { return f(u4, v) == .none; };
     )")};
@@ -295,9 +295,9 @@ TEST_CASE("A `@Struct` field takes the default its descriptor points at") {
         const Point = fn(comptime T: type, comptime default_z: T): type {
             return @Struct(&.{
                 .{ .name = "x", .@"type" = T },
-                .{ .name = "y", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^DEFAULT_Y)) },
-                .{ .name = "z", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^default_z)) },
-                .{ .name = "w", .@"type" = T, .default_value = .of(@ptrCast(^opaque, ^7)) },
+                .{ .name = "y", .@"type" = T, .default_value = .some(@ptrCast(^opaque, ^DEFAULT_Y)) },
+                .{ .name = "z", .@"type" = T, .default_value = .some(@ptrCast(^opaque, ^default_z)) },
+                .{ .name = "w", .@"type" = T, .default_value = .some(@ptrCast(^opaque, ^7)) },
             });
         };
         pub const sum = fn(x: i32): i32 {

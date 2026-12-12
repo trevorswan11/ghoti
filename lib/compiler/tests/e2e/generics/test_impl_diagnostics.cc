@@ -218,7 +218,7 @@ TEST_CASE("An impl of a declaration whose initializer looks up members isn't a c
     // `Option(i32).empty` scans `Option`'s impls while `P` is still resolving
     CHECK(helpers::compile_and_run(R"(
         const P = blk: {
-            const o: builtin.Option(i32) = .empty;
+            const o: builtin.Option(i32) = .none;
             _ = o;
             break :blk struct { x: i32 };
         };
@@ -231,7 +231,7 @@ TEST_CASE("An impl of a declaration whose initializer looks up members isn't a c
         const Point = @Struct(&.{
             .{ .name = "x", .type = i32 },
             .{ .name = "y", .type = i32 },
-            .{ .name = "z", .type = i32, .default_value = .of(@ptrCast(^opaque, ^1)) },
+            .{ .name = "z", .type = i32, .default_value = .some(@ptrCast(^opaque, ^1)) },
         });
         impl Point { pub const sum = fn(self): i32 { return self.x + self.y + self.z; }; }
         pub const main = fn(): i32 { let p: Point = .{ .x = 2, .y = 9 }; return p.sum(); };

@@ -705,7 +705,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if ((param_flags & flags::PARAM_PACK) != 0) {
             ASSERT(i + 1 == params.size(), "the parser keeps a pack last");
             const bool                untyped{type_body.empty() ||
-                                              written_type(m, type_body) == well_known::auto_type};
+                               written_type(m, type_body) == well_known::auto_type};
             stdx::option<sema::type&> declared;
             if (!untyped) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
@@ -791,7 +791,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         const auto&               arg{args[i].value};
         const bool                is_auto{written_type(m, type_body) == well_known::auto_type ||
-                                          is_impl_fn(m, type_body)};
+                           is_impl_fn(m, type_body)};
         stdx::option<sema::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
@@ -935,11 +935,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         const auto arg_kind{type_of(arg).get_kind()};
         // An `auto` pattern is spelled by the type it takes
         const bool  array_for_slice{type.get_kind() == sema::type_kind::SLICE &&
-                                    arg_kind == sema::type_kind::ARRAY &&
-                                    !is_auto_pattern(m, type_body)};
+                                   arg_kind == sema::type_kind::ARRAY &&
+                                   !is_auto_pattern(m, type_body)};
         const auto  pointee{sema::pointee_of(type_of(arg))};
         const bool  function_ref_arg{erased_param && arg_kind == sema::type_kind::REFERENCE &&
-                                     pointee && pointee->get_kind() == sema::type_kind::FUNCTION};
+                                    pointee && pointee->get_kind() == sema::type_kind::FUNCTION};
         std::string spelled{comp_.mangle_type(item && erased_param ? *item->fn->type
                                               : array_for_slice || function_ref_arg ? type_of(arg)
                                                                                     : type)};
@@ -1268,8 +1268,19 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
     rec.skip_ref();
     const auto args{rec.refs_field()};
     const auto name{mod().string(mod().data_of(*named).str)};
-    const auto params_of_member{[&](sema::type& owner) -> stdx::option<sema::type_span> {
+    using param_types = std::vector<gsl::not_null<sema::type*>>;
+    const auto params_of_member{[&](sema::type& owner) -> stdx::option<param_types> {
         const auto before{comp_.speculate()};
+
+        // `.variant(payload)` builds a union's variant, whose payload is its one parameter
+        const bool resolved{comp_.require_fields(u_, src, owner).has_value()};
+        if (const auto ut{owner.get_data().as_opt<sema::types::union_t>()}; ut && resolved) {
+            const auto at{index_of(ut->field_names, name)};
+            if (at && *at < ut->fields.size() && ut->fields[*at]) {
+                return param_types{&*ut->fields[*at]};
+            }
+        }
+
         const auto member{member_of(owner, name, src)};
         const auto fn{member ? type_of(*member).get_data().as_opt<sema::types::function>()
                              : stdx::none};
@@ -1277,7 +1288,7 @@ auto analyzer::settled_instance(const sema::types::ctor_pattern& pattern,
             comp_.abandon(before);
             return stdx::none;
         }
-        return fn->params;
+        return param_types{fn->params.begin(), fn->params.end()};
     }};
     const auto base_params{params_of_member(base)};
     if (!base_params) { return &base; }
