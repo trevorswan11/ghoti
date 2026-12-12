@@ -585,6 +585,8 @@ struct struct_expr {
     stdx::option<explicit_type_id> backing_type{};
     // The element types of a tuple, `struct { T0, T1 }`, which has no fields or members
     std::vector<explicit_type_id> elements{};
+    // Whether the last element is a pack spread, `struct { H, Ts... }`
+    bool spreads_pack{false};
 
     [[nodiscard]] auto is_tuple() const noexcept -> bool { return !elements.empty(); }
 

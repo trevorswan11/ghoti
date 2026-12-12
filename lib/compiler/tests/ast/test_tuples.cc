@@ -70,6 +70,34 @@ TEST_CASE("tuples nest and hold any type expression") {
     CHECK(first_decl_value<ast::struct_expr>(c_types).elements.size() == 2);
 }
 
+TEST_CASE("a tuple's last element may spread a pack") {
+    ghoti::arena arena;
+    const auto   spread{helpers::parse("const T = struct { Ts... };", arena)};
+    CHECK(first_decl_value<ast::struct_expr>(spread).spreads_pack);
+    CHECK(first_decl_value<ast::struct_expr>(spread).elements.size() == 1);
+
+    const auto after{helpers::parse("const T = struct { H, []u8, Ts..., };", arena)};
+    CHECK(first_decl_value<ast::struct_expr>(after).spreads_pack);
+    CHECK(first_decl_value<ast::struct_expr>(after).elements.size() == 3);
+    CHECK_FALSE(
+        first_decl_value<ast::struct_expr>(helpers::parse("const T = struct { A, B };", arena))
+            .spreads_pack);
+
+    helpers::test_parser_fail("struct { Ts..., i32 };",
+                              syntax::diagnostic{"A pack spread must be a tuple's last element",
+                                                 syntax::error::PACK_EXPANSION_MISPLACED,
+                                                 std::pair{0UZ, 16UZ}});
+    DISCARD(helpers::parse("impl(Ts: type...) I for struct { bool, Ts... } {}", arena));
+}
+
+TEST_CASE("a tuple type takes a pointer or reference modifier") {
+    ghoti::arena arena;
+    DISCARD(helpers::parse("let mut p: ^mut struct { i32, bool } = undefined;", arena));
+    DISCARD(helpers::parse("const f = fn(t: &struct { i32, bool }): i32 { return t.0; };", arena));
+    CHECK(format_source("let mut p: ^mut struct {i32,bool} = undefined;") ==
+          "let mut p: ^mut struct { i32, bool } = undefined;\n");
+}
+
 TEST_CASE("an empty or named struct body is not a tuple") {
     ghoti::arena arena;
     const auto   empty{helpers::parse("const T = struct {};", arena)};
@@ -146,6 +174,7 @@ TEST_CASE("formatter lays a tuple type out like an argument list") {
     CHECK(format_source("const f = fn(): struct { u32, struct { u8, u8 } } { return g(); };") ==
           "const f = fn(): struct { u32, struct { u8, u8 } } {\n    return g();\n};\n");
 
+    CHECK(format_source("const T = struct {H,Ts ...};") == "const T = struct { H, Ts... };\n");
     CHECK(format_source("const T = struct { i32, bool, };") == R"(const T = struct {
     i32,
     bool,

@@ -497,7 +497,9 @@ auto explicit_type::parse(syntax::parser& parser, bool allow_trailing_brace)
     }
 
     if (id) {
-        if (!modifier.is_value()) {
+        // A tuple is a type like any other, so `&struct { T, U }` views one
+        const auto tuple{parser.get_ast().get_as_opt<struct_expr>(*user)};
+        if (!modifier.is_value() && !(tuple && tuple->is_tuple())) {
             return make_syntax_err(
                 "A struct, union, enum, or interface literal cannot take a type modifier",
                 syntax::error::ILLEGAL_MODIFIED_TYPE_LITERAL,
