@@ -570,8 +570,7 @@ auto analyzer::built_anonymous(gsl::span<const synthetic_field> fields,
     }};
     if (has_layout) { return failed("an anonymous struct can't be extern or packed"); }
 
-    // An anonymous struct's fields are public whatever the descriptor says, with only a name and
-    // a type
+    // An anonymous struct's fields are public whatever the descriptor says
     std::vector<std::string_view>           names;
     std::vector<gsl::not_null<sema::type*>> types;
     for (const auto& field : fields) {
