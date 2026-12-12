@@ -107,7 +107,7 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
         const Bytes = []align(1) u32;
         const Exact = [:0]align(2) mut u16;
         const Loose = ^align(1) u32;
-        const Built = @Pointer(u32, true, false, .of(2));
+        const Built = @Pointer(u32, true, false, .some(2));
         const Plain = @Slice(u8);
         pub const main = fn(): i32 {
             if (@typeInfo(Bytes).slice.alignment.unwrap() != 1) { return 1; }
@@ -124,11 +124,11 @@ TEST_CASE("Aligned pointer and slice types work as values and in reflection") {
         };
     )") == 0);
     helpers::expect_compile_error(R"(
-        const Bad = @Pointer(u32, false, false, .of(3));
+        const Bad = @Pointer(u32, false, false, .some(3));
         pub const main = fn(): i32 { let p: Bad = @ptrFromInt(Bad, 4); return 0; };
     )");
     helpers::expect_compile_error(R"(
-        const Bad = @Reference(u32, false, false, .of(4));
+        const Bad = @Reference(u32, false, false, .some(4));
         pub const main = fn(): i32 { let x: u32 = 1; let r: Bad = &x; return 0; };
     )");
 }

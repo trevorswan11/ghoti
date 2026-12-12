@@ -351,9 +351,15 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                             std::string{messages::MUTABLE_ADDRESS_OF_IMMUTABLE});
     }
 
+    // A part of an object reached through a `mut?` reference is as mutable as that one
+    const bool writes{how == modifier::MUT_REF || how == modifier::MUT_PTR ||
+                      how == modifier::POLY_REF || how == modifier::POLY_PTR};
     return receiver_arg{
-        .value = gir::value{builder_.emit_address_of(base.address, self_type), self_type},
-        .mut   = base.is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT,
+        .value           = gir::value{builder_.emit_address_of(base.address, self_type), self_type},
+        .mut             = base.poly         ? sema::types::mut::POLY
+                           : base.is_mutable ? sema::types::mut::MUTABLE
+                                             : sema::types::mut::CONSTANT,
+        .writes_variable = writes && base.is_mutable && !base.indirect,
     };
 }
 
@@ -689,6 +695,7 @@ auto analyzer::call_method(sema::type&               owner,
 
         std::vector<call_arg> values;
         const auto            self_arg{TRY(receiver(*how, *self, object_ref, src))};
+        report_receiver_writes(self_arg);
         values.emplace_back(call_arg{.value = self_arg.value});
         for (auto& arg : TRY(spread())) { values.emplace_back(std::move(arg)); }
 
@@ -743,6 +750,7 @@ auto analyzer::call_method(sema::type&               owner,
     }
 
     const auto self{TRY(receiver(*method.self_modifier, *method.params.front(), object_ref, src))};
+    report_receiver_writes(self);
     std::vector<operand> values;
     values.reserve(method.params.size());
     values.emplace_back(self.value);
@@ -774,6 +782,11 @@ auto analyzer::call_method(sema::type&               owner,
     return resolve_poly_result(result, self.mut, src);
 }
 
+auto analyzer::report_receiver_writes(const receiver_arg& self) -> void {
+    if (!self.writes_variable || !calling_) { return; }
+    for (const auto& d : mod().receiver_writes_of(*calling_)) { comp_.report_lowered(u_, d); }
+}
+
 auto analyzer::resolve_poly_result(const operand&                         called,
                                    sema::types::mut::mutability_modifiers mut,
                                    const source&                          src) -> result<operand> {
@@ -797,7 +810,7 @@ auto analyzer::resolve_poly_result(const operand&                         called
 auto analyzer::place_mutability(const place& base, const place& object)
     -> sema::types::mut::mutability_modifiers {
     // Reached through a `mut?` pointer or reference, the object keeps that mutability
-    if (object.pointee->is_poly()) { return sema::types::mut::POLY; }
+    if (object.pointee->is_poly() || base.poly) { return sema::types::mut::POLY; }
     return base.is_mutable ? sema::types::mut::MUTABLE : sema::types::mut::CONSTANT;
 }
 

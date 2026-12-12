@@ -508,6 +508,8 @@ class compilation {
                               std::string                          message,
                               const stdx::option<diagnostic_note>& note  = stdx::none,
                               std::vector<diagnostic_fix>          fixes = {}) -> stdx::err<stop>;
+    // Reports a diagnostic lowering built for Sema to confirm, without stopping analysis
+    auto               report_lowered(const unit& u, sema::diagnostic d) -> void;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
     // A number, a `bool` or a variant as it's written, none for anything else
     [[nodiscard]] auto shown_value(ip::index value) -> stdx::option<std::string>;

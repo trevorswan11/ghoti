@@ -69,8 +69,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// also call it for entries with a different hash. `eq` should only return
         /// true for the desired entry, at which point the search is stopped.
         pub const find = fn(&mut? self, hash: u64, eq: impl Fn(item: &T): bool): Option(&mut? T) {
-            let buck = self.raw.find(hash, eq)?;
-            return .some(&mut? *buck.as_ptr());
+            return self.raw.get(hash, eq);
         };
 
         /// Returns an `OccupiedEntry` for an entry in the table with the given hash
@@ -143,8 +142,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// Gets a reference to an entry in the table at the given bucket index,
         /// or `.none` if it is unoccupied or out of bounds.
         pub const get_bucket = fn(&mut? self, index: usize): Option(&mut? T) {
-            let buck = self.raw.checked_bucket(index)?;
-            return .some(&mut? *buck.as_ptr());
+            return self.raw.get_bucket(index);
         };
 
         /// Returns an `OccupiedEntry` for the element in bucket `index`, or `.none` if the
@@ -244,16 +242,9 @@ pub const HashTable = fn(comptime T: type): type {
 
         /// Returns an iterator over references to every element, in no particular order.
         ///
-        /// The table must not change while the iterator is in use.
-        pub const iter = fn(&self): Iter(T) {
-            return .{ .inner = self.raw.iter() };
-        };
-
-        /// Returns an iterator over mutable references to every element, in no particular order.
-        ///
         /// The table must not change while the iterator is in use, except through the
         /// references it yields.
-        pub const iter_mut = fn(&mut self): IterMut(T) {
+        pub const iter = fn(&mut? self): Iter(T, &mut? T) {
             return .{ .inner = self.raw.iter() };
         };
 
@@ -273,7 +264,7 @@ pub const HashTable = fn(comptime T: type): type {
         pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
             let mut it = self.raw.iter();
             while (it.next()) |buck| {
-                if (!f(buck.as_mut())) self.raw.erase(&buck);
+                if (!f(buck.as_ref())) self.raw.erase(&buck);
             }
         };
 
@@ -352,7 +343,7 @@ pub const Entry = fn(comptime T: type): type {
         /// Calls `f` on the element if the slot holds one, then returns the entry.
         pub const and_modify = fn(self, f: impl Fn(item: &mut T): void): Self {
             match (self) {
-                .occupied => |entry| f(entry.bucket.as_mut()),
+                .occupied => |entry| f(entry.bucket.as_ref()),
                 .vacant => {},
             }
             return self;
@@ -415,33 +406,14 @@ pub const VacantEntry = fn(comptime T: type): type {
 };
 
 /// Iterator over references to every element of a `HashTable`, from `HashTable.iter`.
-pub const Iter = fn(comptime T: type): type {
+pub const Iter = fn(comptime T: type, comptime Ref: type): type {
     return struct {
         inner: RawIter(T),
 
         /// The next element.
-        pub const next = fn(&mut self): Option(&T) {
+        pub const next = fn(&mut self): Option(Ref) {
             let buck = self.inner.next()?;
             return .some(buck.as_ref());
-        };
-
-        /// The number of elements left to yield.
-        @[inline(.always)] pub const len = fn(&self): usize {
-            return self.inner.len();
-        };
-    };
-};
-
-/// Iterator over mutable references to every element of a `HashTable`, from
-/// `HashTable.iter_mut`.
-pub const IterMut = fn(comptime T: type): type {
-    return struct {
-        inner: RawIter(T),
-
-        /// The next element.
-        pub const next = fn(&mut self): Option(&mut T) {
-            let buck = self.inner.next()?;
-            return .some(buck.as_mut());
         };
 
         /// The number of elements left to yield.
@@ -726,7 +698,7 @@ test HashTable "replace_entry_with" {
     table.raw.verify(hash_kv);
 }
 
-test HashTable "iter and iter_mut" {
+test HashTable "iter" {
     let mut table: HashTable(u64) = .empty;
     defer table.deinit(testing.allocator);
     let mut none = table.iter();
@@ -741,15 +713,19 @@ test HashTable "iter and iter_mut" {
     }
     @expect(sum == 49 * 50 / 2 and it.len() == 0);
 
-    // Elements change in place but stay at their old hash
-    let mut it_mut = table.iter_mut();
-    while (it_mut.next()) |key| {
+    // Through a mutable table, elements change in place but stay at their old hash
+    let mut writing = table.iter();
+    while (writing.next()) |key| {
         *key *= 2;
     }
+
+    // Through a `&` to the table, they're read-only
+    let view: &HashTable(u64) = &table;
+    let mut reading = view.iter();
     sum = 0;
-    let mut again = table.iter();
-    while (again.next()) |key| {
-        sum += *key;
+    while (reading.next()) |key| {
+        let read: &u64 = key;
+        sum += *read;
     }
     @expect(sum == 49 * 50);
 }

@@ -299,6 +299,8 @@ class analyzer {
     struct receiver_arg {
         operand                                value;
         sema::types::mut::mutability_modifiers mut;
+        // The method may write the variable the receiver is stored in, not just what it points at
+        bool writes_variable{false};
     };
 
     // One `match` arm as its UIR lists it
@@ -581,6 +583,8 @@ class analyzer {
                                        sema::types::mut::mutability_modifiers mut,
                                        const source&                          src,
                                        u32 depth = 0) -> result<gsl::not_null<sema::type*>>;
+    // Reports the stale captures lowering found for the call being analyzed, if it writes
+    auto               report_receiver_writes(const receiver_arg& self) -> void;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s
     [[nodiscard]] auto resolve_poly_result(const operand&                         called,
                                            sema::types::mut::mutability_modifiers mut,

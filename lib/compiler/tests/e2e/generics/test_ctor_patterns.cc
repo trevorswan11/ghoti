@@ -33,8 +33,8 @@ TEST_CASE("A type constructor called with `auto` takes any of its instances") {
         };
         const width = fn(b: Box(auto)): i32 { return @intCast(@sizeOf(@TypeOf(b.v))); };
         pub const main = fn(): i32 {
-            const a: Option(i64) = .of(5);
-            const b: Option(u8) = .empty;
+            const a: Option(i64) = .some(5);
+            const b: Option(u8) = .none;
             return or_else(a, 0) + or_else(b, 10) + width(Box(u16){ .v = 1 }) +
                    width(Box(u64){ .v = 1 });
         };
@@ -48,7 +48,7 @@ TEST_CASE("A constructor pattern mixes `auto` with fixed types and values") {
         const any_len = fn(v: Vec(auto, auto)): usize { return v.xs.len; };
         const left = fn(p: Pair(auto, bool)): i32 { return if (p.b) @intCast(p.a) else 0; };
         pub const main = fn(): i32 {
-            const r: Result(f32, E) = .of(1.0);
+            const r: Result(f32, E) = .ok(1.0);
             const v4 = Vec(u8, 4){ .xs = .{ 1, 2, 3, 4 } };
             const v6 = Vec(i16, 6){ .xs = .{ 1, 2, 3, 4, 5, 6 } };
             const p = Pair(u8, bool){ .a = 9, .b = true };
@@ -68,10 +68,10 @@ TEST_CASE("Constructor patterns nest in each other and under views") {
         const some = fn(o: &Option(auto)): bool { return o.is_some(); };
         const boxes = fn(b: Box([]auto)): usize { return b.v.len; };
         pub const main = fn(): i32 {
-            const small = [_]Option(u8){ .of(1), .empty, .of(3), .of(4) };
-            const wide = [_]Option(u64){ .empty, .of(7) };
+            const small = [_]Option(u8){ .some(1), .none, .some(3), .some(4) };
+            const wide = [_]Option(u64){ .none, .some(7) };
             const bb = Box(Box(i64)){ .v = .{ .v = 9 } };
-            const o: Option(i32) = .of(1);
+            const o: Option(i32) = .some(1);
             const xs = [_]u32{ 1, 2 };
             const bs = Box([]u32){ .v = &xs };
             const n = count(&small) * 10 + count(&wide) + boxes(bs);
@@ -85,7 +85,7 @@ TEST_CASE("A constructor pattern names the constructor through an alias, and bin
         const Opt = builtin.Option;
         const inner = fn(o: Opt(auto)): usize { return @sizeOf(@TypeOf(o.unwrap())); };
         pub const main = fn(): i32 {
-            const o: Option(u32) = .of(1);
+            const o: Option(u32) = .some(1);
             return @intCast(inner(o));
         };
     )")) == 4);
@@ -93,7 +93,7 @@ TEST_CASE("A constructor pattern names the constructor through an alias, and bin
 
 TEST_CASE("A constructor pattern as a return type infers the result and checks it") {
     CHECK(helpers::compile_and_run(with_ctors(R"(
-        const wrap = fn(x: auto): Option(auto) { return Option(@TypeOf(x)).of(x); };
+        const wrap = fn(x: auto): Option(auto) { return Option(@TypeOf(x)){ .some = x }; };
         const make = fn(x: i32): Box(auto) { return Box(i32){ .v = x }; };
         pub const main = fn(): i32 {
             const w = wrap(@as(u8, 7));
@@ -175,11 +175,11 @@ TEST_CASE("An untyped literal given to a constructor pattern takes the instance 
         const width = fn(b: Box(auto)): i32 { return b.v; };
         const cell = fn(c: Cell(auto)): usize { return @sizeOf(@TypeOf(c.v)); };
         const deep = fn(b: Box(Option(auto))): i32 { return if (b.v.is_some()) 1 else 2; };
-        const none = fn(): Option(auto) { return .empty; };
+        const none = fn(): Option(auto) { return .none; };
         const made = fn(x: u32): Cell(auto) { return .{ .v = x }; };
         pub const main = fn(): i32 {
             comptime @assert(@TypeOf(none()) == Option(comptime_int));
-            const n = or9(.empty) + or9(.of(5)) * 10 + width(.{ .v = 40 }) + deep(.{ .v = .empty });
+            const n = or9(.none) + or9(.some(5)) * 10 + width(.{ .v = 40 }) + deep(.{ .v = .none });
             return n + @as(i32, @intCast(cell(.{ .v = 1 }) * 10 + made(3).v));
         };
     )")) == 9 + 50 + 40 + 2 + 40 + 3);
@@ -208,13 +208,13 @@ TEST_CASE("A constructor pattern parameter takes a default") {
             }
             return T.new();
         };
-        const make = fn(comptime T: type, seed: Option(auto) = .empty): T {
+        const make = fn(comptime T: type, seed: Option(auto) = .none): T {
             return init(T, seed);
         };
-        const or3 = fn(o: Option(auto) = .of(3)): i32 { return o.unwrap_or(9); };
+        const or3 = fn(o: Option(auto) = .some(3)): i32 { return o.unwrap_or(9); };
         pub const main = fn(): i32 {
-            const seed: Option(u64) = .of(20);
-            const v = make(Seeded).v + make(Seeded, .of(10)).v + init(Seeded, seed).v + make(Plain).v;
+            const seed: Option(u64) = .some(20);
+            const v = make(Seeded).v + make(Seeded, .some(10)).v + init(Seeded, seed).v + make(Plain).v;
             return @as(i32, @intCast(v)) + or3() * 10;
         };
     )")) == 1 + 11 + 21 + 7 + 30);
@@ -224,19 +224,19 @@ TEST_CASE("A method of an `Option(comptime_int)` runs at compile time from runti
     CHECK(helpers::compile_and_run(with_ctors(R"(
         const or7 = fn(comptime o: Option(comptime_int)): i32 { return o.unwrap_or(7); };
         const get = fn(comptime o: Option(comptime_int)): i32 { return o.unwrap(); };
-        pub const main = fn(): i32 { return or7(.empty) + get(.of(90)); };
+        pub const main = fn(): i32 { return or7(.none) + get(.some(90)); };
     )")) == 97);
 }
 
 TEST_CASE("An immutable binding typed by a constructor pattern takes its value's instance") {
     CHECK(helpers::compile_and_run(with_ctors(R"(
-        const G: Option(auto) = .of(@as(u16, 3));
-        const NONE: Option(auto) = .empty;
+        const G: Option(auto) = .some(@as(u16, 3));
+        const NONE: Option(auto) = .none;
         pub const main = fn(): i32 {
-            const a: Option(auto) = .empty;
-            let b: Option(auto) = .empty;
+            const a: Option(auto) = .none;
+            let b: Option(auto) = .none;
             const x: u8 = 4;
-            let c: Option(auto) = Option(u8).of(x);
+            let c: Option(auto) = Option(u8){ .some = x };
             let d: Box(auto) = Box(i32){ .v = 7 };
             comptime @assert(@TypeOf(G) == Option(u16) and @TypeOf(c) == Option(u8));
             comptime @assert(@TypeOf(a) == Option(comptime_int));
@@ -255,10 +255,10 @@ TEST_CASE("An immutable binding typed by a constructor pattern takes its value's
 
 TEST_CASE("A defaulted argument reads an earlier constructor pattern parameter") {
     CHECK(helpers::compile_and_run(with_ctors(R"(
-        const g = fn(a: Option(auto) = .empty, b: i32 = a.unwrap_or(4)): i32 {
+        const g = fn(a: Option(auto) = .none, b: i32 = a.unwrap_or(4)): i32 {
             return a.unwrap_or(1) * 10 + b;
         };
-        pub const main = fn(): i32 { return g() + g(.of(2)) * 2; };
+        pub const main = fn(): i32 { return g() + g(.some(2)) * 2; };
     )")) == 14 + 22 * 2);
 }
 
@@ -266,14 +266,14 @@ TEST_CASE("A member call settles a constructor pattern on its arguments' types")
     CHECK(helpers::compile_and_run(with_ctors(R"(
         const width = fn(o: Option(auto)): usize { return @sizeOf(@TypeOf(o.unwrap_or(0))); };
         const ok = fn(r: Result(auto, E)): i32 { return if (r.is_ok()) 1 else 2; };
-        const run = fn(x: u16): usize { return width(.of(x)); };
-        const back = fn(x: u32): Option(auto) { return .of(x); };
+        const run = fn(x: u16): usize { return width(.some(x)); };
+        const back = fn(x: u32): Option(auto) { return .some(x); };
         pub const main = fn(): i32 {
             comptime @assert(@TypeOf(back(1)) == Option(u32));
-            const o: Option(auto) = .of(@as(u8, 3));
+            const o: Option(auto) = .some(@as(u8, 3));
             comptime @assert(@TypeOf(o) == Option(u8));
-            // `.fail(.bad)` says nothing of `T`, which stays the fallback
-            return @as(i32, @intCast(run(5) + width(.of(@as(u64, 1))) * 10)) + ok(.fail(.bad)) * 50;
+            // `.err(.bad)` says nothing of `T`, which stays the fallback
+            return @as(i32, @intCast(run(5) + width(.some(@as(u64, 1))) * 10)) + ok(.err(.bad)) * 50;
         };
     )")) == 2 + 80 + 100);
 }

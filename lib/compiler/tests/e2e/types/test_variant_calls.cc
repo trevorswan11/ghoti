@@ -5,7 +5,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "compiler/sema/error.hh"
-#include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 
@@ -75,21 +74,6 @@ TEST_CASE("`.tag(x)` is an error where an impl's method has the variant's name t
         pub const main = fn(): i32 { let u: U = .v(1); _ = u; return 0; };
     )")};
     CHECK(clash.message_contains("could build the variant 'v' of 'U' or call its declaration 'v'"));
-}
-
-TEST_CASE("Option and Result's `.of`, `.empty`, `.fail` and `.done` are deprecated") {
-    for (
-        const auto* source : {
-            "pub const main = fn(): i32 { let a: builtin.Option(i32) = .of(1); _ = a; return 0; };",
-            "pub const main = fn(): i32 { let a: builtin.Option(i32) = .empty; _ = a; return 0; };",
-            "pub const main = fn(): i32 { let a: builtin.Result(i32, bool) = .fail(true); _ = a; "
-            "return 0; };",
-            "pub const main = fn(): i32 { let a: builtin.Result(void, bool) = .done; _ = a; return "
-            "0; };",
-        }) {
-        const helpers::analysis_run run{source, {.deprecated_policy = sema::warning_level::DENY}};
-        CHECK(run.codes() == std::vector{sema::error::DEPRECATED_USE});
-    }
 }
 
 } // namespace ghoti::tests

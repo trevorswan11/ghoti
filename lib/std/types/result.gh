@@ -168,16 +168,18 @@ test Result "and_then and or_else" {
     @expect(eight.or_else(recover).unwrap() == 8);
 }
 
-test Result "as_ref, as_mut and flatten" {
+test Result "as_ref and flatten" {
     let mut r: Result(i32, u8) = .ok(1);
-    match (r.as_mut()) {
+    match (r.as_ref()) {
         .ok => |v| {
             *v = 5;
         },
         .err => {},
     }
     @expect(r.unwrap() == 5);
-    @expect(*r.as_ref().unwrap() == 5);
+    let frozen = r;
+    let read: Result(&i32, &u8) = frozen.as_ref();
+    @expect(*read.unwrap() == 5);
 
     let nested: Result(Result(i32, u8), u8) = .ok(.ok(6));
     @expect(nested.flatten().unwrap() == 6);

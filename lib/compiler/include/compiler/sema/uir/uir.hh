@@ -19,6 +19,7 @@
 #include "compiler/ast/handle.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/kind.hh"
+#include "compiler/sema/error.hh"
 
 namespace ghoti::sema::uir {
 
@@ -310,8 +311,8 @@ enum : u32 {
     ATTR_READS_PARAMS = 1U << 0, // its arguments read the function's parameters
 
     // impl_decl
-    IMPL_DERIVED = 1U
-        << 0, // written by `@[derive(...)]`, so its interface's defaults are all of it
+    IMPL_DERIVED =
+        1U << 0, // written by `@[derive(...)]`, so its interface's defaults are all of it
 };
 
 } // namespace flags
@@ -449,6 +450,10 @@ class module_t {
     [[nodiscard]] auto field_arms_of(inst_id owner) const -> gsl::span<const stdx::option<u32>>;
     auto               set_field_arms(inst_id owner, std::vector<stdx::option<u32>> arms) -> void;
 
+    // Diagnostic for a mutable-`self` call writing a variable copied earlier by a closure
+    [[nodiscard]] auto receiver_writes_of(inst_id call) const -> gsl::span<const sema::diagnostic>;
+    auto               add_receiver_write(inst_id call, sema::diagnostic d) -> void;
+
   private:
     std::vector<tag>    tags_;
     std::vector<data>   datas_;
@@ -463,6 +468,7 @@ class module_t {
     namespace_info                                                        root_;
     ankerl::unordered_dense::map<inst_id, namespace_info>                 namespaces_;
     ankerl::unordered_dense::map<inst_id, std::vector<stdx::option<u32>>> field_arms_;
+    ankerl::unordered_dense::map<inst_id, std::vector<sema::diagnostic>>  receiver_writes_;
 };
 
 // Reads an `extra` record field by field, in schema order

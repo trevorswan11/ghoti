@@ -12,16 +12,16 @@ TEST_CASE("`?` converts errors of different enums to `AnyError`") {
         const IoErr = enum : u8 { not_found = 1, denied };
         const ParseErr = enum { empty, bad_digit };
         const read = fn(n: i32): builtin.Result(i32, IoErr) {
-            if (n == 0) return .fail(.denied);
-            return .of(n);
+            if (n == 0) return .err(.denied);
+            return .ok(n);
         };
         const parse = fn(n: i32): builtin.Result(i32, ParseErr) {
-            if (n == 1) return .fail(.bad_digit);
-            return .of(n);
+            if (n == 1) return .err(.bad_digit);
+            return .ok(n);
         };
         const run = fn(n: i32): builtin.Result(i32, builtin.AnyError) {
             let a = read(n)?;
-            return .of(parse(a)?);
+            return .ok(parse(a)?);
         };
         pub const main = fn(): i32 {
             let io = run(0).unwrap_err();
@@ -87,9 +87,9 @@ TEST_CASE("`main` returning an `AnyError` exits with its tag value") {
     CHECK(helpers::compile_and_run(R"(
         const IoErr = enum : u8 { not_found = 1, denied };
         pub const main = fn(): builtin.Result(void, builtin.AnyError) {
-            let r: builtin.Result(void, IoErr) = .fail(.denied);
+            let r: builtin.Result(void, IoErr) = .err(.denied);
             r?;
-            return .done;
+            return .ok;
         };
     )") == 2);
 }
@@ -124,9 +124,9 @@ TEST_CASE("Only an enum with a tag of at most 64 bits converts to `AnyError`") {
 
     const auto residual{helpers::type_check_diags(R"(
         const f = fn(): builtin.Result(void, builtin.AnyError) {
-            let r: builtin.Result(void, i32) = .fail(3);
+            let r: builtin.Result(void, i32) = .err(3);
             r?;
-            return .done;
+            return .ok;
         };
         pub const main = fn(): i32 { _ = f(); return 0; };
     )")};

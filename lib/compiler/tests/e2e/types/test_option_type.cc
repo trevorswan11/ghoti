@@ -8,8 +8,8 @@ TEST_CASE("an Option(type)'s methods run at compile time from runtime code (#806
     CHECK(helpers::compile_and_run(R"(
         const Box = fn(comptime n: i32): type { return struct { pub const value = n; }; };
         const find = fn(comptime yes: bool): builtin.Option(type) {
-            if comptime (yes) return .of(Box(4));
-            return .empty;
+            if comptime (yes) return .some(Box(4));
+            return .none;
         };
         pub const main = fn(): i32 {
             const hit = find(true);
@@ -27,8 +27,8 @@ TEST_CASE("an Option(type) compares and unwraps through captures") {
     CHECK(helpers::compile_and_run(R"(
         const Box = fn(comptime n: i32): type { return struct { pub const value = n; }; };
         const find = fn(comptime yes: bool): builtin.Option(type) {
-            if comptime (yes) return .of(Box(4));
-            return .empty;
+            if comptime (yes) return .some(Box(4));
+            return .none;
         };
         pub const main = fn(): i32 {
             if (find(true) != find(true) or find(true) == find(false)) return 1;
@@ -48,13 +48,13 @@ TEST_CASE("an Option(type) passes through functions that aren't generic") {
     CHECK(helpers::compile_and_run(R"(
         const Box = fn(comptime n: i32): type { return struct { pub const value = n; }; };
         const find = fn(comptime yes: bool): builtin.Option(type) {
-            if comptime (yes) return .of(Box(4));
-            return .empty;
+            if comptime (yes) return .some(Box(4));
+            return .none;
         };
         const relay = fn(): builtin.Option(type) {
             const got = find(true);
-            if comptime (got.is_none()) return .empty;
-            return .of(got.unwrap());
+            if comptime (got.is_none()) return .none;
+            return .some(got.unwrap());
         };
         const n_of = fn(comptime o: builtin.Option(type)): i32 {
             if comptime (o) |B| return B.value;
@@ -70,8 +70,8 @@ TEST_CASE("an Option(type) passes through functions that aren't generic") {
 TEST_CASE("an Option of a runtime type still runs at runtime") {
     CHECK(helpers::compile_and_run(R"(
         const pick = fn(x: i32): builtin.Option(i32) {
-            if (x > 0) return .of(x);
-            return .empty;
+            if (x > 0) return .some(x);
+            return .none;
         };
         pub const main = fn(): i32 {
             let a = pick(40);

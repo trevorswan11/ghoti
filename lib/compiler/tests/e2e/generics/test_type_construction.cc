@@ -139,7 +139,7 @@ TEST_CASE("Every type builtin takes its descriptor's fields as arguments") {
             comptime @assert(@Float(16) == f16);
             comptime @assert(@Pointer(i32) == Ptr and @Pointer(i32, true) == PtrMut);
             comptime @assert(@typeInfo(@Pointer(i32, true, true)).pointer.is_volatile);
-            comptime @assert(@Pointer(u8, false, false, .of(4)) == PtrAligned);
+            comptime @assert(@Pointer(u8, false, false, .some(4)) == PtrAligned);
             comptime @assert(@Reference(i32, true) == RefMut);
             comptime @assert(@Slice(u8) == Bytes and @Slice(u8, true) == Text);
             comptime @assert(@Slice(u8, false, true) == MutBytes);

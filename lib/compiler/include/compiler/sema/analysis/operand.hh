@@ -104,6 +104,10 @@ struct place {
     stdx::option<vector_lane_at> lane{};
     // Reached through a `^align(n)` pointer or `[]align(n)` slice, read and written as `n`-aligned
     stdx::option<sema::alignment> alignment{};
+    // Reached through a `mut?` pointer or reference, so as mutable as whatever that one resolves to
+    bool poly{false};
+    // Reached through a pointer, reference or slice, so not stored in the variable it was named by
+    bool indirect{false};
 };
 
 // The index of the field `name` among `names`, none when there is no such field

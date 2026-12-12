@@ -101,7 +101,7 @@ TEST_CASE("@typeInfo and @Union carry a union's tag enum") {
         const K = enum { a, b };
         const U = union(K) { b: u8, a: i32 };
         const V = union(enum) { a: i32 };
-        const W = @Union(@typeInfo(U).@"union".fields, true, .of(K));
+        const W = @Union(@typeInfo(U).@"union".fields, true, .some(K));
         pub const main = fn(): i32 {
             if comptime (@typeInfo(U).@"union".tag_type.unwrap() != K) { return 1; }
             if comptime (@typeInfo(V).@"union".tag_type.is_some()) { return 2; }

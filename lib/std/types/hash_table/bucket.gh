@@ -414,17 +414,10 @@ pub const Bucket = fn(comptime T: type): type {
             *self.as_ptr() = val;
         };
 
-        /// Acquires a constant reference to the element.
+        /// Acquires a reference to the element.
         ///
         /// It is invalidated when the table resizes or is freed.
-        @[inline(.always)] pub const as_ref = fn(self): &T {
-            return &*self.as_ptr();
-        };
-
-        /// Acquires a mutable reference to the element.
-        ///
-        /// It is invalidated when the table resizes or is freed.
-        @[inline(.always)] pub const as_mut = fn(self): &mut T {
+        @[inline(.always)] pub const as_ref = fn(self): &mut T {
             return &mut *self.as_ptr();
         };
     };
@@ -458,7 +451,7 @@ test Bucket "writes through to its element" {
 
     B.from_base_index(base, 0).write(7);
     B.from_base_index(base, 2).write(9);
-    *B.from_base_index(base, 3).as_mut() += 5;
+    *B.from_base_index(base, 3).as_ref() += 5;
     @expect(data[3] == 7);
     @expect(data[2] == 0);
     @expect(data[1] == 9);

@@ -63,14 +63,14 @@ TEST_CASE("branches of untyped operands take the other side's type") {
         const yes = fn(): bool { return true; };
         const one = fn(): i32 { return 1; };
         pub const main = fn(): i32 {
-            let o: builtin.Option(u8) = .of(2);
-            if (o != if (yes()) .of(2) else .empty) return 1;
-            if ((if (yes()) .of(2) else .empty) != o) return 2;
-            if (o != match (one()) { 1 => .of(2), _ => .empty }) return 3;
-            if (o != blk: { break :blk .of(2); }) return 4;
-            if (!(o < if (yes()) .of(3) else .empty)) return 5;
-            if (o != if (yes()) (if (yes()) .of(2) else .empty) else .none) return 6;
-            if (o != l: loop { break :l .of(2); }) return 7;
+            let o: builtin.Option(u8) = .some(2);
+            if (o != if (yes()) .some(2) else .none) return 1;
+            if ((if (yes()) .some(2) else .none) != o) return 2;
+            if (o != match (one()) { 1 => .some(2), _ => .none }) return 3;
+            if (o != blk: { break :blk .some(2); }) return 4;
+            if (!(o < if (yes()) .some(3) else .none)) return 5;
+            if (o != if (yes()) (if (yes()) .some(2) else .none) else .none) return 6;
+            if (o != l: loop { break :l .some(2); }) return 7;
             let e: E = .a;
             if (e != if (yes()) .a else .b) return 8;
             if ((match (one()) { 1 => .b, _ => .c }) == e) return 9;
@@ -123,12 +123,12 @@ TEST_CASE("a NaN element makes slices unequal and unordered") {
 TEST_CASE("options and results compare with == and order an empty option first") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let some: builtin.Option(i32) = .of(3);
-            let none: builtin.Option(i32) = .empty;
-            if (some != .of(3) or some == .of(4) or some == .empty or none != .empty) return 1;
+            let some: builtin.Option(i32) = .some(3);
+            let none: builtin.Option(i32) = .none;
+            if (some != .some(3) or some == .some(4) or some == .none or none != .none) return 1;
             if (!(none < some) or !(some > none) or none != none) return 2;
-            let ok: builtin.Result(u8, bool) = .of(7);
-            if (ok != .of(7) or ok == .fail(true)) return 3;
+            let ok: builtin.Result(u8, bool) = .ok(7);
+            if (ok != .ok(7) or ok == .err(true)) return 3;
             return 42;
         };
     )") == 42);
