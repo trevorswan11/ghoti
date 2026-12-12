@@ -316,6 +316,20 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
         return int_ty;
     }
 
+    // A union that keeps its tag in its payload's niche is that payload
+    const auto layout{u.is_untagged ? stdx::option<gir::union_layout>{}
+                                    : stdx::option<gir::union_layout>{union_layout_of(original)}};
+    if (const auto filled{layout ? layout->tag.as_opt<gir::niche_filled>() : stdx::none}) {
+        auto* union_ty{translate_slot(*u.fields[filled->data_variant])};
+        // Lowering tells an aggregate's value from its address by the value not being a pointer,
+        // so a union that is one pointer stays a struct of it
+        if (union_ty->isPointerTy()) {
+            union_ty = llvm::StructType::get(context_, llvm::ArrayRef<llvm::Type*>{union_ty});
+        }
+        union_cache_[&original] = union_ty;
+        return union_ty;
+    }
+
     auto* union_ty{llvm::StructType::create(context_)};
     union_cache_[&original]                  = union_ty;
     union_identity_cache_[mut_invariant_key] = union_ty;
@@ -338,7 +352,7 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
         }
     }
 
-    const auto               tag_bits{gir::union_layout_of(u, type_layout::resolve(dl)).tag_bits};
+    const auto               tag_bits{layout->tag.as<gir::separate_tag>().bits};
     auto*                    tag_ty{llvm::IntegerType::get(context_, tag_bits)};
     std::vector<llvm::Type*> elements;
     elements.emplace_back(tag_ty);
@@ -347,6 +361,16 @@ auto type_translator::translate_union(const sema::types::union_t& u, const sema:
     }
     union_ty->setBody(elements);
     return union_ty;
+}
+
+auto type_translator::union_layout_of(const sema::type& type) -> gir::union_layout {
+    if (const auto it{union_layouts_.find(&type)}; it != union_layouts_.end()) {
+        return it->second;
+    }
+    const auto layout{gir::union_layout_of(type.get_data().as<sema::types::union_t>(),
+                                           type_layout::resolve(module_.getDataLayout()))};
+    union_layouts_.emplace(&type, layout);
+    return layout;
 }
 
 // Byte storage while the tag's alignment suffices, otherwise words of the payload's alignment so
