@@ -840,7 +840,7 @@ class name_card_builder {
         if (!type_) {
             const auto target{aliased()};
             const auto header{target ? written_header_of(*target) : stdx::none};
-            if (!header) { return stdx::none; }
+            if (!header) { return untyped_statement(keyword, name); }
             auto line{fmt::format("{} {} = {}", keyword, name, *header)};
             if (const auto clause{where_clause_of(*target)}) {
                 line = fmt::format("{} {}", line, *clause);
@@ -855,6 +855,17 @@ class name_card_builder {
         }
         if (record_->value) { line = fmt::format("{} = {}", line, *record_->value); }
         return line;
+    }
+
+    // A `let` or `const` analysis never typed, as in a generic nothing instantiates, as written
+    auto untyped_statement(std::string_view keyword, std::string_view name) const -> std::string {
+        if (const auto written{found_->decl->explicit_type}) {
+            return fmt::format("{} {}: {}",
+                               keyword,
+                               name,
+                               collapse_whitespace(found_->owner->source_of(*written)));
+        }
+        return fmt::format("{} {}", keyword, name);
     }
 
     // `x: T` for a parameter, field, variant or capture, and for a name that declares nothing
@@ -993,6 +1004,10 @@ class name_card_builder {
                 "Alias of `{}` in `{}`",
                 target->owner->ast.get_as<ast::identifier_expr>(target->decl->name).name,
                 target->owner->path.filename().string()));
+        } else if (!type_ && declares_with_statement() && record_ && !record_->container.empty()) {
+            out.emplace_back(fmt::format("No type yet: nothing has called or instantiated `{}`, so "
+                                         "its body hasn't been analyzed",
+                                         record_->container));
         }
 
         // A name declared in another file says which
