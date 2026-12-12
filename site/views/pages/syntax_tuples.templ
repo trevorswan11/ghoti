@@ -1,0 +1,117 @@
+package pages
+
+templ SyntaxTuplesPage() {
+	<h1>Tuples</h1>
+	<ul>
+		<li>
+			A tuple is a struct without field names: <code>{ "struct { T0, T1, ... }" }</code> holds one value of each listed type, in order
+			<ul>
+				<li>A struct body that is a comma-separated list of types is a tuple. A trailing comma is allowed, and <code>{ "struct { T }" }</code> is a tuple of one</li>
+				<li>The body holds only the element types: no names, defaults, attributes or member declarations. Behavior goes on a named <a href="/doc/syntax/structs">struct</a> that wraps the tuple</li>
+				<li><code>{ "struct {}" }</code> is still an empty named struct. The empty tuple is written <code>{ "@Tuple(&.{})" }</code></li>
+			</ul>
+		</li>
+		<li>
+			Tuple types are structural: the same element types give the same type, wherever they are written
+			<ul>
+				<li>A function returning <code>{ "struct { u32, u32 }" }</code> can be bound by a caller in another module that spells the type itself</li>
+				<li><code>{ "extern struct { ... }" }</code> keeps its elements in order with C layout, and is a different type from the plain tuple. A tuple can't be <code>packed</code></li>
+				<li>A tuple shows as <code>{ "struct { i32, bool }" }</code> in diagnostics and <code>{ "@typeName" }</code></li>
+			</ul>
+		</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const divmod = fn(a: u32, b: u32): struct { u32, u32 } {
+    return .{ a / b, a % b };
+};
+
+let .{ |q|, |r| } = divmod(17, 5);
+let t = .{ 1, "one", true };` }
+		</code>
+	</pre>
+	<h2>Literals</h2>
+	<ul>
+		<li>
+			A positional <code>{ ".{ a, b }" }</code> with no type to take is a tuple of its values
+			<ul>
+				<li>Each element takes the type it would take as a <a href="/doc/syntax/functions">parameter pack</a> argument: an untyped integer the first of <code>i32</code>, <code>i64</code>, <code>u64</code>, <code>i128</code>, <code>u128</code> that holds it, an untyped float <code>f64</code>, and a string literal its array type</li>
+				<li>This holds for <code>let</code>, <code>const</code>, an inferred return, an <code>auto</code> parameter, a pack argument, <code>{ "@TypeOf" }</code>, and a literal compared or accessed where it is written</li>
+				<li>A tuple holding a <code>type</code> only exists at compile time: <code>{ "const Ts = .{ i32, bool };" }</code> works, and a <code>let</code> of one is an error</li>
+				<li>An untyped <code>{ ".{}" }</code> is the empty tuple</li>
+			</ul>
+		</li>
+		<li>
+			With a type to take, a literal converts as it always has: to a tuple by position, or to an array or a struct
+			<ul>
+				<li><code>{ "T{ a, b }" }</code> names the tuple type, as it does for an array</li>
+				<li>A tuple <em>value</em> converts to no other type: not to an array, a struct, or a tuple of wider elements</li>
+			</ul>
+		</li>
+	</ul>
+	<h2>Elements</h2>
+	<ul>
+		<li><code>t.0</code>, <code>t.1</code>, ... read an element, and <code>t.0.1</code> reads through a nested tuple</li>
+		<li><code>t[i]</code> does the same for an index known at compile time, and <code>t[a..b]</code> is the tuple of those elements. A runtime index is an error, since the elements differ in type</li>
+		<li><code>t.len</code> is how many elements the type lists</li>
+		<li>Elements follow the tuple's mutability, as a struct's fields do: <code>let mut t</code> allows <code>{ "t.0 = x" }</code> and <code>{ "t[1] = y" }</code></li>
+	</ul>
+	<h2>Patterns</h2>
+	<ul>
+		<li>A <a href="/doc/syntax/match">match</a> on a tuple lists one pattern per element, <code>{ ".{ p0, p1 }" }</code>, and each may be any pattern</li>
+		<li><code>{ "let .{ |x|, |y| } = t;" }</code> destructures one. <code>{ "|&x|" }</code> and <code>{ "|&mut x|" }</code> bind into the tuple's elements when it is a place</li>
+		<li>A written <code>{ "match (.{ a, b })" }</code> is still a list of values, each matched where it lives. A tuple bound to a name first is one value</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const describe = fn(t: struct { std.Option(i32), bool }): i32 {
+    return match (t) {
+        .{ .some(|n|), true } => n,
+        .{ .some(_), false } => 0,
+        .{ .none, _ } => -1,
+    };
+};` }
+		</code>
+	</pre>
+	<h2>Packs</h2>
+	<ul>
+		<li><code>{ ".{ args... }" }</code> builds a tuple from a <a href="/doc/syntax/functions">parameter pack</a>, and <code>{ ".{ pre, args..., post }" }</code> lists other values around it</li>
+		<li><code>t...</code> spreads a tuple's elements wherever a pack spreads: into a call's arguments, another literal, or a pack parameter</li>
+		<li>A pack named as a value is the tuple of its values: <code>{ "let saved = args;" }</code>, <code>{ "return args;" }</code></li>
+		<li>A stored tuple's elements have their types already, so a spread checks each against its parameter like any value</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Bound = fn(comptime F: type, comptime A: type): type {
+    return struct { f: F, args: A };
+};
+
+const bind = fn(f: auto, args...): Bound(@TypeOf(f), @TypeOf(.{ args... })) {
+    return .{ .f = f, .args = .{ args... } };
+};
+
+const add = fn(a: i32, b: i32): i32 { return a + b; };
+let later = bind(add, 1, 2);
+let three = later.f(later.args...);` }
+		</code>
+	</pre>
+	<h2>Comparing, hashing and formatting</h2>
+	<ul>
+		<li>A tuple <a href="/doc/syntax/comparisons">compares</a> when every element does: <code>==</code> element by element, and <code>&lt;</code> by the first elements that differ</li>
+		<li>It is <code>std.hash.Hashable</code> when every element is, and formats with <code>{ "{:?}" }</code> as <code>{ ".{ 1, true }" }</code> when every element has <code>std.fmt.Debug</code>. It has no <code>{ "{}" }</code> form</li>
+		<li>
+			These are ordinary impls over every arity, written beside each interface:
+			<code>{ "impl(Ts: type...) I for struct { Ts... } where Ts...: I" }</code>
+			<ul>
+				<li>Your own <a href="/doc/syntax/interfaces">interface</a> can cover tuples the same way, with fixed elements before the pack if it needs them: <code>{ "struct { H, Ts... }" }</code></li>
+				<li>An impl for a tuple belongs in the module that declares the interface, since every module shares the tuple's type. A tuple can't have an inherent impl</li>
+			</ul>
+		</li>
+	</ul>
+	<h2>Reflection</h2>
+	<ul>
+		<li><code>{ "@typeInfo" }</code> of a tuple is a <code>struct</code> with <code>is_tuple</code> set and fields named <code>"0"</code>, <code>"1"</code>, ..., so <code>{ "@field(t, \"0\")" }</code> reads an element</li>
+		<li><code>{ "@Tuple(types)" }</code> builds a tuple from a slice of types: <code>{ "@Tuple(&.{ i32, bool })" }</code> is <code>{ "struct { i32, bool }" }</code>, and <code>{ "@Tuple(&.{ Ts... })" }</code> the tuple of a pack of types</li>
+		<li><code>{ "@Struct" }</code> with <code>is_tuple</code> gives the same types, an <code>extern</code> one included</li>
+	</ul>
+}

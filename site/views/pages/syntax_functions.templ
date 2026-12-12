@@ -99,6 +99,7 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 				<li>A slice of the pack forwards only those elements: <code>{ "f(rest[1..]...)" }</code>, <code>{ "f(rest[..2]...)" }</code>, <code>{ "f(rest[a..=b]...)" }</code>, with compile-time bounds within <code>{ "0..=rest.len" }</code></li>
 				<li><code>{ "unroll for (rest[1..])" }</code> iterates a slice of the pack the same way</li>
 				<li>With <code>{ "if comptime (rest.len == 0)" }</code>, a function can recurse over <code>{ "rest[1..]..." }</code> one element at a time</li>
+				<li>A pack lives only in its call. To keep its values, name it as a value or write <code>{ ".{ rest... }" }</code>, which gives a <a href="/doc/syntax/tuples">tuple</a>, and spread that back with <code>{ "f(t...)" }</code></li>
 			</ul>
 		</li>
 		<li>

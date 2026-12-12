@@ -118,6 +118,7 @@ match (s) {
 				<li>The values may have different types, and every pattern form works on each one as it would on that value alone</li>
 				<li>Exhaustiveness, guards, alternatives, and unreachable arms work across all of them. A missing case reads <code>{ ".{ .none, .some }" }</code></li>
 				<li><code>_</code> as a whole pattern matches every value; <code>{ ".{ _, _ }" }</code> is an ordinary arm that happens to cover them all</li>
+				<li>A <a href="/doc/syntax/tuples">tuple</a> bound to a name matches with the same patterns, as one value: <code>{ "match (t) { .{ .some(|x|), .none } => ... }" }</code></li>
 			</ul>
 		</li>
 		<li>

@@ -10,6 +10,7 @@ templ SyntaxStructsPage() {
 			</ul>
 		</li>
 		<li>Struct definitions must be <code>const</code></li>
+		<li>A struct whose body lists only types, <code>{ "struct { i32, bool }" }</code>, is a <a href="/doc/syntax/tuples">tuple</a></li>
 		<li>
 			Structs may have a comma-separated list of fields that are owned by instances of the struct
 			<ul>
