@@ -18,7 +18,7 @@ templ SyntaxComparisonsPage() {
 	<h2>Operators</h2>
 	<ul>
 		<li><code>==</code> calls <code>eq</code>, and the ordering operators call <code>partial_cmp</code>, on any struct or union that implements the interface</li>
-		<li>An untyped side takes the other side's type, as <code>{ "p == .{ .x = 1, .y = 2 }" }</code>, and a <code>.name</code> the type has no field for is its declaration, as <code>list == .empty</code> for an <code>ArrayList</code></li>
+		<li>An untyped side takes the other side's type, as <code>{ "p == .{ .x = 1, .y = 2 }" }</code>, and a <code>.name</code> the type has no field for is its declaration, as <code>list == .empty</code> { "for" } an <code>ArrayList</code></li>
 		<li>Comparing a type without the interface is an error, with a note saying which impl to add</li>
 		<li>Comparisons of known values fold at compile time</li>
 	</ul>

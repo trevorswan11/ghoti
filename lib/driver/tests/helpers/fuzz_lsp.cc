@@ -346,7 +346,7 @@ auto session_uri(const harness& h, std::string_view name) -> std::string {
 auto run_lsp(const harness& h, std::string_view name, std::string_view script) -> outcome {
     // What the server logs when an incremental analysis answers differently from a fresh one
     constexpr std::string_view INCREMENTAL_DIFFERS{"incremental analysis differs from a fresh one"};
-    const auto script_path{h.work_dir / fmt::format("{}.lsp", name)};
+    const auto                 script_path{h.work_dir / fmt::format("{}.lsp", name)};
     {
         std::ofstream out{script_path, std::ios::binary};
         out << script;

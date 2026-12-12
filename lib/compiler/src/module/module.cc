@@ -85,8 +85,8 @@ auto module_t::source_of(ast::explicit_type_id id) const -> std::string_view {
 
 auto module_t::source_between(source_location from, source_location to) const -> std::string_view {
     const std::string_view text{source};
-    const auto start{source.offset_of(from)};
-    const auto end{source.offset_of(to)};
+    const auto             start{source.offset_of(from)};
+    const auto             end{source.offset_of(to)};
     return start < end ? stdx::string::substr(text, start, end - start) : std::string_view{};
 }
 

@@ -685,7 +685,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                     };
                     const auto index{
                         TRY(comptime_argument(args[j], declared, use, src, param_name))};
-                    auto&      type{declared ? *declared : type_of(operand{index})};
+                    auto& type{declared ? *declared : type_of(operand{index})};
                     for (const auto& bound : bounds) {
                         if (bounds_param(bound, i)) {
                             TRY(check_bound(sig, bound, type, g, param, args[j], src));
@@ -803,7 +803,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                       src,
                                       param_name,
                                       inferred_comptime_reason(*g.owner, g.func, param)))};
-            auto&      type{declared ? *declared : type_of(arg)};
+            auto& type{declared ? *declared : type_of(arg)};
             for (const auto& bound : bounds) {
                 if (bounds_param(bound, i)) {
                     TRY(check_bound(sig, bound, type, g, param, args[i], src));
