@@ -7,7 +7,6 @@ import std;
 import "control.gh" as control;
 import "bucket.gh" as bucket_;
 
-const Pair = std.Pair;
 const Option = std.Option;
 const Result = std.Result;
 const mem = std.mem;
@@ -102,16 +101,9 @@ pub const RawTable = fn(comptime T: type): type {
         /// Removes an element from the table, returning it.
         ///
         /// This also returns an index to the newly free bucket.
-        @[inline(.always)] pub const remove = fn(&mut self, item: &Bucket(T)): Pair(T, usize) {
+        @[inline(.always)] pub const remove = fn(&mut self, item: &Bucket(T)): struct { T, usize } {
             self.erase(item);
-            return .new(item.read(), self.bucket_index(item));
-        };
-
-        // TODO(tcs) #943: Just use a tuple
-        const TaggedRemoval = struct {
-            pub item: T,
-            pub index: usize,
-            pub tag: Tag,
+            return .{ item.read(), self.bucket_index(item) };
         };
 
         /// Removes an element from the table, returning it.
@@ -121,15 +113,11 @@ pub const RawTable = fn(comptime T: type): type {
         @[inline(.always)] pub const remove_tagged = fn(
             &mut self,
             item: &Bucket(T),
-        ): TaggedRemoval {
+        ): struct { T, usize, Tag } {
             let index = self.bucket_index(item);
             let tag = *self.table.ctrl_ptr(index);
             self.table.erase(index);
-            return .{
-                .item = item.read(),
-                .index = index,
-                .tag = tag,
-            };
+            return .{ item.read(), index, tag };
         };
 
         /// Finds and removes an element from the table, returning it.
@@ -139,7 +127,7 @@ pub const RawTable = fn(comptime T: type): type {
             eq: impl Fn(item: &T): bool,
         ): Option(T) {
             let found = self.find(hash, eq)?;
-            return .some(self.remove(&found).first);
+            return .some(self.remove(&found).0);
         };
 
         /// Marks all table buckets as empty.
@@ -278,7 +266,7 @@ pub const RawTable = fn(comptime T: type): type {
         ///
         /// This does not check if the given element already exists in the table.
         pub const insert_assume_capacity = fn(&mut self, hash: u64, value: T): Bucket(T) {
-            let .{ .first = |index|, .second = |old_ctrl| } = self.table.prepare_insert_index(hash);
+            let .{ |index|, |old_ctrl| } = self.table.prepare_insert_index(hash);
             let buck = self.bucket(index);
 
             // If we are replacing a DELETED entry then we don't need to update
@@ -305,7 +293,7 @@ pub const RawTable = fn(comptime T: type): type {
             let old_ctrl = *self.table.ctrl_ptr(index);
             @assert(self.is_bucket_full(index));
             let old_growth_left = self.table.growth_left;
-            let item = self.remove(buck).first;
+            let item = self.remove(buck).0;
             if (f(item)) |new_item| {
                 self.table.growth_left = old_growth_left;
                 self.table.set_ctrl(index, old_ctrl);
@@ -645,17 +633,18 @@ test RawTable "erase, remove, remove_tagged and remove_entry" {
 
     let b1 = table.find(Entry.hash_of(1), eq1).unwrap();
     let removed = table.remove(&b1);
-    @expect(removed.first.key == 1 and removed.first.value == 10);
-    @expect(removed.second == table.bucket_index(&b1));
-    @expect(!table.is_bucket_full(removed.second));
+    @expect(removed.0.key == 1 and removed.0.value == 10);
+    @expect(removed.1 == table.bucket_index(&b1));
+    @expect(!table.is_bucket_full(removed.1));
 
     let eq2 = fn(entry: &Entry): bool {
         return entry.key == 2;
     };
 
     let b2 = table.find(Entry.hash_of(2), eq2).unwrap();
-    let tagged = table.remove_tagged(&b2);
-    @expect(tagged.item.key == 2 and tagged.tag == Tag.new(Entry.hash_of(2)));
+    let .{ |item|, |index|, |tag| } = table.remove_tagged(&b2);
+    @expect(item.key == 2 and tag == Tag.new(Entry.hash_of(2)));
+    @expect(!table.is_bucket_full(index));
 
     let eq3 = fn(entry: &Entry): bool {
         return entry.key == 3;
@@ -942,7 +931,7 @@ const RawTableInner = struct {
         buckets: usize,
     ): Result(RawTableInner, AllocError) {
         @assert(math.is_power_of_two(buckets));
-        let .some(.{ .first = |layout|, .second = |ctrl_offset| }) =
+        let .some(.{ |layout|, |ctrl_offset| }) =
             table_layout.calculate_layout_for(buckets) else return .err(
             .out_of_memory,
         );
@@ -1019,7 +1008,7 @@ const RawTableInner = struct {
         alloc: Allocator,
         table_layout: TableLayout,
     ): void {
-        let .{ .first = |ptr|, .second = |layout| } = self.allocation_info(table_layout);
+        let .{ |ptr|, |layout| } = self.allocation_info(table_layout);
         let raw_slice = @sliceFromPtr(ptr, layout.size);
         alloc.free_layout(raw_slice, layout);
     };
@@ -1035,12 +1024,11 @@ const RawTableInner = struct {
     @[inline(.always)] const allocation_info = fn(
         &self,
         table_layout: TableLayout,
-    ): Pair(^mut u8, Layout) {
+    ): struct { ^mut u8, Layout } {
         @assert(!self.is_empty_singleton(), "this function can only be called on non-empty tables");
 
-        let .{ .first = |layout|, .second = |ctrl_offset| } =
-            table_layout.calculate_layout_for(self.num_buckets())!;
-        return .new(self.ctrl - ctrl_offset, layout);
+        let .{ |layout|, |ctrl_offset| } = table_layout.calculate_layout_for(self.num_buckets())!;
+        return .{ self.ctrl - ctrl_offset, layout };
     };
 
     test allocation_info {
@@ -1048,9 +1036,9 @@ const RawTableInner = struct {
         let mut table = with_capacity(testing.allocator, layout, 10)?;
         defer table.free_buckets(testing.allocator, layout);
 
-        let .some(.{ .first = |want|, .second = |ctrl_offset| }) =
+        let .some(.{ |want|, |ctrl_offset| }) =
             layout.calculate_layout_for(table.num_buckets()) else unreachable;
-        let .{ .first = |ptr|, .second = |got_layout| } = table.allocation_info(layout);
+        let .{ |ptr|, |got_layout| } = table.allocation_info(layout);
         @expect(ptr == table.ctrl - ctrl_offset);
         @expect(got_layout == want);
     }
@@ -1086,7 +1074,7 @@ const RawTableInner = struct {
     /// Returns the total amount of memory allocated internally by the hash table, in bytes.
     @[inline(.always)] const allocation_size_or_zero = fn(&self, table_layout: TableLayout): usize {
         if (self.is_empty_singleton()) return 0;
-        return self.allocation_info(table_layout).second.size;
+        return self.allocation_info(table_layout).1.size;
     };
 
     test allocation_size_or_zero {
@@ -1094,7 +1082,7 @@ const RawTableInner = struct {
         @expect(RawTableInner.empty.allocation_size_or_zero(layout) == 0);
         let mut table = with_capacity(testing.allocator, layout, 4)?;
         defer table.free_buckets(testing.allocator, layout);
-        @expect(table.allocation_size_or_zero(layout) == table.allocation_info(layout).second.size);
+        @expect(table.allocation_size_or_zero(layout) == table.allocation_info(layout).1.size);
     }
 
     /// Fixes up an insertion index returned by the `find_insert_index_in_group` method.
@@ -1265,18 +1253,21 @@ const RawTableInner = struct {
     ///
     /// This function does not make any changes to the `data` parts of the table,
     /// or any changes to the `items` or `growth_left` field of the table.
-    @[inline(.always)] const prepare_insert_index = fn(&mut self, hash: u64): Pair(usize, Tag) {
+    @[inline(.always)] const prepare_insert_index = fn(&mut self, hash: u64): struct {
+        usize,
+        Tag,
+    } {
         let index = self.find_insert_index(hash);
         let old_ctrl = *self.ctrl_ptr(index);
         self.set_ctrl_hash(index, hash);
-        return .new(index, old_ctrl);
+        return .{ index, old_ctrl };
     };
 
     test prepare_insert_index {
         let mut table = with_keys(8, 0);
         defer free_test_table(&mut table);
         let hash = mix(7);
-        let .{ .first = |index|, .second = |old_ctrl| } = table.prepare_insert_index(hash);
+        let .{ |index|, |old_ctrl| } = table.prepare_insert_index(hash);
         @expect(old_ctrl == Tag.empty);
         @expect(*table.ctrl_ptr(index) == Tag.new(hash));
         @expect(table.items == 0);
@@ -1973,7 +1964,7 @@ const RawTableInner = struct {
             // 2. We know there is enough space in the table.
             // 3. All elements are unique.
             // 4. We set `growth_left` and `items` of the new table after the loop.
-            let new_index = new_table.prepare_insert_index(hash).first;
+            let new_index = new_table.prepare_insert_index(hash).0;
             @memcpy(
                 @sliceFromPtr(new_table.bucket_ptr(new_index, layout.size), layout.size),
                 @sliceFromPtr(self.bucket_ptr(full_byte_index, layout.size), layout.size),
@@ -2356,7 +2347,7 @@ pub const RawExtractIf = fn(comptime T: type): type {
         pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(T) {
             while (self.iter.next()) |buck| {
                 if (pred(buck.as_mut())) {
-                    return .some(self.table.remove(&buck).first);
+                    return .some(self.table.remove(&buck).0);
                 }
             }
             return .none;
@@ -2480,7 +2471,7 @@ test RawIter "zero-sized elements" {
 
 @[testing] const insert_key = fn(table: &mut RawTableInner, key: u64): usize {
     let hash = mix(key);
-    let .{ .first = |index|, .second = |old_ctrl| } = table.prepare_insert_index(hash);
+    let .{ |index|, |old_ctrl| } = table.prepare_insert_index(hash);
     table.record_item_insert_at(index, old_ctrl, .new(hash));
     table.bucket(u64, index).write(key);
     return index;

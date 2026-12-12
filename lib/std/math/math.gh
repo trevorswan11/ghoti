@@ -209,9 +209,10 @@ pub const checked_sub = fn(
     a: auto,
     b: auto,
 ): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
-    let mut difference: @TypeOf(a, b) = undefined;
-    if (@subWithOverflow(a, b, &mut difference)) return .none;
-    return .some(difference);
+    return match (@subWithOverflow(a, b)) {
+        .{ |difference|, false } => .some(difference),
+        _ => .none,
+    };
 };
 
 test checked_sub {
@@ -225,9 +226,10 @@ pub const checked_mul = fn(
     a: auto,
     b: auto,
 ): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
-    let mut product: @TypeOf(a, b) = undefined;
-    if (@mulWithOverflow(a, b, &mut product)) return .none;
-    return .some(product);
+    return match (@mulWithOverflow(a, b)) {
+        .{ |product|, false } => .some(product),
+        _ => .none,
+    };
 };
 
 test checked_mul {

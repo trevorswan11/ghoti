@@ -6,7 +6,6 @@ import std;
 
 import "control.gh" as control;
 
-const Pair = std.Pair;
 const Option = std.Option;
 const mem = std.mem;
 const Layout = mem.Layout;
@@ -198,7 +197,7 @@ pub const TableLayout = struct {
     @[inline(.always)] pub const calculate_layout_for = fn(
         self,
         buckets: usize,
-    ): Option(Pair(Layout, usize)) {
+    ): Option(struct { Layout, usize }) {
         @assert(math.is_power_of_two(buckets));
 
         let .{ .|size|, .|ctrl_align| } = self;
@@ -209,7 +208,7 @@ pub const TableLayout = struct {
         // The allocation must not exceed the max of `isize` once padded to its alignment,
         // so that pointer offsets inside it stay in bounds.
         if (len > math.max_int(isize) - (ctrl_align - 1)) return .none;
-        return .some(.new(.from_size_align(len, ctrl_align), ctrl_offset));
+        return .some(.{ Layout.from_size_align(len, ctrl_align), ctrl_offset });
     };
 
     test new {
@@ -229,24 +228,24 @@ pub const TableLayout = struct {
     test calculate_layout_for {
         // Data fills the front exactly, with control bytes for every bucket plus a mirrored group
         let words = new(u32).calculate_layout_for(8)?;
-        @expect(words.second == 32);
-        @expect(words.first.size == 32 + 8 + Group.width);
-        @expect(words.first.align.to_byte_units() == @max(4, Group.width));
+        @expect(words.1 == 32);
+        @expect(words.0.size == 32 + 8 + Group.width);
+        @expect(words.0.align.to_byte_units() == @max(4, Group.width));
 
         // Data that doesn't end on the control alignment is padded up to it
         let odd = new([3]u8).calculate_layout_for(4)?;
-        @expect(odd.second == 16);
-        @expect(odd.first.size == 16 + 4 + Group.width);
-        @expect(odd.first.align.to_byte_units() == Group.width);
+        @expect(odd.1 == 16);
+        @expect(odd.0.size == 16 + 4 + Group.width);
+        @expect(odd.0.align.to_byte_units() == Group.width);
     }
 
     test calculate_layout_for "zero-sized types have no data section" {
         const Empty = struct {};
 
         let layout = new(Empty).calculate_layout_for(16)?;
-        @expect(layout.second == 0);
-        @expect(layout.first.size == 16 + Group.width);
-        @expect(layout.first.align.to_byte_units() == Group.width);
+        @expect(layout.1 == 0);
+        @expect(layout.0.size == 16 + Group.width);
+        @expect(layout.0.align.to_byte_units() == Group.width);
     }
 
     test calculate_layout_for "overflow" {
@@ -260,7 +259,7 @@ pub const TableLayout = struct {
         @expect(new(u8).calculate_layout_for(quarter).is_none());
         // Half of that fits
         let fits = new(u8).calculate_layout_for(quarter / 2)?;
-        @expect(fits.first.size == quarter + Group.width);
+        @expect(fits.0.size == quarter + Group.width);
     }
 };
 
