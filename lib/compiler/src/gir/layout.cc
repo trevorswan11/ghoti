@@ -28,9 +28,6 @@ namespace {
     return std::max<usize>(int_abi_bytes(bits), 1);
 }
 
-// The i32 tag every tagged union stores ahead of its payload
-constexpr usize TAG_BYTES{4};
-
 [[nodiscard]] auto is_tagged(const sema::types::union_t& un) -> bool {
     return !un.is_untagged && !un.is_bit_packed();
 }
@@ -76,6 +73,30 @@ auto struct_field_align(const sema::types::struct_t& st,
     const auto natural{st.is_packed && st.is_c_abi ? usize{1} : align_of(*st.fields[idx], layout)};
     return std::max(natural,
                     static_cast<usize>(sema::to_bytes_or_zero(st.explicit_field_alignment(idx))));
+}
+
+auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout& layout)
+    -> union_layout {
+    ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
+    constexpr u16 TAG_BITS{32};
+    const auto    tag_bytes{int_abi_bytes(TAG_BITS)};
+    const auto    tag_align{int_abi_align(TAG_BITS, layout)};
+    const auto [max_size, max_align]{payload_extent(un, layout)};
+    const auto align{std::max(tag_align, max_align)};
+    // A union of empty variants is its tag alone
+    if (max_size == 0) {
+        return union_layout{
+            .tag_bits = TAG_BITS, .payload_offset = tag_bytes, .size = tag_bytes, .align = align};
+    }
+
+    // The payload follows the tag at its own alignment, matching the LLVM lowering
+    const auto payload_offset{round_up(tag_bytes, max_align)};
+    return union_layout{
+        .tag_bits       = TAG_BITS,
+        .payload_offset = payload_offset,
+        .size           = round_up(payload_offset + max_size, align),
+        .align          = align,
+    };
 }
 
 auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usize {
@@ -130,8 +151,8 @@ auto align_of(const sema::type& type, const codegen::type_layout& layout) -> usi
                     return int_abi_align(static_cast<u16>(*bits), layout);
                 }
             }
-            const auto payload_align{payload_extent(*un, layout).second};
-            return is_tagged(*un) ? std::max(TAG_BYTES, payload_align) : payload_align;
+            return is_tagged(*un) ? union_layout_of(*un, layout).align
+                                  : payload_extent(*un, layout).second;
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
     case sema::type_kind::ENUM:
@@ -226,13 +247,9 @@ auto size_of(const sema::type& type, const codegen::type_layout& layout) -> usiz
                     return int_abi_bytes(static_cast<u16>(*bits));
                 }
             }
+            if (is_tagged(*un)) { return union_layout_of(*un, layout).size; }
             const auto [max_size, max_align]{payload_extent(*un, layout)};
-            if (!is_tagged(*un)) { return round_up(max_size, max_align); }
-
-            // The payload follows the tag at its own alignment, matching the LLVM lowering
-            if (max_size == 0) { return TAG_BYTES; }
-            const auto align{std::max(TAG_BYTES, max_align)};
-            return round_up(round_up(TAG_BYTES, max_align) + max_size, align);
+            return round_up(max_size, max_align);
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
     case sema::type_kind::ENUM:
