@@ -1657,6 +1657,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The field can't be borrowed where it could be written: `&mut s.field`, `^mut s.field`, a `|&mut v|` capture of it and a `&mut self` method called on it are errors
     - `@typeInfo` shows it as the field's `excludes`, an `Option(std.meta.ExcludedRange)`, and `@Struct` keeps it
     - It isn't allowed in an `extern` or `packed` struct, on a union's variant, or on a field that isn't an integer of 1 to 128 bits
+- The optimizer is told what values a type holds: a reference read from memory is `nonnull`, and an exhaustive enum or an `@[excludes(...)]` field carries its range where it's read, as an enum does where a function of ghoti's own calling convention takes or returns it (#1010)
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
