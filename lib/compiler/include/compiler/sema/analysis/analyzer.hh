@@ -1663,8 +1663,7 @@ class analyzer {
     [[nodiscard]] auto inferred_comptime_reason(const unit& owner,
                                                 inst_id     func,
                                                 inst_id param) const -> stdx::option<std::string>;
-    // A comptime argument's value for the parameter `name`, reporting one only known at runtime
-    // where the argument is written
+    // Comptime arg value for `name`; reports runtime-only values at the argument site
     [[nodiscard]] auto comptime_argument(const call_arg&           arg,
                                          stdx::option<sema::type&> declared,
                                          const use_site&           use,
