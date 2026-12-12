@@ -1646,6 +1646,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A struct pattern binds a field to a name of its own with `.|name|`, which is `.name = |name|`: `let .{ .|size|, .ctrl = .some(|c|) } = self;`. The capture's modifier comes along, as `.|&mut size|`, and a raw name works, as `.|@"type"|`. It names a field, so an array pattern rejects it, suggesting `|name|`, and a duplicate or private field is reported at its `.` (#986)
 - `base with .{ .f = v, ... }` is a copy of the struct `base` with the listed fields replaced: `const release = debug with .{ .safety = false };`. The base runs once, before the replacements in written order, and a reference is read and copied. Each replacement takes its field's type, each field must exist, be named once and be writable where the `with` is, and an empty `with .{}` is an error. It binds as tightly as a call, chains, and folds at compile time. `with` is the operator only before `.{`, so it stays free as a name (#942)
 - An impl target can be `@Float(n)`, covering every float width, or `@Vector(n, T)`, every vector, as `@Int(s, n)` covers every integer width. `@Array`, `@Slice` and `@Pointer` match as `[n]T`, `[]T` and `^T` do, and a parameter in a flag's place binds it: `impl(T: type, m: bool) I for @Pointer(T, m)`
+- **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)
     - A message known at compile time is still a constant; any other is passed to `panic_handler` or `assert_handler` as it is
@@ -1686,6 +1687,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `StructFieldInfo.alignment` and `FnInfo.alignment` are `Option(usize)`, empty for a natural alignment where they were 0, so a descriptor writes `.alignment = .of(16)`
     - `UnionInfo.tag_type` is an `Option(type)`, empty for `union(enum)` and untagged unions where it was `void`, so `@Union` takes `.tag_type = .of(MyEnum)`
     - `StructFieldInfo.default_value` is an `Option(^opaque)`, empty for a field with no default where it was `nullptr`, so a field whose default is itself a null pointer is told apart: `.default_value = .of(@ptrCast(^opaque, ^x))`
+- **Breaking:** `@sliceFromPtr` panics on a null pointer in safe builds, even for a length of 0, since a slice's data pointer is never null (#1002)
+- **Breaking:** `@bitCast` to an array of `bool` is rejected, as it is to a `bool`, since any byte but 0 or 1 would become a `bool`
 
 ## Standard Library
 - `Option` and `Result` are declared in `builtin`, beside the `?` protocols they implement; `std.Option` and `std.Result` name the same types (#771)

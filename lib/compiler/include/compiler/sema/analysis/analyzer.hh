@@ -1353,6 +1353,13 @@ class analyzer {
 
     // Runtime safety (safety.cc)
     [[nodiscard]] auto usize_constant(u64 value) -> gir::value;
+    // The active variant's index of the tagged union at `address`, as an `i32`
+    [[nodiscard]] auto active_variant(const gir::value& address) -> gir::value;
+    // Whether `variant` is the active one of the tagged union at `address`
+    [[nodiscard]] auto is_active_variant(const gir::value& address, u64 variant) -> gir::value;
+    // Where `variant`'s payload, a `payload_type`, lies in the tagged union at `address`
+    [[nodiscard]] auto
+    union_payload(const gir::value& address, u64 variant, sema::type& payload_type) -> gir::value;
     [[nodiscard]] auto string_slice(std::string_view text, sema::type& slice_type) -> gir::value;
     // A string constant viewed as a slice of `slice_type`, copied when the slice is mutable
     [[nodiscard]] auto string_as_slice(std::string_view text, sema::type& slice_type) -> gir::value;

@@ -31,7 +31,9 @@ template <typename T> using result = stdx::result<T, stop>;
 inline constexpr u64 SLICE_PTR_FIELD{0};
 inline constexpr u64 SLICE_LEN_FIELD{1};
 inline constexpr u64 ARRAY_PTR_FIELD{0};
-inline constexpr u64 UNION_TAG_FIELD{0};
-inline constexpr u64 UNION_PAYLOAD_FIELD{1};
+
+// The variants of `builtin.Flow`, in declaration order
+inline constexpr u64 FLOW_CONTINUE{0};
+inline constexpr u64 FLOW_BREAK{1};
 
 } // namespace ghoti::sema::analysis
