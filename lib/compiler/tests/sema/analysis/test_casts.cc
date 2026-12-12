@@ -1037,7 +1037,7 @@ TEST_CASE("Context-inferred 1-argument casts sema type checking") {
 
 TEST_CASE("Guards an integer -> exhaustive-enum cast with a panic") {
     auto ctx{helpers::checked_program(R"(
-        const Color = enum { red, green, blue };
+        const Color = enum : i32 { red, green, blue };
         const pick = fn(n: i32): Color { return @fromBackingInt(Color, n); };
     )")};
 

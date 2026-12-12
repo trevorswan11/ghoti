@@ -6,7 +6,7 @@ namespace ghoti::tests {
 
 TEST_CASE("an in-range integer casts to an exhaustive enum and passes the guard") {
     CHECK(helpers::compile_and_run(R"(
-        const Color = enum { red, green, blue };
+        const Color = enum : i32 { red, green, blue };
 
         pub const main = fn(): i32 {
             let mut n: i32 = 2;
@@ -30,7 +30,7 @@ TEST_CASE("a non-exhaustive enum accepts any underlying value without a guard") 
 
 TEST_CASE("explicit discriminants define the valid set for the guard") {
     CHECK(helpers::compile_and_run(R"(
-        const Code = enum { ok, retry, fatal };
+        const Code = enum : i32 { ok, retry, fatal };
 
         pub const main = fn(): i32 {
             let mut n: i32 = 1;

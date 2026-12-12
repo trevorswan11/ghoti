@@ -149,7 +149,7 @@ TEST_CASE("hover-style type resolution gives an enum enumerator's own name its e
 
     const auto  id{UNWRAP(lsp::identifier_at(*module, {0, 21}))};
     const auto& type{UNWRAP(module->get_sema_type_opt(id))};
-    CHECK(type.to_string() == "enum : i32");
+    CHECK(type.to_string() == "enum : u8");
 }
 
 TEST_CASE("hover-style type resolution works on a union field declaration's own name") {

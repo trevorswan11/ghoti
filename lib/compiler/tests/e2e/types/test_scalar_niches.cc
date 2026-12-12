@@ -27,7 +27,7 @@ TEST_CASE("A union keeps its tag in the spare values of a bool, an enum, a tag o
         test "sizes" {
             @expect(@sizeOf(Option(bool)) == 1);
             @expect(@sizeOf(Option(E)) == 1);
-            @expect(@sizeOf(Option(D)) == 4);
+            @expect(@sizeOf(Option(D)) == 1);
             @expect(@sizeOf(Option(Sparse)) == 1);
             @expect(@sizeOf(Option(Open)) == 2);
             @expect(@sizeOf(Option(u8)) == 2);
