@@ -348,7 +348,7 @@ TEST_CASE("A compile-time pointer or reference reaches a stored array and a stor
     CHECK(run.int_value("len") == 2);
 }
 
-TEST_CASE("A compile-time `@memset` fills wide elements with the byte repeated") {
+TEST_CASE("A compile-time `@memset` fills wide elements with the value, not its byte (#1071)") {
     const auto run{helpers::analyze_accepted(R"(
         const fill = fn(): u16 {
             let mut a: [2]mut u16 = undefined;
@@ -363,8 +363,8 @@ TEST_CASE("A compile-time `@memset` fills wide elements with the byte repeated")
         const wide: i32 = fill();
         const all_ones = signed();
     )")};
-    CHECK(run.int_value("wide") == 257);
-    CHECK(run.int_value("all_ones") == -1);
+    CHECK(run.int_value("wide") == 1);
+    CHECK(run.int_value("all_ones") == 255);
 }
 
 TEST_CASE("A compile-time `for` over only an open range is rejected as at runtime") {

@@ -408,7 +408,13 @@ auto analyzer::warn_deprecated_field(sema::type& type, usize index, const source
 auto analyzer::in_testing_context() const -> bool {
     if (!fn_) { return false; }
     if (fn_->is_test) { return true; }
-    if (fn_->attributes) { return fn_->attributes->testing; }
+
+    if (fn_->attributes && fn_->attributes->testing) { return true; }
+
+    // A closure written in a test or a `@[testing]` function is part of it
+    const auto& declared{fn_->owner->uir->decl_at(fn_->decl)};
+    if (declared.kind == decl_kind::TEST || testing_name(*fn_->owner, fn_->decl)) { return true; }
+    if (fn_->attributes) { return false; }
 
     // A generic's instance run at compile time hasn't folded its attributes, but the mark is syntax
     const auto& d{fn_->owner->uir->decl_at(fn_->decl)};
@@ -446,16 +452,17 @@ auto analyzer::testing_use_name(const unit& owner, decl_id decl, const operand& 
 
 auto analyzer::check_testing_use(std::string_view name, bool called, const source& src)
     -> result<void> {
+    // A test may call it, pass it along or capture it, since all of that stays in the test
+    if (in_testing_context()) { return {}; }
     if (!called) {
         return comp_.report(
             u_,
             src,
             sema::error::TESTING_FN_OUTSIDE_TEST,
-            fmt::format("'{}' is a `@[testing]` function, which can only be called directly",
+            fmt::format("'{}' is a `@[testing]` function, so only a test or another `@[testing]` "
+                        "function may use it",
                         name));
     }
-
-    if (in_testing_context()) { return {}; }
     return comp_.report(u_,
                         src,
                         sema::error::TESTING_FN_OUTSIDE_TEST,

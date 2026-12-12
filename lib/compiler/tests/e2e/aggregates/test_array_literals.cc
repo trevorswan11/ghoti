@@ -119,17 +119,17 @@ TEST_CASE("`@intFromPtr` of a known address reads where runtime code stores it")
     )") == 1);
 }
 
-TEST_CASE("A compile-time `@memset` fills every part of a struct element") {
+TEST_CASE("A compile-time `@memset` stores a struct value into every element") {
     CHECK(helpers::compile_and_run(R"(
         const S = struct { a: i32, b: [2]u8 };
         const t = fn(): i32 {
             let mut a: [2]mut S = undefined;
-            @memset(a[0..], 1);
-            return @intCast(a[1].a % 256) + a[0].b[1];
+            @memset(a[0..], .{ .a = 1, .b = .{ 2, 3 } });
+            return a[1].a + a[0].b[1];
         };
         const x = t();
         pub const main = fn(): i32 { return x; };
-    )") == 2);
+    )") == 4);
 }
 
 TEST_CASE("A compile-time pointer to one value is indexed at zero") {
