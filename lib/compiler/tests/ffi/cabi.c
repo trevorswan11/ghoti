@@ -1,11 +1,13 @@
 /*
- * The C side of the C ABI interop tests in tests/e2e/abi/test_c_abi.cc. Every aggregate gets four entry points:
+ * The C side of the C ABI interop tests in tests/e2e/abi/test_c_abi.cc. Every aggregate gets four
+ * entry points:
  * - `check_T`: ghoti passes the canonical value
  * - `make_T`: C returns it
  * - `bump_T`: both directions at once
  * -  `call_T`: C calls a ghoti callback with it
  *
- * Each returns or compares against values that differ per field, so a misplaced or truncated field never matches.
+ * Each returns or compares against values that differ per field, so a misplaced or truncated field
+ * never matches.
  */
 
 #include <stdarg.h>
@@ -308,4 +310,29 @@ Big320 make_big(int64_t seed) {
     Big320 big;
     for (int k = 0; k < 40; ++k) { big.values[k] = seed + k; }
     return big;
+}
+
+// ghoti's `Option` of a reference, of an `extern fn` and of a struct holding one nonzero integer:
+// each is laid out as its payload, with `.none` as NULL or 0
+typedef int32_t (*unary_fn)(int32_t);
+typedef struct {
+    uint32_t value;
+} NonZero32;
+
+static int32_t add_one(int32_t x) { return x + 1; }
+
+int32_t        opt_ref_read(const int32_t* p) { return p ? *p : -1; }
+const int32_t* opt_ref_pick(const int32_t* p, int32_t take) { return take ? p : NULL; }
+int32_t        opt_ref_callback(int32_t (*callback)(const int32_t*)) {
+    int32_t value = 30;
+    return callback(&value) + callback(NULL);
+}
+
+int32_t  opt_fn_call(unary_fn f, int32_t x) { return f ? f(x) : -1; }
+unary_fn opt_fn_pick(int32_t take) { return take ? add_one : NULL; }
+
+uint32_t  opt_nonzero_read(NonZero32 v) { return v.value; }
+NonZero32 opt_nonzero_make(uint32_t value) { return (NonZero32){value}; }
+uint32_t  opt_nonzero_callback(NonZero32 (*callback)(NonZero32)) {
+    return callback((NonZero32){41}).value + callback((NonZero32){0}).value;
 }
