@@ -45,6 +45,10 @@ const RawTableInner = struct {
     /// Number of elements in the table, only really used by len()
     items: usize,
 
+    /// The control bytes every empty table shares. Never written: the empty table has no room
+    /// to insert into, and `clear`/`erase`/rehashing check for it.
+    ///
+    /// TODO(tcs) #1062: make this an immutable `let` (behind `@constCast`) so a stray write faults
     @[align(Group.width)] let mut empty_ctrl: [Group.width]mut u8 = @splat(@backingInt(Tag.empty));
 
     /// A new empty hash table without allocating any memory.
@@ -52,17 +56,17 @@ const RawTableInner = struct {
     /// In effect this is a table with exactly 1 bucket. However we can
     /// leave the data pointer dangling since that bucket is never accessed
     /// due to our load factor forcing us to always have at least 1 free bucket.
-    @[inline(.always)] const empty = fn(): RawTableInner {
-        return .{
-            .ctrl = empty_ctrl.ptr,
-            .bucket_mask = 0,
-            .items = 0,
-            .growth_left = 0,
-        };
+    const empty: RawTableInner = .{
+        .ctrl = @ptrCast(^mut u8, ^mut empty_ctrl),
+        .bucket_mask = 0,
+        .items = 0,
+        .growth_left = 0,
     };
 
     test empty {
-        let table = empty();
+        let table: RawTableInner = .empty;
+        // Every empty table points at the one shared group.
+        @expect(@intFromPtr(table.ctrl) == @intFromPtr(^empty_ctrl));
         @expect(table.is_empty_singleton());
         @expect(table.num_buckets() == 1);
         @expect(table.items == 0 and table.growth_left == 0);
@@ -125,7 +129,7 @@ const RawTableInner = struct {
         table_layout: TableLayout,
         capacity: usize,
     ): Result(RawTableInner, AllocError) {
-        if (capacity == 0) return .of(empty());
+        if (capacity == 0) return .of(.empty);
         let buckets = capacity_to_buckets(capacity, table_layout).ok_or(AllocError.out_of_memory)?;
         let mut result = new(allocator, table_layout, buckets)?;
         result.ctrl_slice().fill_empty();
@@ -217,7 +221,7 @@ const RawTableInner = struct {
         }
 
         // The empty singleton has nothing to clear
-        let mut singleton = empty();
+        let mut singleton: RawTableInner = .empty;
         singleton.clear();
         @expect(singleton.is_empty_singleton() and singleton.growth_left == 0);
     }
@@ -230,7 +234,7 @@ const RawTableInner = struct {
 
     test allocation_size_or_zero {
         let layout: TableLayout = .new(u64);
-        @expect(empty().allocation_size_or_zero(layout) == 0);
+        @expect(RawTableInner.empty.allocation_size_or_zero(layout) == 0);
         let mut table = with_capacity(std.testing.allocator, layout, 4)?;
         defer table.free_buckets(std.testing.allocator, layout);
         @expect(table.allocation_size_or_zero(layout) == table.allocation_info(layout).second.size);
@@ -507,7 +511,7 @@ const RawTableInner = struct {
             @expect(table.bucket(u64, index).read() == @as(u64, key));
         }
         @expect(find_key(&table, 100) == .empty);
-        @expect(find_key(&empty(), 0) == .empty);
+        @expect(find_key(&RawTableInner.empty, 0) == .empty);
     }
 
     /// Erases the [`Bucket`]'s control byte at the given index so that it does not
@@ -634,7 +638,7 @@ const RawTableInner = struct {
             @expect(@intFromPtr(group) % Group.width == 0);
             @expect(@intFromPtr(group) == @intFromPtr(table.ctrl_ptr(i)));
         }
-        @expect(@intFromPtr(empty().ctrl_group(0)) % Group.width == 0);
+        @expect(@intFromPtr(RawTableInner.empty.ctrl_group(0)) % Group.width == 0);
     }
 
     /// Gets the slice of all control bytes, as possibly uninitialized tags.
@@ -966,7 +970,7 @@ const RawTableInner = struct {
             @expect(seen == n);
             @expect(iter.next() == .empty);
         }
-        let mut none = empty().full_buckets_indices();
+        let mut none = RawTableInner.empty.full_buckets_indices();
         @expect(none.next() == .empty);
     }
 
@@ -1064,7 +1068,7 @@ const RawTableInner = struct {
             return table.bucket(u64, index).read() *% 0x9e37_79b9_7f4a_7c15;
         };
 
-        let mut table = empty();
+        let mut table: RawTableInner = .empty;
         defer free_test_table(&mut table);
         for (0..2000) |key| {
             if (table.growth_left == 0) {
