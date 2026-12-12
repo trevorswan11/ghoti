@@ -5,6 +5,7 @@ pub const AllocError = enum : u8 {
 };
 
 const Alignment = std.mem.Alignment;
+const Layout = std.mem.Layout;
 
 /// The address handed out for zero-byte allocations: aligned for `T`, never
 /// null, and never dereferenced. These never reach an implementation.
@@ -201,6 +202,51 @@ pub const Allocator = struct {
         };
     };
 
+    /// Allocates `layout.size` undefined bytes aligned to `layout.align`, for memory
+    /// whose shape is only known at runtime, like one block holding several arrays.
+    /// Call `free_layout` with the result and the same `layout` to free it.
+    ///
+    /// A zero-sized `layout` succeeds without calling the implementation. The slice
+    /// points at an address aligned to `layout.align` that must not be dereferenced.
+    pub const alloc_layout = fn(self, layout: Layout): std.Result([]mut u8, AllocError) {
+        return self.alloc_layout_with_ret_addr(layout, @returnAddress());
+    };
+
+    /// `alloc_layout`, reporting `ret_addr` to the implementation as the caller.
+    pub const alloc_layout_with_ret_addr = fn(
+        self,
+        layout: Layout,
+        ret_addr: usize,
+    ): std.Result([]mut u8, AllocError) {
+        if (layout.size == 0uz) {
+            let addr = layout.align.backward(std.math.max_int(usize));
+            return .ok(@sliceFromPtr(@ptrFromInt(^mut u8, addr), 0uz));
+        }
+        return match (self.raw_alloc(layout.size, layout.align, ret_addr)) {
+            .some => |raw| .ok(@sliceFromPtr(raw, layout.size)),
+            .none => .err(.out_of_memory),
+        };
+    };
+
+    /// Frees memory allocated with `alloc_layout`.
+    ///
+    /// `mem` must be the slice `alloc_layout` returned, and `layout` the one passed to it.
+    pub const free_layout = fn(self, mem: []mut u8, layout: Layout): void {
+        return self.free_layout_with_ret_addr(mem, layout, @returnAddress());
+    };
+
+    /// `free_layout`, reporting `ret_addr` to the implementation as the caller.
+    pub const free_layout_with_ret_addr = fn(
+        self,
+        mem: []mut u8,
+        layout: Layout,
+        ret_addr: usize,
+    ): void {
+        @assert(mem.len == layout.size, "Freed slice does not match its layout");
+        if (layout.size == 0uz) return;
+        return self.raw_free(mem, layout.align, ret_addr);
+    };
+
     /// Free an array allocated with `alloc`.
     /// If memory has length 0, free is a no-op.
     /// To free a single item, see `destroy`.
@@ -288,7 +334,7 @@ pub const Allocator = struct {
             return .none;
         }
         if comptime (@sizeOf(T) == 0) {
-            return .of(@sliceFromPtr(mem.ptr, new_len));
+            return .some(@sliceFromPtr(mem.ptr, new_len));
         }
         let .{ |new_size|, |new_size_overflowed| } = @mulWithOverflow(@sizeOf(T), new_len);
         if (new_size_overflowed) {
@@ -333,7 +379,7 @@ pub const Allocator = struct {
             return .ok(@sliceFromPtr(mem.ptr, 0uz));
         }
         if comptime (@sizeOf(T) == 0) {
-            return .of(@sliceFromPtr(mem.ptr, new_len));
+            return .ok(@sliceFromPtr(mem.ptr, new_len));
         }
         match (self.remap_with_ret_addr(mem, new_len, ret_addr)) {
             .some => |remapped| return .ok(remapped),
@@ -428,6 +474,12 @@ pub const Allocator = struct {
             let z = a.dupeZ(u8, "ghoti")!;
             sites.dupeZ = self.last_alloc;
             a.free(z);
+
+            let layout: Layout = .from_size_align(24uz + variant, 16);
+            let l = a.alloc_layout(layout)!;
+            sites.alloc_layout = self.last_alloc;
+            a.free_layout(l, layout);
+            sites.free_layout = self.last_free;
             return sites;
         };
     };
@@ -491,6 +543,8 @@ pub const Allocator = struct {
         pub free: usize,
         pub dupe: usize,
         pub dupeZ: usize,
+        pub alloc_layout: usize,
+        pub free_layout: usize,
     };
 
     test Allocator "methods pass the user call site as ret_addr" {
@@ -507,6 +561,8 @@ pub const Allocator = struct {
         @expect(x.free != 0uz and x.free != y.free, "free");
         @expect(x.dupe != 0uz and x.dupe != y.dupe, "dupe");
         @expect(x.dupeZ != 0uz and x.dupeZ != y.dupeZ, "dupeZ");
+        @expect(x.alloc_layout != 0uz and x.alloc_layout != y.alloc_layout, "alloc_layout");
+        @expect(x.free_layout != 0uz and x.free_layout != y.free_layout, "free_layout");
 
         // realloc's remap, fallback alloc, and free all come from one call site.
         @expect(x.realloc_alloc == x.realloc_remap, "realloc alloc");
@@ -528,6 +584,41 @@ pub const Allocator = struct {
             state.allocated_bytes == state.freed_bytes,
             "empty dupeZ still owns its terminator",
         );
+    }
+
+    test Allocator "alloc_layout honours the layout's alignment" {
+        let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
+        let a = state.allocator();
+
+        for ([_]usize{ 1, 8, 16, 64, 4096 }) |align| {
+            let layout: Layout = .from_size_align(100, align);
+            let mem = a.alloc_layout(layout)?;
+            @expect(mem.len == 100uz);
+            @expect(layout.align.check(@intFromPtr(mem.ptr)));
+            @memset(mem, 0xab);
+            a.free_layout(mem, layout);
+        }
+
+        @expect(state.allocations == 5uz and state.deallocations == 5uz);
+        @expect(state.allocated_bytes == 500uz and state.freed_bytes == 500uz);
+    }
+
+    test Allocator "alloc_layout of zero bytes never reaches the implementation" {
+        let mut state: FailingAllocator(.{ .fail_index = .some(0uz) }) =
+            .new(std.heap.page_allocator);
+        let a = state.allocator();
+
+        let layout: Layout = .from_size_align(0, 64);
+        let mem = a.alloc_layout(layout)?;
+        @expect(mem.len == 0uz);
+        @expect(@intFromPtr(mem.ptr) != 0uz);
+        @expect(layout.align.check(@intFromPtr(mem.ptr)));
+        a.free_layout(mem, layout);
+        @expect(!state.has_induced_failure);
+
+        // A real request still does, and fails
+        @expect(a.alloc_layout(.from_size_align(1, 1)) == .err);
+        @expect(state.has_induced_failure);
     }
 
     test Allocator "zero-byte requests never reach the implementation" {

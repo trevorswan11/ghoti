@@ -15,7 +15,8 @@ test {
 
 /// Stored as a power-of-two. Alignments compare by strictness, so `a >= b` is "`a` is at least
 /// as strict as `b`", and `max` is the stricter of two
-@[derive(std.cmp.Comparable)] pub const Alignment = enum : std.math.Log2Int(usize) {
+@[derive(std.cmp.Comparable, std.cmp.Equatable)]
+pub const Alignment = enum : std.math.Log2Int(usize) {
     @"1" = 0,
     @"2" = 1,
     @"4" = 2,
@@ -268,6 +269,22 @@ test Alignment "methods agree with the free functions" {
     };
 }
 
+/// The size and alignment of a type
+@[derive(std.cmp.Comparable, std.cmp.Equatable)] pub const Layout = struct {
+    pub size: usize,
+    pub align: Alignment,
+
+    /// The size and alignment of a type T
+    pub const new = fn(comptime T: type): Layout {
+        return from_size_align(@sizeOf(T), @alignOf(T));
+    };
+
+    /// Construct a `Layout` from an explicit size and alignment
+    pub const from_size_align = fn(size: usize, align: usize): Layout {
+        return .{ .size = size, .align = .from_byte_units(align) };
+    };
+};
+
 /// Returns true if and only if the slices have the same length and all elements
 /// compare true using equality operator.
 pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.PartialEquatable {
@@ -301,6 +318,34 @@ pub const as_bytes = fn(xs: []auto): []u8 {
     if comptime (Elem == u8) return xs;
     return @sliceFromPtr(@ptrCast(^u8, xs.ptr), xs.len * @sizeOf(Elem));
 };
+
+/// Swaps the `n` elements at `a` with the `n` elements at `b`.
+///
+/// Asserts that the two regions do not overlap.
+pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: usize): void {
+    if comptime (@sizeOf(T) == 0) return;
+    let bytes = n * @sizeOf(T);
+    @assert(
+        @intFromPtr(a) + bytes <= @intFromPtr(b) or @intFromPtr(b) + bytes <= @intFromPtr(a),
+        "swap_nonoverlapping regions overlap",
+    );
+    for (0..n) |i| {
+        let tmp = a[i];
+        a[i] = b[i];
+        b[i] = tmp;
+    }
+};
+
+test swap_nonoverlapping {
+    let mut buf: [6]mut u32 = .{ 1, 2, 3, 4, 5, 6 };
+    swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[3], 3);
+    @expect(eql(u32, buf[0..], &.{ 4, 5, 6, 1, 2, 3 }));
+
+    swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[1], 1);
+    @expect(eql(u32, buf[0..], &.{ 5, 4, 6, 1, 2, 3 }));
+    swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[0], 0);
+    @expect(eql(u32, buf[0..], &.{ 5, 4, 6, 1, 2, 3 }));
+}
 
 /// How many bytes `eql_bytes` compares at once
 const scan_bytes =
@@ -581,6 +626,57 @@ test read_packed_int {
     const wide = "\x78\x56\x34\x12\x00";
     @expect(read_packed_int(u32, wide, 4, .little) == 0x01234567);
     @expect(read_packed_int(u24, wide, 8, .little) == 0x123456);
+}
+
+/// Calculates the distance between two pointers as `to` - `from`.
+/// The returned value is in units of T = @TypeOf(*to, *from): the distance in bytes divided by @sizeOf(T).
+@[inline(.always)] pub const offset_from = fn(to: ^auto, from: @TypeOf(to)): isize {
+    const T = @TypeOf(*to);
+    return @divExact(
+        @bitCast(isize, @intFromPtr(to)) - @bitCast(isize, @intFromPtr(from)),
+        @sizeOf(T),
+    );
+};
+
+test offset_from "basic primitive array" {
+    let arr = [_]u32{ 10, 20, 30, 40, 50 };
+    let p0 = ^arr[0];
+    let p2 = ^arr[2];
+    let p4 = ^arr[4];
+
+    // Zero distance (same pointer)
+    @expect(offset_from(p0, p0) == 0);
+    @expect(offset_from(p4, p4) == 0);
+
+    // Positive distance (to > from)
+    @expect(offset_from(p2, p0) == 2);
+    @expect(offset_from(p4, p0) == 4);
+    @expect(offset_from(p4, p2) == 2);
+
+    // Negative distance (to < from)
+    @expect(offset_from(p0, p2) == -2);
+    @expect(offset_from(p0, p4) == -4);
+    @expect(offset_from(p2, p4) == -2);
+}
+
+test offset_from "padded struct" {
+    const Padded = struct {
+        a: u64,
+        b: u8,
+    };
+
+    let items = [_]Padded{
+        .{ .a = 1, .b = 10 },
+        .{ .a = 2, .b = 20 },
+        .{ .a = 3, .b = 30 },
+    };
+
+    let first = ^items[0];
+    let last = ^items[2];
+
+    // Ensures @sizeOf(T) uses padded stride (16 bytes), not unpadded size (9 bytes)
+    @expect(offset_from(last, first) == 2);
+    @expect(offset_from(first, last) == -2);
 }
 
 const optimize = core.mem.optimize;

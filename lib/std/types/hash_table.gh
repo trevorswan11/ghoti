@@ -1,5 +1,0 @@
-//! A SwissTable hash table implementation.
-//!
-//! Based on MIT licensed implementations:
-//! - https://github.com/rust-lang/hashbrown
-import std;

@@ -1,0 +1,48 @@
+//! Extensions for builtin types
+import std;
+
+const math = std.math;
+
+/// Returns a specialized interface that implements checked arithmatic for an int
+pub const IntExt = fn(comptime T: type): type {
+    return interface {
+        /// `a + b`, or `none` on overflow for a fixed-size integer.
+        pub const checked_add = fn(self, b: T): std.Option(T);
+        /// `a - b`, or `none` on overflow for a fixed-size integer.
+        pub const checked_sub = fn(self, b: T): std.Option(T);
+        /// `a * b`, or `none` on overflow for a fixed-size integer.
+        pub const checked_mul = fn(self, b: T): std.Option(T);
+    };
+};
+
+impl(T: type) IntExt(T) for T where (@typeInfo(@TypeOf(T)) == .int) {
+    pub const checked_add = fn(self, b: T): std.Option(T) {
+        return math.checked_add(self, b);
+    };
+
+    pub const checked_sub = fn(self, b: T): std.Option(T) {
+        return math.checked_sub(self, b);
+    };
+
+    pub const checked_mul = fn(self, b: T): std.Option(T) {
+        return math.checked_mul(self, b);
+    };
+}
+
+test IntExt "checked_add" {
+    @expect((4u8).checked_add(254u8) == .none);
+    @expect((4u8).checked_add(math.max_int(u8)) == .none);
+    @expect((4i32).checked_add(254) == .some(258));
+}
+
+test IntExt "checked_sub" {
+    @expect((4u8).checked_sub(254u8) == .none);
+    @expect((-3i32).checked_sub(math.max_int(i32)) == .none);
+    @expect((-1i32).checked_sub(2) == .some(-3));
+}
+
+test IntExt "checked_mul" {
+    @expect((4u8).checked_mul(254u8) == .none);
+    @expect((-3i32).checked_mul(math.max_int(i32)) == .none);
+    @expect((-1i32).checked_mul(2) == .some(-2));
+}
