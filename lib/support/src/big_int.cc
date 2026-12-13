@@ -27,7 +27,8 @@ auto mask_to_width(std::vector<u64>& words, u64 width) -> void {
 }
 
 [[nodiscard]] auto magnitude_words(const big_uint& magnitude, usize count) -> std::vector<u64> {
-    auto words{magnitude.limbs()};
+    const auto       limbs{magnitude.limbs()};
+    std::vector<u64> words{limbs.begin(), limbs.end()};
     words.resize(count, 0);
     return words;
 }

@@ -6,6 +6,7 @@
 #include <stdx/types.hh>
 
 #include "support/big_int.hh"
+#include "support/big_uint.hh"
 #include "support/int128.hh"
 
 namespace ghoti::tests {
@@ -97,6 +98,29 @@ TEST_CASE("big_int gives the bounds of a fixed width integer") {
     CHECK(big_int::min_of(0, true) == big("0"));
     CHECK(big_int::max_of(0, false) == big("0"));
     CHECK(big_int::max_of(200, false) == big_int{i128{1}}.shl(200) - big("1"));
+}
+
+TEST_CASE("big_uint keeps its value as it grows past two limbs and shrinks back") {
+    big_uint value{u128{0xDEADBEEF}};
+    CHECK(value.limbs().size() == 1);
+
+    // Past 128 bits the limbs leave their inline storage
+    value.shift_left(130);
+    CHECK(value.limbs().size() == 3);
+    CHECK(value.bit_length() == 32 + 130);
+    auto copy{value};
+    CHECK(copy == value);
+
+    // Back under 128 bits they return to it, low limbs intact
+    value.shift_right(130);
+    CHECK(value.limbs().size() == 1);
+    CHECK(value == big_uint{u128{0xDEADBEEF}});
+    CHECK(copy.bit_length() == 32 + 130);
+
+    copy.keep_low(64);
+    CHECK(copy.is_zero());
+    CHECK(big_uint::from_limbs({1, 2, 3}).limbs().size() == 3);
+    CHECK(big_uint::from_limbs({7, 0, 0}) == big_uint{u128{7}});
 }
 
 } // namespace ghoti::tests

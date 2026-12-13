@@ -1,7 +1,12 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <compare>
+#include <initializer_list>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <stdx/types.hh>
@@ -9,6 +14,65 @@
 #include "support/int128.hh"
 
 namespace ghoti {
+
+// A big integer's limbs, held inline while they fit in 128 bits as nearly every value's do
+class limb_list {
+  public:
+    limb_list() noexcept = default;
+    limb_list(std::initializer_list<u64> limbs) { assign(limbs.begin(), limbs.size()); }
+    limb_list(usize count, u64 limb) { assign(count, limb); }
+    explicit limb_list(std::vector<u64> limbs) {
+        if (limbs.size() <= few_.size()) {
+            assign(limbs.data(), limbs.size());
+            return;
+        }
+        size_ = limbs.size();
+        many_ = std::move(limbs);
+    }
+
+    [[nodiscard]] auto size() const noexcept -> usize { return size_; }
+    [[nodiscard]] auto empty() const noexcept -> bool { return size_ == 0; }
+    [[nodiscard]] auto data(this auto&& self) noexcept {
+        return self.size_ > self.few_.size() ? self.many_.data() : self.few_.data();
+    }
+    [[nodiscard]] auto operator[](this auto&& self, usize i) noexcept -> auto& {
+        return self.data()[i];
+    }
+    [[nodiscard]] auto back(this auto&& self) noexcept -> auto& {
+        return self.data()[self.size_ - 1];
+    }
+    [[nodiscard]] auto begin(this auto&& self) noexcept { return self.data(); }
+    [[nodiscard]] auto end(this auto&& self) noexcept { return self.data() + self.size_; }
+    [[nodiscard]] auto view() const noexcept -> std::span<const u64> { return {data(), size_}; }
+
+    auto clear() noexcept -> void { size_ = 0; }
+    auto emplace_back(u64 limb) -> void {
+        resize(size_ + 1);
+        back() = limb;
+    }
+    auto pop_back() noexcept -> void { resize(size_ - 1); }
+    // New limbs are zero
+    auto resize(usize count, u64 limb = 0) -> void;
+    auto assign(usize count, u64 limb) -> void {
+        clear();
+        resize(count, limb);
+    }
+
+    [[nodiscard]] auto operator==(const limb_list& other) const noexcept -> bool {
+        return std::ranges::equal(view(), other.view());
+    }
+
+  private:
+    auto assign(const u64* limbs, usize count) -> void {
+        clear();
+        resize(count);
+        std::copy_n(limbs, count, data());
+    }
+
+    std::array<u64, 2> few_{};
+    std::vector<u64>   many_;
+    usize              size_{0};
+};
 
 // An arbitrary-precision unsigned integer
 class big_uint {
@@ -20,7 +84,7 @@ class big_uint {
 
     // Little-endian 64-bit limbs, with no zero limb on top
     [[nodiscard]] static auto from_limbs(std::vector<u64> limbs) -> big_uint;
-    [[nodiscard]] auto        limbs() const noexcept -> const std::vector<u64>& { return limbs_; }
+    [[nodiscard]] auto limbs() const noexcept -> std::span<const u64> { return limbs_.view(); }
 
     [[nodiscard]] auto is_zero() const noexcept -> bool { return limbs_.empty(); }
     [[nodiscard]] auto bit_length() const noexcept -> u64;
@@ -56,7 +120,7 @@ class big_uint {
     auto trim() -> void;
 
   private:
-    std::vector<u64> limbs_;
+    limb_list limbs_;
 };
 
 } // namespace ghoti
