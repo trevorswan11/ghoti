@@ -95,6 +95,8 @@ struct outcome {
     sema::diagnostics warnings{};
     // The comptime value of each root-module declaration that resolved to one, by name
     root_value_map root_values{};
+    // The C header `context::c_header_name` asked for
+    stdx::option<std::string> c_header{};
     // Stopped by `analyze_options::cancel`, so nothing else here is complete
     bool cancelled{false};
     // A `body_revision` didn't line up with its old module, so the analysis must not be used

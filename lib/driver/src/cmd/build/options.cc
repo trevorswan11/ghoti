@@ -209,6 +209,7 @@ namespace {
                     : !raw.emit_uir_path.empty()     ? "--emit-uir"
                     : !raw.emit_llvm_ir_path.empty() ? "--emit-llvm-ir"
                     : !raw.emit_asm_path.empty()     ? "--emit-asm"
+                    : !raw.emit_h_path.empty()       ? "--emit-h"
                                                      : ""};
     if (!std::string_view{dump}.empty()) {
         return conflict(
@@ -338,6 +339,8 @@ auto options::process_raw(const raw_options&   raw,
     if (!raw.emit_uir_path.empty()) { emit_uir_path.emplace(raw.emit_uir_path); }
     stdx::option<std::filesystem::path> emit_llvm_ir_path;
     if (!raw.emit_llvm_ir_path.empty()) { emit_llvm_ir_path.emplace(raw.emit_llvm_ir_path); }
+    stdx::option<std::filesystem::path> emit_h_path;
+    if (!raw.emit_h_path.empty()) { emit_h_path.emplace(raw.emit_h_path); }
     stdx::option<std::filesystem::path> emit_asm_path;
     if (!raw.emit_asm_path.empty()) { emit_asm_path.emplace(raw.emit_asm_path); }
 
@@ -363,6 +366,7 @@ auto options::process_raw(const raw_options&   raw,
         .emit_llvm_ir_path = std::move(emit_llvm_ir_path),
         .emit_asm_path     = std::move(emit_asm_path),
         .emit_uir_path     = std::move(emit_uir_path),
+        .emit_h_path       = std::move(emit_h_path),
         .check_all         = raw.check_all,
         .recover_syntax    = raw.recover_syntax,
     };
@@ -388,6 +392,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
     ctx_.warnings       = opts_.warnings;
     ctx_.test_filters   = opts_.test_filters;
     ctx_.build_mode     = opts_.mode;
+    if (opts_.emit_h_path) { ctx_.c_header_name = opts_.emit_h_path->filename().string(); }
     manager_.set_error_limit(opts_.error_limit);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first
     opts_.make_output_path_absolute();
@@ -506,6 +511,16 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
         }
         manager_.print_all_diagnostics(error_stream_);
         return stdx::err{clap::error::COMPILATION_FAILED};
+    }
+    if (opts_.emit_h_path && out.c_header) {
+        std::ofstream header{*opts_.emit_h_path, std::ios::binary | std::ios::trunc};
+        fmt::print(header, "{}", *out.c_header);
+        if (!header) {
+            return clap::fatal_error(error_stream_,
+                                     fmt::format("could not write the C header to '{}'",
+                                                 path_utils::display(*opts_.emit_h_path)),
+                                     clap::error::IO_ERROR);
+        }
     }
     return std::make_pair(root, std::move(*out.gir));
 }
@@ -734,6 +749,11 @@ auto setup_analysis_flags(CLI::App* subcmd, raw_options& opts) -> void {
         ->add_option("--emit-uir",
                      opts.emit_uir_path,
                      "Write the UIR every module of the program lowers to, to the given file path")
+        ->type_name("FILE");
+    subcmd
+        ->add_option("--emit-h",
+                     opts.emit_h_path,
+                     "Write a C header declaring the program's exports to the given file path")
         ->type_name("FILE");
     subcmd->add_flag("--check-all",
                      opts.check_all,

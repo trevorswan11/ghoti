@@ -263,6 +263,12 @@ class compilation {
         -> result<void>;
     // Gives each exported function its symbol and aliases
     auto apply_exports() -> void;
+    // What `@export` and `export` declarations export, the latter by symbol as (unit, declaration)
+    [[nodiscard]] auto exports() const noexcept -> gsl::span<const function_export> {
+        return exports_;
+    }
+    [[nodiscard]] auto exported_names() const noexcept -> const auto& { return exported_names_; }
+    [[nodiscard]] auto unit_at(u32 index) const -> const unit& { return *units_[index]; }
     // The program's root module and its entry code, when it is attached
     [[nodiscard]] auto root_unit() const -> const unit&;
     [[nodiscard]] auto start_unit() const -> stdx::option<const unit&>;

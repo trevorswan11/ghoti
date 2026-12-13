@@ -135,7 +135,7 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 			The convention is part of a function's type, so an <code>.auto</code> function doesn't fit an <code>{ "extern fn(...)" }</code> pointer, and <code>{ "@export" }</code> rejects one. Declare a function C calls back, or one you export, with <code>{ "callconv(.c)" }</code>
 		</li>
 		<li>An erased <code>{ "fn(...)" }</code> callable takes a function of any convention, since the call goes through a trampoline</li>
-		<li>A library's <code>pub</code> functions keep <code>.auto</code>, so only code built by the same compiler should call them. Its C interface is its <code>export</code> declarations</li>
+		<li>A library's <code>pub</code> functions keep <code>.auto</code>, so only code built by the same compiler should call them. Its C interface is its <code>export</code> declarations, which <code>{ "--emit-h <file>" }</code> writes out as a C header</li>
 		<li><code>{ "@typeInfo(f).function.callconv" }</code> reports the convention, and <code>{ "@Fn" }</code> builds a type with one (<code>.auto</code> unless given)</li>
 	</ul>
 	<pre>

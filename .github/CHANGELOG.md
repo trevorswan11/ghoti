@@ -1110,6 +1110,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `.S` is refused, since ghoti has no C preprocessor
     - An object a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
     - **Breaking:** `build-obj` refuses a second input instead of ignoring `--object`, and a static library refuses an archive instead of nesting it as a member
+- `--emit-h <file>` writes a C header declaring the program's exports: every `export` function and global, and every `@export` symbol (#1155)
+    - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at as an opaque `struct`
+    - `&T`, `^T`, an `Option` of a reference or of an `extern fn`, and `extern fn` values are pointers and function pointers; `c_int` and the other C types keep their C names
+    - `///` comments on the exports, the types and their fields are carried over
+    - An export C has no spelling for (a `u128`, a slice, a struct that isn't `extern` passed by value, a `fn` with a context) is an error at its declaration, and no header is written; without `--emit-h` it builds as before
+    - Hidden exports and the entry code's own are left out; `ghoti analyze --emit-h` writes the header without building
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
 - Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
