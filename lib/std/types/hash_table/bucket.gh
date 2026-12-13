@@ -433,8 +433,8 @@ test Bucket "indexes back from the base" {
         let bucket = B.from_base_index(base, i);
         @expect(bucket.to_base_index(base) == i);
         @expect(bucket.as_ptr() == ^mut data[3 - i]);
-        @expect(bucket.read() == @as(u32, @intCast(i)) * 10);
-        @expect(*bucket.as_ref() == @as(u32, @intCast(i)) * 10);
+        @expect(bucket.read() == @intCast(u32, i) * 10);
+        @expect(bucket.as_ref() == @intCast(u32, i) * 10);
     }
 
     // `next_n` walks towards higher indices, which are lower addresses
@@ -451,7 +451,7 @@ test Bucket "writes through to its element" {
 
     B.from_base_index(base, 0).write(7);
     B.from_base_index(base, 2).write(9);
-    *B.from_base_index(base, 3).as_ref() += 5;
+    B.from_base_index(base, 3).as_ref() += 5;
     @expect(data[3] == 7);
     @expect(data[2] == 0);
     @expect(data[1] == 9);
