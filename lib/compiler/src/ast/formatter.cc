@@ -449,9 +449,9 @@ auto formatter::commented_delimited(std::string_view open,
 auto formatter::settled(const AST& ast, std::string_view source, u16 max_width, u16 indent_spaces)
     -> std::string {
     // Lays out again with each list it broke kept broken, as its trailing comma read back would
-    constexpr usize                           MAX_PASSES{4};
-    broken_lists                              kept_broken;
-    std::string                               formatted;
+    constexpr usize MAX_PASSES{4};
+    broken_lists    kept_broken;
+    std::string     formatted;
     // The source is lexed for its comments once, however many times it is laid out
     std::ostringstream first;
     auto               kept{formatter{ast, first, max_width, indent_spaces, source}.take_trivia()};

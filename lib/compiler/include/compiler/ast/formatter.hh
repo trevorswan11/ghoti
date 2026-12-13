@@ -374,9 +374,9 @@ class formatter {
     stdx::option<const broken_lists&> kept_broken_;
     // The lists this layout broke on its own
     std::vector<syntax::written_list> newly_broken_;
-    std::vector<comment_item> comments_;
-    usize                     comment_idx_{0};
-    std::vector<usize>        line_starts_;
+    std::vector<comment_item>         comments_;
+    usize                             comment_idx_{0};
+    std::vector<usize>                line_starts_;
     // An `impl` parameter's bound, rendered where its desugared `auto` sits (`[]impl I`)
     stdx::option<syntax::doc_id> auto_replacement_;
     // A labeled `comptime` block, whose `comptime` goes before its label (`comptime blk: {`)

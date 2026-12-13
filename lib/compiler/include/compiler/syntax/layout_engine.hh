@@ -97,7 +97,7 @@ class layout_engine {
     u16          max_width_;
     u16          indent_spaces_;
     // Off while a layout is only being tried out
-    mutable bool                     recording_{true};
+    mutable bool                      recording_{true};
     mutable std::vector<written_list> newly_broken_;
 };
 

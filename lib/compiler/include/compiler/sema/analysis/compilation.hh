@@ -874,7 +874,7 @@ class compilation {
         std::vector<gsl::not_null<impl_instance*>> order{};
         usize                                      among{0};
     };
-    using impl_choice = std::function<bool(const impl_group&)>;
+    using impl_choice    = std::function<bool(const impl_group&)>;
     using impl_group_set = ankerl::unordered_dense::set<impl_group_key, impl_group_key_hash>;
     // The pairs of types still being unified, innermost last
     using pair_stack =
