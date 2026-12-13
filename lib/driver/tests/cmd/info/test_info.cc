@@ -11,6 +11,7 @@
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/info/env.hh"
 #include "driver/cmd/info/targets.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "ghoti/config.h"
 #include "support/subprocess.hh"
 #include "support/test.hh"
@@ -29,6 +30,8 @@ TEST_CASE("targets lists the host, the linked architectures and common triples")
     CHECK(text.contains("  aarch64 "));
     CHECK(text.contains("  x86_64-unknown-linux-gnu\n"));
     CHECK(text.contains("  wasm32-unknown-unknown\n"));
+    CHECK(text.contains("Operating systems:\n  linux, macos, "));
+    CHECK(text.contains("ABIs:\n  gnu, gnueabi, "));
     // No backend is built for these, so neither the architecture nor a triple is offered
     CHECK_FALSE(text.contains("mips"));
     CHECK_FALSE(text.contains("sparc"));
@@ -66,6 +69,56 @@ TEST_CASE("targets lists a target's CPUs and features") {
     }
 }
 
+TEST_CASE("targets and env print JSON for a program to read") {
+    std::ostringstream out;
+    std::ostringstream err;
+
+    SECTION("The target list") {
+        cmd::targets_cmd cmd{{.json = true}, err, out};
+        REQUIRE(cmd.execute());
+        const auto parsed = UNWRAP(lsp::json::parse(out.view()));
+        CHECK(parsed.value("host", "") == codegen::host_triple());
+        CHECK(parsed.member("architectures").size() > 4);
+        CHECK(parsed.member("architectures")[usize{0}].contains("description"));
+        CHECK(parsed.member("operating_systems").dump().contains("\"linux\""));
+        CHECK(parsed.member("abis").dump().contains("\"musl\""));
+        CHECK(parsed.member("common_targets").dump().contains("\"x86_64-unknown-linux-gnu\""));
+        CHECK(out.view().ends_with("}\n"));
+    }
+
+    SECTION("A target's CPUs and features") {
+        cmd::targets_cmd cmd{
+            {.target = "x86_64-unknown-linux-gnu", .cpus = true, .features = true, .json = true},
+            err,
+            out};
+        REQUIRE(cmd.execute());
+        const auto parsed = UNWRAP(lsp::json::parse(out.view()));
+        CHECK(parsed.value("target", "") == "x86_64-unknown-linux-gnu");
+        CHECK(parsed.member("cpus").dump().starts_with("[\"generic\",\"native\","));
+        CHECK(parsed.member("cpus").dump().contains("\"skylake\""));
+        CHECK(parsed.member("features").dump().contains("{\"description\":"));
+    }
+
+    SECTION("The environment, whole or by name") {
+        cmd::env_cmd all{{}, err, out, true};
+        REQUIRE(all.execute());
+        const auto parsed = UNWRAP(lsp::json::parse(out.view()));
+        CHECK(parsed.value("version", "") == GHOTI_VERSION_STR);
+        CHECK(parsed.value("host", "") == codegen::host_triple());
+        CHECK(parsed.contains("cache_dir"));
+
+        std::ostringstream one;
+        cmd::env_cmd       named{{"host"}, err, one, true};
+        REQUIRE(named.execute());
+        CHECK(one.view() == fmt::format("{{\"host\":\"{}\"}}\n", codegen::host_triple()));
+
+        std::ostringstream none;
+        cmd::env_cmd       wrong{{"nonsense"}, err, none, true};
+        CHECK(UNWRAP_ERR(wrong.execute()) == clap::error::UNKNOWN_ENV_NAME);
+        CHECK(none.view().empty());
+    }
+}
+
 TEST_CASE("env prints the compiler's configuration") {
     std::ostringstream out;
     std::ostringstream err;
@@ -97,12 +150,14 @@ TEST_CASE("env prints the compiler's configuration") {
 
 TEST_CASE("targets and env subcommand parsers") {
     SECTION("targets with flags") {
-        mock_argv    args{"ghoti", "targets", "--target", "aarch64-unknown-linux-gnu", "--cpus"};
+        mock_argv args{
+            "ghoti", "targets", "--target", "aarch64-unknown-linux-gnu", "--cpus", "--json"};
         clap::parser parser{args.argc(), args.argv(), std::cerr, false};
         auto         cmd{UNWRAP(parser.parse())};
         const auto&  opts{UNWRAP(cmd->as_opt<cmd::targets_cmd>()).get_opts()};
         CHECK(UNWRAP(opts.target) == "aarch64-unknown-linux-gnu");
         CHECK(opts.cpus);
+        CHECK(opts.json);
         CHECK_FALSE(opts.features);
     }
 
@@ -122,7 +177,7 @@ TEST_CASE("A build refuses a target no backend handles before compiling") {
         mock_argv    args{"ghoti", "build-obj", "main.gh", "--target", "bogus-unknown-linux"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
-        CHECK(err.view().contains("unknown architecture in target 'bogus-unknown-linux'"));
+        CHECK(err.view().contains("unknown architecture 'bogus' in target 'bogus-unknown-linux'"));
         CHECK(err.view().contains("'ghoti targets'"));
     }
 
@@ -131,6 +186,20 @@ TEST_CASE("A build refuses a target no backend handles before compiling") {
         clap::parser parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
         CHECK(err.view().contains("no 'mips' backend"));
+    }
+
+    SECTION("An operating system nothing knows, with the name it is closest to") {
+        mock_argv    args{"ghoti", "build-obj", "main.gh", "--target", "x86_64-unknown-linx"};
+        clap::parser parser{args.argc(), args.argv(), err, false};
+        CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
+        CHECK(err.view().contains("unknown operating system 'linx'"));
+        CHECK(err.view().contains("did you mean 'linux'?"));
+    }
+
+    SECTION("The language server refuses one too") {
+        mock_argv    args{"ghoti", "lsp", "--target", "x86_64-unknown-linx"};
+        clap::parser parser{args.argc(), args.argv(), err, false};
+        CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
     }
 
     SECTION("A supported target still parses") {

@@ -21,6 +21,8 @@ struct targets_options {
     stdx::option<std::string> target{};
     bool                      cpus{false};
     bool                      features{false};
+    // One JSON object on a line, for a program to read
+    bool json{false};
 };
 
 } // namespace info

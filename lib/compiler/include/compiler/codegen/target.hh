@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/fixed/vector.hh>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -75,8 +76,16 @@ struct target_arch {
 // Every architecture the compiler can target, in LLVM's order
 [[nodiscard]] auto available_archs() -> std::vector<target_arch>;
 
-// The message for a triple no linked backend handles, none when one does
+// The message for a triple no linked backend handles, or one naming an operating system or ABI
+// nothing knows, with the closest known name when there is one. None for a usable triple
 [[nodiscard]] auto unsupported_target(std::string_view triple_str) -> stdx::option<std::string>;
+
+// The operating systems and ABIs a triple's third and fourth parts usually name
+[[nodiscard]] auto target_os_names() -> gsl::span<const std::string_view>;
+[[nodiscard]] auto target_abi_names() -> gsl::span<const std::string_view>;
+
+// Triples people reach for, each of which a test builds an object for
+[[nodiscard]] auto common_triples() -> gsl::span<const std::string_view>;
 
 // The triple a build without `--target` is for, and the version of the LLVM that builds it
 [[nodiscard]] auto host_triple() -> std::string;
