@@ -1370,7 +1370,6 @@ class analyzer {
                                      sema::type&                     type,
                                      const source&                   src) -> result<ip::index>;
     // Refuses a value the field's `@[excludes(...)]` names: an error when it folds, else a panic
-    // in safe builds
     [[nodiscard]] auto check_excluded(const ranged_field& field,
                                       const operand&      value,
                                       sema::type&         type,
