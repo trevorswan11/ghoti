@@ -279,18 +279,14 @@ auto c_header_writer::complete(const sema::type& type) -> spelled {
                                      shown(type),
                                      keyword)};
     }
-    if (packed) {
-        return stdx::err{fmt::format(
-            "'{}' is packed, which a C header can't say the same way for every compiler",
-            shown(type))};
-    }
     TRY(forward(type));
-    TRY(define_record(type, name));
+    TRY(define_record(type, name, packed));
     completed_.emplace(&type);
     return name;
 }
 
-auto c_header_writer::define_record(const sema::type& type, std::string_view name) -> spelled {
+auto c_header_writer::define_record(const sema::type& type, std::string_view name, bool packed)
+    -> spelled {
     struct record_view {
         gsl::span<const stdx::option<sema::type&>> fields;
         gsl::span<const std::string_view>          names;
@@ -357,7 +353,11 @@ auto c_header_writer::define_record(const sema::type& type, std::string_view nam
     }
 
     const auto keyword{type.get_kind() == sema::type_kind::UNION ? "union" : "struct"};
-    definitions_ += fmt::format("{}{} {} {{\n{}}};\n\n", doc_of(type), keyword, name, body);
+    // An `extern packed` aggregate has no padding and an alignment of one, as this pragma gives
+    // one under GCC, Clang and MSVC alike
+    const auto record{fmt::format("{}{} {} {{\n{}}};\n", doc_of(type), keyword, name, body)};
+    definitions_ += packed ? fmt::format("#pragma pack(push, 1)\n{}#pragma pack(pop)\n\n", record)
+                           : record + "\n";
     return std::string{name};
 }
 

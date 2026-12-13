@@ -236,6 +236,55 @@ Session *open(void);
     CHECK_FALSE(header.contains("struct Session {"));
 }
 
+TEST_CASE("--emit-h packs an extern packed aggregate the way ghoti lays it out") {
+    const auto header{header_of(R"(
+const Plain = extern struct { a: u8, b: u32 };
+
+/// A wire header.
+const Wire = extern packed struct { tag: u8, length: u32, inner: Plain };
+const Either = extern packed union { byte: u8, word: u32 };
+
+export const send = fn(_w: Wire, _e: ^Either): void {};
+)")};
+
+    // The field that isn't packed keeps its own padding inside the packed one
+    CHECK(header.contains(R"(struct Plain {
+    uint8_t a;
+    uint32_t b;
+};
+
+#pragma pack(push, 1)
+/// A wire header.
+struct Wire {
+    uint8_t tag;
+    uint32_t length;
+    Plain inner;
+};
+#pragma pack(pop)
+
+#pragma pack(push, 1)
+union Either {
+    uint8_t byte;
+    uint32_t word;
+};
+#pragma pack(pop)
+)"));
+}
+
+TEST_CASE("--emit-h writes a pointer to anything as `void *`, const unless it is `^mut`") {
+    const auto header{header_of(R"(
+export const read = fn(_from: ^opaque, _len: usize): void {};
+export const write = fn(_to: ^mut opaque, _len: usize): void {};
+export const slot = fn(_at: ^mut ^opaque, _out: ^^mut opaque): ^mut opaque {
+    return undefined;
+};
+)")};
+
+    CHECK(header.contains("void read(const void *_from, size_t _len);\n"));
+    CHECK(header.contains("void write(void *_to, size_t _len);\n"));
+    CHECK(header.contains("void *slot(const void **_at, void *const *_out);\n"));
+}
+
 TEST_CASE("--emit-h tells apart types that would share a C name") {
     codegen::llvm_scope scope;
     tempdir             dir{"emit_h_names"};

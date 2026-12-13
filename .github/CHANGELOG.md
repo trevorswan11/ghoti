@@ -1114,6 +1114,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at as an opaque `struct`
     - `&T`, `^T`, an `Option` of a reference or of an `extern fn`, and `extern fn` values are pointers and function pointers; `c_int` and the other C types keep their C names
     - `///` comments on the exports, the types and their fields are carried over
+    - An `extern packed` struct or union is declared between `#pragma pack(push, 1)` and `#pragma pack(pop)`
     - An export C has no spelling for (a `u128`, a slice, a struct that isn't `extern` passed by value, a `fn` with a context) is an error at its declaration, and no header is written; without `--emit-h` it builds as before
     - Hidden exports and the entry code's own are left out; `ghoti analyze --emit-h` writes the header without building
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
@@ -1311,6 +1312,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** `Option.as_ref` and `Result.as_ref` take `&mut? self`, so they give `Option(&mut T)` / `Result(&mut T, &mut E)` on a mutable value and read-only references otherwise; `as_mut` is gone. `std.HashTable.iter` does the same, yielding `&mut T` from a mutable table, and `iter_mut` is gone
 
 ## Language
+- Fixed: an `extern packed union` was sized and aligned as if it weren't packed, so `@sizeOf` and `@alignOf` disagreed with where its fields and neighbors really sit; it is as wide as its widest field and aligned to one byte, as C's is
 - **Breaking:** a `"..."` string literal can't span lines. A line break before its closing quote is an `Unterminated string literal` at the opening quote, and a trailing backslash doesn't continue it; write text of several lines as a multiline `\\` string or with `\n`. One missing quote now costs its line, where it used to take everything up to the next quote in the file
 - `match (.{ a, b })` matches several values at once, each by the patterns in the same place of `.{ p0, p1 }`: `.{ .some(|x|), .none } => ...`
     - No aggregate is built: each value is evaluated once, left to right, and matched where it lives, so `|&mut v|` writes through to `a` or `b`

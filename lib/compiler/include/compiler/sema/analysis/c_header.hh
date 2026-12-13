@@ -69,7 +69,9 @@ class c_header_writer {
     // A named type's C name, declared but left opaque unless something else completes it
     [[nodiscard]] auto forward(const sema::type& type) -> spelled;
     [[nodiscard]] auto name_of(const sema::type& type) -> spelled;
-    [[nodiscard]] auto define_record(const sema::type& type, std::string_view name) -> spelled;
+    // `packed` is an `extern packed` aggregate, whose fields sit with no padding between them
+    [[nodiscard]] auto define_record(const sema::type& type, std::string_view name, bool packed)
+        -> spelled;
     [[nodiscard]] auto define_enum(const sema::type&          type,
                                    const sema::types::enum_t& en,
                                    std::string_view           name) -> spelled;
