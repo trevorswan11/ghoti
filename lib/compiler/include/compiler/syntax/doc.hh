@@ -40,6 +40,8 @@ struct group {
     // Fits only if the rest of its line does with nothing after it breaking, which keeps a prefix
     // on its own line rather than breaking what follows it
     bool flat_rest{false};
+    // The source's trailing-comma flag this group's own trailing comma would set if it breaks
+    const bool* written{nullptr};
 };
 
 struct line_or_space {
@@ -137,8 +139,10 @@ class doc_manager {
     [[nodiscard]] auto text(std::string_view s) -> syntax::doc_id;
     [[nodiscard]] auto owned(const std::string& s) -> syntax::doc_id;
     [[nodiscard]] auto concat(std::vector<syntax::doc_id> parts) -> syntax::doc_id;
-    [[nodiscard]] auto group(syntax::doc_id child, bool force_break = false, bool hinted = false)
-        -> syntax::doc_id;
+    [[nodiscard]] auto group(syntax::doc_id child,
+                             bool           force_break = false,
+                             bool           hinted      = false,
+                             const bool*    written     = nullptr) -> syntax::doc_id;
     // A group for a prefix, as an attribute list, that breaks before anything after it does
     [[nodiscard]] auto prefix_group(syntax::doc_id child, bool force_break) -> syntax::doc_id;
     [[nodiscard]] auto nest(syntax::doc_id child) -> syntax::doc_id;
@@ -193,7 +197,8 @@ class doc_manager {
                                  bool                        pad,
                                  bool                        trailing_comma,
                                  bool                        force_break = false,
-                                 bool                        hinted      = false) -> syntax::doc_id;
+                                 bool                        hinted      = false,
+                                 const bool*                 written = nullptr) -> syntax::doc_id;
 
   private:
     roots_t            roots_;

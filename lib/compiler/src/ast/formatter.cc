@@ -434,7 +434,7 @@ auto formatter::commented_delimited(std::string_view open,
                                     commented_items  list,
                                     bool             pad,
                                     bool             trailing_comma,
-                                    bool             force_break) -> syntax::doc_id {
+                                    list_break       force_break) -> syntax::doc_id {
     return doc_manager_.delimited(open,
                                   close,
                                   std::move(list.items),
@@ -442,12 +442,40 @@ auto formatter::commented_delimited(std::string_view open,
                                   pad,
                                   trailing_comma,
                                   force_break || list.has_comments,
-                                  force_break && !list.has_comments);
+                                  force_break && !list.has_comments,
+                                  force_break.flag);
 }
 
 auto formatter::settled(const AST& ast, std::string_view source, u16 max_width, u16 indent_spaces)
     -> std::string {
-    // A pass that changes nothing has settled, and four is more than any layout has needed
+    // A list that breaks takes a trailing comma, which read back keeps it broken and can move what
+    // is around it. Laying out again with those lists kept broken is what formatting the output
+    // would do, without parsing it. Four rounds is more than any layout has needed
+    constexpr usize                           MAX_PASSES{4};
+    ankerl::unordered_dense::set<const bool*> kept_broken;
+    std::string                               formatted;
+    // The source is lexed for its comments once, however many times it is laid out
+    std::ostringstream first;
+    auto               kept{formatter{ast, first, max_width, indent_spaces, source}.take_trivia()};
+    for (usize pass{0}; pass < MAX_PASSES; ++pass) {
+        std::ostringstream out;
+        formatter          once{ast, out, max_width, indent_spaces, source, std::move(kept)};
+        once.kept_broken_.emplace(kept_broken);
+        once.format();
+        formatted = out.str();
+        kept      = once.take_trivia();
+
+        const auto before{kept_broken.size()};
+        kept_broken.insert(once.newly_broken_.begin(), once.newly_broken_.end());
+        if (kept_broken.size() == before) { break; }
+    }
+    return formatted;
+}
+
+auto formatter::settled_by_reparsing(const AST&       ast,
+                                     std::string_view source,
+                                     u16              max_width,
+                                     u16              indent_spaces) -> std::string {
     constexpr usize    MAX_PASSES{4};
     std::ostringstream first;
     formatter{ast, first, max_width, indent_spaces, source}.format();
@@ -518,6 +546,8 @@ auto formatter::format() -> void {
 
     syntax::layout_engine solver{doc_manager_, max_width_, indent_spaces_};
     solver.render(out_);
+    const auto broken{solver.newly_broken()};
+    newly_broken_.assign(broken.begin(), broken.end());
 }
 
 auto formatter::format_callconv(calling_convention conv, bool is_explicit) -> syntax::doc_id {
@@ -567,7 +597,7 @@ auto formatter::is_function_or_aggregate_node(node_id id) const -> bool {
 }
 
 auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
-                                  bool                         force_break,
+                                  list_break                   force_break,
                                   stdx::option<syntax::doc_id> guard) -> syntax::doc_id {
     const auto guard_clause{
         guard ? doc_manager_.concat({doc_manager_.text("if "), *guard, doc_manager_.text(" ")})
@@ -587,7 +617,9 @@ auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
     return doc_manager_.concat({
         doc_manager_.group(
             doc_manager_.concat({doc_manager_.join(std::move(alternatives), sep), trailer}),
-            force_break),
+            force_break,
+            false,
+            guard ? nullptr : force_break.flag),
         guard_clause,
         doc_manager_.text("=> "),
     });
@@ -809,8 +841,8 @@ auto formatter::format_field_aggregate(const Node&    node,
         }
     }};
 
-    bool force_break{node.fields_force_break || (!node.members.empty() || !node.tests.empty()) ||
-                     !node.cfg_groups.empty()};
+    bool force_break{written(node.fields_force_break) ||
+                     (!node.members.empty() || !node.tests.empty()) || !node.cfg_groups.empty()};
 
     const auto field_start_line{
         [&](usize i) { return ast_.location_of(node.fields[i].name).line; }};
@@ -861,7 +893,8 @@ auto formatter::format_field_aggregate(const Node&    node,
     const auto field_count{entries.size()};
     format_members(entries, node.members, node.member_cfg_groups, node.tests);
 
-    head.emplace_back(aggregate_body(std::move(entries), field_count, force_break));
+    head.emplace_back(
+        aggregate_body(std::move(entries), field_count, {force_break, &node.fields_force_break}));
     return doc_manager_.concat(std::move(head));
 }
 
@@ -881,7 +914,7 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
         return doc_manager_.concat(
             {doc_manager_.text(node.is_extern ? "extern struct " : "struct "),
              commented_delimited(
-                 "{", "}", std::move(elements), true, true, node.fields_force_break)});
+                 "{", "}", std::move(elements), true, true, written(node.fields_force_break))});
     }
 
     const auto keyword{node.backing_type ? doc_manager_.concat({doc_manager_.text("struct("),
@@ -964,7 +997,7 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         }
     }};
 
-    bool force_break{node.enumerations_force_break ||
+    bool force_break{written(node.enumerations_force_break) ||
                      (!node.members.empty() || !node.tests.empty()) || !node.cfg_groups.empty()};
 
     const auto& variants{node.enumerations};
@@ -1035,7 +1068,8 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         head.emplace_back(format(*node.underlying));
         head.emplace_back(doc_manager_.text(" "));
     }
-    head.emplace_back(aggregate_body(std::move(entries), value_count, force_break));
+    head.emplace_back(aggregate_body(
+        std::move(entries), value_count, {force_break, &node.enumerations_force_break}));
     return doc_manager_.concat(std::move(head));
 }
 
@@ -1133,7 +1167,7 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
 
 auto formatter::aggregate_body(std::vector<syntax::doc_id> entries,
                                usize                       comma_count,
-                               bool                        force_break) -> syntax::doc_id {
+                               list_break                  force_break) -> syntax::doc_id {
     if (entries.empty()) { return doc_manager_.text("{}"); }
 
     std::vector<syntax::doc_id> body;
@@ -1152,7 +1186,9 @@ auto formatter::aggregate_body(std::vector<syntax::doc_id> entries,
                                   doc_manager_.line(),
                                   doc_manager_.text("}"),
                               }),
-                              force_break);
+                              force_break,
+                              false,
+                              force_break.flag);
 }
 
 auto formatter::attribute_list_doc(const attribute_list& list) -> syntax::doc_id {
@@ -1235,7 +1271,7 @@ auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax
     if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) {
         // A label's body is a statement, which the `;` ends too: `f(blk: while (c) {} else 0;)`
         if (owner && semicolon_after_ != ast_.end_location_of(*owner) &&
-            (continues_after_semicolon(*expr) ||
+            ((continues_after_semicolon(*expr) && closed_after_ != ast_.end_location_of(*owner)) ||
              (expr->terminated && label_body_ && label_body_->get_kind() == owner->get_kind() &&
               label_body_->get_index() == owner->get_index()))) {
             return format(stmt);
@@ -1296,8 +1332,8 @@ auto formatter::visit(node_id id, const array_expr& node) -> syntax::doc_id {
         [&](usize i) { return ast_.location_of(node.items[i]).line; },
         [&](usize i) { return ast_.end_location_of(node.items[i]).line; },
         [&](usize i) { return format(node.items[i]); })};
-    head.emplace_back(
-        commented_delimited("{", "}", std::move(items), true, true, node.items_force_break));
+    head.emplace_back(commented_delimited(
+        "{", "}", std::move(items), true, true, written(node.items_force_break)));
 
     return doc_manager_.concat(std::move(head));
 }
@@ -1319,7 +1355,7 @@ auto formatter::visit(node_id, const asm_expr& node) -> syntax::doc_id {
             doc_manager_.text(label),
             doc_manager_.text(": "),
             doc_manager_.delimited(
-                "(", ")", std::move(items), false, false, node.operands_force_break),
+                "(", ")", std::move(items), false, false, written(node.operands_force_break)),
         });
     };
 
@@ -1348,7 +1384,7 @@ auto formatter::visit(node_id, const asm_expr& node) -> syntax::doc_id {
         clauses.emplace_back(doc_manager_.concat({
             doc_manager_.text("clobbers: "),
             doc_manager_.delimited(
-                "(", ")", std::move(items), false, false, node.operands_force_break),
+                "(", ")", std::move(items), false, false, written(node.operands_force_break)),
         }));
     }
     if (!node.options.empty()) {
@@ -1360,7 +1396,7 @@ auto formatter::visit(node_id, const asm_expr& node) -> syntax::doc_id {
         clauses.emplace_back(doc_manager_.concat({
             doc_manager_.text("options: "),
             doc_manager_.delimited(
-                "(", ")", std::move(items), false, false, node.operands_force_break),
+                "(", ")", std::move(items), false, false, written(node.operands_force_break)),
         }));
     }
 
@@ -1430,10 +1466,10 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    const auto lone{lead == 0 && node.arguments.size() == 1 && !node.args_force_break
+    const auto lone{lead == 0 && node.arguments.size() == 1 && !written(node.args_force_break)
                         ? node.arguments.front().as_opt<expr_handle>()
                         : stdx::none};
-    const auto last{lead + node.arguments.size() > 1 && !node.args_force_break
+    const auto last{lead + node.arguments.size() > 1 && !written(node.args_force_break)
                         ? node.arguments.back().as_opt<expr_handle>()
                         : stdx::none};
     return call_arguments(callee,
@@ -1444,14 +1480,14 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
                               .last_aggregate = last && ends_with_aggregate(*last),
                           },
                           true,
-                          node.args_force_break);
+                          written(node.args_force_break));
 }
 
 auto formatter::call_arguments(syntax::doc_id  callee,
                                commented_items args,
                                call_hug        hug,
                                bool            trailing_comma,
-                               bool            force_break) -> syntax::doc_id {
+                               list_break      force_break) -> syntax::doc_id {
     // A lone argument ending in an aggregate literal or that always breaks hugs the parentheses
     const bool lone_item{args.items.size() == 1 && !args.has_comments};
     const auto hugged{
@@ -1478,7 +1514,7 @@ auto formatter::call_arguments(syntax::doc_id  callee,
     }
 
     // An argument that always breaks breaks the list, as it will once a trailing comma is added
-    const bool breaks{force_break || any_item_breaks(args)};
+    const list_break breaks{force_break || any_item_breaks(args), force_break.flag};
 
     // One that opens with a bracket hugs when its first line fits
     const auto expanded{doc_manager_.concat({
@@ -1548,10 +1584,10 @@ auto formatter::visit(node_id id, const for_loop_expr& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text(node.is_unrolled ? "unroll for " : "for "),
         doc_manager_.delimited(
-            "(", ")", std::move(iterables), false, false, node.iterables_force_break),
+            "(", ")", std::move(iterables), false, false, written(node.iterables_force_break)),
         doc_manager_.text(" "),
         doc_manager_.delimited(
-            "|", "|", std::move(captures), false, false, node.captures_force_break),
+            "|", "|", std::move(captures), false, false, written(node.captures_force_break)),
         doc_manager_.text(" "),
         format(node.block),
         node.non_break
@@ -1659,7 +1695,8 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
             attributes,
             move,
             doc_manager_.text(node.is_extern ? "extern fn" : "fn"),
-            commented_delimited("(", ")", std::move(params), false, true, node.params_force_break),
+            commented_delimited(
+                "(", ")", std::move(params), false, true, written(node.params_force_break)),
             callconv_doc,
             doc_manager_.text(": "),
             format(node.explicit_return_type),
@@ -1691,7 +1728,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         clause = doc_manager_.concat({
             doc_manager_.text(" "),
             doc_manager_.delimited(
-                "|", "|", std::move(captures), false, true, node.captures_force_break),
+                "|", "|", std::move(captures), false, true, written(node.captures_force_break)),
         });
     }
 
@@ -1699,7 +1736,8 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         attributes,
         move,
         doc_manager_.text("fn"),
-        commented_delimited("(", ")", std::move(params), false, true, node.params_force_break),
+        commented_delimited(
+            "(", ")", std::move(params), false, true, written(node.params_force_break)),
         callconv_doc,
         doc_manager_.text(": "),
         format(node.explicit_return_type),
@@ -1936,8 +1974,13 @@ auto formatter::visit(node_id id, const binary_expr& node) -> syntax::doc_id {
 auto formatter::operand(node_id id) -> syntax::doc_id {
     // An `if` reaches as far right as it can, so one followed by an operator or a postfix needs
     // parentheses to stay whole
+    if (id.get_kind() != node_kind::IF_EXPRESSION || ast_.paren_depth_of(id) != 0) {
+        return format(id);
+    }
+    // The `)` added here ends its last arm, whatever followed the arm's `;` in the source
+    const auto outer{std::exchange(closed_after_, ast_.end_location_of(id))};
     const auto doc{format(id)};
-    if (id.get_kind() != node_kind::IF_EXPRESSION || ast_.paren_depth_of(id) != 0) { return doc; }
+    closed_after_ = outer;
     return doc_manager_.concat({doc_manager_.text("("), doc, doc_manager_.text(")")});
 }
 
@@ -2016,8 +2059,8 @@ auto formatter::visit(node_id id, const initializer_expr& node) -> syntax::doc_i
                 {format(*init.member),
                  assigned_value(ast_.end_location_of(*init.member).line, init.value)});
         })};
-    parts.emplace_back(
-        commented_delimited("{", "}", std::move(items), true, true, node.initializers_force_break));
+    parts.emplace_back(commented_delimited(
+        "{", "}", std::move(items), true, true, written(node.initializers_force_break)));
 
     return doc_manager_.concat(std::move(parts));
 }
@@ -2055,7 +2098,8 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
         pattern_docs.reserve(arm.patterns.size());
         for (const auto& pattern : arm.patterns) { pattern_docs.emplace_back(format(pattern)); }
         const auto guard{arm.guard ? stdx::option<syntax::doc_id>{format(*arm.guard)} : stdx::none};
-        parts.emplace_back(alternatives_head(std::move(pattern_docs), arm.force_break, guard));
+        parts.emplace_back(
+            alternatives_head(std::move(pattern_docs), written(arm.force_break), guard));
         if (arm.capture) {
             parts.emplace_back(doc_manager_.text(arm.capture->is_mut ? "|mut " : "|"));
             parts.emplace_back(doc_manager_.text(modifier_prefix(arm.capture->modifier)));
@@ -2097,8 +2141,15 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
 
     return doc_manager_.concat({
         head,
-        doc_manager_.delimited(
-            "{", "}", std::move(arms), std::move(arm_trailers), true, true, node.arms_force_break),
+        doc_manager_.delimited("{",
+                               "}",
+                               std::move(arms),
+                               std::move(arm_trailers),
+                               true,
+                               true,
+                               written(node.arms_force_break),
+                               false,
+                               &node.arms_force_break),
     });
 }
 
@@ -2310,13 +2361,14 @@ auto formatter::visit(node_id id, const cfg_value_expr& node) -> syntax::doc_id 
                 predicates.emplace_back(format(predicate));
             }
             return doc_manager_.concat(
-                {alternatives_head(std::move(predicates), guards[i].force_break),
+                {alternatives_head(std::move(predicates), written(guards[i].force_break)),
                  format(guards[i].value)});
         })};
 
     return doc_manager_.concat({
         doc_manager_.text("@cfgValue"),
-        commented_delimited("(", ")", std::move(arms), true, true, node.guards_force_break),
+        commented_delimited(
+            "(", ")", std::move(arms), true, true, written(node.guards_force_break)),
     });
 }
 
@@ -2625,7 +2677,7 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
                  doc_manager_.text(param.is_pack ? "..." : "")}));
         }
         head.emplace_back(doc_manager_.delimited(
-            "(", ")", std::move(params), false, false, node.impl_params_force_break));
+            "(", ")", std::move(params), false, false, written(node.impl_params_force_break)));
     }
 
     head.emplace_back(doc_manager_.text(" "));
@@ -2685,10 +2737,10 @@ auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc
             const bool spread{i < node.pack_expansions.size() && node.pack_expansions[i]};
             return spread ? doc_manager_.concat({rendered, doc_manager_.text("...")}) : rendered;
         })};
-    const auto lone{node.arguments.size() == 1 && !node.args_force_break
+    const auto lone{node.arguments.size() == 1 && !written(node.args_force_break)
                         ? node.arguments.front().as_opt<expr_handle>()
                         : stdx::none};
-    const auto last{node.arguments.size() > 1 && !node.args_force_break
+    const auto last{node.arguments.size() > 1 && !written(node.args_force_break)
                         ? node.arguments.back().as_opt<expr_handle>()
                         : stdx::none};
     return with_modifier(id,
@@ -2700,7 +2752,7 @@ auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc
                                             .last_aggregate = last && ends_with_aggregate(*last),
                                         },
                                         false,
-                                        node.args_force_break));
+                                        written(node.args_force_break)));
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_function_type& node) -> syntax::doc_id {
@@ -2740,7 +2792,8 @@ auto formatter::visit(explicit_type_id id, const explicit_function_type& node) -
         id,
         doc_manager_.concat({
             doc_manager_.text(keyword),
-            commented_delimited("(", ")", std::move(params), false, false, node.params_force_break),
+            commented_delimited(
+                "(", ")", std::move(params), false, false, written(node.params_force_break)),
             callconv_doc,
             doc_manager_.text(": "),
             format(node.explicit_return_type),
@@ -2807,7 +2860,7 @@ auto formatter::visit(explicit_type_id id, const explicit_dyn_type& node) -> syn
                 doc_manager_.concat({format(b.name), doc_manager_.text(" = "), format(b.type)}));
         }
         parts.emplace_back(doc_manager_.delimited(
-            "(", ")", std::move(binds), false, false, node.assoc_bindings_force_break));
+            "(", ")", std::move(binds), false, false, written(node.assoc_bindings_force_break)));
     }
     return with_modifier(id, doc_manager_.concat(std::move(parts)));
 }

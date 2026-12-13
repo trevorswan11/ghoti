@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -39,12 +41,27 @@ class formatter {
 
     auto format() -> void;
 
-    // `ast`, parsed from `source`, repeatedly from its own output until it stops changing
+    // `ast`, parsed from `source`, formatted to what formatting its own output would leave as is
     [[nodiscard]] static auto
     settled(const AST& ast, std::string_view source, u16 max_width = 100, u16 indent_spaces = 4)
         -> std::string;
+    // The same, found by parsing and formatting the output until it stops changing
+    [[nodiscard]] static auto settled_by_reparsing(const AST&       ast,
+                                                   std::string_view source,
+                                                   u16              max_width = 100,
+                                                   u16 indent_spaces          = 4) -> std::string;
 
   private:
+    // Whether a list is kept broken, with the source flag a trailing comma on it would set
+    struct list_break {
+        bool        forced{false};
+        const bool* flag{nullptr};
+
+        constexpr list_break(bool forced = false, const bool* flag = nullptr) noexcept
+            : forced{forced}, flag{flag} {}
+        constexpr operator bool() const noexcept { return forced; }
+    };
+
     struct comment_item {
         std::string_view text;
         usize            line;
@@ -53,6 +70,12 @@ class formatter {
         bool             is_leading_blank{false};
         bool             is_trailing_blank{false}; // a blank line before the token after it
         bool             consumed{false};
+    };
+
+    // A source's comments and line starts, which every layout of it reads alike
+    struct trivia {
+        std::vector<comment_item> comments;
+        std::vector<usize>        line_starts;
     };
 
     // A `delimited` list's items with their comments, `trailers` lining up with `items`
@@ -77,6 +100,28 @@ class formatter {
     };
 
   private:
+    // Formats with `reused` in place of lexing `source` for its comments again
+    formatter(const AST&       ast,
+              std::ostream&    out,
+              u16              max_width,
+              u16              indent_spaces,
+              std::string_view source,
+              trivia           reused) noexcept
+        : out_{out}, ast_{ast}, max_width_{max_width}, indent_spaces_{indent_spaces},
+          source_{source}, comments_{std::move(reused.comments)},
+          line_starts_{std::move(reused.line_starts)} {}
+
+    // This layout's trivia, as it was before any comment was placed
+    [[nodiscard]] auto take_trivia() noexcept -> trivia {
+        for (auto& comment : comments_) { comment.consumed = false; }
+        return {std::move(comments_), std::move(line_starts_)};
+    }
+
+    // `flag` as the source wrote it, or as an earlier layout's own trailing comma would have
+    [[nodiscard]] auto written(const bool& flag) const -> list_break {
+        return {flag || (kept_broken_ && kept_broken_->contains(&flag)), &flag};
+    }
+
     template <IndexableID ID> auto format(ID id) -> syntax::doc_id {
         auto doc{ast_[id].visit([&](const auto& data) { return this->visit(id, data); })};
         if constexpr (IndexableNodeID<ID>) {
@@ -126,7 +171,7 @@ class formatter {
                                                bool allow_leading_blank) -> syntax::doc_id;
     [[nodiscard]] auto aggregate_body(std::vector<syntax::doc_id> entries,
                                       usize                       comma_count,
-                                      bool force_break = false) -> syntax::doc_id;
+                                      list_break force_break = {}) -> syntax::doc_id;
 
     // A field or variant `@cfg` group, `item_start` / `item_end` giving an item's source lines
     template <typename Group, typename ItemFmt, typename ItemStart, typename ItemEnd>
@@ -138,7 +183,7 @@ class formatter {
 
     // `a, b, c => ` heading a match or `@cfgValue` arm, `force_break` from a trailing comma
     [[nodiscard]] auto alternatives_head(std::vector<syntax::doc_id>  alternatives,
-                                         bool                         force_break,
+                                         list_break                   force_break,
                                          stdx::option<syntax::doc_id> guard = stdx::none)
         -> syntax::doc_id;
     // `@cfg (pred) ` before an arm, or ` else ` / ` else @cfg (pred) ` after the first
@@ -302,7 +347,7 @@ class formatter {
                              commented_items  list,
                              bool             pad,
                              bool             trailing_comma,
-                             bool             force_break) -> syntax::doc_id;
+                             list_break       force_break) -> syntax::doc_id;
     // Whether an item always breaks, as a block does, which breaks its list from the first pass
     [[nodiscard]] auto any_item_breaks(const commented_items& list) const -> bool;
     // `callee(args)`, hugging the parentheses as `hug` allows: `f(.{`, `f(g(`, or `f(a, .{`
@@ -310,17 +355,21 @@ class formatter {
                         commented_items args,
                         call_hug        hug,
                         bool            trailing_comma,
-                        bool            force_break) -> syntax::doc_id;
+                        list_break      force_break) -> syntax::doc_id;
     // A parameter's type, with an `impl` bound in place of the `auto` it desugared to
     auto format_param_type(explicit_type_id type, syntax::doc_id bound) -> syntax::doc_id;
 
   private:
-    std::ostream&             out_;
-    const AST&                ast_;
-    syntax::doc_manager       doc_manager_;
-    u16                       max_width_;
-    u16                       indent_spaces_;
-    std::string_view          source_;
+    std::ostream&       out_;
+    const AST&          ast_;
+    syntax::doc_manager doc_manager_;
+    u16                 max_width_;
+    u16                 indent_spaces_;
+    std::string_view    source_;
+    // The lists an earlier layout broke, read as though the source had their trailing commas
+    stdx::option<const ankerl::unordered_dense::set<const bool*>&> kept_broken_;
+    // The lists this layout broke on its own
+    std::vector<const bool*>  newly_broken_;
     std::vector<comment_item> comments_;
     usize                     comment_idx_{0};
     std::vector<usize>        line_starts_;
@@ -330,6 +379,8 @@ class formatter {
     bool label_wrote_comptime_{false};
     // End of the formatted statement's expression when it emits `;` (bodies defer to it)
     stdx::option<source_location> semicolon_after_{};
+    // The end of an `if` this formatter is putting parentheses around
+    stdx::option<source_location> closed_after_{};
     // Inside an `impl` head, whose types take no parentheses (`impl 0 .X`)
     bool in_impl_head_{false};
     // The body of the label being formatted, a statement whose `;` its tail clause may write

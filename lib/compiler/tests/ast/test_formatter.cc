@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -6,7 +7,10 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
+#include "compiler/module/stdlib.hh"
 #include "helpers/formatter.hh"
+#include "support/path_utils.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -2150,6 +2154,39 @@ TEST_CASE("A closure's capture clause stays on its return type's line") {
         return 0;
     };
 };)");
+}
+
+TEST_CASE("A layout that takes a second pass settles without its output being parsed") {
+    // Each breaks a list on the first pass whose trailing comma then moves what is around it
+    const std::string_view body{GENERATE(
+        as<std::string_view>{},
+        "if (alignment <= malloc_alignment) return to_option(c_malloc(len));",
+        "check([_]i32{ 5, 4, 3, 2, 1, 0, -1, -2 }, [_]i32{ -2, -1, 0, 1, 2, 3, 4, 5 });",
+        "let .{ |add_res|, |overflow| } = @addWithOverflow(first_operand, second_operand);",
+        "_ = table.insert_at_index(Entry.hash_of(50), index, .{ .key = 50, .value = 500 });",
+        "let layout: TableLayout = .new(struct { a: u64, b: u8 });",
+        "f[@intCast(usize, jx + i)] = @floatFromInt(a_value_too_long_to_stay_put);")};
+    const auto             width{GENERATE(as<u16>{}, 100, 60, 40, 30, 20)};
+    const auto             indent{GENERATE(as<u16>{}, 4, 2)};
+    const auto             source{fmt::format("const run = fn(): void {{\n    {}\n}};\n", body)};
+
+    helpers::settles_alike(source, width, indent);
+    // What it settles to is left alone when formatted again
+    const auto settled{helpers::format_source(source, width, indent)};
+    CHECK(helpers::format_source(settled, width, indent) == settled);
+}
+
+// Every std file at several widths: slow, for changes to the layout engine
+TEST_CASE("std settles without its output being parsed", "[.fmt-settle]") {
+    const auto std_dir{UNWRAP(mod::find_stdlib()).parent_path()};
+    for (const auto& entry : std::filesystem::recursive_directory_iterator{std_dir.parent_path()}) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".gh") { continue; }
+        const auto source{path_utils::read_file(entry.path())};
+        INFO(entry.path().string());
+        for (const u16 width : {u16{100}, u16{80}, u16{60}, u16{40}, u16{30}}) {
+            helpers::settles_alike(source, width);
+        }
+    }
 }
 
 } // namespace ghoti::tests
