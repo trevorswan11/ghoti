@@ -1054,6 +1054,8 @@ class compilation {
     std::vector<gsl::not_null<impl_entry*>>                impls_;
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_instances_;
+    // A scalar constant's text as hover shows it, by the value
+    ankerl::unordered_dense::map<ip::index, std::string> shown_values_;
     // Impls matched to a target, which hold there only once `impl_instances_` says so
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_matches_;

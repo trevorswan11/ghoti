@@ -3,8 +3,11 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
+#include <stdx/utility.hh>
 
 namespace ghoti {
 
@@ -21,5 +24,21 @@ auto               set_env(const std::string& name, const std::string& value) ->
 // Whether the process exits as soon as its command is done, so freeing memory then only delays it
 [[nodiscard]] auto skips_teardown() noexcept -> bool;
 auto               skip_teardown() noexcept -> void;
+
+// Owns a `T` that a process about to exit leaves to the OS, its destructor never run
+template <typename T> class exit_kept {
+  public:
+    template <typename... Args>
+    explicit exit_kept(Args&&... args) : held_{stdx::make_box<T>(std::forward<Args>(args)...)} {}
+    ~exit_kept() {
+        if (skips_teardown()) { DISCARD(held_.release()); }
+    }
+    MAKE_PINNED(exit_kept);
+
+    [[nodiscard]] auto operator*() noexcept -> T& { return *held_; }
+
+  private:
+    stdx::box<T> held_;
+};
 
 } // namespace ghoti
