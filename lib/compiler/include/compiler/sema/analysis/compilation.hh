@@ -996,6 +996,16 @@ class compilation {
     std::vector<gsl::not_null<impl_entry*>>                impls_;
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_instances_;
+    // A type's impls as last matched in full, and how many impls there were to match then
+    struct matched_impls {
+        std::vector<gsl::not_null<impl_instance*>> found;
+        usize                                      among{0};
+    };
+    ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, matched_impls> matched_impls_;
+    // The targets of the impls being matched right now, whose lists are short of them until then
+    std::vector<gsl::not_null<const sema::type*>> matching_targets_;
+    // How often an impl was passed over because its target was still resolving
+    usize unresolved_impls_{0};
     // Impls whose parameters a target leaves to the interface asked for, by target
     ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
     // Pairs of impls of one interface where the first covers a subset of the second's types
