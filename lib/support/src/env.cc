@@ -1,5 +1,6 @@
 #include "support/env.hh"
 
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -73,5 +74,10 @@ auto user_cache_dir() -> stdx::option<std::filesystem::path> {
 #endif
     return stdx::none;
 }
+
+namespace { std::atomic<bool> SKIPS_TEARDOWN{false}; } // namespace
+
+auto skips_teardown() noexcept -> bool { return SKIPS_TEARDOWN.load(std::memory_order_relaxed); }
+auto skip_teardown() noexcept -> void { SKIPS_TEARDOWN.store(true, std::memory_order_relaxed); }
 
 } // namespace ghoti

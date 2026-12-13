@@ -26,6 +26,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
+#include <stdx/utility.hh>
 
 #include "compiler/codegen/error.hh"
 #include "compiler/codegen/linker.hh"
@@ -40,6 +41,7 @@
 #include "compiler/module/module.hh"
 #include "compiler/runtime/compiler_rt.hh"
 #include "support/diagnostic.hh"
+#include "support/env.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::codegen {
@@ -247,10 +249,35 @@ auto apply_target_features(llvm::Module& llvm_mod, const llvm::TargetMachine* ta
     return {};
 }
 
-// Nothing prints a context the backend made for itself, unless passes are being logged
-auto discard_value_names(llvm::LLVMContext& context, const optimizer_options& options) -> void {
-    context.setDiscardValueNames(!options.debug_logging);
-}
+// A context for one build, without value names unless logging, left unfreed at process exit
+class build_context {
+  public:
+    explicit build_context(const optimizer_options& options) {
+        context_->setDiscardValueNames(!options.debug_logging);
+    }
+    ~build_context() {
+        if (skips_teardown()) { DISCARD(context_.release()); }
+    }
+    MAKE_PINNED(build_context);
+
+    [[nodiscard]] auto get() noexcept -> llvm::LLVMContext& { return *context_; }
+
+  private:
+    stdx::box<llvm::LLVMContext> context_{stdx::make_box<llvm::LLVMContext>()};
+};
+
+// Leaves a module unfreed with its context when the process is about to exit
+class module_keeper {
+  public:
+    explicit module_keeper(stdx::box<llvm::Module>& mod) noexcept : mod_{mod} {}
+    ~module_keeper() {
+        if (skips_teardown()) { DISCARD(mod_.release()); }
+    }
+    MAKE_PINNED(module_keeper);
+
+  private:
+    stdx::box<llvm::Module>& mod_;
+};
 
 } // namespace
 
@@ -351,11 +378,12 @@ auto backend::emit_asm_text(gir::module_t&           gir_module,
                             const optimizer_options& opt_options,
                             build_artifact artifact) -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
-    auto       target_machine{TRY(create_target_machine(target_opts))};
-    const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
-    auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
+    build_context       owned{opt_options};
+    auto&               context{owned.get()};
+    auto                target_machine{TRY(create_target_machine(target_opts))};
+    const auto          opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    auto                llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
+    const module_keeper kept{llvm_mod};
     return emit_asm_string(*llvm_mod, *target_machine, verifies(opts));
 }
 
@@ -364,8 +392,8 @@ auto backend::emit_object(gir::module_t&               gir_module,
                           const optimizer_options&     opt_options,
                           const std::filesystem::path& output_path)
     -> stdx::result<void, diagnostic> {
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
+    build_context owned{opt_options};
+    auto&         context{owned.get()};
     return emit_object(gir_module, context, target_opts, opt_options, output_path);
 }
 
@@ -379,6 +407,7 @@ auto backend::emit_object(gir::module_t&               gir_module,
     auto       target_machine{TRY(create_target_machine(target_opts))};
     const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::OBJECT))};
+    const module_keeper kept{llvm_mod};
     return emit_object_file(*llvm_mod, *target_machine, output_path, verifies(opts));
 }
 
@@ -388,8 +417,8 @@ auto backend::emit_test_executable(gir::module_t&               gir_module,
                                    const std::filesystem::path& output_path,
                                    const extra_linker_options&  linker_opts)
     -> stdx::result<void, diagnostic> {
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
+    build_context owned{opt_options};
+    auto&         context{owned.get()};
     return emit_test_executable(
         gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
@@ -417,8 +446,8 @@ auto backend::emit_executable(gir::module_t&               gir_module,
                               const std::filesystem::path& output_path,
                               const extra_linker_options&  linker_opts)
     -> stdx::result<void, diagnostic> {
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
+    build_context owned{opt_options};
+    auto&         context{owned.get()};
     return emit_executable(gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
 
@@ -445,8 +474,8 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
                                   const std::filesystem::path& output_path,
                                   const extra_linker_options&  linker_opts)
     -> stdx::result<void, diagnostic> {
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
+    build_context owned{opt_options};
+    auto&         context{owned.get()};
     return emit_static_library(
         gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
@@ -462,7 +491,8 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
     auto       target_machine{TRY(create_target_machine(target_opts))};
     const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
-    const auto temp_obj_path{make_tmp_obj(output_path)};
+    const module_keeper kept{llvm_mod};
+    const auto          temp_obj_path{make_tmp_obj(output_path)};
     TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
 
     std::vector<std::filesystem::path> objects;
@@ -479,11 +509,12 @@ auto backend::emit_inspected_static_library(gir::module_t&               gir_mod
                                             const asm_inspector&         inspect)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
-    auto       target_machine{TRY(create_target_machine(target_opts))};
-    const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
-    auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
+    build_context owned{opt_options};
+    auto&         context{owned.get()};
+    auto          target_machine{TRY(create_target_machine(target_opts))};
+    const auto    opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    auto          llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
+    const module_keeper kept{llvm_mod};
     {
         // Emission rewrites the module it is given, so the assembly comes from a copy
         const auto copy{llvm::CloneModule(*llvm_mod)};
@@ -502,8 +533,8 @@ auto backend::emit_dynamic_library(gir::module_t&               gir_module,
                                    const std::filesystem::path& output_path,
                                    const extra_linker_options&  linker_opts)
     -> stdx::result<void, diagnostic> {
-    llvm::LLVMContext context;
-    discard_value_names(context, opt_options);
+    build_context owned{opt_options};
+    auto&         context{owned.get()};
     return emit_dynamic_library(
         gir_module, context, target_opts, opt_options, output_path, linker_opts);
 }
@@ -523,6 +554,7 @@ auto backend::emit_dynamic_library(gir::module_t&               gir_module,
     auto       target_machine{TRY(create_target_machine(target_opts))};
     const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
     auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
+    const module_keeper kept{llvm_mod};
     if (target_machine->getTargetTriple().isOSBinFormatCOFF()) { mark_dll_exports(*llvm_mod); }
     const auto temp_obj_path{make_tmp_obj(output_path)};
     TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
@@ -542,10 +574,11 @@ auto backend::link_artifact(gir::module_t&               gir_module,
                             const std::filesystem::path& output_path,
                             const extra_linker_options&  linker_opts,
                             build_artifact artifact) -> stdx::result<void, diagnostic> {
-    auto       target_machine{TRY(create_target_machine(target_opts))};
-    const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
-    auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
-    const auto temp_obj_path{make_tmp_obj(output_path)};
+    auto                target_machine{TRY(create_target_machine(target_opts))};
+    const auto          opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    auto                llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
+    const module_keeper kept{llvm_mod};
+    const auto          temp_obj_path{make_tmp_obj(output_path)};
     TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
 
     auto       libraries{merged_libraries(linker_opts, gir_module)};
