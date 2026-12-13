@@ -122,7 +122,7 @@ TEST_CASE("A tagged union's payload slot takes its most aligned member's alignme
             if comptime (@sizeOf(N) != 8 or @alignOf(N) != 4) { return 1; }
             if comptime (@sizeOf(L) != 16 or @alignOf(L) != 8) { return 2; }
             if comptime (@sizeOf(Q) != 32 or @alignOf(Q) != 16) { return 3; }
-            if comptime (@sizeOf(E) != 4 or @alignOf(E) != 4) { return 4; }
+            if comptime (@sizeOf(E) != 1 or @alignOf(E) != 1) { return 4; }
             let ls: [2]L = .{ .{ .a = 1 }, .{ .b = 2 } };
             let qs: [2]Q = .{ .{ .a = 1 }, .{ .b = 2.0 } };
             if (@intFromPtr(^ls[1]) - @intFromPtr(^ls[0]) != @sizeOf(L)) { return 5; }

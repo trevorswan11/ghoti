@@ -45,6 +45,17 @@ namespace {
     return {max_size, max_align};
 }
 
+// `union(E)` keeps its tag in `E`'s backing integer, any other in the smallest unsigned integer
+[[nodiscard]] auto tag_bits_of(const sema::types::union_t& un, const codegen::type_layout& layout)
+    -> u16 {
+    if (un.tag_enum) {
+        return static_cast<u16>(std::max<usize>(size_of(*un.tag_enum, layout), 1) * 8);
+    }
+    const auto variants{un.fields.size()};
+    if (variants <= (1UZ << 8)) { return 8; }
+    return variants <= (1UZ << 16) ? 16 : 32;
+}
+
 [[nodiscard]] auto round_up(usize value, usize align) -> usize {
     return align > 0 ? (value + align - 1) / align * align : value;
 }
@@ -78,21 +89,21 @@ auto struct_field_align(const sema::types::struct_t& st,
 auto union_layout_of(const sema::types::union_t& un, const codegen::type_layout& layout)
     -> union_layout {
     ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
-    constexpr u16 TAG_BITS{32};
-    const auto    tag_bytes{int_abi_bytes(TAG_BITS)};
-    const auto    tag_align{int_abi_align(TAG_BITS, layout)};
+    const auto tag_bits{tag_bits_of(un, layout)};
+    const auto tag_bytes{int_abi_bytes(tag_bits)};
+    const auto tag_align{int_abi_align(tag_bits, layout)};
     const auto [max_size, max_align]{payload_extent(un, layout)};
     const auto align{std::max(tag_align, max_align)};
     // A union of empty variants is its tag alone
     if (max_size == 0) {
         return union_layout{
-            .tag_bits = TAG_BITS, .payload_offset = tag_bytes, .size = tag_bytes, .align = align};
+            .tag_bits = tag_bits, .payload_offset = tag_bytes, .size = tag_bytes, .align = align};
     }
 
     // The payload follows the tag at its own alignment, matching the LLVM lowering
     const auto payload_offset{round_up(tag_bytes, max_align)};
     return union_layout{
-        .tag_bits       = TAG_BITS,
+        .tag_bits       = tag_bits,
         .payload_offset = payload_offset,
         .size           = round_up(payload_offset + max_size, align),
         .align          = align,

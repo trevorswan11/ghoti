@@ -195,7 +195,7 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
         REQUIRE(llvm_ty->isStructTy());
         auto* st{llvm::cast<llvm::StructType>(llvm_ty)};
         REQUIRE(st->getNumElements() == 2);
-        CHECK(st->getElementType(0)->isIntegerTy(32));
+        CHECK(st->getElementType(0)->isIntegerTy(8));
         return std::tuple{st,
                           dl.getStructLayout(st)->getElementOffset(1).getFixedValue(),
                           dl.getTypeAllocSize(st).getFixedValue(),
@@ -205,8 +205,8 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
     const auto [small, small_offset, small_size, small_align]{layout_of("Small")};
     REQUIRE(small->getElementType(1)->isArrayTy());
     auto* payload_arr{llvm::cast<llvm::ArrayType>(small->getElementType(1))};
-    CHECK(payload_arr->getNumElements() == 4);
-    CHECK(payload_arr->getElementType()->isIntegerTy(8));
+    CHECK(payload_arr->getNumElements() == 1);
+    CHECK(payload_arr->getElementType()->isIntegerTy(32));
     CHECK(small_offset == 4);
     CHECK(small_size == 8);
     CHECK(small_align == 4);
