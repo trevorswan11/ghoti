@@ -605,8 +605,7 @@ constexpr u32   MAX_DEFAULT_UNITS{8};
            !global.hasComdat();
 }
 
-// Which unit each defined function goes to, in module order: runs of functions of about equal
-// size, so neighbors stay together and every thread gets as much to do
+// Each defined function's unit, in module order: runs of about equal size
 [[nodiscard]] auto assign_units(const llvm::Module& mod, u32 units) -> std::vector<u32> {
     std::vector<usize> sizes;
     usize              total{0};
@@ -624,15 +623,13 @@ constexpr u32   MAX_DEFAULT_UNITS{8};
     return owners;
 }
 
-// Whether `mod` is something `emit_unit` can take its share of: nothing in it ties two
-// definitions together in a way a per-function split would break
+// Whether nothing in `mod` ties two definitions together in a way a per-function split breaks
 [[nodiscard]] auto can_split(const llvm::Module& mod) -> bool {
     if (!mod.alias_empty() || !mod.ifunc_empty()) { return false; }
     return std::ranges::none_of(mod, [](const llvm::Function& fn) { return fn.hasComdat(); });
 }
 
-// Every definition local to the module becomes one the other units can name, hidden from
-// anything linked later. Constants each unit copies stay as they are
+// Local definitions become hidden externals other units can name; copied constants stay local
 auto share_locals(llvm::Module& mod) -> void {
     usize unnamed{0};
     for (auto& global : mod.global_objects()) {
@@ -647,8 +644,7 @@ auto share_locals(llvm::Module& mod) -> void {
     }
 }
 
-// One unit's share of the module, read into a context of its own and emitted to `path`: the
-// functions `owners` gives it, the variables if it is the first, and the constants those read
+// Emits to `path` one unit's functions, the variables if it is the first, and the constants read
 [[nodiscard]] auto emit_unit(std::string_view             bitcode,
                              gsl::span<const u32>         owners,
                              u32                          unit,
@@ -709,8 +705,7 @@ auto share_locals(llvm::Module& mod) -> void {
     return emit_object_file(mod, *target_machine, path, verify);
 }
 
-// Emits `mod` to `first`, or as units emitted together to `first` and the objects returned,
-// which link as one
+// Emits `mod` to `first`, or as units to `first` and the returned objects, which link as one
 [[nodiscard]] auto emit_units(llvm::Module&            mod,
                               llvm::TargetMachine&     target_machine,
                               const target_options&    target_opts,

@@ -34,8 +34,7 @@ struct optimizer_options {
     bool                 debug_logging{false};
     bool                 time_passes{false};
     bool                 internalize{false}; // Run InternalizePass + GlobalDCEPass first
-    // How many object files an executable's code is emitted as, each on its own thread. None
-    // leaves it to the build: as many as help without optimization, one with it
+    // Objects an executable's code is emitted as, a thread each. None lets the build choose
     stdx::option<u32>        codegen_units{};
     std::vector<std::string> preserved_symbols{};
 };
