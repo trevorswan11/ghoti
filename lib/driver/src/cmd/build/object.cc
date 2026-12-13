@@ -6,13 +6,16 @@
 #include "compiler/codegen/backend.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
+#include "support/env.hh"
 
 namespace ghoti::cmd {
 
 auto build_obj::execute() -> stdx::result<void, clap::error> {
     PROFILE_FUNCTION();
 
-    build::compilation compilation{opts_, error_stream_};
+    // A one-shot command exits without tearing the analysis down
+    exit_kept<build::compilation> kept{opts_, error_stream_};
+    auto&                         compilation{*kept};
     auto [module, gir_mod]{TRY(compilation.analyze())};
     auto& backend{compilation.get_backend()};
     TRY(opts_.emit_debug_artifacts(

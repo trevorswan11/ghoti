@@ -6,6 +6,7 @@
 #include "compiler/codegen/backend.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
+#include "support/env.hh"
 
 namespace ghoti::cmd {
 
@@ -16,7 +17,9 @@ auto analyze_cmd::execute() -> stdx::result<void, clap::error> {
     opts_.check_all = true;
     // One run reports every syntax error with what the rest of the program gets wrong
     opts_.recover_syntax = true;
-    build::compilation compilation{opts_, error_stream_};
+    // A one-shot command exits without tearing the analysis down
+    exit_kept<build::compilation> kept{opts_, error_stream_};
+    auto&                         compilation{*kept};
     auto [module, gir_mod]{TRY(compilation.analyze(as_test_))};
     auto& backend{compilation.get_backend()};
 
