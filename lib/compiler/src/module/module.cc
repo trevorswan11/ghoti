@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -31,7 +32,9 @@
 #include "compiler/module/stdlib.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
+#include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/parser.hh"
+#include "compiler/syntax/token_type.hh"
 #include "support/diagnostic.hh"
 #include "support/diagnostic_renderer.hh"
 #include "support/path_utils.hh"
@@ -73,6 +76,18 @@ auto sort_diagnostics(std::vector<printable_diagnostic>& diagnostics) -> void {
         if (a_code != b_code) { return a_code < b_code; }
         return a_message < b_message;
     });
+}
+
+auto module_t::tokens() const -> gsl::span<const syntax::token_t> {
+    std::call_once(lexed_->once, [&] {
+        PROFILE_SCOPE("Lex a module's tokens");
+        syntax::lexer lexer{std::string_view{source}};
+        for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
+             token = lexer.advance()) {
+            lexed_->tokens.emplace_back(token);
+        }
+    });
+    return lexed_->tokens;
 }
 
 auto module_t::source_of(ast::node_id id) const -> std::string_view {

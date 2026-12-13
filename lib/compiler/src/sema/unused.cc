@@ -35,11 +35,9 @@ namespace {
 // Where each identifier is spelled, a member after a `.` left out
 class spellings {
   public:
-    explicit spellings(std::string_view source) {
-        syntax::lexer lexer{source};
-        auto          previous{syntax::token_type_t::END};
-        for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
-             previous = token.type, token = lexer.advance()) {
+    explicit spellings(gsl::span<const syntax::token_t> tokens) {
+        auto previous{syntax::token_type_t::END};
+        for (const auto& token : tokens) {
             if (token.type == syntax::token_type_t::IDENT &&
                 previous != syntax::token_type_t::DOT) {
                 // `@"name"` uses the name it spells
@@ -49,6 +47,7 @@ class spellings {
                         : token.slice};
                 at_[name].emplace_back<source_location>({token.line, token.column});
             }
+            previous = token.type;
         }
     }
 
@@ -96,10 +95,9 @@ constexpr std::array<std::string_view, 17> WRITING_BUILTINS{
 // The tokens of a file in order, for telling what may write to a name from what only reads it
 class writes {
   public:
-    explicit writes(std::string_view source) {
-        syntax::lexer lexer{source};
-        for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
-             token = lexer.advance()) {
+    explicit writes(gsl::span<const syntax::token_t> tokens) {
+        tokens_.reserve(tokens.size());
+        for (const auto& token : tokens) {
             if (token.type != syntax::token_type_t::COMMENT) { tokens_.emplace_back(token); }
         }
     }
@@ -213,7 +211,7 @@ class writes {
 class finder {
   public:
     explicit finder(const mod::module_t& m)
-        : tree_{m.ast}, spelled_{std::string_view{m.source}}, written_{std::string_view{m.source}} {
+        : tree_{m.ast}, spelled_{m.tokens()}, written_{m.tokens()} {
         collect_members();
     }
 

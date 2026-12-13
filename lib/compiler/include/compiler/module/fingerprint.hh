@@ -16,6 +16,8 @@
 
 namespace ghoti::mod {
 
+struct module_t;
+
 // The names of a module's functions whose bodies something evaluated at compile time
 using comptime_read_set = ankerl::unordered_dense::
     set<std::string, stdx::string_transparent_hash, stdx::string_transparent_eq>;
@@ -56,6 +58,8 @@ using lexed_tokens = std::vector<lexed_token>;
 
 // Every token of `text` but its comments
 [[nodiscard]] auto lex_tokens(std::string_view text) -> lexed_tokens;
+// The same over the tokens `module` already lexed
+[[nodiscard]] auto lex_tokens(const module_t& module) -> lexed_tokens;
 
 // The tokens of `text` given those of `old_text`, lexing only around where the two differ
 [[nodiscard]] auto relex_tokens(std::string_view    old_text,
