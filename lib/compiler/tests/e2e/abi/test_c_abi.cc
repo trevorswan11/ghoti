@@ -343,4 +343,89 @@ pub const main = fn(): i32 {
     CHECK(run_against_c(source) == 0);
 }
 
+TEST_CASE("An `Option` of a reference crosses the C ABI as a pointer, with `none` as null") {
+    std::string source{"const Option = builtin.Option;\n"};
+    source += extern_decl("opt_ref_read", "(p: Option(&i32)): i32");
+    source += extern_decl("opt_ref_pick", "(p: &i32, take: i32): Option(&i32)");
+    source += extern_decl("opt_ref_callback", "(cb: extern fn(p: Option(&i32)): i32): i32");
+    source += R"(
+const read = fn(p: Option(&i32)) callconv(.c): i32 {
+    return if (p) |v| *v else 12;
+};
+
+pub const main = fn(): i32 {
+    let x: i32 = 7;
+    let mut failed: i32 = 0;
+    if (@sizeOf(Option(&i32)) != @sizeOf(usize)) { failed += 1; }
+    if (opt_ref_read(.some(&x)) != 7 or opt_ref_read(.none) != -1) { failed += 2; }
+    if (opt_ref_pick(&x, 0).is_some()) { failed += 4; }
+    if (opt_ref_pick(&x, 1)) |back| {
+        if (*back != 7 or @intFromPtr(^*back) != @intFromPtr(^x)) { failed += 8; }
+    } else {
+        failed += 16;
+    }
+    if (opt_ref_callback(read) != 42) { failed += 32; }
+    return failed;
+};
+)";
+    CHECK(run_against_c(source) == 0);
+}
+
+TEST_CASE("An `Option` of an `extern fn` crosses the C ABI as a function pointer") {
+    std::string source{"const Option = builtin.Option;\nconst Unary = extern fn(x: i32): i32;\n"};
+    source += extern_decl("opt_fn_call", "(f: Option(Unary), x: i32): i32");
+    source += extern_decl("opt_fn_pick", "(take: i32): Option(Unary)");
+    source += R"(
+const twice = fn(x: i32) callconv(.c): i32 { return x * 2; };
+
+pub const main = fn(): i32 {
+    let mut failed: i32 = 0;
+    if (@sizeOf(Option(Unary)) != @sizeOf(usize)) { failed += 1; }
+    if (opt_fn_call(.some(twice), 21) != 42 or opt_fn_call(.none, 21) != -1) { failed += 2; }
+    if (opt_fn_pick(0).is_some()) { failed += 4; }
+    if (opt_fn_pick(1)) |f| {
+        if (f(41) != 42) { failed += 8; }
+    } else {
+        failed += 16;
+    }
+    return failed;
+};
+)";
+    CHECK(run_against_c(source) == 0);
+}
+
+TEST_CASE("An `Option` of a struct holding one nonzero integer crosses the C ABI as that struct") {
+    std::string source{
+        "const Option = builtin.Option;\nconst NonZero = struct { @[excludes(0)] value: u32 };\n"};
+    source += extern_decl("opt_nonzero_read", "(v: Option(NonZero)): u32");
+    source += extern_decl("opt_nonzero_make", "(value: u32): Option(NonZero)");
+    source += extern_decl("opt_nonzero_callback",
+                          "(cb: extern fn(v: Option(NonZero)): Option(NonZero)): u32");
+    source += R"(
+const bump = fn(v: Option(NonZero)) callconv(.c): Option(NonZero) {
+    return match (v) {
+        .some => |n| .some(.{ .value = n.value + 1 }),
+        .none => .none,
+    };
+};
+
+pub const main = fn(): i32 {
+    let mut failed: i32 = 0;
+    if (@sizeOf(Option(NonZero)) != 4 or @alignOf(Option(NonZero)) != 4) { failed += 1; }
+    if (opt_nonzero_read(.some(.{ .value = 9 })) != 9 or opt_nonzero_read(.none) != 0) {
+        failed += 2;
+    }
+    if (opt_nonzero_make(0).is_some()) { failed += 4; }
+    if (opt_nonzero_make(5)) |n| {
+        if (n.value != 5) { failed += 8; }
+    } else {
+        failed += 16;
+    }
+    if (opt_nonzero_callback(bump) != 42) { failed += 32; }
+    return failed;
+};
+)";
+    CHECK(run_against_c(source) == 0);
+}
+
 } // namespace ghoti::tests
