@@ -31,6 +31,8 @@
 #include "driver/cmd/command.hh"
 #include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/format/options.hh"
+#include "driver/cmd/info/env.hh"
+#include "driver/cmd/info/targets.hh"
 #include "driver/cmd/lsp/server.hh"
 #include "driver/cmd/lsp/supervisor.hh"
 #include "driver/cmd/repl/shell.hh"
@@ -63,6 +65,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
     const auto test_cmd{setup_test_subcmd()};
     const auto run_cmd{setup_run_subcmd()};
     const auto analyze_cmd{setup_analyze_subcmd()};
+    const auto targets_cmd{setup_targets_subcmd()};
+    const auto env_cmd{setup_env_subcmd()};
 
     // No arguments should be handled by printing help and exiting
     if (argc_ == 1) {
@@ -176,6 +180,18 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         return stdx::make_box<cmd::analyze_cmd>(std::move(opts), analyze_as_test_, error_stream_);
     }
 
+    if (targets_cmd->parsed()) {
+        cmd::info::targets_options opts{
+            .target   = targets_target_.empty() ? stdx::none
+                                                : stdx::option<std::string>{targets_target_},
+            .cpus     = targets_cpus_,
+            .features = targets_features_,
+        };
+        return stdx::make_box<cmd::targets_cmd>(std::move(opts), error_stream_);
+    }
+
+    if (env_cmd->parsed()) { return stdx::make_box<cmd::env_cmd>(env_names_, error_stream_); }
+
     return fatal_error(error_stream_, "expected command argument", error::MISSING_SUBCOMMAND);
 }
 
@@ -287,6 +303,22 @@ auto parser::setup_analyze_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_flag("--test", analyze_as_test_, "Analyze the input as the root of a test build")
         ->default_val(analyze_as_test_);
     cmd::build::setup_analysis_flags(sub, analyze_opts_);
+    return sub;
+}
+
+auto parser::setup_targets_subcmd() -> gsl::not_null<CLI::App*> {
+    auto* sub{app_.add_subcommand("targets", "List the targets this compiler can build for")};
+    sub->add_option("--target", targets_target_, "Target triple to describe instead of the host");
+    sub->add_flag("--cpus", targets_cpus_, "List the CPU models '--cpu' accepts for the target");
+    sub->add_flag(
+        "--features", targets_features_, "List the CPU features '--features' accepts for it");
+    return sub;
+}
+
+auto parser::setup_env_subcmd() -> gsl::not_null<CLI::App*> {
+    auto* sub{app_.add_subcommand(
+        "env", "Print the compiler's version, host target and library locations")};
+    sub->add_option("names", env_names_, "Print only the values of these names, one per line");
     return sub;
 }
 
