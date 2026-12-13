@@ -1883,6 +1883,9 @@ class analyzer {
     [[nodiscard]] auto attribute_features(const attribute_item& item) -> std::vector<std::string>;
     [[nodiscard]] auto attribute_excludes(const attribute_item& item)
         -> stdx::option<sema::excluded_values>;
+    // The smallest int of 8 to 128 bits every one of an enum's `values` fits, signed if needed
+    [[nodiscard]] auto smallest_backing(gsl::span<const big_int> values)
+        -> stdx::option<sema::type&>;
     // What an `@[excludes(...)]` leaves a field of `type` to hold, once it fits the field
     [[nodiscard]] auto field_valid_range(const stdx::option<sema::excluded_values>& excludes,
                                          sema::type&                                type,

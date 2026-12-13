@@ -137,7 +137,7 @@ TEST_CASE("Type translate struct and enum types from parsed programs") {
     codegen::type_translator translator{context, mod};
 
     const helpers::analysis_run run{helpers::analyze_accepted(R"(
-        const Color = enum {
+        const Color = enum : i32 {
             RED,
             GREEN,
             BLUE,

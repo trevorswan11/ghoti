@@ -19,7 +19,7 @@ templ SyntaxEnumsPage() {
 			</ul>
 		</li>
 		<li>In the event that the standard declaration syntax is used, it must be <code>const</code></li>
-		<li>The backing type of an enum is defaulted to the smallest available type, but can be set to any integer (signed, unsigned, or byte)</li>
+		<li>An enum with no backing type written takes the smallest of <code>u8</code>, <code>u16</code>, <code>u32</code>, <code>u64</code> and <code>u128</code> its values fit, or the signed integer of that size when a value is negative. One that holds unlisted values with <code>_</code> is an <code>i32</code>. Any integer can be written as the backing type, and an enum shared with C writes <code>enum : c_int</code></li>
 		<li>Enums can be converted to and from their underlying type with the <code>{ "@backingInt" }</code> / <code>{ "@fromBackingInt" }</code> builtins</li>
 		<li>
 			For an enum to accept values that are outside of the values of its internal enumerations, you must end the enumeration list with an underscore <code>_</code>

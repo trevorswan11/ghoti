@@ -45,7 +45,7 @@ TEST_CASE("`==` against a cross-module enum's `Type.Variant` honors explicit val
 
 TEST_CASE("An exhaustive cross-module enum match doesn't trap on a legitimately-matched arm") {
     constexpr std::string_view mod{R"(
-        pub const Status = enum { ok = 10, fail = 20 };
+        pub const Status = enum : i32 { ok = 10, fail = 20 };
         pub const make = fn(v: i32): Status { return @fromBackingInt(Status, v); };
     )"};
     const auto                 exit_code{helpers::compile_and_run(

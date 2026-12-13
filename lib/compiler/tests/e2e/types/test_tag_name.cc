@@ -27,7 +27,7 @@ TEST_CASE("`@tagName` dispatches at runtime for a non-constant enum value") {
 
 TEST_CASE("`@tagName` runtime dispatch honors explicit, non-positional discriminants") {
     CHECK(helpers::compile_and_run(R"(
-        const Level = enum { low = 10, mid = 20, high = 30 };
+        const Level = enum : i32 { low = 10, mid = 20, high = 30 };
         const to_level = fn(v: i32): Level { return @fromBackingInt(Level, v); };
         const name_of = fn(l: Level): []u8 { return @tagName(l); };
         pub const main = fn(): i32 {

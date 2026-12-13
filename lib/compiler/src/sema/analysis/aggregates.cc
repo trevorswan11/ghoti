@@ -771,6 +771,19 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
     return {};
 }
 
+auto analyzer::smallest_backing(gsl::span<const big_int> values) -> stdx::option<sema::type&> {
+    const bool is_signed{
+        std::ranges::any_of(values, [](const big_int& value) { return value.is_negative(); })};
+    for (const u16 bits : {u16{8}, u16{16}, u16{32}, u16{64}, u16{128}}) {
+        if (std::ranges::all_of(
+                values, [&](const big_int& value) { return value.fits(bits, is_signed); })) {
+            return comp_.ctx().get_int(bits, is_signed);
+        }
+    }
+
+    return stdx::none;
+}
+
 auto analyzer::resolve_enum(nominal& n) -> result<void> {
     auto        rec{record(n.inst)};
     const auto& src{src_of(n.inst)};
@@ -779,15 +792,19 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
     DISCARD(skip_captures(rec));
 
     auto& ctx{comp_.ctx()};
-    auto& underlying{underlying_body.empty()
-                         ? ctx.get_int(32, true)
-                         : *TRY(eval_type(underlying_body, src_of(underlying_body.back())))};
-    if (!sema::is_integer(underlying.get_kind())) {
+    // Unbacked exhaustive enums take the smallest fitting int once read
+    const bool non_exhaustive{(enum_flags & flags::NON_EXHAUSTIVE) != 0};
+    const bool inferred{underlying_body.empty() && !non_exhaustive};
+    auto&      written{inferred ? builtin(sema::type_kind::COMPTIME_INT)
+                       : underlying_body.empty()
+                           ? ctx.get_int(32, true) // Open enums keep `i32`
+                           : *TRY(eval_type(underlying_body, src_of(underlying_body.back())))};
+    if (!inferred && !sema::is_integer(written.get_kind())) {
         return comp_.report(u_,
                             src_of(underlying_body.back()),
                             sema::error::TYPE_MISMATCH,
                             fmt::format("An enum's backing type must be an integer; found '{}'",
-                                        ctx.type_display_name(underlying)));
+                                        ctx.type_display_name(written)));
     }
 
     const auto count{rec.count()};
@@ -800,13 +817,13 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
             const auto& value_src{src_of(value_body.back())};
             const auto  value{TRY(eval_comptime(value_body))};
             const auto  typed{
-                TRY(coerce_to(value, underlying, value_src, {.what = use_site::kind::STORE}))};
+                TRY(coerce_to(value, written, value_src, {.what = use_site::kind::STORE}))};
             next = TRY(require_comptime_int(typed, value_src));
-        } else if (!sema::comptime_int_fits(next, underlying, comp_.ptr_bits())) {
+        } else if (!inferred && !sema::comptime_int_fits(next, written, comp_.ptr_bits())) {
             return comp_.report(u_,
                                 src,
                                 sema::error::LITERAL_OUT_OF_RANGE,
-                                messages::value_out_of_range(ctx, next, underlying));
+                                messages::value_out_of_range(ctx, next, written));
         }
 
         // Each variant names a value of its own
@@ -822,6 +839,17 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
         next = next + big_int{i128{1}};
     }
 
+    const auto backing{inferred ? smallest_backing(n.enum_values)
+                                : stdx::option<sema::type&>{written}};
+    if (!backing) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::LITERAL_OUT_OF_RANGE,
+                            "An enum's values need a backing integer wider than 128 bits; write "
+                            "one, as in `enum : u256 { ... }`");
+    }
+
+    auto&       underlying{*backing};
     const auto& expr{ast_of<ast::enum_expr>(u_, src)};
 
     // The type's AST lists every gated field, not only the ones the configuration selects
@@ -830,16 +858,15 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
             ? gsl::span<const ast::enum_expr::enumeration>{expr.enumerations}
             : comp_.keep_items(
                   spliced_items(expr.enumerations, expr.cfg_groups, mod().field_arms_of(n.inst)))};
-    n.type->resolve<sema::types::enum_t>(
-        values,
-        (enum_flags & flags::NON_EXHAUSTIVE) != 0,
-        underlying,
-        ctx.pool.get_many_pending(0),
-        *u_.source,
-        gsl::span<const gsl::not_null<sema::type*>>{},
-        sema::declared_names(ctx.arena, *u_.source, values),
-        src.as_opt<ast::node_id>().materialize(),
-        comp_.enum_valid_range(n, underlying, (enum_flags & flags::NON_EXHAUSTIVE) != 0));
+    n.type->resolve<sema::types::enum_t>(values,
+                                         non_exhaustive,
+                                         underlying,
+                                         ctx.pool.get_many_pending(0),
+                                         *u_.source,
+                                         gsl::span<const gsl::not_null<sema::type*>>{},
+                                         sema::declared_names(ctx.arena, *u_.source, values),
+                                         src.as_opt<ast::node_id>().materialize(),
+                                         comp_.enum_valid_range(n, underlying, non_exhaustive));
     for (const auto& value : values) { note_declared_name(ast::node_id{value.name}, *n.type); }
     return {};
 }
