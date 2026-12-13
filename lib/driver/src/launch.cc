@@ -27,7 +27,9 @@ namespace {
     case RUN:
     case TEST:
     case FORMAT:
-    case ANALYZE:    return true;
+    case ANALYZE:
+    case TARGETS:
+    case ENV:        return true;
     case SHELL:
     case LSP_SERVER: return false;
     }

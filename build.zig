@@ -590,6 +590,7 @@ fn addArtifacts(
         ,
         .GHOTI_ISSUES_URL = "https://github.com/trevorswan11/ghoti/issues/new/choose",
         .GHOTI_GIT_INFO = if (config.packaging) stdx.utils.getGitInfo(b) else "dev",
+        .GHOTI_BUILD_MODE = @tagName(config.optimize),
         .GHOTI_WINDOWS = target.result.os.tag == .windows,
         .GHOTI_LINUX = target.result.os.tag == .linux,
         .GHOTI_APPLE = target.result.os.tag == .macos,
