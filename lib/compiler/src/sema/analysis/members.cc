@@ -740,7 +740,8 @@ auto analyzer::call_method(sema::type&               owner,
     // A call leaving trailing defaulted arguments off goes to the method's wrapper for them
     auto* chosen{fn->fn.get()};
     if (count + 1 < chosen->params.size()) {
-        if (const auto wrapper{TRY(default_wrapper(*chosen->owner, chosen->decl, count, src))}) {
+        if (const auto wrapper{
+                TRY(default_wrapper(*chosen->owner, chosen->decl, count, chosen->scope, src))}) {
             if (const auto other{wrapper->as_opt<function_ref>()};
                 other && other->fn->self_modifier) {
                 chosen = other->fn.get();

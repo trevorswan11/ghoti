@@ -647,7 +647,8 @@ auto analyzer::call_function(instance&            target,
     const bool variadic{target.type->get_data().as<sema::types::function>().is_variadic};
     if (!variadic && !hidden && args.size() < target.params.size()) {
         const auto written{args.size() - (target.self_modifier && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{TRY(default_wrapper(*target.owner, target.decl, written, src))}) {
+        if (const auto wrapper{
+                TRY(default_wrapper(*target.owner, target.decl, written, target.scope, src))}) {
             if (const auto fn{wrapper->as_opt<function_ref>()}) {
                 return call_function(*fn->fn, args, src, callee_src, through_member);
             }

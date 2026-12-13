@@ -141,7 +141,12 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
         const auto array{given_array ? given_array
                          : behind    ? behind->get_data().as_opt<sema::types::array>()
                                      : stdx::none};
-        const auto given_slice{given.get_data().as_opt<sema::types::slice>()};
+        // A reference to a slice reads through to it, as it does for a `[]T` parameter
+        const auto through{given.get_kind() == sema::type_kind::REFERENCE ? behind : stdx::none};
+        const bool reads_through{through && !given_array && !array &&
+                                 through->get_kind() == sema::type_kind::SLICE};
+        const auto given_slice{
+            (reads_through ? *through : given).get_data().as_opt<sema::types::slice>()};
         auto* held{given_slice ? &given_slice->underlying : array ? &array->underlying : nullptr};
         if (!held) { return stdx::none; }
         const auto elem{match_auto(comp, leaf, *held)};
@@ -150,8 +155,11 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
         // The pattern takes the argument's sentinel too
         const bool given_sentinel{given_slice ? given_slice->null_terminated
                                               : array->null_terminated};
+        // `mut?` takes the slice's own mutability, not the reference's
+        const auto slice_mut{reads_through && declared.is_poly() ? through->get_key().get_mut()
+                                                                 : mut};
         return ctx.get_slice(
-            mut, slice->null_terminated || given_sentinel, *elem, slice->alignment);
+            slice_mut, slice->null_terminated || given_sentinel, *elem, slice->alignment);
     }
 
     const auto given_leaf{element_of(given)};
@@ -1358,7 +1366,7 @@ auto analyzer::call_generic(generic_fn&              g,
     })};
     if (has_pack ? args.size() + 1 < param_count : args.size() < param_count) {
         const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{TRY(default_wrapper(*g.owner, g.decl, written, src))}) {
+        if (const auto wrapper{TRY(default_wrapper(*g.owner, g.decl, written, g.scope, src))}) {
             receiver_first_ = receiver;
             if (const auto other{wrapper->as_opt<generic_ref>()}) {
                 return call_generic(*other->fn, std::move(args), src, callee_src, env);
