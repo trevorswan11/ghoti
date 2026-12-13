@@ -201,10 +201,10 @@ TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-on
     session.open(URI,
                  "import std;\n"
                  "pub const main = fn(): i32 {\n"
-                 "    let o: std.Option(i32) = .${of}of(1);\n"
-                 "    return 0;\n"
+                 "    let o: std.Option(i32) = .some(1);\n"
+                 "    return o.${unwrap_or}unwrap_or(0);\n"
                  "};\n");
-    const auto found = session.request("textDocument/definition", session.at(URI, "of"));
+    const auto found = session.request("textDocument/definition", session.at(URI, "unwrap_or"));
     const auto path{path_utils::uri_to_path(read<std::string>(found["result"]["uri"]))};
     REQUIRE(path);
     CHECK(path_utils::is_within(*path, cache.path));
@@ -216,7 +216,7 @@ TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-on
     const auto line{read<usize>(found["result"]["range"]["start"]["line"])};
     usize      start{0};
     for (usize i{0}; i < line; ++i) { start = text.find('\n', start) + 1; }
-    CHECK(stdx::string::substr(text, start, text.find('\n', start) - start).contains("of"));
+    CHECK(stdx::string::substr(text, start, text.find('\n', start) - start).contains("unwrap_or"));
 }
 
 TEST_CASE("ghoti lsp lists a declaration once in its references") {

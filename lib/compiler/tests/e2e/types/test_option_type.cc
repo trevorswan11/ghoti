@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "compiler/sema/error.hh"
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 
@@ -80,6 +82,47 @@ TEST_CASE("an Option of a runtime type still runs at runtime") {
             return 3;
         };
     )") == 42);
+}
+
+TEST_CASE("A `let` of a type only compile time has binds its value as a `const` does (#1094)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Option = builtin.Option;
+        pub const main = fn(): i32 {
+            let a: Option(comptime_int) = .some(1);
+            let b: Option(auto) = .none;
+            let c: Option(comptime_int) = .{ .some = 30 };
+            let t: Option(type) = .some(u16);
+            let size: i32 = @intCast(@sizeOf(t.unwrap()));
+            return a.unwrap() + b.unwrap_or(4) + match (c) { .some => |v| v, .none => 0 } + size + 5;
+        };
+    )") == 42);
+}
+
+TEST_CASE("A defaulted parameter of a compile-time-only type is read by a later default (#1094)") {
+    CHECK(helpers::compile_and_run(R"(
+        const Option = builtin.Option;
+        const g = fn(a: Option(auto) = .none, b: i32 = a.unwrap_or(4)): i32 {
+            return a.unwrap_or(1) * 10 + b;
+        };
+        const w = fn(): auto {
+            let a: Option(auto) = .none;
+            let b: i32 = a.unwrap_or(4);
+            return g(a, b);
+        };
+        pub const main = fn(): i32 { return g() + g(.some(2)) * 2 + w() - 72; };
+    )") == 0);
+}
+
+TEST_CASE("A runtime value can't initialize a `let` of a type only compile time has") {
+    CHECK(helpers::raised(R"(
+        const read = fn(): i32 { return 3; };
+        pub const main = fn(): i32 {
+            let x = read();
+            let a: builtin.Option(comptime_int) = .some(x);
+            return a.unwrap();
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 } // namespace ghoti::tests

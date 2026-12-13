@@ -572,20 +572,20 @@ TEST_CASE("test command execution") {
                     n: u32,
                     limit: u32,
                     pub const next = fn(&mut self): std.Option(u32) {{
-                        if (self.n >= self.limit) {{ return .empty; }}
+                        if (self.n >= self.limit) {{ return .none; }}
                         self.n += 1;
-                        return .of(self.n);
+                        return .some(self.n);
                     }};
                 }};
 
                 const first_even = fn(xs: []u32): std.Option(u32) {{
-                    for (xs) |x| {{ if (x % 2 == 0) {{ return .of(x); }} }}
-                    return .empty;
+                    for (xs) |x| {{ if (x % 2 == 0) {{ return .some(x); }} }}
+                    return .none;
                 }};
 
                 const half_of_first_even = fn(xs: []u32): std.Option(u32) {{
                     let v = first_even(xs)?;
-                    return .of(v / 2);
+                    return .some(v / 2);
                 }};
 
                 const Wrap = fn(comptime T: type): type {{ return struct {{ inner: T }}; }};
@@ -593,7 +593,7 @@ TEST_CASE("test command execution") {
                 const fail_after = fn(log: &mut u32): std.Result(void, bool) {{
                     errdefer log += 10;
                     defer log += 1;
-                    return .fail(true);
+                    return .err(true);
                 }};
 
                 test "while capture iterator" {{
@@ -605,7 +605,7 @@ TEST_CASE("test command execution") {
 
                 test "option" {{
                     let xs = [_]u32{{ 3, 8, 5 }};
-                    @expect(half_of_first_even(xs[0..]) == .of(@as(u32, 4)));
+                    @expect(half_of_first_even(xs[0..]) == .some(@as(u32, 4)));
                     let ys = [_]u32{{ 1, 3 }};
                     @expect(half_of_first_even(ys[0..]) == .none);
                 }}
