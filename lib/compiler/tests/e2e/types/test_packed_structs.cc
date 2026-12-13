@@ -180,6 +180,25 @@ TEST_CASE("extern packed struct keeps C field layout, not bit-packing") {
     )") == 49);
 }
 
+TEST_CASE("extern packed union is as wide as its widest field and aligned to one byte") {
+    CHECK(helpers::compile_and_run(R"(
+        const U = extern packed union { bytes: [5]u8, word: u32 };
+        const Holder = extern struct { u: U, after: u8 };
+        pub const main = fn(): i32 {
+            if (@sizeOf(U) != 5) { return 1; }
+            if (@alignOf(U) != 1) { return 2; }
+            if (@sizeOf(Holder) != 6) { return 3; }
+
+            // Writing the whole union leaves the field after it alone
+            let mut h: Holder = .{ .u = .{ .word = 1 }, .after = 9 };
+            h.u = .{ .bytes = .{ 1, 2, 3, 4, 5 } };
+            if (h.after != 9) { return 4; }
+            if (@intFromPtr(^h.after) - @intFromPtr(^h) != 5) { return 5; }
+            return 0;
+        };
+    )") == 0);
+}
+
 // A non-extern `packed union` is a single backing integer wide enough for its largest
 // field; every field is laid out at bit offset 0.
 

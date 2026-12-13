@@ -39,8 +39,11 @@ namespace {
     usize max_align{1};
     for (const auto field : un.fields) {
         if (!field) { continue; }
-        max_align = std::max(max_align, align_of(*field, layout));
-        max_size  = std::max(max_size, size_of(*field, layout));
+        // An `extern packed` union is aligned to one byte whatever it holds, as its struct is
+        if (!(un.is_packed && un.is_c_abi)) {
+            max_align = std::max(max_align, align_of(*field, layout));
+        }
+        max_size = std::max(max_size, size_of(*field, layout));
     }
     return {max_size, max_align};
 }
