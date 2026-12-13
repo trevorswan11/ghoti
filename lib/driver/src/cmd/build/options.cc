@@ -427,6 +427,7 @@ compilation::compilation(options& opts, std::ostream& error_stream)
     ctx_.test_filters   = opts_.test_filters;
     ctx_.build_mode     = opts_.mode;
     if (opts_.emit_h_path) { ctx_.c_header_name = opts_.emit_h_path->filename().string(); }
+    ctx_.c_header_shared = opts_.dynamic;
     manager_.set_error_limit(opts_.error_limit);
     // Spawned children resolve a bare relative name via PATH, so pin the output path first
     opts_.make_output_path_absolute();

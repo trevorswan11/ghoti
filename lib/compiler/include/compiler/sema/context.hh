@@ -108,6 +108,8 @@ struct context {
 
     // The file name of the C header to write for the program's exports, which names its guard
     stdx::option<std::string> c_header_name{};
+    // The header is for a shared library, whose symbols a Windows program imports
+    bool c_header_shared{false};
 
     // How many iterations a compile-time loop may run
     usize eval_unroll_limit{256};

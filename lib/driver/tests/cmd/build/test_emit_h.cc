@@ -307,11 +307,192 @@ export const width = fn(p: Point, _b: Box(u8), _o: ^other.Point): i32 { return p
 
     const auto header{slurp(dir.path / "api.h")};
     CHECK(header.contains("struct Point {\n    int32_t x;\n};"));
-    CHECK(header.contains("struct Point_2 {\n    double z;\n};"));
+    CHECK(header.contains("struct other_Point {\n    double z;\n};"));
     CHECK(header.contains("struct Box_u8 {\n    uint8_t held;\n};"));
     // An imported module's exports are the artifact's too
-    CHECK(header.contains("int32_t width(Point p, Box_u8 _b, const Point_2 *_o);\n"));
-    CHECK(header.contains("double depth(Point_2 p);\n"));
+    CHECK(header.contains("int32_t width(Point p, Box_u8 _b, const other_Point *_o);\n"));
+    CHECK(header.contains("double depth(other_Point p);\n"));
+}
+
+TEST_CASE("--emit-h names types the same whichever export reaches them first") {
+    // The imported module's export is declared first here, and the root's type keeps its name
+    codegen::llvm_scope scope;
+    tempdir             dir{"emit_h_order"};
+    dir.write("zeta.gh", R"(
+pub const Point = extern struct { z: f64 };
+)");
+    dir.write("lib.gh", R"(
+import "zeta.gh" as zeta;
+
+const Point = extern struct { x: i32 };
+
+export const first = fn(_p: zeta.Point): f64 { return 0.0; };
+export const second = fn(p: Point): i32 { return p.x; };
+)");
+    cmd::build_obj cmd{{.input_path  = dir.path / "lib.gh",
+                        .output_path = dir.path / "lib.o",
+                        .emit_h_path = dir.path / "api.h"}};
+    REQUIRE(cmd.execute());
+
+    const auto header{slurp(dir.path / "api.h")};
+    CHECK(header.contains("double first(zeta_Point _p);\n"));
+    CHECK(header.contains("int32_t second(Point p);\n"));
+}
+
+TEST_CASE("--emit-h gives a slice, a by-value array and a vector a struct or a typedef") {
+    const auto header{header_of(R"(
+const Item = extern struct { id: u32 };
+
+export const sum = fn(_bytes: []u8): u32 { return 0; };
+export const fill = fn(_items: []mut Item, _name: [:0]u8): void {};
+export const total = fn(values: [4]i32): i32 { return values[0]; };
+export const filled = fn(v: i32): [4]i32 { return .{ v, v, v, v }; };
+export const vadd = fn(a: @Vector(4, f32), b: @Vector(4, f32)): @Vector(4, f32) {
+    return a + b;
+};
+export const apply = fn(_f: extern fn(v: [2]u8): [2]u8): void {};
+)")};
+
+    CHECK(header.contains(R"(/// `[]u8`: `len` elements at `ptr`.
+typedef struct Slice_const_uint8_t {
+    const uint8_t *ptr;
+    size_t len;
+} Slice_const_uint8_t;
+)"));
+    CHECK(header.contains(R"(/// `[]mut Item`: `len` elements at `ptr`.
+typedef struct Slice_Item {
+    Item *ptr;
+    size_t len;
+} Slice_Item;
+)"));
+    CHECK(header.contains(
+        R"(/// `[:0]u8`: `len` elements at `ptr`, then a terminator `len` doesn't count.
+typedef struct SliceZ_const_uint8_t {
+)"));
+    CHECK(header.contains(R"(/// `[4]i32` by value, which C passes only inside a struct.
+typedef struct Array_int32_t_4 {
+    int32_t items[4];
+} Array_int32_t_4;
+)"));
+    CHECK(header.contains("typedef float Vector_4_float __attribute__((vector_size(16)));\n"));
+    CHECK(header.contains("#error \"this header declares vector types, which need GCC or Clang\""));
+
+    CHECK(header.contains("uint32_t sum(Slice_const_uint8_t _bytes);\n"));
+    CHECK(header.contains("void fill(Slice_Item _items, SliceZ_const_uint8_t _name);\n"));
+    CHECK(header.contains("int32_t total(Array_int32_t_4 values);\n"));
+    CHECK(header.contains("Array_int32_t_4 filled(int32_t v);\n"));
+    CHECK(header.contains("Vector_4_float vadd(Vector_4_float a, Vector_4_float b);\n"));
+    CHECK(header.contains("void apply(Array_uint8_t_2 (*_f)(Array_uint8_t_2));\n"));
+}
+
+TEST_CASE("--emit-h defines a macro for each attribute C and C++ spell differently") {
+    const auto header{header_of(R"(
+const Aligned = extern struct { a: u8, @[align(16)] b: u32 };
+const Named = extern struct { name: [3:0]u8 };
+
+export const stop = fn(): noreturn { while (true) {} };
+export const touch = fn(_a: ^Aligned, _n: ^Named): void {};
+export const sys = fn(a: i32) callconv(.sysv): ^i32 { _ = a; return undefined; };
+export const std_call = fn(a: i32) callconv(.stdcall): i32 { return a; };
+export const win_api = fn(a: i32) callconv(.winapi): i32 { return a; };
+export const cb = fn(_f: extern fn(a: i32) callconv(.win64): i32): void {};
+export threadlocal let mut tls: i32 = 1;
+)",
+                                "my-lib.h")};
+
+    CHECK(header.contains("#define MY_LIB_NORETURN [[noreturn]]\n"));
+    CHECK(header.contains("#define MY_LIB_NORETURN _Noreturn\n"));
+    CHECK(header.contains("#define MY_LIB_THREAD_LOCAL _Thread_local\n"));
+    CHECK(header.contains("#define MY_LIB_ALIGNAS(n) _Alignas(n)\n"));
+    CHECK(header.contains("#define MY_LIB_SYSV_ABI __attribute__((sysv_abi))\n"));
+    CHECK(header.contains("#define MY_LIB_MS_ABI __attribute__((ms_abi))\n"));
+    CHECK(header.contains("#define MY_LIB_STDCALL __stdcall\n"));
+    // A shared library's macro is for one, which this build isn't
+    CHECK_FALSE(header.contains("MY_LIB_API"));
+
+    CHECK(header.contains("    MY_LIB_ALIGNAS(16) uint32_t b;\n"));
+    CHECK(header.contains("    uint8_t name[4];\n"));
+    CHECK(header.contains("MY_LIB_NORETURN void stop(void);\n"));
+    CHECK(header.contains("const int32_t *MY_LIB_SYSV_ABI sys(int32_t a);\n"));
+    CHECK(header.contains("int32_t MY_LIB_STDCALL std_call(int32_t a);\n"));
+    // The Win32 API's convention is C's own on a 64-bit target
+    CHECK(header.contains("int32_t win_api(int32_t a);\n"));
+    CHECK(header.contains("void cb(int32_t (MY_LIB_MS_ABI *_f)(int32_t));\n"));
+    CHECK(header.contains("extern MY_LIB_THREAD_LOCAL int32_t tls;\n"));
+}
+
+TEST_CASE("--emit-h marks a shared library's symbols as imported") {
+    codegen::llvm_scope scope;
+    tempdir             dir{"emit_h_shared"};
+    dir.write("lib.gh", R"(
+export const add = fn(a: i32, b: i32): i32 { return a +% b; };
+export const stop = fn(): noreturn { while (true) {} };
+export let mut counter: i32 = 0;
+)");
+    const auto     lib{dir.path / ("lib" + std::string{codegen::get_default_output_extension(
+                                               codegen::output_type::DYNAMIC_LIBRARY)})};
+    cmd::build_lib cmd{{.input_path  = dir.path / "lib.gh",
+                        .output_path = lib,
+                        .dynamic     = true,
+                        .emit_h_path = dir.path / "lib.h"}};
+    REQUIRE(cmd.execute());
+
+    const auto header{slurp(dir.path / "lib.h")};
+    CHECK(header.contains(R"(#ifndef LIB_API
+#if defined(_WIN32)
+#define LIB_API __declspec(dllimport)
+#else
+#define LIB_API
+#endif
+#endif
+)"));
+    CHECK(header.contains("LIB_API int32_t add(int32_t a, int32_t b);\n"));
+    // What C++ spells in brackets comes before everything else
+    CHECK(header.contains("LIB_NORETURN LIB_API void stop(void);\n"));
+    CHECK(header.contains("LIB_API extern int32_t counter;\n"));
+}
+
+TEST_CASE("--emit-h carries the comment of a field a @cfg guards") {
+    const auto header{header_of(R"(
+const Config = extern struct {
+    /// Always here.
+    size: u32,
+    @cfg(ptr_bits >= 16) {
+        /// Here when the build says so.
+        extra: u32,
+    }
+};
+
+export const read = fn(c: ^Config): u32 { return c.size; };
+)")};
+
+    CHECK(header.contains(R"(struct Config {
+    /// Always here.
+    uint32_t size;
+    /// Here when the build says so.
+    uint32_t extra;
+};
+)"));
+}
+
+TEST_CASE("--emit-h keeps a type C can't lay out opaque only behind a pointer") {
+    SECTION("An extern struct with nothing in it is a handle") {
+        const auto header{header_of(R"(
+const Handle = extern struct {};
+export const open = fn(): ^mut Handle { return undefined; };
+)")};
+        CHECK(header.contains("typedef struct Handle Handle;\n"));
+        CHECK_FALSE(header.contains("struct Handle {"));
+        CHECK(header.contains("Handle *open(void);\n"));
+    }
+
+    SECTION("An extern struct C can't spell is an error, not a silent handle") {
+        const auto err{refusal_of(R"(
+const Odd = extern packed struct { a: u8, @[align(8)] b: u32 };
+export const read = fn(o: ^Odd): u32 { return o.b; };
+)")};
+        CHECK(err.contains("'Odd.b' is aligned inside a packed struct"));
+    }
 }
 
 TEST_CASE("--emit-h refuses an export C has no spelling for, at its declaration") {
@@ -321,11 +502,6 @@ TEST_CASE("--emit-h refuses an export C has no spelling for, at its declaration"
         CHECK(err.contains("'wide' can't be declared in the C header '--emit-h' writes: "
                            "parameter 'x': 'u128' is not an integer width C has"));
         CHECK(err.contains("lib.gh:1:1"));
-    }
-
-    SECTION("A slice") {
-        const auto err{refusal_of("export const total = fn(s: []u8): usize { return s.len; };")};
-        CHECK(err.contains("parameter 's': '[]u8' is a slice"));
     }
 
     SECTION("A struct laid out ghoti's way, by value") {
@@ -340,6 +516,16 @@ export const read = fn(): Plain { return .{ .a = 1 }; };
     SECTION("A callable with a context") {
         const auto err{refusal_of("export const call = fn(_f: fn(): void): void {};")};
         CHECK(err.contains("parameter '_f': 'fn(): void' carries a context pointer"));
+    }
+
+    SECTION("A vector of a width compilers pass differently") {
+        const auto err{refusal_of("export const odd = fn(v: @Vector(3, u8)): void { _ = v; };")};
+        CHECK(err.contains("is 24 bits wide"));
+    }
+
+    SECTION("An array with nothing in it") {
+        const auto err{refusal_of("export let mut none: [0]i32 = .{};")};
+        CHECK(err.contains("has no elements, and C has no empty array"));
     }
 
     SECTION("A field inside a type an export names") {

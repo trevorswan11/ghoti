@@ -1118,11 +1118,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - **Breaking:** `build-obj` no longer ignores `--object`: the object is merged in, or refused where it can't be
     - Fixed: a static library given an archive nested it as a single member, which no linker reads
 - `--emit-h <file>` writes a C header declaring the program's exports: every `export` function and global, and every `@export` symbol (#1155)
-    - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at as an opaque `struct`
-    - `&T`, `^T`, an `Option` of a reference or of an `extern fn`, and `extern fn` values are pointers and function pointers; `c_int` and the other C types keep their C names
+    - The types they name are declared first: an `extern struct` or `extern union` with its fields, an enum as a `typedef` of its integer with a constant per variant, a bit-packed aggregate as its backing integer, and a type only pointed at that C can't lay out as an opaque `struct`
+    - `&T`, `^T`, an `Option` of a reference or of an `extern fn`, and `extern fn` values are pointers and function pointers; `^opaque` is `const void *` and `^mut opaque` is `void *`; `c_int` and the other C types keep their C names
+    - A slice is a struct of a pointer and a length (`Slice_const_uint8_t` for `[]u8`), an array passed or returned by value is a struct holding it (`Array_int32_t_4`), and a 128, 256 or 512-bit `@Vector` is a GCC and Clang vector type, which is how each crosses the C ABI
+    - An `extern packed` struct or union is declared between `#pragma pack(push, 1)` and `#pragma pack(pop)`, and a `[n:0]T` field as an array of `n + 1`
+    - A field's `@[align(n)]`, a `noreturn` function, a `threadlocal` global and a calling convention other than C's are each written through a macro the header defines for C, C++ and Microsoft's compiler; a shared library's header marks its symbols `__declspec(dllimport)` on Windows the same way. The macros are named after the header: `my-lib.h` defines `MY_LIB_API`, `MY_LIB_NORETURN`, ...
     - `///` comments on the exports, the types and their fields are carried over
-    - An `extern packed` struct or union is declared between `#pragma pack(push, 1)` and `#pragma pack(pop)`
-    - An export C has no spelling for (a `u128`, a slice, a struct that isn't `extern` passed by value, a `fn` with a context) is an error at its declaration, and no header is written; without `--emit-h` it builds as before
+    - Two types of one name in different modules are told apart by module (`Point` for the root module's, `other_Point` for `other.gh`'s), whichever export names them first
+    - An export C has no spelling for (a `u128`, an `f16`, a struct that isn't `extern` passed by value, a `fn` with a context, a vector of another width) is an error at its declaration, and no header is written; without `--emit-h` it builds as before
     - Hidden exports and the entry code's own are left out; `ghoti analyze --emit-h` writes the header without building
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
     - An architecture, operating system or ABI nothing knows is named, with the closest known name: `unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did you mean 'linux'?`

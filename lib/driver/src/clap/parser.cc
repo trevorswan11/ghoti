@@ -301,6 +301,10 @@ auto parser::setup_run_subcmd() -> gsl::not_null<CLI::App*> {
                     "Register a library module (format: <name>,<path>)");
     sub->add_option("--object", run_opts_.extra_objects, OBJECT_HELP);
     cmd::build::add_input_kind_options(sub, run_opts_);
+    sub->add_option("--emit-h",
+                    run_opts_.emit_h_path,
+                    "Write a C header declaring the program's exports to the given file path")
+        ->type_name("FILE");
     sub->add_option(
         "-L,--library-path", run_opts_.library_paths, "Add directory to library search paths");
     sub->add_option("-l,--library", run_opts_.libraries, "Link against library name");

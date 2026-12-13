@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "compiler/ast/attributes.hh"
 #include "compiler/codegen/target.hh"
 #include "compiler/gir/function.hh"
 #include "compiler/gir/module.hh"
@@ -43,24 +44,45 @@ class c_header_writer {
         stdx::option<const gir::global_decl&> global{};
     };
 
+    // A named type the exports reach, and what its C name is built from
+    struct reached_type {
+        gsl::not_null<const sema::type*> type;
+        std::string                      base;
+        std::string                      module_stem;
+        std::string                      module_path;
+        bool                             in_root;
+    };
+
     // Why a type has no C spelling, as the rest of a sentence about the type
     using spelled = stdx::result<std::string, std::string>;
 
   private:
     [[nodiscard]] auto collect() const -> std::vector<exported>;
+    [[nodiscard]] auto declare(const exported& e) -> spelled;
     [[nodiscard]] auto declare_function(const exported& e) -> spelled;
     [[nodiscard]] auto declare_global(const exported& e) -> spelled;
+
+    // Declares every export once to learn which named types they reach, then names each so
+    // that the names depend on the types alone and not on the order they were met in
+    auto plan_names(const std::vector<exported>& found) -> void;
+    auto reset() -> void;
 
     // `type` declaring `inner`, a name or a declarator built around one, with `quals` on what
     // `inner` names
     [[nodiscard]] auto declarator(const sema::type& type, std::string inner, std::string quals)
         -> spelled;
+    // `pointee` behind `pointed`, a `*` declarator, which leaves an aggregate C can't lay out
+    // opaque
+    [[nodiscard]] auto
+    behind_pointer(const sema::type& pointee, std::string pointed, std::string held) -> spelled;
+    // A parameter or return value, where an array goes inside a struct for C to pass by value
+    [[nodiscard]] auto by_value(const sema::type& type, std::string inner) -> spelled;
     // A scalar's or a named type's C name, declaring the named type first
     [[nodiscard]] auto base_name(const sema::type& type) -> spelled;
     [[nodiscard]] auto function_pointer(const sema::types::function& fn, std::string inner)
         -> spelled;
-    // The pointer a tagged union is laid out as, when one variant is a pointer and the rest fit
-    // its null
+    // The type a tagged union is laid out as, when one variant holds a pointer and the others
+    // are its null
     [[nodiscard]] auto nullable_pointer(const sema::type& type) const
         -> stdx::option<const sema::type&>;
 
@@ -76,14 +98,33 @@ class c_header_writer {
                                    const sema::types::enum_t& en,
                                    std::string_view           name) -> spelled;
 
+    // The struct a slice, a by-value array or a vector is to C, declared on first use
+    [[nodiscard]] auto slice_struct(const sema::type& type) -> spelled;
+    [[nodiscard]] auto array_struct(const sema::type& type) -> spelled;
+    [[nodiscard]] auto vector_type(const sema::type& type) -> spelled;
+    // `wanted`, or the first of `wanted_2`, `wanted_3`... nothing else is called
+    [[nodiscard]] auto unique_name(std::string wanted) -> std::string;
+
+    // The macro a calling convention other than C's is spelled with, empty for C's own
+    [[nodiscard]] auto convention_macro(ast::calling_convention conv) -> spelled;
+    [[nodiscard]] auto prelude() const -> std::string;
+
     [[nodiscard]] auto doc_of(const unit& u, uir::decl_id decl) const -> std::string;
     [[nodiscard]] auto doc_of(const sema::type& type) -> std::string;
+    [[nodiscard]] auto field_doc(const sema::type& type, std::string_view field) const
+        -> std::string;
     [[nodiscard]] auto shown(const sema::type& type) const -> std::string;
 
   private:
     compilation&         comp_;
     codegen::type_layout layout_;
     u32                  c_longdouble_bits_;
+    // Every macro the header defines starts with this, taken from its file name
+    std::string prefix_;
+
+    // The first pass over the exports, which only gathers `reached_`
+    bool                      planning_{false};
+    std::vector<reached_type> reached_;
 
     ankerl::unordered_dense::map<gsl::not_null<const sema::type*>, std::string> names_;
     ankerl::unordered_dense::set<std::string>                                   taken_;
@@ -93,6 +134,13 @@ class c_header_writer {
     // `typedef struct X X;` lines, then every other type declaration in the order C needs
     std::string forwards_;
     std::string definitions_;
+
+    // What the declarations use that the header has to define first
+    bool                                 uses_noreturn_{false};
+    bool                                 uses_thread_local_{false};
+    bool                                 uses_alignas_{false};
+    bool                                 uses_vectors_{false};
+    std::vector<ast::calling_convention> conventions_;
 };
 
 } // namespace ghoti::sema::analysis

@@ -915,6 +915,10 @@ fn addArtifacts(
                 },
             },
         });
+        // The C compiler the tests of `--emit-h` build its headers with: the one building this
+        driver_tests.root_module.addIncludePath(BuildHelper.header(b, "ghoti/c_compiler.h", &.{
+            .{ .name = "GHOTI_ZIG_EXE", .value = .{ .string = b.graph.zig_exe } },
+        }));
 
         try stdx.DepStamp.add(b, driver_tests, &(ProjectPaths.driver_deps ++ .{ProjectPaths.driver.tests}));
 
