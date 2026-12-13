@@ -51,8 +51,7 @@ class aggregate_lowering {
         }
     };
 
-    // How a signature changes: an aggregate parameter becomes a pointer or its scalars, an
-    // aggregate result an `sret` slot
+    // How a signature changes: its aggregate parameters and its aggregate result
     struct abi_shape {
         llvm::FunctionType*      lowered{nullptr};
         llvm::Type*              sret_type{nullptr};
@@ -114,9 +113,7 @@ class aggregate_lowering {
                layout_.getTypeAllocSize(ty).getFixedValue() > 0;
     }
 
-    // Whether a value of `ty` goes through memory under `conv`. ghoti's own convention keeps every
-    // aggregate there, where instruction selection without optimization can still take its fast
-    // path. A foreign one has had its aggregates shaped by its ABI already
+    // Whether `ty` goes through memory under `conv`, as every aggregate does under ghoti's own
     [[nodiscard]] auto is_indirect(llvm::Type* ty, llvm::CallingConv::ID conv) const -> bool {
         return (conv == llvm::CallingConv::Fast && is_held(ty)) || is_large(ty);
     }

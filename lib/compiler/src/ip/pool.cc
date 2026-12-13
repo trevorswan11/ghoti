@@ -21,8 +21,7 @@ namespace ghoti::ip {
 
 namespace {
 
-// A value's identity as bytes laid out so that no two values share a key: every number at its
-// full width and every run of bytes or items behind its count
+// A value's identity as bytes no two values share: full-width numbers, counted runs
 class key_writer {
   public:
     // Writes over `key`, which a caller reuses so a lookup that hits allocates nothing

@@ -218,8 +218,7 @@ class build_lock {
     return !ec;
 }
 
-// The old list goes first and the new one last, so an archive is never beside a list of sources
-// it wasn't built from
+// The old list goes first and the new one last, so an archive never sits beside a stale list
 auto store_cached(const std::filesystem::path&           built,
                   const std::filesystem::path&           cached,
                   gsl::span<const std::filesystem::path> sources) -> void {
