@@ -18,6 +18,10 @@ struct valid_range {
     [[nodiscard]] constexpr auto mask() const noexcept -> u128 {
         return bits >= 128 ? ~u128{0} : (u128{1} << bits) - 1;
     }
+    // Whether `value` lies in the range
+    [[nodiscard]] constexpr auto holds(u128 value) const noexcept -> bool {
+        return ((value - start) & mask()) <= ((end - start) & mask());
+    }
     // How many values lie outside the range
     [[nodiscard]] constexpr auto spare() const noexcept -> u128 {
         return (start - end - 1) & mask();

@@ -272,6 +272,9 @@ auto analyzer::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 
     if (t == tag::slice_type) { TRY(resolve_anonymous_element(elem, src)); }
+    if (t == tag::slice_type && (bits & flags::SENTINEL) != 0) {
+        TRY(check_sentinel_element(elem, src));
+    }
 
     switch (t) {
     case tag::ptr_type: return interned_type(ctx.get_pointer(mut, elem, alignment));
@@ -486,6 +489,7 @@ auto analyzer::analyze_array_type(inst_id inst) -> result<operand> {
         TRY(check_inhabited(elem, src));
     }
     if (writes_reference(elem_ref)) { TRY(check_element(elem, src)); }
+    if ((bits & flags::SENTINEL) != 0) { TRY(check_sentinel_element(elem, src)); }
 
     // Past 2^48 bytes no target can address the array, and sizes start overflowing
     constexpr u128 MAX_ARRAY_BYTES{u128{1} << 48U};
@@ -828,6 +832,65 @@ auto analyzer::check_element(const sema::type& type, const source& src) -> resul
         src,
         sema::error::ILLEGAL_REFERENCE_FIELD,
         "an array or slice element cannot be a reference; use a raw pointer (`^T`)");
+}
+
+auto analyzer::zero_is_value(const sema::type& type) -> bool {
+    // A type still being resolved is taken on trust
+    if (const auto n{comp_.nominal_of(type)}; n && n->state != nominal_state::RESOLVED) {
+        return true;
+    }
+
+    const auto& data{type.get_data()};
+    switch (type.get_kind()) {
+    case sema::type_kind::REFERENCE:
+    case sema::type_kind::SLICE:     return false;
+    case sema::type_kind::FUNCTION:  return type.is_generic_value();
+    case sema::type_kind::ARRAY:     {
+        const auto arr{data.as_opt<sema::types::array>()};
+        return !arr || arr->len == 0 || zero_is_value(arr->underlying);
+    }
+    case sema::type_kind::ENUM: {
+        const auto en{data.as_opt<sema::types::enum_t>()};
+        const auto n{comp_.nominal_of(type)};
+        if (!en || en->non_exhaustive || !n) { return true; }
+        return std::ranges::any_of(n->enum_values,
+                                   [](const big_int& value) { return value.is_zero(); });
+    }
+    case sema::type_kind::STRUCT: {
+        const auto st{data.as_opt<sema::types::struct_t>()};
+        if (!st) { return true; }
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!st->fields[i]) { continue; }
+            const auto valid{st->valid_of(i)};
+            if (valid && !valid->holds(0)) { return false; }
+            if (!zero_is_value(*st->fields[i])) { return false; }
+        }
+        return true;
+    }
+    case sema::type_kind::UNION: {
+        const auto un{data.as_opt<sema::types::union_t>()};
+        if (!un || un->is_untagged || un->is_bit_packed() || un->fields.empty()) { return true; }
+        const auto layout{gir::union_layout_of(
+            *un, codegen::type_layout::resolve(comp_.ctx().target_opts.triple_str))};
+        // All zero bytes are the first variant behind a tag, or whatever a niche's 0 stands for
+        const auto filled{layout.tag.as_opt<gir::niche_filled>()};
+        if (!filled) { return !un->fields.front() || zero_is_value(*un->fields.front()); }
+        if (filled->at.valid.holds(0)) { return zero_is_value(*un->fields[filled->data_variant]); }
+        const auto nth{(u128{0} - filled->at.valid.spare_at(0)) & filled->at.valid.mask()};
+        return nth < un->fields.size() - 1;
+    }
+    default: return true;
+    }
+}
+
+auto analyzer::check_sentinel_element(const sema::type& type, const source& src) -> result<void> {
+    if (type.get_data().is<sema::types::ctor_pattern>() || zero_is_value(type)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        fmt::format("A sentinel is an element of all zero bits, which is no value "
+                                    "of '{}'",
+                                    comp_.ctx().type_display_name(type)));
 }
 
 auto analyzer::check_passable(const sema::type& type, const source& src) -> result<void> {

@@ -445,10 +445,15 @@ const no_args = fn(): []Arg {
 
     // Zeroed, writable pages for `size` bytes
     const alloc = fn(size: usize): ^mut u8 {
-        return @ptrCast(
-            ^mut u8,
-            VirtualAlloc(nullptr, if (size == 0) 1 else size, MEM_COMMIT_RESERVE, PAGE_READWRITE),
+        let pages = VirtualAlloc(
+            nullptr,
+            if (size == 0) 1 else size,
+            MEM_COMMIT_RESERVE,
+            PAGE_READWRITE,
         );
+        // With no memory for its arguments the program can't start
+        if (!pages) @trap();
+        return @ptrCast(^mut u8, pages);
     };
 
     const is_blank = fn(c: u8): bool {
@@ -630,7 +635,10 @@ const no_args = fn(): []Arg {
             return run(no_args());
         } else {
             let n = @intCast(usize, argc);
-            let slots = @ptrCast(^mut RawArg, malloc(n * @sizeOf(RawArg) + 1));
+            let block = malloc(n * @sizeOf(RawArg) + 1);
+            // With no memory for its arguments the program can't start
+            if (!block) @trap();
+            let slots = @ptrCast(^mut RawArg, block);
             return run(args_from_argv(n, argv, slots));
         }
     };

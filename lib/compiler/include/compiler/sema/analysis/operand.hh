@@ -116,6 +116,8 @@ struct place {
     bool indirect{false};
     // A field that may not hold every value of its type, so it's never borrowed mutably
     stdx::option<ranged_field> ranged{};
+    // A slice's pointer, which is never null
+    bool non_null{false};
 };
 
 // The index of the field `name` among `names`, none when there is no such field

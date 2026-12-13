@@ -1665,6 +1665,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `@typeInfo` shows it as the field's `excludes`, an `Option(std.meta.ExcludedRange)`, and `@Struct` keeps it
     - It isn't allowed in an `extern` or `packed` struct, on a union's variant, or on a field that isn't an integer of 1 to 128 bits
 - The optimizer is told what values a type holds: a reference read from memory is `nonnull`, and an exhaustive enum or an `@[excludes(...)]` field carries its range where it's read, as an enum does where a function of ghoti's own calling convention takes or returns it (#1010)
+- **Breaking:** a sentinel-terminated `[N:0]T` or `[:0]T` needs all zero bits to be a value of `T`, since that is what the sentinel slot holds. A slice, a function, an enum with no variant of value 0 and a struct holding one of these are errors, where the slot used to hold a value the type doesn't have
+- **Breaking:** assigning a slice's `.ptr` a null pointer is an error when the pointer is known, and a panic in safe builds otherwise
+- A `^` pattern in a `match` checks its pointer for null in safe builds, like any other dereference
+- `@bitCast` and `@fromBackingInt` into a packed struct check each exhaustive enum field and each reference field: bits known at compile time are an error, and others panic in safe builds with "invalid enum value" or "null reference"
+- Fixed: `@fromBackingInt` of a constant into a packed struct with a reference field crashed the compiler
 - **Breaking:** a method that takes `&self` or `&mut self`, called through a null `^T`, panics with "dereference of null pointer" in safe builds, where the null pointer used to be passed on as the reference (#1002)
 ## Builtins
 - `@panic`, `@assert` and `@verify` take any `[]u8` as their message, not only a string known at compile time (#880)

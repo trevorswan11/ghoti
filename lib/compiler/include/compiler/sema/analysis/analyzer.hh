@@ -1180,7 +1180,7 @@ class analyzer {
                                   capture_access     access,
                                   std::string_view   what,
                                   const source&      src) -> result<gsl::not_null<sema::type*>>;
-    [[nodiscard]] auto occurrence_address(const match_lowering& m, usize occ) -> gir::value;
+    [[nodiscard]] auto occurrence_address(const match_lowering& m, usize occ) -> result<gir::value>;
     [[nodiscard]] auto emit_decision(const match_lowering& m, usize node) -> result<void>;
     [[nodiscard]] auto slot_operand(const capture_slot& slot) -> operand;
     // Binds the names an arm's patterns capture to the arm's slots
@@ -1883,6 +1883,10 @@ class analyzer {
     [[nodiscard]] auto attribute_features(const attribute_item& item) -> std::vector<std::string>;
     [[nodiscard]] auto attribute_excludes(const attribute_item& item)
         -> stdx::option<sema::excluded_values>;
+    // Whether all zero bits are a value of `type`, as a sentinel needs
+    [[nodiscard]] auto zero_is_value(const sema::type& type) -> bool;
+    [[nodiscard]] auto check_sentinel_element(const sema::type& type, const source& src)
+        -> result<void>;
     // The smallest int of 8 to 128 bits every one of an enum's `values` fits, signed if needed
     [[nodiscard]] auto smallest_backing(gsl::span<const big_int> values)
         -> stdx::option<sema::type&>;
@@ -2362,6 +2366,15 @@ class analyzer {
     // A known value's bits as one integer of its bit width, laid out as `@bitCast` reads it
     [[nodiscard]] auto bits_of(ip::index value, const sema::type& type, const source& src)
         -> result<big_int>;
+    // Refuses bits that would leave a packed struct's field null or outside its enum
+    [[nodiscard]] auto check_field_bits(const big_int&   bits,
+                                        sema::type&      type,
+                                        std::string_view name,
+                                        const source&    src) -> result<void>;
+    // The safe-build checks that a packed struct at `whole` holds valid enums and references
+    [[nodiscard]] auto packed_fields_guard(const place& whole, const source& src) -> result<void>;
+    // Panics in a safe build unless an exhaustive enum's `value` is one of its variants
+    [[nodiscard]] auto enum_value_guard(const gir::value& value, const source& src) -> result<void>;
     [[nodiscard]] auto value_of_bits(const big_int& bits, sema::type& type, const source& src)
         -> result<ip::index>;
     // Where lane `i` of `len` lanes `width` bits wide lies, by the target's byte order

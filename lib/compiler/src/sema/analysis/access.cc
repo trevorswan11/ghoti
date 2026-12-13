@@ -380,6 +380,7 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
             .address    = gir::value{at, field_type},
             .pointee    = &field_type,
             .is_mutable = base.is_mutable,
+            .non_null   = !is_len,
         };
     }
 
