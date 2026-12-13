@@ -8,6 +8,7 @@
 
 #include <gsl/pointers>
 #include <gsl/span>
+#include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
 #include <stdx/types.hh>
@@ -25,6 +26,7 @@
 #include "compiler/sema/context.hh"
 #include "compiler/sema/warnings.hh"
 #include "driver/clap/error.hh"
+#include "support/tempfile.hh"
 
 namespace CLI { class App; } // namespace CLI
 
@@ -37,7 +39,11 @@ struct module_binding {
 
 // Raw options populated directly by CLI parser
 struct raw_options {
-    std::string              input;
+    // The one file `run`, `test` and `analyze` start from
+    std::string input;
+    // A build's positional files: at most one ghoti source, and objects, archives, assembly or
+    // LLVM IR
+    std::vector<std::string> inputs;
     std::string              output;
     std::string              target;
     std::string              cpu{"generic"};
@@ -66,11 +72,13 @@ struct raw_options {
 };
 
 struct options {
+    // The ghoti source, empty when the build is of other files alone
     std::filesystem::path              input_path{};
     std::filesystem::path              output_path{};
     codegen::target_options            target_opts{};
     codegen::optimizer_options         opt_opts{};
     std::vector<module_binding>        modules{};
+    // Objects and archives to link, and assembly and LLVM IR files compiled to objects first
     std::vector<std::filesystem::path> extra_objects{};
     std::vector<std::filesystem::path> library_paths{};
     std::vector<std::string>           libraries{};
@@ -126,7 +134,11 @@ class compilation {
     [[nodiscard]] auto get_backend() noexcept -> codegen::backend& { return backend_; }
 
     // The command line's objects, search paths, and libraries, plus the target's compiler builtins
-    [[nodiscard]] auto linker_options() const -> codegen::extra_linker_options;
+    [[nodiscard]] auto linker_options() -> codegen::extra_linker_options;
+
+    // Builds what `type` names from the other inputs alone, when there is no ghoti source
+    [[nodiscard]] auto build_without_source(codegen::output_type type)
+        -> stdx::result<void, clap::error>;
 
   private:
     [[nodiscard]] auto run_astgen(bool for_test_executable)
@@ -137,6 +149,8 @@ class compilation {
     [[nodiscard]] auto validate_input_path() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto ensure_output_directory() -> stdx::result<void, clap::error>;
     [[nodiscard]] auto setup_module_manager() -> stdx::result<void, clap::error>;
+    // Compiles each assembly and LLVM IR input to a temporary object, once
+    [[nodiscard]] auto prepare_link_inputs() -> stdx::result<void, clap::error>;
 
   private:
     options&            opts_;
@@ -145,6 +159,9 @@ class compilation {
     mod::module_manager manager_;
     sema::context       ctx_;
     codegen::backend    backend_{ctx_};
+    // What links beside the ghoti object, and the temporary objects among it
+    stdx::option<std::vector<std::filesystem::path>> link_inputs_{};
+    std::vector<stdx::box<tempfile>>                 compiled_inputs_{};
 };
 
 [[nodiscard]] auto report_codegen_error(std::ostream& error_stream, const codegen::diagnostic& diag)

@@ -4,6 +4,7 @@
 #include <stdx/result.hh>
 
 #include "compiler/codegen/backend.hh"
+#include "compiler/codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "support/env.hh"
@@ -16,6 +17,9 @@ auto build_obj::execute() -> stdx::result<void, clap::error> {
     // A one-shot command exits without tearing the analysis down
     exit_kept<build::compilation> kept{opts_, error_stream_};
     auto&                         compilation{*kept};
+    if (opts_.input_path.empty()) {
+        return compilation.build_without_source(codegen::output_type::OBJECT);
+    }
     auto [module, gir_mod]{TRY(compilation.analyze())};
     auto& backend{compilation.get_backend()};
     TRY(opts_.emit_debug_artifacts(

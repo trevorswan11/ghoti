@@ -23,6 +23,7 @@ enum class error : u64 {
     INVALID_WARNING,
     INVALID_TARGET,
     UNKNOWN_ENV_NAME,
+    UNSUPPORTED_INPUT,
 };
 
 [[nodiscard]] auto fatal_error(std::ostream& os, std::string message, error code)

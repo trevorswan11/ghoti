@@ -1103,6 +1103,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `--cpus` and `--features` list the CPU models and features `--cpu` and `--features` accept, for the host or for `--target <triple>`
 - `ghoti env` prints the compiler's version, build mode, LLVM version, host target, and where it finds `std`, the entry code, `core`, compiler_rt and its cache, as `name=value` lines (#303)
     - `ghoti env std host` prints only those values, one per line
+- `build-exe`, `build-lib` and `build-obj` take files that aren't ghoti source beside the source file, told apart by extension (#350)
+    - Objects (`.o`, `.obj`) and archives (`.a`, `.lib`) are linked, as `--object` links them
+    - Assembly (`.s`) is assembled for the target, and LLVM IR (`.ll`, `.bc`) is compiled for it at the build's mode, then linked; `--object` takes these too, which is how `run` and `test` get them
+    - The ghoti source is optional: `ghoti build-obj impl.s` assembles one file, `ghoti build-lib a.o b.ll` archives, and `ghoti build-exe a.o b.o` links, with the inputs bringing their own entry point
+    - `.S` is refused, since ghoti has no C preprocessor
+    - An object a build is handed is searched for calls into compiler_rt, which is then built and linked as it is for ghoti's own code
+    - **Breaking:** `build-obj` refuses a second input instead of ignoring `--object`, and a static library refuses an archive instead of nesting it as a member
 - `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
 - Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
