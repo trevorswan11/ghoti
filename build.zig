@@ -18,8 +18,7 @@ const SiteBuilder = @import("third-party/go/SiteBuilder.zig");
 const build_helper = @import("tools/build_helper.zig");
 
 pub fn build(b: *std.Build) !void {
-    // Without --release the build is optimized with its assertions on, which the test suites need
-    // to finish in minutes. -Ddebug gives the unoptimized build a debugger wants
+    // Without --release the build is ReleaseSafe, which the suites need, or Debug with -Ddebug
     const debug = b.option(bool, "debug", "Without --release, build ghoti's own code in Debug instead of ReleaseSafe (default: false)") orelse false;
     const requested = b.standardOptimizeOption(.{
         .preferred_optimize_mode = .ReleaseFast,

@@ -277,8 +277,7 @@ struct inline_asm {
     bool               has_result_slot{false};
 };
 
-// What an instruction refers to (operands, names, assembly) lives in its function's arena, so an
-// instruction owns nothing and is freed with the arena without being destroyed
+// An instruction owns nothing: what it refers to lives in its function's arena
 struct instruction {
     instruction_kind                kind{instruction_kind::UNREACHABLE};
     stdx::option<sema::type&>       type{stdx::none};
