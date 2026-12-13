@@ -261,6 +261,12 @@ class module_manager {
     // Parses files as an editor does, keeping what stands around a syntax error
     auto enable_syntax_recovery() noexcept -> void { syntax_recovery_ = true; }
 
+    // Reads and parses, on other threads, every file `roots` and their imports name, so loading
+    // one later finds it parsed. A file an import only names under a false `@cfg` is parsed for
+    // nothing and never loaded. For a manager reading files as they are on disk: one with a parse
+    // cache or a parent does nothing here
+    auto parse_ahead(gsl::span<const std::filesystem::path> roots) -> void;
+
     // Attempts to load the path from the loader and parse its contents.
     //
     // A relative `path` resolves against `parent_path`, which must be absolute or empty
@@ -415,6 +421,8 @@ class module_manager {
   private:
     source_loader&                loader_;
     stdx::option<module_manager&> parent_;
+    // Modules `parse_ahead` parsed that nothing has loaded yet, by normalized path
+    module_table ahead_;
     // The paths loaded here though a parent holds them
     ankerl::unordered_dense::map<std::filesystem::path, stdx::option<text_shift>> revised_;
     module_table                                                                  modules_;
@@ -422,6 +430,8 @@ class module_manager {
     stdx::nullable_box<module_t>                                                  start_module_;
     stdx::option<stdx::option<std::filesystem::path>>                             start_path_;
     stdx::box<ghoti::arena> arena_{stdx::make_box<ghoti::arena>()};
+    // What each `parse_ahead` thread parsed into, as no two threads may share an arena
+    std::vector<stdx::box<ghoti::arena>>                                 ahead_arenas_;
     mutable ankerl::unordered_dense::set<gsl::not_null<const module_t*>> printed_diagnostics_;
     stdx::option<parse_cache&>                                           parse_cache_;
     bool                                                                 syntax_recovery_{false};

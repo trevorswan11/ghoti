@@ -1,3 +1,4 @@
+#include <array>
 #include <filesystem>
 #include <sstream>
 #include <string_view>
@@ -7,11 +8,13 @@
 #include <fmt/format.h>
 
 #include "compiler/module/error.hh"
+#include "compiler/module/file_loader.hh"
 #include "compiler/module/memory_loader.hh"
 #include "compiler/module/module.hh"
 #include "compiler/sema/error.hh"
 #include "ghoti/config.h"
 #include "helpers/common.hh"
+#include "support/tempfile.hh"
 
 namespace ghoti::tests {
 
@@ -193,6 +196,60 @@ TEST_CASE("A layered manager finds its parent's modules and loads only what the 
     CHECK(layer.owns(*app));
     CHECK_FALSE(base.find_file_module(root / "app.gh"));
     CHECK(std::distance(layer.begin(), layer.end()) == 1);
+}
+
+TEST_CASE("Parsing ahead leaves every reachable file parsed for the load that asks for it") {
+    const tempdir dir{"parse_ahead"};
+    dir.write("main.gh",
+              "import \"a.gh\" as a;\n"
+              "import \"sub/b.gh\" as b;\n"
+              "pub const x = a.x + b.y;\n");
+    dir.write("a.gh", "import \"sub/b.gh\" as b;\npub const x = b.y;\n");
+    dir.write("sub/b.gh", "pub const y = 1;\n");
+
+    mod::file_loader    loader;
+    mod::module_manager manager{loader};
+    const std::array    roots{dir.path / "main.gh"};
+    manager.parse_ahead(roots);
+
+    // With the files gone, only what was parsed ahead can answer
+    std::filesystem::remove(dir.path / "a.gh");
+    std::filesystem::remove(dir.path / "sub" / "b.gh");
+    const auto main{UNWRAP(manager.try_get_file_module(dir.path / "main.gh"))};
+    const auto a{UNWRAP(manager.try_get_file_module("a.gh", main->parent_path))};
+    const auto b{UNWRAP(manager.try_get_file_module("sub/b.gh", main->parent_path))};
+    CHECK(main->is_ok());
+    CHECK(a->is_ok());
+    CHECK(std::string_view{b->source} == "pub const y = 1;\n");
+    // and a second import of a file finds the same module
+    CHECK(UNWRAP(manager.try_get_file_module("sub/b.gh", a->parent_path)).get() == b.get());
+}
+
+TEST_CASE("Parsing ahead reports nothing itself") {
+    const tempdir dir{"parse_ahead_errors"};
+    dir.write("main.gh",
+              "import \"broken.gh\" as broken;\n"
+              "import \"missing.gh\" as missing;\n"
+              "pub const x = 1;\n");
+    dir.write("broken.gh", "pub const = ;\n");
+
+    mod::file_loader    loader;
+    mod::module_manager manager{loader};
+    const std::array    roots{dir.path / "main.gh", dir.path / "nowhere.gh"};
+    manager.parse_ahead(roots);
+
+    // A file with a syntax error is the errored module a plain load makes of it
+    const auto          main{UNWRAP(manager.try_get_file_module(dir.path / "main.gh"))};
+    const auto          broken{UNWRAP(manager.try_get_file_module("broken.gh", main->parent_path))};
+    mod::file_loader    plain_loader;
+    mod::module_manager plain{plain_loader};
+    const auto          expected{UNWRAP(plain.try_get_file_module(dir.path / "broken.gh"))};
+    CHECK(broken->is_errored());
+    CHECK(broken->parse_diagnostics.size() == expected->parse_diagnostics.size());
+
+    // and a file that isn't there fails at the load that names it
+    const auto missing{UNWRAP_ERR(manager.try_get_file_module("missing.gh", main->parent_path))};
+    CHECK(missing.get_error() == mod::error::PATH_DOES_NOT_EXIST);
 }
 
 } // namespace ghoti::tests

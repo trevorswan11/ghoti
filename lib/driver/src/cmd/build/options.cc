@@ -293,6 +293,13 @@ auto compilation::analyze(bool for_test_executable) -> stdx::result<analyzed_mod
 
 auto compilation::run_astgen(bool for_test_executable)
     -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error> {
+    // The program's files, and the entry code's when it gets one, are parsed together up front
+    std::vector<std::filesystem::path> reached{opts_.input_path};
+    if (for_test_executable || ctx_.entry_point) {
+        if (const auto start{mod::find_start()}) { reached.emplace_back(*start); }
+    }
+    manager_.parse_ahead(reached);
+
     auto root{manager_.try_get_file_module(opts_.input_path)};
     if (!root) {
         return clap::fatal_error(error_stream_,
