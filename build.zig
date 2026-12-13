@@ -32,7 +32,11 @@ pub fn build(b: *std.Build) !void {
         .run_cdb_gen = false,
     });
 
-    const llvm: *LLVMBuilder = .init(b, .{});
+    // LLVM's assertions cost about half its speed, so only a build that isn't ReleaseFast keeps them
+    const llvm: *LLVMBuilder = .init(b, .{ .optimize = switch (optimize) {
+        .ReleaseFast => .ReleaseFast,
+        else => null,
+    } });
     const lld: *LLDBuilder = .init(llvm);
     const clang: *ClangBuilder = .init(llvm);
     const cdb_gen: *CDBGenerator = .init(b);
@@ -99,7 +103,7 @@ pub fn build(b: *std.Build) !void {
             .building_for_dep = true,
             .run_cdb_gen = false,
         });
-        const fuzz_llvm = llvm.clone(.{});
+        const fuzz_llvm = llvm.clone(.{ .optimize = .ReleaseSafe });
         const fuzz_artifacts = try addArtifacts(b, .{
             .target = b.graph.host,
             .optimize = .ReleaseSafe,
