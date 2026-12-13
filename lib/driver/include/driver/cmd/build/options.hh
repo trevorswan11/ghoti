@@ -83,11 +83,11 @@ struct build_input {
 
 struct options {
     // The ghoti source, empty when the build is of other files alone
-    std::filesystem::path              input_path{};
-    std::filesystem::path              output_path{};
-    codegen::target_options            target_opts{};
-    codegen::optimizer_options         opt_opts{};
-    std::vector<module_binding>        modules{};
+    std::filesystem::path       input_path{};
+    std::filesystem::path       output_path{};
+    codegen::target_options     target_opts{};
+    codegen::optimizer_options  opt_opts{};
+    std::vector<module_binding> modules{};
     // Objects and archives to link, and assembly and LLVM IR files compiled to objects first
     std::vector<std::filesystem::path> extra_objects{};
     // Files `--assembly` and `--llvm-ir` name, compiled as that whatever their extension

@@ -110,7 +110,7 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
                     error::INVALID_TARGET);
             }
         }
-        const auto  mode{cmd::build::parse_optimize_mode(raw.mode)};
+        const auto mode{cmd::build::parse_optimize_mode(raw.mode)};
         if (!mode) {
             return fatal_error(error_stream_,
                                fmt::format("unknown build mode '{}'", raw.mode),
