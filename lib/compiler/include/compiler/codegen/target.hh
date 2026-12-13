@@ -66,6 +66,22 @@ auto               initialize_all_targets() noexcept -> void;
 [[nodiscard]] auto resolve_target_triple(stdx::option<std::string_view> triple_str = stdx::none)
     -> llvm::Triple;
 
+// An architecture a linked LLVM backend generates code for, spelled as a triple's first part
+struct target_arch {
+    std::string name;
+    std::string description;
+};
+
+// Every architecture the compiler can target, in LLVM's order
+[[nodiscard]] auto available_archs() -> std::vector<target_arch>;
+
+// The message for a triple no linked backend handles, none when one does
+[[nodiscard]] auto unsupported_target(std::string_view triple_str) -> stdx::option<std::string>;
+
+// The triple a build without `--target` is for, and the version of the LLVM that builds it
+[[nodiscard]] auto host_triple() -> std::string;
+[[nodiscard]] auto llvm_version() -> std::string_view;
+
 // Stable, normalized tokens describing the compilation target in @cfg preds
 struct target_facts {
     std::string_view os;                    // linux macos ios windows freebsd ... freestanding
@@ -149,6 +165,18 @@ struct target_cpu {
 
 [[nodiscard]] auto resolve_target_cpu(const target_options& options)
     -> stdx::result<target_cpu, diagnostic>;
+
+// A CPU model or feature `--cpu` / `--features` accepts, with LLVM's summary where it has one
+struct cpu_entry {
+    std::string name;
+    std::string description;
+};
+
+// The CPU models and the features of `triple_str`'s architecture, each sorted by name
+[[nodiscard]] auto cpu_models_of(stdx::option<std::string_view> triple_str)
+    -> stdx::result<std::vector<cpu_entry>, diagnostic>;
+[[nodiscard]] auto cpu_features_of(stdx::option<std::string_view> triple_str)
+    -> stdx::result<std::vector<cpu_entry>, diagnostic>;
 
 auto emit_object_file(llvm::Module&                module,
                       llvm::TargetMachine&         target_machine,

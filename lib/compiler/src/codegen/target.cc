@@ -15,6 +15,7 @@
 #include <gsl/pointers>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/StringExtras.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -678,6 +679,67 @@ auto resolve_target_cpu(const target_options& options) -> stdx::result<target_cp
             family->ghoti_names[static_cast<usize>(at - family->llvm_names.begin())]);
     }
     return cpu;
+}
+
+auto available_archs() -> std::vector<target_arch> {
+    initialize_all_targets();
+    std::vector<target_arch> archs;
+    for (u32 raw{llvm::Triple::UnknownArch + 1}; raw <= llvm::Triple::LastArchType; ++raw) {
+        const auto name{llvm::Triple::getArchTypeName(static_cast<llvm::Triple::ArchType>(raw))};
+        const llvm::Triple triple{name, "unknown", "unknown"};
+        std::string        error;
+        const auto*        target{llvm::TargetRegistry::lookupTarget(triple, error)};
+        if (target == nullptr) { continue; }
+        archs.emplace_back(name.str(), target->getShortDescription());
+    }
+    return archs;
+}
+
+auto unsupported_target(std::string_view triple_str) -> stdx::option<std::string> {
+    initialize_all_targets();
+    const auto  triple{resolve_target_triple(triple_str)};
+    std::string error;
+    if (llvm::TargetRegistry::lookupTarget(triple, error) != nullptr) { return stdx::none; }
+    if (triple.getArch() == llvm::Triple::UnknownArch) {
+        return fmt::format("unknown architecture in target '{}'", triple_str);
+    }
+    return fmt::format("this compiler has no '{}' backend, which target '{}' needs",
+                       triple.getArchName().str(),
+                       triple_str);
+}
+
+auto host_triple() -> std::string { return resolve_target_triple().str(); }
+
+auto llvm_version() -> std::string_view { return LLVM_VERSION_STRING; }
+
+auto cpu_models_of(stdx::option<std::string_view> triple_str)
+    -> stdx::result<std::vector<cpu_entry>, diagnostic> {
+    initialize_all_targets();
+    const auto triple{resolve_target_triple(triple_str)};
+    const auto target{TRY(lookup_target(triple))};
+    const auto info{make_subtarget_info(*target, triple, "", "")};
+
+    std::vector<cpu_entry> models;
+    for (const auto& kv : info->getAllProcessorDescriptions()) {
+        models.emplace_back(kv.key(), "");
+    }
+    std::ranges::sort(models, {}, &cpu_entry::name);
+    return models;
+}
+
+auto cpu_features_of(stdx::option<std::string_view> triple_str)
+    -> stdx::result<std::vector<cpu_entry>, diagnostic> {
+    initialize_all_targets();
+    const auto triple{resolve_target_triple(triple_str)};
+    const auto target{TRY(lookup_target(triple))};
+    const auto info{make_subtarget_info(*target, triple, "", "")};
+
+    std::vector<cpu_entry> features;
+    for (const auto& kv : info->getAllProcessorFeatures()) {
+        features.emplace_back(kv.key(), kv.desc());
+    }
+    std::ranges::sort(features, {}, &cpu_entry::name);
+    return features;
 }
 
 auto create_target_machine(const target_options& options)

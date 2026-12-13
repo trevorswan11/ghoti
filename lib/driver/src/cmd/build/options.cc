@@ -181,6 +181,15 @@ auto options::process_raw(const raw_options&   raw,
         return clap::fatal_error(error_stream, warnings.error(), clap::error::INVALID_WARNING);
     }
 
+    if (!raw.target.empty()) {
+        if (const auto problem{codegen::unsupported_target(raw.target)}) {
+            return clap::fatal_error(
+                error_stream,
+                fmt::format("{}; 'ghoti targets' lists what this compiler builds for", *problem),
+                clap::error::INVALID_TARGET);
+        }
+    }
+
     std::filesystem::path input_path{raw.input};
     std::filesystem::path output_path;
     if (raw.output.empty()) {

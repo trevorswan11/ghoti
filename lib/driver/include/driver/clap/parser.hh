@@ -40,6 +40,8 @@ class parser {
     [[nodiscard]] auto setup_run_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_fmt_subcmd() -> gsl::not_null<CLI::App*>;
     [[nodiscard]] auto setup_analyze_subcmd() -> gsl::not_null<CLI::App*>;
+    [[nodiscard]] auto setup_targets_subcmd() -> gsl::not_null<CLI::App*>;
+    [[nodiscard]] auto setup_env_subcmd() -> gsl::not_null<CLI::App*>;
 
   private:
     i32           argc_;
@@ -55,6 +57,10 @@ class parser {
     cmd::build::raw_options  analyze_opts_;
     bool                     analyze_as_test_{false};
     cmd::format::raw_options fmt_opts_;
+    std::string              targets_target_;
+    bool                     targets_cpus_{false};
+    bool                     targets_features_{false};
+    std::vector<std::string> env_names_;
     i32                      lsp_debounce_ms_{150};
     std::vector<std::string> lsp_workspace_excludes_{lsp::DEFAULT_WORKSPACE_EXCLUDES};
     i32 lsp_workspace_file_cap_{static_cast<i32>(lsp::DEFAULT_WORKSPACE_FILE_CAP)};

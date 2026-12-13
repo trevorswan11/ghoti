@@ -1099,6 +1099,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `ghoti analyze <file>` checks a program through semantic analysis without generating code, and writes the `--emit-gir` / `--emit-uir` dumps if asked
     - `--test` analyzes the file as the root of a test build, without running the tests
     - Takes the analysis options `build-*` does (`-m`, `--target`, `--mode`, `-W`, `--error-limit`), but no output, linking, or LLVM flags
+- `ghoti targets` lists what this compiler can build for: the host target, every architecture with a backend, and common target triples (#303)
+    - `--cpus` and `--features` list the CPU models and features `--cpu` and `--features` accept, for the host or for `--target <triple>`
+- `ghoti env` prints the compiler's version, build mode, LLVM version, host target, and where it finds `std`, the entry code, `core`, compiler_rt and its cache, as `name=value` lines (#303)
+    - `ghoti env std host` prints only those values, one per line
+- `--target` is checked before anything is compiled, so a misspelled triple or an architecture without a backend is an error that points at `ghoti targets` instead of a failure in code generation
 - Programs are analyzed by a new semantic analysis, which lowers each module to UIR first
 - compiler_rt is built once per target and kept in a per-user cache, so later builds link it without compiling it again (#451)
     - The cache is `%LOCALAPPDATA%\ghoti\cache` on Windows, `~/Library/Caches/ghoti` on macOS, and `$XDG_CACHE_HOME/ghoti` or `~/.cache/ghoti` elsewhere; `GHOTI_CACHE_DIR` moves it
