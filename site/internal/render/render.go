@@ -42,6 +42,12 @@ var Nav = []NavSection{
 		},
 	},
 	{
+		Title: "Tooling",
+		Items: []NavItem{
+			{Title: "Command Line", Slug: "tooling/cli", Component: pages.ToolingCliPage},
+		},
+	},
+	{
 		Title: "Compiler Internals",
 		Items: []NavItem{
 			{Title: "Builtins", Slug: "internals/builtins", Component: pages.InternalsBuiltinsPage},

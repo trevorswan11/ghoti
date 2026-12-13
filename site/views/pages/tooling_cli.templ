@@ -1,0 +1,158 @@
+package pages
+
+templ ToolingCliPage() {
+	<h1>Command Line</h1>
+	<ul>
+		<li>Everything the compiler does is a subcommand of <code>ghoti</code>. <code>ghoti --help</code> lists them, and <code>ghoti &lt;command&gt; --help</code> lists a command's options</li>
+	</ul>
+	<pre>
+		<code class="language-bash">
+			{ `ghoti run hello.gh                    # build to a temporary executable and run it
+ghoti build-exe hello.gh -o hello     # an executable
+ghoti build-lib lib.gh                # a static library, or a shared one with --dynamic
+ghoti build-obj lib.gh                # one object file
+ghoti test file.gh --filter add       # run the tests whose name contains "add"
+ghoti analyze file.gh                 # check a program without generating code
+ghoti fmt src/                        # format files or directories
+ghoti lsp                             # the language server, over stdio
+ghoti targets                         # what --target accepts
+ghoti env                             # the compiler's version and where it finds its libraries` }
+		</code>
+	</pre>
+	<h2>Build Options</h2>
+	<ul>
+		<li><code>-o, --output &lt;file&gt;</code>: where the result is written. Without it the result is named after the first input</li>
+		<li><code>-M, --mode debug|release_safe|release_fast|release_small</code>: the build mode, <code>debug</code> by default</li>
+		<li><code>--target &lt;triple&gt;</code>, <code>--cpu &lt;model&gt;</code>, <code>--features +a,-b</code>: what to build for. See <a href="#targets">Targets</a></li>
+		<li><code>-m, --module &lt;name&gt;,&lt;path&gt;</code>: registers a library module, so the program can <code>import name;</code></li>
+		<li><code>-W &lt;warning&gt;=warn|error|ignore</code>: sets a warning family's level. <code>all</code> names every family</li>
+		<li><code>--check-all</code>: analyzes every declaration, not only what <code>main</code>, the exports and the tests reach</li>
+		<li><code>-l, --library &lt;name&gt;</code> and <code>-L, --library-path &lt;dir&gt;</code>: link a library by name, and add a directory to search for one</li>
+		<li><code>--no-compiler-rt</code>: links without the compiler's own runtime library</li>
+	</ul>
+	<h2>Inputs That Aren't Ghoti Source</h2>
+	<ul>
+		<li>
+			<code>build-exe</code>, <code>build-lib</code> and <code>build-obj</code> take any number of files, and tell them apart by extension
+			<ul>
+				<li><code>.gh</code>, or any extension not listed here: the ghoti source. A build starts from at most one, and reaches the rest of a program through its imports</li>
+				<li><code>.o</code>, <code>.obj</code>, <code>.a</code>, <code>.lib</code>, <code>.so</code>, <code>.dylib</code>, <code>.dll</code>, <code>.tbd</code>: objects, archives and shared libraries, linked as they are</li>
+				<li><code>.s</code>: assembly, assembled for the target and then linked</li>
+				<li><code>.ll</code>, <code>.bc</code>: LLVM IR and bitcode, compiled for the target at the build's mode and then linked</li>
+			</ul>
+		</li>
+		<li><code>--object &lt;file&gt;</code> takes the same files as a flag, which is how <code>run</code> and <code>test</code> get them. <code>--assembly &lt;file&gt;</code> and <code>--llvm-ir &lt;file&gt;</code> take a file as that kind whatever its extension</li>
+		<li><code>.S</code> is refused, since ghoti has no C preprocessor: preprocess the file and pass the <code>.s</code>. Source another compiler builds, such as <code>.c</code>, is refused too: build it and pass the object</li>
+	</ul>
+	<pre>
+		<code class="language-bash">
+			{ `ghoti build-exe main.gh impl.s fast.ll helper.o -l z
+ghoti run main.gh --object impl.s --llvm-ir generated.txt` }
+		</code>
+	</pre>
+	<ul>
+		<li>
+			The ghoti source is optional
+			<ul>
+				<li><code>ghoti build-obj impl.s</code> assembles one file, and <code>ghoti build-lib a.o b.ll</code> archives</li>
+				<li><code>ghoti build-exe a.o b.o</code> links. With no ghoti source there is no entry code, so one of the inputs has to define the entry point: <code>_start</code> on Linux and <code>main</code> elsewhere</li>
+				<li><code>ghoti build-obj a.gh b.ll c.o</code> merges its inputs into one object on ELF and WebAssembly targets. A COFF or Mach-O target's linker has no such step, so there it is an error</li>
+			</ul>
+		</li>
+		<li>A static library given an archive takes the archive's members as its own</li>
+		<li>Every object and archive member a build is handed is searched for calls into the compiler's runtime library, which is then linked as it is for ghoti's own code</li>
+	</ul>
+	<h2>Inspecting A Build</h2>
+	<ul>
+		<li><code>--emit-uir &lt;file&gt;</code>, <code>--emit-gir &lt;file&gt;</code>, <code>--emit-llvm-ir &lt;file&gt;</code>, <code>--emit-asm &lt;file&gt;</code>: write the program at each stage of compilation</li>
+		<li>With no ghoti source, <code>--emit-llvm-ir</code> and <code>--emit-asm</code> show a single LLVM IR input as the build compiles it</li>
+	</ul>
+	<h2 id="c-headers">C Headers</h2>
+	<ul>
+		<li><code>--emit-h &lt;file&gt;</code> writes a C header declaring the program's exports: every <code>export</code> function and global, and every <code>{ "@export" }</code> symbol, with the types they name</li>
+		<li>The header is guarded, includes only <code>stdbool.h</code>, <code>stddef.h</code> and <code>stdint.h</code>, and reads as C and as C++</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `/// A point on the grid.
+const Point = extern struct { x: i32, y: i32 };
+
+/// The distance walked along the grid between two points.
+export const distance = fn(a: ^Point, b: ^Point): u32 {
+    return @abs(a.x - b.x) + @abs(a.y - b.y);
+};` }
+		</code>
+	</pre>
+	<pre>
+		<code class="language-c">
+			{ `typedef struct Point Point;
+
+/// A point on the grid.
+struct Point {
+    int32_t x;
+    int32_t y;
+};
+
+/// The distance walked along the grid between two points.
+uint32_t distance(const Point *a, const Point *b);` }
+		</code>
+	</pre>
+	<ul>
+		<li>
+			Each ghoti type is written as the C type that crosses the C ABI the same way
+			<ul>
+				<li><code>i8</code> to <code>u64</code>, <code>usize</code>, <code>isize</code>, <code>bool</code>, <code>f32</code>, <code>f64</code>: <code>int8_t</code> to <code>uint64_t</code>, <code>size_t</code>, <code>ptrdiff_t</code>, <code>bool</code>, <code>float</code>, <code>double</code></li>
+				<li><code>c_int</code>, <code>c_ulong</code>, <code>c_longdouble</code> and the other C types: the C type they name</li>
+				<li><code>&amp;T</code> and <code>^T</code>: <code>const T *</code>. <code>&amp;mut T</code> and <code>^mut T</code>: <code>T *</code>. <code>^opaque</code> and <code>^mut opaque</code>: <code>const void *</code> and <code>void *</code></li>
+				<li>An <code>Option</code> of a reference or of an <code>extern fn</code>: the pointer itself, null for <code>.none</code></li>
+				<li><code>extern fn(...)</code>: a function pointer</li>
+				<li><code>extern struct</code> and <code>extern union</code>: a <code>struct</code> or <code>union</code> with the same fields. An <code>extern packed</code> one is wrapped in <code>#pragma pack(push, 1)</code></li>
+				<li>An enum: a <code>typedef</code> of its integer, with a constant per variant named <code>Enum_variant</code>. C leaves an <code>enum</code>'s size to the compiler, so this is the spelling that is the same size everywhere</li>
+				<li>A bit-packed <code>packed struct</code> or <code>packed union</code>: a <code>typedef</code> of its backing integer</li>
+				<li>A slice: a struct of a pointer and a length, named for its element, as <code>Slice_const_uint8_t</code> is for <code>[]u8</code></li>
+				<li>An array passed or returned by value: a struct holding the array, as <code>Array_int32_t_4</code> is for <code>[4]i32</code>. An array field or global is a C array</li>
+				<li>A 128, 256 or 512-bit <code>{ "@Vector" }</code>: a GCC and Clang vector type</li>
+				<li>Any other struct or union behind a pointer: an opaque <code>struct</code>, so C can hold the pointer and hand it back</li>
+			</ul>
+		</li>
+		<li>A field's <code>{ "@[align(n)]" }</code>, a <code>noreturn</code> function, a <code>threadlocal</code> global and a calling convention other than C's are written through macros the header defines for C, C++ and Microsoft's compiler. A shared library's header marks its symbols as imported on Windows the same way. The macros are named after the header, so <code>my-lib.h</code> defines <code>MY_LIB_API</code>, <code>MY_LIB_NORETURN</code>, and so on</li>
+		<li><code>{ "///" }</code> comments on the exports, on the types and on their fields are carried into the header</li>
+		<li>Two types of one name in different modules are told apart by module: the root module's keeps its name, and <code>other.gh</code>'s <code>Point</code> is <code>other_Point</code></li>
+		<li>
+			An export C has no spelling for is an error at its declaration, and no header is written. Without <code>--emit-h</code> the same program builds as before
+			<ul>
+				<li>An integer that isn't 8, 16, 32 or 64 bits wide, <code>f16</code>, <code>f128</code>, and <code>f80</code> where C's <code>long double</code> isn't it</li>
+				<li>A struct or union that isn't <code>extern</code>, passed by value: its layout is ghoti's own. Pass a pointer to it, or declare it <code>extern</code></li>
+				<li>A <code>fn</code> value, a closure or a <code>dyn</code> value, each of which carries more than a code pointer</li>
+				<li>A vector of another width, an aligned field inside a packed aggregate, and an aggregate with no fields, by value</li>
+			</ul>
+		</li>
+		<li>Hidden exports and the entry code's own are left out. <code>ghoti analyze lib.gh --emit-h lib.h</code> writes the header without building anything</li>
+	</ul>
+	<h2 id="targets">Targets</h2>
+	<ul>
+		<li>A build is for the machine running the compiler unless <code>--target</code> names another. A target is written <code>&lt;arch&gt;-&lt;vendor&gt;-&lt;os&gt;[-&lt;abi&gt;]</code>, as in <code>aarch64-unknown-linux-gnu</code></li>
+		<li><code>ghoti targets</code> lists the host target, every architecture this compiler has a backend for, the operating system and ABI names a triple takes, and common triples</li>
+		<li><code>ghoti targets --cpus --features --target &lt;triple&gt;</code> lists the CPU models <code>--cpu</code> accepts and the features <code>--features</code> accepts, for that target or for the host</li>
+		<li>A target is checked before anything is compiled. A part nothing knows is named, with the closest known name</li>
+	</ul>
+	<pre>
+		<code class="language-bash">
+			{ `$ ghoti build-exe main.gh --target x86_64-unknown-linx-gnu
+error: unknown operating system 'linx' in target 'x86_64-unknown-linx-gnu'; did you mean 'linux'?` }
+		</code>
+	</pre>
+	<h2>The Compiler's Own Configuration</h2>
+	<ul>
+		<li><code>ghoti env</code> prints the compiler's version, build mode, LLVM version and host target, and where it finds the standard library, the entry code, <code>core</code>, the runtime library and its cache, as <code>name=value</code> lines</li>
+		<li><code>ghoti env std host</code> prints only those values, one per line, for a script to read</li>
+		<li><code>--json</code> on <code>ghoti env</code> and <code>ghoti targets</code> prints one JSON object instead</li>
+		<li>
+			Environment variables move what the compiler finds
+			<ul>
+				<li><code>GHOTI_STDLIB</code>, <code>GHOTI_START</code>, <code>GHOTI_COMPILER_RT</code>: the standard library's root file, the entry code and the runtime library's root file</li>
+				<li><code>GHOTI_CACHE_DIR</code>: the directory the compiler keeps built runtime libraries in</li>
+			</ul>
+		</li>
+	</ul>
+}
