@@ -5,6 +5,7 @@ import "types/option.gh" as option;
 import "types/array_list.gh" as array_list;
 import "types/any_error.gh" as any_error;
 import "types/hash_table/hash_table.gh" as hash_table;
+import "types/non_zero.gh" as non_zero;
 
 pub const Result = result.Result;
 pub const Option = option.Option;
@@ -12,6 +13,7 @@ pub const ArrayList = array_list.ArrayList;
 pub const AnyError = any_error.AnyError;
 pub const ErrorInfo = any_error.ErrorInfo;
 pub const HashTable = hash_table.HashTable;
+pub const NonZero = non_zero.NonZero;
 
 pub const SourceLocation = builtin.SourceLocation;
 
@@ -21,6 +23,7 @@ test {
     import "types/array_list.gh";
     import "types/any_error.gh";
     import "types/hash_table/hash_table.gh";
+    import "types/non_zero.gh";
 }
 
 pub import "os/os.gh" as os;
