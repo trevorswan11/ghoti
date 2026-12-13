@@ -545,6 +545,8 @@ auto module_manager::get_or_create_builtin_module(std::string_view source) -> mo
 auto module_manager::is_start_path(const std::filesystem::path& path) -> bool {
     if (!start_path_) { start_path_.emplace(find_start()); }
     if (!*start_path_) { return false; }
+    // Only a file of the same name is worth opening both to compare
+    if (path.filename() != (*start_path_)->filename()) { return false; }
     std::error_code ec;
     return std::filesystem::equivalent(path, **start_path_, ec) && !ec;
 }

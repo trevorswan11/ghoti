@@ -6,6 +6,7 @@
 #include "compiler/codegen/backend.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
+#include "support/env.hh"
 
 namespace ghoti::cmd {
 
@@ -15,7 +16,9 @@ auto test_cmd::execute() -> stdx::result<void, clap::error> {
     // Without an explicit `-o`, always build to a fresh temp path that is cleaned post-run
     if (!opts_.output_explicit) { opts_.use_temp_executable_output("ghoti_test"); }
 
-    build::compilation compilation{opts_, error_stream_};
+    // A one-shot command exits without tearing the analysis down
+    exit_kept<build::compilation> kept{opts_, error_stream_};
+    auto&                         compilation{*kept};
     auto [module, gir_mod]{TRY(compilation.analyze(true))};
     auto& backend{compilation.get_backend()};
 
