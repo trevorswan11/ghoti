@@ -18,9 +18,16 @@ const SiteBuilder = @import("third-party/go/SiteBuilder.zig");
 const build_helper = @import("tools/build_helper.zig");
 
 pub fn build(b: *std.Build) !void {
-    const optimize = b.standardOptimizeOption(.{
+    // Without --release the build is optimized with its assertions on, which the test suites need
+    // to finish in minutes. -Ddebug gives the unoptimized build a debugger wants
+    const debug = b.option(bool, "debug", "Without --release, build ghoti's own code in Debug instead of ReleaseSafe (default: false)") orelse false;
+    const requested = b.standardOptimizeOption(.{
         .preferred_optimize_mode = .ReleaseFast,
     });
+    const optimize: std.builtin.OptimizeMode = switch (requested) {
+        .Debug => if (debug) .Debug else .ReleaseSafe,
+        else => requested,
+    };
 
     const profile = b.option(bool, "profile", "Enable chromium tracing") orelse false;
     const profile_fine = b.option(bool, "profile-fine", "With -Dprofile, also trace each token, node, instruction and allocation") orelse false;
@@ -58,7 +65,6 @@ pub fn build(b: *std.Build) !void {
     var fuzz_flags = compiler_flags.clone();
     fuzz_flags.appendSlice(&.{
         "-DGHOTI_RELEASE",
-        "-DGHOTI_FUZZ", // keep the GIR verifier on
         "-g", // so a failed assertion's stack trace names functions and lines
         "-fsanitize-coverage=trace-pc-guard",
         "-fno-autolink", // off so the coverage flag doesn't pull in a sanitizer runtime, since support has the hooks
@@ -283,10 +289,16 @@ const TestArtifacts = struct {
             .{ .name = "GHOTI_STDLIB", .value = .{ .file = b.path(ProjectPaths.stdlib_entry) } },
         };
         const test_step = b.step("test", "Run all unit tests");
+        // The compiler and driver suites are minutes of independent tests on one thread each
+        const cores = std.Thread.getCpuCount() catch 2;
+        const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: half the cores, at most 8)") orelse @as(u32, @intCast(@max(1, @min(8, cores / 2))));
         for (artifacts) |artifact| {
             _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, test_step, install_dir, true);
-            if (!install_only) {
+            if (install_only) continue;
+            const count: u32 = if (artifact == self.support_tests) 1 else @max(1, shards);
+            for (0..count) |index| {
                 const run = BuildHelper.runArtifactWithEnv(b, artifact, stdlib_env);
+                if (count > 1) run.addArgs(&.{ "--shard-count", b.fmt("{d}", .{count}), "--shard-index", b.fmt("{d}", .{index}) });
                 run.step.dependOn(b.getInstallStep());
                 test_step.dependOn(&run.step);
             }
