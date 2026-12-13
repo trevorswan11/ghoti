@@ -300,7 +300,7 @@ auto compilation::run(bool keep) -> outcome {
     if (keep) { return out; }
 
     mark_root_items();
-#if defined(GHOTI_DEBUG) || defined(GHOTI_FUZZ)
+#ifndef GHOTI_DIST
     // A module already in error poisons what reads it instead
     const bool sound{std::ranges::all_of(units(), [](const unit& u) {
         return u.source->is_ok() && u.source->parse_diagnostics.empty();
