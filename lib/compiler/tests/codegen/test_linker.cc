@@ -257,4 +257,65 @@ TEST_CASE("A Windows import library that can't be found is written from what the
 #endif
 }
 
+TEST_CASE("An executable emitted as several code units runs like one emitted whole") {
+    codegen::llvm_scope scope;
+
+    // A variable every unit writes, a constant more than one reads, and calls across them
+    constexpr auto input = R"(
+        let mut counter: i32 = 0;
+        const table: [4]i32 = .{ 1, 2, 3, 4 };
+        const bump = fn(by: i32): void { counter += by; };
+        const pick = fn(i: usize): i32 { return table[i]; };
+        const twice = fn(x: i32): i32 { return x * 2; };
+        const last = fn(): i32 { return table[3] + pick(0); };
+        const total = fn(): i32 {
+            bump(pick(1));
+            bump(twice(pick(3)));
+            bump(last());
+            return counter;
+        };
+        pub const main = fn(): i32 { return total(); };
+    )";
+
+    const auto units{GENERATE(u32{1}, u32{2}, u32{5})};
+    const auto level{GENERATE(codegen::opt_level::O0, codegen::opt_level::O2)};
+
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(input)};
+    const auto extension{codegen::get_default_output_extension(codegen::output_type::EXECUTABLE)};
+    const tempfile exe{
+        std::in_place,
+        fmt::format("{}{}", tempfile::make_temp_path("code_units").string(), extension)};
+
+    const codegen::target_options    target_opts{.level = level};
+    const codegen::optimizer_options opt_opts{.level = level, .codegen_units = units};
+    REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts, opt_opts));
+    CHECK(spawn_child(mock_argv{exe.path.string()}).transform(helpers::portable_exit_code) == 15U);
+
+    // No unit's object outlives the link
+    auto unit_object{exe.path};
+    unit_object.replace_extension(".1.o");
+    CHECK_FALSE(path_utils::exists(unit_object));
+}
+
+TEST_CASE("An error emitting one code unit is the build's error") {
+    codegen::llvm_scope              scope;
+    llvm::LLVMContext                context;
+    auto                             ctx{helpers::checked_program(R"(
+        const fine = fn(x: i32): i32 { return x + 1; };
+        const broken = fn(): void {
+            asm { template: "definitely_not_an_instruction", options: (volatile) };
+        };
+        pub const main = fn(): i32 {
+            broken();
+            return fine(1);
+        };
+    )")};
+    const tempfile                   exe{"code_units_error"};
+    const codegen::optimizer_options opt_opts{.codegen_units = 3};
+    const auto emitted{helpers::emit_executable(*ctx, context, exe.path, {}, opt_opts)};
+    REQUIRE_FALSE(emitted);
+    CHECK(emitted.error().get_message().value_or("").contains("invalid instruction mnemonic"));
+}
+
 } // namespace ghoti::tests

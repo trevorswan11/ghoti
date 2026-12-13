@@ -51,6 +51,7 @@ struct raw_options {
     std::vector<std::string> test_filters;
     bool                     debug_passes{false};
     bool                     time_passes{false};
+    u32                      codegen_units{0};
     bool                     dynamic{false};
     bool                     no_compiler_rt{false};
     std::vector<std::string> warnings;

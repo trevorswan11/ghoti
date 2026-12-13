@@ -27,13 +27,16 @@ inline constexpr bool VERIFY_MODULES{true};
 #endif
 
 struct optimizer_options {
-    llvm::TargetMachine*     target_machine{nullptr};
-    opt_level                level{opt_level::O0};
-    bool                     verify{VERIFY_MODULES}; // Once, before any pass runs
-    bool                     verify_each{false};     // Also after the pipeline and after each pass
-    bool                     debug_logging{false};
-    bool                     time_passes{false};
-    bool                     internalize{false}; // Run InternalizePass + GlobalDCEPass first
+    llvm::TargetMachine* target_machine{nullptr};
+    opt_level            level{opt_level::O0};
+    bool                 verify{VERIFY_MODULES}; // Once, before any pass runs
+    bool                 verify_each{false};     // Also after the pipeline and after each pass
+    bool                 debug_logging{false};
+    bool                 time_passes{false};
+    bool                 internalize{false}; // Run InternalizePass + GlobalDCEPass first
+    // How many object files an executable's code is emitted as, each on its own thread. None
+    // leaves it to the build: as many as help without optimization, one with it
+    stdx::option<u32>        codegen_units{};
     std::vector<std::string> preserved_symbols{};
 };
 

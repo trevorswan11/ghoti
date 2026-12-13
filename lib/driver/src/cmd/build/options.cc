@@ -164,6 +164,7 @@ auto options::process_raw(const raw_options&   raw,
         .debug_logging = raw.debug_passes,
         .time_passes   = raw.time_passes,
     };
+    if (raw.codegen_units != 0) { opt_opts.codegen_units = raw.codegen_units; }
 
     const auto mode{parse_optimize_mode(raw.mode)};
     if (!mode) {
@@ -569,6 +570,13 @@ auto setup_flags(CLI::App* subcmd, raw_options& opts, stdx::option<std::string_v
         ->default_val(opts.debug_passes);
     subcmd->add_flag("--time-passes", opts.time_passes, "Enable pass execution timing report")
         ->default_val(opts.time_passes);
+    subcmd
+        ->add_option("--codegen-units",
+                     opts.codegen_units,
+                     "Emit an executable's code as up to N objects at once (0: as many as help in "
+                     "a debug build, one in an optimized build)")
+        ->type_name("N")
+        ->default_val(opts.codegen_units);
     subcmd
         ->add_option(
             "--emit-llvm-ir", opts.emit_llvm_ir_path, "Write the LLVM IR to the given file path")
