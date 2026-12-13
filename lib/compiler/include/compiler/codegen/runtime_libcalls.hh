@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <string>
 #include <string_view>
 
@@ -36,5 +37,8 @@ namespace ghoti::codegen {
 // Drops the global symbol prefix an object file adds to source-level names
 [[nodiscard]] auto strip_global_prefix(const llvm::Triple& triple, std::string_view symbol)
     -> std::string_view;
+// The result views `symbol`, so a temporary string would leave it dangling
+template <std::same_as<std::string> S>
+auto strip_global_prefix(const llvm::Triple& triple, S&& symbol) -> std::string_view = delete;
 
 } // namespace ghoti::codegen
