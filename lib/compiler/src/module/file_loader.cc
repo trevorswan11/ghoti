@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <mutex>
 #include <string>
 #include <system_error>
 
@@ -56,9 +57,16 @@ auto file_loader::load(const std::filesystem::path& path) -> stdx::result<std::s
 auto file_loader::normalize(const std::filesystem::path& path)
     -> stdx::result<std::filesystem::path, error> {
     PROFILE_FUNCTION();
+    {
+        const std::scoped_lock guard{lock_};
+        if (const auto known{known_.find(path)}; known != known_.end()) { return known->second; }
+    }
+
     std::error_code ec;
     auto            canonical_path{std::filesystem::weakly_canonical(path, ec)};
     if (ec) { return stdx::err{error::NORMALIZATION_FAILED}; }
+    const std::scoped_lock guard{lock_};
+    known_.try_emplace(path, canonical_path);
     return canonical_path;
 }
 

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <filesystem>
+#include <mutex>
 #include <string>
 
+#include <ankerl/unordered_dense.h>
 #include <stdx/result.hh>
 
 #include "compiler/module/error.hh"
@@ -19,6 +21,11 @@ class file_loader final : public source_loader {
     // Converts the path to its weakly canonical representation
     [[nodiscard]] auto normalize(const std::filesystem::path& path)
         -> stdx::result<std::filesystem::path, error> override;
+
+  private:
+    // Canonicalizing opens every component of a path, and each import asks more than once
+    std::mutex                                                                 lock_;
+    ankerl::unordered_dense::map<std::filesystem::path, std::filesystem::path> known_;
 };
 
 } // namespace ghoti::mod

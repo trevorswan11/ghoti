@@ -18,4 +18,8 @@ auto               set_env(const std::string& name, const std::string& value) ->
 // the platform's cache directory with `ghoti` under it. None when the environment names neither
 [[nodiscard]] auto user_cache_dir() -> stdx::option<std::filesystem::path>;
 
+// Whether the process exits as soon as its command is done, so freeing memory then only delays it
+[[nodiscard]] auto skips_teardown() noexcept -> bool;
+auto               skip_teardown() noexcept -> void;
+
 } // namespace ghoti
