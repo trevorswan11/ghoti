@@ -292,13 +292,15 @@ const TestArtifacts = struct {
         // The compiler and driver suites are minutes of independent tests on one thread each
         const cores = std.Thread.getCpuCount() catch 2;
         const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: half the cores, at most 8)") orelse @as(u32, @intCast(@max(1, @min(8, cores / 2))));
+        const shard_seed = b.fmt("{d}", .{b.option(u32, "test-seed", "The order `test` shuffles the sharded suites into (default: 1)") orelse 1});
         for (artifacts) |artifact| {
             _ = stdx.utils.ExecutableBehavior.installArtifact(b, artifact, test_step, install_dir, true);
             if (install_only) continue;
             const count: u32 = if (artifact == self.support_tests) 1 else @max(1, shards);
             for (0..count) |index| {
                 const run = BuildHelper.runArtifactWithEnv(b, artifact, stdlib_env);
-                if (count > 1) run.addArgs(&.{ "--shard-count", b.fmt("{d}", .{count}), "--shard-index", b.fmt("{d}", .{index}) });
+                // Shards only split the suite between them when they shuffle it the same way
+                if (count > 1) run.addArgs(&.{ "--shard-count", b.fmt("{d}", .{count}), "--shard-index", b.fmt("{d}", .{index}), "--rng-seed", shard_seed });
                 run.step.dependOn(b.getInstallStep());
                 test_step.dependOn(&run.step);
             }
