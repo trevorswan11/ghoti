@@ -715,16 +715,10 @@ auto analyzer::union_of(sema::type& type, usize index, const operand& given, con
         return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
     }
 
-    auto&      i32_type{comp_.ctx().get_int(32, true)};
-    const auto tag_at{builder_.emit_get_element_ptr(
-        gir::value{slot, type}, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
+    builder_.emit_set_union_tag(gir::value{slot, type}, static_cast<u32>(index));
     builder_
-        .emit_store(gir::value{tag_at, i32_type},
-                    constant(comp_.constants().intern(static_cast<i64>(index), i32_type), i32_type))
-        .is_initializer = true;
-    const auto payload_at{builder_.emit_get_element_ptr(
-        gir::value{slot, type}, {usize_constant(UNION_PAYLOAD_FIELD)}, field_type)};
-    builder_.emit_store(gir::value{payload_at, field_type}, TRY(as_runtime(value, src)))
+        .emit_store(union_payload(gir::value{slot, type}, index, field_type),
+                    TRY(as_runtime(value, src)))
         .is_initializer = true;
     return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
 }
@@ -899,19 +893,11 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
         } else {
             const auto field{static_cast<usize>(
                 std::ranges::find(ut.field_names, un->active_field) - ut.field_names.begin())};
-            auto&      i32_type{comp_.ctx().get_int(32, true)};
-            const auto tag_at{builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-            builder_
-                .emit_store(gir::value{tag_at, i32_type},
-                            constant(pool.intern(static_cast<i64>(field), i32_type), i32_type))
-                .is_initializer = true;
+            builder_.emit_set_union_tag(gir::value{slot, type}, static_cast<u32>(field));
             if (!un->payload.empty()) {
-                auto&      field_type{ut.type_at(field)};
-                const auto payload_at{builder_.emit_get_element_ptr(
-                    gir::value{slot, type}, {usize_constant(UNION_PAYLOAD_FIELD)}, field_type)};
+                auto& field_type{ut.type_at(field)};
                 builder_
-                    .emit_store(gir::value{payload_at, field_type},
+                    .emit_store(union_payload(gir::value{slot, type}, field, field_type),
                                 TRY(materialized_element(un->payload.front(), field_type, src)))
                     .is_initializer = true;
             }

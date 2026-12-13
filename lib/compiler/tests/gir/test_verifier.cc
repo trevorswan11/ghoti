@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <stdx/option.hh>
 
 #include "compiler/gir/function.hh"
@@ -54,13 +55,63 @@ struct found {
     return report.contains(text);
 }
 
+constexpr std::string_view UNION_PROGRAM{R"(
+    const U = union(enum) { flag: bool, val: i32 };
+    pub const pick = fn(c: bool): i32 {
+        let mut u = U{ .flag = c };
+        if (c) { u.val = 7; }
+        return match (u) {
+            .flag => 0,
+            .val => |v| v,
+        };
+    };
+)"};
+
 } // namespace
 
 TEST_CASE("The GIR verifier accepts what Sema builds") {
-    const auto run{helpers::analyze_source(PROGRAM)};
+    const auto source{GENERATE(PROGRAM, UNION_PROGRAM)};
+    const auto run{helpers::analyze_source(source)};
     REQUIRE(run->out->succeeded());
     const auto found{gir::verify(*run->out->gir)};
     CHECK(found.empty());
+}
+
+TEST_CASE("The GIR verifier reports malformed union instructions") {
+    auto run{helpers::analyze_source(UNION_PROGRAM)};
+    REQUIRE(run->out->succeeded());
+    auto& mod{*run->out->gir};
+    auto& pick{function_named(mod, "pick")};
+
+    SECTION("an address that isn't a tagged union's") {
+        auto [seg, tag]{first_of(pick, gir::instruction_kind::UNION_TAG)};
+        tag.operands.front().type = tag.type;
+        CHECK(reported(mod, "reads 'i32' as a tagged union"));
+    }
+
+    SECTION("a tag read as something other than an integer") {
+        auto [seg, tag]{first_of(pick, gir::instruction_kind::UNION_TAG)};
+        tag.type = tag.operands.front().type;
+        CHECK(reported(mod, ", not an integer"));
+    }
+
+    SECTION("a tag written without a variant") {
+        auto [seg, set]{first_of(pick, gir::instruction_kind::SET_UNION_TAG)};
+        set.variant = stdx::none;
+        CHECK(reported(mod, "names no variant"));
+    }
+
+    SECTION("a payload of a variant the union lacks") {
+        auto [seg, payload]{first_of(pick, gir::instruction_kind::UNION_PAYLOAD_PTR)};
+        payload.variant = 2;
+        CHECK(reported(mod, "names variant 2 of a union with 2"));
+    }
+
+    SECTION("a union instruction with no address") {
+        auto [seg, set]{first_of(pick, gir::instruction_kind::SET_UNION_TAG)};
+        set.operands.clear();
+        CHECK(reported(mod, "has 0 operands, expected a union's address"));
+    }
 }
 
 TEST_CASE("The GIR verifier reports broken control flow") {

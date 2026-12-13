@@ -134,6 +134,11 @@ class llvm_lowering {
     auto emit_load(const gir::instruction& inst) -> llvm::Value*;
     auto emit_store(const gir::instruction& inst) -> void;
     auto emit_get_element_ptr(const gir::instruction& inst) -> llvm::Value*;
+    // The address a union instruction works through, spilling a union held by value
+    auto union_address(const gir::instruction& inst) -> llvm::Value*;
+    auto emit_union_tag(const gir::instruction& inst) -> llvm::Value*;
+    auto emit_set_union_tag(const gir::instruction& inst) -> void;
+    auto emit_union_payload_ptr(const gir::instruction& inst) -> llvm::Value*;
     auto emit_address_of(const gir::instruction& inst) -> llvm::Value*;
     auto emit_deref(const gir::instruction& inst) -> llvm::Value*;
     auto emit_global_addr(const gir::instruction& inst) -> llvm::Value*;

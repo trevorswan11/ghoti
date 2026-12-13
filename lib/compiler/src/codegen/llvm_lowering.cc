@@ -1919,6 +1919,9 @@ auto llvm_lowering::lower_instruction(const gir::instruction& inst) -> void {
     case gir::instruction_kind::LOAD:            result_val = emit_load(inst); break;
     case gir::instruction_kind::STORE:           emit_store(inst); return;
     case gir::instruction_kind::GET_ELEMENT_PTR: result_val = emit_get_element_ptr(inst); break;
+    case gir::instruction_kind::UNION_TAG:         result_val = emit_union_tag(inst); break;
+    case gir::instruction_kind::SET_UNION_TAG:     emit_set_union_tag(inst); return;
+    case gir::instruction_kind::UNION_PAYLOAD_PTR: result_val = emit_union_payload_ptr(inst); break;
     case gir::instruction_kind::ADDRESS_OF:      result_val = emit_address_of(inst); break;
     case gir::instruction_kind::DEREF:           result_val = emit_deref(inst); break;
     case gir::instruction_kind::GLOBAL_ADDR:     result_val = emit_global_addr(inst); break;
@@ -2179,6 +2182,51 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
     auto* gep{builder_.CreateInBoundsGEP(source_elem_ty, base_ptr, indices, "geptmp")};
     if (inst.result) { set_local(*inst.result, gep); }
     return gep;
+}
+
+auto llvm_lowering::union_address(const gir::instruction& inst) -> llvm::Value* {
+    ASSERT(!inst.operands.empty() && inst.operands[0].type, "A union instruction needs a union");
+    auto* at{lower_value(inst.operands[0])};
+    ASSERT(at, "A union instruction's address must be non-null");
+    if (at->getType()->isPointerTy()) { return at; }
+
+    auto&             entry{builder_.GetInsertBlock()->getParent()->getEntryBlock()};
+    llvm::IRBuilder<> entry_builder{&entry, entry.getFirstInsertionPt()};
+    auto*             slot{entry_builder.CreateAlloca(at->getType(), nullptr, "union.slot")};
+    builder_.CreateStore(at, slot);
+    return slot;
+}
+
+auto llvm_lowering::emit_union_tag(const gir::instruction& inst) -> llvm::Value* {
+    PROFILE_FUNCTION();
+    ASSERT(inst.type, "A union's tag is read as an integer type");
+    auto* union_ty{types_.translate(*inst.operands[0].type)};
+    auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
+    auto* stored{builder_.CreateLoad(types_.get_int32_ty(), tag_at, "tag")};
+    auto* tag{builder_.CreateIntCast(stored, types_.translate(*inst.type), false)};
+    if (inst.result) { set_local(*inst.result, tag); }
+    return tag;
+}
+
+auto llvm_lowering::emit_set_union_tag(const gir::instruction& inst) -> void {
+    PROFILE_FUNCTION();
+    ASSERT(inst.variant, "Setting a union's tag names the variant");
+    auto* union_ty{types_.translate(*inst.operands[0].type)};
+    auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
+    builder_.CreateStore(builder_.getInt32(*inst.variant), tag_at);
+}
+
+auto llvm_lowering::emit_union_payload_ptr(const gir::instruction& inst) -> llvm::Value* {
+    PROFILE_FUNCTION();
+    ASSERT(inst.type && inst.variant, "A union's payload address names the variant and its type");
+    // A void payload has no storage, so there is nothing to point at
+    auto* at{
+        types_.translate(*inst.type)->isVoidTy()
+            ? static_cast<llvm::Value*>(llvm::UndefValue::get(types_.get_ptr_ty()))
+            : builder_.CreateStructGEP(
+                  types_.translate(*inst.operands[0].type), union_address(inst), 1, "payload.ptr")};
+    if (inst.result) { set_local(*inst.result, at); }
+    return at;
 }
 
 auto llvm_lowering::emit_address_of(const gir::instruction& inst) -> llvm::Value* {

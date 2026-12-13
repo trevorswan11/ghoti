@@ -39,6 +39,11 @@ enum class instruction_kind : u8 {
     DEREF,
     GLOBAL_ADDR,
 
+    // Tagged unions, each through the union's address in operand 0
+    UNION_TAG,         // the active variant's index, as an integer of the result type
+    SET_UNION_TAG,     // makes `variant` the active one
+    UNION_PAYLOAD_PTR, // where `variant`'s payload lies
+
     // Binary arithmetic & bitwise
     ADD,
     SUB,
@@ -289,6 +294,7 @@ struct instruction {
     stdx::option<u8> atomic_fail_order{stdx::none};       // `@cmpxchgWeak`/`Strong`'s failure order
     stdx::option<sema::alignment>    alignment{};         // an `@[align(n)]` stack slot
     stdx::option<u8>                 lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
+    stdx::option<u32>                variant{stdx::none}; // a tagged union's variant, by index
     stdx::option<ast::call_modifier> call_modifier{stdx::none}; // `@call(modifier, ...)`
 
     // A `@branchHint`ed `COND_GOTO`: relative weights of its true and false targets

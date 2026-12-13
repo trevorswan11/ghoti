@@ -70,6 +70,12 @@ class builder {
         -> local_id;
     auto emit_get_element_ptr(value base, std::vector<value> indices, sema::type& result_type)
         -> local_id;
+    // The active variant's index of the tagged union at `address`, as a `tag_type`
+    auto emit_union_tag(value address, sema::type& tag_type) -> local_id;
+    // Makes `variant` the active one of the tagged union at `address`
+    auto emit_set_union_tag(value address, u32 variant) -> instruction&;
+    // Where `variant`'s payload lies in the tagged union at `address`
+    auto emit_union_payload_ptr(value address, u32 variant, sema::type& payload_type) -> local_id;
     auto emit_address_of(value target, sema::type& result_type) -> local_id;
     auto emit_deref(value ptr, sema::type& result_type) -> local_id;
     auto emit_binary(instruction_kind kind,

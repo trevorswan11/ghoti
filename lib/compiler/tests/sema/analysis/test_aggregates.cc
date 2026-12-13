@@ -182,7 +182,9 @@ TEST_CASE("Assigning a tagged union's field makes it the active one") {
             return u.val;
         };
     )")};
-    CHECK(run.gir().contains("store 1, "));
+    CHECK(run.gir().contains("set_union_tag %"));
+    CHECK(run.gir().contains(", variant 1"));
+    CHECK(run.gir().contains("union_payload_ptr i32 %"));
 }
 
 TEST_CASE("Untyped initializer arms of an `if` take the type the result needs") {

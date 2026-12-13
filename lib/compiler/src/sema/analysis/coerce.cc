@@ -1545,9 +1545,7 @@ auto analyzer::union_tag_as_enum(const operand& op,
     const auto base{TRY(operand_address(op, src))};
     auto&      i32_type{comp_.ctx().get_int(32, true)};
     auto&      bool_type{builtin(sema::type_kind::BOOL)};
-    const auto tag_at{
-        builder_.emit_get_element_ptr(base.address, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-    const gir::value tag{builder_.emit_load(gir::value{tag_at, i32_type}, i32_type), i32_type};
+    const auto tag{active_variant(base.address)};
 
     // The fields need not list the variants in order, so each tag index maps to its variant
     const gir::value result{builder_.emit_alloca(enum_type), enum_type};

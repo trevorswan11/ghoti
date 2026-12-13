@@ -266,6 +266,7 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
                                 .mut   = type_of(*inner).get_key().get_mut()};
         }
         if (const auto v{inner->as_opt<gir::value>()}) {
+            TRY(check_not_null(gir::value{v->data, type_of(*inner)}, src));
             return receiver_arg{.value = gir::value{v->data, self_type},
                                 .mut   = type_of(*inner).get_key().get_mut()};
         }
@@ -322,13 +323,14 @@ auto analyzer::receiver(modifier how, sema::type& self_type, ref object_ref, con
     const bool of_pointer{object_pointee &&
                           sema::is_same_unqualified(*sema::pointee_of(self_type), type_of(object))};
     if (direct && object_pointee && !of_pointer) {
+        // The method takes a reference, which a null pointer can't become
+        TRY(check_not_null(gir::value{direct->data, type_of(object)}, src));
         return receiver_arg{.value = gir::value{direct->data, self_type},
                             .mut   = type_of(object).get_key().get_mut()};
     }
 
-    // A receiver reached through a pointer is passed without checking it for null
     const auto object_place{TRY(address_of(object_ref, src))};
-    const auto base{of_pointer ? object_place : TRY(through_pointer(object_place, src, false))};
+    const auto base{of_pointer ? object_place : TRY(through_pointer(object_place, src, true))};
 
     // An object reached through a pointer or reference already has the address the method takes
     if (base.address.data != object_place.address.data) {

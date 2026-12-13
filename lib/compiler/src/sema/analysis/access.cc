@@ -74,10 +74,8 @@ auto analyzer::load(const place& p) -> gir::value {
 
 auto analyzer::settle(const place& p) -> place {
     if (!p.pending) { return p; }
-    const auto at{builder_.emit_get_element_ptr(
-        p.pending->union_address, {usize_constant(UNION_PAYLOAD_FIELD)}, *p.pointee)};
     return place{
-        .address    = gir::value{at, *p.pointee},
+        .address    = union_payload(p.pending->union_address, p.pending->index, *p.pointee),
         .pointee    = p.pointee,
         .is_mutable = p.is_mutable,
         .poly       = p.poly,
@@ -731,15 +729,8 @@ auto analyzer::field_ptr(inst_id          inst,
 
     // Assigning a tagged union's field makes it the active one before the value is computed
     if (assigned && field.pending) {
-        auto&      i32_type{comp_.ctx().get_int(32, true)};
-        const auto tag_ptr{builder_.emit_get_element_ptr(
-            field.pending->union_address, {usize_constant(UNION_TAG_FIELD)}, i32_type)};
-        builder_
-            .emit_store(
-                gir::value{tag_ptr, i32_type},
-                constant(comp_.constants().intern(static_cast<i64>(field.pending->index), i32_type),
-                         i32_type))
-            .is_initializer = true;
+        builder_.emit_set_union_tag(field.pending->union_address,
+                                    static_cast<u32>(field.pending->index));
         // The payload's address comes before the value too
         return settle(field);
     }
