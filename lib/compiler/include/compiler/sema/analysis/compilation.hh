@@ -875,9 +875,7 @@ class compilation {
         usize                                      among{0};
     };
     using impl_choice = std::function<bool(const impl_group&)>;
-    // A type's interfaces whose impls were checked, null for its inherent impls
-    using checked_impls_t = ankerl::unordered_dense::map<gsl::not_null<const sema::type*>,
-                                                         std::vector<const sema::type*>>;
+    using impl_group_set = ankerl::unordered_dense::set<impl_group_key, impl_group_key_hash>;
     // The pairs of types still being unified, innermost last
     using pair_stack =
         std::vector<std::pair<gsl::not_null<const sema::type*>, gsl::not_null<const sema::type*>>>;
@@ -1150,8 +1148,8 @@ class compilation {
     // Per unit, the `program::roots` that reach it in ascending order, built on first use
     stdx::option<std::vector<std::vector<u32>>> root_reach_;
     std::vector<modified_call>                  modified_calls_;
-    // Each type's interfaces whose impls were checked
-    checked_impls_t checked_impls_;
+    // Each type's interfaces whose impls were checked, its inherent impls apart
+    impl_group_set checked_impls_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                            requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
@@ -1190,7 +1188,7 @@ class compilation {
     u32   inherited_units_{0};
     usize inherited_impls_{0};
     // Each type a parent checked the impls of, which is checked again only for what is new here
-    checked_impls_t inherited_checks_;
+    impl_group_set inherited_checks_;
     // The patterns of every impl coherence has compared
     std::vector<impl_pattern> impl_patterns_;
     // Sealed functions whose bodies this analysis was asked for, and those it then ran

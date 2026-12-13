@@ -149,6 +149,12 @@ auto impl_key_hash::operator()(const impl_key& key) const noexcept -> u64 {
     return h.finalize();
 }
 
+auto impl_group_key_hash::operator()(const impl_group_key& key) const noexcept -> u64 {
+    stdx::hasher h{static_cast<u64>(std::bit_cast<uptr>(key.target.get()))};
+    h.combine(static_cast<u64>(std::bit_cast<uptr>(key.interface.raw())));
+    return h.finalize();
+}
+
 auto compilation::register_impl(const unit& u, decl_id decl) -> void {
     const auto& d{u.uir->decl_at(decl)};
     const auto  impl{yielded_inst(*u.uir, u.uir->body(d.value_body))};

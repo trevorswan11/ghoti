@@ -160,18 +160,12 @@ auto compilation::check_impls(sema::type&                                    tar
                               stdx::option<sema::type&>                      iface,
                               gsl::span<const gsl::not_null<impl_instance*>> applied) -> void {
     // A check may apply the impls again, which it then has nothing left to do for
-    const auto* checked{iface ? iface.raw() : nullptr};
-    if (auto& done{checked_impls_[&target]}; std::ranges::contains(done, checked)) {
-        return;
-    } else {
-        done.emplace_back(checked);
-    }
+    const impl_group_key checked{.target = &target, .interface = iface};
+    if (!checked_impls_.insert(checked).second) { return; }
     auto& ctx{ctx_};
 
     // A parent that checked this type reported what its own impls get wrong
-    const auto inherited{inherited_checks_.find(&target)};
-    const bool again{inherited != inherited_checks_.end() &&
-                     std::ranges::contains(inherited->second, checked)};
+    const bool again{inherited_checks_.contains(checked)};
     const auto reported{[&](const impl_instance& impl) { return again && impl.sealed; }};
     if (std::ranges::all_of(applied, [&](const auto impl) { return reported(*impl); })) { return; }
 

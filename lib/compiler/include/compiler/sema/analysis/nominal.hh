@@ -210,6 +210,21 @@ struct impl_key_hash {
     [[nodiscard]] auto operator()(const impl_key& key) const noexcept -> u64;
 };
 
+// One interface's impls for one type, or the type's inherent impls with no interface
+struct impl_group_key {
+    gsl::not_null<const sema::type*> target;
+    stdx::option<const sema::type&>  interface{};
+
+    [[nodiscard]] auto operator==(const impl_group_key& other) const noexcept -> bool {
+        return target == other.target && interface.raw() == other.interface.raw();
+    }
+};
+
+struct impl_group_key_hash {
+    using is_avalanching = void;
+    [[nodiscard]] auto operator()(const impl_group_key& key) const noexcept -> u64;
+};
+
 // The two enums an `A || B` merges, in order
 struct merge_key {
     gsl::not_null<const sema::type*> lhs;

@@ -120,10 +120,7 @@ compilation::compilation(sema::context&         ctx,
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");
     ASSERT(ctx_.nominals_declared == nominal_base_ + nominals_.size(),
            "a layer's context continues its parent's numbering");
-    for (const auto& [type, checked] : parent.checked_impls_) {
-        auto& known{inherited_checks_[type]};
-        known.insert(known.end(), checked.begin(), checked.end());
-    }
+    inherited_checks_.insert(parent.checked_impls_.begin(), parent.checked_impls_.end());
 
     for (const auto& lowered : prog.modules) {
         ASSERT(ctx_.modules.owns(*lowered.source), "a layer lowers only its own modules");
