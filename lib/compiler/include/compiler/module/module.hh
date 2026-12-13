@@ -261,10 +261,7 @@ class module_manager {
     // Parses files as an editor does, keeping what stands around a syntax error
     auto enable_syntax_recovery() noexcept -> void { syntax_recovery_ = true; }
 
-    // Reads and parses, on other threads, every file `roots` and their imports name, so loading
-    // one later finds it parsed. A file an import only names under a false `@cfg` is parsed for
-    // nothing and never loaded. For a manager reading files as they are on disk: one with a parse
-    // cache or a parent does nothing here
+    // Parses every file `roots` and their imports name on other threads, unless cached or layered
     auto parse_ahead(gsl::span<const std::filesystem::path> roots) -> void;
 
     // Attempts to load the path from the loader and parse its contents.

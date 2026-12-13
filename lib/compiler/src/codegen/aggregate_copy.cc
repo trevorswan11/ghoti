@@ -42,8 +42,7 @@ auto aggregate_copier::copy_bytes(llvm::IRBuilder<>& builder,
                                   llvm::Value*       dest,
                                   llvm::Value*       src,
                                   llvm::Type*        ty) -> void {
-    // A few words move as integers: instruction selection takes them without optimization too,
-    // the optimizer sees through them better than a `memcpy`, and no `memcpy` need be linked
+    // A few words move as integers, which fast instruction selection takes and needs no `memcpy`
     constexpr u64   WORD_COPY_LIMIT{64};
     constexpr usize LEAF_COPY_LIMIT{8};
     const u64       size{layout_.getTypeAllocSize(ty).getFixedValue()};
@@ -174,8 +173,7 @@ auto aggregate_copier::redirect_split_param(llvm::Argument&                  old
     }
     if (old_arg.use_empty()) { return; }
 
-    // Anything else still wants the whole value, put back together once
-    // The body already sits in the function the scalars belong to
+    // Anything else gets the whole value, rebuilt once in the function the body now sits in
     auto&             entry{scalars.front()->getParent()->getEntryBlock()};
     llvm::IRBuilder<> builder{&*entry.getFirstInsertionPt()};
     llvm::Value*      whole{llvm::PoisonValue::get(old_arg.getType())};

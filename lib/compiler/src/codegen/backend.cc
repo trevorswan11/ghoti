@@ -260,8 +260,7 @@ auto apply_target_features(llvm::Module& llvm_mod, const llvm::TargetMachine* ta
     return {};
 }
 
-// A context the backend makes for one build. Nothing prints it, so its value names are dropped
-// unless passes are being logged, and a process about to exit leaves it for the OS to reclaim
+// A context for one build, without value names unless logging, left unfreed at process exit
 class build_context {
   public:
     explicit build_context(const optimizer_options& options) {

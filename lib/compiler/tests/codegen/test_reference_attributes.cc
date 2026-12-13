@@ -133,8 +133,7 @@ TEST_CASE("ghoti's own convention keeps every aggregate in memory") {
     CHECK(define_of(ir, "make").contains("fastcc void @make(ptr sret("));
     CHECK(define_of(ir, "tail").contains("fastcc void @tail(ptr sret({ ptr, i64 })"));
 
-    // Nothing is left that loads, stores or builds an aggregate as one value, which instruction
-    // selection without optimization can't take on its fast path
+    // No aggregate is loaded, stored or built as one value, which fast instruction selection needs
     CHECK_FALSE(ir.contains("insertvalue"));
     CHECK_FALSE(ir.contains("= load { ptr, i64 }"));
     CHECK_FALSE(ir.contains("store { ptr, i64 }"));
