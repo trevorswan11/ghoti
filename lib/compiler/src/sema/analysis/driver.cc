@@ -324,7 +324,10 @@ auto compilation::shown_value(ip::index value) -> stdx::option<std::string> {
     const bool  scalar{data.is<i64>() || data.is<u64>() || data.is<i128>() || data.is<u128>() ||
                        data.is<big_int>() || data.is<f128>() || data.is<bool>()};
     if (!scalar) { return stdx::none; }
-    return gir::const_value::from_interned(constants(), value).mangle();
+    // The same few values are declared over and over, and a float's shortest digits are slow
+    const auto [shown, fresh]{shown_values_.try_emplace(value)};
+    if (fresh) { shown->second = gir::const_value::from_interned(constants(), value).mangle(); }
+    return shown->second;
 }
 
 auto compilation::interface_method_name(const mod::module_t& m, ast::node_id signature)
