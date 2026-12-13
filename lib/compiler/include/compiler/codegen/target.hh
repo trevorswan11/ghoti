@@ -152,10 +152,12 @@ struct target_cpu {
 
 auto emit_object_file(llvm::Module&                module,
                       llvm::TargetMachine&         target_machine,
-                      const std::filesystem::path& output_path) -> stdx::result<void, diagnostic>;
+                      const std::filesystem::path& output_path,
+                      bool verify = VERIFY_MODULES) -> stdx::result<void, diagnostic>;
 
 // Lowers `module` to native assembly for `target_machine` and returns it as text.
-auto emit_asm_string(llvm::Module& module, llvm::TargetMachine& target_machine)
-    -> stdx::result<std::string, diagnostic>;
+auto emit_asm_string(llvm::Module&        module,
+                     llvm::TargetMachine& target_machine,
+                     bool verify = VERIFY_MODULES) -> stdx::result<std::string, diagnostic>;
 
 } // namespace ghoti::codegen

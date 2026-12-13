@@ -72,8 +72,6 @@ auto llvm_optimizer::optimize(llvm::Module& module, const optimizer_options& opt
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
 
-    if (options.verify_each) { TRY(verify_mod(module, "Pre")); }
-
     // Set up analysis managers
     llvm::LoopAnalysisManager     lam;
     llvm::FunctionAnalysisManager fam;

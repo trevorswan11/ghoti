@@ -746,7 +746,8 @@ auto configure_module_for_target(llvm::Module& module, const llvm::TargetMachine
 
 auto emit_object_file(llvm::Module&                module,
                       llvm::TargetMachine&         target_machine,
-                      const std::filesystem::path& output_path) -> stdx::result<void, diagnostic> {
+                      const std::filesystem::path& output_path,
+                      bool                         verify) -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
 
     module.setDataLayout(target_machine.createDataLayout());
@@ -764,7 +765,7 @@ auto emit_object_file(llvm::Module&                module,
 
     llvm::legacy::PassManager pass_manager;
     if (target_machine.addPassesToEmitFile(
-            pass_manager, dest, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+            pass_manager, dest, nullptr, llvm::CodeGenFileType::ObjectFile, !verify)) {
         return make_codegen_err(fmt::format("Target machine '{}' cannot emit an object file",
                                             target_machine.getTargetTriple().str()),
                                 error::OBJECT_EMISSION_FAILED);
@@ -782,7 +783,7 @@ auto emit_object_file(llvm::Module&                module,
     return {};
 }
 
-auto emit_asm_string(llvm::Module& module, llvm::TargetMachine& target_machine)
+auto emit_asm_string(llvm::Module& module, llvm::TargetMachine& target_machine, bool verify)
     -> stdx::result<std::string, diagnostic> {
     PROFILE_FUNCTION();
 
@@ -796,7 +797,7 @@ auto emit_asm_string(llvm::Module& module, llvm::TargetMachine& target_machine)
 
         llvm::legacy::PassManager pass_manager;
         if (target_machine.addPassesToEmitFile(
-                pass_manager, dest, nullptr, llvm::CodeGenFileType::AssemblyFile)) {
+                pass_manager, dest, nullptr, llvm::CodeGenFileType::AssemblyFile, !verify)) {
             return make_codegen_err(fmt::format("Target machine '{}' cannot emit assembly",
                                                 target_machine.getTargetTriple().str()),
                                     error::ASM_EMISSION_FAILED);

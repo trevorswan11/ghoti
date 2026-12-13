@@ -19,10 +19,18 @@ enum class opt_level : u8 {
     Oz, // Aggressive size optimization
 };
 
+// A distributed compiler trusts its own lowering
+#ifdef GHOTI_DIST
+inline constexpr bool VERIFY_MODULES{false};
+#else
+inline constexpr bool VERIFY_MODULES{true};
+#endif
+
 struct optimizer_options {
     llvm::TargetMachine*     target_machine{nullptr};
     opt_level                level{opt_level::O0};
-    bool                     verify_each{true};
+    bool                     verify{VERIFY_MODULES}; // Once, before any pass runs
+    bool                     verify_each{false};     // Also after the pipeline and after each pass
     bool                     debug_logging{false};
     bool                     time_passes{false};
     bool                     internalize{false}; // Run InternalizePass + GlobalDCEPass first
