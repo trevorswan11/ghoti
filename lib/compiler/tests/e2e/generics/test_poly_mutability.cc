@@ -212,6 +212,51 @@ TEST_CASE("a `mut?` view inside a ctor instance's arguments takes the call's mut
                  sema::error::ASSIGNMENT_TO_CONST);
 }
 
+TEST_CASE("A tuple in a `mut?` result takes the call's mutability, element by element") {
+    constexpr std::string_view PAIR{R"(
+        const Pair = struct {
+            k: i32,
+            v: i32,
+            pub const both = fn(&mut? self): struct { &i32, &mut? i32 } {
+                return .{ &self.k, &mut? self.v };
+            };
+            pub const maybe = fn(&mut? self): builtin.Option(struct { &i32, &mut? i32 }) {
+                return .some(self.both());
+            };
+        };
+    )"};
+
+    check_both(fmt::format(R"({}
+        const t = fn(): i32 {{
+            let mut p: Pair = .{{ .k = 1, .v = 2 }};
+            let .{{ |k|, |v| }} = p.both();
+            v = 10 + k;
+            p.maybe().unwrap().1 += 5;
+            let frozen: Pair = p;
+            let r = frozen.both();
+            return r.0 + r.1;
+        }};
+    )",
+                           PAIR),
+               17);
+
+    expect_error(fmt::format(R"({}
+        pub const main = fn(): i32 {{
+            let p: Pair = .{{ .k = 1, .v = 2 }};
+            p.both().1 = 3;
+            return 0;
+        }};
+    )",
+                             PAIR),
+                 sema::error::ASSIGNMENT_TO_CONST);
+
+    // Held anywhere but a `mut?` function's parameters, result and locals, it's still an error
+    expect_error("const S = struct { t: struct { i32, &mut? i32 } };",
+                 sema::error::ILLEGAL_POLY_MUTABILITY);
+    expect_error("const f = fn(x: &i32): struct { &mut? i32 } { return .{ x }; };",
+                 sema::error::ILLEGAL_POLY_MUTABILITY);
+}
+
 TEST_CASE("A `mut?` array takes its mutability from the argument, like a `mut?` slice") {
     CHECK(helpers::compile_and_run(R"(
         const first = fn(a: &mut? [2]mut? i32): &mut? i32 { return &mut? a[0]; };

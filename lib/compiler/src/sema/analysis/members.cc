@@ -805,6 +805,49 @@ auto analyzer::report_receiver_writes(const receiver_arg& self) -> void {
 auto analyzer::resolve_poly_result(const operand&                         called,
                                    sema::types::mut::mutability_modifiers mut,
                                    const source&                          src) -> result<operand> {
+    // A compile-time result is interned again as the resolved type
+    if (const auto index{called.as_opt<ip::index>()}) {
+        // Folding inside a poly mutability function stays poly
+        const auto poly_param{[](const auto& t) { return holds_poly(*t); }};
+        if (fn_ && std::ranges::any_of(fn_->params, poly_param)) { return called; }
+        auto& pool{comp_.constants()};
+        if (pool.is_type(*index)) { return called; }
+        const auto from{pool.value_at(*index).type};
+        if (!from) { return called; }
+        auto& to{*TRY(with_mutability(*from, mut, src))};
+        if (&to == &*from) { return called; }
+
+        // Each field's value is interned again as the resolved field's type too
+        const auto retype{
+            [&](this const auto& self, ip::index at, sema::type& as) -> result<ip::index> {
+                // Copied out, since interning may move the pool's values
+                auto       data{pool.value_at(at).data};
+                const auto had{pool.value_at(at).type};
+                if (had && &*had == &as) { return at; }
+                if (comp_.nominal_of(as)) { TRY(comp_.require_fields(u_, src, as)); }
+                if (auto agg{data.as_opt<ip::aggregate_value>()}) {
+                    if (const auto st{as.get_data().as_opt<sema::types::struct_t>()};
+                        st && st->fields.size() == agg->elements.size()) {
+                        for (usize i{0}; i < agg->elements.size(); ++i) {
+                            if (agg->elements[i] && st->fields[i]) {
+                                agg->elements[i] = TRY(self(*agg->elements[i], *st->fields[i]));
+                            }
+                        }
+                    }
+                } else if (auto un{data.as_opt<ip::union_value>()}) {
+                    const auto ut{as.get_data().as_opt<sema::types::union_t>()};
+                    const auto names{ut ? ut->field_names : gsl::span<const std::string_view>{}};
+                    const auto at_name{std::ranges::find(names, un->active_field)};
+                    if (at_name != names.end() && un->payload.size() == 1) {
+                        const auto field{ut->fields[static_cast<usize>(at_name - names.begin())]};
+                        if (field) { un->payload.front() = TRY(self(un->payload.front(), *field)); }
+                    }
+                }
+                return pool.intern(std::move(data), as);
+            }};
+        return operand{TRY(retype(*index, to))};
+    }
+
     const auto value{called.as_opt<gir::value>()};
     if (!value || !value->type) { return called; }
     auto& from{*value->type};
@@ -861,6 +904,20 @@ auto analyzer::with_mutability(sema::type&                            type,
         auto& inner{*TRY(with_mutability(array->underlying, mut, src, depth + 1))};
         if (&inner == &array->underlying) { return &type; }
         return &ctx.get_array(type.get_key().get_mut(), array->null_terminated, array->len, inner);
+    }
+
+    // A tuple or anonymous struct is the one with each element resolved the same way
+    if (const auto st{sema::structural_of(type)}) {
+        std::vector<gsl::not_null<sema::type*>> fields;
+        bool                                    changed{false};
+        for (const auto field : st->fields) {
+            auto& resolved{*TRY(with_mutability(*field, mut, src, depth + 1))};
+            changed = changed || &resolved != &*field;
+            fields.emplace_back(&resolved);
+        }
+        if (!changed) { return &type; }
+        if (st->is_tuple) { return &ctx.get_tuple(fields, st->is_c_abi); }
+        return &ctx.get_anonymous_struct(st->field_names, fields);
     }
 
     // A ctor instance is made again from its arguments, each resolved the same way
