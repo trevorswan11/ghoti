@@ -193,12 +193,12 @@ class llvm_lowering {
     [[nodiscard]] auto with_integer_extensions(llvm::AttributeList          attrs,
                                                const sema::types::function& fn,
                                                u32 first_param = 0) -> llvm::AttributeList;
-    // `attrs` with `nonnull` and the referent's `align` on each `&T` / `&mut T` parameter/result
     // A valid range as LLVM's, none when it leaves no value out
     [[nodiscard]] auto constant_range(const sema::valid_range& valid)
         -> stdx::option<llvm::ConstantRange>;
     // The values an exhaustive enum's backing integer may hold
     [[nodiscard]] auto enum_range(const sema::type& type) -> stdx::option<llvm::ConstantRange>;
+    // `attrs` with `nonnull` and the referent's `align` on each `&T` / `&mut T` parameter/result
     [[nodiscard]] auto with_reference_attributes(llvm::AttributeList          attrs,
                                                  const sema::types::function& fn,
                                                  u32 first_param = 0) -> llvm::AttributeList;
