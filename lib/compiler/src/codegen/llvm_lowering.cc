@@ -615,9 +615,8 @@ auto llvm_lowering::emit_test_table() -> llvm::Value* {
         return builder_.CreateLoad(slice_ty, table, "tests.slice");
     }
 
-    // Mirrors `builtin.SourceLocation`; its `function: Option([:0]u8)` payload lays out like a
-    // slice
-    auto* option_ty{llvm::StructType::get(context_, {types_.get_int8_ty(), slice_ty})};
+    // Mirrors `builtin.SourceLocation`; its `function: Option([:0]u8)` is laid out as the slice
+    auto* option_ty{slice_ty};
     auto* loc_struct_ty{llvm::StructType::get(
         context_, {slice_ty, types_.get_int32_ty(), types_.get_int32_ty(), option_ty})};
     // Mirrors `builtin.Test { name: []u8, loc: SourceLocation, func: extern fn(): bool }`
@@ -860,31 +859,19 @@ auto llvm_lowering::with_function(llvm::Value* location, llvm::StructType* locat
 
 auto llvm_lowering::option_text(stdx::option<std::string_view> text, llvm::StructType* option_ty)
     -> llvm::Constant* {
-    // `Option`'s variants are `some`, then `none`
-    constexpr u64 SOME{0};
-    constexpr u64 NONE{1};
-    auto*         tag{llvm::ConstantInt::get(option_ty->getElementType(0), text ? SOME : NONE)};
-    if (option_ty->getNumElements() < 2) { return llvm::ConstantStruct::get(option_ty, {tag}); }
-    auto* payload_ty{option_ty->getElementType(1)};
-    if (!text) {
-        return llvm::ConstantStruct::get(option_ty,
-                                         {tag, llvm::Constant::getNullValue(payload_ty)});
-    }
-
+    // `Option` of a slice keeps its tag in the slice's pointer, where null is `none`
     auto* slice_ty{types_.translate_slice_type()};
+    ASSERT(option_ty == slice_ty, "An `Option([:0]u8)` is laid out as its slice");
+    if (!text) { return llvm::Constant::getNullValue(slice_ty); }
+
     // Terminated like the `[:0]u8` it is, which also keeps an exactly 4, 8 or 16 byte name out of
     // Mach-O's 1-aligned `__literal*` sections, where lld reads it with a word load
     auto* data{llvm::ConstantDataArray::getString(context_, *text, true)};
     auto* chars{new llvm::GlobalVariable(
         *llvm_module_, data->getType(), true, llvm::GlobalValue::PrivateLinkage, data, "loc.str")};
     chars->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
-    auto* slice{llvm::ConstantStruct::get(
-        slice_ty, {chars, llvm::ConstantInt::get(types_.get_usize_ty(), text->size())})};
-    // A payload stored as words reads the slice back from its bytes
-    auto* payload{payload_ty == slice_ty
-                      ? static_cast<llvm::Constant*>(slice)
-                      : reinterpret_constant(slice, payload_ty, 0, llvm_module_->getDataLayout())};
-    return llvm::ConstantStruct::get(option_ty, {tag, payload});
+    return llvm::ConstantStruct::get(
+        slice_ty, {chars, llvm::ConstantInt::get(types_.get_usize_ty(), text->size())});
 }
 
 auto llvm_lowering::emit_lowered_panic(std::string_view message, const gir::instruction& inst)
@@ -1343,6 +1330,22 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
                 return llvm::ConstantStruct::get(st, elems);
             }
             return reinterpret_constant(member, ty, 0, llvm_module_->getDataLayout());
+        }
+
+        // A union that keeps its tag in a niche is its payload, or a spare value of the niche
+        const auto placed{types_.union_layout_of(*sema_ty)};
+        if (const auto filled{placed.tag.as_opt<gir::niche_filled>()}) {
+            if (active_idx != filled->data_variant) {
+                return with_scalar_at(llvm::Constant::getNullValue(ty),
+                                      filled->at.offset,
+                                      niche_constant(filled->at, filled->value_of(active_idx)));
+            }
+            if (un->payload.empty()) { return llvm::Constant::getNullValue(ty); }
+            auto* held{const_to_llvm(un->payload.front(),
+                                     types_.translate(*ud->fields[filled->data_variant]))};
+            // A lone pointer is wrapped, so it stays an aggregate
+            if (held->getType() == ty) { return held; }
+            return llvm::ConstantStruct::get(llvm::cast<llvm::StructType>(ty), {held});
         }
 
         auto* st{llvm::dyn_cast<llvm::StructType>(ty)};
@@ -2197,13 +2200,73 @@ auto llvm_lowering::union_address(const gir::instruction& inst) -> llvm::Value* 
     return slot;
 }
 
+auto llvm_lowering::niche_type(const gir::niche& at) -> llvm::Type* {
+    if (at.is_pointer) { return types_.get_ptr_ty(); }
+    return llvm::IntegerType::get(context_, at.valid.bits);
+}
+
+auto llvm_lowering::niche_constant(const gir::niche& at, u128 value) -> llvm::Constant* {
+    const std::array<u64, 2> words{static_cast<u64>(value), static_cast<u64>(value >> 64)};
+    if (!at.is_pointer) {
+        return llvm::ConstantInt::get(context_, llvm::APInt{at.valid.bits, words});
+    }
+    if (value == 0) { return llvm::ConstantPointerNull::get(types_.get_ptr_ty()); }
+    return llvm::ConstantExpr::getIntToPtr(
+        llvm::ConstantInt::get(types_.get_usize_ty(), words.front()), types_.get_ptr_ty());
+}
+
+auto llvm_lowering::niche_address(llvm::Value* address, const gir::niche& at) -> llvm::Value* {
+    if (at.offset == 0) { return address; }
+    return builder_.CreateConstInBoundsGEP1_64(types_.get_int8_ty(), address, at.offset, "niche");
+}
+
+auto llvm_lowering::emit_niche_tag(const gir::instruction&  inst,
+                                   const gir::niche_filled& filled,
+                                   llvm::IntegerType*       tag_ty) -> llvm::Value* {
+    const auto& un{inst.operands[0].type->get_data().as<sema::types::union_t>()};
+    const auto  others{un.fields.size() - 1};
+    auto*       data{llvm::ConstantInt::get(tag_ty, filled.data_variant)};
+    if (others == 0) { return data; }
+
+    auto* held{builder_.CreateLoad(
+        niche_type(filled.at), niche_address(union_address(inst), filled.at), "niche.val")};
+    // With one other variant the tag is a single compare
+    if (others == 1) {
+        const auto other{filled.data_variant == 0 ? usize{1} : usize{0}};
+        auto*      is_other{
+            builder_.CreateICmpEQ(held, niche_constant(filled.at, filled.value_of(other)))};
+        return builder_.CreateSelect(is_other, llvm::ConstantInt::get(tag_ty, other), data, "tag");
+    }
+
+    // The spare values count up from the first, one per variant, skipping the data variant
+    auto* int_ty{llvm::IntegerType::get(context_, filled.at.valid.bits)};
+    auto* bits{filled.at.is_pointer ? builder_.CreatePtrToInt(held, int_ty) : held};
+    auto* first{niche_constant({.offset = 0, .valid = filled.at.valid, .is_pointer = false},
+                               filled.at.valid.spare_at(0))};
+    auto* nth{builder_.CreateSub(bits, first, "niche.nth")};
+    auto* is_other{builder_.CreateICmpULT(nth, llvm::ConstantInt::get(int_ty, others))};
+    auto* index{builder_.CreateIntCast(nth, tag_ty, false)};
+    auto* past_data{builder_.CreateICmpUGE(index, data)};
+    auto* variant{builder_.CreateAdd(index, builder_.CreateZExt(past_data, tag_ty))};
+    return builder_.CreateSelect(is_other, variant, data, "tag");
+}
+
 auto llvm_lowering::emit_union_tag(const gir::instruction& inst) -> llvm::Value* {
     PROFILE_FUNCTION();
     ASSERT(inst.type, "A union's tag is read as an integer type");
-    auto* union_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.operands[0].type))};
-    auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
-    auto* stored{builder_.CreateLoad(union_ty->getElementType(0), tag_at, "tag")};
-    auto* tag{builder_.CreateIntCast(stored, types_.translate(*inst.type), false)};
+    auto&      union_type{*inst.operands[0].type};
+    auto*      tag_ty{llvm::cast<llvm::IntegerType>(types_.translate(*inst.type))};
+    const auto layout{types_.union_layout_of(union_type)};
+    auto*      tag{layout.tag.visit(
+        [&](const gir::niche_filled& filled) -> llvm::Value* {
+            return emit_niche_tag(inst, filled, tag_ty);
+        },
+        [&](const gir::separate_tag&) -> llvm::Value* {
+            auto* union_ty{llvm::cast<llvm::StructType>(types_.translate(union_type))};
+            auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
+            auto* stored{builder_.CreateLoad(union_ty->getElementType(0), tag_at, "tag")};
+            return builder_.CreateIntCast(stored, tag_ty, false);
+        })};
     if (inst.result) { set_local(*inst.result, tag); }
     return tag;
 }
@@ -2211,23 +2274,69 @@ auto llvm_lowering::emit_union_tag(const gir::instruction& inst) -> llvm::Value*
 auto llvm_lowering::emit_set_union_tag(const gir::instruction& inst) -> void {
     PROFILE_FUNCTION();
     ASSERT(inst.variant, "Setting a union's tag names the variant");
-    auto* union_ty{llvm::cast<llvm::StructType>(types_.translate(*inst.operands[0].type))};
-    auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
-    builder_.CreateStore(llvm::ConstantInt::get(union_ty->getElementType(0), *inst.variant),
-                         tag_at);
+    auto&      union_type{*inst.operands[0].type};
+    const auto layout{types_.union_layout_of(union_type)};
+    layout.tag.visit(
+        [&](const gir::niche_filled& filled) {
+            // The data variant is active whenever its payload holds one of its own values
+            if (*inst.variant == filled.data_variant) { return; }
+            builder_.CreateStore(niche_constant(filled.at, filled.value_of(*inst.variant)),
+                                 niche_address(union_address(inst), filled.at));
+        },
+        [&](const gir::separate_tag&) {
+            auto* union_ty{llvm::cast<llvm::StructType>(types_.translate(union_type))};
+            auto* tag_at{builder_.CreateStructGEP(union_ty, union_address(inst), 0, "tag.ptr")};
+            builder_.CreateStore(llvm::ConstantInt::get(union_ty->getElementType(0), *inst.variant),
+                                 tag_at);
+        });
 }
 
 auto llvm_lowering::emit_union_payload_ptr(const gir::instruction& inst) -> llvm::Value* {
     PROFILE_FUNCTION();
     ASSERT(inst.type && inst.variant, "A union's payload address names the variant and its type");
-    // A void payload has no storage, so there is nothing to point at
-    auto* at{
-        types_.translate(*inst.type)->isVoidTy()
-            ? static_cast<llvm::Value*>(llvm::UndefValue::get(types_.get_ptr_ty()))
-            : builder_.CreateStructGEP(
-                  types_.translate(*inst.operands[0].type), union_address(inst), 1, "payload.ptr")};
+    auto& union_type{*inst.operands[0].type};
+    auto* at{[&]() -> llvm::Value* {
+        // A void payload has no storage, so there is nothing to point at
+        if (types_.translate(*inst.type)->isVoidTy()) {
+            return llvm::UndefValue::get(types_.get_ptr_ty());
+        }
+        // A union that keeps its tag in a niche is its payload
+        if (types_.union_layout_of(union_type).tag.is<gir::niche_filled>()) {
+            return union_address(inst);
+        }
+        return builder_.CreateStructGEP(
+            types_.translate(union_type), union_address(inst), 1, "payload.ptr");
+    }()};
     if (inst.result) { set_local(*inst.result, at); }
     return at;
+}
+
+auto llvm_lowering::with_scalar_at(llvm::Constant* whole, u64 offset, llvm::Constant* scalar)
+    -> llvm::Constant* {
+    const auto& dl{llvm_module_->getDataLayout()};
+    auto*       ty{whole->getType()};
+    const auto  elements{[&](u32 count) {
+        std::vector<llvm::Constant*> out;
+        for (u32 i{0}; i < count; ++i) { out.emplace_back(whole->getAggregateElement(i)); }
+        return out;
+    }};
+    if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
+        const auto* placed{dl.getStructLayout(st)};
+        const auto  i{placed->getElementContainingOffset(offset)};
+        auto        elems{elements(st->getNumElements())};
+        elems[i] = with_scalar_at(elems[i], offset - placed->getElementOffset(i), scalar);
+        return llvm::ConstantStruct::get(st, elems);
+    }
+    if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        const auto stride{dl.getTypeAllocSize(arr->getElementType()).getFixedValue()};
+        const auto i{offset / stride};
+        auto       elems{elements(static_cast<u32>(arr->getNumElements()))};
+        elems[i] = with_scalar_at(elems[i], offset - (i * stride), scalar);
+        return llvm::ConstantArray::get(arr, elems);
+    }
+
+    ASSERT(offset == 0 && ty == scalar->getType(), "A niche's scalar lies where its layout says");
+    return scalar;
 }
 
 auto llvm_lowering::emit_address_of(const gir::instruction& inst) -> llvm::Value* {

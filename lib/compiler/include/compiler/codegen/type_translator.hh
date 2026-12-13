@@ -12,6 +12,7 @@
 #include <stdx/utility.hh>
 
 #include "compiler/codegen/c_abi.hh"
+#include "compiler/gir/layout.hh"
 #include "compiler/sema/type.hh"
 
 namespace ghoti::codegen {
@@ -47,6 +48,8 @@ class type_translator {
     // A struct (or array of them) whose `@[align(n)]` fields raise its alignment past LLVM's
     [[nodiscard]] auto explicit_alignment_of(const sema::type& type)
         -> stdx::option<sema::alignment>;
+    // How the tagged union `type` is laid out, worked out once per type
+    [[nodiscard]] auto union_layout_of(const sema::type& type) -> gir::union_layout;
     [[nodiscard]] auto union_members() const noexcept -> const union_member_map& {
         return union_members_;
     }
@@ -96,6 +99,7 @@ class type_translator {
 
     padded_struct_map padded_structs_;
     union_member_map  union_members_;
+    ankerl::unordered_dense::map<const sema::type*, gir::union_layout> union_layouts_;
 };
 
 } // namespace ghoti::codegen
