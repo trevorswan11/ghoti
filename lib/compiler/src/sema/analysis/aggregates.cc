@@ -792,13 +792,12 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
     DISCARD(skip_captures(rec));
 
     auto& ctx{comp_.ctx()};
-    // An exhaustive enum with no backing written takes the smallest integer its values fit, which
-    // is settled once they are read. One that holds unlisted values keeps an `i32` for them
+    // Unbacked exhaustive enums take the smallest fitting int once read
     const bool non_exhaustive{(enum_flags & flags::NON_EXHAUSTIVE) != 0};
     const bool inferred{underlying_body.empty() && !non_exhaustive};
     auto&      written{inferred ? builtin(sema::type_kind::COMPTIME_INT)
                        : underlying_body.empty()
-                           ? ctx.get_int(32, true)
+                           ? ctx.get_int(32, true) // Open enums keep `i32`
                            : *TRY(eval_type(underlying_body, src_of(underlying_body.back())))};
     if (!inferred && !sema::is_integer(written.get_kind())) {
         return comp_.report(u_,
