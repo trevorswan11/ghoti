@@ -917,6 +917,13 @@ auto compilation::impls_of(sema::type& target)
         if (const auto pointee{sema::pointee_of(target)}) { return impls_of(*pointee); }
     }
 
+    // Matching visits every impl in the program, so a list matched in full is kept
+    if (const auto known{matched_impls_.find(&target)};
+        known != matched_impls_.end() && known->second.among == impls_.size()) {
+        return known->second.found;
+    }
+    const auto unresolved_before{unresolved_impls_};
+
     std::vector<gsl::not_null<impl_instance*>> found;
     for (const auto entry : impls_) { TRY(apply_impl(*entry, target, found)); }
 
@@ -985,6 +992,14 @@ auto compilation::impls_of(sema::type& target)
     });
 
     if (!found.empty()) { check_impls(target, found); }
+
+    // A list an impl was held back from, by resolving or by being matched itself, isn't final
+    const bool held_back{
+        unresolved_impls_ != unresolved_before ||
+        std::ranges::contains(matching_targets_, gsl::not_null{&std::as_const(target)})};
+    if (!held_back) {
+        matched_impls_.insert_or_assign(&target, matched_impls{found, impls_.size()});
+    }
     return found;
 }
 
@@ -1330,11 +1345,16 @@ auto compilation::apply_impl(const impl_entry&                           entry,
 
     // A plain impl of a declaration still resolving, as `impl P` while `P`'s initializer looks up
     // another type's members, can't name a type made before it. It's matched again once it resolves
-    if (resolving_target(entry)) { return {}; }
+    if (resolving_target(entry)) {
+        ++unresolved_impls_;
+        return {};
+    }
 
     // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
     // inside `C`, which doesn't count the impl still being matched
     impl_instances_.emplace(key, stdx::none);
+    matching_targets_.emplace_back(&target);
+    const auto matched{gsl::finally([&] { matching_targets_.pop_back(); })};
     const auto params{TRY(impl_params_for(entry, target, wanted))};
     if (!params) { return {}; }
 
