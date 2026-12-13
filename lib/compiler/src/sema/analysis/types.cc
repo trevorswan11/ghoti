@@ -398,7 +398,6 @@ auto analyzer::structural_field(sema::type&      type,
     }
     TRY(check_storable(field, src));
     TRY(check_inhabited(field, src));
-    TRY(check_unpolymorphic(field, src));
     if (is_extern) { TRY(check_extern_field(field, "struct", label, src)); }
     TRY(require_held_fields(field, src));
     return &field;
@@ -909,6 +908,10 @@ auto holds_poly(const sema::type& type) -> bool {
     }
     if (const auto slice{type.get_data().as_opt<sema::types::slice>()}) {
         return holds_poly(slice->underlying);
+    }
+    if (const auto fields{sema::structural_of(type)}) {
+        return std::ranges::any_of(fields->fields,
+                                   [](stdx::option<sema::type&> e) { return e && holds_poly(*e); });
     }
 
     const auto inner{sema::pointee_of(type)};
