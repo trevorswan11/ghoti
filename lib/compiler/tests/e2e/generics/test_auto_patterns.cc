@@ -109,6 +109,24 @@ TEST_CASE("a slice `auto` pattern takes an array or a reference to one, as a `[]
     )") == 6 + 6 + 15 + 2);
 }
 
+TEST_CASE("a slice `auto` pattern reads through a reference to a slice, as a `[]T` does") {
+    CHECK(helpers::compile_and_run(R"(
+        const total = fn(xs: []auto): i64 {
+            let mut t: i64 = 0;
+            for (xs) |x| { t += x; }
+            return t;
+        };
+        const fill = fn(xs: []mut? auto, v: u8): void { xs[0] = v; };
+        pub const main = fn(): i64 {
+            let mut b: [3]mut u8 = .{ 1, 2, 3 };
+            let s: []mut u8 = b[0..];
+            let r: &[]mut u8 = &s;
+            fill(r, 9);
+            return total(r);
+        };
+    )") == 9 + 2 + 3);
+}
+
 TEST_CASE("a slice `auto` pattern keeps the argument's sentinel") {
     const auto outcome{helpers::check_source(R"(
         const kept = fn(xs: []mut auto): void {

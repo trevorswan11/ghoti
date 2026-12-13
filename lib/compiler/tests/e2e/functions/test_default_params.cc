@@ -247,6 +247,29 @@ TEST_CASE("A type constructor may leave its defaulted arguments off (#869)") {
     )") == 4 + 2);
 }
 
+TEST_CASE("A method of a type constructor's instance may leave its defaults off") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime K: type): type {
+            return struct {
+                x: K,
+                const Self = @This();
+                pub const make = fn(seed: u64 = 7, extra: builtin.Option(K) = .none): Self {
+                    return .{ .x = @intCast(K, seed) + extra.unwrap_or(0) };
+                };
+                pub const plain = fn(seed: u64 = 1): u64 { return seed; };
+                pub const get = fn(&self, add: K = 1): K { return self.x + add; };
+            };
+        };
+        pub const main = fn(): i32 {
+            const B = Box(u32);
+            let b = B.make();
+            if (b.x != 7 or B.make(2).x != 2 or B.make(2, .some(3)).x != 5) { return 1; }
+            if (B.plain() != 1 or b.get() != 8 or b.get(3) != 10) { return 2; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("A default of the wrong type is an error even with no call leaving it off") {
     helpers::expect_compile_error(R"(
         const add = fn(a: i32, b: i32 = true): i32 { return a + b; };
