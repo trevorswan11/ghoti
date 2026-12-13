@@ -85,7 +85,8 @@ struct archive_memo {
                        root.string());
 }
 
-// Every `.gh` file under `dir`, by its path there and its bytes, in a stable order
+// Every `.gh` file under `dir`, by its path there, size and write time, in a stable order. Reading
+// megabytes of source to learn an archive is current would cost a small program most of its build
 auto add_sources(string_utils::digest& d, const std::filesystem::path& dir) -> void {
     std::error_code                    ec;
     std::vector<std::filesystem::path> files;
@@ -98,7 +99,12 @@ auto add_sources(string_utils::digest& d, const std::filesystem::path& dir) -> v
     }
     std::ranges::sort(files);
     for (const auto& file : files) {
-        d.add(file.lexically_relative(dir).generic_string()).add(path_utils::read_file(file));
+        const auto size{std::filesystem::file_size(file, ec)};
+        const auto stamp{std::filesystem::last_write_time(file, ec).time_since_epoch().count()};
+        d.add(fmt::format("{}|{}|{}",
+                          file.lexically_relative(dir).generic_string(),
+                          ec ? 0 : size,
+                          ec ? 0 : stamp));
     }
 }
 
@@ -230,23 +236,24 @@ auto store_cached(const std::filesystem::path& built, const std::filesystem::pat
     if (!gir_mod) { return stdx::err{build_failed(triple, diagnostics.str())}; }
 
     const codegen::optimizer_options opt_opts{.level = codegen::opt_level::O2};
-    const auto                       asm_text{TRY(
-        backend.emit_asm_text(*gir_mod, rt_target, opt_opts, codegen::build_artifact::LIBRARY))};
-    if (const auto self_calls{find_self_calling_libcalls(asm_text, rt_target)};
-        !self_calls.empty()) {
-        std::string details;
-        for (const auto& name : self_calls) {
-            details += fmt::format(
-                "`{0}` is compiled into a call to `{0}`; implement it without the operation it "
-                "provides\n",
-                name);
-        }
-        return stdx::err{codegen::diagnostic{
-            fmt::format(
-                "the compiler builtins for '{}' call themselves:\n{}", triple.str(), details),
-            codegen::error::COMPILER_RT_BUILD_FAILED}};
-    }
-    return backend.emit_static_library(*gir_mod, rt_target, opt_opts, archive);
+    const auto                       no_self_calls{
+        [&](std::string_view asm_text) -> stdx::result<void, codegen::diagnostic> {
+            const auto self_calls{find_self_calling_libcalls(asm_text, rt_target)};
+            if (self_calls.empty()) { return {}; }
+            std::string details;
+            for (const auto& name : self_calls) {
+                details += fmt::format(
+                    "`{0}` is compiled into a call to `{0}`; implement it without the operation it "
+                    "provides\n",
+                    name);
+            }
+            return stdx::err{codegen::diagnostic{
+                fmt::format(
+                    "the compiler builtins for '{}' call themselves:\n{}", triple.str(), details),
+                codegen::error::COMPILER_RT_BUILD_FAILED}};
+        }};
+    return backend.emit_inspected_static_library(
+        *gir_mod, rt_target, opt_opts, archive, no_self_calls);
 }
 
 } // namespace

@@ -21,6 +21,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
+#include <llvm/Transforms/Utils/Cloning.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
@@ -468,6 +469,30 @@ auto backend::emit_static_library(gir::module_t&               gir_module,
     objects.reserve(linker_opts.objects.size() + 1);
     objects.emplace_back(temp_obj_path);
     for (const auto& obj : linker_opts.objects) { objects.emplace_back(obj); }
+    return create_static_library(output_path, objects, target_opts);
+}
+
+auto backend::emit_inspected_static_library(gir::module_t&               gir_module,
+                                            const target_options&        target_opts,
+                                            const optimizer_options&     opt_options,
+                                            const std::filesystem::path& output_path,
+                                            const asm_inspector&         inspect)
+    -> stdx::result<void, diagnostic> {
+    PROFILE_FUNCTION();
+    llvm::LLVMContext context;
+    discard_value_names(context, opt_options);
+    auto       target_machine{TRY(create_target_machine(target_opts))};
+    const auto opts{with_target_machine(opt_options, target_opts, *target_machine)};
+    auto       llvm_mod{TRY(lower_artifact(gir_module, context, opts, build_artifact::LIBRARY))};
+    {
+        // Emission rewrites the module it is given, so the assembly comes from a copy
+        const auto copy{llvm::CloneModule(*llvm_mod)};
+        TRY(inspect(TRY(emit_asm_string(*copy, *target_machine, verifies(opts)))));
+    }
+    const auto temp_obj_path{make_tmp_obj(output_path)};
+    TRY(emit_object_file(*llvm_mod, *target_machine, temp_obj_path, verifies(opts)));
+    std::vector<std::filesystem::path> objects;
+    objects.emplace_back(temp_obj_path);
     return create_static_library(output_path, objects, target_opts);
 }
 

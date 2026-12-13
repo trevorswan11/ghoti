@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -33,6 +34,9 @@ enum class build_artifact : u8 {
     TEST_EXECUTABLE,
     LIBRARY,
 };
+
+// Looks over a module's assembly, failing the build that asked
+using asm_inspector = std::function<stdx::result<void, diagnostic>(std::string_view)>;
 
 // Lowers an analyzed program's GIR to LLVM, then emits or links what the build produces
 class backend {
@@ -117,6 +121,13 @@ class backend {
                                            const optimizer_options&     opt_options,
                                            const std::filesystem::path& output_path,
                                            const extra_linker_options&  linker_opts = {})
+        -> stdx::result<void, diagnostic>;
+    // The same, with `inspect` shown the assembly of the module the library is made from first
+    [[nodiscard]] auto emit_inspected_static_library(gir::module_t&               gir_module,
+                                                     const target_options&        target_opts,
+                                                     const optimizer_options&     opt_options,
+                                                     const std::filesystem::path& output_path,
+                                                     const asm_inspector&         inspect)
         -> stdx::result<void, diagnostic>;
     [[nodiscard]] auto emit_static_library(gir::module_t&               gir_module,
                                            llvm::LLVMContext&           context,
