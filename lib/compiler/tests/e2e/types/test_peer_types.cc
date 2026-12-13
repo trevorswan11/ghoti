@@ -75,8 +75,9 @@ TEST_CASE("@TypeOf of two numbers is the type the lattice says both widen into")
         named_type{"f128", ctx.get_type(sema::type_kind::F128)},
     };
 
-    const auto lhs{GENERATE_COPY(from_range(types))};
-    const auto rhs{GENERATE_COPY(from_range(types))};
+    // By position: a generator outlives the run that made it, and with it that run's types
+    const auto& lhs{types[GENERATE_COPY(range(usize{0}, types.size()))]};
+    const auto& rhs{types[GENERATE_COPY(range(usize{0}, types.size()))]};
 
     // No type is invented: the peer is whichever operand the other widens into
     std::string_view expected;
