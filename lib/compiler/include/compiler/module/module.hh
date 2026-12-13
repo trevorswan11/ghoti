@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -39,6 +40,7 @@
 #include "compiler/sema/index.hh"
 #include "compiler/sema/side_tables.hh"
 #include "compiler/syntax/error.hh"
+#include "compiler/syntax/token.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"
 
@@ -98,9 +100,7 @@ struct module_t {
     // The cached parse `ast` borrows its payloads from, if any
     stdx::rc<const parse_cache::entry> parsed_from;
 
-    module_t(std::filesystem::path path,
-             std::filesystem::path parent_path,
-             source_file           source) noexcept
+    module_t(std::filesystem::path path, std::filesystem::path parent_path, source_file source)
         : path{std::move(path)}, parent_path{std::move(parent_path)}, source{std::move(source)} {}
 
     ~module_t() = default;
@@ -134,6 +134,9 @@ struct module_t {
     // The errors this module prints, skipping those another module already reports itself
     [[nodiscard]] auto printable_diagnostics() const -> std::vector<printable_diagnostic>;
     [[nodiscard]] auto printable_warnings() const -> std::vector<printable_diagnostic>;
+
+    // Every token of `source`, comments included, lexed once however many passes read them
+    [[nodiscard]] auto tokens() const -> gsl::span<const syntax::token_t>;
 
     // The source text a node or written type was parsed from
     [[nodiscard]] auto source_of(ast::node_id id) const -> std::string_view;
@@ -219,6 +222,15 @@ struct module_t {
         if (p.is_relative()) { return parent_path / p; }
         return p;
     }
+
+  private:
+    // Boxed so the module can move around its flag
+    struct lexed {
+        std::once_flag               once;
+        std::vector<syntax::token_t> tokens;
+    };
+
+    stdx::box<lexed> lexed_{stdx::make_box<lexed>()};
 };
 
 // Can be constructed with as a layer over `parent`, which must outlive it and no longer load or

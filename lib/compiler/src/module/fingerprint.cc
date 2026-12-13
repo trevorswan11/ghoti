@@ -14,6 +14,7 @@
 #include "compiler/ast/expression.hh"
 #include "compiler/ast/id.hh"
 #include "compiler/ast/statement.hh"
+#include "compiler/module/module.hh"
 #include "compiler/module/text_shift.hh"
 #include "compiler/syntax/lexer.hh"
 #include "compiler/syntax/token.hh"
@@ -256,6 +257,17 @@ auto lex_tokens(std::string_view text) -> lexed_tokens {
     lexed_tokens  tokens;
     syntax::lexer lexer{text};
     for (auto token{lexer.advance()}; token.type != token_type_t::END; token = lexer.advance()) {
+        if (is_comment(token.type)) { continue; }
+        tokens.emplace_back(spanned(token, text));
+    }
+    return tokens;
+}
+
+auto lex_tokens(const module_t& module) -> lexed_tokens {
+    PROFILE_FUNCTION();
+    const std::string_view text{module.source};
+    lexed_tokens           tokens;
+    for (const auto& token : module.tokens()) {
         if (is_comment(token.type)) { continue; }
         tokens.emplace_back(spanned(token, text));
     }

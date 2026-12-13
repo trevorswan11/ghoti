@@ -158,9 +158,7 @@ auto analysis_session::run_sema(module_roots                           roots,
 
 auto analysis_session::tokens_of(const mod::module_t& module) -> const mod::lexed_tokens& {
     auto& tokens{lexed_[&module]};
-    if (!tokens) {
-        tokens = stdx::make_nullable_box<mod::lexed_tokens>(mod::lex_tokens(module.source));
-    }
+    if (!tokens) { tokens = stdx::make_nullable_box<mod::lexed_tokens>(mod::lex_tokens(module)); }
     return *tokens;
 }
 

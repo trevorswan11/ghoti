@@ -96,7 +96,7 @@ pub const run = fn(allocator: std.mem.Allocator): std.Result(i32, Error) {
     all.push(allocator, .{ .side = limit })?;
     let same = all.items[0] == all.items[1];
     let through: &dyn shapes.Shape = &all.items[0];
-    return .of(shapes.largest(all.items) + through.doubled() + @intFromBool(same));
+    return .ok(shapes.largest(all.items) + through.doubled() + @intFromBool(same));
 };
 )"};
 

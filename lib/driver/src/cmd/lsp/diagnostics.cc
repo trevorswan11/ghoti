@@ -146,18 +146,21 @@ auto sort_by_position(std::vector<json>& diagnostics) -> void {
     }
 
     ankerl::unordered_dense::set<std::string_view> dropped;
-    syntax::lexer                                  lexer{std::string_view{module.source}};
+    const auto                                     tokens{module.tokens()};
     usize                                          depth{0};
-    for (auto token{lexer.advance()}; token.type != syntax::token_type_t::END;
-         token = lexer.advance()) {
+    for (usize i{0}; i < tokens.size(); ++i) {
         using enum syntax::token_type_t;
+        const auto& token{tokens[i]};
         if (token.type == LBRACE || token.type == LPAREN || token.type == LBRACKET) {
             ++depth;
         } else if (token.type == RBRACE || token.type == RPAREN || token.type == RBRACKET) {
             depth -= depth > 0 ? 1 : 0;
         } else if (depth == 0 && (token.type == CONSTANT || token.type == LET)) {
-            auto name{lexer.advance()};
-            if (name.type == MUT) { name = lexer.advance(); }
+            // Past the end reads as no name
+            const auto next{
+                [&] { return ++i < tokens.size() ? tokens[i] : syntax::token_t{END, {}}; }};
+            auto name{next()};
+            if (name.type == MUT) { name = next(); }
             if (name.type == IDENT && !kept.contains(name.slice)) { dropped.emplace(name.slice); }
         }
     }
